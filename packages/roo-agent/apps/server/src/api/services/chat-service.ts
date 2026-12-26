@@ -236,7 +236,8 @@ export interface ChatServiceDeps {
   sessionStore: SessionStore
   klavis?: KlavisService
   browser: Browser
-  browserMcp: Pick<BrowserMcpModule, 'createLease'>
+  browserMcp: Pick<BrowserMcpModule, 'createLease'> &
+    Partial<Pick<BrowserMcpModule, 'watchDownloadsAfter'>>
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   serverPort: number
@@ -856,35 +857,16 @@ export class ChatService {
         ) {
           kept = this.markStoppedBeforeAnswer(request, isAcp, begunBy, publish)
         }
-        if (leftovers.length === 0) {
-          this.endScheduledAgentRun(request)
-          return
-        }
-        void deliverLeftoverMessages({
+        this.watchDownloads(request, isAcp)
+        if (leftovers.length === 0) this.endScheduledAgentRun(request)
+        this.deliverLeftovers(request, isAcp, publish, {
           completed: status === 'completed',
-          startFollowUp: () =>
-            this.startFollowUp(request, isAcp, leftovers, entries[0]?.id),
-          queueOnLiveRun: () =>
-            leftovers.every(
-              (message) =>
-                this.conversationRuns.enqueueSteer(
-                  request.conversationId,
-                  message,
-                ) !== undefined,
-            ),
-          keepUndelivered: async () => {
-            // One after the other: each save starts from what is saved.
-            await kept
-            this.keepUndeliveredSteers(request, isAcp, entries, publish)
+          leftovers,
+          entries,
+          kept,
+          afterwards: () => {
+            if (followsUp) finishRunState()
           },
-          warn: (error) =>
-            logger.warn('Follow-up turn failed to start', {
-              conversationId: request.conversationId,
-              ...anyErrorLog(error),
-            }),
-        }).finally(() => {
-          if (followsUp) finishRunState()
-          this.endScheduledAgentRun(request)
         })
       },
     })
@@ -934,6 +916,107 @@ export class ChatService {
           ...agentErrorLog(error),
         })
       })
+  }
+
+  private deliverLeftovers(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+    settled: {
+      completed: boolean
+      leftovers: string[]
+      entries: { id: string; text: string }[]
+      /** A save of the run's own end that is still going on. */
+      kept?: Promise<void>
+      /** Once the messages are with a follow-up run, or kept. */
+      afterwards?: () => void
+    },
+  ): void {
+    const { completed, leftovers, entries, kept, afterwards } = settled
+    if (leftovers.length === 0) return
+    void deliverLeftoverMessages({
+      completed,
+      startFollowUp: () =>
+        this.startFollowUp(request, isAcp, leftovers, entries[0]?.id),
+      queueOnLiveRun: () =>
+        leftovers.every(
+          (message) =>
+            this.conversationRuns.enqueueSteer(
+              request.conversationId,
+              message,
+            ) !== undefined,
+        ),
+      keepUndelivered: async () => {
+        // One after the other: each save starts from what is saved.
+        await kept
+        this.keepUndeliveredSteers(request, isAcp, entries, publish)
+      },
+      warn: (error) =>
+        logger.warn('Follow-up turn failed to start', {
+          conversationId: request.conversationId,
+          ...anyErrorLog(error),
+        }),
+    }).finally(() => afterwards?.())
+  }
+
+  /** Has a download that a page starts only now asked about or reported. */
+  private watchDownloads(request: HydratedChatRequest, isAcp: boolean): void {
+    void this.deps.browserMcp
+      .watchDownloadsAfter?.(request.conversationId, (work) =>
+        this.runWithoutModel(request, isAcp, work),
+      )
+      .catch((error) =>
+        logger.warn('Could not watch the tabs of a finished run', {
+          conversationId: request.conversationId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+  }
+
+  /**
+   * A run in which Roo itself asks or says something after the agent has
+   * finished, so that the side panel, the phone and Stop treat it like any
+   * other. What it says joins the last reply. False when it could not start.
+   */
+  private async runWithoutModel(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    work: () => Promise<void>,
+  ): Promise<boolean> {
+    const { conversationId } = request
+    // Deleted meanwhile: there is no chat to say it in.
+    if (!this.conversationRuns.getSnapshot(conversationId)) return false
+    let publish: ((messages: UIMessage[]) => boolean) | undefined
+    const finished = Promise.withResolvers<boolean>()
+    try {
+      await this.conversationRuns.start({
+        conversationId,
+        messages: this.historyOf(request, isAcp)?.messages ?? [],
+        panelsVisible: !request.isScheduledTask,
+        createStream: (_signal, _runId, updateMessages) => {
+          publish = updateMessages
+          return aroundWork(work)
+        },
+        onSettled: (status, leftovers, entries) => {
+          const notices = this.conversationRuns.takeNotices(conversationId)
+          if (notices.length > 0) {
+            this.amendHistory(request, isAcp, publish, (messages) =>
+              withNotices(messages, notices),
+            )
+          }
+          this.deliverLeftovers(request, isAcp, publish, {
+            completed: status === 'completed',
+            leftovers,
+            entries,
+          })
+          finished.resolve(status !== 'failed')
+        },
+      })
+    } catch (error) {
+      if (error instanceof ConversationRunAlreadyActiveError) return false
+      throw error
+    }
+    return await finished.promise
   }
 
   private async startFollowUp(
@@ -1000,52 +1083,77 @@ export class ChatService {
     )
     this.addUndelivered(conversationId, notes)
 
-    let messages: UIMessage[] | undefined
-    let persistInput: Omit<SaveConversationInput, 'messages'> | undefined
+    const isKept = this.amendHistory(request, isAcp, publish, (messages) =>
+      mergeUndeliveredSteers(messages, notes),
+    )
+    // The agent was still starting. The next turn adds them to its history.
+    if (!isKept) void this.saveWithoutAgent(request, isAcp, notes, publish)
+  }
+
+  /** The conversation's messages in memory, and how they are saved. */
+  private historyOf(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+  ):
+    | {
+        messages: UIMessage[]
+        replace(messages: UIMessage[]): UIMessage[]
+        saveAs: Omit<SaveConversationInput, 'messages'>
+      }
+    | undefined {
+    const id = request.conversationId
     if (isAcp) {
-      const acp = request as AcpChatRequest
-      const history = this.acpMessages.get(
-        `${acp.target.agentId}:${conversationId}`,
-      )
-      if (history) {
+      const { target, origin } = request as AcpChatRequest
+      const history = this.acpMessages.get(`${target.agentId}:${id}`)
+      if (!history) return undefined
+      return {
+        messages: history,
         // In place: a late onFinish of the stopped turn holds this array.
-        const merged = mergeUndeliveredSteers(history, notes)
-        history.splice(0, history.length, ...merged)
-        messages = history
-        persistInput = {
-          id: conversationId,
-          targetType: acp.target.type,
-          origin: acp.origin,
-          agentId: acp.target.agentId,
-        }
-      }
-    } else {
-      const session = this.deps.sessionStore.get(conversationId)
-      if (session) {
-        session.agent.messages = mergeUndeliveredSteers(
-          session.agent.messages,
-          notes,
-        )
-        messages = session.agent.messages
-        persistInput = {
-          id: conversationId,
-          targetType: 'browseros',
-          origin: request.origin,
-        }
+        replace: (messages) => {
+          history.splice(0, history.length, ...messages)
+          return history
+        },
+        saveAs: {
+          id,
+          targetType: target.type,
+          origin,
+          agentId: target.agentId,
+        },
       }
     }
-    if (!messages || !persistInput) {
-      // The agent was still starting. The next turn adds them to its history.
-      void this.saveWithoutAgent(request, isAcp, notes, publish)
-      return
+    const session = this.deps.sessionStore.get(id)
+    if (!session) return undefined
+    return {
+      messages: session.agent.messages,
+      replace: (messages) => {
+        session.agent.messages = messages
+        return messages
+      },
+      saveAs: { id, targetType: 'browseros', origin: request.origin },
     }
+  }
+
+  /**
+   * Changes a finished run's history: in memory, in the panel, and saved.
+   * False when its agent has none here.
+   */
+  private amendHistory(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+    change: (messages: UIMessage[]) => UIMessage[],
+  ): boolean {
+    const history = this.historyOf(request, isAcp)
+    if (!history) return false
+    const messages = history.replace(change([...history.messages]))
     publish?.(messages)
     if (shouldPersist(request)) {
       void this.persistConversation({
-        ...persistInput,
+        ...history.saveAs,
         messages: [...messages],
       })
     }
+    return true
   }
 
   /** Whether the user wrote the request's message, not the server. */
@@ -4629,6 +4737,27 @@ function attachmentsOf(message: UIMessage): ChatRequest['attachments'] {
 }
 
 /** The latest assistant prose, which is what memory extraction reads. */
+/** A reply without text of its own, open for as long as `work` takes. */
+function aroundWork(work: () => Promise<void>): ReadableStream<UIMessageChunk> {
+  let started = false
+  return new ReadableStream<UIMessageChunk>(
+    {
+      // Read one at a time: what `work` says must come after the start.
+      async pull(controller) {
+        if (!started) {
+          started = true
+          controller.enqueue({ type: 'start' })
+          return
+        }
+        await work()
+        controller.enqueue({ type: 'finish' })
+        controller.close()
+      },
+    },
+    { highWaterMark: 0 },
+  )
+}
+
 function lastAssistantText(messages: UIMessage[]): string {
   for (let index = messages.length - 1; index >= 0; index--) {
     const message = messages[index]

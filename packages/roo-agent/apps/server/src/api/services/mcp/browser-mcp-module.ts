@@ -27,6 +27,7 @@ import { logger } from '../../../lib/logger'
 import { PageAccess } from '../../../lib/page-access/page-access'
 import {
   type DownloadRun,
+  type EndedRun,
   RiskyDownloads,
 } from '../../../lib/risky-downloads/risky-downloads'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
@@ -405,6 +406,23 @@ export class BrowserMcpModule {
       if (left > 0) openCalls.set(conversationId, left)
       else openCalls.delete(conversationId)
     }
+  }
+
+  /**
+   * A run is over. A page it worked in can still start a download, so its
+   * tabs are watched a little longer (RiskyDownloads.watchAfter).
+   */
+  async watchDownloadsAfter(
+    conversationId: string,
+    reopen: EndedRun['reopen'],
+  ): Promise<void> {
+    const lease = this.activeLeases.get(conversationId)
+    // Without a lease the conversation has made no browser call.
+    if (!lease || !this.riskyDownloads) return
+    await this.riskyDownloads.watchAfter(conversationOwnerId(conversationId), {
+      accessMode: lease.pageAccessMode ?? 'full',
+      reopen,
+    })
   }
 
   /** Undefined for a browser connection that reports no downloads. */
