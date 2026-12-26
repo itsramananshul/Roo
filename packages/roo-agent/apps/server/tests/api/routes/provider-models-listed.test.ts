@@ -33,6 +33,11 @@ async function isListed(
   const { providers } = await response.json()
   expect(providers[0].status).toBe('refreshed')
   expect(providers[0].selectedModelId).toBe(modelId)
+  // The toast reads the refresh, the model chooser reads the status.
+  const status = await (await routes.request('/status')).json()
+  expect(status.providers[0].selectedModelListed).toBe(
+    providers[0].selectedModelListed,
+  )
   return providers[0].selectedModelListed
 }
 
