@@ -358,6 +358,23 @@ describe('a damaged database', () => {
     expect(chatIds(open({ dbPath }))).toEqual(allChats(CHATS + 30))
   })
 
+  it('a chat SQLite only shows when asked for it by its id', () => {
+    const { dbPath } = makeDatabase()
+    // Both ways through the table end before they get to chat 12.
+    for (const chat of [5, 20]) {
+      const page = pageWith(dbPath, `chat ${chat} says`)
+      damage(dbPath, (file) => randomise(file, (page - 1) * PAGE, PAGE))
+    }
+    damage(dbPath, (file) => {
+      file[file.indexOf('word', file.indexOf('chat 12 says'))] = 0xff
+    })
+    suspect(dbPath)
+
+    const db = open({ dbPath })
+    expect(chatIds(db)).toContain('chat-12')
+    expect(chatText(db, 'chat-12')).toBe(textOf(12).replace('w', '\uFFFD'))
+  })
+
   it('says so when a chat is nowhere in the file any more', () => {
     let old = Buffer.alloc(0)
     const { dbPath, dir } = makeDatabase({
