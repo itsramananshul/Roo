@@ -809,7 +809,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         await detachView()
         if (!isCurrent()) return
         const id = state.conversationId as ReturnType<typeof crypto.randomUUID>
-        if (id !== conversationIdRef.current) viewGenerationRef.current += 1
+        if (id !== conversationIdRef.current) {
+          viewGenerationRef.current += 1
+          clearError()
+        }
         conversationIdRef.current = id
         messagesRef.current = state.messages
         setConversationId(id)
@@ -886,7 +889,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       unwatch()
       void detachView()
     }
-  }, [detachView, resumeStream, setMessages])
+  }, [clearError, detachView, resumeStream, setMessages])
 
   // Two cleanups once a turn is no longer streaming: drop messages with
   // empty parts (interrupted responses trip AI SDK validation on the next
@@ -1026,6 +1029,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = conversation.messages
         setConversationId(id)
         setMessages(conversation.messages)
+        // An error belongs to the conversation it happened in.
+        clearError()
         // Its runs routed to this tab show here again, even if this panel
         // left it earlier.
         attachmentRef.current?.follow(id)
@@ -1326,6 +1331,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       messagesRef.current = []
       setConversationId(nextId)
       setMessages([])
+      clearError()
     })
     setTextToAction(new Map())
     setAcpModelId(undefined)
