@@ -92,6 +92,29 @@ detach_dmg() {
   fi
 }
 
+# macOS does not open an image twice, so one that a killed helper left open would
+# make every new try with the same file fail. Only this very file counts, and
+# only where a helper opens it: any other image is somebody else's.
+close_leftover_image() {
+  local info images entities i j at
+  local file="$(cd "\${DMG%/*}" && pwd -P)/\${DMG##*/}"
+  local temp="$(cd "\${TMPDIR:-/tmp}" && pwd -P)"
+  info="$(/usr/bin/hdiutil info -plist 2>/dev/null)" || return 0
+  images="$(/usr/bin/plutil -extract images raw - <<<"$info" 2>/dev/null)" || return 0
+  for ((i = 0; i < images; i++)); do
+    [ "$(/usr/bin/plutil -extract "images.$i.image-path" raw - <<<"$info" 2>/dev/null)" = "$file" ] || continue
+    entities="$(/usr/bin/plutil -extract "images.$i.system-entities" raw - <<<"$info" 2>/dev/null)" || continue
+    for ((j = 0; j < entities; j++)); do
+      at="$(/usr/bin/plutil -extract "images.$i.system-entities.$j.mount-point" raw - <<<"$info" 2>/dev/null)" || continue
+      case "\${at##*/}" in roo-update.*) ;; *) continue ;; esac
+      [ "$(cd "\${at%/*}" 2>/dev/null && pwd -P)" = "$temp" ] || continue
+      log "closing the image that an earlier update left open at $at"
+      MNT="$at"
+      detach_dmg
+    done
+  done
+}
+
 REASON="the update stopped unexpectedly"
 fail() {
   log "FAILED: $1"
@@ -207,11 +230,12 @@ end_browsers() {
 mark_tabs() {
   local profile
   [ "$MARKED" = "0" ] || return
-  MARKED=1
   while IFS= read -r profile; do
     [ -n "$profile" ] && [ -d "$profile" ] || continue
     : 2>/dev/null >"$profile/restore-tabs-once" || log "could not mark the tabs of $profile for the next start"
   done <<<"$PROFILES"
+  # Last, so that on_exit does it again if a signal arrives before.
+  MARKED=1
 }
 
 # --- Leaving a working Roo behind ------------------------------------------
@@ -422,6 +446,7 @@ BACKUP="$(neighbour previous)"
 log "install start: dmg=$DMG target=$TARGET"
 
 # --- Mount and verify the new bundle before touching the running app -------
+close_leftover_image
 MNT="$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/roo-update.XXXXXX")" || fail "could not create a mount point"
 if ! /usr/bin/hdiutil attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$MNT" >>"$LOG" 2>&1; then
   /bin/rmdir "$MNT" 2>/dev/null || true

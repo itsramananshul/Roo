@@ -49,11 +49,15 @@ try {
     'a bare start opens Roo.app': [both, `open ${both.at}`],
     'a start in Roo.app.previous opens Roo.app': [app('both', 'Roo.app.previous'), `open ${both.at}`],
     'so does one in Roo.app.previous-2': [app('both', 'Roo.app.previous-2'), `open ${both.at}`],
+    'a start in Roo.app.new opens Roo.app': [app('both', 'Roo.app.new'), `open ${both.at}`],
+    'so does one in Roo.app.new-2': [app('both', 'Roo.app.new-2'), `open ${both.at}`],
   }
-  for (const [folder, neighbour] of [['alone', false], ['broken', true]]) {
-    const old = app(folder, 'Roo.app.previous')
+  for (const [folder, neighbour, name] of [
+    ['alone', false, 'Roo.app.previous'], ['broken', true, 'Roo.app.previous'], ['alone', false, 'Roo.app.new'],
+  ]) {
+    const old = app(folder, name)
     if (neighbour) app(folder, 'Roo.app', false)
-    cases[`Roo.app.previous ${neighbour ? 'next to an incomplete' : 'without a'} Roo.app starts its own browser`] =
+    cases[`${name} ${neighbour ? 'next to an incomplete' : 'without a'} Roo.app starts its own browser`] =
       [old, `browser ${path.join(old.programs, 'Roo Browser')}`]
   }
   for (const [name, [from, expected]] of Object.entries(cases)) {
