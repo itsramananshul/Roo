@@ -61,6 +61,11 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
     page.onUse?.(el, next)
   }
   const session = {
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: { pageX: 0, pageY: 0 },
+      }),
+    },
     DOM: {
       scrollIntoViewIfNeeded: async () => ({}),
       getContentQuads: async () => ({ quads: [[0, 0, 9, 0, 9, 9, 0, 9]] }),
