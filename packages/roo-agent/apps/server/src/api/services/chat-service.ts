@@ -28,10 +28,13 @@ import {
 } from 'ai'
 import { AiSdkAgent, type AiSdkAgentConfig } from '../../agent/ai-sdk-agent'
 import {
+  type AttachedDocumentsMetadata,
+  attachedDocumentsOf,
   formatAttachmentsForPrompt,
   isVisionImage,
   prepareAttachments,
   scopeDocumentReads,
+  withAttachedDocuments,
 } from '../../agent/attachments'
 import { toChatErrorText } from '../../agent/chat-error'
 import { computerUseFlavor } from '../../agent/computer-use'
@@ -1636,12 +1639,13 @@ export class ChatService {
       return asked
     }
     request.message = continueMessage(plan)
-    // The history holds the pictures; a document was only in the lost prompt.
-    request.attachments = isSame
-      ? request.attachments?.filter(
-          (file) => !file.mediaType.startsWith('image/'),
-        )
-      : undefined
+    // The history holds the pictures, and the documents if the turn began.
+    request.attachments =
+      isSame && !attachedDocumentsOf(plan.request)
+        ? request.attachments?.filter(
+            (file) => !file.mediaType.startsWith('image/'),
+          )
+        : undefined
     return asked
   }
 
@@ -2431,6 +2435,12 @@ export class ChatService {
       readOnly: false,
       workspaceDir: session.workingDir,
     })
+    // Try again may come from a panel that no longer has the files.
+    const attachedDocuments =
+      formatAttachmentsForPrompt(preparedAttachments) ||
+      attachedDocumentsOf(
+        session.agent.messages.find(({ id }) => id === request.messageId),
+      )
     const userContent =
       formatUserMessage(
         request.message,
@@ -2438,7 +2448,7 @@ export class ChatService {
         request.selectedText,
         request.selectedTextSource,
         memory,
-      ) + formatAttachmentsForPrompt(preparedAttachments)
+      ) + attachedDocuments
 
     // A scheduled run records its browser actions into the action cache, or
     // is told to replay the ones an earlier run recorded (lib/action-cache).
@@ -2505,7 +2515,15 @@ export class ChatService {
     const wrappedUserMessageId = this.newMessageId(request, messagesBeforeTurn)
     // A note the server wrote is marked, so it is shown as a notice, kept
     // out of the conversation preview, and never taken for the user's words.
-    const metadata = this.messageMetadata(request)
+    const noted = this.messageMetadata(request)
+    const metadata = attachedDocuments
+      ? {
+          metadata: {
+            ...noted?.metadata,
+            attachedDocuments,
+          } satisfies AttachedDocumentsMetadata,
+        }
+      : noted
     session.agent.messages = session.agent.messages.map(
       (message, index, all) =>
         index === all.length - 1
@@ -2542,7 +2560,7 @@ export class ChatService {
       toolNames,
     )
     const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
-      stripReasoningParts(replayable),
+      withAttachedDocuments(stripReasoningParts(replayable)),
     ).map((message) =>
       message.id === wrappedUserMessageId && message.role === 'user'
         ? {

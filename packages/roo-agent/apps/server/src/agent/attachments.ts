@@ -36,6 +36,7 @@ import {
   withBrowserOutputFileAccess,
   writeTempToolOutputFile,
 } from '@roo/browser-mcp/output-file'
+import type { UIMessage } from 'ai'
 import { expandHome } from '../lib/expand-home'
 
 export interface RawAttachment {
@@ -257,6 +258,33 @@ export function formatAttachmentsForPrompt(
   }
   if (sections.length === 0) return ''
   return `\n\n<attachments>\n${sections.join('\n')}\n</attachments>`
+}
+
+/**
+ * Metadata on a user message: the prompt block of the documents sent with it.
+ * The message shows only what the user typed, and a model provider is sent the
+ * whole chat every time, so later turns take the documents from here.
+ */
+export interface AttachedDocumentsMetadata {
+  attachedDocuments?: string
+}
+
+export function attachedDocumentsOf(message: UIMessage | undefined): string {
+  const metadata = message?.metadata as
+    | { attachedDocuments?: unknown }
+    | null
+    | undefined
+  const documents = metadata?.attachedDocuments
+  return typeof documents === 'string' ? documents : ''
+}
+
+/** Copies for the model, with the documents each message was sent with. */
+export function withAttachedDocuments(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message) => {
+    const text = message.role === 'user' ? attachedDocumentsOf(message) : ''
+    if (!text) return message
+    return { ...message, parts: [...message.parts, { type: 'text', text }] }
+  })
 }
 
 /**
