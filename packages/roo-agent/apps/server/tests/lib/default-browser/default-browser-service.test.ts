@@ -251,6 +251,60 @@ describe('Windows registration per user and for all users', () => {
   })
 })
 
+describe('the browser Windows opens links with', () => {
+  const ASSOCIATION =
+    'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https'
+  // Newer Windows 11 builds keep the choice in UserChoiceLatest\ProgId and
+  // leave UserChoice at whatever it was before.
+  const cases: Array<
+    [string, { old?: string; latest?: string }, string | undefined, boolean]
+  > = [
+    ['only the old key', { old: 'RooHTML' }, 'Roo', true],
+    ['only the new key', { latest: 'RooHTML' }, 'Roo', true],
+    [
+      'both, the new one naming Roo',
+      { old: 'MSEdgeHTM', latest: 'RooHTML' },
+      'Roo',
+      true,
+    ],
+    [
+      'both, the old one naming Roo',
+      { old: 'RooHTML', latest: 'ChromeHTML' },
+      'Google Chrome',
+      false,
+    ],
+    ['neither', {}, undefined, false],
+  ]
+  for (const [name, keys, browser, isDefault] of cases) {
+    it(`reads ${name}`, async () => {
+      const values: Record<string, string | undefined> = {
+        [`${ASSOCIATION}\\UserChoice`]: keys.old,
+        [`${ASSOCIATION}\\UserChoiceLatest\\ProgId`]: keys.latest,
+      }
+      const { run, calls } = fakeRun((args) => {
+        if (args[1] === 'HKCU\\Software\\RegisteredApplications') {
+          return ok('    Roo    REG_SZ    Software\\Roo\\Capabilities\r\n')
+        }
+        const progId = values[args[1]]
+        return progId
+          ? ok(`    ProgId    REG_SZ    ${progId}\r\n`)
+          : { code: 1, stdout: '', stderr: 'ERROR: not found' }
+      })
+      const status = await new DefaultBrowserService({
+        platform: 'win32',
+        env: { ROO_APP_INSTALL_DIR: 'C:\\Roo' },
+        run,
+        exists: () => true,
+      }).getStatus()
+      expect(status.currentBrowser).toBe(browser)
+      expect(status.isDefault).toBe(isDefault)
+      expect(
+        calls.every((c) => c.command === 'reg' && c.args[0] === 'query'),
+      ).toBe(true)
+    })
+  }
+})
+
 describe('Windows registry helpers', () => {
   it('reads a value from reg query output', () => {
     const out =
