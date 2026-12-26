@@ -7,14 +7,17 @@
  * JSON object printed after REPLY_MARKER on stdout. Anything else the
  * libraries print goes to stderr, so it cannot be mistaken for the reply.
  *
- * Expressions are parsed with sympy's parse_expr, which evaluates Python:
- * the confinement, not the parser, is what makes untrusted input safe here.
+ * Expressions never run as Python: sympy only turns the text into Python
+ * notation, and _value works that out itself from a fixed list of maths. The
+ * confinement exists on macOS only and `math` never asks the user first
+ * (code-approval.ts), so this is what keeps an expression from reaching their
+ * files.
  */
 
 export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
 
 export const COMPUTE_HELPER = String.raw`
-import builtins, contextlib, io, json, math, os, re, sys, threading, time, tokenize, unicodedata
+import ast, builtins, contextlib, io, json, math, operator, os, re, sys, threading, time, tokenize, unicodedata
 
 MARKER = '@@ROO-COMPUTE-REPLY@@'
 
@@ -23,15 +26,91 @@ class UserError(Exception):
     pass
 
 
+class NotMaths(Exception):
+    """Part of an expression that is not maths; _parse names the expression."""
+
+
 # ---------------------------------------------------------------- sympy ----
+
+# What an expression may use, besides sympy's mathematical functions (sin, gamma,
+# Max, Piecewise ...). Nothing here reads, writes, shows or runs anything.
+_ALLOWED = """
+pi E I oo zoo nan true false EulerGamma GoldenRatio TribonacciConstant Catalan
+EmptySet Reals Integers Naturals Naturals0 Rationals Complexes
+Symbol Function Integer Float Rational Dummy Tuple Lambda Add Mul Pow
+Eq Ne Lt Le Gt Ge Equality Unequality LessThan GreaterThan StrictLessThan StrictGreaterThan
+Matrix ImmutableMatrix eye zeros ones diag wronskian hessian casoratian GramSchmidt
+hadamard_product kronecker_product det trace rot_axis1 rot_axis2 rot_axis3
+Sum Product Integral Derivative Limit Order O Subs
+Interval FiniteSet Union Intersection Complement Range
+sqrt cbrt root real_root E1 exquo quo rem div degree LC LM LT Poly CRootOf RootOf rootof
+diff integrate limit series summation product residue differentiate_finite
+simplify expand factor apart together cancel collect rcollect ratsimp radsimp rad deg
+trigsimp powsimp powdenest combsimp gammasimp hyperexpand logcombine besselsimp
+expand_trig expand_log expand_mul expand_func expand_complex expand_power_base
+expand_power_exp expand_multinomial separatevars fraction numer denom nsimplify N
+piecewise_fold signsimp factor_terms factor_list horner cse posify
+gcd lcm gcdex resultant discriminant roots real_roots nroots all_roots ground_roots
+groebner sqf sqf_list content primitive monic minimal_polynomial minpoly decompose
+solve solveset linsolve nonlinsolve reduce_inequalities rsolve dsolve
+isprime prime primerange nextprime prevprime randprime primorial factorint primefactors
+divisors divisor_count proper_divisors perfect_power multiplicity integer_nthroot
+integer_log mod_inverse primitive_root n_order discrete_log is_perfect npartitions
+sqrt_mod is_quad_residue continued_fraction egyptian_fraction
+laplace_transform inverse_laplace_transform fourier_transform inverse_fourier_transform
+mellin_transform fourier_series interpolate interpolating_poly
+legendre_poly chebyshevt_poly chebyshevu_poly hermite_poly laguerre_poly cyclotomic_poly
+stationary_points singularities maximum minimum periodicity is_increasing is_decreasing
+idiff euler_equations linear_eq_to_matrix convolution
+""".split()
+
+# Methods and properties an expression may use on a value: (x**2).subs(x, 3), M.T
+_METHODS = frozenset("""
+subs evalf n doit diff integrate limit series simplify expand factor apart together cancel
+collect coeff as_real_imag as_numer_denom conjugate transpose adjoint T H C inv det trace
+rank rref nullspace columnspace rowspace eigenvals eigenvects charpoly adjugate
+cofactor_matrix cofactor minor norm dot cross diagonalize jordan_form exp LUsolve solve
+row col shape rows cols reshape row_join col_join lhs rhs args removeO rewrite
+trigsimp nsimplify all_coeffs coeffs degree as_expr is_diagonalizable
+""".split())
+
+# Text that only picks an option: limit(1/x, x, 0, '+'), Poly(x, domain='QQ')
+_CHOICES = frozenset(['+', '-', '+-', 'ZZ', 'QQ', 'RR', 'CC', 'EX', 'LU', 'GE', 'ADJ'])
+_NAME = re.compile(r'[^\W\d]\w*')
+_NUMBER = re.compile(r'[\d.eE+/ _-]+')
+_KNOWN = None
+
 
 def _sympy():
     import sympy
-    from sympy.parsing.sympy_parser import (
-        parse_expr, standard_transformations, implicit_multiplication,
-        implicit_application, function_exponentiation, convert_xor)
-    return sympy, parse_expr, standard_transformations, (
-        implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
+    return sympy
+
+
+def _known():
+    """The names an expression may use, by name."""
+    global _KNOWN
+    if _KNOWN is None:
+        sympy = _sympy()
+        from sympy.core.function import FunctionClass
+        _KNOWN = {n: o for n, o in vars(sympy).items() if isinstance(o, FunctionClass)}
+        _KNOWN.update({n: getattr(sympy, n) for n in _ALLOWED})
+        _KNOWN.update(S=sympy.S, max=sympy.Max, min=sympy.Min, abs=abs, pow=pow,
+                      round=round, sum=sum, divmod=divmod, len=len, nsolve=_nsolve)
+    return _KNOWN
+
+
+def _no_unknown_functions(*exprs):
+    """For what sympy computes by writing a Python function: known maths only."""
+    sympy = _sympy()
+    from sympy.core.function import AppliedUndef
+    for expr in exprs:
+        for unknown in sympy.sympify(expr).atoms(AppliedUndef):
+            raise UserError('unknown function %s' % unknown.func)
+
+
+def _nsolve(*args, **options):
+    _no_unknown_functions(*args)
+    return _sympy().nsolve(*args, **options)
 
 
 def _locals(sympy, names=()):
@@ -135,7 +214,7 @@ _FUNCTIONS = '(?:arc|a)?(?:sin|cos|tan)h?|sqrt|exp|ln|log10|log2|log'
 # single letters: x1 + x2 became 3*x and time became t*I*m*e.
 def _split_names(names):
     def split(tokens, local, known):
-        sympy = _sympy()[0]
+        sympy = _sympy()
         result, at = [], 0
         while at < len(tokens):
             token = tokens[at]
@@ -200,7 +279,7 @@ def _power_letters(tokens):
 
 
 def _is_value(value):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     if isinstance(value, (list, tuple, set)):
         return all(_is_value(item) for item in value)
     return isinstance(value, (sympy.Basic, sympy.MatrixBase, bool, int, float, complex))
@@ -208,7 +287,7 @@ def _is_value(value):
 
 # Functions that are used as variables: N*k, gamma*2, S = 2*pi*r*h.
 def _functions_as_variables(text):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
     except Exception:
@@ -244,26 +323,128 @@ def _plain_signs(text):
     return ''.join(_SIGNS.get(c, c) for c in text)
 
 
+_BINARY = {
+    ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
+    ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
+    ast.Pow: operator.pow, ast.MatMult: operator.matmul, ast.BitAnd: operator.and_,
+    ast.BitOr: operator.or_, ast.BitXor: operator.xor,
+}
+_UNARY = {ast.UAdd: operator.pos, ast.USub: operator.neg, ast.Invert: operator.invert}
+_COMPARE = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Lt: operator.lt,
+            ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge}
+
+
+def _text(text, func=None):
+    """The text in Symbol('x') or Float('1.5'), or an option. No other text is
+    let through: sympy reads what it is given as an expression, by running it."""
+    sympy = _sympy()
+    named = func in (sympy.Symbol, sympy.Function, sympy.Dummy)
+    numeric = func in (sympy.Integer, sympy.Float, sympy.Rational)
+    if text in _CHOICES or (named and _NAME.fullmatch(text)) or (numeric and _NUMBER.fullmatch(text)):
+        return text
+    raise NotMaths('text in quotes is not allowed here')
+
+
+def _value(node, names):
+    """Works out one node of an expression, from known maths only."""
+    def value(child):
+        return _value(child, names)
+    kind = type(node)
+    if kind is ast.Constant:
+        if isinstance(node.value, str):
+            return _text(node.value)
+        if node.value is None or isinstance(node.value, (int, float)):
+            return node.value
+        raise NotMaths('%r is not part of an expression' % node.value)
+    if kind is ast.Name:
+        if node.id in names:
+            return names[node.id]
+        raise NotMaths('unknown name %s' % node.id)
+    if kind is ast.BinOp and type(node.op) in _BINARY:
+        return _BINARY[type(node.op)](value(node.left), value(node.right))
+    if kind is ast.UnaryOp and type(node.op) in _UNARY:
+        return _UNARY[type(node.op)](value(node.operand))
+    if kind is ast.Compare and len(node.ops) == 1 and type(node.ops[0]) in _COMPARE:
+        return _COMPARE[type(node.ops[0])](value(node.left), value(node.comparators[0]))
+    if kind is ast.List:
+        return [value(item) for item in node.elts]
+    if kind is ast.Tuple:
+        return tuple(value(item) for item in node.elts)
+    if kind is ast.Set:
+        return {value(item) for item in node.elts}
+    if kind is ast.Dict and None not in node.keys:
+        return {value(k): value(v) for k, v in zip(node.keys, node.values)}
+    if kind is ast.Subscript:
+        return value(node.value)[value(node.slice)]
+    if kind is ast.Slice:
+        return slice(*[part and value(part) for part in (node.lower, node.upper, node.step)])
+    if kind is ast.Attribute:
+        owner = value(node.value)
+        sympy = _sympy()
+        if node.attr in _METHODS and isinstance(owner, (sympy.Basic, sympy.MatrixBase, sympy.Poly)):
+            return getattr(owner, node.attr)
+        if owner is sympy.S and isinstance(getattr(owner, node.attr, None), sympy.Basic):
+            return getattr(owner, node.attr)
+        raise NotMaths('.%s is not available here' % node.attr)
+    if kind is ast.Call:
+        func = value(node.func)
+        args = []
+        for item in node.args:
+            is_text = type(item) is ast.Constant and isinstance(item.value, str)
+            args.append(_text(item.value, func) if is_text else value(item))
+        options = {}
+        for option in node.keywords:
+            if option.arg is None or option.arg.startswith('_'):
+                raise NotMaths('that option is not allowed here')
+            options[option.arg] = value(option.value)
+        return func(*args, **options)
+    raise NotMaths('%s is not part of an expression' % kind.__name__)
+
+
+def _refuse_other_functions(text, names):
+    """Says so when a function is missing here: sympy would read its name as
+    variables and give a wrong answer."""
+    sympy = _sympy()
+    for name in re.findall(r'(?<![\w.])([^\W\d]\w*)\s*\(', text):
+        if name not in names and (callable(getattr(sympy, name, None)) or hasattr(builtins, name)):
+            raise NotMaths('%s() is not available here' % name)
+
+
+def _read(text, local, known, names):
+    """One expression's value. sympy writes the text as Python; _value works it out."""
+    from sympy.parsing.sympy_parser import (
+        stringify_expr, standard_transformations, implicit_multiplication,
+        implicit_application, function_exponentiation, convert_xor)
+    transformations = standard_transformations + (
+        _split_names(names), implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
+    code = stringify_expr(text, dict(local), known, transformations)
+    return _value(ast.parse(code.strip(), mode='eval').body, {**known, **local})
+
+
 def _parse(text, names=()):
-    sympy, parse_expr, standard, implicit = _sympy()
+    sympy = _sympy()
     text = _plain_signs(text).strip()
     if not text:
         raise UserError('empty expression')
-    transformations = standard + (_split_names(names),) + implicit
-    local = _locals(sympy, names)
+    local, known = _locals(sympy, names), _known()
+    variables = _functions_as_variables(text)
+    # A function's name that maths here does not have is a variable. Python's types
+    # are left to _split_names, which says how it read them: list, range.
+    local.update({name: sympy.Symbol(name) for name in variables if name not in known and name not in local
+                  and (name in sympy.__all__ or not isinstance(getattr(builtins, name), type))})
     value = failure = None
     try:
-        value = parse_expr(text, local_dict=local, transformations=transformations)
+        _refuse_other_functions(text, {**known, **local})
+        value = _read(text, local, known, names)
         if _is_value(value):
             return value
     except UserError:
         raise
     except Exception as error:
         failure = error
-    variables = _functions_as_variables(text)
     if variables:
         try:
-            return parse_expr(text, local_dict={**local, **{name: sympy.Symbol(name) for name in variables}}, transformations=transformations)
+            return _read(text, {**local, **{name: sympy.Symbol(name) for name in variables}}, known, names)
         except Exception as error:
             failure = failure or error
     if failure:
@@ -280,7 +461,7 @@ def _split_equations(text):
 
 
 def _parse_relation(text, names=()):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     text = _plain_signs(text)
     for op in ('<=', '>=', '!=', '==', '<', '>'):
         if op in text:
@@ -297,13 +478,13 @@ def _parse_relation(text, names=()):
 # What an equation says is zero. solve reads an expression without = as one
 # that is set to 0.
 def _difference(rel):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     return rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel
 
 
 # Whether the two sides of an equation differ at a sample point.
 def _differs(rel):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     difference = _difference(rel)
     letters = sorted(difference.free_symbols, key=str)
     # A negative one too: sqrt(x^2) = x holds for positive numbers only.
@@ -320,7 +501,7 @@ def _differs(rel):
 # Whether an equation holds everywhere. The sample points come first because
 # simplify can take minutes on a long equation.
 def _always_true(rel):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     if not isinstance(rel, (sympy.Eq, sympy.Expr)):
         return rel is sympy.true
     return not _differs(rel) and sympy.simplify(_difference(rel)) == 0
@@ -329,14 +510,14 @@ def _always_true(rel):
 # Every number as the fraction it is written as. Next to t = 1, a step of 2e-15 is
 # lost in rounding.
 def _exact(expr):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     return expr.xreplace({n: sympy.Rational(str(n)) for n in expr.atoms(sympy.Float)})
 
 
 # How far the two sides of an equation come apart between two points, and how
 # much the terms change on the way.
 def _change(difference, before, after):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
     moving = [s for s in after if after[s] != before[s]]
     total = size = 0
@@ -389,7 +570,7 @@ def _solve_rows(rows, firm):
 # the equations exactly from there finds a contradiction, and in SI units
 # everything can be tiny or huge.
 def _solution_moves(differences, solution, var, moved):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     # The equations without a sine come first and say how the others follow. One
     # with a sine is only checked: in sin(x + y) = 1/2; x = y, y has to move on by
     # a period as well, which its slope does not show.
@@ -418,7 +599,7 @@ def _solution_moves(differences, solution, var, moved):
 # Whether a sine, cosine or tangent makes the equations hold again one period
 # further on. sympy lists the solutions of one period only.
 def _repeats(relations, solutions):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     differences = [sympy.expand_mul(_exact(_difference(rel))) for rel in relations if rel is not sympy.true]
     solutions = [{s: _exact(v) for s, v in solution.items()} for solution in solutions]
     waves = set().union(*(d.atoms(sympy.functions.elementary.trigonometric.TrigonometricFunction) for d in differences))
@@ -463,7 +644,7 @@ def _repeats_within(seconds, *args):
 # The solutions of a single equation, and whether they are decimals because there
 # is no formula for them.
 def _solve_one(relation, syms, digits):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     poly = sympy.numer(sympy.together(_difference(relation))).as_poly(*syms) if len(syms) == 1 else None
     if poly is not None and (poly.degree() < 1 or not all(c.is_number for c in poly.coeffs())):
         poly = None
@@ -486,7 +667,7 @@ def _solve_one(relation, syms, digits):
 
 # Decimals are worked out with more digits than are shown.
 def _rounded(solutions, digits):
-    sympy = _sympy()[0]
+    sympy = _sympy()
 
     def shown(value):
         if not value.has(sympy.Float) or value.free_symbols:
@@ -506,7 +687,7 @@ _DECIMALS = 'no closed form; decimal values shown'
 # Whether the numbers of a solution fit every equation. None of the equations may
 # divide by zero there.
 def _fits(exprs, solution):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     point = {s: sympy.N(v, 40) for s, v in solution.items()}
     beside = {s: v * (1 + n * sympy.Rational(1, 10**6)) if v else sympy.Rational(n, 10**6) for n, (s, v) in enumerate(point.items(), 1)}
     for expr in exprs:
@@ -525,7 +706,7 @@ def _fits(exprs, solution):
 
 # Real solutions, looked for from some starting points for a few seconds.
 def _solve_numerically(exprs, syms, digits):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     if len(exprs) != len(syms) or set().union(*(e.free_symbols for e in exprs)) != set(syms):
         return []
     found = []
@@ -536,10 +717,10 @@ def _solve_numerically(exprs, syms, digits):
         # Spread over both signs and over sizes from 0.1 to 10.
         start = [(-1) ** (n >> k) * 10 ** ((n * (0.618 + 0.283 * k)) % 2 - 1) for k in range(len(syms))]
         try:
-            point = sympy.nsolve(exprs, syms, start, prec=digits + 15)
+            point = _nsolve(exprs, syms, start, prec=digits + 15)
             # Where a function only comes near zero, such as exp(-x), further
             # steps keep moving.
-            again = sympy.nsolve(exprs, syms, list(point), prec=2 * digits + 30)
+            again = _nsolve(exprs, syms, list(point), prec=2 * digits + 30)
         except Exception:
             continue
         if any(not v.is_real or abs(v - w) > 1e-10 * max(1, abs(w)) for v, w in zip(point, again)):
@@ -556,7 +737,7 @@ def _solve_numerically(exprs, syms, digits):
 # Returns the solutions, or None if it is not known whether there are any, and a
 # note about them.
 def _solve_again(relations, syms, digits):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     if any(not isinstance(rel, (sympy.Eq, sympy.Expr)) for rel in relations if rel is not sympy.true):
         return [], None
     every = exprs = [_difference(rel) for rel in relations if rel is not sympy.true]
@@ -606,10 +787,14 @@ def _solve_again(relations, syms, digits):
 
 
 def _symbols(names_text):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     if not names_text:
         return []
-    return [sympy.Symbol(n.strip()) for n in names_text.replace(' ', ',').split(',') if n.strip()]
+    names = [n.strip() for n in names_text.replace(' ', ',').split(',') if n.strip()]
+    for name in names:
+        if not _NAME.fullmatch(name):
+            raise UserError('var must be variable names, not %r' % name)
+    return [sympy.Symbol(name) for name in names]
 
 
 def _var_names(req):
@@ -624,12 +809,12 @@ def _pick_var(expr, req):
     if len(free) == 1:
         return free[0]
     if not free:
-        return _sympy()[0].Symbol('x')
+        return _sympy().Symbol('x')
     raise UserError('the expression has several variables (%s); say which one with var' % ', '.join(s.name for s in free))
 
 
 def _out(value, numeric=None, extra=None):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     reply = {'text': sympy.sstr(value), 'latex': sympy.latex(value)}
     if numeric is not None:
         reply['numeric'] = numeric
@@ -639,7 +824,7 @@ def _out(value, numeric=None, extra=None):
 
 
 def _numeric(value, digits=15):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     try:
         if getattr(value, 'free_symbols', None) or getattr(value, 'is_Integer', False):
             return None
@@ -663,7 +848,7 @@ def op_sympy(req):
 
 
 def _sympy_reply(req):
-    sympy = _sympy()[0]
+    sympy = _sympy()
     action = req['action']
     expr_text = req.get('expr') or ''
     names = _var_names(req)
@@ -1145,7 +1330,7 @@ def _find_tears(values, xs, ys):
 
 def op_plot_function(req):
     import numpy as np
-    sympy = _sympy()[0]
+    sympy = _sympy()
     plt = _pyplot()
     exprs = req.get('functions') or []
     if not exprs:
@@ -1165,6 +1350,7 @@ def op_plot_function(req):
         extra = expr.free_symbols - {var}
         if extra:
             raise UserError('%s has other free symbols (%s); substitute numbers first' % (text, ', '.join(s.name for s in extra)))
+        _no_unknown_functions(expr)
         f = sympy.lambdify(var, expr, modules=['numpy'])
 
         def values(at):

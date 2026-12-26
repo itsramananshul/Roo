@@ -1,0 +1,146 @@
+/**
+ * Expressions given to `math` and `plot` must never run as Python: `math` asks
+ * nobody first, and only macOS confines it.
+ *
+ * These start the helper directly, with a Python that has sympy: set
+ * ROO_SYMPY_PYTHON to its path, or ROO_PYTHON_DIR to a managed runtime.
+ */
+
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { computeEnv, runLimited } from '../../../src/tools/compute/confine'
+import type { HelperReply } from '../../../src/tools/compute/helper'
+import {
+  helperArgv,
+  parseHelperOutput,
+} from '../../../src/tools/compute/helper'
+import { COMPUTE_HELPER } from '../../../src/tools/compute/helper-source'
+import {
+  ensurePythonRuntime,
+  PYTHON_DIR_ENV,
+} from '../../../src/tools/compute/python-runtime'
+
+const available =
+  !!process.env.ROO_SYMPY_PYTHON || !!process.env[PYTHON_DIR_ENV]
+const TIMEOUT_MS = 60_000
+
+let python: string
+let dir: string
+
+async function compute(request: Record<string, unknown>): Promise<HelperReply> {
+  const result = await runLimited({
+    argv: helperArgv(python),
+    cwd: dir,
+    env: computeEnv({ workspace: dir }),
+    stdin: `${JSON.stringify(COMPUTE_HELPER)}\n${JSON.stringify(request)}`,
+  })
+  const reply = parseHelperOutput(result.stdout)
+  if (!reply) throw new Error(result.stderr)
+  return reply
+}
+
+function simplify(expr: string): Promise<HelperReply> {
+  return compute({ op: 'sympy', action: 'simplify', expr })
+}
+
+it('the helper hands no text to Python to run', () => {
+  expect(COMPUTE_HELPER).not.toMatch(/\bparse_expr\b|\beval\(|\bexec\(/)
+})
+
+describe.skipIf(!available)('expressions', () => {
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-expression-'))
+    python =
+      process.env.ROO_SYMPY_PYTHON ?? (await ensurePythonRuntime()).python
+  }, TIMEOUT_MS)
+  beforeEach(() => rmSync(join(dir, 'ran'), { force: true }))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+  // Each of these wrote the file "ran" when sympy evaluated the text.
+  const WRITES: [string, string][] = [
+    ['a builtin', "open('ran', 'w')"],
+    ['an import', "__import__('pathlib').Path('ran').touch()"],
+    ['text that sympy reads', `sin("open('ran', 'w')")`],
+    ['text handed to S', `S("open('ran', 'w')")`],
+    ['text in an option', `Poly(x, x, domain="open('ran', 'w')")`],
+    [
+      'a hidden attribute',
+      "(1).__class__.__base__.__subclasses__() + [open('ran', 'w')]",
+    ],
+    ['a list', "[open('ran', 'w'), 1]"],
+  ]
+  for (const [how, expr] of WRITES) {
+    it(
+      `never run as code through ${how}`,
+      async () => {
+        const reply = await simplify(expr)
+        expect(existsSync(join(dir, 'ran'))).toBe(false)
+        expect(reply.error).toContain('could not parse')
+      },
+      TIMEOUT_MS,
+    )
+  }
+
+  it(
+    'never run as code through the other inputs',
+    async () => {
+      const code = "open('ran', 'w')"
+      const x = { op: 'sympy', expr: 'x', var: 'x' }
+      for (const request of [
+        { ...x, action: 'evaluate', subs: { x: code } },
+        { ...x, action: 'integrate', lower: code, upper: '1' },
+        { ...x, action: 'limit', to: code },
+        { ...x, action: 'series', at: code },
+        { ...x, action: 'matrix', expr: `[[${code}]]` },
+        { ...x, action: 'solve', expr: `x = ${code}` },
+      ]) {
+        expect((await compute(request)).error).toContain('could not parse')
+      }
+      const variable = await compute({ ...x, action: 'diff', var: code })
+      expect(variable.error).toContain('var must be variable names')
+      expect(existsSync(join(dir, 'ran'))).toBe(false)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'reach no function by name that is not maths',
+    async () => {
+      for (const name of ['exec', 'preview', 'lambdify', 'print_latex']) {
+        const reply = await simplify(`${name}(x)`)
+        expect(reply.error).toContain(`${name}() is not available here`)
+      }
+      const method = await simplify('(x + 1).__reduce__()')
+      expect(method.error).toContain('is not available here')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'still read maths the way people write it',
+    async () => {
+      const results: [string, string][] = [
+        ['2x + 3 x', '5*x'],
+        ['sin(x)^2 + cos(x)^2', '1'],
+        ['5! / 3!', '20'],
+        ['(1 + 2i)(1 - 2i)', '5'],
+        ['Matrix([[1, 2], [3, 4]]).det()', '-2'],
+        ['open_1 + 1', 'open_1 + 1'],
+        ['Matrix([[1, 2], [3, 4]])[0, 1] + max(1, 5)', '7'],
+        ["limit(1/x, x, 0, '-')", '-oo'],
+        ['(x^2).subs({x: 3})', '9'],
+        ["Rational('1/2') + Symbol('y') - y + S.Half", '1'],
+        ['factorint(12)[2]', '2'],
+      ]
+      for (const [expr, text] of results) {
+        expect([expr, (await simplify(expr)).text]).toEqual([expr, text])
+      }
+      expect((await simplify('nsolve(cos(x) - x, x, 1)')).text).toContain(
+        '0.739085',
+      )
+    },
+    TIMEOUT_MS * 2,
+  )
+})
