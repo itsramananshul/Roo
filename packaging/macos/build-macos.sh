@@ -591,6 +591,27 @@ if [ "${1:-}" != --profile-locked ]; then
   ' "$HERE/launch.sh" "$LOCK_FILE" "$BROWSER_PATTERN"
 fi
 
+# While the updater (apps/server/src/lib/updates) replaces this app, a browser
+# started here would be closed again or keep the old version running. So leave
+# the start, and any queued links, to the updater: it opens Roo when it is done,
+# also after a failure. Its open-allowed file says that starting is fine: before
+# it closes Roo, and from the moment it opens Roo again. The updater of 0.0.200
+# has no such file, and ends right after opening Roo.
+UPDATES_DIR="${ROO_UPDATES_DIR:-$DATA_ROOT/updates}"
+replacing_app() {
+  [ ! -e "$UPDATES_DIR/open-allowed" ] &&
+    /bin/ps -axww -o command= | /usr/bin/grep -Fxq "/bin/bash $UPDATES_DIR/roo-install-helper.sh"
+}
+if replacing_app; then
+  for ((i = 0; i < 20; i++)); do
+    /bin/sleep 0.25
+    # Start over with the launcher that is there now.
+    replacing_app || exec /bin/bash "$HERE/launch.sh" --profile-locked
+  done
+  echo "An update is being installed; it opens Roo when it is done."
+  exit 0
+fi
+
 take_pending_urls
 
 # A server this profile's earlier session left behind still holds its port. It
@@ -635,6 +656,30 @@ unset ROO_NO_STARTUP_WINDOW
 
 CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Current$' | /usr/bin/head -n 1)"
 
+# The start after an update brings back the tabs that were open, whatever the
+# "On startup" setting is. The updater leaves the marker once Roo has stopped.
+# It counts only when it is really gone, or every start would restore.
+RESTORE_MARKER="$PROFILE_DIR/restore-tabs-once"
+RESTORE_ARGS=()
+if [ -e "$RESTORE_MARKER" ] && /bin/rm -f "$RESTORE_MARKER" && [ ! -e "$RESTORE_MARKER" ]; then
+  RESTORE_ARGS=(--roo-restore-tabs-once)
+fi
+# The updater up to 0.0.200 leaves no marker, only its result, written right
+# after it put this app in place. Look at it on the first start with this
+# launcher; a copy installed by hand is newer than any earlier result.
+FIRST_START="$DATA_ROOT/.restores-tabs-after-update"
+if [ ! -e "$FIRST_START" ] && : 2>/dev/null > "$FIRST_START"; then
+  LAST_INSTALL="$UPDATES_DIR/last-install.json"
+  if /usr/bin/grep -q '"result":"ok"' "$LAST_INSTALL" 2>/dev/null &&
+    [ ! "$HERE/../.." -nt "$LAST_INSTALL" ]; then
+    RESTORE_ARGS=(--roo-restore-tabs-once)
+  fi
+fi
+# The tabs need a window, also when a web app is the first thing opened.
+if [ "${#RESTORE_ARGS[@]}" -gt 0 ]; then
+  WINDOW_ARGS=()
+fi
+
 "$BROWSER_BIN" \
   "--user-data-dir=$PROFILE_DIR" \
   "--remote-debugging-port=$CDP_PORT" \
@@ -649,6 +694,7 @@ CHROMIUM_VERSION="$(/bin/ls "$FRAMEWORK_DIR/Versions" | /usr/bin/grep -v '^Curre
   ${BROWSER_LOAD_ARGS[@]+"${BROWSER_LOAD_ARGS[@]}"} \
   --no-first-run \
   ${WINDOW_ARGS[@]+"${WINDOW_ARGS[@]}"} \
+  ${RESTORE_ARGS[@]+"${RESTORE_ARGS[@]}"} \
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
