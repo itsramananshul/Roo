@@ -282,7 +282,8 @@ windowless program, so no console window ever flashes. It:
 - starts the browser with Roo's extension and waits for its debugging port.
 - writes `server.config.json`.
 - starts the server hidden, and restarts it if it dies (at most 5 times in 10
-  minutes).
+  minutes). If the browser hangs, the server ends too; that does not count, and
+  it is started again once the browser answers.
 - stops the server when the browser closes.
 - opens the setup page on first run.
 - gives the Start menu and desktop shortcuts the browser windows' taskbar id

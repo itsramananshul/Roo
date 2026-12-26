@@ -740,6 +740,11 @@ browser_running() {
     profile_browser_running
 }
 
+# Fails while the browser hangs, or macOS has paused it because memory ran out.
+browser_answers() {
+  /usr/bin/curl -sf --max-time 2 "http://127.0.0.1:$CDP_PORT/json/version" >/dev/null 2>&1
+}
+
 server_answers() {
   local i
   for ((i = 0; i < 120; i++)); do
@@ -748,6 +753,8 @@ server_answers() {
       return 0
     fi
     browser_running || exit 0
+    # The server waits for the browser, so that time is not the server's.
+    browser_answers || i=0
     /bin/sleep 0.25
   done
   return 1
@@ -760,12 +767,22 @@ report_server() {
   show_error "$1 See $LOG_DIR/server.log."
 }
 
-# Waits before the server is started again. Restarts back off, and a server
-# that keeps dying is reported once instead of restarted forever.
+# Waits before the server is started again. The server ends itself when the
+# browser stops answering, which is no fault of the server: it is started once
+# the browser answers again, however long that takes. Other restarts back off,
+# and a server that keeps dying is reported once instead of restarted forever.
 restarts=0
 last_restart=0
 before_restart() {
   local now i
+  if ! browser_answers; then
+    echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] the browser does not answer; the server starts again when it does"
+    until browser_answers; do
+      browser_running || exit 0
+      /bin/sleep 2
+    done
+    return 0
+  fi
   now="$(/bin/date +%s)"
   if [ $((now - last_restart)) -gt 600 ]; then restarts=0; reported=0; fi
   restarts=$((restarts + 1))
