@@ -21,6 +21,37 @@ import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import type { BrowserContext, HydratedChatRequest } from '../types'
 
+/** A sentence that ends as a question, in any script; a URL's "?" does not. */
+const ASKS = /[？؟](?![」』”’"'])|\?[*_)\]]*(?=\s|$)/
+
+/** Whether a reply closes with a question, options listed below it or not. */
+export function endsWithQuestion(reply: string): boolean {
+  const lines = reply.split('\n').filter((line) => line.trim())
+  const last = lines.findLast((line) => !/^\s*([-*•]|\d+[.)])\s/.test(line))
+  return last !== undefined && ASKS.test(last)
+}
+
+/** Endings where the provider stopped the reply, not the agent. */
+const CUT_SHORT = new Set(['length', 'content-filter', 'error'])
+
+/** Follows a turn's chunks to tell whether it left the task open. */
+class TurnEnding {
+  /** Text since the last tool call. */
+  private reply = ''
+  private reason = ''
+
+  note(chunk: UIMessageChunk): void {
+    if (chunk.type === 'text-delta') this.reply += chunk.delta
+    else if (chunk.type === 'text-start') this.reply += '\n'
+    else if (chunk.type.startsWith('tool-')) this.reply = ''
+    else if (chunk.type === 'finish') this.reason = chunk.finishReason ?? ''
+  }
+
+  get open(): boolean {
+    return CUT_SHORT.has(this.reason) || endsWithQuestion(this.reply)
+  }
+}
+
 /** What a finished turn did, for deciding whether to start another. */
 export interface TurnOutcome {
   /** Text or a tool call reached the user. */
@@ -32,6 +63,11 @@ export interface TurnOutcome {
    * the client only if `next` decides not to continue.
    */
   heldError?: UIMessageChunk
+  /**
+   * The turn ended without an error, but the task is still open: the reply
+   * asks the user something, or the provider cut it short.
+   */
+  openEnded?: boolean
 }
 
 export interface ChainTurnOptions {
@@ -151,6 +187,7 @@ export function chainTurnStreams(
   let finish: UIMessageChunk | undefined
   let outcome: TurnOutcome = { produced: false, errored: false }
   let cancelled = false
+  let ending = new TurnEnding()
 
   // Ends the run: a held error and any last error first, then the finish.
   const end = (
@@ -168,6 +205,7 @@ export function chainTurnStreams(
         const result = await reader.read()
         if (!result.done) {
           const chunk = result.value
+          ending.note(chunk)
           if (chunk.type === 'start') {
             if (startSent) continue
             startSent = true
@@ -184,6 +222,7 @@ export function chainTurnStreams(
         reader.releaseLock()
         if (cancelled) return
         const held = outcome.heldError
+        if (ending.open && !outcome.errored) outcome.openEnded = true
         let following: ReadableStream<UIMessageChunk> | undefined
         try {
           // A synchronous "no further turn" ends the run without an extra
@@ -207,6 +246,7 @@ export function chainTurnStreams(
         }
         reader = following.getReader()
         outcome = { produced: false, errored: false }
+        ending = new TurnEnding()
       }
     },
     // Stop cancels the run's stream; the turn in flight must unwind with it,

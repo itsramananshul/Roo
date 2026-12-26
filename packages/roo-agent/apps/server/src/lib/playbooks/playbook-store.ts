@@ -14,8 +14,10 @@
  */
 
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
-import { playbookScope } from '../action-cache/action-cache-recorder'
-import { dbActionCacheStore } from '../action-cache/action-cache-store'
+import {
+  actionCacheRecorder,
+  playbookScope,
+} from '../action-cache/action-cache-recorder'
 import { getDb } from '../db'
 import { playbooks } from '../db/schema'
 import { hostCandidates, normalizeDomain } from './site-domain'
@@ -319,7 +321,7 @@ async function remove(id: string): Promise<boolean> {
     .where(eq(playbooks.id, id))
     .returning({ id: playbooks.id })
   // Its recorded steps hold what was typed; nothing can reach them any more.
-  await dbActionCacheStore.deleteScope(playbookScope(id, '').scope)
+  await actionCacheRecorder.deleteScope(playbookScope(id, '').scope)
   return deleted.length > 0
 }
 

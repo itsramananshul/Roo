@@ -130,7 +130,11 @@ export function createPlaybookRunTool(
       })
       .strict(),
     annotations: { title: 'Run playbook', readOnlyHint: false },
-    handler: async (args) => {
+    handler: async (args, ctx) => {
+      // Of the request this call belongs to, never of a later one.
+      const recording = ctx.signal?.aborted
+        ? undefined
+        : recorder.current(scope.conversationId)
       const found = await store.findByName(args.name, args.kind)
       if (!found) {
         const available = await store.list()
@@ -158,9 +162,7 @@ export function createPlaybookRunTool(
       const cached = (
         await actionCache.entries(cacheScope.scope, cacheScope.version)
       ).length
-      if (!cached && scope.conversationId) {
-        recorder.begin(scope.conversationId, cacheScope)
-      }
+      if (!cached) recording?.begin(cacheScope)
       const cacheNote = cached
         ? `\n\nThis playbook has ${cached} cached actions. Call playbook_replay with name "${playbook.name}" and the page first; it runs them without re-planning and tells you if a step needs you.`
         : ''
