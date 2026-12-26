@@ -109,10 +109,12 @@ export function useWorkingAgentIds(enabled: boolean): string[] {
       return response.json()
     },
     enabled: Boolean(baseUrl) && enabled,
-    // Only what is so now counts, never an earlier answer.
     gcTime: 0,
   })
-  return query.data?.agentIds ?? []
+  // Only what is so now counts. The answer of an earlier opening is still there
+  // until the new one arrives, and after a failed try.
+  const isCurrent = enabled && query.isSuccess && !query.isFetching
+  return isCurrent ? query.data.agentIds : []
 }
 
 export function useCreateAcpAgent() {
