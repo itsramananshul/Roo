@@ -26,7 +26,7 @@ export interface CheckWatchDeps {
   /** Injectable for tests; defaults to readPageText. */
   readText?: (watch: PageWatchRow) => Promise<string>
   now?: () => number
-  /** Ends a fallback fetch still loading (the runner stopping). */
+  /** Ends a read still going (the runner stopping). */
   signal?: AbortSignal
 }
 
@@ -60,6 +60,13 @@ export function selectDueWatches<
     .sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0))
 }
 
+function snapshotOf(rawText: string) {
+  // Capped before hashing so the stored snapshot is exactly what was hashed
+  // and the next diff compares like with like.
+  const content = capText(normalizeText(rawText))
+  return { content, contentHash: hashText(content) }
+}
+
 /**
  * Compares freshly read text with the watch's stored snapshot. Pure, so the
  * change rules (baseline, unchanged, changed) are testable without a page.
@@ -69,10 +76,7 @@ export function compareSnapshot(
   rawText: string,
   checkedAt: number,
 ): Extract<PageWatchCheckOutcome, { ok: true }> {
-  // Capped before hashing so the stored snapshot is exactly what was hashed
-  // and the next diff compares like with like.
-  const content = capText(normalizeText(rawText))
-  const contentHash = hashText(content)
+  const { content, contentHash } = snapshotOf(rawText)
   if (previous.lastContentHash === null) {
     return {
       ok: true,
@@ -111,6 +115,8 @@ async function runCheck(
           selector: target.selector,
           browserSession: deps.browserSession,
           signal: deps.signal,
+          isUnchanged: (text) =>
+            snapshotOf(text).contentHash === target.lastContentHash,
         })
       ).text)
 

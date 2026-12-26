@@ -100,7 +100,11 @@ describe('readPageText when the browser cannot open a tab', () => {
 
 describe('readPageText in the browser', () => {
   /** A browser whose tab ends up showing `href` with `text` after goto. */
-  function browserShowing(href: string, text: string, status = 200) {
+  function browserShowing(
+    href: string,
+    text: string | (() => string),
+    status = 200,
+  ) {
     const closed: number[] = []
     const openedIn: unknown[] = []
     const session = {
@@ -133,7 +137,11 @@ describe('readPageText in the browser', () => {
                     'performance',
                     `return ${expression}`,
                   )(
-                    { body: { innerText: text } },
+                    {
+                      body: {
+                        innerText: typeof text === 'string' ? text : text(),
+                      },
+                    },
                     { href },
                     { getEntriesByType: () => [{ responseStatus: status }] },
                   ),
@@ -147,11 +155,35 @@ describe('readPageText in the browser', () => {
     return { session, closed, openedIn }
   }
 
+  const sleep = async () => {}
+
+  /** A page that shows each text from the given time (ms) after it loaded. */
+  function pageOverTime(texts: Array<[from: number, text: string]>) {
+    let now = 0
+    const { session } = browserShowing(
+      'https://example.com/',
+      () => texts.findLast(([from]) => from <= now)?.[1] ?? '',
+    )
+    const read = async (lastText?: string) => {
+      const { text } = await readPageText({
+        url: 'https://example.com',
+        browserSession: session,
+        isUnchanged: (current) => current === lastText,
+        sleep: async (ms) => {
+          now += ms
+        },
+      })
+      return { text, took: now }
+    }
+    return { read }
+  }
+
   it('reads the page the tab shows', async () => {
     const { session, closed } = browserShowing('https://example.com/', 'Hello')
     const result = await readPageText({
       url: 'https://example.com',
       browserSession: session,
+      sleep,
     })
     expect(result).toEqual({ text: 'Hello', source: 'browser' })
     expect(closed).toEqual([7])
@@ -159,7 +191,11 @@ describe('readPageText in the browser', () => {
 
   it('opens its tab in a normal window when a private one was used last', async () => {
     const { session, openedIn } = browserShowing('https://example.com/', 'Hi')
-    await readPageText({ url: 'https://example.com', browserSession: session })
+    await readPageText({
+      url: 'https://example.com',
+      browserSession: session,
+      sleep,
+    })
     expect(openedIn).toEqual([1])
   })
 
@@ -169,7 +205,11 @@ describe('readPageText in the browser', () => {
   ])('fails instead of returning the text of %s', async (href, text) => {
     const { session, closed } = browserShowing(href, text)
     await expect(
-      readPageText({ url: 'https://example.com', browserSession: session }),
+      readPageText({
+        url: 'https://example.com',
+        browserSession: session,
+        sleep,
+      }),
     ).rejects.toThrow('The page could not be loaded')
     expect(closed).toEqual([7])
   })
@@ -181,8 +221,46 @@ describe('readPageText in the browser', () => {
       502,
     )
     await expect(
-      readPageText({ url: 'https://example.com', browserSession: session }),
+      readPageText({
+        url: 'https://example.com',
+        browserSession: session,
+        sleep,
+      }),
     ).rejects.toThrow('The page answered HTTP 502')
     expect(closed).toEqual([7])
+  })
+
+  it.each([1_000, 2_000, 5_000])(
+    'waits for content that comes %i ms after loading',
+    async (delay) => {
+      const texts: Array<[number, string]> = [
+        [0, 'Loading...'],
+        [delay, 'Price 10'],
+      ]
+      const first = await pageOverTime(texts).read()
+      expect(first.text).toBe('Price 10')
+      const later = await pageOverTime(texts).read('Price 10')
+      expect(later.text).toBe('Price 10')
+      // An earlier check may have kept the placeholder.
+      if (delay <= 2_000) {
+        const after = await pageOverTime(texts).read('Loading...')
+        expect(after.text).toBe('Price 10')
+      }
+    },
+  )
+
+  it('is done sooner with a page that has not changed', async () => {
+    const same = await pageOverTime([[0, 'Price 10']]).read('Price 10')
+    const changed = await pageOverTime([[0, 'Price 12']]).read('Price 10')
+    expect(changed.text).toBe('Price 12')
+    expect(same.took).toBeLessThan(changed.took)
+  })
+
+  it('reads a page that never stops changing', async () => {
+    const clock = Array.from({ length: 200 }, (_, tick): [number, string] => [
+      tick * 500,
+      `Tick ${tick}`,
+    ])
+    expect((await pageOverTime(clock).read()).text).toBe('Tick 60')
   })
 })

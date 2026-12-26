@@ -10,9 +10,9 @@
  * The primary path loads the URL in the user's real browser through the
  * server's CDP-backed BrowserSession (the same one the MCP browser tools use),
  * so pages behind a login are read with the user's cookies. It opens a
- * background tab, waits for the document to finish loading, takes `innerText`
- * of the body or of every element matching `selector`, and always closes the
- * tab again.
+ * background tab, waits for the document to finish loading and its text to stop
+ * changing, takes `innerText` of the body or of every element matching
+ * `selector`, and always closes the tab again.
  *
  * When the browser cannot open that tab right now (disconnected, or no window
  * open) the page is not read at all: BrowserUnavailableError.
@@ -23,6 +23,7 @@
  * and its text must never be compared with text read in the browser.
  */
 
+import type { PageSession } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { MAX_CONTENT_CHARS } from './text-diff'
 import { isReservedWatchTarget } from './watch-input'
@@ -34,8 +35,17 @@ import { isReservedWatchTarget } from './watch-input'
  * loading (watch-runner.ts) instead of failing the check.
  */
 const MAX_FETCH_BYTES = 4 * 1024 * 1024
-/** Lets client-side rendering settle after the load event before reading. */
-const RENDER_SETTLE_MS = 1_500
+/**
+ * After the load event the page is read this often until its text has stopped
+ * changing, because many pages fill in their content only then.
+ */
+const READ_EVERY_MS = 500
+/** How long the text must stay the same when it is what the last check saw. */
+const UNCHANGED_QUIET_MS = 3_000
+/** Longer for any other text: it may be "Loading..." and not the content yet. */
+const CHANGED_QUIET_MS = 8_000
+/** A page that never stops changing (a clock) is read as it is by then. */
+const MAX_SETTLE_MS = 30_000
 
 export type PageTextSource = 'browser' | 'fetch'
 
@@ -64,8 +74,12 @@ export interface ReadPageTextOptions {
   selector?: string | null
   browserSession?: BrowserSession | null
   fetchImpl?: typeof fetch
-  /** Ends the fallback fetch (the runner stopping); there is no timeout. */
+  /** Ends the read (the runner stopping); there is no timeout. */
   signal?: AbortSignal
+  /** Whether a text is what the last check saw; such a page is done sooner. */
+  isUnchanged?: (text: string) => boolean
+  /** Injectable for tests. */
+  sleep?: (ms: number) => Promise<unknown>
 }
 
 export async function readPageText(
@@ -75,7 +89,7 @@ export async function readPageText(
   if (browserSession) {
     const pageId = await openTab(browserSession)
     try {
-      const text = await readInBrowser(browserSession, pageId, url, selector)
+      const text = await readInBrowser(browserSession, pageId, options)
       return { text, source: 'browser' }
     } finally {
       // The tab exists only for this read; leaving it would litter the
@@ -129,19 +143,56 @@ async function signedInWindowId(
   )?.windowId
 }
 
+type PageReading =
+  | { unloaded: true }
+  | { status: number }
+  | { missing: true }
+  | { text: string }
+
 async function readInBrowser(
   browserSession: BrowserSession,
   pageId: number,
-  url: string,
-  selector: string | null | undefined,
+  options: ReadPageTextOptions,
 ): Promise<string> {
+  const { url, selector, signal, isUnchanged, sleep = Bun.sleep } = options
   // goto waits for document.readyState === 'complete'; a background check
   // has no Stop, so browser-core returns control after its default point
-  // even if the page is still loading. Then a short pause lets SPA content
-  // render.
+  // even if the page is still loading.
   await browserSession.nav(pageId).goto(url)
-  await new Promise((resolve) => setTimeout(resolve, RENDER_SETTLE_MS))
   const { session } = await browserSession.pages.getSession(pageId)
+  let reading: PageReading | undefined
+  let quietMs = 0
+  let quietNeededMs = CHANGED_QUIET_MS
+  for (
+    let waitedMs = 0;
+    waitedMs < MAX_SETTLE_MS && quietMs < quietNeededMs;
+    waitedMs += READ_EVERY_MS
+  ) {
+    await sleep(READ_EVERY_MS)
+    signal?.throwIfAborted()
+    const next = await readOnce(session, selector)
+    if (next && 'unloaded' in next) {
+      throw new Error('The page could not be loaded')
+    }
+    quietMs = Bun.deepEquals(next, reading) ? quietMs + READ_EVERY_MS : 0
+    quietNeededMs =
+      next && 'text' in next && isUnchanged?.(next.text)
+        ? UNCHANGED_QUIET_MS
+        : CHANGED_QUIET_MS
+    reading = next
+  }
+  if (!reading) throw new Error('Could not read the page')
+  if ('status' in reading) throw httpStatusError(reading.status)
+  if ('text' in reading) return reading.text
+  if (selector) throw new SelectorNotFoundError(selector)
+  throw new Error('The page has no body to read')
+}
+
+/** What the tab shows now; undefined while it moves on to another document. */
+async function readOnce(
+  session: PageSession['session'],
+  selector: string | null | undefined,
+): Promise<PageReading | undefined> {
   // An unreachable site leaves the tab on Chrome's error page, and one that has
   // not answered yet leaves it on about:blank. Neither is the page's text, so
   // recording it would report a change now and another once the site is back.
@@ -154,33 +205,23 @@ async function readInBrowser(
     const nodes = selector ? Array.from(document.querySelectorAll(selector)) : [document.body];
     const found = nodes.filter(Boolean);
     if (found.length === 0) return { missing: true };
-    return { text: found.map((node) => node.innerText ?? node.textContent ?? '').join('\\n\\n') };
+    return { text: found.map((node) => node.innerText ?? node.textContent ?? '').join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
   })()`
   const result = await session.Runtime.evaluate({
     expression,
     returnByValue: true,
+  }).catch((error: unknown) => {
+    if (/context|navigated/i.test(String(error))) return undefined
+    throw error
   })
-  if (result.exceptionDetails) {
+  if (result?.exceptionDetails) {
     throw new Error(
       result.exceptionDetails.exception?.description ??
         result.exceptionDetails.text ??
         'Could not read the page',
     )
   }
-  const value = result.result?.value as
-    | { unloaded: true }
-    | { status: number }
-    | { missing: true }
-    | { text: string }
-    | undefined
-  if (!value) throw new Error('Could not read the page')
-  if ('unloaded' in value) throw new Error('The page could not be loaded')
-  if ('status' in value) throw httpStatusError(value.status)
-  if ('missing' in value) {
-    if (selector) throw new SelectorNotFoundError(selector)
-    throw new Error('The page has no body to read')
-  }
-  return value.text.slice(0, MAX_CONTENT_CHARS * 2)
+  return result?.result?.value as PageReading | undefined
 }
 
 function httpStatusError(status: number): Error {
