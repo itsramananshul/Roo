@@ -88,24 +88,41 @@ export function urlMatches(pattern: string, url: string | undefined): boolean {
 const normalize = (text: string | undefined) =>
   (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 
+/** What an element on the page is now. */
+export interface LiveIdentity {
+  role: string
+  name: string
+  /** Visible text; undefined for a field, whose text is what was typed. */
+  text?: string
+}
+
+/** Roles whose text is their current value. */
+const VALUE_ROLES = new Set(['combobox', 'searchbox', 'spinbutton', 'textbox'])
+
 /**
  * Whether an element's live accessibility identity is still the recorded
  * one. The role must match; the name must match when one was recorded. A
  * recorded name that was the element's value (a filled textbox) is not
- * required to match, since the value is not part of identity.
+ * required to match, since the value is not part of identity. An element
+ * recorded without a name (a clickable box) must still say the recorded text,
+ * unless that text is a value or the driver reports none to compare.
  */
 export function matchesIdentity(
-  bundle: Pick<LocatorBundle, 'role' | 'name'>,
-  live: { role: string; name: string },
+  bundle: Pick<LocatorBundle, 'role' | 'name' | 'text'>,
+  live: LiveIdentity,
 ): boolean {
   if (bundle.role && live.role && bundle.role !== live.role) return false
-  if (!bundle.name) return true
+  if (!bundle.name) {
+    if (!bundle.text || live.text === undefined) return true
+    if (VALUE_ROLES.has(bundle.role)) return true
+    return normalize(bundle.text) === normalize(live.text)
+  }
   return normalize(bundle.name) === normalize(live.name)
 }
 
 /**
  * The identity of a snapshot ref. A name that Roo took from the element's text
- * is left out: a replay compares with the accessible name, which is empty then.
+ * is left out: the accessible name is empty then, and a replay compares the text.
  */
 export function refIdentity(
   entry: Pick<RefEntry, 'role' | 'name' | 'nameFromText'>,
@@ -186,6 +203,41 @@ export async function axIdentity(
   const role = typeof node.role?.value === 'string' ? node.role.value : ''
   const name = typeof node.name?.value === 'string' ? node.name.value : ''
   return { role, name }
+}
+
+/**
+ * Runs on the element: its visible text as LOCATOR_FN records it, or null for
+ * a field, whose text is a value.
+ */
+const LIVE_TEXT_FN = `function(maxText){
+  var el=this;
+  if(el.isContentEditable||['input','textarea','select'].indexOf(el.localName)>=0)return null;
+  return (el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,maxText);
+}`
+
+/** Live role, name and visible text of one element, for matchesIdentity. */
+export async function liveIdentity(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<LiveIdentity | undefined> {
+  const identity = await axIdentity(session, backendNodeId)
+  if (!identity) return undefined
+  const resolved = await session.DOM.resolveNode({ backendNodeId })
+  const objectId = resolved.object?.objectId
+  if (!objectId) return undefined
+  try {
+    const result = await session.Runtime.callFunctionOn({
+      functionDeclaration: LIVE_TEXT_FN,
+      objectId,
+      returnByValue: true,
+      arguments: [{ value: MAX_TEXT_CHARS }],
+    })
+    if (result.exceptionDetails) return undefined
+    const text = result.result?.value
+    return typeof text === 'string' ? { ...identity, text } : identity
+  } finally {
+    await session.Runtime.releaseObject({ objectId }).catch(() => {})
+  }
 }
 
 /**

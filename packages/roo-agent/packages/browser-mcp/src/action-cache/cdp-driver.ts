@@ -3,7 +3,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { selectInControl } from '../tools/select-widget'
 import type { CachedAction } from './cached-action'
-import { axIdentity, captureLocator, type LocatorBundle } from './locator'
+import { captureLocator, type LocatorBundle, liveIdentity } from './locator'
 import type { LocateStrategy, ReplayDriver } from './replay'
 
 /**
@@ -99,7 +99,7 @@ export function createCdpReplayDriver(
       )
     },
     async identity(backendNodeId) {
-      return axIdentity(await pageSession(), backendNodeId).catch(
+      return liveIdentity(await pageSession(), backendNodeId).catch(
         () => undefined,
       )
     },

@@ -51,10 +51,10 @@ export interface ReplayDriver {
   currentUrl(): Promise<string | undefined>
   /** Elements one locator strategy finds, best first (bounded by the driver). */
   candidates(bundle: LocatorBundle, strategy: LocateStrategy): Promise<number[]>
-  /** Live accessibility role and name of an element. */
+  /** Live accessibility role, name and text of an element. */
   identity(
     backendNodeId: number,
-  ): Promise<{ role: string; name: string } | undefined>
+  ): Promise<{ role: string; name: string; text?: string } | undefined>
   /** Performs the action, on `backendNodeId` for targeted kinds. */
   perform(action: CachedAction, backendNodeId?: number): Promise<void>
   /** A fresh bundle for an element found by a fallback strategy. */
