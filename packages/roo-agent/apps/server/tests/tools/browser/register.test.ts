@@ -1400,6 +1400,8 @@ return 'late'
 
   it('uploads files into a ref-resolved file input', async () => {
     const fake = createFakeServer()
+    const a = import.meta.path
+    const b = join(import.meta.dir, '../sandbox/sandbox.test.ts')
     const uploads: Array<{ ref: string; files: string[] }> = []
     const session = {
       input: () => ({
@@ -1416,24 +1418,24 @@ return 'late'
     const multiple = await fake.handlers.get('upload')?.({
       page: 1,
       ref: 'e12',
-      files: ['/tmp/a.txt', '/tmp/b.txt'],
+      files: [a, b],
     })
     const single = await fake.handlers.get('upload')?.({
       page: 1,
       ref: 'e13',
-      file: '/tmp/c.txt',
+      file: a,
     })
 
     expect(multiple?.isError).toBeFalsy()
     expect(single?.isError).toBeFalsy()
     expect(uploads).toEqual([
-      { ref: 'e12', files: ['/tmp/a.txt', '/tmp/b.txt'] },
-      { ref: 'e13', files: ['/tmp/c.txt'] },
+      { ref: 'e12', files: [a, b] },
+      { ref: 'e13', files: [a] },
     ])
     expect(single?.structuredContent).toEqual({
       page: 1,
       ref: 'e13',
-      files: ['/tmp/c.txt'],
+      files: [a],
       uploaded: 1,
     })
   })
