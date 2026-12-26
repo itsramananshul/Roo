@@ -124,7 +124,7 @@ export async function connectMcpClient(
         type: spec.transport === 'sse' ? 'sse' : 'http',
         url: spec.url,
         headers: spec.headers,
-        fetch: createMcpFetch(),
+        fetch: createMcpFetch(spec.transport),
       },
     })
     const client = await Promise.race([
