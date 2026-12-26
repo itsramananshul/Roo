@@ -6,6 +6,10 @@ import { clearField, pressCombo, typeText } from './keyboard'
 interface KeyEvent {
   type: string
   key?: string
+  code?: string
+  text?: string
+  windowsVirtualKeyCode?: number
+  modifiers?: number
   commands?: string[]
 }
 
@@ -57,5 +61,59 @@ describe('typeText', () => {
     expect(
       events.filter((e) => e.type === 'keyDown').map((e) => e.key),
     ).toEqual(['a', 'Enter', 'b'])
+  })
+
+  // An editor that handles a key itself cancels its keydown (ProseMirror on
+  // Enter). The browser then drops the character that key would have typed,
+  // but a separate `char` event is typed regardless: every new line came twice.
+  it('sends each character with its keydown, not as an event of its own', async () => {
+    const events: KeyEvent[] = []
+    await typeText(fakeSession(events), 'a\nb')
+    expect(events.filter((e) => e.type === 'char')).toEqual([])
+    expect(
+      events.filter((e) => e.type === 'keyDown').map((e) => [e.key, e.text]),
+    ).toEqual([
+      ['a', 'a'],
+      ['Enter', '\r'],
+      ['b', 'b'],
+    ])
+  })
+
+  /** What a field keeps whose keydown handler cancels every key `allows` refuses. */
+  async function typeInto(
+    text: string,
+    allows: (keyCode: number, shift: boolean) => boolean,
+  ): Promise<string> {
+    let held = ''
+    const session = {
+      Input: {
+        dispatchKeyEvent: async (e: KeyEvent) => {
+          const shift = ((e.modifiers ?? 0) & 8) !== 0
+          const cancelled =
+            e.type === 'keyDown' && !allows(e.windowsVirtualKeyCode ?? 0, shift)
+          if (e.text && !cancelled) held += e.text
+        },
+      },
+    } as unknown as ProtocolApi
+    await typeText(session, text)
+    return held
+  }
+
+  it('gets past a field that only takes the key codes of numbers', async () => {
+    const digits = (code: number, shift: boolean) =>
+      !shift && ((code >= 48 && code <= 57) || (code >= 96 && code <= 105))
+    const numeric = (code: number, shift: boolean) =>
+      digits(code, shift) || [8, 9, 46, 110, 188, 189, 190, 191].includes(code)
+    expect(await typeInto('12.50', numeric)).toBe('12.50')
+    expect(await typeInto('-5', numeric)).toBe('-5')
+    expect(await typeInto('03/04/2026', numeric)).toBe('03/04/2026')
+    expect(await typeInto('555-123-4567', numeric)).toBe('555-123-4567')
+    // "$" is Shift and 4: such a field must not take it for a 4.
+    expect(await typeInto('$40', numeric)).toBe('40')
+  })
+
+  it('still types characters that no US key has', async () => {
+    const letters = (code: number) => code >= 65 && code <= 90
+    expect(await typeInto('José', letters)).toBe('José')
   })
 })
