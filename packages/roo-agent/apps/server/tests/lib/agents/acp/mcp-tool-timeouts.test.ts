@@ -91,6 +91,16 @@ describe('isOpenCodeAgent', () => {
       isOpenCodeAgent(custom('my-wrapper acp', { icon: 'opencode' })),
     ).toBe(true)
     expect(isOpenCodeAgent(custom('node opencode-like.js'))).toBe(false)
+    for (const command of [
+      'npx -y opencode-ai@latest acp',
+      'env A=b opencode acp',
+      'pnpm dlx opencode-ai acp',
+      'cmd /c opencode acp',
+      'sh -c "exec opencode acp"',
+    ]) {
+      expect(isOpenCodeAgent(custom(command))).toBe(true)
+    }
+    expect(isOpenCodeAgent(custom('npx other-agent opencode'))).toBe(false)
     expect(isOpenCodeAgent(custom('"unterminated'))).toBe(false)
     expect(isOpenCodeAgent(agent('codex'))).toBe(false)
   })

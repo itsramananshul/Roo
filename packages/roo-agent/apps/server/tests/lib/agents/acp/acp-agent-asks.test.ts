@@ -11,6 +11,7 @@ import { describe, expect, it } from 'bun:test'
 import { join } from 'node:path'
 import { ACP_CANNOT_ASK_MESSAGE } from '../../../../src/lib/agents/acp/acp-agent-runtime'
 import { NOBODY_THERE_MESSAGE } from '../../../../src/lib/agents/acp/agent-permissions'
+import { OPENCODE_CANNOT_ASK_MESSAGE } from '../../../../src/lib/agents/acp/opencode-asking'
 import type { AskStep, Step } from './fixtures/asking-acp-agent'
 import type {
   PermissionPlan,
@@ -245,16 +246,26 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     expect(answersOf(result)).toEqual([])
   }, 60_000)
 
-  it('tells OpenCode to ask before edits and commands', async () => {
-    const result = await probe({
-      command: 'opencode acp',
-      turns: [{ accessMode: 'auto', steps: [] }],
-    })
-    const config = JSON.parse(result.agent[0]?.started?.openCode ?? '{}')
-    expect(config.permission).toEqual({
-      edit: { '*': 'ask' },
-      bash: { '*': 'ask' },
-    })
+  it('starts OpenCode in Auto and Manual only with the plugin that asks', async () => {
+    const start = (accessMode: 'auto' | 'full', loadsPlugin: boolean) =>
+      probe({
+        command: 'opencode acp',
+        loadsPlugin,
+        turns: [{ accessMode, steps: asks('npm test'), user: ['yes'] }],
+      })
+    const [loaded, missing, full] = await Promise.all([
+      start('auto', true),
+      start('auto', false),
+      start('full', false),
+    ])
+    expect(loaded.turns[0]?.questions).toHaveLength(1)
+    expect(loaded.turns[0]?.reply).toBe('[once]')
+    expect(missing.turns[0]?.reply).toContain(OPENCODE_CANNOT_ASK_MESSAGE)
+    expect(missing.agent.map(({ method }) => method)).not.toContain(
+      'session/prompt',
+    )
+    expect(full.turns[0]?.questions).toEqual([])
+    expect(full.agent[0]?.started?.openCode).not.toContain('opencode-asking')
   }, 60_000)
 
   it('does not offer to write files or run commands in its place', async () => {

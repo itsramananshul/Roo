@@ -30,7 +30,7 @@ import {
   mcpToolTimeoutEnv,
   mergeMcpToolTimeoutEnv,
 } from './mcp-tool-timeouts'
-import { withOpenCodeAsking } from './opencode-asking'
+import { type OpenCodeAsking, withOpenCodeAsking } from './opencode-asking'
 import { acpWorkspaceDir, ROO_ACP_INSTRUCTIONS } from './roo-instructions'
 
 export interface BuildAcpAgentPolicyInput {
@@ -65,6 +65,8 @@ export interface AcpAgentPolicy {
   fullAccess: boolean
   /** The CLI mode that asks before a change; unknown for a custom agent. */
   askingMode?: string
+  /** File OpenCode writes once it asks before a change (opencode-asking.ts). */
+  askingReady?: string
 }
 
 export async function buildAcpAgentPolicy(
@@ -76,7 +78,26 @@ export async function buildAcpAgentPolicy(
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.
-  const workspace = acpWorkspaceDir(input.rooDir?.trim() || getDataDir())
+  const rooDir = input.rooDir?.trim() || getDataDir()
+  const workspace = acpWorkspaceDir(rooDir)
+  const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
+  const mcpServers = buildAcpMcpServers({
+    serverPort: input.serverPort,
+    browserToolLeaseToken: input.browserToolLeaseToken,
+    readOnly: input.readOnly,
+    browserContext: input.browserContext,
+    toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
+  })
+  const spawnEnv = buildSpawnEnvironment(input.agent, instructions, accessMode)
+  let openCode: OpenCodeAsking | undefined
+  if (accessMode !== 'full' && isOpenCodeAgent(input.agent)) {
+    openCode = await withOpenCodeAsking({
+      env: spawnEnv ?? {},
+      rooDir,
+      sessionKey,
+      servers: mcpServers.slice(1).map(({ name }) => name),
+    })
+  }
   // Custom agents get a per-agent registry id so two concurrent custom agents
   // with different commands never collide on a shared 'custom' key.
   const adapter =
@@ -92,7 +113,7 @@ export async function buildAcpAgentPolicy(
         : undefined,
     rooDir: input.rooDir,
     resourcesDir: input.resourcesDir,
-    spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
+    spawnEnv: openCode?.env ?? spawnEnv,
   })
 
   const sessionOptions = buildSessionOptions(
@@ -103,16 +124,10 @@ export async function buildAcpAgentPolicy(
   return {
     adapter,
     cwd: expandHome(input.agent.workingDirectory?.trim() || workspace),
-    sessionKey: deriveAcpSessionKey(input.agent.id, input.conversationId),
+    sessionKey,
     agentRegistryOverrides: { [adapter]: launcher.argv },
     ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),
-    mcpServers: buildAcpMcpServers({
-      serverPort: input.serverPort,
-      browserToolLeaseToken: input.browserToolLeaseToken,
-      readOnly: input.readOnly,
-      browserContext: input.browserContext,
-      toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
-    }),
+    mcpServers,
     sessionOptions,
     ...(input.agent.type === 'custom'
       ? { promptInstructions: customInstructions(input.agent, accessMode) }
@@ -122,6 +137,7 @@ export async function buildAcpAgentPolicy(
     ...(accessMode !== 'full' && input.agent.type !== 'custom'
       ? { askingMode: ASKING_MODES[input.agent.type] }
       : {}),
+    ...(openCode ? { askingReady: openCode.ready } : {}),
   }
 }
 
@@ -176,11 +192,7 @@ function buildSpawnEnvironment(
   const timeoutEnv = mcpToolTimeoutEnv(agent)
 
   if (agent.type === 'custom') {
-    const merged = mergeMcpToolTimeoutEnv(timeoutEnv, agent.customConfig?.env)
-    const env =
-      accessMode !== 'full' && isOpenCodeAgent(agent)
-        ? withOpenCodeAsking(merged)
-        : merged
+    const env = mergeMcpToolTimeoutEnv(timeoutEnv, agent.customConfig?.env)
     return Object.keys(env).length > 0 ? env : undefined
   }
 

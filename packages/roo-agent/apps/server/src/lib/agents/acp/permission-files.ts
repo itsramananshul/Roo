@@ -55,8 +55,8 @@ export function fileSteps(facts: FileFacts): FileStep[] {
   }
   if (target) add({ action: usual, path: nameOf(target) })
   for (const item of facts.content) {
-    const named =
-      isRecord(item) && item.type === 'diff' ? text(item.path) : undefined
+    if (!isRecord(item) || item.type !== 'diff') continue
+    const named = text(item.path)
     if (!named) continue
     const path = nameOf(named)
     const action =

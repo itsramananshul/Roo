@@ -13,6 +13,7 @@
  */
 
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { pluginOf } from './opencode-host'
 
 export interface AskStep {
   toolCall: Record<string, unknown>
@@ -53,6 +54,13 @@ log({
     openCode: process.env.OPENCODE_CONFIG_CONTENT,
   },
 })
+
+// OpenCode loads its plugins while it starts.
+if (process.env.ASKING_LOADS_PLUGIN) {
+  const content = process.env.OPENCODE_CONFIG_CONTENT
+  const { plugin, options } = await pluginOf(content)
+  await (await plugin.server({}, options)).config({})
+}
 
 function update(sessionId: string, value: Record<string, unknown>): void {
   send({
