@@ -85,6 +85,7 @@ describe('phone page document', () => {
     render([{ ...approval, id: 'b', incomplete: true }])
     expect(box.innerHTML).toContain('data-act="deny"')
     expect(box.innerHTML).not.toContain('data-act="approve"')
+    expect(box.innerHTML).toContain('so it cannot be approved')
   })
 
   it('keeps the bearer token out of URLs', () => {

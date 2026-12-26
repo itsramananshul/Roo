@@ -97,4 +97,5 @@ it('has no Approve for a question that is cut off', async () => {
   await mountTree(createElement(AskUserCards))
   expect(button('Approve')).toBeUndefined()
   expect(button('Deny')).toBeDefined()
+  expect(document.body.textContent).toContain('so it cannot be approved')
 })

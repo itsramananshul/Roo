@@ -2188,6 +2188,7 @@ ${REMOTE_STREAM_SCRIPT}
         html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '"></textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="skip">Skip</button><button type="button" class="b-primary" data-act="send">Send answer</button></div>';
       } else if (r.kind === 'approval') {
+        if (r.incomplete) html += '<div class="ask-help">Too long to show in full, so it cannot be approved.</div>';
         html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button>' +
           (r.incomplete ? '' : '<button type="button" class="b-primary" data-act="approve">Approve</button>') + '</div>';
