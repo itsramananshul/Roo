@@ -41,6 +41,7 @@ import {
   clearGoal,
   finishGoal,
   GOAL_CONTINUE_MESSAGE,
+  type GoalState,
   getGoal,
   goalOutcomeFromText,
   hydrateGoal,
@@ -397,6 +398,8 @@ export class ChatService {
   private readonly incognitoConversations = new Set<string>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
+  /** The goal the current ACP turn was given in its prompt, if any. */
+  private readonly acpTurnGoals = new Map<string, GoalState>()
   /**
    * The access mode of each conversation this process has worked in. Only a
    * pick (setAccessMode) widens it; a message or a resumed run keeps it or
@@ -1934,10 +1937,12 @@ export class ChatService {
 
   /**
    * ACP agents have no goal tools, so they report the terminal state in their
-   * final message instead.
+   * final message instead. It counts only for the goal the turn was given: the
+   * user may have set a new one while the agent was finishing the old.
    */
   private settleAcpGoalFromText(request: HydratedChatRequest): void {
-    if (getGoal(request.conversationId)?.status !== 'active') return
+    const goal = activeGoal(request.conversationId)
+    if (!goal || goal !== this.acpTurnGoals.get(request.conversationId)) return
     const lastText = this.lastAcpAssistantText(request as AcpChatRequest)
     const outcome = lastText ? goalOutcomeFromText(lastText) : undefined
     if (outcome) {
@@ -2763,6 +2768,7 @@ export class ChatService {
     this.runTargets.delete(conversationId)
     this.incognitoConversations.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
+    this.acpTurnGoals.delete(conversationId)
     this.savedAs.delete(conversationId)
     this.latestSaves.delete(conversationId)
     this.unsaved.delete(conversationId)
@@ -2872,9 +2878,9 @@ export class ChatService {
       : userContent
     // ACP agents have no goal tools, so the standing goal travels in the prompt
     // and the agent reports the terminal state in its final text.
-    const activeGoalText = activeGoal(request.conversationId)?.text
-    const promptText = activeGoalText
-      ? `${promptBase}\n\n<goal>\n${activeGoalText}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
+    const goal = activeGoal(request.conversationId)
+    const promptText = goal
+      ? `${promptBase}\n\n<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".\n</goal>`
       : promptBase
     // Stopped while it was prepared: the chat may already hold later messages.
     abortSignal.throwIfAborted()
@@ -2912,6 +2918,8 @@ export class ChatService {
     this.acpConversationAgents.set(request.conversationId, agent.id)
     // The goal outcome is read only from replies after this message.
     this.acpTurnStarts.set(request.conversationId, messageId)
+    if (goal) this.acpTurnGoals.set(request.conversationId, goal)
+    else this.acpTurnGoals.delete(request.conversationId)
     const promptMessages = withUndeliveredPromptText(history).map((message) =>
       message.id === messageId
         ? {

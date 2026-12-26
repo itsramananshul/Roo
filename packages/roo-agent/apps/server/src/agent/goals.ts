@@ -118,6 +118,9 @@ export async function hydrateGoal(
       .from(conversationGoals)
       .where(eq(conversationGoals.conversationId, conversationId))
       .limit(1)
+    // Set or loaded meanwhile: a turn may already work on that one.
+    const newer = states.get(conversationId)
+    if (newer) return newer
     const row = rows[0]
     if (!row) return undefined
     const goal: GoalState = {
@@ -188,19 +191,34 @@ function sentinel(payload: Record<string, unknown>) {
   }
 }
 
+/** The goal the current model step was given, or none. */
+export interface GoalStep {
+  goal?: GoalState
+}
+
 /**
  * Tools that end a goal. Always registered so a goal set after the agent
  * session was created still has them; without an active goal they explain
- * themselves and change nothing.
+ * themselves and change nothing. Neither do they end a goal that `step` was
+ * not given: the user may set a new one while the model still finishes the old.
  */
-export function buildGoalToolSet(conversationId: string): ToolSet {
+export function buildGoalToolSet(
+  conversationId: string,
+  step: GoalStep,
+): ToolSet {
   const terminal = (
     status: Exclude<GoalStatus, 'active' | 'paused'>,
-    text: string | undefined,
     message: string | undefined,
   ) => {
-    if (!text) {
+    const goal = activeGoal(conversationId)
+    if (!goal) {
       return sentinel({ type: 'goal_ignored', reason: 'no goal is set' })
+    }
+    if (goal !== step.goal) {
+      return sentinel({
+        type: 'goal_ignored',
+        reason: 'the user has set a new goal, which is not finished yet',
+      })
     }
     finishGoal(conversationId, status, message)
     return sentinel({ type: 'goal_finished', status, message })
@@ -215,10 +233,7 @@ export function buildGoalToolSet(conversationId: string): ToolSet {
           .string()
           .describe('One or two lines describing the verified outcome.'),
       }),
-      execute: async (args) => {
-        const goal = activeGoal(conversationId)
-        return terminal('complete', goal?.text, args.summary)
-      },
+      execute: async (args) => terminal('complete', args.summary),
       toModelOutput: ({ output }) => ({
         type: 'text',
         value:
@@ -235,10 +250,7 @@ export function buildGoalToolSet(conversationId: string): ToolSet {
             'Exactly what the user has to do for the goal to continue.',
           ),
       }),
-      execute: async (args) => {
-        const goal = activeGoal(conversationId)
-        return terminal('blocked', goal?.text, args.reason)
-      },
+      execute: async (args) => terminal('blocked', args.reason),
       toModelOutput: ({ output }) => ({
         type: 'text',
         value:

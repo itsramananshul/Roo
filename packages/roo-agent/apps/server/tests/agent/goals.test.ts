@@ -5,10 +5,13 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import { createAgentPrepareStep } from '../../src/agent/ai-sdk-agent'
 import {
   activeGoal,
+  buildGoalToolSet,
   clearGoal,
   finishGoal,
+  type GoalStep,
   getGoal,
   goalOutcomeFromText,
   pauseGoal,
@@ -82,6 +85,42 @@ describe('conversation goals', () => {
 
   it('reports a finished goal only when it was already active', () => {
     expect(finishGoal('goal-never-set', 'complete')).toBeUndefined()
+  })
+})
+
+describe('goal tools', () => {
+  it('end only the goal the model step was given', async () => {
+    const id = 'goal-replaced'
+    const goalStep: GoalStep = {}
+    const nextStep = createAgentPrepareStep({
+      conversationId: id,
+      instructions: '',
+      instructionsForGoal: (goal) => goal,
+      goalStep,
+      prepareMessages: (messages) => messages,
+      compact: ({ messages }) => ({ messages }),
+    })
+    const complete = (summary: string) =>
+      buildGoalToolSet(id, goalStep).goal_complete?.execute?.(
+        { summary },
+        {} as never,
+      )
+
+    setGoal(id, 'A')
+    await nextStep({ messages: [] } as never)
+    setGoal(id, 'B')
+    expect(JSON.stringify(await complete('A is done'))).toContain(
+      'goal_ignored',
+    )
+    expect(getGoal(id)).toMatchObject({ text: 'B', status: 'active' })
+
+    await nextStep({ messages: [] } as never)
+    await complete('B is done')
+    expect(getGoal(id)).toMatchObject({
+      status: 'complete',
+      message: 'B is done',
+    })
+    clearGoal(id)
   })
 })
 

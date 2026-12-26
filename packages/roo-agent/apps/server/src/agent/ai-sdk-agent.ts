@@ -34,7 +34,7 @@ import {
   CurrentPage,
   mcpComputerRunner,
 } from './computer-use'
-import { activeGoal, buildGoalToolSet } from './goals'
+import { activeGoal, buildGoalToolSet, type GoalStep } from './goals'
 import {
   buildInternalBrowserMcpSpec,
   buildMcpServerSpecs,
@@ -163,6 +163,8 @@ export function createAgentPrepareStep(input: {
   conversationId: string
   instructions: string
   instructionsForGoal: (goal: string) => string
+  /** Told which goal each step is given, for the goal tools. */
+  goalStep?: GoalStep
   prepareMessages: (messages: ModelMessage[]) => ModelMessage[]
   drainSteers?: () => string[]
   compact: (
@@ -181,7 +183,9 @@ export function createAgentPrepareStep(input: {
       ),
     )
     const result = await input.compact({ ...options, messages })
-    const goal = activeGoal(input.conversationId)?.text
+    const current = activeGoal(input.conversationId)
+    if (input.goalStep) input.goalStep.goal = current
+    const goal = current?.text
     if (goal !== goalText) {
       goalText = goal
       goalInstructions = goal
@@ -382,6 +386,7 @@ export class AiSdkAgent {
         'filesystem_write' in filesystemTools
           ? config.resolvedConfig.workingDir
           : undefined
+      const goalStep: GoalStep = {}
       const tools = {
         ...browserTools,
         ...externalMcpTools,
@@ -393,7 +398,7 @@ export class AiSdkAgent {
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),
-        ...buildGoalToolSet(config.resolvedConfig.conversationId),
+        ...buildGoalToolSet(config.resolvedConfig.conversationId, goalStep),
         // Models trained on computer use get their provider's tool in place
         // of the generic `computer`; it still runs through /mcp.
         ...buildComputerUseToolSet({
@@ -481,6 +486,7 @@ export class AiSdkAgent {
         instructions,
         instructionsForGoal: (goal) =>
           buildSystemPrompt({ ...promptOptions, goal }),
+        goalStep,
         prepareMessages: (messages) => {
           const normalized = normalizeMessagesForModel(
             messages,
