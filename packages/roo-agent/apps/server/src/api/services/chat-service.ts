@@ -285,6 +285,8 @@ export class ChatService {
    * whole row, so these are put back around them.
    */
   private readonly sharedHistory = new Map<string, UIMessage[]>()
+  /** What each conversation's latest run went to, for a view that joins it. */
+  private readonly runTargets = new Map<string, ChatRequest['target']>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
 
@@ -365,6 +367,7 @@ export class ChatService {
         const publishTranscript = (messages: UIMessage[]) =>
           updateMessages(this.fullTranscript(request.conversationId, messages))
         publish = publishTranscript
+        this.runTargets.set(request.conversationId, request.target)
         admittedRunId = runId
         onAdmitted?.()
         // Recorded before any model work, so a restart from here on finds it.
@@ -966,8 +969,14 @@ export class ChatService {
 
   async getRunSnapshot(
     conversationId: string,
-  ): Promise<ConversationRunSnapshot | undefined> {
-    return await this.conversationRuns.getPreparedSnapshot(conversationId)
+  ): Promise<
+    (ConversationRunSnapshot & { target?: ChatRequest['target'] }) | undefined
+  > {
+    const snapshot =
+      await this.conversationRuns.getPreparedSnapshot(conversationId)
+    return (
+      snapshot && { ...snapshot, target: this.runTargets.get(conversationId) }
+    )
   }
 
   runningConversationIds(): string[] {
@@ -1602,6 +1611,7 @@ export class ChatService {
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
     this.sharedHistory.delete(conversationId)
+    this.runTargets.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.

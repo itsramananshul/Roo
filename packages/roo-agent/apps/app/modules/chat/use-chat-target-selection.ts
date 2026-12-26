@@ -162,6 +162,8 @@ export function useChatTargetSelection() {
     agents,
     chatTargets,
     providerOptions,
+    /** What a new chat runs on. */
+    defaultChatTarget,
     selectedChatTarget,
     selectedChatTargetRef,
     selectedProvider,
