@@ -554,4 +554,5 @@ features:
   windows-launcher:
     description: "fix: open Roo through Roo.exe on Windows"
     files:
+      - chrome/browser/win/jumplist_updater.cc
       - chrome/installer/util/shell_util.cc
