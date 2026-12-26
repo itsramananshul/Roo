@@ -139,6 +139,13 @@ export async function resolveWorkspaceWritePath(
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
 
+  // Also "not found": a link whose target does not exist yet. Writing would
+  // follow it and create that file, wherever it is.
+  const link = await lstat(candidate).catch(() => null)
+  if (link?.isSymbolicLink()) {
+    throw new Error('Path is a link to a file that does not exist.')
+  }
+
   const parent = await findExistingParent(root, candidate)
   const canonicalParent = await realpath(parent)
   assertInsideWorkspace(root, canonicalParent)
