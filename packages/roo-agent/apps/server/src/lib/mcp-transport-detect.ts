@@ -25,6 +25,11 @@ interface CachedTransport {
 
 const transportCache = new Map<string, CachedTransport>()
 
+/** Drops a remembered transport, which a failed connection puts in doubt. */
+export function forgetMcpTransport(url: string): void {
+  transportCache.delete(url)
+}
+
 export async function detectMcpTransport(
   url: string,
 ): Promise<McpTransportType> {

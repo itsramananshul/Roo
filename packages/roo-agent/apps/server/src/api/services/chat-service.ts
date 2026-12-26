@@ -42,6 +42,7 @@ import {
   pauseGoal,
   setGoal,
 } from '../../agent/goals'
+import { McpServerRetry } from '../../agent/mcp-server-retry'
 import {
   closeUnfinishedToolParts,
   dropEmptyTextParts,
@@ -937,6 +938,22 @@ export class ChatService {
       !!prior &&
       !isDeepStrictEqual(prior.modelConfig, sessionModelConfig(agentConfig))
 
+    // An agent reads the tools of a custom MCP server once, when it is built,
+    // so one that did not connect then is looked for again on each message.
+    const customMcpUrls = new Set(
+      request.browserContext?.customMcpServers?.map((server) => server.url),
+    )
+    const missingMcpServers =
+      session?.agent.missingMcpServers?.filter((url) =>
+        customMcpUrls.has(url),
+      ) ?? []
+    let connectableMcpServers: string[] = []
+    if (session && missingMcpServers.length > 0) {
+      session.mcpServerRetry ??= new McpServerRetry()
+      connectableMcpServers =
+        await session.mcpServerRetry.findConnectable(missingMcpServers)
+    }
+
     // One rebuild reflects every change, because rebuildSession reads the
     // current agentConfig, mcpServerKey, and request.
     if (
@@ -944,7 +961,8 @@ export class ChatService {
       (mcpChanged ||
         workspaceChanged ||
         accessModeChanged ||
-        modelConfigChanged)
+        modelConfigChanged ||
+        connectableMcpServers.length > 0)
     ) {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
@@ -952,12 +970,14 @@ export class ChatService {
         workspaceChanged,
         accessModeChanged,
         modelConfigChanged,
+        connectableMcpServerCount: connectableMcpServers.length,
       })
       session = await this.rebuildSession(
         session,
         request,
         agentConfig,
         mcpServerKey,
+        missingMcpServers.filter((url) => !connectableMcpServers.includes(url)),
       )
     }
 
@@ -966,6 +986,12 @@ export class ChatService {
     // changes several inputs still tells the model about each of them.
     if (mcpChanged && prior) {
       contextChanges.push(describeMcpChange(prior.mcpServerKey, mcpServerKey))
+    }
+    const connectedMcpServers = connectableMcpServers.filter(
+      (url) => !session?.agent.missingMcpServers.includes(url),
+    )
+    if (connectedMcpServers.length > 0) {
+      contextChanges.push(describeMcpChange('', connectedMcpServers.join(',')))
     }
     if (workspaceChanged && prior) {
       contextChanges.push(
@@ -2205,6 +2231,7 @@ export class ChatService {
     request: ChatRequest,
     agentConfig: ResolvedAgentConfig,
     mcpServerKey: string,
+    skipMcpServers: string[],
   ): Promise<AgentSession> {
     const previousMessages = session.agent.messages
     // The old capability stops authorizing calls before the replacement agent
@@ -2229,14 +2256,16 @@ export class ChatService {
       agentConfig,
       browserContext,
       outputFileAccess,
-      { currentPageId: session.agent.currentPageId },
+      { currentPageId: session.agent.currentPageId, skipMcpServers },
     )
+    session.mcpServerRetry?.rebuilt(agent.missingMcpServers)
     const newSession: AgentSession = {
       agent,
       browserToolLease,
       scheduledPageId: session.scheduledPageId,
       browserContext,
       mcpServerKey,
+      mcpServerRetry: session.mcpServerRetry,
       workingDir: request.userWorkingDir,
       accessMode: agentConfig.accessMode ?? 'full',
       modelConfig: sessionModelConfig(agentConfig),
@@ -2255,7 +2284,7 @@ export class ChatService {
     agentConfig: ResolvedAgentConfig,
     browserContext: BrowserContext | undefined,
     outputFileAccess: BrowserOutputFileAccess,
-    replaced: Pick<AiSdkAgentConfig, 'currentPageId'> = {},
+    replacing: Pick<AiSdkAgentConfig, 'currentPageId' | 'skipMcpServers'> = {},
   ): Promise<{ agent: AiSdkAgent; browserToolLease: BrowserToolLease }> {
     const browserToolLease = this.deps.browserMcp.createLease({
       conversationId: agentConfig.conversationId,
@@ -2274,7 +2303,7 @@ export class ChatService {
         rooId: this.deps.rooId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
-        ...replaced,
+        ...replacing,
         // Steering queue for this conversation. The agent drains it at each
         // model step, so a message typed mid-run reaches the model immediately.
         // The drained text is also recorded on the session so it can be merged

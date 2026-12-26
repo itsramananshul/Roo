@@ -6,6 +6,7 @@ import { ROO_TOOL_LEASE_HEADER } from '../lib/browser-tool-lease'
 import { logger } from '../lib/logger'
 import {
   detectMcpTransport,
+  forgetMcpTransport,
   type McpTransportType,
 } from '../lib/mcp-transport-detect'
 
@@ -26,11 +27,15 @@ export interface InternalBrowserMcpSpecInput {
 
 export interface McpServerSpecDeps {
   browserContext?: BrowserContext
+  /** URLs of custom servers to leave out. */
+  skipMcpServers?: readonly string[]
 }
 
 export interface McpClientBundle {
   clients: Array<{ close(): Promise<void> }>
   tools: ToolSet
+  /** URLs of the optional servers that did not connect. */
+  unavailable: string[]
 }
 
 /** Builds the sole production browser-tool connection used by Roo chat. */
@@ -63,8 +68,10 @@ export async function buildMcpServerSpecs(
 ): Promise<McpServerSpec[]> {
   const specs: McpServerSpec[] = []
 
-  if (deps.browserContext?.customMcpServers?.length) {
-    const servers = deps.browserContext.customMcpServers
+  const servers = (deps.browserContext?.customMcpServers ?? []).filter(
+    (server) => !deps.skipMcpServers?.includes(server.url),
+  )
+  if (servers.length > 0) {
     logger.debug('Resolving custom MCP server transports', {
       count: servers.length,
       serverNames: servers.map((server) => server.name),
@@ -176,8 +183,17 @@ export async function connectMcpClient(
         cause: error,
       })
     }
+    forgetMcpTransport(spec.url)
     return null
   }
+}
+
+/** Whether a custom MCP server connects and lists its tools now. */
+export async function canConnectMcpServer(url: string): Promise<boolean> {
+  const transport = await detectMcpTransport(url)
+  const connected = await connectMcpClient({ name: 'custom', url, transport })
+  void connected?.client.close().catch(() => undefined)
+  return connected !== null
 }
 
 /** Connects MCP servers and returns their merged toolset. */
@@ -215,10 +231,13 @@ export async function createMcpClients(
   const results = settled.flatMap((result) =>
     result.status === 'fulfilled' ? [result.value] : [],
   )
-  for (const result of results) {
+  const unavailable: string[] = []
+  for (const [index, result] of results.entries()) {
     if (result) {
       clients.push(result.client)
       tools = { ...tools, ...result.tools }
+    } else {
+      unavailable.push(specs[index].url)
     }
   }
   if (specs.length > 0) {
@@ -229,5 +248,5 @@ export async function createMcpClients(
     })
   }
 
-  return { clients, tools }
+  return { clients, tools, unavailable }
 }
