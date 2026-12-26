@@ -167,9 +167,9 @@ describe('a daily task on a journey', () => {
     )
     expect(west.runs).toEqual(['6-10 14:00', '6-11 14:00'])
     const east = await live(...task, sleep(13), zone(TOKYO), start, wait(4))
-    // 23:00 in New York is 12:00 on June 11 in Tokyo.
-    expect(east.runs).toEqual(['6-11 14:00'])
-    expect(east.errors).toHaveLength(1)
+    // 23:00 in New York is 12:00 on June 11 in Tokyo: made up for on landing.
+    expect(east.runs).toEqual(['6-11 12:00', '6-11 14:00'])
+    expect(east.errors).toEqual([])
     const late = await live(...task, sleep(1), zone(LONDON), start, wait(4))
     // 16:00 in London.
     expect(late.runs).toEqual(['6-10 16:00'])
@@ -281,6 +281,74 @@ describe('a daily task on a journey', () => {
         (_, i) => `6-${first + i}`,
       )
       expect(days, where).toEqual(all)
+    }
+  }, 60_000)
+})
+
+describe('a daily task that was missed', () => {
+  /** Ways to find out: Roo looks, an old alarm goes off, or Roo is opened. */
+  const WAYS = [look, wait(0), start]
+  /** From 13:00 in New York on June 10. */
+  const missed = (hours: number, to: string, way: Step, ...then: Step[]) =>
+    live(...task, wait(3), sleep(hours), zone(to), way, ...then, wait(24))
+
+  it.each([
+    ['12:00 the next day', 23, NEW_YORK, ['6-11 12:00', '6-11 14:00']],
+    ['a flight west, 09:00', 23, LOS_ANGELES, ['6-11 09:00', '6-11 14:00']],
+    ['a flight west, same day', 8, LOS_ANGELES, ['6-10 18:00', '6-11 14:00']],
+    ['a flight west, 16:00', 30, LOS_ANGELES, ['6-11 16:00', '6-12 14:00']],
+    ['a flight east, 12:00', 18, LONDON, ['6-11 12:00', '6-11 14:00']],
+    ['three days', 71, LOS_ANGELES, ['6-13 09:00', '6-13 14:00']],
+  ])('is caught up once: %s', async (_name, hours, to, expected) => {
+    for (const way of WAYS) {
+      const { runs, errors, notifications } = await missed(hours, to, way)
+      expect({ runs, errors, notifications }).toEqual({
+        runs: expected,
+        errors: [],
+        notifications: [],
+      })
+    }
+  })
+
+  it('has one run when its next time is only minutes away', async () => {
+    for (const way of WAYS) {
+      for (const [hours, to] of [
+        [24.75, NEW_YORK],
+        [27.75, LOS_ANGELES],
+      ] as const) {
+        const { runs, errors } = await missed(hours, to, way)
+        expect(runs).toEqual(['6-11 14:00'])
+        expect(errors).toEqual([])
+      }
+      // Closed again before that time came.
+      const { runs } = await missed(24.75, NEW_YORK, way, sleep(2), start)
+      expect(runs).toEqual(['6-11 15:45', '6-12 14:00'])
+    }
+  })
+
+  it('goes on every day after flights and nights, without a flood', async () => {
+    let seed = 13
+    const random = (below: number) => {
+      seed = (seed * 48_271) % 2_147_483_647
+      return seed % below
+    }
+    const zones = [NEW_YORK, LOS_ANGELES, HONOLULU, LONDON, TOKYO]
+    for (let journey = 0; journey < 60; journey++) {
+      const steps: Step[] = []
+      let days = 0
+      for (let leg = 0; leg < 8; leg++) {
+        const [slept, awake] = [random(80) / 2, random(40) / 2]
+        days += (slept + awake) / 24
+        steps.push(sleep(slept), zone(zones[random(zones.length)]))
+        steps.push(WAYS[random(3)], wait(awake))
+      }
+      const { runs, errors } = await live(...task, ...steps, wait(72))
+      const where = JSON.stringify({ steps, runs, errors })
+      const [before, last] = runs.slice(-2).map((run) => run.split(/[- ]/))
+      expect([before[2], last[2]], where).toEqual(['14:00', '14:00'])
+      expect(Number(last[1]) - Number(before[1]), where).toBe(1)
+      // One for each day at most, and a flight can add one.
+      expect(runs.length + errors.length, where).toBeLessThan(days + 3 + 2)
     }
   }, 60_000)
 })
