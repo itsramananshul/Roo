@@ -28,7 +28,7 @@ import { createReadTool } from '../tools/filesystem/read'
 import { buildMacAppsToolSet } from '../tools/mac-apps/ai-sdk-tools'
 import { buildSandboxToolSet } from '../tools/sandbox/ai-sdk-tools'
 import { createCompactionPrepareStep, type StepWithUsage } from './compaction'
-import { CHARS_PER_TOKEN } from './compaction/tokens'
+import { CHARS_PER_TOKEN } from './compaction/text-weight'
 import {
   buildComputerUseToolSet,
   CurrentPage,
@@ -468,7 +468,7 @@ export class AiSdkAgent {
                   CHARS_PER_TOKEN,
               ),
             }
-          : {}),
+          : { fullRequestTokens: fitted.fullRequestTokens }),
       })
       const normalizationOptions = getMessageNormalizationOptions(
         config.resolvedConfig,

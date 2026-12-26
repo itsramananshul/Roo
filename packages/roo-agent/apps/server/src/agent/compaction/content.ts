@@ -141,7 +141,7 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
             break
           case 'file-url':
           case 'image-url':
-            chars += part.url.length
+            chars += textWeight(part.url)
             break
           case 'file-id':
           case 'image-file-id':
