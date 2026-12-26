@@ -42,6 +42,25 @@ describe('scheduled slots', () => {
   })
 })
 
+describe('slots of a task that was edited or resumed', () => {
+  it('counts whole intervals from then, like its new alarm', () => {
+    const resumedAt = new Date(2026, 0, 3, 10, 0).getTime()
+    const daylong = job({
+      scheduleType: 'hourly',
+      scheduleTime: undefined,
+      scheduleInterval: 24,
+      homeSince: new Date(resumedAt).toISOString(),
+    })
+    const start = (at: Date) => slotStart(scheduledSlot(daylong, at) ?? '')
+
+    expect(start(new Date(2026, 0, 3, 12, 0))).toBe(resumedAt)
+    expect(start(new Date(2026, 0, 4, 9, 59))).toBe(resumedAt)
+    expect(start(new Date(2026, 0, 4, 10, 0))).toBe(resumedAt + 86_400_000)
+    // A retry of a run from before it.
+    expect(start(new Date(2026, 0, 3, 9, 0))).toBe(resumedAt - 86_400_000)
+  })
+})
+
 describe('slot claims', () => {
   it('lets only the first of the alarm and the catch-up run a missed slot', () => {
     const claims = createSlotClaims()

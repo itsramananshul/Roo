@@ -9,13 +9,15 @@ const JOB = 'job-1'
 const GRACE_MS = 20
 let now = 0
 let home: string | null = null
+let homeSince: number | null = null
 const rows = new Map<string, ScheduledJobRunRow>()
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
   now = 0
   const claims = new RunClaims({
     jobs: {
-      get: async () => ({ id: JOB, homeProfileId: home }) as ScheduledJobRow,
+      get: async () =>
+        ({ id: JOB, homeProfileId: home, homeSince }) as ScheduledJobRow,
       adopt: async (_id, profileId) => {
         home ??= profileId
       },
@@ -61,6 +63,7 @@ const open = (claims: RunClaims, profile: string, ownSetup = false) =>
 
 beforeEach(() => {
   home = null
+  homeSince = null
   rows.clear()
 })
 
@@ -180,6 +183,46 @@ describe('scheduled run claims', () => {
     expect((await claims.claim(claim('b', { slot: 'daily-2' }))).state).toBe(
       'granted',
     )
+  })
+
+  it('gives nobody an occurrence from before the task was set up', async () => {
+    home = 'a'
+    homeSince = 5_000
+    const claims = setUp()
+    const disconnect = open(claims, 'a')
+    const due = (profile: string, slotStart: number, more = {}) =>
+      claims.claim(
+        claim(profile, { slot: `60m-${slotStart}`, slotStart, ...more }),
+      )
+    for (const patient of [true, false]) {
+      expect((await due('b', 5_000, { patient })).state).toBe('done')
+      expect((await due('b', 4_000, { patient })).state).toBe('done')
+      expect((await due('a', 4_000, { patient })).state).toBe('done')
+    }
+    // A retry belongs to a run that was due.
+    expect((await due('a', 3_000, { attempt: 2 })).state).toBe('granted')
+    expect((await due('b', 5_001)).state).toBe('busy')
+    expect((await due('a', 5_001)).state).toBe('granted')
+    // Its profile being closed does not make one due either.
+    disconnect()
+    expect((await due('b', 5_000)).state).toBe('done')
+    expect((await due('b', 6_000)).state).toBe('granted')
+  })
+
+  it('hands over a run that was going when the task was edited', async () => {
+    home = 'a'
+    const claims = setUp()
+    const disconnect = open(claims, 'a')
+    const mine = claim('a', { slotStart: 1_000 })
+    await claims.claim(mine)
+    homeSince = 2_000
+    disconnect()
+    await Bun.sleep(GRACE_MS * 2)
+    expect(await claims.claim(claim('b', { slotStart: 1_000 }))).toMatchObject({
+      state: 'granted',
+      resumed: true,
+      run: { runId: mine.runId },
+    })
   })
 
   it('waits for that profile to open just after a start', async () => {

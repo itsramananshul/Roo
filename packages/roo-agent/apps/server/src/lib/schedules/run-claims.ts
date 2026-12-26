@@ -41,6 +41,8 @@ export interface RunClaim extends WorkerIdentity, RunIdentity {
   jobId: string
   /** The scheduled occurrence; absent for a run the user started. */
   slot?: string
+  /** When that occurrence began. */
+  slotStart?: number
   /** This profile asks again before the occurrence is over, so it can wait. */
   patient?: boolean
 }
@@ -55,7 +57,7 @@ export type ClaimAnswer =
     }
   /** Another profile has it, or should have it first. Ask again later. */
   | { state: 'busy' }
-  /** It ran, or a newer occurrence replaced it. */
+  /** It ran, a newer occurrence replaced it, or it is not due after an edit. */
   | { state: 'done' }
 
 export interface RunOutcome {
@@ -81,6 +83,13 @@ interface LiveRun {
   workerId: string
   jobId: string
   slot?: string
+}
+
+/** Where a job runs when that profile is open. */
+interface Home {
+  profileId: string
+  /** When the job was last set up there; null if that is not known. */
+  since: number | null
 }
 
 interface Worker extends WorkerIdentity {
@@ -206,7 +215,7 @@ export class RunClaims {
     this.occurrences.delete(jobId)
   }
 
-  private decide(claim: RunClaim, home: string | null): ClaimAnswer {
+  private decide(claim: RunClaim, home: Home | null): ClaimAnswer {
     const { runId, conversationId, startedAt, attempt } = claim
     const run = { runId, conversationId, startedAt, attempt }
     const slots = this.slotsOf(claim.jobId)
@@ -233,6 +242,7 @@ export class RunClaims {
       }
       run.attempt = known.run.attempt + 1
     } else {
+      if (this.cameBeforeSetUp(claim, home)) return { state: 'done' }
       if (this.shouldWaitForAnother(claim, home)) return { state: 'busy' }
       // A new occurrence replaces whatever is left of the ones before it.
       this.finishIdle(slots, 'retrying', 'lost')
@@ -270,19 +280,38 @@ export class RunClaims {
    */
   private async homeOf(
     claim: Pick<RunClaim, 'jobId' | 'slot' | 'profileId' | 'ownSetup'>,
-  ): Promise<string | null> {
+  ): Promise<Home | null> {
     if (!claim.slot) return null
     const job = await this.deps.jobs.get(claim.jobId)
-    if (!job || job.homeProfileId || !claim.ownSetup) {
-      return job?.homeProfileId ?? null
+    if (job?.homeProfileId) {
+      return { profileId: job.homeProfileId, since: job.homeSince }
     }
+    if (!job || !claim.ownSetup) return null
     await this.deps.jobs.adopt(claim.jobId, claim.profileId)
-    return claim.profileId
+    return { profileId: claim.profileId, since: null }
   }
 
-  private shouldWaitForAnother(claim: RunClaim, home: string | null): boolean {
-    if (home === claim.profileId) return false
-    if (home && claim.slot && this.announcedBy(home, claim.jobId, claim.slot)) {
+  /**
+   * Adding, editing or switching on a job starts its wait again, but only in
+   * the profile that does it: the others still have the alarm they had. What
+   * such an alarm asks for is not due. A retry belongs to a run that was.
+   */
+  private cameBeforeSetUp(claim: RunClaim, home: Home | null): boolean {
+    return (
+      claim.attempt === 1 &&
+      claim.slotStart !== undefined &&
+      typeof home?.since === 'number' &&
+      claim.slotStart <= home.since
+    )
+  }
+
+  private shouldWaitForAnother(claim: RunClaim, home: Home | null): boolean {
+    if (home?.profileId === claim.profileId) return false
+    if (
+      home &&
+      claim.slot &&
+      this.announcedBy(home.profileId, claim.jobId, claim.slot)
+    ) {
       return true
     }
     if (!claim.patient) return false
@@ -292,7 +321,7 @@ export class RunClaims {
     )
     if (!home) return !claim.ownSetup && others.some((each) => each.ownSetup)
     return (
-      others.some((worker) => worker.profileId === home) ||
+      others.some((worker) => worker.profileId === home.profileId) ||
       this.now() - this.startedAt < STARTUP_MS
     )
   }

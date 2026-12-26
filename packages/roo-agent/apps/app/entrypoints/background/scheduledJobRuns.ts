@@ -265,6 +265,7 @@ export const scheduledJobRuns = async () => {
         ...worker,
         ...identity,
         slot,
+        slotStart: slot && slotStart(slot),
         patient,
       })
       return { ...answer, profileId: worker.profileId }
@@ -475,7 +476,7 @@ export const scheduledJobRuns = async () => {
 
   /**
    * Asks again for an occurrence another profile had. Its own next firing
-   * replaces it, and so does an edit of the schedule.
+   * replaces it, and so does an edit that starts the wait again.
    */
   const lookAgain = async (jobId: string, slot: string) => {
     const now = new Date()

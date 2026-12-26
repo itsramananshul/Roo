@@ -19,6 +19,7 @@ export interface ScheduledJobRow {
   maxRetries?: number
   notifyOnFailure?: boolean
   homeProfileId?: string | null
+  homeSince?: number | null
   createdAt: number
   updatedAt: number
 }
@@ -67,6 +68,7 @@ export function toScheduledJob(row: ScheduledJobRow): ScheduledJob {
     maxRetries: row.maxRetries,
     notifyOnFailure: row.notifyOnFailure,
     homeProfileId: orUndefined(row.homeProfileId ?? null),
+    homeSince: toIso(row.homeSince ?? null),
     // Not nullable in the database, so these always convert.
     createdAt: new Date(row.createdAt).toISOString(),
     updatedAt: new Date(row.updatedAt).toISOString(),
@@ -87,6 +89,7 @@ export function toScheduledJobPayload(job: ScheduledJob) {
     maxRetries: job.maxRetries,
     notifyOnFailure: job.notifyOnFailure,
     homeProfileId: job.homeProfileId,
+    homeSince: toEpoch(job.homeSince),
     createdAt: toEpoch(job.createdAt),
   }
 }

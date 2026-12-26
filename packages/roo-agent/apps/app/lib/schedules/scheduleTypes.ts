@@ -19,6 +19,8 @@ export interface ScheduledJob {
   notifyOnFailure?: boolean
   /** Where it was last added, edited or switched on; it runs there when open. */
   homeProfileId?: string
+  /** When that was; the wait for its next run began then. */
+  homeSince?: string
 }
 
 export interface ToolCallExecution {

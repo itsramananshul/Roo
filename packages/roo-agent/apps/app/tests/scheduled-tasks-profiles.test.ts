@@ -105,6 +105,7 @@ class Profile {
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
   profileId = () => this.ask<string>('profileId')
+  advance = (minutes: number) => this.ask<null>('advance', String(minutes))
 
   /** The pending alarm of that kind, fired as soon as it is there. */
   async fireNext(kind: 'watch' | 'retry'): Promise<void> {
@@ -167,6 +168,13 @@ const endChat = async (index: number, error?: string) =>
     conversationId: (await chats())[index]?.conversationId,
     error,
   })
+/** Lets time pass for the server and the open profiles. */
+const advance = async (minutes: number, ...profiles: Profile[]) => {
+  await call('/test/advance', 'POST', { minutes })
+  for (const profile of profiles) await profile.advance(minutes)
+}
+/** Long enough for a run that should not start to show up. */
+const settle = () => Bun.sleep(300)
 const runsBecome = (...expected: string[]) =>
   until(async () => (await statuses()).join() === expected.join())
 
@@ -329,9 +337,45 @@ describe('a scheduled task with two browser profiles open', () => {
     await b.resume()
     expect((await a.alarms()).join()).not.toContain(JOB_ID)
     expect(await b.alarms()).toContain(`scheduled-job-${JOB_ID}`)
+    await advance(24 * 60, a, b)
     await b.fireDue()
     await chatCount(1)
   })
+
+  // Resuming starts the wait again, but only in the profile it is done in: the
+  // others keep the alarm they had.
+  for (const schedule of [
+    { scheduleType: 'hourly', scheduleInterval: 24 },
+    { scheduleType: 'daily', scheduleTime: '00:00' },
+  ]) {
+    it(`does not run early elsewhere after a resume (${schedule.scheduleType})`, async () => {
+      const a = await Profile.open('a', ['gmail'])
+      const b = await Profile.open('b')
+      await saveJob({
+        ...schedule,
+        homeProfileId: await a.profileId(),
+        // Half a minute is left of the interval it was made with, so nobody
+        // waits for the other profile any more.
+        createdAt: Date.now() - (24 * 60 - 0.5) * 60_000,
+      })
+      await a.pause()
+      await a.resume()
+      await b.fireDue()
+      await settle()
+      const watch = (await b.alarms()).find((name) => name.includes('watch'))
+      if (watch) await b.fire(watch)
+      await settle()
+      expect(await chats()).toEqual([])
+
+      await advance(24 * 60, a, b)
+      await b.fireDue()
+      await until(async () => (await b.alarms()).join().includes('watch'))
+      expect(await chats()).toEqual([])
+      await a.fireDue()
+      await chatCount(1)
+      expect((await chats())[0]?.apps).toEqual(['gmail'])
+    })
+  }
 
   it('runs elsewhere when the profile it was made in is closed or silent', async () => {
     const a = await Profile.open('a', ['gmail'])
