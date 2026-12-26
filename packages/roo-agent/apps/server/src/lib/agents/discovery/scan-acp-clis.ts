@@ -277,8 +277,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Whether a CLI's help text advertises this ACP invocation. */
-export function helpAdvertises(help: string, invocation: AcpInvocation) {
+/** Whether the help text of the CLI `bin` advertises this ACP invocation. */
+export function helpAdvertises(
+  help: string,
+  invocation: AcpInvocation,
+  bin: string,
+) {
   const text = help.replace(ANSI_PATTERN, '')
   if (invocation.kind === 'flag') {
     // `--acp` must not match inside `--experimental-acp` or `--acp-port`.
@@ -287,10 +291,12 @@ export function helpAdvertises(help: string, invocation: AcpInvocation) {
       'm',
     ).test(text)
   }
-  // A subcommand is listed at the start of an indented help line.
-  return new RegExp(`^\\s+${escapeRegExp(invocation.name)}(\\s|,|$)`, 'm').test(
-    text,
-  )
+  // A subcommand is listed at the start of an indented help line, by some CLIs
+  // (OpenCode 1.x) with the program name in front: `  opencode acp  start ...`.
+  return new RegExp(
+    `^\\s+(${escapeRegExp(bin)}[ \\t]+)?${escapeRegExp(invocation.name)}(\\s|,|$)`,
+    'm',
+  ).test(text)
 }
 
 function invocationArgs(invocation: AcpInvocation): string {
@@ -344,7 +350,7 @@ export async function detectInstalledClis(
       const help = await run(path, ['--help'], environment.env)
       const helpText = `${help.stdout}\n${help.stderr}`
       const invocation = cli.launch.invocations.find((candidate) =>
-        helpAdvertises(helpText, candidate),
+        helpAdvertises(helpText, candidate, bin),
       )
       if (!invocation) {
         return {
