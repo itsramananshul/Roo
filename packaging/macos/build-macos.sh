@@ -1009,7 +1009,8 @@ close_all() {
   if declare -F detach >/dev/null; then detach; fi
 }
 close_draft || fail "$DMG_MNT is still in use"
-rm -rf "$DMG_DRAFT" "$DMG_MNT"
+DMG_FINISHED="$WORK/dmg-finished.dmg"
+rm -rf "$DMG_DRAFT" "$DMG_FINISHED" "$DMG_MNT"
 mkdir -p "$DMG_MNT"
 trap close_all EXIT
 DMG_MB=$(($(du -sk "$DMG_ROOT" | cut -f1) * 112 / 102400 + 16))
@@ -1017,8 +1018,30 @@ hdiutil create -volname "Roo" -size "${DMG_MB}m" -fs APFS "$DMG_DRAFT" >/dev/nul
 hdiutil attach "$DMG_DRAFT" -nobrowse -noautoopen -mountpoint "$DMG_MNT" >/dev/null
 ditto "$DMG_ROOT" "$DMG_MNT"
 rm -rf "$DMG_MNT/.fseventsd" "$DMG_MNT/.Trashes" "$DMG_MNT/.Spotlight-V100"
+# ditto can report success although a file is missing, for example when the
+# image is full. So compare every file, mode and link with the originals.
+list_files() {
+  # Folders macOS itself may add to a disk don't count.
+  local skip=(-path ./.fseventsd -o -path ./.Trashes -o -path ./.Spotlight-V100)
+  (
+    cd "$1" &&
+      find . \( "${skip[@]}" \) -prune -o -mindepth 1 -exec stat -f '%Sp %N -> %Y' {} + &&
+      find . \( "${skip[@]}" \) -prune -o -type f -exec shasum -a 256 {} +
+  ) | LC_ALL=C sort
+}
+same_files() {
+  list_files "$1" >"$WORK/dmg-files-1.txt" && list_files "$2" >"$WORK/dmg-files-2.txt" &&
+    diff "$WORK/dmg-files-1.txt" "$WORK/dmg-files-2.txt" >&2
+}
+same_files "$OUTER_APP" "$DMG_MNT/Roo.app" || fail "The app in the disk image is not complete."
+same_files "$DMG_ROOT" "$DMG_MNT" || fail "The disk image is not complete."
+codesign --verify --deep --strict "$DMG_MNT/Roo.app" || fail "The signature of the app in the disk image is not valid."
+rm -f "$WORK/dmg-files-1.txt" "$WORK/dmg-files-2.txt"
 close_draft || fail "$DMG_MNT is still in use"
-hdiutil convert "$DMG_DRAFT" -format UDZO -ov -o "$OUT_DMG" >/dev/null
+hdiutil convert "$DMG_DRAFT" -format UDZO -o "$DMG_FINISHED" >/dev/null
+hdiutil verify -quiet "$DMG_FINISHED" || fail "The disk image is damaged."
+# Only a complete installer gets the final name, so a failed build leaves the last good one.
+mv -f "$DMG_FINISHED" "$OUT_DMG"
 rm -rf "$DMG_DRAFT" "$DMG_MNT"
 
 if declare -F detach >/dev/null; then detach; fi
