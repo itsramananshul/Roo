@@ -83,7 +83,7 @@ export interface ToolContext {
   stricterAccessMode?: () => string | undefined
   /**
    * Set by the server in Auto and Manual mode: asks the user before a call
-   * opens or reads Roo's own pages or a local file (page-gate.ts).
+   * opens, reads or uploads what needs their yes (page-gate.ts).
    */
   pageGate?: PageGate
   /**

@@ -15,6 +15,7 @@ import {
   prepareAttachments,
   scopeDocumentReads,
 } from '../../src/agent/attachments'
+import { isAttachedFile } from '../../src/lib/page-access/attached-files'
 
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 
@@ -90,6 +91,32 @@ describe('scopeDocumentReads', () => {
 })
 
 describe('prepareAttachments', () => {
+  it('remembers what was attached, so uploading it needs no question', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'attached-'))
+    try {
+      const path = join(dir, 'cv.md')
+      writeFileSync(path, '# My CV')
+      const outputFileAccess = createBrowserOutputFileAccess()
+      expect(await isAttachedFile(outputFileAccess, path)).toBe(false)
+      await prepareAttachments(
+        [
+          {
+            name: 'cv.md',
+            mediaType: 'text/markdown',
+            data: toBase64(new TextEncoder().encode('# My CV')),
+          },
+        ],
+        { imagesSupported: true, outputFileAccess },
+      )
+      expect(await isAttachedFile(outputFileAccess, path)).toBe(true)
+      expect(await isAttachedFile(createBrowserOutputFileAccess(), path)).toBe(
+        false,
+      )
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('keeps images as images for a vision model and folds documents into text', async () => {
     const pdf = textPdf('Quarterly revenue grew twelve percent.')
     const prepared = await prepareAttachments(

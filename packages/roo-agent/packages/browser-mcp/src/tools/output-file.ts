@@ -11,6 +11,8 @@ import {
 
 export interface BrowserOutputFileAccess {
   readonly paths: ReadonlySet<string>
+  /** When each of them was made (epoch ms). */
+  readonly madeAt: ReadonlyMap<string, number>
   record(path: string): void
 }
 
@@ -19,10 +21,13 @@ const outputFileAccessStorage = new AsyncLocalStorage<BrowserOutputFileAccess>()
 /** Creates per-agent access state for generated browser output files. */
 export function createBrowserOutputFileAccess(): BrowserOutputFileAccess {
   const paths = new Set<string>()
+  const madeAt = new Map<string, number>()
   return {
     paths,
+    madeAt,
     record(path: string) {
       paths.add(path)
+      madeAt.set(path, Date.now())
     },
   }
 }

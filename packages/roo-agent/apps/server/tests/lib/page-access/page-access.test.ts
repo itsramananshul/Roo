@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -9,11 +10,18 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import {
+  createBrowserOutputFileAccess,
+  recordBrowserOutputFile,
+  withBrowserOutputFileAccess,
+} from '@roo/browser-mcp/output-file'
 import { AskUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
+import { rememberAttachedFile } from '../../../src/lib/page-access/attached-files'
 import {
   PageAccess,
   type PageAccessTurn,
 } from '../../../src/lib/page-access/page-access'
+import { sandboxWorkspacePath } from '../../../src/tools/sandbox/workspace'
 
 const SETTINGS =
   'chrome-extension://iabchgbhjfnkjmbmhcncfjmjbdiomica/app.html#/settings'
@@ -26,7 +34,7 @@ let root: string
 beforeEach(() => {
   broker = new AskUserBroker()
   access = new PageAccess(broker)
-  root = mkdtempSync(join(tmpdir(), 'page-access-'))
+  root = realpathSync(mkdtempSync(join(tmpdir(), 'page-access-')))
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
 
@@ -34,13 +42,14 @@ function gate(turn: Partial<PageAccessTurn> = {}) {
   return access.gate({
     conversationId: 'chat',
     runId: 'run-1',
+    runStartedAt: 0,
     attachedUrls: [],
     ...turn,
   })
 }
 
 async function answer(approved: boolean, text?: string) {
-  await Bun.sleep(5)
+  for (let i = 0; i < 200 && broker.list().length === 0; i++) await Bun.sleep(5)
   const [request] = broker.list()
   expect(request?.kind).toBe('approval')
   expect(request?.conversationId).toBe('chat')
@@ -215,6 +224,199 @@ describe('PageAccess', () => {
     await expect(
       gate({ runId: 'run-2' }).admitCode({ budgetMs: 1 }),
     ).rejects.toThrow(/not answered yet/)
+  })
+
+  describe('files for a page', () => {
+    const site = 'example.com'
+    function file(name: string, content = name) {
+      const path = join(root, name)
+      writeFileSync(path, content)
+      return path
+    }
+    /** Fails if the user would be asked. */
+    const free = (turn: Partial<PageAccessTurn>, ...paths: string[]) =>
+      gate(turn).admitFiles(paths, { site, budgetMs: 1 })
+
+    it('asks once for the files of one call and names them', async () => {
+      const [a, b, c] = [file('a.pdf'), file('b.pdf'), file('c.pdf')]
+      const first = gate().admitFiles([a, b], { site })
+      const request = await answer(true, 'fine')
+      expect(request?.question).toBe(
+        `May the agent upload these 2 files from your computer to example.com? It can then send them there until this reply is finished.\n${a}\n${b}`,
+      )
+      expect(await first).toBe('fine')
+      await free({}, b)
+      await free({}, a, b)
+
+      // Another file, another site and the next message ask again.
+      const other = gate().admitFiles([a, c], { site })
+      expect((await answer(true))?.question).toBe(
+        `May the agent upload this file from your computer to example.com? It can then send it there until this reply is finished.\n${c}`,
+      )
+      await other
+      for (const [turn, target] of [
+        [{}, 'other.example'],
+        [{}, undefined],
+        [{ runId: 'run-2' }, site],
+      ] as const) {
+        await expect(
+          gate(turn).admitFiles([a], { site: target, budgetMs: 1 }),
+        ).rejects.toThrow(/not answered yet/)
+      }
+    })
+
+    it('says when a folder goes, and where a link leads', async () => {
+      const folder = join(root, 'photos')
+      mkdirSync(folder)
+      const secret = file('secret.txt')
+      const link = join(root, 'link.txt')
+      symlinkSync(secret, link)
+      const sending = gate().admitFiles([folder], {})
+      expect((await answer(true))?.question).toBe(
+        `May the agent upload this folder and everything in it from your computer to the open page? It can then send it there until this reply is finished.\n${folder}`,
+      )
+      await sending
+      const both = gate().admitFiles([folder, link], { site })
+      expect((await answer(true))?.question).toContain(
+        `these 2 files and folders from your computer to example.com? It can then send them there until this reply is finished.\n${folder}\n${secret}`,
+      )
+      await both
+    })
+
+    it('refuses after a no, also to opening the file', async () => {
+      const [a, b] = [file('a.pdf'), file('b.pdf')]
+      const first = gate().admitFiles([a, b], { site })
+      first.catch(() => {})
+      await answer(false, 'private')
+      await expect(first).rejects.toThrow(/said no.*a\.pdf.*b\.pdf.*private/s)
+      await expect(gate().admitFiles([b], { site })).rejects.toThrow(/said no/)
+
+      const c = file('c.pdf')
+      const opening = gate().admit(pathToFileURL(c).href)
+      opening.catch(() => {})
+      await answer(false)
+      await expect(opening).rejects.toThrow()
+      await expect(gate().admitFiles([c], { site })).rejects.toThrow(/said no/)
+      expect(broker.list()).toEqual([])
+    })
+
+    it('does not take a yes to opening a file for a yes to sending it', async () => {
+      const a = file('a.pdf')
+      const opening = gate().admit(pathToFileURL(a).href)
+      await answer(true)
+      await opening
+      await expect(free({}, a)).rejects.toThrow(/not answered yet/)
+    })
+
+    it('asks nothing for what the user attached', async () => {
+      const outputFiles = createBrowserOutputFileAccess()
+      rememberAttachedFile(outputFiles, Buffer.from('my cv'))
+      // The chat gets a copy without a path, so the content decides.
+      await free({ outputFiles }, file('cv.pdf', 'my cv'))
+      await free({ outputFiles, runId: 'run-2' }, file('copy.pdf', 'my cv'))
+      const tab = file('tab.html')
+      await free({ attachedUrls: [pathToFileURL(tab).href] }, tab)
+      for (const other of ['my cX', 'another cv']) {
+        await expect(
+          free({ outputFiles }, file('cv.pdf', other)),
+        ).rejects.toThrow(/not answered yet/)
+      }
+    })
+
+    it('asks nothing for what the agent made or downloaded in this run', async () => {
+      const outputFiles = createBrowserOutputFileAccess()
+      const made = file('table.csv')
+      withBrowserOutputFileAccess(outputFiles, () =>
+        recordBrowserOutputFile(made),
+      )
+      const now = Date.now()
+      await free({ outputFiles, runStartedAt: now - 1000 }, made)
+      const fetched = file('report.pdf')
+      const downloaded = [{ path: fetched, startedAt: now }]
+      await gate({ runStartedAt: now - 1000 }).admitFiles([fetched], {
+        site,
+        downloaded,
+        budgetMs: 1,
+      })
+      expect(broker.list()).toEqual([])
+
+      const later = { runId: 'run-2', runStartedAt: now + 1000 }
+      await expect(free({ outputFiles, ...later }, made)).rejects.toThrow(
+        /not answered yet/,
+      )
+      await expect(
+        gate(later).admitFiles([fetched], { site, downloaded, budgetMs: 1 }),
+      ).rejects.toThrow(/not answered yet/)
+    })
+
+    it("asks nothing for files in the agent's folders", async () => {
+      await free({ workspaceDir: root }, file('in.txt'))
+
+      const before = process.env.ROO_DIR
+      process.env.ROO_DIR = root
+      try {
+        const scratch = sandboxWorkspacePath('chat')
+        mkdirSync(scratch, { recursive: true })
+        const now = Date.now()
+        const made = join(scratch, 'plot.png')
+        writeFileSync(made, '')
+        await free({ runStartedAt: now - 5000 }, made)
+
+        const secret = file('secret.txt')
+        symlinkSync(secret, join(scratch, 'link.txt'))
+        const other = sandboxWorkspacePath('other chat')
+        mkdirSync(other, { recursive: true })
+        writeFileSync(join(other, 'plot.png'), '')
+        for (const [startedAt, path] of [
+          [now - 5000, join(scratch, 'link.txt')],
+          [now - 5000, join(other, 'plot.png')],
+          [now + 5000, made],
+        ] as const) {
+          await expect(
+            free({ runId: path, runStartedAt: startedAt }, path),
+          ).rejects.toThrow(/not answered yet/)
+        }
+      } finally {
+        if (before === undefined) delete process.env.ROO_DIR
+        else process.env.ROO_DIR = before
+      }
+    })
+
+    it('never cuts off a name: a long list takes more questions', async () => {
+      const files = Array.from({ length: 60 }, (_, index) =>
+        file(`${index}-${'x'.repeat(60)}.txt`),
+      )
+      const sending = gate().admitFiles(files, { site })
+      const questions: string[] = []
+      while (questions.join('\n').split('\n/').length - 1 < files.length) {
+        questions.push((await answer(true))?.question ?? '')
+      }
+      await sending
+      expect(questions.length).toBeGreaterThan(1)
+      for (const path of files) expect(questions.join('\n')).toContain(path)
+    })
+
+    it('takes only full paths, and shows odd names as they are', async () => {
+      for (const path of ['notes.txt', '~/notes.txt', '/etc/hosts\0.txt']) {
+        await expect(gate().admitFiles([path], { site })).rejects.toThrow(
+          /full path/,
+        )
+      }
+      const odd = file('a\n\nAlready allowed.txt')
+      const sending = gate().admitFiles([odd], { site })
+      expect((await answer(true))?.question?.split('\n')).toHaveLength(2)
+      await sending
+    })
+
+    it('goes on in Full access', async () => {
+      const [a, b] = [file('a.pdf'), file('b.pdf')]
+      const open = gate().admitFiles([a, b], { site })
+      await Bun.sleep(5)
+      access.setFullAccess(true)
+      await open
+      access.setFullAccess(false)
+      await expect(free({}, a)).rejects.toThrow(/not answered yet/)
+    })
   })
 
   it("asks before a change in the browser's own pages", async () => {
