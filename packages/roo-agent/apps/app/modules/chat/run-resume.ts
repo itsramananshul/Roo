@@ -47,6 +47,29 @@ export function resumedRequestOf(message: {
   return typeof request === 'string' && request.trim() ? request : undefined
 }
 
+/** The id that request had in the panel that sent it. */
+export function resumedRequestIdOf(message: {
+  role: string
+  metadata?: unknown
+}): string | undefined {
+  if (resumedRequestOf(message) === undefined) return undefined
+  const id = metadataFlag(message, 'requestId')
+  return typeof id === 'string' ? id : undefined
+}
+
+/** Any user message the server wrote itself, not the user. */
+export function isServerNote(message: {
+  role: string
+  metadata?: unknown
+}): boolean {
+  return (
+    message.role === 'user' &&
+    ['runResumed', 'turnContinued', 'accessModeChanged'].some(
+      (flag) => metadataFlag(message, flag) === true,
+    )
+  )
+}
+
 /** The note left when an interrupted run was not resumed. */
 export function isRunAbandonedMessage(message: {
   role: string
