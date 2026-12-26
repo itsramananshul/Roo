@@ -349,8 +349,8 @@ export function buildRunTimeline(
 export function formatDuration(ms: number | undefined): string {
   if (ms === undefined) return ''
   if (ms < 1_000) return `${ms} ms`
-  if (ms < 60_000) return `${(ms / 1_000).toFixed(1)} s`
-  const minutes = Math.floor(ms / 60_000)
-  const seconds = Math.round((ms % 60_000) / 1_000)
-  return `${minutes}m ${seconds}s`
+  // Rounded first, so 59.97 s and 1m 59.7s carry over to the next minute.
+  if (ms < 59_950) return `${(ms / 1_000).toFixed(1)} s`
+  const seconds = Math.round(ms / 1_000)
+  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`
 }
