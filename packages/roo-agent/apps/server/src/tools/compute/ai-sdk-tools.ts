@@ -11,6 +11,7 @@
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { type Tool, type ToolSet, tool } from 'ai'
 import { runFilesystemTool, toModelOutput } from '../filesystem/utils'
+import { type CodeApproval, codeApproval } from './code-approval'
 import { COMPUTE_TOOLS } from './tools'
 
 export interface ComputeToolSetOptions {
@@ -18,7 +19,10 @@ export interface ComputeToolSetOptions {
   accessMode?: ChatAccessMode
 }
 
-export function buildComputeToolSet(options: ComputeToolSetOptions): ToolSet {
+export function buildComputeToolSet(
+  options: ComputeToolSetOptions,
+  approval: CodeApproval = codeApproval,
+): ToolSet {
   const fullAccess = options.accessMode === 'full'
   const tools: Record<string, Tool> = {}
   for (const spec of COMPUTE_TOOLS) {
@@ -28,11 +32,15 @@ export function buildComputeToolSet(options: ComputeToolSetOptions): ToolSet {
       // The AI SDK aborts this signal when the user stops the run.
       execute: (args, { abortSignal }) =>
         runFilesystemTool(spec.name, () =>
-          spec.run(args, {
-            conversationId: options.conversationId,
-            fullAccess,
-            signal: abortSignal,
-          }),
+          approval.run(
+            { tool: spec.name, args, accessMode: options.accessMode },
+            {
+              conversationId: options.conversationId,
+              fullAccess,
+              signal: abortSignal,
+            },
+            (ctx) => spec.run(args, ctx),
+          ),
         ),
       toModelOutput,
     })

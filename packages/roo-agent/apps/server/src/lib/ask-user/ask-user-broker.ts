@@ -237,6 +237,9 @@ export function normalizeChoices(choices: readonly string[] | undefined) {
 export class AskUserBroker {
   private readonly pending = new Map<string, PendingEntry>()
   private readonly listeners = new Set<Listener>()
+  private readonly withdrawnListeners = new Set<
+    (conversationId: string) => void
+  >()
 
   /**
    * Registers a question and waits for its answer. Rejects with an AbortError
@@ -407,11 +410,25 @@ export class AskUserBroker {
       runWithdrawn(entry)
     }
     if (visible) this.emit()
+    for (const listener of this.withdrawnListeners) listener(conversationId)
     return ids.length
   }
 
   private withdrawUnlessWanted(id: string, entry: PendingEntry): void {
     if (entry.waiters.size === 0 && entry.returning === 0) this.withdraw(id)
+  }
+
+  /**
+   * Tells when a conversation's run ended or was interrupted, so an answer
+   * given for that run can be forgotten. Returns the unsubscribe function.
+   */
+  onConversationWithdrawn(
+    listener: (conversationId: string) => void,
+  ): () => void {
+    this.withdrawnListeners.add(listener)
+    return () => {
+      this.withdrawnListeners.delete(listener)
+    }
   }
 
   /** Closes one question, or drops its answer if no call collected it. */

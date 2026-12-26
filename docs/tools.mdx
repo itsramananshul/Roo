@@ -154,8 +154,8 @@ These need Roo's database or the calling conversation, so the server adds them t
 | `mac_apps` | Operate native macOS apps through the Accessibility API: open apps and files, read the window, click, type, use menus, take screenshots. Never types passwords; asks before deleting anything you didn't ask to delete. Offered only on macOS in Full access, to the native agent and to CLI agents. | Changes state |
 
 On macOS, `python`, `code_check` and `plot` run sandboxed: no network, and writes only in the
-conversation's workspace. On Windows they run unconfined, with your account's permissions, in
-every access mode.
+conversation's workspace. On Windows they run unconfined, with your account's permissions; in
+Auto and Manual, Roo asks you before the first one runs.
 
 ## Native agent only
 

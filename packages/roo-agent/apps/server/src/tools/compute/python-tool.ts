@@ -1,9 +1,10 @@
 /**
  * The `python` tool: a persistent, confined Python session per conversation
- * (the code interpreter). Offered in every access mode because the session
+ * (the code interpreter). Offered in every access mode: on macOS the session
  * cannot write outside the conversation's workspace, has no network, and
  * cannot read the user's home folder unless the user chose Full access
- * (confine.ts).
+ * (confine.ts). Elsewhere it is not confined, so outside Full access the
+ * user is asked before code runs (code-approval.ts).
  *
  * Actions: run (default), wait (collect a cell that outlived its call),
  * install (add PyPI packages, wheels only), restart (end the session).
@@ -13,6 +14,7 @@ import { join } from 'node:path'
 import { z } from 'zod/v4'
 import { truncateTail } from '../filesystem/utils'
 import { ensureSandboxWorkspace } from '../sandbox/workspace'
+import { sandboxConfinementSupported } from './confine'
 import {
   acquireKernel,
   existingKernel,
@@ -64,7 +66,16 @@ export const pythonInput = z
 
 export type PythonInput = z.infer<typeof pythonInput>
 
-export const PYTHON_DESCRIPTION = `Run Python in a persistent session for this conversation (a code interpreter): variables, imports and functions stay defined between calls. Returns printed output, errors with traceback, the value of the last expression, and every matplotlib figure as an image (also saved as PNG in the workspace). Preinstalled: ${PREINSTALLED_PACKAGES.join(', ')}. Use it whenever you need to compute rather than estimate: arithmetic, statistics, data analysis on downloaded or extracted files, simulations, or to verify a numeric answer before entering or submitting it. The working directory is this conversation's sandbox workspace (shared with sandbox_* tools); files written there persist. The code has no network access and cannot write outside the workspace; add packages with action "install". The first call may take a minute to set up Python. No time limit: long code keeps running until it finishes or the user presses Stop (which ends the session).`
+export function pythonDescription(confined: boolean): string {
+  const limits = confined
+    ? 'The code has no network access and cannot write outside the workspace; add packages with action "install".'
+    : 'The code is not confined on this computer: it runs with the user\'s own permissions, so keep it to the working directory unless the user asked for more. Add packages with action "install". Outside Full access Roo asks the user once per task before it runs code.'
+  return `Run Python in a persistent session for this conversation (a code interpreter): variables, imports and functions stay defined between calls. Returns printed output, errors with traceback, the value of the last expression, and every matplotlib figure as an image (also saved as PNG in the workspace). Preinstalled: ${PREINSTALLED_PACKAGES.join(', ')}. Use it whenever you need to compute rather than estimate: arithmetic, statistics, data analysis on downloaded or extracted files, simulations, or to verify a numeric answer before entering or submitting it. The working directory is this conversation's sandbox workspace (shared with sandbox_* tools); files written there persist. ${limits} The first call may take a minute to set up Python. No time limit: long code keeps running until it finishes or the user presses Stop (which ends the session).`
+}
+
+export const PYTHON_DESCRIPTION = pythonDescription(
+  sandboxConfinementSupported(),
+)
 
 function section(label: string, text: string | null | undefined): string {
   if (!text) return ''
