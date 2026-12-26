@@ -246,3 +246,93 @@ describe.skipIf(!isolated)('rebuilding an open chat', () => {
     })
   })
 })
+
+/** A port nothing listens on, for a server that starts later. */
+async function freePort(): Promise<number> {
+  const probe = Bun.serve({ port: 0, fetch: () => new Response() })
+  const { port } = probe
+  await probe.stop(true)
+  return port as number
+}
+
+describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
+  it('is used from the first message after it starts', async () => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}/mcp`
+    const chat = openChat([url])
+    expect((await chat.send('one')).tools).not.toContain('find_note')
+    await chat.send('two')
+    await chat.send('three')
+    expect(chat.builds()).toBe(1)
+
+    serve(mcpServer(['find_note']), port)
+    const after = await chat.send('four')
+    expect(after.tools).toContain('find_note')
+    expect(after.prompt).toContain(
+      `The following app integrations were connected: ${url}.`,
+    )
+    expect(chat.builds()).toBe(2)
+
+    const later = await chat.send('five')
+    expect(later.tools).toContain('find_note')
+    expect(later.prompt).not.toContain('app integrations')
+    expect(chat.builds()).toBe(2)
+  })
+
+  it('is used once its address stops answering with an error page', async () => {
+    let online = false
+    const answer = mcpServer(['find_note'])
+    const server = serve((request) =>
+      online ? answer(request) : new Response('offline', { status: 404 }),
+    )
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    await chat.send('one')
+    await chat.send('two')
+    expect(chat.builds()).toBe(1)
+
+    online = true
+    expect((await chat.send('three')).tools).toContain('find_note')
+  })
+
+  it('does not rebuild the chat while it asks for a sign-in', async () => {
+    const server = serve(() => new Response(null, { status: 401 }))
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    for (const message of ['one', 'two', 'three', 'four']) {
+      expect((await chat.send(message)).ms).toBeLessThan(1_000)
+    }
+    expect(chat.builds()).toBe(1)
+  })
+
+  it('holds up at most one message when it accepts but never answers', async () => {
+    let hanging = false
+    let posts = 0
+    const server = serve((request) => {
+      if (!hanging) return new Response(null, { status: 401 })
+      if (request.method !== 'POST') return new Response('hello')
+      posts++
+      return new Promise<Response>(() => {})
+    })
+    const port = await freePort()
+    const chat = openChat([
+      `http://127.0.0.1:${server.port}/mcp`,
+      `http://127.0.0.1:${port}/mcp`,
+    ])
+    await chat.send('one')
+    hanging = true
+    expect((await chat.send('two')).ms).toBeLessThan(2_000)
+    for (const message of ['three', 'four', 'five']) {
+      expect((await chat.send(message)).ms).toBeLessThan(500)
+    }
+    expect(chat.builds()).toBe(1)
+    // One check at a time, however many messages are sent.
+    expect(posts).toBe(1)
+
+    // Another server coming back does not wait for this one again.
+    serve(mcpServer(['find_note']), port)
+    const back = await chat.send('six')
+    expect(back.tools).toContain('find_note')
+    expect(back.ms).toBeLessThan(1_000)
+    await chat.send('seven')
+    expect(chat.builds()).toBe(2)
+  })
+})

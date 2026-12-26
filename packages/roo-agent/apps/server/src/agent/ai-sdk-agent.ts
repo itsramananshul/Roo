@@ -72,6 +72,8 @@ export interface AiSdkAgentConfig {
   outputFileAccess?: BrowserOutputFileAccess
   /** The page the replaced agent last worked on; the user's tab otherwise. */
   currentPageId?: number
+  /** URLs of custom MCP servers known not to connect; not tried again here. */
+  skipMcpServers?: readonly string[]
   /**
    * Mid-run instructions the user typed while this turn was already running.
    * Called once per model step; returns only instructions not handed over
@@ -224,6 +226,8 @@ export class AiSdkAgent {
     private conversationId: string,
     private _toolNames: Set<string>,
     private currentPage: CurrentPage,
+    /** URLs of the custom MCP servers this agent has no tools of. */
+    readonly missingMcpServers: readonly string[],
   ) {}
 
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
@@ -295,6 +299,7 @@ export class AiSdkAgent {
 
       const customSpecs = await buildMcpServerSpecs({
         browserContext: config.browserContext,
+        skipMcpServers: config.skipMcpServers,
       })
       const customMcp = await createMcpClients(customSpecs)
       connectedMcpClients.push(...customMcp.clients)
@@ -501,6 +506,7 @@ export class AiSdkAgent {
         config.resolvedConfig.conversationId,
         new Set(Object.keys(agentTools)),
         currentPage,
+        [...(config.skipMcpServers ?? []), ...customMcp.unavailable],
       )
       clientsTransferred = true
       return result
