@@ -1262,41 +1262,44 @@ describe('Try again of a message that something else followed', () => {
     ])
   })
 
-  it('moves a message that never got a reply to the end', async () => {
-    const f = fixture()
-    const id = crypto.randomUUID()
-    acpOutcome = { error: 'boom' }
-    await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
-    acpOutcome = { text: 'sunny' }
-    await (await f.acp(id, 'weather?')).text()
-    acpOutcome = { text: 'mail sent' }
-    await (await f.acp(id, 'SEND-MAIL', again)).text()
-    expect(transcript(f.rows.get(id))).toEqual([
-      'user: weather?',
-      'assistant: sunny',
-      'user: SEND-MAIL',
-      'assistant: mail sent',
-    ])
-    expect(f.rows.get(id).messages[2].id).toBe('m1')
-  })
-
-  it('moves it for a model provider, after a restart too', async () => {
+  it('asks to check a message without a reply when a later one has one', async () => {
     for (const restart of [false, true]) {
       let f = fixture()
       const id = crypto.randomUUID()
-      script = () => [{ type: 'error', error: new Error('invalid api key') }]
-      await f.native(id, 'SEND-MAIL', { messageId: 'm1' })
-      script = () => reply('sunny')
-      await f.native(id, 'weather?')
+      acpOutcome = { error: 'boom' }
+      await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+      acpOutcome = { text: 'mail sent' }
+      await (await f.acp(id, 'go on')).text()
       if (restart) f = fixture(structuredClone(f.rows))
-      script = () => reply('mail sent')
-      await f.native(id, 'SEND-MAIL', again)
-      expect(transcript(f.rows.get(id))).toEqual([
-        'user: weather?',
-        'assistant: sunny',
+      await (await f.acp(id, 'SEND-MAIL', again)).text()
+      expect(JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)).toMatch(
+        /SEND-MAIL.*do none of it again.*do it now/,
+      )
+      expect(transcript(f.rows.get(id)).slice(0, 3)).toEqual([
         'user: SEND-MAIL',
+        'user: go on',
         'assistant: mail sent',
       ])
+    }
+  })
+
+  it('asks to check again when the first time got no answer', async () => {
+    for (const restart of [false, true]) {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      acpOutcome = { error: 'boom' }
+      await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+      acpOutcome = { text: 'sunny' }
+      await (await f.acp(id, 'weather?')).text()
+      acpOutcome = { error: 'boom' }
+      await (await f.acp(id, 'SEND-MAIL', again)).text()
+      if (restart) f = fixture(structuredClone(f.rows))
+      acpOutcome = { text: 'mail sent' }
+      await (await f.acp(id, 'SEND-MAIL', again)).text()
+      expect(JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)).toMatch(
+        /SEND-MAIL.*do none of it again.*do it now/,
+      )
+      expect(f.rows.get(id).messages).toHaveLength(5)
     }
   })
 
@@ -1334,7 +1337,10 @@ describe('Try again of a message that something else followed', () => {
     })
     row.messages = [
       note({ runResumed: true, request: 'SEND-MAIL', requestId: 'm1' }),
-      { ...message('assistant', 'half'), metadata: { savedBy: AGENT_ID } },
+      {
+        ...message('assistant', 'half'),
+        metadata: { savedBy: AGENT_ID, replyCutOff: true },
+      },
       ...row.messages,
       note({ turnContinued: true, takesOver: 'm1' }),
     ]

@@ -936,6 +936,10 @@ export class ChatService {
       metadata: TURN_CONTINUED_METADATA,
       userText: asked.text,
     })
+    // A note that got no answer is replaced, like a message would be.
+    const note = plan.kind === 'answered' ? undefined : plan.note
+    request.messageId = note?.id ?? crypto.randomUUID()
+    request.retry = note !== undefined || undefined
     request.message = continueMessage(plan)
     // The history holds the pictures; a document was only in the lost prompt.
     request.attachments = isSame
@@ -943,10 +947,6 @@ export class ChatService {
           (file) => !file.mediaType.startsWith('image/'),
         )
       : undefined
-    // A note that got no answer is replaced, like a message would be.
-    const note = plan.kind === 'continue' ? plan.note : undefined
-    request.messageId = note?.id ?? crypto.randomUUID()
-    request.retry = note !== undefined || undefined
     return asked
   }
 
@@ -1016,8 +1016,7 @@ export class ChatService {
 
   /**
    * Marks the reply of a failed turn, so that Try again goes on from it, also
-   * after a restart, instead of taking it for a finished one. Without a reply
-   * the message is marked, so that it is known not to be answered.
+   * after a restart, instead of taking it for a finished one.
    */
   private markReplyCutOff(
     request: HydratedChatRequest,
@@ -1028,19 +1027,16 @@ export class ChatService {
     const history = this.liveHistory(request, isAcp)
     if (!history) return
     const start = history.findIndex((message) => message.id === openedBy)
-    if (start < 0) return
-    const reply = history.slice(start).findLast(isReply)
-    const failed = reply ?? history[start]
-    if (!failed) return
+    const reply = start < 0 ? undefined : history.slice(start).findLast(isReply)
+    if (!reply) return
     // In place: a model provider's own replies are known by the object.
-    failed.metadata = {
-      ...(failed.metadata as object | undefined),
+    reply.metadata = {
+      ...(reply.metadata as object | undefined),
       replyCutOff: true,
     } satisfies ReplyCutOffMetadata
     publish?.(history)
     const saved = this.savedAs.get(request.conversationId)
-    // A model provider's history is saved only when it ends on a reply.
-    if (saved && shouldPersist(request) && (reply || isAcp)) {
+    if (saved && shouldPersist(request)) {
       void this.persistConversation({ ...saved, messages: [...history] })
     }
   }
@@ -2614,25 +2610,7 @@ export class ChatService {
         }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
-      const requestId =
-        typeof record.request.messageId === 'string'
-          ? record.request.messageId
-          : undefined
-      this.internalNotes.set(request, {
-        // A run cut off before its first saved step, however many times it
-        // was resumed since, left no message with the user's request; the
-        // note carries it so it is still shown, once.
-        metadata: requestSaved
-          ? RUN_RESUMED_METADATA
-          : {
-              ...RUN_RESUMED_METADATA,
-              request: record.userRequest,
-              ...(requestId && { requestId }),
-            },
-        userText: record.userRequest,
-      })
-      const last = added.at(-1)?.id ?? requestId
-      if (requestSaved && last) this.takesOver.set(request, last)
+      const requestId = this.markResumeNote(request, record, requestSaved)
       try {
         await hydrateGoal(record.conversationId)
         await this.startRun(request, undefined, {
@@ -2671,6 +2649,37 @@ export class ChatService {
       }
     }
     return result
+  }
+
+  /**
+   * Marks the message that resumes a run as a note of the server. Returns the
+   * id of the user's request, if it is known.
+   */
+  private markResumeNote(
+    request: HydratedChatRequest,
+    record: RunStateRecord,
+    requestSaved: boolean,
+  ): string | undefined {
+    const requestId =
+      typeof record.request.messageId === 'string'
+        ? record.request.messageId
+        : undefined
+    this.internalNotes.set(request, {
+      // A run cut off before its first saved step, however many times it was
+      // resumed since, left no message with the user's request; the note
+      // carries it so it is still shown, once.
+      metadata: requestSaved
+        ? RUN_RESUMED_METADATA
+        : {
+            ...RUN_RESUMED_METADATA,
+            request: record.userRequest,
+            ...(requestId && { requestId }),
+          },
+      userText: record.userRequest,
+    })
+    const last = record.progress.messages?.at(-1)?.id ?? requestId
+    if (requestSaved && last) this.takesOver.set(request, last)
+    return requestId
   }
 
   /**
