@@ -5,6 +5,8 @@
  */
 
 import { eq } from 'drizzle-orm'
+import { scheduleScope } from '../action-cache/action-cache-recorder'
+import { dbActionCacheStore } from '../action-cache/action-cache-store'
 import { getDb } from '../db'
 import {
   type NewScheduledJobRow,
@@ -45,8 +47,20 @@ async function get(id: string): Promise<ScheduledJobRow | null> {
   return row ?? null
 }
 
+/**
+ * Drops the browser steps recorded for a task's text once no task has it.
+ * They hold what was typed, and nothing would ever replay or show them again.
+ */
+async function forgetRecordedSteps(query: string): Promise<void> {
+  const { scope } = scheduleScope(query)
+  const jobs = await list()
+  if (jobs.some((job) => scheduleScope(job.query).scope === scope)) return
+  await dbActionCacheStore.deleteScope(scope)
+}
+
 async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {
   const now = Date.now()
+  const previous = await get(row.id)
   const [saved] = await getDb()
     .insert(scheduledJobs)
     .values({ ...row, createdAt: row.createdAt ?? now, updatedAt: now })
@@ -55,6 +69,9 @@ async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {
       set: { ...row, createdAt: undefined, updatedAt: now },
     })
     .returning()
+  if (previous && previous.query !== saved.query) {
+    await forgetRecordedSteps(previous.query)
+  }
   return saved
 }
 
@@ -62,7 +79,8 @@ async function remove(id: string): Promise<boolean> {
   const deleted = await getDb()
     .delete(scheduledJobs)
     .where(eq(scheduledJobs.id, id))
-    .returning({ id: scheduledJobs.id })
+    .returning({ id: scheduledJobs.id, query: scheduledJobs.query })
+  for (const job of deleted) await forgetRecordedSteps(job.query)
   return deleted.length > 0
 }
 
