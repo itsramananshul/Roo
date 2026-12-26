@@ -10,6 +10,7 @@ import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import { SERVER_CREDENTIALED_PROVIDERS } from '../../lib/clients/llm/config'
 import { logger } from '../../lib/logger'
 import { dbProviderStore } from '../../lib/providers/provider-store'
+import type { RunClaims } from '../../lib/schedules/run-claims'
 import {
   type ChatProviderLookup,
   hydrateChatProvider,
@@ -38,6 +39,12 @@ import {
 import { isTrustedAppRequest } from '../utils/request-auth'
 import { ConversationIdParamSchema } from '../utils/validation'
 
+const WorkerQuerySchema = z.object({
+  profileId: z.string().min(1),
+  workerId: z.string().min(1),
+  ownSetup: z.string().optional(),
+})
+
 interface ChatRouteDeps {
   browser: Browser
   browserMcp: BrowserMcpModule
@@ -49,6 +56,8 @@ interface ChatRouteDeps {
   activity?: ServerActivity
   acpRuntime?: AcpAgentRuntime
   conversationRuns?: ConversationRuns
+  /** Told which browser profiles are open; see lib/schedules/run-claims.ts. */
+  scheduledRunClaims?: Pick<RunClaims, 'connect'>
   /** Injectable so the hydration path is testable without a database. */
   providerStore?: ChatProviderLookup
   /**
@@ -167,6 +176,19 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   app.get('/panels', (c) => {
     if (!isTrustedAppRequest(c)) {
       return c.json({ error: 'Forbidden' }, 403)
+    }
+    // Every open browser profile's background worker keeps this one stream, so
+    // it doubles as the sign that the worker is alive.
+    const worker = WorkerQuerySchema.safeParse(c.req.query())
+    const disconnect = worker.success
+      ? deps.scheduledRunClaims?.connect({
+          ...worker.data,
+          ownSetup: worker.data.ownSetup === 'true',
+        })
+      : undefined
+    if (disconnect) {
+      if (c.req.raw.signal.aborted) disconnect()
+      c.req.raw.signal.addEventListener('abort', disconnect, { once: true })
     }
     return panelAssignmentsResponse(service.subscribePanelAssignments())
   })

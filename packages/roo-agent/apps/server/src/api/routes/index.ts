@@ -9,6 +9,9 @@ import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
 import { DefaultBrowserService } from '../../lib/default-browser/default-browser-service'
+import { RunClaims } from '../../lib/schedules/run-claims'
+import { dbScheduledJobRunStore } from '../../lib/schedules/run-store'
+import { dbScheduledJobStore } from '../../lib/schedules/schedule-store'
 import { LocalTranscriptionService } from '../../lib/transcription/local-transcription'
 import {
   installScreenTextRecognizer,
@@ -74,6 +77,10 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   const { activity } = config
   const acpRuntime = new AcpAgentRuntime({ serverPort: port, resourcesDir })
   const conversationRuns = new ConversationRuns({ activity })
+  const scheduledRunClaims = new RunClaims({
+    jobs: dbScheduledJobStore,
+    runs: dbScheduledJobRunStore,
+  })
   // Deleting a conversation from History runs the chat service's own
   // cleanup, so its run stops and is not resumed after a restart.
   let cleanUpConversation:
@@ -165,6 +172,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       activity,
       acpRuntime,
       conversationRuns,
+      scheduledRunClaims,
       registerStartupTask: deps.registerStartupTask,
       registerConversationCleanup: (cleanup) => {
         cleanUpConversation = cleanup
@@ -252,8 +260,14 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     '/transcribe',
     createTranscribeRoutes({ resourcesDir, local: localTranscription }),
   )
-  app.route('/scheduled-jobs', createScheduledJobRoutes())
-  app.route('/scheduled-job-runs', createScheduledJobRunRoutes())
+  app.route(
+    '/scheduled-jobs',
+    createScheduledJobRoutes({ claims: scheduledRunClaims }),
+  )
+  app.route(
+    '/scheduled-job-runs',
+    createScheduledJobRunRoutes({ claims: scheduledRunClaims }),
+  )
   app.route(
     '/updates',
     createUpdatesRoutes({

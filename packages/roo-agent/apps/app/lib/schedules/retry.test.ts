@@ -3,9 +3,11 @@ import {
   clearRetryAlarms,
   nextRetryAttempt,
   parseRetryAlarm,
+  parseWatchAlarm,
   planUnreachableRetry,
   retryAlarmName,
   retryDelayMinutes,
+  watchAlarmName,
 } from './retry'
 
 describe('scheduled run retries', () => {
@@ -54,6 +56,26 @@ describe('scheduled run retries', () => {
       notifyOnFailure: false,
     })
     expect(name.startsWith('scheduled-job-')).toBe(false)
+  })
+
+  it('carries the occurrence being retried', () => {
+    const policy = { maxRetries: 4, notifyOnFailure: true, dueAt: 1234 }
+    expect(parseRetryAlarm(retryAlarmName('job:x', 2, policy))).toEqual({
+      jobId: 'job:x',
+      attempt: 2,
+      ...policy,
+    })
+  })
+
+  it('names the occurrence another profile has in its own alarm', () => {
+    const name = watchAlarmName('job:x', 'daily-1234')
+    expect(parseWatchAlarm(name)).toEqual({
+      jobId: 'job:x',
+      slot: 'daily-1234',
+    })
+    expect(name.startsWith('scheduled-job-')).toBe(false)
+    expect(parseRetryAlarm(name)).toBeNull()
+    expect(parseWatchAlarm('scheduled-job-abc')).toBeNull()
   })
 
   it('keeps the chain going when a retry finds the server down', () => {

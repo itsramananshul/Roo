@@ -12,21 +12,33 @@ import {
   DEFAULT_NOTIFY_ON_FAILURE,
   nextRetryAttempt,
   parseRetryAlarm,
+  parseWatchAlarm,
   planUnreachableRetry,
   type RetryAlarm,
   retryAlarmName,
   retryDelayMinutes,
+  WATCH_DELAY_MINUTES,
+  watchAlarmName,
 } from '@/lib/schedules/retry'
 import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
-import { createSlotClaims } from '@/lib/schedules/slots'
 import {
+  createSlotClaims,
+  scheduledSlot,
+  slotStart,
+} from '@/lib/schedules/slots'
+import { thisWorker } from '@/lib/schedules/thisWorker'
+import type { RunIdentity } from '@/modules/schedules/schedules.api'
+import {
+  claimScheduledRun,
+  listRunsWithLiveIdsOrNull,
   listScheduledJobRunsOrNull,
   listScheduledJobsOrNull,
   putScheduledJob,
   putScheduledJobRun,
+  reportScheduledRunOutcome,
 } from '@/modules/schedules/schedules.api'
 import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
 import {
@@ -60,8 +72,26 @@ const runJobIds = new Map<string, string>()
 /** One automatic run per job and scheduled occurrence (alarm vs catch-up). */
 const slotClaims = createSlotClaims()
 
-/** What started a run: its own alarm, the startup catch-up, or anything else. */
-type RunTrigger = 'alarm' | 'missed'
+interface RunStart {
+  attempt?: number
+  /**
+   * What started it: its own alarm, the startup catch-up, or another look at
+   * an occurrence that a different open profile had. Absent for a retry and
+   * for a run the user started.
+   */
+  trigger?: 'alarm' | 'missed' | 'watch'
+  /** When the firing this run belongs to was; absent when the user started it. */
+  dueAt?: Date
+}
+
+/** Alarms can go off a little late. */
+const WATCH_MARGIN_MS = 15_000
+
+/** Whether there is time to ask again before `slot` is over. */
+function canWait(job: ScheduledJob, slot: string): boolean {
+  const next = Date.now() + WATCH_DELAY_MINUTES * 60_000 + WATCH_MARGIN_MS
+  return scheduledSlot(job, new Date(next)) === slot
+}
 
 /** The server could not be reached, so no run row could be written. */
 class ServerUnreachableError extends Error {
@@ -76,7 +106,10 @@ class ServerUnreachableError extends Error {
  *
  *   alarm `scheduled-job-<id>` / "Run now"   alarm `scheduled-retry:<n>:<id>`
  *                 \                              /
- *                  executeScheduledJob(jobId, attempt)
+ *                  executeScheduledJob(jobId, start)
+ *                  asks the server first: another open profile may have the
+ *                  run ── then alarm `scheduled-watch:<slot>:<id>` asks again
+ *                  every minute, and takes over if that profile goes away
  *                  writes run row (attempt = n), streams the chat
  *                        |                 |
  *                    completed           failed ── cancelled by user ── stop
@@ -93,12 +126,15 @@ export const scheduledJobRuns = async () => {
   // failed run to show for it. Skipping the pass instead leaves the next
   // startup to retry.
   const recoverOrphanedRuns = async () => {
-    const current = await listScheduledJobRunsOrNull()
-    if (current === null) return
+    const loaded = await listRunsWithLiveIdsOrNull()
+    if (loaded === null) return
+    // Another open profile may be doing it right now.
+    const live = new Set(loaded.liveRunIds)
 
-    const orphaned = current.filter(
+    const orphaned = loaded.runs.filter(
       (run) =>
         run.status === 'running' &&
+        !live.has(run.id) &&
         !runAbortControllers.has(run.id) &&
         !runsStartedHere.has(run.id),
     )
@@ -157,14 +193,15 @@ export const scheduledJobRuns = async () => {
    * After a failed attempt: schedule the next one, or, when this was the last
    * (or the user cancelled), raise the failure notification if the job wants
    * it. Re-reads the job so an edit made during the run (fewer retries, alerts
-   * off) is honoured.
+   * off) is honoured. Returns the minutes until the next attempt, if any.
    */
   const handleFailure = async (
     job: ScheduledJob,
     run: ScheduledJobRun,
     errorMessage: string,
     cancelled: boolean,
-  ) => {
+    dueAt: Date | undefined,
+  ): Promise<number | undefined> => {
     const latest =
       (await listScheduledJobsOrNull())?.find((each) => each.id === job.id) ??
       job
@@ -177,14 +214,16 @@ export const scheduledJobRuns = async () => {
     if (next !== null) {
       // The policy rides along so a retry that finds the server down can
       // still count itself against the right limit.
+      const delayInMinutes = retryDelayMinutes(attempt)
       await chrome.alarms.create(
         retryAlarmName(job.id, next, {
-          maxRetries: latest.maxRetries,
+          maxRetries: latest.maxRetries ?? DEFAULT_MAX_RETRIES,
           notifyOnFailure: latest.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE,
+          dueAt: dueAt?.getTime(),
         }),
-        { delayInMinutes: retryDelayMinutes(attempt) },
+        { delayInMinutes },
       )
-      return
+      return delayInMinutes
     }
     if (cancelled) return
     if (!(latest.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE)) return
@@ -196,10 +235,68 @@ export const scheduledJobRuns = async () => {
     })
   }
 
+  /**
+   * Asks the server whether this profile does the run. Null when it does not:
+   * either the occurrence is done, or another open profile has it and this one
+   * asks again in a minute.
+   */
+  const claimRun = async (
+    job: ScheduledJob,
+    { attempt = 1, trigger, dueAt }: RunStart,
+  ) => {
+    const slot = (dueAt && scheduledSlot(job, dueAt)) ?? undefined
+    const identity: RunIdentity = {
+      runId: crypto.randomUUID(),
+      conversationId: crypto.randomUUID(),
+      startedAt: Date.now(),
+      attempt,
+    }
+    // Every profile's daily alarm goes off together, so one wait is enough for
+    // the profile that should have the run. Interval alarms do not.
+    const patient =
+      slot !== undefined &&
+      canWait(job, slot) &&
+      (trigger !== 'watch' || job.scheduleType !== 'daily')
+
+    const ask = async () => {
+      const worker = await thisWorker()
+      const answer = await claimScheduledRun(job.id, {
+        ...worker,
+        ...identity,
+        slot,
+        patient,
+      })
+      return { ...answer, profileId: worker.profileId }
+    }
+    const answer = await ask().catch((error) => logError(error))
+    // If the server cannot answer, run: a double is better than a silent miss.
+    if (!answer) return { identity, resume: false, report: async () => {} }
+    if (answer.state === 'busy' && slot) await watchOccurrence(job.id, slot)
+    if (answer.state !== 'granted') return null
+
+    const { run, resumed, profileId } = answer
+    return {
+      identity: run,
+      resume: resumed,
+      report: (retryInMinutes?: number) =>
+        reportScheduledRunOutcome(job.id, {
+          slot,
+          profileId,
+          runId: run.runId,
+          attempt: run.attempt,
+          retryInMinutes,
+        }),
+    }
+  }
+
+  const watchOccurrence = (jobId: string, slot: string) =>
+    chrome.alarms.create(watchAlarmName(jobId, slot), {
+      delayInMinutes: WATCH_DELAY_MINUTES,
+    })
+
   const executeScheduledJob = async (
     jobId: string,
-    attempt = 1,
-    trigger?: RunTrigger,
+    { attempt = 1, trigger, dueAt }: RunStart = {},
   ): Promise<void> => {
     const jobs = await listScheduledJobsOrNull()
     if (jobs === null) throw new ServerUnreachableError()
@@ -211,7 +308,10 @@ export const scheduledJobRuns = async () => {
 
     // Claimed before any await, so the alarm and the catch-up cannot both
     // start this occurrence.
-    const claimed = trigger ? slotClaims.claim(job) : true
+    const claimed =
+      dueAt && (trigger === 'alarm' || trigger === 'missed')
+        ? slotClaims.claim(job, dueAt)
+        : true
     if (trigger === 'alarm' && job.enabled && job.scheduleType === 'daily') {
       // Re-arm from the local clock, not a fixed 24-hour period, so a
       // daylight-saving change does not move the run by an hour.
@@ -219,12 +319,16 @@ export const scheduledJobRuns = async () => {
     }
     if (!claimed) return
 
+    const claim = await claimRun(job, { attempt, trigger, dueAt })
+    if (!claim) return
+    const { identity, resume } = claim
+
     const jobRun: ScheduledJobRun = {
-      id: crypto.randomUUID(),
+      id: identity.runId,
       jobId,
-      startedAt: new Date().toISOString(),
+      startedAt: new Date(identity.startedAt).toISOString(),
       status: 'running',
-      attempt,
+      attempt: identity.attempt,
     }
     const abortController = new AbortController()
     runsStartedHere.add(jobRun.id)
@@ -238,6 +342,8 @@ export const scheduledJobRuns = async () => {
       await putScheduledJobRun(jobRun)
       const response = await getChatServerResponse({
         message: job.query,
+        conversationId: identity.conversationId,
+        resume,
         signal: abortController.signal,
         providerId: job.providerId,
       })
@@ -277,9 +383,21 @@ export const scheduledJobRuns = async () => {
       await updateJobLastRunAt(jobId).catch((error) => logError(error))
     }
 
-    if (failure) {
-      await handleFailure(job, jobRun, failure.message, failure.cancelled)
-    }
+    const retryInMinutes =
+      failure &&
+      (await handleFailure(
+        job,
+        jobRun,
+        failure.message,
+        failure.cancelled,
+        dueAt,
+      ).catch((error) => {
+        logError(error)
+        return undefined
+      }))
+    await claim
+      .report(retryInMinutes ?? undefined)
+      .catch((error) => logError(error))
   }
 
   /**
@@ -294,6 +412,7 @@ export const scheduledJobRuns = async () => {
         retryAlarmName(retry.jobId, plan.attempt, {
           maxRetries: retry.maxRetries,
           notifyOnFailure: retry.notifyOnFailure,
+          dueAt: retry.dueAt,
         }),
         { delayInMinutes: plan.delayInMinutes },
       )
@@ -325,11 +444,39 @@ export const scheduledJobRuns = async () => {
 
       for (const job of loadedJobs) {
         if (!job.enabled || !missedRunDue(job, runs, now)) continue
-        await executeScheduledJob(job.id, 1, 'missed')
+        await executeScheduledJob(job.id, {
+          trigger: 'missed',
+          dueAt: new Date(),
+        })
       }
     } finally {
       runningMissedJobs = false
     }
+  }
+
+  /**
+   * Asks again for an occurrence another profile had. Its own next firing
+   * replaces it, and so does an edit of the schedule.
+   */
+  const lookAgain = async (jobId: string, slot: string) => {
+    const now = new Date()
+    const jobs = await listScheduledJobsOrNull()
+    if (jobs === null) {
+      await watchOccurrence(jobId, slot)
+      return
+    }
+    const job = jobs.find((each) => each.id === jobId)
+    if (!job?.enabled || scheduledSlot(job, now) !== slot) return
+    // The server forgets who ran what when it restarts; the history does not.
+    const runs = await listScheduledJobRunsOrNull()
+    const ran = runs?.some(
+      (run) =>
+        run.jobId === jobId &&
+        run.status === 'completed' &&
+        Date.parse(run.startedAt) >= slotStart(slot),
+    )
+    if (ran) return
+    await executeScheduledJob(jobId, { trigger: 'watch', dueAt: now })
   }
 
   chrome.alarms.onAlarm.addListener(async (alarm) => {
@@ -342,7 +489,10 @@ export const scheduledJobRuns = async () => {
       // continues (or ends with the notification) from the alarm's policy.
       if (jobs !== null && !job?.enabled) return
       try {
-        await executeScheduledJob(retry.jobId, retry.attempt)
+        await executeScheduledJob(retry.jobId, {
+          attempt: retry.attempt,
+          dueAt: retry.dueAt === undefined ? undefined : new Date(retry.dueAt),
+        })
       } catch (error) {
         if (error instanceof ServerUnreachableError) {
           await handleUnreachableRetry(retry).catch((cause) => logError(cause))
@@ -352,8 +502,14 @@ export const scheduledJobRuns = async () => {
       }
       return
     }
+    const watch = parseWatchAlarm(alarm.name)
+    if (watch) {
+      await lookAgain(watch.jobId, watch.slot).catch((error) => logError(error))
+      return
+    }
     if (!alarm.name.startsWith('scheduled-job-')) return
     const jobId = alarm.name.replace('scheduled-job-', '')
+    const dueAt = new Date()
     // Pausing or deleting a task only clears the alarm of the profile it was
     // done in; another open profile still fires its own.
     const jobs = await listScheduledJobsOrNull()
@@ -366,7 +522,7 @@ export const scheduledJobRuns = async () => {
     // firing; leaving it would run the job twice.
     await clearRetryAlarms(jobId).catch((error) => logError(error))
     try {
-      await executeScheduledJob(jobId, 1, 'alarm')
+      await executeScheduledJob(jobId, { trigger: 'alarm', dueAt })
     } catch (error) {
       if (error instanceof ServerUnreachableError) {
         // The job (and its own retry policy) lives on the unreachable server,
@@ -376,6 +532,7 @@ export const scheduledJobRuns = async () => {
           attempt: 1,
           maxRetries: DEFAULT_MAX_RETRIES,
           notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
+          dueAt: dueAt.getTime(),
         }).catch((cause) => logError(cause))
       } else {
         logError(error)

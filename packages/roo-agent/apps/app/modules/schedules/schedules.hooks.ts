@@ -11,6 +11,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import { browserProfileId } from '@/lib/schedules/thisWorker'
 import {
   deleteScheduledJob,
   listScheduledJobRuns,
@@ -129,6 +130,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       const now = new Date().toISOString()
       await save({
         ...job,
+        homeProfileId: await browserProfileId(),
         id: crypto.randomUUID(),
         createdAt: now,
         updatedAt: now,
@@ -142,6 +144,7 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       if (!existing) return
       await save({
         ...updates,
+        homeProfileId: await browserProfileId(),
         id,
         createdAt: existing.createdAt,
         updatedAt: new Date().toISOString(),
