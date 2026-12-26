@@ -11,8 +11,9 @@
 
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
-import { ToolLoopAgent, type UIMessage } from 'ai'
+import { createUIMessageStream, ToolLoopAgent, type UIMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
+import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
 
 type Script = () => LanguageModelV3StreamPart[]
 
@@ -126,46 +127,37 @@ function fixture() {
       }),
     } as never,
     acpRuntime: {
-      async stream(input: {
-        messages: UIMessage[]
-        onFinish?: (result: {
-          messages: UIMessage[]
-          isAborted: boolean
-        }) => Promise<void>
-        abortSignal: AbortSignal
-      }) {
+      // Finishes the way AcpAgentRuntime does: over the real SDK stream, which
+      // always reports a reply, even one with nothing in it.
+      async stream(input: AcpAgentStreamInput) {
         const outcome = acpOutcome
-        const answer = message('assistant', outcome.text ?? 'done')
-        return new ReadableStream({
-          async start(controller) {
+        const id = crypto.randomUUID()
+        return createUIMessageStream<UIMessage>({
+          originalMessages: input.messages,
+          generateId: () => id,
+          execute: async ({ writer }) => {
+            writer.write({ type: 'start', messageId: id })
+            writer.write({ type: 'start-step' })
             if (outcome.text !== undefined) {
-              controller.enqueue({ type: 'text-start', id: 't' })
-              controller.enqueue({
-                type: 'text-delta',
-                id: 't',
-                delta: outcome.text,
-              })
+              writer.write({ type: 'text-start', id: 't' })
+              writer.write({ type: 'text-delta', id: 't', delta: outcome.text })
             }
             if (outcome.hold) {
               await new Promise<void>((resolve) =>
-                input.abortSignal.addEventListener('abort', () => resolve()),
+                input.abortSignal?.addEventListener('abort', () => resolve()),
               )
+              writer.write({ type: 'abort' })
+              return
             }
-            await input.onFinish?.({
-              messages: [
-                ...input.messages,
-                ...(outcome.text === undefined ? [] : [answer]),
-              ],
-              isAborted: outcome.hold === true,
-            })
-            try {
-              if (outcome.error) {
-                controller.enqueue({ type: 'error', errorText: outcome.error })
-              }
-              controller.close()
-            } catch {
-              // A Stop already cancelled this stream.
+            if (outcome.text !== undefined) {
+              writer.write({ type: 'text-end', id: 't' })
             }
+            if (outcome.error) {
+              writer.write({ type: 'error', errorText: outcome.error })
+            }
+          },
+          onFinish: async ({ messages, isAborted }) => {
+            await input.onFinish?.({ messages, isAborted })
           },
         })
       },
@@ -519,5 +511,47 @@ describe('a conversation passed back and forth between agents', () => {
     expect(transcript(f.rows.get(id))).toEqual(expected)
     const snapshot = await f.service.getRunSnapshot(id)
     expect(transcript(snapshot)).toEqual(expected)
+  })
+})
+
+describe('a CLI agent turn that failed before any reply', () => {
+  it('saves the message without a blank reply', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'book a table')).text()
+
+    expect(transcript(f.rows.get(id))).toEqual(['user: book a table'])
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual([
+      'user: book a table',
+    ])
+
+    acpOutcome = { text: 'done' }
+    await (await f.acp(id, 'try again')).text()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'for four')).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: book a table',
+      'user: try again',
+      'assistant: done',
+      'user: for four',
+    ])
+  })
+
+  it('saves a message that was still waiting for the agent', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { hold: true }
+    const response = await f.acp(id, 'book a table')
+    await Bun.sleep(20)
+    expect(await f.service.steer(id, 'for four')).toBe(true)
+    await f.service.stop(id)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: book a table',
+      'user: for four',
+    ])
   })
 })

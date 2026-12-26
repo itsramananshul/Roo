@@ -39,6 +39,21 @@ export function hasMessageContent(message: UIMessage): boolean {
 }
 
 /**
+ * Whether a reply says and does nothing. A turn that failed before its first
+ * output still ends with a message, holding at most the marker of the step
+ * that never got going.
+ */
+export function isBlankReply(message: UIMessage): boolean {
+  return (
+    message.role === 'assistant' &&
+    !hasMessageContent({
+      ...message,
+      parts: message.parts.filter((part) => part.type !== 'step-start'),
+    })
+  )
+}
+
+/**
  * Filters a UIMessage array, removing messages that would fail
  * SDK validation or provider-level content checks.
  */

@@ -47,6 +47,7 @@ import {
   closeUnfinishedToolParts,
   dropEmptyTextParts,
   filterValidMessages,
+  isBlankReply,
   STOPPED_TOOL_ERROR_TEXT,
   sanitizeMessagesForToolset,
   stripReasoningParts,
@@ -520,8 +521,9 @@ export class ChatService {
     }
     if (!messages || !persistInput) return
     publish?.(messages)
-    // Same durability rule as a turn: only a history that ends on a reply.
-    if (shouldPersist(request) && endsWithAssistantReply(messages)) {
+    // Same durability rule as a turn: a model provider's history is saved only
+    // when it ends on a reply.
+    if (shouldPersist(request) && (isAcp || endsWithAssistantReply(messages))) {
       void this.persistConversation({
         ...persistInput,
         messages: [...messages],
@@ -1742,7 +1744,9 @@ export class ChatService {
             : undefined,
         )
         history.push(
-          ...settled.filter((message) => !existingIds.has(message.id)),
+          ...settled.filter(
+            (message) => !existingIds.has(message.id) && !isBlankReply(message),
+          ),
         )
         // A stop can settle the run before this callback lands; keep the
         // instructions it never delivered after the partial reply.
@@ -1760,11 +1764,10 @@ export class ChatService {
         }
         updateMessages(history)
 
-        // Same rule as the LLM path above: an incognito turn never reaches
-        // SQLite, and a turn without an assistant reply is not durable history
-        // (the next turn would append a second user message).
-        const turnCompleted = !isAborted && endsWithAssistantReply(history)
-        if (shouldPersist(request) && turnCompleted) {
+        // An incognito turn never reaches SQLite. Unlike on the LLM path above,
+        // a turn that failed before any reply is saved too: a CLI agent takes
+        // two user messages in a row, and what the user typed is not lost.
+        if (shouldPersist(request) && !isAborted) {
           await this.persistConversation({
             id: request.conversationId,
             messages: history,
@@ -1774,7 +1777,7 @@ export class ChatService {
             modelId: streamInput.agent.modelId,
           })
 
-          if (memory) {
+          if (memory && endsWithAssistantReply(history)) {
             const assistantMessage = lastAssistantText(history)
             if (assistantMessage) {
               void this.getMemory().learn({
