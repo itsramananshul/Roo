@@ -14,9 +14,14 @@
  * Any failure after the old bundle is moved rolls it back and relaunches it.
  * A bad DMG is rejected before Roo is asked to quit, so the user's session is
  * never interrupted for an update that cannot be applied. The script only
- * touches the target bundle, its `.previous` sibling, the DMG and its own
- * log/result files; ~/Library/Application Support/Roo (profile, database,
- * logs) is never read or written.
+ * touches the target bundle, its `.previous` sibling, the DMG, its own
+ * log/result files and the empty `restore-tabs-once` marker in the browser's
+ * profile folder; nothing else in ~/Library/Application Support/Roo (profile,
+ * database, logs) is read or written.
+ *
+ * The marker is left once Roo has stopped, if its browser was open. launch.sh
+ * (packaging/macos) removes it at the next start, of the new version or of the
+ * old one after a failure, and has the browser reopen its windows and tabs.
  *
  * All inputs arrive through the environment, never argv, so the bundle path
  * does not appear on the helper's own command line, where the "processes
@@ -29,6 +34,7 @@
  *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
  *   ROO_UPDATE_RELAUNCH     1 to `open` the app afterwards (default 1)
  *   ROO_UPDATE_QUIT_GRACE   seconds to wait for a clean quit (default 60)
+ *   ROO_UPDATE_CLOSE_GRACE  seconds a DevTools close may take (default 20)
  *   ROO_UPDATE_DITTO        copy command (default /usr/bin/ditto; tests only)
  */
 
@@ -42,6 +48,7 @@ LOG="\${ROO_UPDATE_LOG:-\${DMG%.dmg}.install.log}"
 RESULT="\${ROO_UPDATE_RESULT:-}"
 RELAUNCH="\${ROO_UPDATE_RELAUNCH:-1}"
 QUIT_GRACE="\${ROO_UPDATE_QUIT_GRACE:-60}"
+CLOSE_GRACE="\${ROO_UPDATE_CLOSE_GRACE:-20}"
 DITTO="\${ROO_UPDATE_DITTO:-/usr/bin/ditto}"
 
 log() { printf '[%s] %s\\n' "$(/bin/date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
@@ -145,10 +152,52 @@ wait_until_gone() {
 
 BUNDLE_NEEDLE="$TARGET/Contents/"
 BROWSER_NEEDLE="$TARGET/Contents/Resources/Browser.app/Contents/MacOS/"
+
+# The value of one of the running browser's own switches. The profile path has
+# spaces, so a value ends where the next switch starts.
+browser_option() {
+  /bin/ps -axww -o command= |
+    ROO_NEEDLE="$BROWSER_NEEDLE" ROO_OPTION="--$1=" /usr/bin/awk '
+      index($0, ENVIRON["ROO_NEEDLE"]) && (at = index($0, ENVIRON["ROO_OPTION"])) {
+        value = substr($0, at + length(ENVIRON["ROO_OPTION"]))
+        if (end = index(value, " --")) value = substr(value, 1, end - 1)
+        print value
+        exit
+      }'
+}
+
+# Sends Browser.close to the browser's DevTools port, which saves the windows
+# of every open profile. Fails when the port does not answer. The bytes are one
+# WebSocket text frame: 33 characters, with an empty mask.
+close_browser() {
+  local port="$1" path
+  case "$port" in '' | *[!0-9]*) return 1 ;; esac
+  path="$(/usr/bin/curl -sf --noproxy '*' --max-time 3 "http://127.0.0.1:$port/json/version" |
+    /usr/bin/sed -n 's|.*"webSocketDebuggerUrl": *"ws://[^/"]*\\(/[^"]*\\)".*|\\1|p')"
+  [ -n "$path" ] || return 1
+  (
+    exec 3<>"/dev/tcp/127.0.0.1/$port" || exit 1
+    printf 'GET %s HTTP/1.1\\r\\nHost: 127.0.0.1:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\\r\\n\\r\\n' "$path" "$port" >&3
+    IFS= read -r -t 3 line <&3 || exit 1
+    case "$line" in *' 101 '*) ;; *) exit 1 ;; esac
+    while IFS= read -r -t 3 line <&3 && [ "$line" != $'\\r' ]; do :; done
+    printf '\\201\\241\\000\\000\\000\\000{"id":1,"method":"Browser.close"}' >&3
+    IFS= read -r -t 3 -n 1 line <&3
+    exit 0
+  ) 2>/dev/null
+}
+
 browser_pids="$(bundle_pids "$BROWSER_NEEDLE")"
+PROFILE=""
 if [ -n "$browser_pids" ]; then
+  PROFILE="$(browser_option user-data-dir)"
   log "asking the browser to quit: $(echo $browser_pids)"
-  kill -TERM $browser_pids 2>/dev/null || true
+  if ! close_browser "$(browser_option remote-debugging-port)" ||
+    ! wait_until_gone "$BROWSER_NEEDLE" "$CLOSE_GRACE"; then
+    browser_pids="$(bundle_pids "$BROWSER_NEEDLE")"
+    log "the browser did not close over DevTools, sending TERM: $(echo $browser_pids)"
+    [ -z "$browser_pids" ] || kill -TERM $browser_pids 2>/dev/null || true
+  fi
 fi
 if ! wait_until_gone "$BUNDLE_NEEDLE" "$QUIT_GRACE"; then
   rest="$(bundle_pids "$BUNDLE_NEEDLE")"
@@ -162,6 +211,9 @@ if ! wait_until_gone "$BUNDLE_NEEDLE" "$QUIT_GRACE"; then
   fi
 fi
 log "Roo has quit"
+if [ -n "$PROFILE" ] && [ -d "$PROFILE" ]; then
+  : 2>/dev/null >"$PROFILE/restore-tabs-once" || log "could not mark the tabs for the next start"
+fi
 
 # --- Swap bundles ----------------------------------------------------------
 if [ -e "$BACKUP" ]; then
