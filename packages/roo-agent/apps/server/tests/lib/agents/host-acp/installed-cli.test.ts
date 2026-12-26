@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -149,6 +149,36 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
     // The default reader caches by path, size and mtime.
     expect(resolveInstalledCli(input)).toBe(path)
     expect(resolveInstalledCli(input)).toBe(path)
+  })
+
+  it('reads the version again a minute after a failed read', () => {
+    const bin = join(root, 'login-bin')
+    const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
+    const busy = join(root, 'busy')
+    writeFileSync(busy, '')
+    writeFileSync(
+      path,
+      `#!/bin/sh\n[ -e '${busy}' ] && exit 1\necho 'codex-cli 0.175.0'\n`,
+      { mode: 0o755 },
+    )
+    const input = {
+      spec: CODEX,
+      env: { PATH: '/nonexistent' },
+      platform: 'darwin' as const,
+      home: root,
+      resolveLoginShellPath: () => bin,
+    }
+    expect(resolveInstalledCli(input)).toBeNull()
+    rmSync(busy)
+    // A CLI that hangs must not hold up every launch, so not at once.
+    expect(resolveInstalledCli(input)).toBeNull()
+    const later = Date.now() + 61_000
+    const clock = spyOn(Date, 'now').mockReturnValue(later)
+    try {
+      expect(resolveInstalledCli(input)).toBe(path)
+    } finally {
+      clock.mockRestore()
+    }
   })
 })
 

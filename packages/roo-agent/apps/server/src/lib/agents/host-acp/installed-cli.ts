@@ -47,11 +47,17 @@ export interface ResolveInstalledCliInput {
 
 // Keyed by path plus the target's size and mtime, so an in-place update of the
 // CLI (or a moved symlink) is read again and an unchanged one is not.
-const versionCache = new Map<string, string | null>()
+// A failed read (a CLI slow to start on a busy machine) is tried again later:
+// remembering it for good would keep the adapter on its older CLI until Roo
+// restarts.
+const versionCache = new Map<string, string>()
+const failedReads = new Map<string, number>()
+const FAILED_READ_RETRY_MS = 60_000
 
 /** Reset the version cache. Test-only. */
 export function resetInstalledCliCache(): void {
   versionCache.clear()
+  failedReads.clear()
 }
 
 /** `major.minor.patch` of the first version-looking token, or null. */
@@ -181,9 +187,14 @@ export function resolveInstalledCli(
     version = input.readVersion(path)
   } else {
     version = versionCache.get(key)
-    if (version === undefined) {
+    const failedAt = failedReads.get(key)
+    if (
+      version === undefined &&
+      (failedAt === undefined || Date.now() - failedAt >= FAILED_READ_RETRY_MS)
+    ) {
       version = readCliVersion(path)
-      versionCache.set(key, version)
+      if (version) versionCache.set(key, version)
+      else failedReads.set(key, Date.now())
     }
   }
   if (!version || !isAtLeastVersion(version, input.spec.minVersion)) {
