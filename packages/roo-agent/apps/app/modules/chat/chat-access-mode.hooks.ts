@@ -1,0 +1,223 @@
+import type { UIMessage } from 'ai'
+import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
+import { isIncognitoWindow } from '@/lib/browser/incognito'
+import { logError } from '@/lib/log-error'
+import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import {
+  type AccessModePreference,
+  fetchAccessMode,
+  newChatMode,
+  putAccessMode,
+  readAccessModePreference,
+  saveAccessModePreference,
+  unknownChatMode,
+  watchAccessModePreference,
+  withPick,
+} from './chat-access-mode'
+import type { ChatAccessMode } from './chat-types'
+
+/**
+ * The user's last pick in the access mode menu, on any surface.
+ * `onPickedElsewhere` runs when another window saved one.
+ */
+export function useAccessModePreference(onPickedElsewhere?: () => void) {
+  const [preference, setPreference] = useState<AccessModePreference>({})
+  const latest = useRef(preference)
+  const loading = useRef<Promise<void> | undefined>(undefined)
+  const update = useCallback((next: AccessModePreference) => {
+    latest.current = next
+    setPreference(next)
+  }, [])
+
+  /** The stored pick, once it is read; none when it cannot be. */
+  const load = useCallback(async () => {
+    loading.current ??= readAccessModePreference().then(
+      (stored) => {
+        // A pick made before this read ended is newer than what it read.
+        if (!latest.current.last) update(stored)
+      },
+      (error) => logError(error, { operation: 'read-access-mode' }),
+    )
+    await loading.current
+    return latest.current
+  }, [update])
+
+  useEffect(() => {
+    void load()
+    return watchAccessModePreference((stored) => {
+      if (stored.at === latest.current.at) return
+      update(stored)
+      onPickedElsewhere?.()
+    })
+  }, [load, onPickedElsewhere, update])
+
+  const pick = useCallback(
+    async (mode: ChatAccessMode) => {
+      await load()
+      update(withPick(latest.current, mode))
+      // Incognito leaves nothing on disk.
+      if (await isIncognitoWindow()) return
+      await saveAccessModePreference(latest.current)
+    },
+    [load, update],
+  )
+
+  return { preference, load, pick }
+}
+
+/** A chat's own mode, as opposed to one assumed while it has none. */
+interface OwnMode {
+  mode: ChatAccessMode
+  /** Picked here, and the server has not confirmed it yet. */
+  unconfirmed?: boolean
+}
+
+/**
+ * The access mode of the chat a view shows.
+ *
+ * The server keeps every chat's mode and uses it for each step. The view asks
+ * it again whenever it may have changed and hands it every pick, so what is
+ * shown is what the agent works in.
+ */
+export function useChatAccessMode({
+  conversationId,
+  conversationIdRef,
+  messagesRef,
+  initialAccessMode,
+}: {
+  conversationId: string
+  conversationIdRef: RefObject<string>
+  messagesRef: RefObject<UIMessage[]>
+  /** Picked on the home page for the chat this view starts with. */
+  initialAccessMode?: ChatAccessMode
+}) {
+  // By conversation, so a pick the server missed survives a look at another.
+  const [ownModes, setOwnModes] = useState<ReadonlyMap<string, OwnMode>>(
+    () =>
+      new Map(
+        initialAccessMode && [
+          [conversationId, { mode: initialAccessMode, unconfirmed: true }],
+        ],
+      ),
+  )
+  const ownModesRef = useRef(ownModes)
+  const ownOf = (id: string) => ownModesRef.current.get(id)
+  const setOwn = (id: string, own: OwnMode) => {
+    ownModesRef.current = new Map(ownModesRef.current).set(id, own)
+    setOwnModes(ownModesRef.current)
+  }
+  /** Counts what changes the mode, so an older answer cannot undo it. */
+  const changes = useRef(0)
+  /** A message is on its way, carrying the mode it was sent with. */
+  const sending = useRef(false)
+
+  const refreshRef = useRef(async () => {})
+  const refresh = useCallback(() => refreshRef.current(), [])
+  const { preference, load, pick } = useAccessModePreference(refresh)
+
+  /** The mode of a chat that has none of its own. */
+  const assumed = (known: AccessModePreference) =>
+    messagesRef.current.length > 0 ? unknownChatMode(known) : newChatMode(known)
+
+  /** Reads the chat's mode from the server, or hands it a pick made here. */
+  refreshRef.current = async () => {
+    const id = conversationIdRef.current
+    changes.current += 1
+    const change = changes.current
+    const isCurrent = () =>
+      changes.current === change && conversationIdRef.current === id
+    try {
+      const serverUrl = await resolveAgentServerUrl()
+      const picked = ownOf(id)
+      if (picked?.unconfirmed) {
+        const known = await putAccessMode(serverUrl, id, picked.mode)
+        // A message sent before the pick may still reach the server after it.
+        if (known && !sending.current && isCurrent()) {
+          setOwn(id, { mode: picked.mode })
+        }
+        return
+      }
+      const saved = await fetchAccessMode(serverUrl, id)
+      const known = await load()
+      if (!isCurrent()) return
+      if (saved) setOwn(id, { mode: saved })
+      // Settled now, so a pick in another chat cannot widen this one.
+      else if (!ownOf(id) && (saved === null || messagesRef.current.length > 0))
+        setOwn(id, { mode: unknownChatMode(known) })
+    } catch (error) {
+      logError(error, { operation: 'sync-access-mode' })
+    }
+  }
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another chat is shown
+  useEffect(() => {
+    void refresh()
+  }, [conversationId, refresh])
+
+  // Picked meanwhile on the phone, or in a window that cannot announce it.
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState !== 'hidden') void refresh()
+    }
+    window.addEventListener('focus', onVisible)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', onVisible)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [refresh])
+
+  const setAccessMode = async (mode: ChatAccessMode) => {
+    const id = conversationIdRef.current
+    changes.current += 1
+    setOwn(id, { mode, unconfirmed: true })
+    try {
+      await pick(mode)
+      await refresh()
+      // Other windows ask the server when a pick is saved, and it has this
+      // one only now.
+      if (ownOf(id)?.mode === mode) await pick(mode)
+    } catch (error) {
+      logError(error, { operation: 'save-access-mode' })
+    }
+  }
+
+  /** The mode to send the chat's next message with; the view shows it too. */
+  const accessModeForSend = async (id: string): Promise<ChatAccessMode> => {
+    sending.current = true
+    const known = await load()
+    let saved: ChatAccessMode | null | undefined
+    if (!ownOf(id)?.unconfirmed) {
+      try {
+        saved = await fetchAccessMode(await resolveAgentServerUrl(), id)
+      } catch (error) {
+        logError(error, { operation: 'read-access-mode' })
+      }
+    }
+    // Read after the wait: a pick made meanwhile counts.
+    const current = ownOf(id)
+    if (current?.unconfirmed) return current.mode
+    const mode =
+      saved ??
+      current?.mode ??
+      (saved === null ? unknownChatMode(known) : assumed(known))
+    if (conversationIdRef.current === id) {
+      changes.current += 1
+      setOwn(id, { mode })
+    }
+    return mode
+  }
+
+  /** The sent message was answered or refused: agree on the mode again. */
+  const onSendSettled = useCallback(() => {
+    sending.current = false
+    void refresh()
+  }, [refresh])
+
+  return {
+    accessMode: ownModes.get(conversationId)?.mode ?? assumed(preference),
+    setAccessMode,
+    accessModeForSend,
+    onSendSettled,
+  }
+}

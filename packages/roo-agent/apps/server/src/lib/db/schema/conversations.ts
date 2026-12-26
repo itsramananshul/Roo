@@ -28,6 +28,12 @@ export const conversations = sqliteTable(
     providerId: text('provider_id'),
     modelId: text('model_id'),
     pinnedAt: integer('pinned_at'),
+    /**
+     * How much the agent may do in this conversation (ChatAccessMode). Null on
+     * rows from before it was saved; readers must not take that as full access
+     * for someone who has picked a narrower mode.
+     */
+    accessMode: text('access_mode'),
     /** Set when this conversation was branched from another one. */
     forkedFromConversationId: text('forked_from_conversation_id'),
     forkedFromMessageId: text('forked_from_message_id'),

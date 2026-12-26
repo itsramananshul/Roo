@@ -317,6 +317,11 @@ const currentMigrationHistory = [
     hash: '13e1809efe9dcef2a396efe14201419fd02d68a16b381764cb5dfbf10dd71906',
     createdAt: 1796846054997,
   },
+  {
+    tag: '0024_conversation_access_mode',
+    hash: '279e49866c2ec775b188cd91137d2046767dfd4d7020abf4ecdd8a3b5e6e9a70',
+    createdAt: 1798266976393,
+  },
 ]
 
 // TODO(nikhil): Remove this fallback once Windows/Linux packaging always includes Drizzle migrations.
@@ -434,6 +439,7 @@ const currentSchemaStatements = [
       provider_id text,
       model_id text,
       pinned_at integer,
+      access_mode text,
       forked_from_conversation_id text,
       forked_from_message_id text,
       last_messaged_at integer NOT NULL,
@@ -756,6 +762,8 @@ const currentColumnBackfills: ReadonlyArray<{
     column: 'notify_on_failure',
     definition: 'integer DEFAULT true NOT NULL',
   },
+  // 0024
+  { table: 'conversations', column: 'access_mode', definition: 'text' },
 ]
 
 /**

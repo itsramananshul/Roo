@@ -4,6 +4,10 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import {
+  type ChatAccessMode,
+  ChatAccessModeSchema,
+} from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../db'
@@ -36,6 +40,8 @@ export interface ConversationSummary {
   modelId?: string
   /** When the free-form pin was set; null until someone pins the conversation. */
   pinnedAt?: number
+  /** The access mode picked for it; absent when none is saved or readable. */
+  accessMode?: ChatAccessMode
   /** The conversation this one was branched from, when it is a fork. */
   forkedFromConversationId?: string
   /** The last message copied from the source conversation into the fork. */
@@ -57,6 +63,8 @@ export interface SaveConversationInput {
   agentId?: string
   providerId?: string
   modelId?: string
+  /** Keeps the stored mode when omitted. */
+  accessMode?: ChatAccessMode
   /** Preserve an original timestamp when importing legacy conversations. */
   lastMessagedAt?: number
 }
@@ -80,6 +88,13 @@ export interface ConversationStore {
     id: string,
     target: PinConversationTarget | null,
   ): Promise<ConversationSummary | null>
+  /**
+   * The conversation's access mode without its messages: null when it has
+   * none, undefined when the conversation is unknown.
+   */
+  getAccessMode(id: string): Promise<ChatAccessMode | null | undefined>
+  /** Saves the access mode. False when the conversation is unknown. */
+  setAccessMode(id: string, accessMode: ChatAccessMode): Promise<boolean>
   delete(id: string): Promise<boolean>
   /**
    * Copies a prefix of a conversation into a new one that records where it
@@ -144,6 +159,7 @@ const SUMMARY_COLUMNS = {
   providerId: conversations.providerId,
   modelId: conversations.modelId,
   pinnedAt: conversations.pinnedAt,
+  accessMode: conversations.accessMode,
   forkedFromConversationId: conversations.forkedFromConversationId,
   forkedFromMessageId: conversations.forkedFromMessageId,
   lastMessagedAt: conversations.lastMessagedAt,
@@ -271,6 +287,30 @@ export class DbConversationStore implements ConversationStore {
     })
   }
 
+  async getAccessMode(id: string): Promise<ChatAccessMode | null | undefined> {
+    const row = this.db
+      .select({ accessMode: conversations.accessMode })
+      .from(conversations)
+      .where(eq(conversations.id, id))
+      .get()
+    return row && (toAccessMode(row.accessMode) ?? null)
+  }
+
+  async setAccessMode(
+    id: string,
+    accessMode: ChatAccessMode,
+  ): Promise<boolean> {
+    return this.withWriteLock(async () => {
+      const updated = this.db
+        .update(conversations)
+        .set({ accessMode })
+        .where(eq(conversations.id, id))
+        .returning({ id: conversations.id })
+        .all()
+      return updated.length > 0
+    })
+  }
+
   async fork(input: ForkConversationInput): Promise<ForkConversationResult> {
     return this.withWriteLock(async () => {
       const source =
@@ -301,6 +341,7 @@ export class DbConversationStore implements ConversationStore {
         providerId: source.providerId,
         modelId: source.modelId,
         pinnedAt: source.pinnedAt,
+        accessMode: source.accessMode,
         forkedFromConversationId: source.id,
         forkedFromMessageId: anchor,
         lastMessagedAt: now,
@@ -370,6 +411,7 @@ export class DbConversationStore implements ConversationStore {
       modelId: input.modelId ?? existing?.modelId ?? null,
       pinnedAt:
         input.providerId || input.modelId ? now : (existing?.pinnedAt ?? null),
+      accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.
       forkedFromConversationId: existing?.forkedFromConversationId ?? null,
@@ -392,6 +434,7 @@ export class DbConversationStore implements ConversationStore {
           providerId: row.providerId,
           modelId: row.modelId,
           pinnedAt: row.pinnedAt,
+          accessMode: row.accessMode,
           lastMessagedAt: row.lastMessagedAt,
           updatedAt: row.updatedAt,
         },
@@ -422,6 +465,7 @@ function toSummary(row: SummaryFields): ConversationSummary {
     providerId: row.providerId ?? undefined,
     modelId: row.modelId ?? undefined,
     pinnedAt: row.pinnedAt ?? undefined,
+    accessMode: toAccessMode(row.accessMode),
     forkedFromConversationId: row.forkedFromConversationId ?? undefined,
     forkedFromMessageId: row.forkedFromMessageId ?? undefined,
     lastMessagedAt: row.lastMessagedAt,
@@ -430,15 +474,28 @@ function toSummary(row: SummaryFields): ConversationSummary {
   }
 }
 
+/** A damaged value reads as "none saved", never as a mode. */
+function toAccessMode(value: string | null): ChatAccessMode | undefined {
+  return ChatAccessModeSchema.safeParse(value).data
+}
+
 function toDetail(row: ConversationRow): ConversationDetail {
   return { ...toSummary(row), messages: row.messages }
 }
 
 function isInternalNote(message: UIMessage): boolean {
   const metadata = message.metadata as
-    | { runResumed?: unknown; turnContinued?: unknown }
+    | {
+        runResumed?: unknown
+        turnContinued?: unknown
+        accessModeChanged?: unknown
+      }
     | undefined
-  return metadata?.runResumed === true || metadata?.turnContinued === true
+  return (
+    metadata?.runResumed === true ||
+    metadata?.turnContinued === true ||
+    metadata?.accessModeChanged === true
+  )
 }
 
 function extractLastUserText(messages: UIMessage[]): string | undefined {
