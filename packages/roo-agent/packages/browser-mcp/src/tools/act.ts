@@ -3,7 +3,11 @@ import { z } from 'zod/v4'
 import { captureLocator, type LocatorBundle } from '../action-cache/locator'
 import type { ToolResponse } from '../response'
 import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
-import { probeCommitTarget, runLedgered } from './act-commit-guard'
+import {
+  probeCommitTarget,
+  runLedgered,
+  tabClosedRefusal,
+} from './act-commit-guard'
 import { fieldReadback } from './act-field-readback'
 import { takeActTurn } from './act-queue'
 import type { DiffDetail } from './diff-format'
@@ -164,9 +168,9 @@ async function actOnPage(
 
   // Dialogs, file choosers, popups and downloads the action opens are
   // browser UI the diff cannot show; see act-browser-ui.ts.
-  const perform = (lastLook?: () => void) =>
+  const perform = (lastLook?: () => Promise<void>) =>
     runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
-      lastLook?.()
+      await lastLook?.()
       return runKind(resolved, input, {
         session: ctx.session,
         page: args.page,
@@ -186,6 +190,10 @@ async function actOnPage(
         attended: ctx.attended,
         fullAccess: ctx.fullAccess,
         signal: ctx.signal,
+        calledOff: async () =>
+          (await ctx.session.pages.refresh(args.page))
+            ? undefined
+            : tabClosedRefusal(args.kind, commit),
       },
       async (lastLook) => {
         const value = await perform(lastLook)

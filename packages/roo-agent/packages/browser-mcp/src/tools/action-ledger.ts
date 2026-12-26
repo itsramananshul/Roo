@@ -15,8 +15,8 @@
  *          └─► settle(done | unknown), or discard when it provably never ran
  *
  * Writing a note can take seconds (another Roo is saving), so the last look
- * right before the input decides: after Stop the action does not run and its
- * note is taken back.
+ * right before the input decides: after Stop, or on a tab closed meanwhile,
+ * the action does not run and its note is taken back.
  *
  * A retry can come after a failure, a crash or a server restart (runs resume),
  * so the server passes a ledger that persists to disk (apps/server
