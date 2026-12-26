@@ -1,6 +1,6 @@
 import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
-import { ConfigNotWritableError } from '../errors'
+import { BrokenConfigLinkError, ConfigNotWritableError } from '../errors'
 
 const NEW_FILE_MODE = 0o600
 
@@ -23,14 +23,14 @@ export async function atomicWriteFile(
   file: string,
   data: string,
 ): Promise<void> {
-  await fsp.mkdir(path.dirname(file), { recursive: true })
-  const target = await fsp.realpath(file).catch(() => file)
+  const target = await resolveLinks(file)
   const mode = await fsp.stat(target).then(
     (info) => info.mode & 0o777,
     () => NEW_FILE_MODE,
   )
   const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   try {
+    await fsp.mkdir(path.dirname(target), { recursive: true })
     await fsp.writeFile(tmp, data, { encoding: 'utf8', mode })
     // The mode above is narrowed by the umask.
     await fsp.chmod(tmp, mode)
@@ -47,6 +47,34 @@ export async function atomicWriteFile(
     }
     throw err
   }
+}
+
+/** Where `file` leads, also when the last link points at a missing file. */
+async function resolveLinks(file: string): Promise<string> {
+  try {
+    return await fsp.realpath(file)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+  const next = await fsp.readlink(file).catch(() => undefined)
+  if (next === undefined) return file
+  if (path.isAbsolute(next)) return resolveLinks(await settle(next, file))
+  const dir = await fsp.realpath(path.dirname(file))
+  return resolveLinks(await settle(`${dir}${path.sep}${next}`, file))
+}
+
+/**
+ * `target` with its folder resolved by the system. Working ".." out from the
+ * text (`path.resolve`) goes wrong when the part before it is a link.
+ */
+async function settle(target: string, link: string): Promise<string> {
+  const dir = await fsp.realpath(path.dirname(target)).catch(() => undefined)
+  if (dir) return path.join(dir, path.basename(target))
+  // The folder is missing: it can be created, but not stepped back out of.
+  if (target.split(/[\\/]/).includes('..')) {
+    throw new BrokenConfigLinkError(link, target)
+  }
+  return target
 }
 
 /**

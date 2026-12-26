@@ -3,7 +3,9 @@ import * as fsp from 'node:fs/promises'
 import {
   chmod,
   lstat,
+  mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -12,7 +14,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { ConfigNotWritableError } from '../../src/errors'
+import { BrokenConfigLinkError, ConfigNotWritableError } from '../../src/errors'
 import { applyPlan, readState } from '../../src/io/index'
 
 let workspaceDir: string
@@ -224,6 +226,43 @@ describe.skipIf(process.platform === 'win32')(
       await applyPlan(planFor(link))
       expect((await lstat(link)).isSymbolicLink()).toBe(true)
       expect(await readFile(target, 'utf8')).toBe('{"a":1}')
+    })
+
+    test('keeps a symlink whose target does not exist yet', async () => {
+      await symlink('dotfiles/config.json', join(workspaceDir, 'second.json'))
+      const link = join(workspaceDir, 'config.json')
+      await symlink('second.json', link)
+      await applyPlan(planFor(link))
+      expect((await lstat(link)).isSymbolicLink()).toBe(true)
+      const second = await lstat(join(workspaceDir, 'second.json'))
+      expect(second.isSymbolicLink()).toBe(true)
+      const target = join(workspaceDir, 'dotfiles', 'config.json')
+      expect((await lstat(target)).mode & 0o777).toBe(0o600)
+      expect(await readFile(link, 'utf8')).toBe('{"a":1}')
+    })
+
+    test('follows ".." in a link the way the system does', async () => {
+      await mkdir(join(workspaceDir, 'far', 'deep'), { recursive: true })
+      await symlink('far/deep', join(workspaceDir, 'near'))
+      const link = join(workspaceDir, 'config.json')
+      await symlink('near/../later.json', link)
+      await applyPlan(planFor(link))
+      expect((await lstat(link)).isSymbolicLink()).toBe(true)
+      expect(await readFile(link, 'utf8')).toBe('{"a":1}')
+      expect((await readdir(workspaceDir)).sort()).toEqual([
+        'config.json',
+        'far',
+        'near',
+      ])
+    })
+
+    test('refuses a link that leads nowhere', async () => {
+      const link = join(workspaceDir, 'config.json')
+      await symlink('gone/../later.json', link)
+      const failure = await applyPlan(planFor(link)).catch((err) => err)
+      expect(failure).toBeInstanceOf(BrokenConfigLinkError)
+      expect(failure.message).toContain(link)
+      expect(await readdir(workspaceDir)).toEqual(['config.json'])
     })
 
     test('names the file when its symlink leads to a read-only folder', async () => {
