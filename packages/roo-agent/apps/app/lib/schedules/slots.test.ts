@@ -35,9 +35,9 @@ describe('scheduled slots', () => {
       scheduleInterval: 30,
     })
 
-    expect(scheduledSlot(every30, new Date(2026, 0, 1, 0, 31))).toBe('every:1')
-    expect(scheduledSlot(every30, new Date(2026, 0, 1, 0, 59))).toBe('every:1')
-    expect(scheduledSlot(every30, new Date(2026, 0, 1, 1, 0))).toBe('every:2')
+    const second = scheduledSlot(every30, new Date(2026, 0, 1, 0, 31))
+    expect(scheduledSlot(every30, new Date(2026, 0, 1, 0, 59))).toBe(second)
+    expect(scheduledSlot(every30, new Date(2026, 0, 1, 1, 0))).not.toBe(second)
   })
 })
 
@@ -49,6 +49,20 @@ describe('slot claims', () => {
 
     expect(claims.claim(daily, startup)).toBe(true)
     expect(claims.claim(daily, new Date(startup.getTime() + 2_000))).toBe(false)
+  })
+
+  it('runs the next occurrence after the interval was made longer', () => {
+    const claims = createSlotClaims()
+    const hourly = job({
+      scheduleType: 'hourly',
+      scheduleTime: undefined,
+      scheduleInterval: 1,
+    })
+
+    expect(claims.claim(hourly, new Date(2026, 0, 1, 1, 0))).toBe(true)
+    // Made "every 2 hours" at 01:30, so the next run is at 03:30.
+    const slower = { ...hourly, scheduleInterval: 2 }
+    expect(claims.claim(slower, new Date(2026, 0, 1, 3, 30))).toBe(true)
   })
 
   it('allows the next occurrence and other jobs', () => {

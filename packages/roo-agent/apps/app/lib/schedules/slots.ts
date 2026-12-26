@@ -3,8 +3,9 @@ import type { ScheduledJob } from './scheduleTypes'
 /**
  * The scheduled occurrence a firing at `now` belongs to, or null for a job
  * with no schedule. A daily job's slot is the latest local `HH:MM` at or
- * before `now`; an interval job's slot counts whole intervals since it was
- * created.
+ * before `now`; an interval job's slot is the whole interval, counted from its
+ * creation, that `now` falls in. The name holds the interval and the time it
+ * began, so a changed schedule never reuses the name of an earlier occurrence.
  */
 export function scheduledSlot(job: ScheduledJob, now: Date): string | null {
   if (job.scheduleType === 'daily' && job.scheduleTime) {
@@ -15,17 +16,18 @@ export function scheduledSlot(job: ScheduledJob, now: Date): string | null {
       slot.setDate(slot.getDate() - 1)
       slot.setHours(hours, minutes, 0, 0)
     }
-    return `daily:${slot.getTime()}`
+    return `daily-${slot.getTime()}`
   }
   if (
     (job.scheduleType === 'hourly' || job.scheduleType === 'minutes') &&
     job.scheduleInterval
   ) {
-    const intervalMs =
-      job.scheduleInterval *
-      (job.scheduleType === 'hourly' ? 3_600_000 : 60_000)
+    const minutes =
+      job.scheduleInterval * (job.scheduleType === 'hourly' ? 60 : 1)
+    const intervalMs = minutes * 60_000
     const createdAt = new Date(job.createdAt).getTime()
-    return `every:${Math.floor((now.getTime() - createdAt) / intervalMs)}`
+    const passed = Math.floor((now.getTime() - createdAt) / intervalMs)
+    return `${minutes}m-${createdAt + passed * intervalMs}`
   }
   return null
 }
