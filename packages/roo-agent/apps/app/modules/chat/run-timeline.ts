@@ -271,6 +271,30 @@ export function extractCacheNote(output: unknown): string | undefined {
     : undefined
 }
 
+/**
+ * What a call to an MCP tool was given and returned. Codex titles such a call
+ * "server: tool", wraps the arguments as `{server, tool, arguments}`, and its
+ * result is saved as the JSON text of `{result, error}`. Those come back
+ * unwrapped; any other call is returned as it is.
+ */
+function readToolCall(tool: ToolLikePart): { input: unknown; output: unknown } {
+  const { input, output } = tool
+  const call = asObject(input)
+  if (!call || tool.toolName !== `${call.server}: ${call.tool}`) {
+    return { input, output }
+  }
+  return { input: call.arguments, output: codexResult(output) }
+}
+
+function codexResult(output: unknown): unknown {
+  if (typeof output !== 'string') return output
+  try {
+    return asObject(JSON.parse(output))?.result ?? output
+  } catch {
+    return output
+  }
+}
+
 function durationOf(step: ExecutionStepRecord | undefined): number | undefined {
   if (!step?.startedAt || !step.completedAt) return undefined
   const ms = Date.parse(step.completedAt) - Date.parse(step.startedAt)
@@ -294,7 +318,7 @@ export function buildRunTimeline(
     for (const part of message.parts) {
       if (!isToolPart(part)) continue
       const tool = part as unknown as ToolLikePart
-      const images = extractToolImages(tool.output)
+      const images = extractToolImages(readToolCall(tool).output)
       if (images.length > 0) storedImages.set(tool.toolCallId, images)
     }
   }
@@ -323,11 +347,12 @@ export function buildRunTimeline(
         turns.push(current)
       }
       const step = stepById.get(tool.toolCallId)
-      const liveImages = extractToolImages(tool.output)
+      const { input, output } = readToolCall(tool)
+      const liveImages = extractToolImages(output)
       current.entries.push({
         toolCallId: tool.toolCallId,
         toolName,
-        argsSummary: summarizeToolArgs(tool.input),
+        argsSummary: summarizeToolArgs(input),
         status: statusOf(tool.state, tool.errorText),
         errorText: tool.errorText ?? step?.errorText,
         startedAt: step?.startedAt,
@@ -336,8 +361,8 @@ export function buildRunTimeline(
           liveImages.length > 0
             ? liveImages
             : (storedImages.get(tool.toolCallId) ?? []),
-        cacheSteps: extractCacheSteps(tool.output),
-        cacheNote: extractCacheNote(tool.output),
+        cacheSteps: extractCacheSteps(output),
+        cacheNote: extractCacheNote(output),
       })
     }
   }
