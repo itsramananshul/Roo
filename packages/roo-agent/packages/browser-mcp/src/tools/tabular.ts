@@ -31,13 +31,22 @@ const MAX_SHEET_NAME_LENGTH = 31
 /** Characters a spreadsheet app may interpret as the start of a formula. */
 const FORMULA_TRIGGER = /^[=+@\t\r]/
 const NUMERIC = /^-?\d+(?:[.,]\d+)*(?:[eE][-+]?\d+)?%?$/
+/**
+ * Amounts, phone numbers and lone dashes: nothing in them can name a function,
+ * a cell or a program. "+1-555-0100" is left out, because a spreadsheet would
+ * work it out as a sum.
+ */
+const SIGNED_NUMBER = /^[-+](?!\d+-)[\d\s.,()\p{Sc}%-]*$/u
+/** "@name" without brackets calls nothing. */
+const HANDLE = /^@[\w.]+$/
 
 /**
  * Neutralizes CSV formula injection for untrusted data (page text such as
  * `=HYPERLINK(...)` would otherwise run when the file is opened in Excel).
- * A leading minus is only escaped when the cell is not a plain number.
+ * Signed numbers and @names are harmless and stay as they are.
  */
 export function neutralizeFormula(value: string): string {
+  if (SIGNED_NUMBER.test(value) || HANDLE.test(value)) return value
   if (FORMULA_TRIGGER.test(value)) return `'${value}`
   if (value.startsWith('-') && !NUMERIC.test(value)) return `'${value}`
   return value

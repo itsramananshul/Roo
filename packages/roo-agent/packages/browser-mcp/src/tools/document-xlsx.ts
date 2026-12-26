@@ -112,7 +112,10 @@ export const document_csv = defineTool({
     if (!args.header?.length && args.rows.length === 0) {
       return errorResult('document_csv: provide a header or rows.')
     }
-    const csv = toCsv(args.header, args.rows as CellValue[][])
+    // Cells are often copied from a page, whose author may have planted a formula.
+    const csv = toCsv(args.header, args.rows as CellValue[][], {
+      neutralizeFormulas: true,
+    })
     const bytes = new TextEncoder().encode(csv)
     const path = await writeNamedToolOutputFile({
       filename: args.filename ?? 'data',
