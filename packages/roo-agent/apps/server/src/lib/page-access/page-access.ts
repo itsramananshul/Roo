@@ -9,8 +9,8 @@ import { dirname, parse, resolve } from 'node:path'
 import { isPathInside } from '@roo/browser-mcp/documents/read-policy'
 import {
   type PageGate,
-  type PageGateAdmitOptions,
   PageGateRefusal,
+  type PageGateWaitOptions,
 } from '@roo/browser-mcp/tools/page-gate'
 import {
   type AskUserBroker,
@@ -35,11 +35,22 @@ import { type GuardedAddress, guardedAddress } from './guarded-address'
 type FileAddress = Extract<GuardedAddress, { kind: 'file' }>
 type Verdict = { approved: boolean; note?: string }
 
+/** One thing the user can allow, and what the agent hears about it. */
+interface Question {
+  /** Calls with the same key share one question and its answer. */
+  key: string
+  text: string
+  refused: string
+  closed: string
+  /** The question is still open; `wait` says how to go on waiting. */
+  unanswered: (wait: string) => string
+}
+
 /** What one run has asked. A question answered late still lands in its run. */
 interface RunAnswers {
   runId: string
   verdicts: Map<string, Verdict>
-  /** Open question ids by address key, so one address is asked about once. */
+  /** Open question ids by key, so one thing is asked about once. */
   open: Map<string, string>
 }
 
@@ -71,9 +82,9 @@ export class PageAccess {
     }
     const run = this.run
     return {
-      guards: (url) => guardedAddress(url) !== null,
+      guards: (url, purpose) => guardedAddress(url, purpose) !== null,
       admit: async (url, options = {}) => {
-        const address = guardedAddress(url)
+        const address = guardedAddress(url, options.purpose)
         if (!address) return undefined
         if (
           address.kind === 'file' &&
@@ -83,7 +94,7 @@ export class PageAccess {
         ) {
           return undefined
         }
-        return await this.ask(run, turn, address, options)
+        return await this.ask(run, turn, questionAbout(address), options)
       },
     }
   }
@@ -91,13 +102,13 @@ export class PageAccess {
   private async ask(
     run: RunAnswers,
     turn: PageAccessTurn,
-    address: GuardedAddress,
-    { signal, budgetMs }: PageGateAdmitOptions,
+    question: Question,
+    { signal, budgetMs }: PageGateWaitOptions,
   ): Promise<string | undefined> {
-    const { key } = address
+    const { key } = question
     const earlier = run.verdicts.get(key)
     if (earlier) {
-      if (!earlier.approved) throw saidNo(address, earlier.note)
+      if (!earlier.approved) throw saidNo(question, earlier.note)
       return undefined
     }
 
@@ -107,7 +118,7 @@ export class PageAccess {
         {
           conversationId: turn.conversationId,
           kind: 'approval',
-          question: questionFor(address),
+          question: question.text,
         },
         Date.now(),
         {
@@ -127,17 +138,17 @@ export class PageAccess {
       result = await this.broker.wait(id, { signal: stop, budgetMs })
     } catch (error) {
       if (stop?.aborted) throw error
-      throw new PageGateRefusal(
-        `The question whether you may open ${address.shown} was closed without an answer, so it was not opened. Continue without it.`,
-      )
+      throw new PageGateRefusal(question.closed)
     }
     if (result.status === 'waiting') {
       throw new PageGateRefusal(
-        `${address.shown} was not opened: Roo is asking the user whether you may open it, and they have not answered yet. Call ask_user_wait with id "${id}" now to keep waiting, and repeat this call only if they approve.`,
+        question.unanswered(
+          `Call ask_user_wait with id "${id}" now to keep waiting, and repeat this call only if they approve.`,
+        ),
       )
     }
     const verdict = verdictOf(result.response)
-    if (!verdict.approved) throw saidNo(address, verdict.note)
+    if (!verdict.approved) throw saidNo(question, verdict.note)
     return verdict.note
   }
 }
@@ -152,15 +163,31 @@ function verdictOf(response: AskUserResponse): Verdict {
     : { approved: false }
 }
 
-function questionFor(address: GuardedAddress): string {
-  return address.kind === 'file'
-    ? `May the agent open this file or folder on your computer?\n${address.shown}`
-    : `May the agent open Roo's own pages? It can then see and change your Roo settings until this task ends.\n${address.shown}`
+const QUESTIONS: Record<GuardedAddress['kind'], string> = {
+  file: 'May the agent open this file or folder on your computer?',
+  'own-page':
+    "May the agent open Roo's own pages? It can then see and change your Roo settings until this task ends.",
+  'browser-page':
+    "May the agent change something on this browser page? It can then change your browser's settings and extensions until this task ends.",
 }
 
-function saidNo(address: GuardedAddress, note?: string): PageGateRefusal {
+function questionAbout(address: GuardedAddress): Question {
+  const { key, kind, shown } = address
+  const [doing, done] =
+    kind === 'browser-page' ? ['change', 'changed'] : ['open', 'opened']
+  return {
+    key,
+    text: `${QUESTIONS[kind]}\n${shown}`,
+    refused: `The user said no to ${kind === 'browser-page' ? 'changing' : 'opening'} ${shown}, so it was not ${done}. Do not try to reach it another way or ask again; continue without it, or say what you could not do.`,
+    closed: `The question whether you may ${doing} ${shown} was closed without an answer, so it was not ${done}. Continue without it.`,
+    unanswered: (wait) =>
+      `${shown} was not ${done}: Roo is asking the user whether you may ${doing} it, and they have not answered yet. ${wait}`,
+  }
+}
+
+function saidNo(question: Question, note?: string): PageGateRefusal {
   return new PageGateRefusal(
-    `The user said no to opening ${address.shown}, so it was not opened. Do not try to reach it another way or ask again; continue without it, or say what you could not do.${note ? ` Their note: ${note}` : ''}`,
+    `${question.refused}${note ? ` Their note: ${note}` : ''}`,
   )
 }
 

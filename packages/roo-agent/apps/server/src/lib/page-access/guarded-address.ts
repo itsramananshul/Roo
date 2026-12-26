@@ -6,15 +6,17 @@
 
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { PagePurpose } from '@roo/browser-mcp/tools/page-gate'
 import { isRooExtensionOrigin } from '../../api/utils/cors'
 
 /**
  * The addresses an agent opens only after the user's yes in Auto and Manual
  * mode: Roo's own pages, where every setting can be changed, and files on
- * this computer.
+ * this computer. The browser's own pages (chrome://settings, extensions and
+ * the like) open freely, but are changed only after a yes.
  */
 export type GuardedAddress =
-  | { kind: 'own-page'; key: string; shown: string }
+  | { kind: 'own-page' | 'browser-page'; key: string; shown: string }
   | {
       kind: 'file'
       key: string
@@ -25,6 +27,9 @@ export type GuardedAddress =
 
 /** One yes covers all of Roo's own pages: they are one app. */
 const OWN_PAGES_KEY = 'own-pages'
+
+/** One yes covers changes in all of the browser's pages, for the same reason. */
+const BROWSER_PAGES_KEY = 'browser-pages'
 
 /** Schemes that show or wrap the address after them. */
 const WRAPPER = /^(?:view-source|blob|filesystem):/i
@@ -43,18 +48,22 @@ const WINDOWS_SHARE = /^(?:\\\\|\/\/)/
 /** Browser schemes that name a host, which the browser reads leniently. */
 const HOST_SCHEME = /^(chrome|chrome-extension|devtools):[\\/]*/i
 
-/** What `raw` leads to, or null when opening it needs no question. */
-export function guardedAddress(raw: string): GuardedAddress | null {
+/** What `raw` leads to, or null when `purpose` needs no question there. */
+export function guardedAddress(
+  raw: string,
+  purpose: PagePurpose = 'open',
+): GuardedAddress | null {
   const text = unwrap(raw)
   const scheme = HOST_SCHEME.exec(text)
   if (scheme) {
     const rest = text.slice(scheme[0].length)
-    return isOwnPage(scheme[1].toLowerCase(), rest)
-      ? {
-          kind: 'own-page',
-          key: OWN_PAGES_KEY,
-          shown: `${scheme[1].toLowerCase()}://${rest}`,
-        }
+    const name = scheme[1].toLowerCase()
+    const shown = `${name}://${rest}`
+    if (isOwnPage(name, rest)) {
+      return { kind: 'own-page', key: OWN_PAGES_KEY, shown }
+    }
+    return name === 'chrome' && purpose === 'change'
+      ? { kind: 'browser-page', key: BROWSER_PAGES_KEY, shown }
       : null
   }
   const url = parse(text)

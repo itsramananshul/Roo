@@ -177,4 +177,16 @@ describe('PageAccess', () => {
     await answer(true)
     await second
   })
+
+  it("asks before a change in the browser's own pages", async () => {
+    const settings = 'chrome://settings/privacy'
+    await gate().admit(settings)
+    expect(broker.list()).toEqual([])
+    const change = gate().admit(settings, { purpose: 'change' })
+    const request = await answer(true)
+    expect(request?.question).toContain('change something')
+    await change
+    await gate().admit('chrome://extensions/', { purpose: 'change' })
+    expect(broker.list()).toEqual([])
+  })
 })
