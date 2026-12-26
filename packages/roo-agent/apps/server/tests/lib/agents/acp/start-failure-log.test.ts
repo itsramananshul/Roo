@@ -48,6 +48,21 @@ for await (const line of require('node:readline').createInterface({ input: proce
 }
 `
 
+/** Starts well, then answers the message with an error that quotes its key. */
+const FAILING_AGENT = `
+const say = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
+for await (const line of require('node:readline').createInterface({ input: process.stdin })) {
+  const r = JSON.parse(line)
+  const key = process.env.MY_KEY
+  if (r.method === 'initialize') say({ id: r.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  else if (r.method === 'session/new') say({ id: r.id, result: { sessionId: 's1' } })
+  else if (r.method === 'session/prompt') {
+    if (process.env.MODE === 'late') say({ method: 'session/update', params: { sessionId: 's1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'working' } } } })
+    say({ id: r.id, error: { code: -32603, message: 'API error 401: bad key ' + key, data: { details: key } } })
+  } else if (r.id !== undefined) say({ id: r.id, result: {} })
+}
+`
+
 interface TestAgent {
   command: string
   env?: Record<string, string>
@@ -176,6 +191,29 @@ describe.skipIf(process.platform === 'win32')(
       expect(log).not.toContain(FAKE_KEY)
     })
 
+    it.each([
+      ['at once', 'early'],
+      ['after it began to answer', 'late'],
+    ])(
+      'never holds what an agent says when it fails mid-chat %s',
+      async (_, mode) => {
+        const script = join(tempDir(), 'agent.js')
+        writeFileSync(script, FAILING_AGENT)
+        const { log, shown } = await outputOf({
+          command: `${process.execPath} ${script}`,
+          env: { MY_KEY: FAKE_KEY, MODE: mode },
+        })
+        expect(log).toContain('ACP agent stream failed')
+        expect(log).toContain('My Agent failed')
+        expect(log).toContain('"kind":"AcpxError"')
+        expect(log).toContain('"code":"RUNTIME"')
+        expect(log).not.toContain(FAKE_KEY)
+        expect(log).not.toContain('API error 401')
+        // The user still reads the agent's own words in the chat.
+        expect(shown).toContain('API error 401')
+      },
+    )
+
     it('never holds a key, nor shows one, when the agent cannot restart mid-chat', async () => {
       const folder = tempDir()
       const script = join(tempDir(), 'agent.js')
@@ -190,6 +228,7 @@ describe.skipIf(process.platform === 'win32')(
       dirs.push(`${folder}-gone`)
       expect(shown).toContain('working folder no longer exists')
       expect(shown).not.toContain(FAKE_KEY)
+      expect(log).toContain('working folder no longer exists')
       expect(log).not.toContain(FAKE_KEY)
     })
   },

@@ -543,7 +543,7 @@ export class AcpAgentRuntime {
         conversationId: input.conversationId,
         ...(isOwnError
           ? { error: error.message }
-          : agentErrorLog(error, startContext)),
+          : agentErrorLog(error, startContext, true)),
       })
       throw new AcpAgentPreparationError(
         isOwnError ? error.message : describeStartFailure(error, startContext),
@@ -2112,7 +2112,7 @@ async function applyReasoningEffort(
       agentId: agent.id,
       adapter: agent.type,
       reasoningEffort: agent.reasoningEffort,
-      ...agentErrorLog(error),
+      ...agentErrorLog(error, { agentName: agent.name }),
     })
   }
 }

@@ -13,6 +13,7 @@ import {
 } from '@roo/shared/schemas/agent'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import { refreshAgentModels } from '../../lib/agents/discovery/refresh-agent-models'
 import {
@@ -175,9 +176,7 @@ export function createAgentRoutes(
         try {
           return c.json(await scanInFlight)
         } catch (err) {
-          logger.warn('ACP agent scan failed', {
-            error: err instanceof Error ? err.message : String(err),
-          })
+          logger.warn('ACP agent scan failed', agentErrorLog(err))
           return c.json(
             { error: err instanceof Error ? err.message : String(err) },
             500,
@@ -256,7 +255,7 @@ export function createAgentRoutes(
           } catch (err) {
             logger.warn('ACP model probe crashed', {
               agentId,
-              error: err instanceof Error ? err.message : String(err),
+              ...agentErrorLog(err),
             })
             return c.json(
               {
@@ -296,7 +295,7 @@ export function createAgentRoutes(
             await options.onUpdate?.(agentId).catch((error) => {
               logger.warn('Failed to refresh updated ACP agent sessions', {
                 agentId,
-                error: error instanceof Error ? error.message : String(error),
+                ...agentErrorLog(error),
               })
             })
           }
@@ -314,7 +313,7 @@ export function createAgentRoutes(
           await options.onDelete?.(agentId).catch((error) => {
             logger.warn('Failed to close deleted ACP agent sessions', {
               agentId,
-              error: error instanceof Error ? error.message : String(error),
+              ...agentErrorLog(error),
             })
           })
           return c.json({ success: true })

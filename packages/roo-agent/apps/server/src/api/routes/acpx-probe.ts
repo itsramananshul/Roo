@@ -8,6 +8,7 @@ import { zValidator } from '@hono/zod-validator'
 import { AcpAgentTypeSchema } from '@roo/shared/schemas/agent'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import { logger } from '../../lib/logger'
 import {
   MAX_PROBE_TIMEOUT_MS,
@@ -62,9 +63,7 @@ export function createAcpxProbeRoutes(
         })
         return c.json(result, 200)
       } catch (err) {
-        logger.warn('ACP probe wrapper crashed', {
-          error: err instanceof Error ? err.message : String(err),
-        })
+        logger.warn('ACP probe wrapper crashed', agentErrorLog(err))
         return c.json(
           {
             error: {

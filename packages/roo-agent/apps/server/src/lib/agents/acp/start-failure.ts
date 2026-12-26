@@ -103,30 +103,32 @@ function describeFolderProblem(folder: string | undefined): string | undefined {
 }
 
 /**
- * The log fields for an error from a call that may have started the agent.
- * Text that came from the agent or quotes its command is replaced by a
- * sentence and the codes; an error of Roo's own keeps its message. Pass
- * `context` when the agent was being started.
+ * The log fields for an error from a call to an agent.
+ *
+ * Its message can be the agent's own words or quote its command, and nothing
+ * in the error says so for certain. So only Roo's own errors keep theirs; of
+ * any other the log gets a sentence, what kind of error it was and its codes.
+ * Pass `starting` when the agent was being started.
  */
 export function agentErrorLog(
   error: unknown,
-  context?: StartFailureContext,
+  context: StartFailureContext = { agentName: 'The agent' },
+  starting = isStartFailure(error),
 ): Record<string, unknown> {
+  if (isOwnError(error)) return { error: error.message }
   const chain = errorChain(error)
-  if (!isStartFailure(error) && !chain.some(isAgentReply)) {
-    return { error: error instanceof Error ? error.message : String(error) }
-  }
+  const kind = chain.find((e) => e instanceof Error) as Error | undefined
   return {
-    error:
-      context || isStartFailure(error)
-        ? describeStartFailure(error, context ?? { agentName: 'The agent' })
-        : 'The agent answered with an error.',
+    error: starting
+      ? describeStartFailure(error, context)
+      : `${context.agentName} failed. Its own words are left out of the log.`,
+    kind: safeWord(kind?.name),
     code:
-      chain.find((e) => e.detailCode)?.detailCode ??
+      safeWord(chain.find((e) => e.detailCode)?.detailCode) ??
       chain.find(isAgentReply)?.code ??
       // Why the system refused to start it, such as EACCES.
-      chain.findLast((e) => typeof e.code === 'string')?.code,
-    exitCode: chain.find((e) => e.exitCode !== undefined)?.exitCode,
+      safeWord(chain.findLast((e) => typeof e.code === 'string')?.code),
+    exitCode: chain.find((e) => typeof e.exitCode === 'number')?.exitCode,
   }
 }
 
@@ -143,6 +145,46 @@ export function signedOutMessage(
   retry = SEND_AGAIN,
 ): string {
   return `${agentName} is signed out. Sign in to it in a terminal, then ${retry}.`
+}
+
+/** The log fields where errors of an agent and of anything else arrive. */
+export function anyErrorLog(error: unknown): Record<string, unknown> {
+  if (comesFromAgent(error)) return agentErrorLog(error)
+  return { error: error instanceof Error ? error.message : String(error) }
+}
+
+/** Whether an error came out of a call to an agent. */
+export function comesFromAgent(error: unknown): boolean {
+  return (
+    isStartFailure(error) ||
+    errorChain(error).some(
+      (e) =>
+        isAgentReply(e) ||
+        e.detailCode !== undefined ||
+        (e instanceof Error && /^Acp/.test(e.name)),
+    )
+  )
+}
+
+/** Errors whose message Roo or the platform wrote. */
+const OWN_ERRORS = new Set([
+  'AcpAgentModelError',
+  'AcpAgentPreparationError',
+  'AcpAgentSessionBusyError',
+])
+
+function isOwnError(error: unknown): error is Error {
+  return (
+    error instanceof DOMException ||
+    (error instanceof Error && OWN_ERRORS.has(error.name))
+  )
+}
+
+/** A name such as ENOENT. An agent can send any text as its error code. */
+function safeWord(value: unknown): string | undefined {
+  return typeof value === 'string' && /^[A-Za-z_]{1,40}$/.test(value)
+    ? value
+    : undefined
 }
 
 /** Whether the agent had to be started and could not be. */

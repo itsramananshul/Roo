@@ -8,7 +8,8 @@
  * `running` is resumed once on startup within its bounds.
  */
 
-import { describe, expect, it, mock, setSystemTime } from 'bun:test'
+import { describe, expect, it, mock, setSystemTime, spyOn } from 'bun:test'
+import { AcpxError } from '@roo/acpx-ai-provider'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessage, UIMessageChunk } from 'ai'
@@ -103,6 +104,7 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
 }))
 
 import * as llmConfigModule from '../../../src/lib/clients/llm/config'
+import { logger } from '../../../src/lib/logger'
 
 mock.module('../../../src/lib/clients/llm/config', () => ({
   ...llmConfigModule,
@@ -918,6 +920,54 @@ describe('ChatService ACP resume', () => {
       mode: 'acp',
       resumeCount: 1,
     })
+  })
+})
+
+describe('ChatService ACP resume that fails', () => {
+  it('does not log what the agent said', async () => {
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        mode: 'acp',
+        request: {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId,
+          message: 'refactor the parser',
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          memoryEnabled: false,
+        },
+      }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      acpRuntime: {
+        stream: async () => {
+          throw new AcpxError('bad key fake-key-0123456789', {
+            code: 'RUNTIME',
+          })
+        },
+        warm: async () => {},
+        close: async () => true,
+      },
+    })
+    const lines: string[] = []
+    const warn = spyOn(logger, 'warn').mockImplementation((...entry) => {
+      lines.push(JSON.stringify(entry))
+    })
+    try {
+      await service.resumeInterruptedRuns(async (stored) => ({
+        ok: true,
+        request: stored as never,
+      }))
+    } finally {
+      warn.mockRestore()
+    }
+    const log = lines.join('\n')
+    expect(log).toContain('Failed to resume an interrupted run')
+    expect(log).toContain('"code":"RUNTIME"')
+    expect(log).not.toContain('fake-key')
   })
 })
 
