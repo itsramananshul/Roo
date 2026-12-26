@@ -1902,6 +1902,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const conversation = conversationIdRef.current
     try {
       const failedId = lastRequest(messagesRef.current)?.id
+      // Not if the user stopped it or sent something else meanwhile.
+      const isStillWanted = (id: string) =>
+        !retryStoppedRef.current &&
+        conversationIdRef.current === id &&
+        lastRequest(messagesRef.current)?.id === failedId
       let transcript: UIMessage[] | undefined
       const show = (messages: UIMessage[]) => {
         messagesRef.current = messages
@@ -1953,12 +1958,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // The error is only hidden until it is known what happens next, so it
         // can be tried again if this is stopped or fails.
         clearError: () => setCheckingRetryOf(conversation),
-        // Nor if the user stopped it or sent something else meanwhile.
-        isSameConversation: (id) =>
-          !retryStoppedRef.current &&
-          conversationIdRef.current === id &&
-          lastRequest(messagesRef.current)?.id === failedId,
+        isSameConversation: isStillWanted,
         resend: async () => {
+          // Waited for before the error goes, so a Stop meanwhile leaves it.
+          await retryAccessModeRef.current?.answer
+          if (!isStillWanted(conversation)) return
           clearError()
           show(withRetriedTurn(transcript ?? messagesRef.current))
           steeredConversationsRef.current.add(conversation)
