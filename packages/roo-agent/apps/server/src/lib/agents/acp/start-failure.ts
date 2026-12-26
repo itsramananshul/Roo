@@ -6,6 +6,7 @@
 
 import { existsSync, statSync } from 'node:fs'
 import { expandHome } from '../../expand-home'
+import { RooAgentError } from './roo-agent-error'
 
 /** Exit codes of `env` and of shells for a command they could not run. */
 const COMMAND_NOT_RUNNABLE = 126
@@ -166,18 +167,9 @@ export function comesFromAgent(error: unknown): boolean {
   )
 }
 
-/** Errors whose message Roo or the platform wrote. */
-const OWN_ERRORS = new Set([
-  'AcpAgentModelError',
-  'AcpAgentPreparationError',
-  'AcpAgentSessionBusyError',
-])
-
+/** Whether Roo or the platform wrote the error's message. */
 function isOwnError(error: unknown): error is Error {
-  return (
-    error instanceof DOMException ||
-    (error instanceof Error && OWN_ERRORS.has(error.name))
-  )
+  return error instanceof DOMException || error instanceof RooAgentError
 }
 
 /** A name such as ENOENT. An agent can send any text as its error code. */
