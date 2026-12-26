@@ -302,12 +302,12 @@ describe('number boxes', () => {
       ).entries[0].value
     for (const data of [
       { phone: '0171.1234567', salary: '45.000' },
-      { 'start time': '9.30 Uhr', salary: '45.000 €' },
-      { gpa: '3.9', salary: '45.000 €' },
+      { 'start time': '9.30 Uhr', salary: '45.000' },
+      { gpa: '3.9', salary: '45.000' },
       { gpa: '3.9', salary: '45.500' },
       { 'total score': '3.9', salary: '45.500' },
-      { room: '2.14', salary: '45.000 €' },
-      { version: '1.5', salary: '45.000 EUR' },
+      { room: '2.14', salary: '45.000' },
+      { version: '1.5', salary: '45.000' },
       { opening: 'Fr 9.30 Uhr', salary: '45.500' },
       { 'total hours': '7.5', salary: '45.500' },
       { date: '03.04', salary: '45.000' },
@@ -335,6 +335,7 @@ describe('number boxes', () => {
     for (const data of [
       { weight: '72,5 kg', salary: '45.000' },
       { height: '1,75', salary: '45.000 €' },
+      { gpa: '3.9', salary: '45.000 €' },
       { bonus: '1.200,50 €', salary: '45.000' },
       { 'hourly rate': '€ 12,50', gpa: '3.9', salary: '45.000 €' },
       { height: '1,75 m', salary: '$45,000' },
@@ -435,7 +436,7 @@ describe('number boxes', () => {
 
   it('are left when only a small example or limit speaks for decimals', () => {
     for (const [label, value] of [
-      ['Betrag', '12.500 €'],
+      ['Betrag', '12.500'],
       ['Quantity', '1.500'],
       ['Salary', '45,000'],
       ['Meter reading', '13.450'],

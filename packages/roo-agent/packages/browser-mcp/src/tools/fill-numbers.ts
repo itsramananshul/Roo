@@ -17,6 +17,7 @@ import {
   plainText,
   withoutCurrency,
 } from './fill-number-signs'
+import { groupsThousands } from './fill-thousands'
 
 /** Which character a source uses as its decimal mark. */
 export type NumberStyle = 'point' | 'comma'
@@ -45,7 +46,7 @@ const TOKEN = new RegExp(
   'gu',
 )
 /** Currencies whose amounts are written with "," between thousands. */
-const COMMA_GROUPS = /[$£¥₹]|\b(?:usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd)/i
+const COMMA_GROUPS = /[$£¥₹₩]|\b(?:usd|gbp|jpy|inr|krw|cad|aud|nzd|sgd|hkd)/i
 const MONEY_LABEL =
   /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|\b(?:vat|mwst)\b|^(?:(?:grand|sub|invoice) ?)?total(?: due)?$/
 const MEASURE_LABEL =
@@ -64,6 +65,12 @@ const UNIT_PRICE = new RegExp(
 /** Values that hold "." or "," for other reasons than being a number. */
 const NO_AMOUNT_LABEL =
   /\b(?:phone|telephone|telefon|tel|fax|mobile|time|uhrzeit|zeit|hours?|stunden|date|datum|version|room|raum|zimmer|section|chapter|id|number|nummer|no|code)\b/
+/**
+ * These are never below zero, and often a range: "$80,000-" is where it
+ * starts. A total or a credit of "50.00-" is negative.
+ */
+const NO_MINUS_LABEL =
+  /\b(?:salary|salaries|wages?|income|prices?|rent|budget|age|alter|weight|salarios?|sueldos?|ingresos?|precios?|alquiler|renta|presupuesto|edad|peso|salaires?|revenus?|prix|loyer|poids)\b|(?:gehalt|lohn|einkommen|preis|miete|gewicht)\b/
 const CLOCK_TIME = /\b(?:uhr|am|pm|o'clock)\b/i
 const MEASURE_UNIT =
   /^\s?(?:%|°|(?:kg|g|mg|lbs?|km|cm|mm|m|m²|m2|sqm|miles?|ft|l|ml|litres?|liters?|kwh|gb|mb|years?|jahre?|percent|prozent)(?![\p{L}\d]))/iu
@@ -182,7 +189,52 @@ function readSign(
   // "50.00-" may be the start of a range after all.
   if (negative && !before.includes('-') && Number(hints.min) >= 0)
     return 'looks negative, and the field takes no negative numbers'
+  if (
+    negative &&
+    !before.includes('-') &&
+    after.includes('-') &&
+    said.some((label) => NO_MINUS_LABEL.test(label))
+  )
+    return 'may be the start of a range; pass the plain number as an override'
   return negative
+}
+
+/** Which of its two readings a number like "45.000" has, if that is clear. */
+function chooseReading(
+  decimal: string,
+  grouped: string,
+  found: {
+    text: string
+    before: string
+    after: string
+    token: string
+    negative: boolean
+    hints: NumberHints
+  },
+): string | undefined {
+  const { text, before, after, token, negative, hints } = found
+  const mark = token.includes(',') ? ',' : '.'
+  const possible = [decimal, grouped].filter((value) =>
+    inLimits(Number(value) * (negative ? -1 : 1), hints),
+  )
+  const hinted =
+    possible.length === 1
+      ? possible[0]
+      : likeExample(possible, hints.placeholder)
+  const style = mark === ',' && COMMA_GROUPS.test(text) ? 'point' : hints.source
+  // The style of the document comes first: an example of "100.00" says little
+  // about how large the number is, and a limit may just be too low for it.
+  const proven = style && (style === styleOfMark(mark) ? decimal : grouped)
+  const said = (hints.labels ?? []).map(labelText)
+  const thousands = groupsThousands(before, after, token, said)
+  const reading = proven ?? (thousands ? grouped : hinted)
+  const fine = hasFineDecimals(text, after, hints.labels)
+  const usable =
+    reading === decimal
+      ? // Few people write 45 as "45.000".
+        fine && (hinted === decimal || !decimal.endsWith('.000'))
+      : proven !== undefined || !fine
+  return reading && usable && possible.includes(reading) ? reading : undefined
 }
 
 /** The value for a number box, or why there is none. */
@@ -217,32 +269,21 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
 
   const { clear, decimal, grouped } = readToken(match[0])
   if (/^-?\d*\.\d+$/.test(text) && clear) return { value: text }
-  const dollars = COMMA_GROUPS.test(text)
   // "$,500" has lost its first digits.
-  if (clear && !(dollars && /^,\d{3}$/.test(match[0]))) return signed(clear)
+  const cut = COMMA_GROUPS.test(text) && /^,\d{3}$/.test(match[0])
+  if (clear && !cut) return signed(clear)
   if (!decimal || !grouped) {
     return { error: `"${raw}" is not one plain number` }
   }
-  const mark = match[0].includes(',') ? ',' : '.'
-  const possible = [decimal, grouped].filter((value) =>
-    inLimits(Number(value) * (negative ? -1 : 1), hints),
-  )
-  const hinted =
-    possible.length === 1
-      ? possible[0]
-      : likeExample(possible, hints.placeholder)
-  const style = mark === ',' && dollars ? 'point' : hints.source
-  // The style of the document comes first: an example of "100.00" says little
-  // about how large the number is, and a limit may just be too low for it.
-  const proven = style && (style === styleOfMark(mark) ? decimal : grouped)
-  const reading = proven ?? hinted
-  const fine = hasFineDecimals(text, after, hints.labels)
-  const usable =
-    reading === decimal
-      ? // Few people write 45 as "45.000".
-        fine && (hinted === decimal || !decimal.endsWith('.000'))
-      : proven !== undefined || !fine
-  if (reading && usable && possible.includes(reading)) return signed(reading)
+  const reading = chooseReading(decimal, grouped, {
+    text,
+    before,
+    after,
+    token: match[0],
+    negative,
+    hints,
+  })
+  if (reading) return signed(reading)
   return {
     error: `"${raw}" could be ${Number(decimal)} or ${grouped}; pass the plain number as an override`,
   }
