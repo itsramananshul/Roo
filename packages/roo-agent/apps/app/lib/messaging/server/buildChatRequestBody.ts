@@ -5,14 +5,16 @@ import type { ChatAccessMode } from '@/modules/chat/chat-types'
 
 /**
  * Resolves whether the selected model supports reasoning from the models.dev
- * catalog. Unknown/custom models default to true so the server still attempts
- * reasoning (it is model-gated per provider for the cases that would error).
+ * catalog. Unknown/custom models stay unknown: the server still attempts
+ * reasoning for them, but never forces it on a model that may refuse it.
  */
-function resolvesSupportsReasoning(provider: LlmProviderConfig): boolean {
+function resolvesSupportsReasoning(
+  provider: LlmProviderConfig,
+): boolean | undefined {
   const model = getModelsDevModels(provider.type).find(
     (m) => m.id === provider.modelId,
   )
-  return model?.supportsReasoning ?? true
+  return model?.supportsReasoning
 }
 
 export interface ChatHistoryEntry {
