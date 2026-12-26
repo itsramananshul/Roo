@@ -1,4 +1,4 @@
-import { QueryClient } from '@tanstack/react-query'
+import { defaultShouldDehydrateQuery, QueryClient } from '@tanstack/react-query'
 
 /** The one query client of an extension page. */
 export const createQueryClient = () =>
@@ -12,5 +12,10 @@ export const createQueryClient = () =>
         refetchOnReconnect: true,
       },
       mutations: { networkMode: 'always' },
+      dehydrate: {
+        // `meta: { persist: false }` keeps an answer out of the cache on disk.
+        shouldDehydrateQuery: (query) =>
+          defaultShouldDehydrateQuery(query) && query.meta?.persist !== false,
+      },
     },
   })
