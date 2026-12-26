@@ -261,7 +261,10 @@ export function adaptTextValue(
     if (!email) return { value, confidence: 0.3, note: 'not an email address' }
     return { value: email.toLowerCase(), confidence: 1 }
   }
-  return adaptConstrained(value, type === 'tel' || concept === 'tel', field)
+  // A text area shows line breaks, so the paragraphs of a letter stay.
+  const text =
+    field.kind === 'textarea' ? raw.replace(/\r\n?/g, '\n').trim() : value
+  return adaptConstrained(text, type === 'tel' || concept === 'tel', field)
 }
 
 const DATE_INPUTS = new Set(['date', 'month', 'datetime-local'])
