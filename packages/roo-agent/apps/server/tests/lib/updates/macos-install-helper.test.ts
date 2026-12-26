@@ -221,7 +221,7 @@ function helperCommand(
     'hdiutil',
     `if [ "$1" = attach ]; then
   /bin/cp -Rc "$(/bin/cat "$2")/Roo.app" "\${!#}/"
-else
+elif [ "$1" = detach ]; then
   /bin/rm -rf "$2/Roo.app"
 fi`,
   )
@@ -444,22 +444,105 @@ describe.skipIf(!isMac)('macOS install helper', () => {
     )
     if (built.status !== 0) throw new Error(built.stderr)
     renameSync(image, s.dmg)
+    const log = join(s.dir, 'hdiutil.log')
+    const tools = {
+      '/usr/bin/hdiutil ': `"${standIn(
+        s,
+        'real-hdiutil',
+        `echo "$*" >>"${log}"; exec /usr/bin/hdiutil "$@"`,
+      )}" `,
+    }
+    const mountPoints = () =>
+      lines(log).flatMap((call) => call.split(' -mountpoint ')[1] ?? [])
+    try {
+      // Ended hard while it copies, the update leaves its image open, and macOS
+      // does not open the same file twice.
+      const killed = runHelper(
+        s,
+        { ROO_UPDATE_DITTO: standIn(s, 'ditto', 'kill -KILL $PPID') },
+        tools,
+      )
+      expect(killed.signal).toBe('SIGKILL')
+      expect(existsSync(join(mountPoints()[0], 'Roo.app'))).toBe(true)
+
+      expect(runHelper(s, {}, tools).status).toBe(0)
+      expect(launchMarker(s.target)).toContain('NEW BUILD')
+      // Hidden, and not in /Volumes, where another disk may be called Roo.
+      expect(mountPoints()).toHaveLength(2)
+      for (const mountPoint of mountPoints()) {
+        expect(mountPoint).toStartWith(`${root}/roo-update.`)
+        expect(existsSync(mountPoint)).toBe(false)
+      }
+      const attached = lines(log).filter((call) => call.startsWith('attach '))
+      expect(attached.every((call) => call.includes(' -nobrowse '))).toBe(true)
+    } finally {
+      for (const mountPoint of mountPoints()) {
+        if (existsSync(mountPoint)) {
+          spawnSync('/usr/bin/hdiutil', ['detach', mountPoint, '-force'])
+        }
+      }
+    }
+  }, 60_000)
+
+  it('closes only the image that an earlier update left open', () => {
+    const s = scenario('open-images', goodRelease)
+    const folder = (name: string) => {
+      mkdirSync(join(root, name), { recursive: true })
+      return join(root, name)
+    }
+    const left = folder('roo-update.left00')
+    const others = [
+      // Another file, also when the volume or the folder is called Roo.
+      [join(s.dir, 'other.dmg'), folder('roo-update.other0')],
+      [`${s.dmg}.dmg`, folder('Volumes/Roo')],
+      // This file, but opened by somebody else.
+      [s.dmg, folder('Volumes/Roo 1')],
+      [s.dmg, folder('Volumes/roo-update.else00')],
+    ]
+    const images = [...others, [s.dmg, left]].map(
+      ([
+        file,
+        mountPoint,
+      ]) => `<dict><key>image-path</key><string>${file}</string>
+<key>system-entities</key><array><dict><key>dev-entry</key><string>/dev/disk99</string></dict>
+<dict><key>mount-point</key><string>${mountPoint}</string></dict></array></dict>`,
+    )
+    writeFileSync(
+      join(s.dir, 'images.plist'),
+      `<?xml version="1.0"?><plist version="1.0"><dict><key>images</key><array>${images.join('')}</array></dict></plist>`,
+    )
     const hdiutil = standIn(
       s,
-      'real-hdiutil',
-      `echo "$*" >>"${s.dir}/hdiutil.log"; exec /usr/bin/hdiutil "$@"`,
+      'images-hdiutil',
+      `case "$1" in
+  info) /bin/cat "${s.dir}/images.plist" ;;
+  attach) /bin/cp -Rc "${s.release}/Roo.app" "\${!#}/" ;;
+  detach) echo "$2" >>"${s.dir}/detached.log"; /bin/rm -rf "$2/Roo.app" ;;
+esac`,
     )
     const result = runHelper(s, {}, { '/usr/bin/hdiutil ': `"${hdiutil}" ` })
     expect(result.status).toBe(0)
-    expect(launchMarker(s.target)).toContain('NEW BUILD')
-    // Hidden, and not in /Volumes, where another disk may be called Roo.
-    const [attach, detach] = lines(join(s.dir, 'hdiutil.log'))
-    expect(attach).toContain('-nobrowse')
-    const mountPoint = attach.split(' -mountpoint ')[1]
-    expect(mountPoint).toStartWith(`${root}/`)
-    expect(detach).toStartWith(`detach ${mountPoint}`)
-    expect(existsSync(mountPoint)).toBe(false)
-  }, 60_000)
+    const [first, own, ...more] = lines(join(s.dir, 'detached.log'))
+    expect(first).toBe(left)
+    expect(existsSync(left)).toBe(false)
+    expect(own).toStartWith(`${root}/roo-update.`)
+    expect(more).toEqual([])
+    for (const [, mountPoint] of others) {
+      expect(existsSync(mountPoint)).toBe(true)
+    }
+  }, 30_000)
+
+  it('marks the tabs when it is stopped just before it writes the marker', async () => {
+    const s = scenario('stopped-before-marker', goodRelease)
+    const roo = await rooBrowser(s)
+    const write = ': 2>/dev/null >"$profile/restore-tabs-once"'
+    const stopped = runHelper(s, {}, { [write]: `kill -TERM $$; ${write}` })
+    expect(stopped.status).toBe(1)
+    expect(await starts(s)).toEqual([
+      'OLD BUILD from Roo.app, tabs yes, allowed yes',
+    ])
+    expect(existsSync(roo.marker)).toBe(true)
+  }, 30_000)
 
   it('quits Roo, swaps the bundle and leaves user data alone', async () => {
     const s = scenario('happy', goodRelease)
