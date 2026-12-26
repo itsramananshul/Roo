@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import type { spawnSync } from 'node:child_process'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   mergePath,
   resetLoginShellPathCache,
@@ -38,6 +41,27 @@ describe('resolveLoginShellPath', () => {
     )
     expect(calls()).toBe(1)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'ignores text the shell profile prints before and after the PATH',
+    () => {
+      const home = mkdtempSync(join(tmpdir(), 'roo-login-path-'))
+      const previous = process.env.HOME
+      try {
+        writeFileSync(
+          join(home, '.profile'),
+          'echo "Welcome back"\nPATH=/first/bin:/usr/bin:/bin\ntrap "echo bye" EXIT\n',
+        )
+        process.env.HOME = home
+        expect(resolveLoginShellPath({ env: { SHELL: '/bin/sh' } })).toBe(
+          '/first/bin:/usr/bin:/bin',
+        )
+      } finally {
+        process.env.HOME = previous
+        rmSync(home, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('returns undefined when the login shell fails', () => {
     const run = (() => {

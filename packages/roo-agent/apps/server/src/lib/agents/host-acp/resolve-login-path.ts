@@ -12,6 +12,8 @@ export interface ResolveLoginShellPathOptions {
   run?: typeof spawnSync
 }
 
+const MARK = '__ROO_PATH__'
+
 // undefined = not yet resolved; null = resolved but unavailable; string = PATH.
 let cache: string | null | undefined
 
@@ -48,12 +50,15 @@ function computeLoginShellPath(
   const shell = options.env?.SHELL ?? process.env.SHELL ?? '/bin/bash'
   const run = options.run ?? spawnSync
   try {
-    const result = run(shell, ['-lc', 'printf %s "$PATH"'], {
+    const result = run(shell, ['-lc', `printf '${MARK}%s${MARK}' "$PATH"`], {
       encoding: 'utf8',
       timeout: 5_000,
       stdio: ['ignore', 'pipe', 'ignore'],
     })
-    const path = typeof result.stdout === 'string' ? result.stdout.trim() : ''
+    const output = typeof result.stdout === 'string' ? result.stdout : ''
+    // A profile may print its own text (a greeting, a version notice) around
+    // the PATH; only what is between the marks counts.
+    const path = (output.split(MARK)[1] ?? output).trim()
     return path.length > 0 ? path : undefined
   } catch {
     return undefined
