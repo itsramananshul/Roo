@@ -12,7 +12,10 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Textarea } from '@/components/ui/textarea'
-import { useChatSessionContext } from '@/modules/chat/chat-session-context'
+import {
+  useChatIsWorking,
+  useLatestChatSession,
+} from '@/modules/chat/chat-session-context'
 import { messageRawText } from '@/modules/chat/conversation-branch'
 
 /**
@@ -22,7 +25,7 @@ import { messageRawText } from '@/modules/chat/conversation-branch'
 export const BranchFromHereButton: FC<{ message: UIMessage }> = ({
   message,
 }) => {
-  const { branchFromMessage } = useChatSessionContext()
+  const session = useLatestChatSession()
   const [pending, setPending] = useState(false)
   return (
     <MessageAction
@@ -32,7 +35,7 @@ export const BranchFromHereButton: FC<{ message: UIMessage }> = ({
       onClick={async () => {
         setPending(true)
         try {
-          await branchFromMessage(message)
+          await session.current.branchFromMessage(message)
         } finally {
           setPending(false)
         }
@@ -52,18 +55,18 @@ export const BranchFromHereButton: FC<{ message: UIMessage }> = ({
  * branches just before the message and sends the edited text in the branch.
  */
 export const UserMessageActions: FC<{ message: UIMessage }> = ({ message }) => {
-  const { editAndResend, status } = useChatSessionContext()
+  const session = useLatestChatSession()
+  const isBusy = useChatIsWorking()
   const [draft, setDraft] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   // As written: the draft and the copy keep newlines and code blocks.
   const original = messageRawText(message)
-  const isBusy = status === 'streaming' || status === 'submitted'
 
   const submit = async () => {
     if (draft === null || !draft.trim()) return
     setSaving(true)
     try {
-      if (await editAndResend(message, draft)) setDraft(null)
+      if (await session.current.editAndResend(message, draft)) setDraft(null)
     } finally {
       setSaving(false)
     }

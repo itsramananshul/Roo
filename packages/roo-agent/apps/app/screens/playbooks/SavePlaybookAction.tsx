@@ -2,7 +2,7 @@ import { BookmarkPlusIcon } from 'lucide-react'
 import type { FC } from 'react'
 import { toast } from 'sonner'
 import { MessageAction } from '@/components/ai-elements/message'
-import { useChatSessionContext } from '@/modules/chat/chat-session-context'
+import { useLatestChatSession } from '@/modules/chat/chat-session-context'
 import { buildForkHint } from '@/modules/chat/conversation-branch'
 import { useSavePlaybookFromConversation } from '@/modules/playbooks/playbooks.hooks'
 
@@ -17,7 +17,7 @@ import { useSavePlaybookFromConversation } from '@/modules/playbooks/playbooks.h
 export const SavePlaybookAction: FC<{ messageId: string }> = ({
   messageId,
 }) => {
-  const { conversationId, messages } = useChatSessionContext()
+  const session = useLatestChatSession()
   const save = useSavePlaybookFromConversation()
 
   return (
@@ -26,6 +26,7 @@ export const SavePlaybookAction: FC<{ messageId: string }> = ({
       tooltip="Save as playbook"
       disabled={save.isPending}
       onClick={() => {
+        const { conversationId, messages } = session.current
         const message = messages.find((each) => each.id === messageId)
         const hint = message ? buildForkHint(messages, message) : undefined
         save.mutate(
