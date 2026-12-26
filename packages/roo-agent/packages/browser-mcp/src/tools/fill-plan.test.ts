@@ -768,6 +768,107 @@ Prof Barbara Liskov, phone +1 555 000 2222`
     ).toEqual([undefined, 'ada@example.com', '+1 555 123 4567'])
   })
 
+  it('are not made of every label that mentions somebody', () => {
+    const own = {
+      name: 'Ada Lovelace',
+      email: 'ada@x.dev',
+      phone: '+44 20 7946 0958',
+      address: '12 Hill Street',
+    }
+    const theirs = (who: string) => ({
+      name: `${who} Name`,
+      email: `${who.toLowerCase()}@x.dev`,
+      phone: '+1 555 000 1111',
+      address: '99 Far Road',
+    })
+    const all = {
+      ...own,
+      emergencyContact: theirs('Grace'),
+      partner: theirs('Bob'),
+      manager: theirs('Max'),
+      parent: theirs('Pat'),
+      children: theirs('Kim'),
+      teacher: theirs('Tom'),
+      agent: theirs('Alf'),
+    }
+    for (const [label, value] of [
+      ['Mobile number (for emergency use)', own.phone],
+      ['Mobile number for emergency use', own.phone],
+      ['Phone number we can call in an emergency', own.phone],
+      ['Phone number we can call in case of emergency', own.phone],
+      ['Email address (never shared with partners)', own.email],
+      ['Email address, never shared with partners', own.email],
+      ["Email address (not your manager's)", own.email],
+      ["Your name and your partner's name", own.name],
+      ['Phone (our agent will call you)', own.phone],
+      ['Phone, our agent will call you', own.phone],
+      ['Address (where your children live)', own.address],
+      ['Name of person completing this form for the child', own.name],
+      ['Name (as known to your teacher)', own.name],
+      ['Your name (parent or guardian)', own.name],
+      ['Phone number (incl. GPS)', own.phone],
+      ["Phone number (or your partner's)", own.phone],
+      ['If you are a parent, your name', own.name],
+    ]) {
+      const fields = [{ label }]
+      expect([label, ...filled(fields, all)]).toEqual([label, value])
+      expect([label, ...filled(fields, own)]).toEqual([label, value])
+    }
+    for (const [label, value] of [
+      ['Name (parent)', 'Pat Name'],
+      ['Phone (emergency contact)', '+1 555 000 1111'],
+      ['Phone number for your emergency contact', '+1 555 000 1111'],
+      ['Phone number to reach your emergency contact', '+1 555 000 1111'],
+      ['Name of person to call in an emergency', 'Grace Name'],
+      ['Name and email address of your manager', 'max@x.dev'],
+      ["Partner's full name", 'Bob Name'],
+      ['Emergency contact (not your partner) phone', '+1 555 000 1111'],
+      ['Email - partner', 'bob@x.dev'],
+      ['Full name (as on passport), parent', 'Pat Name'],
+      ['Name of current line manager', 'Max Name'],
+      ['Email for your direct manager', 'max@x.dev'],
+      ['Address where your partner lives', '99 Far Road'],
+    ]) {
+      const fields = [{ label }]
+      expect([label, ...filled(fields, all)]).toEqual([label, value])
+      expect([label, ...filled(fields, own)]).toEqual([label, undefined])
+    }
+    for (const label of [
+      "Name of your child's teacher",
+      "Name of your child's school",
+    ])
+      expect([label, ...filled([{ label }], all)]).toEqual([label, undefined])
+    expect(
+      filled(
+        [
+          { label: 'Your name', name: 'parent_name' },
+          {
+            label: 'Email',
+            section: 'Your details (our agent will contact you)',
+          },
+          { label: 'Email', section: 'Details of your partner' },
+        ],
+        all,
+      ),
+    ).toEqual([own.name, own.email, 'bob@x.dev'])
+  })
+
+  it('do not take the currency NOK for the next of kin', () => {
+    for (const label of ['Amount (NOK)', 'Total amount NOK', 'NOK amount']) {
+      expect([label, ...filled([{ label }], { amount: 500 })]).toEqual([
+        label,
+        '500',
+      ])
+    }
+    expect(filled([{ label: 'Amount' }], { 'amount NOK': 500 })).toEqual([
+      '500',
+    ])
+    const kin = { NOK: { name: 'Grace', phone: '+1 555 000 1111' } }
+    expect(
+      filled([{ label: 'NOK name' }, { label: 'Phone (NOK)' }], kin),
+    ).toEqual(['Grace', '+1 555 000 1111'])
+  })
+
   it('leaves the usual labels as they were', () => {
     expect(
       filled(
