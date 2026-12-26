@@ -941,6 +941,170 @@ describe('Try again after a turn that failed partway', () => {
   })
 })
 
+describe('Try again of a message the server already answered', () => {
+  /** SEND-MAIL is done; a message queued behind it ends in `second`. */
+  async function mailedThen(second: typeof acpOutcome) {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const queued = Promise.withResolvers<void>()
+    acpOutcome = { text: 'mail sent', until: queued.promise }
+    const response = await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })
+    await Bun.sleep(20)
+    await f.service.steer(id, 'and tell me')
+    acpOutcome = second
+    queued.resolve()
+    await response.text()
+    acpOutcome = { text: 'told' }
+    return { f, id }
+  }
+  const again = { messageId: 'm1', retry: true }
+  const asked = (row: { messages: UIMessage[] }) =>
+    row.messages
+      .filter((each) => each.role === 'user' && !each.metadata)
+      .map((each) => transcript({ messages: [each] })[0])
+
+  it('sends the queued message that failed behind it', async () => {
+    const { f, id } = await mailedThen({ error: 'boom' })
+    const { messages } = f.rows.get(id) as { messages: UIMessage[] }
+    const queuedId = messages.at(-1)?.id
+    const going = await f.acp(id, 'SEND-MAIL', again)
+    // What a restart would resume is the queued message, not the mail.
+    expect(f.records.get(id)).toMatchObject({
+      userRequest: 'and tell me',
+      request: { messageId: queuedId },
+    })
+    await going.text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: SEND-MAIL',
+      'assistant: mail sent',
+      'user: and tell me',
+      'assistant: told',
+    ])
+    expect(f.rows.get(id).messages[2].id).toBe(queuedId)
+  })
+
+  it('goes on with the queued message that broke off, after a restart too', async () => {
+    const before = await mailedThen({ text: 'half', error: 'boom' })
+    const f = fixture(structuredClone(before.f.rows))
+    await (await f.acp(before.id, 'SEND-MAIL', again)).text()
+    expect(asked(f.rows.get(before.id))).toEqual([
+      'user: SEND-MAIL',
+      'user: and tell me',
+    ])
+    const sent = JSON.stringify(acpPrompts.at(-1)?.at(-1))
+    expect(sent).toContain('Continue the task')
+    expect(sent).not.toContain('SEND-MAIL')
+  })
+
+  it('shows the finished run again and starts nothing', async () => {
+    const { f, id } = await mailedThen({ text: 'told' })
+    const turns = acpPrompts.length
+    const response = await f.acp(id, 'SEND-MAIL', again)
+    expect(await response.text()).toContain('mail sent')
+    expect(acpPrompts).toHaveLength(turns)
+    expect(f.rows.get(id).messages).toHaveLength(4)
+  })
+
+  it('asks the agent to check when it cannot tell after a restart', async () => {
+    const before = await mailedThen({ text: 'told' })
+    const f = fixture(structuredClone(before.f.rows))
+    await (await f.acp(before.id, 'SEND-MAIL', again)).text()
+    expect(asked(f.rows.get(before.id))).toHaveLength(2)
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1))).toContain(
+      'If that task is finished, do none of it again',
+    )
+  })
+
+  it('goes on with its broken reply once, though something was asked since', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'half', error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+    acpOutcome = { text: 'fine' }
+    await (await f.acp(id, 'weather?')).text()
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(asked(f.rows.get(id))).toEqual(['user: SEND-MAIL', 'user: weather?'])
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1))).toContain(
+      'this earlier request was cut off',
+    )
+    const turns = acpPrompts.length
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(acpPrompts).toHaveLength(turns)
+  })
+
+  it('goes on with the message that broke off for a model provider', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = () => reply('mail sent')
+    await f.native(id, 'SEND-MAIL', { messageId: 'm1' })
+    script = () => [
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'half' },
+      { type: 'error', error: new Error('invalid api key') },
+    ]
+    await f.native(id, 'and tell me', { messageId: 'm2' })
+    script = () => reply('told')
+    await f.native(id, 'SEND-MAIL', again)
+    expect(asked(f.rows.get(id))).toEqual([
+      'user: SEND-MAIL',
+      'user: and tell me',
+    ])
+    expect(count(prompts.at(-1), 'SEND-MAIL')).toBe(1)
+    expect(prompts.at(-1)).toContain('Continue the task')
+  })
+
+  it('brings the pictures of the queued message, not of its own', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const picture = (name: string) => ({
+      mediaType: 'image/png',
+      data: `data:image/png;base64,${btoa(name)}`,
+      name,
+    })
+    acpOutcome = { text: 'mail sent' }
+    const first = { messageId: 'm1', attachments: [picture('first')] }
+    await (await f.acp(id, 'SEND-MAIL', first)).text()
+    acpOutcome = { error: 'boom' }
+    const second = { messageId: 'm2', attachments: [picture('second')] }
+    await (await f.acp(id, 'and this', second)).text()
+    acpOutcome = { text: 'done' }
+    await (await f.acp(id, 'SEND-MAIL', { ...first, retry: true })).text()
+    const last = f.rows.get(id).messages.at(-2) as UIMessage
+    expect(last.id).toBe('m2')
+    expect(count(last, btoa('second'))).toBe(1)
+    expect(count(last, btoa('first'))).toBe(0)
+  })
+})
+
+describe('Try again from a client that sends no message id', () => {
+  const twice = [
+    'user: one more',
+    'assistant: done',
+    'user: one more',
+    'assistant: done',
+  ]
+
+  it('keeps a message with the words of an answered one', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await (await f.acp(id, 'one more')).text()
+    // The second one never arrived.
+    await (await f.acp(id, 'one more', { retry: true })).text()
+    expect(transcript(f.rows.get(id))).toEqual(twice)
+  })
+
+  it('keeps it too when the turn could not even start', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await (await f.acp(id, 'one more')).text()
+    acpOutcome = { busy: true }
+    await f.acp(id, 'one more')
+    acpOutcome = { text: 'done' }
+    await (await f.acp(id, 'one more', { retry: true })).text()
+    expect(transcript(f.rows.get(id))).toEqual(twice)
+  })
+})
+
 describe('joining a run that went on to a queued message', () => {
   it('replays only what the state does not show yet', async () => {
     const f = fixture()

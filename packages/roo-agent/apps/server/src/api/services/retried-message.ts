@@ -10,10 +10,16 @@ import type { UIMessage } from 'ai'
 import { isBlankReply } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
 import type { ChatRequest } from '../types'
+import { quoteRequest } from './run-recovery'
 
 /** What the agent is told when its reply broke off and the user tries again. */
 export const CONTINUE_AFTER_FAILURE_MESSAGE =
   'Your previous reply was cut off by an error, and the user asked you to try again. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
+
+/** Message metadata on a reply whose turn failed before it was finished. */
+export interface ReplyCutOffMetadata {
+  replyCutOff: true
+}
 
 const NOTE_FLAGS = ['runResumed', 'turnContinued', 'accessModeChanged']
 
@@ -55,24 +61,105 @@ function isRequest(message: UIMessage): boolean {
   )
 }
 
+/** A request, or the resume note that shows one that was never saved. */
+function asksSomething(message: UIMessage): boolean {
+  return isRequest(message) || unsavedRequestOf(message) !== undefined
+}
+
+function unsavedRequestOf(message: UIMessage): string | undefined {
+  if (message.role !== 'user') return undefined
+  const metadata = message.metadata as { request?: unknown } | undefined
+  return typeof metadata?.request === 'string' ? metadata.request : undefined
+}
+
+/** What the user asked in a message, and the id they know it by. */
+export function requestIn(message: UIMessage): { id: string; text: string } {
+  const metadata = message.metadata as { requestId?: unknown } | undefined
+  const id = metadata?.requestId
+  return {
+    id: typeof id === 'string' ? id : message.id,
+    text: unsavedRequestOf(message) ?? typedText(message),
+  }
+}
+
+export type RetryPlan =
+  /** The conversation does not have the message: it is a new one. */
+  | { kind: 'new' }
+  /** The message still has no reply, so it is sent again. */
+  | { kind: 'again'; request: UIMessage }
+  /** Its reply broke off. `note` asked to go on before and got no answer. */
+  | {
+      kind: 'continue'
+      request: UIMessage
+      reply?: UIMessage
+      note?: UIMessage
+      /** Whether nothing else was asked after it. */
+      isLast: boolean
+    }
+  /** As far as the conversation shows, everything since has its reply. */
+  | { kind: 'answered'; request: UIMessage }
+
 /**
- * Where the message is that Try again sends anew, or -1 if the conversation
- * does not have it, or went on to another request after answering it. Without
- * an id (an older client) it is the last request, if that has the same text.
+ * What Try again means for a conversation.
+ *
+ * A message it already has is never a new request. Its reply may have been
+ * finished without the client knowing, and a message queued behind it failed,
+ * so this looks for the last request since that has no reply or a broken one.
+ * Without an id (an older client) the message is the last request, if that has
+ * the same text.
  */
-export function retriedMessageIndex(
+export function planRetry(
   messages: readonly UIMessage[],
-  request: Pick<ChatRequest, 'message' | 'messageId'>,
-): number {
-  const { messageId } = request
-  const index =
+  retried: Pick<ChatRequest, 'message' | 'messageId'>,
+): RetryPlan {
+  const { messageId } = retried
+  const first =
     messageId === undefined
-      ? messages.findLastIndex(isRequest)
-      : messages.findLastIndex((message) => holdsRequest(message, messageId))
-  const found = messages[index]
-  if (!found) return -1
-  if (messageId === undefined && typedText(found) !== request.message) return -1
-  const after = messages.slice(index + 1)
-  const reply = after.findIndex(isReply)
-  return reply >= 0 && after.slice(reply).some(isRequest) ? -1 : index
+      ? messages.findLastIndex(asksSomething)
+      : messages.findLastIndex(
+          (message) =>
+            asksSomething(message) && holdsRequest(message, messageId),
+        )
+  const request = messages[first]
+  if (!request) return { kind: 'new' }
+  if (messageId === undefined && requestIn(request).text !== retried.message) {
+    return { kind: 'new' }
+  }
+  let end = messages.length
+  for (let index = end - 1; index >= first; index--) {
+    const asked = messages[index]
+    if (!asked || !asksSomething(asked)) continue
+    const isLast = end === messages.length
+    const since = messages.slice(index + 1, end)
+    end = index
+    if (!since.some(isReply)) return { kind: 'again', request: asked }
+    const last = since.findLast(
+      (message) => isReply(message) || isServerNote(message),
+    )
+    if (last && isServerNote(last)) {
+      return { kind: 'continue', request: asked, note: last, isLast }
+    }
+    if (last && isBrokenReply(last)) {
+      return { kind: 'continue', request: asked, reply: last, isLast }
+    }
+  }
+  return { kind: 'answered', request }
+}
+
+function isBrokenReply(message: UIMessage): boolean {
+  const metadata = message.metadata as Record<string, unknown> | undefined
+  return metadata?.replyCutOff === true || metadata?.runAbandoned !== undefined
+}
+
+/** The message that tells the agent to go on, for a plan that is not new. */
+export function continueMessage(
+  plan: Extract<RetryPlan, { kind: 'continue' | 'answered' }>,
+): string {
+  if (plan.kind === 'continue' && plan.isLast) {
+    return CONTINUE_AFTER_FAILURE_MESSAGE
+  }
+  const asked = quoteRequest(requestIn(plan.request).text)
+  return plan.kind === 'continue'
+    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: "${asked}"\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    : `The user asked you to try again, because they may not have received all of your reply to this request: "${asked}"\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
 }
