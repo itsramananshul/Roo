@@ -515,6 +515,27 @@ describe('a stricter mode set elsewhere after a looser pick here', () => {
     expect(await settled(panel)).toEqual(['manual', 'manual'])
   })
 
+  for (const [mode, waitMs] of [
+    ['manual', 100],
+    // Only once the first save is given up: sending it twice could widen.
+    ['full', 5_200],
+  ] as const) {
+    it(`does not keep a pick of ${mode} from a server that hung`, async () => {
+      saveChat(A, 'auto')
+      const panel = await openChat(A)
+      modeHangs = (method) => method === 'PUT'
+      await panel.run((s) => {
+        void s.setAccessMode(mode)
+      })
+      await panel.settle()
+      modeHangs = () => false
+      window.dispatchEvent(new window.Event('focus'))
+      await panel.settle(waitMs)
+      expect(modes.get(A)).toBe(mode)
+      expect(await settled(panel)).toEqual([mode, mode])
+    }, 10_000)
+  }
+
   for (const [name, change, end] of [
     ['stays', () => modes.set(A, 'manual'), 'manual'],
     // The server only got the message after the pick, and took its mode.
