@@ -10,14 +10,20 @@ interface FakePage {
   /** What has focus when the page gives it to nothing or keeps it elsewhere. */
   keepsFocus?: 'body' | 'modal'
   /** What the page does when the field is clicked or gets the keyboard. */
-  onUse?: (el: Record<string, unknown>) => void
+  onUse?: (
+    el: Record<string, unknown>,
+    next?: Record<string, unknown> | null,
+  ) => void
   /** The page takes the field out when used and focuses this instead (node 9). */
   swapsFor?: Record<string, unknown> | null
 }
 
 /** A text field (or `field.localName`) behind a fake CDP session. */
 function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
-  const log = { clicks: 0, typed: '' }
+  const log: { clicks: number; typed: string; set?: string } = {
+    clicks: 0,
+    typed: '',
+  }
   const root = { activeElement: null as unknown }
   const el: Record<string, unknown> = {
     localName: 'input',
@@ -25,13 +31,24 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
     matches: () => false,
     contains: () => false,
     getRootNode: () => root,
+    focus: () => focus(),
+    dispatchEvent: () => true,
     ...field,
   }
+  class HTMLInputElement {
+    set value(value: string) {
+      log.set = value
+    }
+  }
+  Object.assign(root, {
+    createElement: () => ({ value: '' }),
+    defaultView: { HTMLInputElement, Event: class {} },
+  })
   // <body> contains every field; a modal does not.
   const body = { contains: () => true }
-  const next = page.swapsFor && { ...el, ...page.swapsFor }
   Object.assign(root, { body })
   Object.assign(el, { ownerDocument: root, isConnected: true })
+  const next = page.swapsFor && { ...el, ...page.swapsFor }
   const modal = { contains: () => false }
   root.activeElement = page.keepsFocus === 'modal' ? modal : body
   const focus = () => {
@@ -39,7 +56,7 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
       el.isConnected = false
       root.activeElement = next ?? body
     } else if (!page.keepsFocus) root.activeElement = el
-    page.onUse?.(el)
+    page.onUse?.(el, next)
   }
   const session = {
     DOM: {
@@ -57,7 +74,13 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
         functionDeclaration: fn,
         objectId,
         returnByValue,
-      }: Record<string, string>) => {
+        arguments: args = [],
+      }: {
+        functionDeclaration: string
+        objectId: string
+        returnByValue?: boolean
+        arguments?: { value: unknown }[]
+      }) => {
         if (fn.startsWith('function (hit)')) {
           return { result: { value: page.cover ?? null } }
         }
@@ -67,6 +90,7 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
         }
         const value = new Function(`return (${fn})`)().call(
           objectId === '9' ? next : el,
+          ...args.map((each) => each.value),
         )
         if (returnByValue) return { result: { value } }
         return { result: { ...(value && { objectId: '9' }) } }
@@ -176,5 +200,53 @@ describe('fill on a field that takes no text', () => {
       'took this field away',
     )
     expect([locked.log.typed, nowhere.log.typed]).toEqual(['', ''])
+  })
+
+  it('sends no key to a control that has the focus instead of the field', async () => {
+    const refused = async (
+      { log, input }: ReturnType<typeof fakeField>,
+      how: 'byRef' | 'replayed' = 'byRef',
+    ) => {
+      const value = '2026-03-05'
+      const fill =
+        how === 'byRef'
+          ? input.fill('e1', value)
+          : input.fillBackendNode(7, value)
+      // Not expect().rejects: it would wait for them one after the other.
+      const answer = await fill.then(String, String)
+      expect(answer).toContain('took this field away')
+      expect([log.typed, log.set]).toEqual(['', undefined])
+    }
+    const controls = [
+      { localName: 'button' },
+      { localName: 'a' },
+      { localName: 'select' },
+      { localName: 'iframe' },
+      { type: 'button' },
+      { type: 'checkbox' },
+    ]
+    await Promise.all(
+      controls.flatMap((swapsFor) => [
+        refused(fakeField({}, { swapsFor })),
+        refused(fakeField({}, { swapsFor }), 'replayed'),
+        refused(fakeField({ type: 'date' }, { swapsFor })),
+      ]),
+    )
+  })
+
+  it('waits for a field that gets the focus after a button had it', async () => {
+    const { log, input } = fakeField(
+      {},
+      {
+        swapsFor: { localName: 'button' },
+        onUse: (_, next) => {
+          setTimeout(() => {
+            if (next) next.localName = 'input'
+          }, 120)
+        },
+      },
+    )
+    await input.fill('e1', 'hello')
+    expect(log.typed).toBe('hello')
   })
 })
