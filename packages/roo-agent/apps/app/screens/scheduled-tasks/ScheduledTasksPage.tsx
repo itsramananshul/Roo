@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { logError } from '@/lib/log-error'
+import { runErrorText } from '@/lib/schedules/runError'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
@@ -158,7 +159,7 @@ export const ScheduledTasksPage: FC = () => {
     try {
       await runJob(jobId)
     } catch (error) {
-      toast.error('Couldn’t run the scheduled task. Please try again.')
+      toast.error(runErrorText(error))
       logError(error, { message: 'Failed to run a scheduled task' })
     }
   }
