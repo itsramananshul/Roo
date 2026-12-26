@@ -275,7 +275,7 @@ describe('BrowserImportService', () => {
     expect(result.skipped).toBe(2)
     expect(result.files).toHaveLength(1)
     const file = result.files[0] as string
-    // POSIX modes; Windows keeps the files private through the user profile.
+    // POSIX modes; password-export-rights.test.ts checks the ones of Windows.
     if (process.platform !== 'win32') {
       expect(statSync(file).mode & 0o777).toBe(0o600)
       expect(statSync(result.directory).mode & 0o777).toBe(0o700)
