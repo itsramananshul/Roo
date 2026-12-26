@@ -563,9 +563,12 @@ async function runTest(
     }
   }
   const expected = test.expected_stdout ?? ''
+  // Programs that print in text mode end lines with CRLF on Windows.
+  const lines = (text: string) =>
+    process.platform === 'win32' ? text.replace(/\r\n/g, '\n') : text
   const pass = outputsMatch(
-    expected,
-    result.stdout,
+    lines(expected),
+    lines(result.stdout),
     (args.compare ?? 'lines') as CompareMode,
     tolerance,
   )
