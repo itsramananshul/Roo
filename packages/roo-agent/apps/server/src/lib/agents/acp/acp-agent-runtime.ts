@@ -47,6 +47,7 @@ import { guardOutput } from '../../output-guard'
 import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
+import { RooAgentError } from './roo-agent-error'
 import { ensureAcpWorkspace } from './roo-instructions'
 import { shortenHistory } from './shorten-history'
 import {
@@ -265,14 +266,14 @@ const QUIT_GRACE_MS = 1_000
 /** Agent processes of every runtime, including ones still starting. */
 const liveAgentPids = new Set<number>()
 
-export class AcpAgentSessionBusyError extends Error {
+export class AcpAgentSessionBusyError extends RooAgentError {
   constructor() {
     super('An ACP turn is already running for this conversation')
     this.name = 'AcpAgentSessionBusyError'
   }
 }
 
-export class AcpAgentPreparationError extends Error {
+export class AcpAgentPreparationError extends RooAgentError {
   constructor(message = 'The agent could not start.') {
     super(message)
     this.name = 'AcpAgentPreparationError'
@@ -284,7 +285,7 @@ export class AcpAgentPreparationError extends Error {
  * fails with this message rather than running on the CLI's default model,
  * which the user did not choose and may not be able to pay for.
  */
-export class AcpAgentModelError extends Error {
+export class AcpAgentModelError extends RooAgentError {
   constructor(modelId: string, options?: { cause?: unknown }) {
     super(
       `The agent could not switch to the model "${modelId}". Pick another model, or choose Agent default.`,
@@ -539,16 +540,15 @@ export class AcpAgentRuntime {
       if (createdSession) {
         await this.close(input.agent.id, input.conversationId).catch(() => {})
       }
-      const isOwnError = isRuntimeError(error)
       logger.error('ACP agent preparation failed', {
         agentId: input.agent.id,
         conversationId: input.conversationId,
-        ...(isOwnError
-          ? { error: error.message }
-          : agentErrorLog(error, startContext, true)),
+        ...agentErrorLog(error, startContext, true),
       })
       throw new AcpAgentPreparationError(
-        isOwnError ? error.message : describeStartFailure(error, startContext),
+        isRuntimeError(error)
+          ? error.message
+          : describeStartFailure(error, startContext),
       )
     } finally {
       if (!streamStarted) this.endTurn(sessionKey)
@@ -2076,7 +2076,9 @@ async function applyFullAccess(
     return
   }
   if (!provider.runtime.setMode) {
-    throw new Error(`ACP adapter ${policy.adapter} has no full-access mode`)
+    throw new RooAgentError(
+      `ACP adapter ${policy.adapter} has no full-access mode`,
+    )
   }
 
   let lastError: unknown
@@ -2089,9 +2091,12 @@ async function applyFullAccess(
     }
   }
 
-  throw new Error(`Unable to enable full access for ${policy.adapter}`, {
-    cause: lastError,
-  })
+  throw new RooAgentError(
+    `Unable to enable full access for ${policy.adapter}`,
+    {
+      cause: lastError,
+    },
+  )
 }
 
 function resolveReasoningEffortKey(agent: AcpAgentDefinition): string {

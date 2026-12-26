@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,6 +35,7 @@ import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instruc
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { DbConversationStore } from '../../../../src/lib/conversations/conversation-store'
 import { openRooDatabase } from '../../../../src/lib/db/client'
+import { logger } from '../../../../src/lib/logger'
 
 const temporaryDirectories: string[] = []
 const BROWSER_TOOL_LEASE_TOKEN = 'runtime-test-lease'
@@ -416,6 +417,40 @@ describe('AcpAgentRuntime', () => {
     expect(fixture.acpRuntime.startTurnCalls[0]?.text).toBe(
       'User: new question',
     )
+  })
+
+  it.each([
+    [
+      'Unable to enable full access for claude',
+      (runtime: RecordingAcpRuntime) => {
+        runtime.setModeHook = async () => {
+          throw new Error('bad key fake-key-0123456789')
+        }
+      },
+    ],
+    [
+      'ACP adapter claude has no full-access mode',
+      (runtime: RecordingAcpRuntime) => {
+        runtime.setMode = undefined as never
+      },
+    ],
+  ])('logs "%s" in full', async (message, prepare) => {
+    const fixture = await runtimeFixture({})
+    prepare(fixture.acpRuntime)
+    const logged = spyOn(logger, 'error').mockImplementation(() => {})
+    try {
+      await expect(
+        fixture.runtime.stream(historyInput(fixture, 'full-access')),
+      ).rejects.toThrow('could not start')
+      expect(logged.mock.calls).toEqual([
+        [
+          'ACP agent preparation failed',
+          expect.objectContaining({ error: message }),
+        ],
+      ])
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   it('starts fresh when restoring the old agent fails during setup', async () => {

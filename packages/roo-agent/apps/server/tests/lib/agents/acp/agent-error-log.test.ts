@@ -14,7 +14,9 @@ import { handleAppError } from '../../../../src/api/utils/error-handler'
 import {
   AcpAgentModelError,
   AcpAgentPreparationError,
+  AcpAgentSessionBusyError,
 } from '../../../../src/lib/agents/acp/acp-agent-runtime'
+import { RooAgentError } from '../../../../src/lib/agents/acp/roo-agent-error'
 import {
   agentErrorLog,
   anyErrorLog,
@@ -59,9 +61,18 @@ describe('agentErrorLog', () => {
   it.each([
     new AcpAgentModelError('m', { cause: agentError() }),
     new AcpAgentPreparationError(),
+    new AcpAgentSessionBusyError(),
+    new RooAgentError('Unable to do it', { cause: agentError() }),
     new DOMException('Conversation stopped', 'AbortError'),
   ])("keeps the words of Roo's own %p", (error) => {
     expect(agentErrorLog(error)).toEqual({ error: error.message })
+  })
+
+  it('does not take an error for its own by its name', () => {
+    const error = Object.assign(new Error(FAKE_KEY), {
+      name: 'AcpAgentPreparationError',
+    })
+    expect(JSON.stringify(agentErrorLog(error))).not.toContain(FAKE_KEY)
   })
 })
 
