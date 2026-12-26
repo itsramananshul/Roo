@@ -1,4 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { parseHTML } from 'linkedom'
 import { applyAppearance } from './appearance'
 
@@ -165,6 +167,28 @@ describe('theme-boot', () => {
         'roo-dark-glow',
         'roo-light-glow',
       ])
+    })
+  }
+})
+
+describe('pages that run theme-boot', () => {
+  for (const page of ['app', 'sidepanel', 'mic-permission']) {
+    it(`${page} runs it in <head>, before the first paint`, async () => {
+      const file = join(
+        import.meta.dir,
+        '../../entrypoints',
+        page,
+        'index.html',
+      )
+      const { document } = parseHTML(await readFile(file, 'utf8'))
+      const script = document.querySelector(
+        'head > script[src="/theme-boot.js"]',
+      )
+      expect(script).not.toBeNull()
+      // Any of these would let the page paint first.
+      for (const late of ['type', 'defer', 'async']) {
+        expect(script?.hasAttribute(late)).toBe(false)
+      }
     })
   }
 })
