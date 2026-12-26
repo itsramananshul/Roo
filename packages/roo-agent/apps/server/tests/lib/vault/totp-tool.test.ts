@@ -24,7 +24,7 @@ afterEach(() => {
 // 9 s before the code changes, so the tool does not wait for the next one.
 const NOW = 1_111_111_111_000 - 10_000
 
-function setup(url: string) {
+function setup(url: string, frameOrigin?: string) {
   const dir = mkdtempSync(join(tmpdir(), 'roo-totp-tool-'))
   dirs.push(dir)
   const store = new TotpStore(
@@ -36,6 +36,7 @@ function setup(url: string) {
   const session = {
     pages: { refresh: async () => ({ url }) },
     input: () => ({
+      originOf: async () => frameOrigin ?? new URL(url).origin,
       fill: async (ref: string, value: string) => {
         fills.push({ ref, value })
       },
@@ -89,6 +90,31 @@ describe('totp_fill', () => {
       )
       expect(result.isError).toBe(true)
       expect(fills).toHaveLength(0)
+    }
+  })
+
+  it("refuses a field in another site's frame on the saved site", async () => {
+    for (const [origin, allowed] of [
+      ['https://evil.test', false],
+      ['http://example.com', false],
+      ['null', false],
+      ['https://login.example.com', true],
+    ] as const) {
+      const { store, fills, session, factory } = setup(
+        'https://example.com/2fa',
+        origin,
+      )
+      await store.setEnabled(true)
+      await store.add({ site: 'example.com', key: KEY })
+      const tool = factory({ getBrowserContext: () => undefined })
+      if (!tool) throw new Error('tool missing')
+      const result = await executeTool(
+        tool,
+        { page: 1, ref: 'e5' },
+        { session },
+      )
+      expect(Boolean(result.isError)).toBe(!allowed)
+      expect(fills).toHaveLength(allowed ? 1 : 0)
     }
   })
 

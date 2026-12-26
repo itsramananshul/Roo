@@ -4,6 +4,7 @@ import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { type CheckOutcome, readChecked, setChecked } from './checked'
 import { type ClickOutcome, clickOutcome } from './disabled-click'
+import { elementOrigin } from './element-origin'
 import {
   type FieldText,
   isEmptyInput,
@@ -327,6 +328,13 @@ export class Input {
       await focusElement(session, backendNodeId)
     }
     return coords
+  }
+
+  /** The origin of the document the element is in, which may be an embedded frame. */
+  async originOf(ref: string): Promise<string> {
+    const { session, backendNodeId } = await this.observer.resolveRef(ref)
+    const frameId = this.observer.lastRefs.get(ref)?.frameId
+    return elementOrigin(session, backendNodeId, frameId)
   }
 
   /** What the field behind `ref` holds now; null when it is no text field. */

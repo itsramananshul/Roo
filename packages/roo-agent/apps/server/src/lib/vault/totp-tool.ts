@@ -11,8 +11,8 @@
  * Off by default: the tool is only in the catalogue once the user turns
  * "Two-factor codes" on in Settings > Memory and saves a site's key there. A
  * code goes only to a page whose host is the saved site (or a subdomain of
- * it) over HTTPS, so a look-alike or plain-HTTP page gets nothing. After
- * filling, snapshots show the field as "[hidden one-time code]".
+ * it) over HTTPS, so a look-alike or plain-HTTP page gets nothing, and neither
+ * does another site's frame inside the saved site's page. After filling, snapshots show the field as "[hidden one-time code]".
  */
 
 import { hideValueInSnapshots } from '@roo/browser-core/core/snapshot/hidden-values'
@@ -81,6 +81,20 @@ export function chooseEntry(
     : `${page.host} has several saved keys; pass label, one of ${labels}.`
 }
 
+/** Why the field's own document, which may be an embedded frame, gets no code. */
+function fieldRefusal(
+  totpStore: TotpStore,
+  entry: TotpEntryInfo,
+  origin: string,
+): string | undefined {
+  const field = pageHost(origin)
+  const sameSite =
+    field?.secure &&
+    totpStore.entriesFor(field.host).some(({ id }) => id === entry.id)
+  if (sameSite) return undefined
+  return `this field is in a part of the page that belongs to ${field ? origin : 'an unknown site'}, not to ${entry.site} over HTTPS, so no code was filled.`
+}
+
 /** The current code, or the next one when this one is about to expire. */
 async function freshCode(
   totpStore: TotpStore,
@@ -128,6 +142,16 @@ export function createTotpToolFactory(
         const url = (await ctx.session.pages.refresh(args.page))?.url ?? ''
         const entry = chooseEntry(totpStore, url, args.label)
         if (typeof entry === 'string') return errorResult(`totp_fill: ${entry}`)
+        const input = ctx.session.input(args.page)
+        try {
+          const origin = await input.originOf(args.ref)
+          const refusal = fieldRefusal(totpStore, entry, origin)
+          if (refusal) return errorResult(`totp_fill: ${refusal}`)
+        } catch (error) {
+          return errorResult(
+            `totp_fill: could not fill ${args.ref}: ${error instanceof Error ? error.message : String(error)}`,
+          )
+        }
         let fresh: { code: string; secondsLeft: number }
         try {
           fresh = await freshCode(totpStore, entry.id)
@@ -138,9 +162,7 @@ export function createTotpToolFactory(
         }
         hideValueInSnapshots(fresh.code, HIDE_CODE_MS)
         try {
-          await ctx.session
-            .input(args.page)
-            .fill(args.ref, fresh.code, { clear: true })
+          await input.fill(args.ref, fresh.code, { clear: true })
         } catch (error) {
           return errorResult(
             `totp_fill: could not fill ${args.ref}: ${error instanceof Error ? error.message : String(error)}`,

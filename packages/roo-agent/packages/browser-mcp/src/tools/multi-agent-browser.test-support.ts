@@ -498,6 +498,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         }
       },
       fill: (ref: string) => openNamedPopup(pageId, ref),
+      originOf: async () => new URL(tabs.get(pageId)?.url ?? '').origin,
       press: (key: string) => openNamedPopup(pageId, key),
       focus: async () => {},
       handleDialog: async () => {
