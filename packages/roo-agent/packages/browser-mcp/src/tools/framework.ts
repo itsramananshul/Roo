@@ -65,6 +65,11 @@ export interface ToolContext {
    */
   fullAccess?: boolean
   /**
+   * The chat's access mode now, when the user made it stricter since this call
+   * began: a commit action that has not run yet then asks first.
+   */
+  stricterAccessMode?: () => string | undefined
+  /**
    * Where `act` writes down commit actions (place order, pay, send...) before
    * running them, so a retried step cannot do one twice; see action-ledger.ts.
    * The server passes a ledger that survives restarts. Undefined: no
