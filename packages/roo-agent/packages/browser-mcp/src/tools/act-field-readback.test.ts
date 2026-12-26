@@ -73,6 +73,38 @@ describe('act text-entry readback', () => {
     expect(text).not.toContain('does not match')
   })
 
+  it('compares sliders and dates by what they hold, not letter by letter', async () => {
+    const readback = async (
+      picker: 'whole' | 'part',
+      held: string,
+      value: string,
+    ) =>
+      textOf(
+        await executeTool(
+          act,
+          { page: 0, kind: 'fill', ref: 'e9', value, diff: 'none' },
+          {
+            session: mockSession({
+              kind: 'input',
+              text: held,
+              length: held.length,
+              secret: false,
+              picker,
+            }),
+          },
+        ),
+      )
+    const complaint = /does not match|cannot hold/
+    expect(await readback('part', '2026-03-04', '2026')).not.toMatch(complaint)
+    expect(await readback('whole', '#ff0000', '#FF0000')).not.toMatch(complaint)
+    expect(await readback('whole', '5', '5.0')).not.toMatch(complaint)
+    // A slider from 0 to 50: filling 55 again would not help.
+    const clamped = await readback('whole', '50', '55')
+    expect(clamped).toContain('cannot hold exactly "55"')
+    expect(clamped).not.toContain('Fill it again')
+    expect(await readback('part', '', '14')).toContain('every part')
+  })
+
   it('reads back the focused field after type', async () => {
     const result = await executeTool(
       act,
