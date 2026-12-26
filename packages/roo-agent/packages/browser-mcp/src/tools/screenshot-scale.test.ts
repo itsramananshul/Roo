@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { chromeClip, type PageClip } from '@roo/browser-core/core/page-clip'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool, type ToolResult } from './framework'
 import { screenshot } from './screenshot'
@@ -6,8 +7,12 @@ import { screenshot_marks } from './screenshot-marks'
 
 const CSS = { width: 1200, height: 800 }
 
-/** Chrome multiplies every capture by the display scale. */
-function pageAt(ratio: number): BrowserSession {
+/**
+ * Chrome multiplies every capture by the display scale; a clip is measured
+ * without the page's own zoom, a whole view shows it.
+ */
+function pageAt(display: number, zoom = 1): BrowserSession {
+  const ratio = display * zoom
   const pageSession = {
     Page: {
       getLayoutMetrics: async () => ({
@@ -18,6 +23,7 @@ function pageAt(ratio: number): BrowserSession {
           clientWidth: CSS.width,
           clientHeight: CSS.height,
         },
+        cssVisualViewport: { zoom },
         cssContentSize: { x: 0, y: 0, width: CSS.width, height: 3000 },
       }),
     },
@@ -27,19 +33,20 @@ function pageAt(ratio: number): BrowserSession {
       _page: number,
       options: {
         fullPage?: boolean
-        clip?: { width: number; height: number; scale: number }
+        clip?: PageClip
       },
     ) => {
-      const { width, height, scale } = options.clip ?? {
-        width: CSS.width,
-        height: options.fullPage ? 3000 : CSS.height,
+      const clip = options.clip && chromeClip(options.clip)
+      const { width, height, scale } = clip ?? {
+        width: CSS.width * zoom,
+        height: (options.fullPage ? 3000 : CSS.height) * zoom,
         scale: 1,
       }
       const png = Buffer.alloc(33)
       png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
       png.write('IHDR', 12, 'latin1')
-      png.writeUInt32BE(Math.round(width * scale * ratio), 16)
-      png.writeUInt32BE(Math.round(height * scale * ratio), 20)
+      png.writeUInt32BE(Math.round(width * scale * display), 16)
+      png.writeUInt32BE(Math.round(height * scale * display), 20)
       return {
         data: png.toString('base64'),
         mimeType: 'image/png',
@@ -84,6 +91,29 @@ describe('screenshots whose pixels are not page pixels', () => {
       expect(noteOf(marks)).toContain(`pass image_annotate scale=${ratio}`)
     })
   }
+
+  it('counts the page zoom together with the display scale', async () => {
+    const session = pageAt(1.5, 0.8)
+    const plain = await executeTool(screenshot, { page: 1 }, { session })
+    expect(noteOf(plain)).toContain('This image is 1440x960 pixels')
+    expect(noteOf(plain)).toContain('divide image x and y by 1.2')
+    const region = { x: 400, y: 200, width: 300, height: 200 }
+    const zoomed = await executeTool(
+      screenshot,
+      { page: 1, region },
+      { session },
+    )
+    expect(noteOf(zoomed)).toContain('x = 400 + image x / 2.4')
+    const marks = await executeTool(screenshot_marks, { page: 1 }, { session })
+    expect(noteOf(marks)).toContain('scale=1.2')
+    // 1.25 x 0.8: page and image pixels are the same again.
+    const same = await executeTool(
+      screenshot,
+      { page: 1 },
+      { session: pageAt(1.25, 0.8) },
+    )
+    expect(noteOf(same)).toBe('')
+  })
 
   it('adds nothing when image and page pixels are the same', async () => {
     const session = pageAt(1)

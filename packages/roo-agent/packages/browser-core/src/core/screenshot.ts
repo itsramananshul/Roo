@@ -1,6 +1,6 @@
-import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from './observer/observer'
+import { chromeClip, type PageClip } from './page-clip'
 import { frameDepth } from './screenshot-frame'
 import {
   clipAnnotations,
@@ -26,7 +26,8 @@ export interface ScreenshotCaptureOptions {
   quality?: number
   fullPage?: boolean
   annotate?: boolean
-  clip?: Viewport
+  /** In page pixels; converted for Chrome when the picture is taken. */
+  clip?: PageClip
 }
 
 export interface ScreenshotAnnotationBox {
@@ -86,7 +87,7 @@ async function capturePlainScreenshot(
     ...(format !== 'png' &&
       options.quality !== undefined && { quality: options.quality }),
     captureBeyondViewport: fullPage,
-    ...(!fullPage && options.clip && { clip: options.clip }),
+    ...(!fullPage && options.clip && { clip: chromeClip(options.clip) }),
   })
 
   return {
@@ -145,7 +146,7 @@ async function captureAnnotatedScreenshot({
       ...(format !== 'png' &&
         options.quality !== undefined && { quality: options.quality }),
       captureBeyondViewport: fullPage,
-      ...(!fullPage && options.clip && { clip: options.clip }),
+      ...(!fullPage && options.clip && { clip: chromeClip(options.clip) }),
     })
     return {
       data: result.data,

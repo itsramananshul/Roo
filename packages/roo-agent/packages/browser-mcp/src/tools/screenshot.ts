@@ -1,6 +1,6 @@
+import { type PageClip, pageZoom } from '@roo/browser-core/core/page-clip'
 import type { ScreenshotCaptureOptions } from '@roo/browser-core/core/screenshot'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { type ImageDimensions, readImageDimensions } from '../documents/image'
@@ -76,19 +76,20 @@ async function layoutMetricsWithin(
 async function buildScreenshotClip(
   session: ProtocolApi,
   target?: ScreenshotSize,
-): Promise<Viewport | undefined> {
+): Promise<PageClip | undefined> {
   const metrics = await layoutMetricsWithin(session)
   if (!metrics) return undefined
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
+  const zoom = pageZoom(metrics)
   // Capture the user's CSS viewport without resizing the page. No default cap
   // means scale 1 preserves native device density (2x on Retina).
   const scale = Math.min(
     1,
     target?.width !== undefined && viewport.clientWidth > 0
-      ? target.width / viewport.clientWidth
+      ? target.width / (viewport.clientWidth * zoom)
       : 1,
     target?.height !== undefined && viewport.clientHeight > 0
-      ? target.height / viewport.clientHeight
+      ? target.height / (viewport.clientHeight * zoom)
       : 1,
   )
 
@@ -98,6 +99,7 @@ async function buildScreenshotClip(
     width: viewport.clientWidth,
     height: viewport.clientHeight,
     scale,
+    ...(zoom !== 1 && { zoom }),
   }
 }
 
@@ -109,9 +111,10 @@ async function buildScreenshotClip(
 export async function buildRegionClip(
   session: ProtocolApi,
   region: ScreenshotRegion,
-): Promise<Viewport | string> {
+): Promise<PageClip | string> {
   const metrics = await session.Page.getLayoutMetrics()
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
+  const zoom = pageZoom(metrics)
   const left = Math.max(0, region.x)
   const top = Math.max(0, region.y)
   const right = Math.min(viewport.clientWidth, region.x + region.width)
@@ -123,8 +126,8 @@ export async function buildRegionClip(
   const height = bottom - top
   const scale = Math.min(
     region.scale ?? DEFAULT_REGION_SCALE,
-    MAX_REGION_OUTPUT_CSS_PX / width,
-    MAX_REGION_OUTPUT_CSS_PX / height,
+    MAX_REGION_OUTPUT_CSS_PX / (width * zoom),
+    MAX_REGION_OUTPUT_CSS_PX / (height * zoom),
   )
   return {
     x: viewport.pageX + left,
@@ -132,6 +135,7 @@ export async function buildRegionClip(
     width,
     height,
     scale,
+    ...(zoom !== 1 && { zoom }),
   }
 }
 
