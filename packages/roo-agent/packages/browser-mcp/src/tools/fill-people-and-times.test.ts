@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
 import { FIND_OPTION_SOURCE } from './fill-form-page'
+import { splitPersonName } from './fill-plan'
 import { matchOption, parseDate } from './fill-values'
 
 describe('a nationality in a list of countries', () => {
@@ -69,5 +70,45 @@ describe('the time of day after a date', () => {
       ['12 March 2026 in room 3', undefined],
     ])
       expect([text, parseDate(text as string)?.time]).toEqual([text, time])
+  })
+})
+
+describe('titles and suffixes of a name', () => {
+  const split = (name: string) => {
+    const parts = splitPersonName(name)
+    return parts && [parts.given, parts.family]
+  }
+
+  it('takes neither for a first or a last name', () => {
+    for (const [name, given, family] of [
+      ['John Smith Jr.', 'John', 'Smith'],
+      ['John Smith, Jr.', 'John', 'Smith'],
+      ['Smith, John Jr.', 'John', 'Smith'],
+      ['John Smith III', 'John', 'Smith'],
+      ['Jane Doe, PhD', 'Jane', 'Doe'],
+      ['Jane Doe, Ph.D., MBA', 'Jane', 'Doe'],
+      ['Jane Doe, M.D.', 'Jane', 'Doe'],
+      ['Jane Doe MD', 'Jane', 'Doe'],
+      ['Doe, Jane, PhD', 'Jane', 'Doe'],
+      ['Dr. Jane Doe', 'Jane', 'Doe'],
+      ['Prof. Dr. Ludwig van Beethoven', 'Ludwig', 'van Beethoven'],
+      ['Mr John Smith', 'John', 'Smith'],
+      ['Dr. Doe', '', 'Doe'],
+    ])
+      expect([name, split(name)]).toEqual([name, [given, family]])
+  })
+
+  it('keeps names that only look like one', () => {
+    for (const [name, given, family] of [
+      ['Doe, Jane', 'Jane', 'Doe'],
+      ['Smith, J.D.', 'J.D.', 'Smith'],
+      ['Rahman, Md', 'Md', 'Rahman'],
+      ['Jack Ma', 'Jack', 'Ma'],
+      ['YO YO MA', 'YO YO', 'MA'],
+      ['Jane Q. Doe', 'Jane', 'Doe'],
+    ])
+      expect([name, split(name)]).toEqual([name, [given, family]])
+    expect(split('Smith Jr.')).toBeUndefined()
+    expect(split('Madonna')).toBeUndefined()
   })
 })
