@@ -24,7 +24,10 @@ import {
   runLimited,
   sandboxConfinementSupported,
 } from '../../../src/tools/compute/confine'
-import { parseHelperOutput } from '../../../src/tools/compute/helper'
+import {
+  helperArgv,
+  parseHelperOutput,
+} from '../../../src/tools/compute/helper'
 import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
 import { MCP_CLIENT_WORKSPACE_ID } from '../../../src/tools/compute/mcp-tools'
 import { guessNamespace, pubchemUrl } from '../../../src/tools/compute/pubchem'
@@ -279,6 +282,12 @@ describe('python runtime', () => {
       text: '1',
     })
     expect(parseHelperOutput('no reply')).toBeUndefined()
+  })
+
+  // Windows refuses a command line of more than 32,767 characters.
+  it('starts the math and plot helper with a short command line', () => {
+    const python = `C:\\${'long folder\\'.repeat(20)}python.exe`
+    expect(helperArgv(python).join(' ').length).toBeLessThan(1000)
   })
 })
 
