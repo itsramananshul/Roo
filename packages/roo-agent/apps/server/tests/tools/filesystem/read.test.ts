@@ -58,6 +58,34 @@ afterEach(async () => {
   }
 })
 
+describe('filesystem_read of files that are not UTF-8', () => {
+  const NOTE =
+    '(This file is not UTF-8 text, so filesystem_edit cannot change it.)'
+
+  it('shows the accents of a Windows-1252 file and says it cannot be edited', async () => {
+    await writeFile(
+      join(tmpDir, 'ansi.csv'),
+      Buffer.from('caf\xe9;\x80 5', 'latin1'),
+    )
+    const result = await exec({ path: 'ansi.csv' })
+    expect(result.text).toBe(`1 | café;€ 5\n\n${NOTE}`)
+  })
+
+  it('reads UTF-16 as Notepad saves it', async () => {
+    const text = Buffer.from('\ufeffcafé\r\nligne 2', 'utf16le')
+    await writeFile(join(tmpDir, 'utf16.txt'), text)
+    const result = await exec({ path: 'utf16.txt' })
+    expect(result.text).toContain('1 | café')
+    expect(result.text).toContain('2 | ligne 2')
+    expect(result.text).toEndWith(NOTE)
+  })
+
+  it('adds nothing to a UTF-8 file', async () => {
+    await writeFile(join(tmpDir, 'utf8.txt'), 'café')
+    expect((await exec({ path: 'utf8.txt' })).text).toBe('1 | café')
+  })
+})
+
 describe('filesystem_read', () => {
   it('reads a text file with line numbers', async () => {
     await writeFile(join(tmpDir, 'hello.txt'), 'line one\nline two\nline three')

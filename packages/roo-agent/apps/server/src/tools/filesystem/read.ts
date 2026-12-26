@@ -1,5 +1,7 @@
+import { isUtf8 } from 'node:buffer'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
+import { decodeText } from '@roo/browser-mcp/documents/text'
 import { wrapUntrusted } from '@roo/browser-mcp/tools/trust-boundary'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
@@ -104,6 +106,9 @@ function formatReadResult(args: {
   return { text }
 }
 
+const NOT_UTF8_NOTE =
+  '\n\n(This file is not UTF-8 text, so filesystem_edit cannot change it.)'
+
 const NO_WORKSPACE_READ_ERROR =
   'No workspace selected. filesystem_read can only read Roo-generated tool output files by absolute path.'
 
@@ -198,7 +203,9 @@ export function createReadTool(
           return createImageResult(params.path, ext, buffer)
         }
 
-        const content = await readFile(resolved, 'utf-8')
+        const bytes = await readFile(resolved)
+        const utf8 = isUtf8(bytes)
+        const content = utf8 ? bytes.toString('utf-8') : decodeText(bytes)
         const allLines = content.split('\n')
         const totalLines = allLines.length
 
@@ -223,7 +230,7 @@ export function createReadTool(
             text: wrapUntrusted(result.text, params.path),
           }
         }
-        return result
+        return utf8 ? result : { ...result, text: result.text + NOT_UTF8_NOTE }
       }),
     toModelOutput,
   })
