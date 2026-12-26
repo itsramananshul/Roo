@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runCodeCheck } from '../../../src/tools/compute/checker'
+import { findJdk } from '../../../src/tools/compute/toolchains'
 
 describe.if(process.platform === 'win32')('code_check on Windows', () => {
   const previous = process.env.ROO_DIR
@@ -32,5 +33,21 @@ describe.if(process.platform === 'win32')('code_check on Windows', () => {
       )
     expect((await check('42\r\n', '42\n')).text).toContain('1/1 tests passed')
     expect((await check('42\r\n', '42')).text).toContain('0/1 tests passed')
+  })
+})
+
+describe('findJdk on Windows', () => {
+  it('finds the JDK in JAVA_HOME', () => {
+    const bin = join('C:\\jdk', 'bin')
+    const files = [join(bin, 'java.exe'), join(bin, 'javac.exe')]
+    const probe = {
+      isExecutable: (path: string) => files.includes(path),
+      list: () => [],
+      realpath: (path: string) => path,
+      javaHome: () => undefined,
+    }
+    const jdk = findJdk({ JAVA_HOME: 'C:\\jdk' }, 'win32', probe)
+    expect(jdk?.java).toBe(join(bin, 'java.exe'))
+    expect(jdk?.javac).toBe(join(bin, 'javac.exe'))
   })
 })
