@@ -26,12 +26,16 @@ export async function resolveRefEntry(
 
   const fresh = findByRoleNameNth(await fetchAxTree(session, axParams), entry)
   if (fresh === undefined) {
-    throw new Error(
-      `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
-    )
+    throw staleRefError(entry)
   }
   entry.backendNodeId = fresh
   return { session, backendNodeId: fresh }
+}
+
+export function staleRefError(entry: RefEntry): Error {
+  return new Error(
+    `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
+  )
 }
 
 async function isLive(

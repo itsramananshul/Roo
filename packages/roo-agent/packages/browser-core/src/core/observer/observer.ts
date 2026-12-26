@@ -7,7 +7,7 @@ import { renderSnapshot } from '../snapshot/render'
 import { fetchAxTree } from './ax-tree'
 import { findCursorHits } from './cursor-augment'
 import type { FrameRegistry } from './frames'
-import { type ResolvedElement, resolveRefEntry } from './resolve'
+import { type ResolvedElement, resolveRefEntry, staleRefError } from './resolve'
 
 const MAX_FRAME_DEPTH = 5
 const MAX_STABLE_CAPTURE_ATTEMPTS = 3
@@ -79,10 +79,13 @@ export class Observer {
       throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
     }
     await this.pages.getSession(this.pageId)
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session, axParams, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       entry.frameId,
     )
+    // Node ids only count within one process: with the frame gone, the same
+    // number is some other element of the main page.
+    if (frameSession !== entry.frameSession) throw staleRefError(entry)
     return resolveRefEntry(session, entry, axParams)
   }
 
@@ -131,7 +134,7 @@ export class Observer {
       visited.add(frameId)
     }
 
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session, axParams, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       frameId,
     )
@@ -147,6 +150,7 @@ export class Observer {
     const { text, iframes } = renderSnapshot(nodes, {
       refs,
       frameId,
+      frameSession,
       documentId,
       baseDepth,
       cursorHits,

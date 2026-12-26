@@ -9,6 +9,8 @@ export interface RefEntry {
   /** Occurrence index of (frameId, role, name), used for stale-node re-resolution. */
   nth: number
   frameId: FrameId | undefined
+  /** Session of a frame with its own process; its node ids are void elsewhere. */
+  frameSession?: string
 }
 
 /** Allocates public `eN` refs while preserving same-document backend-node identity. */
@@ -60,6 +62,7 @@ export class RefMap {
     name: string
     documentId?: DocumentId
     frameId?: FrameId
+    frameSession?: string
   }): string {
     const key = `${node.frameId ?? ''}\u0000${node.role}\u0000${node.name}`
     const nth = this.nthCounter.get(key) ?? 0
@@ -84,6 +87,7 @@ export class RefMap {
       name: node.name,
       nth,
       frameId: node.frameId,
+      ...(node.frameSession && { frameSession: node.frameSession }),
     })
     return ref
   }
