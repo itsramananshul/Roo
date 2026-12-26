@@ -75,7 +75,7 @@ async function installedCli(
 describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
   it('names a CLI on the login-shell PATH that is at least the shipped one', async () => {
     const bin = join(root, 'login-bin')
-    const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
+    const path = fakeCli(bin, 'codex', 'codex-cli 0.181.0')
     expect(
       await installedCli({
         spec: CODEX,
@@ -90,6 +90,28 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
   it('keeps the shipped CLI when the installed one is older', async () => {
     const bin = join(root, 'login-bin')
     fakeCli(bin, 'codex', 'codex-cli 0.156.1')
+    expect(
+      await installedCli({
+        spec: CODEX,
+        env: { PATH: '/nonexistent' },
+        platform: 'darwin',
+        home: root,
+        resolveLoginShellPath: () => bin,
+      }),
+    ).toBeNull()
+  })
+
+  // `minVersion` is only the version the adapter ships while every launch runs
+  // the same adapter: a range also runs later ones, with a newer Codex.
+  it('runs one exact version of the Codex adapter', () => {
+    const { acpArgv, acpPackageSpec } = HOST_ACP_ADAPTER_CONFIG.codex
+    expect(acpPackageSpec).toMatch(/@\d+\.\d+\.\d+$/)
+    expect(acpArgv).toContain(acpPackageSpec)
+  })
+
+  it('keeps the shipped Codex when the installed one is a little older', async () => {
+    const bin = join(root, 'login-bin')
+    fakeCli(bin, 'codex', 'codex-cli 0.173.0')
     expect(
       await installedCli({
         spec: CODEX,
@@ -133,7 +155,7 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
 
   it('leaves a path the user already exported to the adapter', async () => {
     const bin = join(root, 'login-bin')
-    fakeCli(bin, 'codex', 'codex-cli 0.175.0')
+    fakeCli(bin, 'codex', 'codex-cli 0.181.0')
     expect(
       await installedCli({
         spec: CODEX,
@@ -147,11 +169,11 @@ describe.skipIf(process.platform === 'win32')('resolveInstalledCli', () => {
 
   it('reads the version once per unchanged binary', async () => {
     const bin = join(root, 'login-bin')
-    const path = fakeCli(bin, 'codex', 'codex-cli 0.175.0')
-    expect(await readCliVersion(path)).toBe('codex-cli 0.175.0')
+    const path = fakeCli(bin, 'codex', 'codex-cli 0.181.0')
+    expect(await readCliVersion(path)).toBe('codex-cli 0.181.0')
     writeFileSync(
       path,
-      `#!/bin/sh\necho run >> '${root}/runs'\necho 'codex-cli 0.175.0'\n`,
+      `#!/bin/sh\necho run >> '${root}/runs'\necho 'codex-cli 0.181.0'\n`,
       { mode: 0o755 },
     )
     const input = {

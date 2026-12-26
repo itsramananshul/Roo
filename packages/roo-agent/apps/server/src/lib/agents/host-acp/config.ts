@@ -40,12 +40,14 @@ interface HostAcpAdapterConfig {
 }
 
 /**
- * Runtime npm packages launched by both chat and provider discovery. Their version
- * ranges also key Bun's executable cache, so raise the minimum when a release needs
- * newer agent support.
+ * Runtime npm packages launched by both chat and provider discovery. Their
+ * versions also key Bun's executable cache, so raise them when a release needs
+ * newer agent support, and `minVersion` with them.
  *
- * - codex-acp 2.13.0 runs the Codex app server and ships `@openai/codex`
- *   ^0.172.0; `CODEX_PATH` selects another Codex binary.
+ * - codex-acp 2.18.0 runs the Codex app server and ships `@openai/codex`
+ *   ^0.180.0; `CODEX_PATH` selects another Codex binary. The version is exact:
+ *   a range would also run later adapters, whose newer Codex would then lose to
+ *   an older install that only passes `minVersion`.
  * - claude-agent-acp 0.115.1 ships Claude Code 2.1.337 (Claude Agent SDK
  *   0.3.337); `CLAUDE_CODE_EXECUTABLE` selects another Claude Code, which must
  *   be 2.1.328 or newer to take MCP servers and settings over stdin.
@@ -65,13 +67,13 @@ export const HOST_ACP_ADAPTER_CONFIG = {
     },
   },
   codex: {
-    acpArgv: ['npx', '-y', '@agentclientprotocol/codex-acp@^2.13.0'],
-    acpPackageSpec: '@agentclientprotocol/codex-acp@^2.13.0',
+    acpArgv: ['npx', '-y', '@agentclientprotocol/codex-acp@2.18.0'],
+    acpPackageSpec: '@agentclientprotocol/codex-acp@2.18.0',
     acpBin: 'codex-acp',
     installedCli: {
       bin: 'codex',
       pathEnv: 'CODEX_PATH',
-      minVersion: '0.172.0',
+      minVersion: '0.180.0',
     },
   },
 } as const satisfies Record<HostAcpAdapter, HostAcpAdapterConfig>
