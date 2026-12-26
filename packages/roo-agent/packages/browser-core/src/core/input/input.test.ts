@@ -81,7 +81,7 @@ function fakeEditor(initial: string) {
         } else if (e.type === 'keyDown' && e.key === 'Backspace') {
           if (state.start === state.end && state.start > 0) state.start--
           insert('')
-        } else if (e.type === 'char' && e.text) {
+        } else if (e.type === 'keyDown' && e.text) {
           insert(e.text === '\r' ? '\n' : e.text)
         }
       },
@@ -129,13 +129,13 @@ describe('Input.fill on a contenteditable editor', () => {
     const session = (await (
       input as unknown as { pageSession(): Promise<ProtocolApi> }
     ).pageSession()) as unknown as {
-      Input: { dispatchKeyEvent: (e: { type: string }) => Promise<void> }
+      Input: { dispatchKeyEvent: (e: { text?: string }) => Promise<void> }
     }
     const dispatch = session.Input.dispatchKeyEvent
     let chars = 0
     session.Input.dispatchKeyEvent = async (e) => {
       await dispatch(e)
-      if (e.type === 'char' && ++chars === 3) controller.abort()
+      if (e.text && ++chars === 3) controller.abort()
     }
     await expect(
       input.fill('e1', 'abcdefgh', { signal: controller.signal }),
