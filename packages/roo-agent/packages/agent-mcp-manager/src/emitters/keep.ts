@@ -1,17 +1,20 @@
 import { isDeepStrictEqual } from 'node:util'
+import { applyEdits, type Edit } from 'jsonc-parser'
 
 import { McpManagerError } from '../errors'
-import type { ResolvedShapes } from './shape'
+import type { McpServerSpec } from '../types'
+import { type ResolvedShapes, updateEntryValue } from './shape'
 
 /**
  * The settings files belong to the user. Each format changes the text of one
- * entry only; `editEntry` then reads the result back and refuses it when
- * anything else in the file would have changed with it.
+ * entry only. `splice` refuses to cut anything else, comments included, and
+ * `editEntry` reads the result back to see that all other settings are the same.
  */
 export interface TextFormat {
   /** The whole file as a value. Throws when it cannot be read completely. */
   parse(text: string): unknown
-  set(text: string, path: EntryPath, value: Entry): string
+  /** `fields` names what is new in an entry that is there and stays. */
+  set(text: string, path: EntryPath, value: Entry, fields?: string[]): string
   remove(text: string, path: EntryPath): string
 }
 
@@ -50,38 +53,82 @@ export function readSettings<T>(
   }
 }
 
-/** `raw` with the entry set to `value`, or without it when there is none. */
+/** `raw` with the entry for `spec`, or without the entry when there is none. */
 export function editEntry(
   raw: string,
   shapes: ResolvedShapes,
   name: string,
-  value: Entry | undefined,
+  spec: McpServerSpec | undefined,
   format: TextFormat,
 ): string {
   const path: EntryPath = [shapes.topLevelKey, name]
   // Notepad and Windows PowerShell can start a file with a byte order mark.
   const mark = raw.startsWith('\uFEFF') ? '\uFEFF' : ''
   const text = raw.slice(mark.length)
-  const before = readSettings(shapes, text, format.parse)
-  if (isDeepStrictEqual(entryOf(before, path), value)) return raw
+  const current = entryOf(readSettings(shapes, text, format.parse), path)
+  const value = spec && updateEntryValue(current, spec, shapes)
+  if (isDeepStrictEqual(current, value)) return raw
   try {
-    const next = value
-      ? format.set(text, path, value)
-      : format.remove(text, path)
-    const after = format.parse(next)
-    if (
-      isDeepStrictEqual(entryOf(after, path), value) &&
-      isDeepStrictEqual(withoutEntry(after, path), withoutEntry(before, path))
-    ) {
-      return mark + next
-    }
+    const next = change(text, path, value, format)
+    // Nobody should be able to connect and then not disconnect.
+    if (current === undefined) change(next, path, undefined, format)
+    return mark + next
   } catch {
-    // The same answer: this file is written in a way we cannot edit.
+    throw new SettingsNotChangedError(
+      shapes.program,
+      `Roo cannot edit "${path[0]}" in it without changing other parts of the file.`,
+    )
   }
-  throw new SettingsNotChangedError(
-    shapes.program,
-    `Roo cannot edit "${path[0]}" in it without changing other parts of the file.`,
-  )
+}
+
+function change(
+  text: string,
+  path: EntryPath,
+  value: Entry | undefined,
+  format: TextFormat,
+): string {
+  const before = format.parse(text)
+  const next = value
+    ? format.set(text, path, value, newFields(entryOf(before, path), value))
+    : format.remove(text, path)
+  const after = format.parse(next)
+  if (
+    !isDeepStrictEqual(entryOf(after, path), value) ||
+    !isDeepStrictEqual(withoutEntry(after, path), withoutEntry(before, path))
+  ) {
+    throw new Error('other settings would change')
+  }
+  return next
+}
+
+/** Undefined when the entry has to be written anew. */
+function newFields(from: unknown, to: Entry): string[] | undefined {
+  if (!isRecord(from)) return undefined
+  if (Object.keys(from).some((name) => !Object.hasOwn(to, name))) {
+    return undefined
+  }
+  return Object.keys(to).filter((n) => !isDeepStrictEqual(from[n], to[n]))
+}
+
+export type Span = [start: number, end: number]
+
+/**
+ * The only way to change a file. Besides what is in `own`, a cut may take
+ * blanks and commas with it, so a comment of the user can never go.
+ */
+export function splice(text: string, edits: Edit[], own: Span[]): string {
+  for (const { offset, length } of edits) {
+    let at = offset
+    let others = ''
+    for (const [start, end] of own) {
+      if (end <= at || start >= offset + length) continue
+      others += text.slice(at, Math.max(at, start))
+      at = end
+    }
+    others += text.slice(at, Math.max(at, offset + length))
+    if (/[^\s,]/.test(others)) throw new Error('not only the entry')
+  }
+  return applyEdits(text, edits)
 }
 
 function entryOf(settings: unknown, [block, name]: EntryPath): unknown {
@@ -101,24 +148,8 @@ function withoutEntry(settings: unknown, [block, name]: EntryPath): unknown {
   return Object.keys(others).length > 0 ? { ...rest, [block]: others } : rest
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-/**
- * The fields to change when `from` and `to` differ only in simple values, as
- * after a new port. Null when the entry has to be written anew.
- */
-export function changedFields(from: unknown, to: Entry): string[] | null {
-  if (!isRecord(from)) return null
-  const names = Object.keys(to)
-  if (names.length !== Object.keys(from).length) return null
-  const changed = names.filter((n) => !isDeepStrictEqual(from[n], to[n]))
-  const isSimple = (value: unknown) =>
-    typeof value === 'string' || typeof value === 'boolean'
-  return changed.every((n) => isSimple(from[n]) && isSimple(to[n]))
-    ? changed
-    : null
 }
 
 export function lineStart(text: string, at: number): number {
@@ -150,13 +181,13 @@ export function insertLines(text: string, at: number, block: string): string {
   const eol = lineBreakOf(text)
   const lines = block.trimEnd().split('\n').join(eol)
   const isUnfinished = at > 0 && text[at - 1] !== '\n'
-  const added = isUnfinished ? eol + lines : lines + eol
-  return text.slice(0, at) + added + text.slice(at)
+  const content = isUnfinished ? eol + lines : lines + eol
+  return splice(text, [{ offset: at, length: 0, content }], [])
 }
 
 /** Cut whole lines; the reverse of `insertLines`. */
-export function cutLines(text: string, start: number, end: number): string {
+export function cutLines(text: string, [start, end]: Span): Edit {
   const isUnfinished = end === text.length && text[end - 1] !== '\n'
-  const from = isUnfinished ? previousLineEnd(text, start) : start
-  return text.slice(0, from) + text.slice(end)
+  const offset = isUnfinished ? previousLineEnd(text, start) : start
+  return { offset, length: end - offset, content: '' }
 }
