@@ -5,16 +5,29 @@
  */
 
 import { beforeEach, describe, expect, it } from 'bun:test'
+import type { UIMessage } from 'ai'
 import {
+  CLAUDE,
+  connected,
   mountSession,
   OPENAI,
   resetServer,
+  routeRunToPanel,
   savedConversation,
   server,
   shownTexts,
+  unroutePanel,
 } from './chat-session.test-harness'
 
 beforeEach(resetServer)
+
+function said(role: 'user' | 'assistant', text: string, id?: string) {
+  return {
+    id: id ?? crypto.randomUUID(),
+    role,
+    parts: [{ type: 'text', text }],
+  } as UIMessage
+}
 
 describe('a chat in the side panel', () => {
   it('sends to the selected provider and shows the reply', async () => {
@@ -29,6 +42,181 @@ describe('a chat in the side panel', () => {
       'user: hello',
       'assistant: ok',
     ])
+    await panel.unmount()
+  })
+})
+
+describe('an old chat reopened in the side panel', () => {
+  const id = '00000000-0000-4000-8000-00000000000a'
+
+  it('continues on the CLI agent it ran on, not the selected provider', async () => {
+    savedConversation(
+      { id, targetType: 'claude', agentId: CLAUDE.id },
+      'plan my trip',
+      'Plan',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    await panel.run((s) => s.sendMessage({ text: 'and the hotel?' }))
+    expect(server.turns[0]?.conversationId).toBe(id)
+    expect(server.turns[0]?.target).toEqual({
+      type: 'claude',
+      agentId: CLAUDE.id,
+    })
+    // The saved choice for new chats is untouched.
+    expect(connected.defaultId).toBe(OPENAI.id)
+    await panel.unmount()
+  })
+
+  it('continues on its provider while a CLI agent is selected', async () => {
+    connected.defaultId = CLAUDE.id
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'plan my trip',
+      'Plan',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    await panel.run((s) => s.sendMessage({ text: 'and the hotel?' }))
+    expect(server.turns[0]?.target).toEqual({
+      type: 'browseros',
+      providerId: OPENAI.id,
+    })
+    await panel.unmount()
+  })
+
+  it('continues on its own agent when the panel reconnects to its tab', async () => {
+    await routeRunToPanel({
+      conversationId: id,
+      runId: 'run-1',
+      status: 'completed',
+      messages: [
+        { id: 'u', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+        { id: 'a', role: 'assistant', parts: [{ type: 'text', text: 'yo' }] },
+      ],
+      target: { type: 'claude', agentId: CLAUDE.id },
+    })
+    const panel = await mountSession()
+    await panel.settle()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: hi',
+      'assistant: yo',
+    ])
+    await panel.run((s) => s.sendMessage({ text: 'more' }))
+    expect(server.turns[0]?.conversationId).toBe(id)
+    expect(server.turns[0]?.target).toEqual({
+      type: 'claude',
+      agentId: CLAUDE.id,
+    })
+    await panel.unmount()
+  })
+
+  it('gives the next new chat the selected provider again', async () => {
+    savedConversation(
+      { id, targetType: 'claude', agentId: CLAUDE.id },
+      'plan my trip',
+      'Plan',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    await panel.run((s) => s.resetConversation())
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(server.turns[0]?.target).toEqual({
+      type: 'browseros',
+      providerId: OPENAI.id,
+    })
+    await panel.unmount()
+  })
+})
+
+describe('the agent of an old chat', () => {
+  const id = '00000000-0000-4000-8000-00000000000a'
+  const toOpenAi = { type: 'browseros', providerId: OPENAI.id }
+
+  it('is left behind when that chat is deleted elsewhere', async () => {
+    await routeRunToPanel({
+      conversationId: id,
+      runId: 'run-1',
+      status: 'completed',
+      messages: [said('user', 'hi'), said('assistant', 'yo')],
+      target: { type: 'claude', agentId: CLAUDE.id },
+    })
+    const panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().selectedProvider?.id).toBe(CLAUDE.id)
+    server.runs.clear()
+    await panel.run(unroutePanel)
+    expect(panel.session().messages).toEqual([])
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(server.turns[0]?.target).toEqual(toOpenAi)
+    await panel.unmount()
+  })
+
+  it('does not take over an old chat whose own agent is gone', async () => {
+    const gone = '00000000-0000-4000-8000-00000000000c'
+    savedConversation(
+      { id, targetType: 'claude', agentId: CLAUDE.id },
+      'plan my trip',
+      'Plan',
+    )
+    savedConversation(
+      { id: gone, targetType: 'codex', agentId: 'deleted-agent' },
+      'fix the bug',
+      'Fixed',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    await panel.run((s) => s.openConversation(gone))
+    await panel.settle()
+    await panel.run((s) => s.sendMessage({ text: 'and the tests?' }))
+    expect(server.turns[0]?.conversationId).toBe(gone)
+    expect(server.turns[0]?.target).toEqual(toOpenAi)
+    await panel.unmount()
+  })
+
+  it('does not take over an old chat whose own provider is gone', async () => {
+    const other = { id: 'openai-2', type: 'openai', name: 'Work' }
+    const gone = '00000000-0000-4000-8000-00000000000d'
+    connected.providers = [OPENAI, other]
+    savedConversation(
+      { id, targetType: 'browseros', providerId: other.id },
+      'plan my trip',
+      'Plan',
+    )
+    savedConversation(
+      { id: gone, targetType: 'browseros', providerId: 'deleted' },
+      'fix the bug',
+      'Fixed',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().selectedProvider?.id).toBe(other.id)
+    await panel.run((s) => s.openConversation(gone))
+    await panel.settle()
+    await panel.run((s) => s.sendMessage({ text: 'and the tests?' }))
+    expect(server.turns[0]?.target).toEqual(toOpenAi)
+    connected.providers = [OPENAI]
+    await panel.unmount()
+  })
+
+  it('does not land on a new chat when the agents load late', async () => {
+    connected.loading = true
+    await routeRunToPanel({
+      conversationId: id,
+      runId: 'run-1',
+      status: 'completed',
+      messages: [said('user', 'hi'), said('assistant', 'yo')],
+      target: { type: 'claude', agentId: CLAUDE.id },
+    })
+    const panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().messages).toHaveLength(2)
+    await panel.run((s) => s.resetConversation())
+    connected.loading = false
+    // Any render reads the list that has loaded now.
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(server.turns[0]?.target).toEqual(toOpenAi)
     await panel.unmount()
   })
 })

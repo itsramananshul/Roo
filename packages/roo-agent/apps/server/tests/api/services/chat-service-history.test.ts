@@ -578,6 +578,23 @@ describe('a CLI agent turn that failed before any reply', () => {
   })
 })
 
+describe('the state of a run', () => {
+  it('names the agent it ran on, for a panel that reconnects to it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    expect((await f.service.getRunSnapshot(id))?.target).toEqual({
+      type: 'browseros',
+      providerId: 'p1',
+    })
+    await (await f.acp(id, 'two')).text()
+    expect((await f.service.getRunSnapshot(id))?.target).toEqual({
+      type: 'claude',
+      agentId: AGENT_ID,
+    })
+  })
+})
+
 describe('Try again after a turn that failed before any reply', () => {
   const failing: Script = () => {
     throw new Error('invalid api key')
