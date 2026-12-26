@@ -51,7 +51,7 @@ export interface BrowserToolLeaseInput {
   outputFileAccess: BrowserOutputFileAccess
   browserContext?: BrowserContext
   source?: string
-  /** ACP leases only: gates mode-dependent server tools such as mac_apps. */
+  /** The chat's mode; an ACP lease gets a changed one through `updateTurn`. */
   accessMode?: ChatAccessMode
   /** ACP leases only: the user's latest message, for destructive consent. */
   userRequest?: string
@@ -198,7 +198,9 @@ export class BrowserMcpModule {
           conversationId: lease?.conversationId,
           getBrowserContext: () => lease?.browserContext,
           toolCallBudgetMs: input.toolCallBudgetMs,
-          getAccessMode: () => lease?.accessMode,
+          // Roo's own agent has mode-dependent tools such as mac_apps already.
+          getAccessMode: () =>
+            lease?.source === 'acp' ? lease.accessMode : undefined,
           getUserRequest: () => lease?.userRequest,
         },
         readOnly,
@@ -275,6 +277,9 @@ export class BrowserMcpModule {
             browserContext: lease.browserContext,
           }),
           ...(run && { attended: run.panelsVisible }),
+          ...(lease.accessMode && {
+            fullAccess: lease.accessMode === 'full',
+          }),
         }
       : context
     const done = lease && this.countCall(lease.conversationId)
