@@ -148,6 +148,56 @@ describe('a control that has exactly the asked name', () => {
   })
 })
 
+describe('a query made only of small words or control words', () => {
+  const fields: Array<[string, string]> = [
+    ['textbox', 'From'],
+    ['textbox', 'To'],
+    ['button', 'Select'],
+  ]
+
+  it.each([
+    ['to field', 'To'],
+    ['To', 'To'],
+    ['Select', 'Select'],
+    ['select button', 'Select'],
+  ])('"%s" finds "%s"', (query, name) => {
+    expect(namesFor(query, fields)[0]).toBe(name)
+  })
+
+  it('uses the words when they are only a part of the name', () => {
+    expect(
+      namesFor('the to field', [
+        ['textbox', 'Where from?'],
+        ['textbox', 'Where to?'],
+      ])[0],
+    ).toBe('Where to?')
+    expect(namesFor('Select', [['button', 'Select size']])).toEqual([
+      'Select size',
+    ])
+  })
+
+  it('finds one-letter options and signs', () => {
+    const options: Array<[string, string]> = [
+      ['radio', 'B'],
+      ['radio', 'A'],
+      ['button', '+'],
+    ]
+    expect(namesFor('option A', options)[0]).toBe('A')
+    expect(namesFor('A', options)).toEqual(['A'])
+    expect(namesFor('+', options)).toEqual(['+'])
+  })
+
+  it('still lists every control of a kind', () => {
+    expect(
+      namesFor('the checkbox', [
+        ['link', 'Checkbox demo'],
+        ['checkbox', 'Remember me'],
+        ['checkbox', 'Send news'],
+      ]).slice(0, 2),
+    ).toEqual(['Remember me', 'Send news'])
+  })
+})
+
 describe('suggestAction', () => {
   it('picks fill, select, check and click by role', () => {
     expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({

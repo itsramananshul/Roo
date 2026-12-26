@@ -235,6 +235,8 @@ export interface ParsedQuery {
   tokens: string[]
   roles?: Set<string>
   phrase: string
+  /** What was left out, when nothing else remains: the only words to go by. */
+  leftOut: string[]
   /** The names the query can mean, before any word was dropped. */
   names: NameForm[]
 }
@@ -245,24 +247,37 @@ export function parseQuery(query: string): ParsedQuery {
   while (raw.length > 1 && LEADING_VERBS.has(raw[0] as string)) raw.shift()
   let roles: Set<string> | undefined
   const tokens: string[] = []
+  const smallWords: string[] = []
+  const roleWords: string[] = []
   for (const token of raw) {
     const roleSet = ROLE_WORDS[token]
     if (roleSet) {
       roles ??= new Set()
       for (const role of roleSet) roles.add(role)
+      roleWords.push(token)
       continue
     }
-    if (STOPWORDS.has(token)) continue
+    if (STOPWORDS.has(token)) {
+      if (!POINTING_WORDS.has(token)) smallWords.push(token)
+      continue
+    }
     tokens.push(token)
   }
   // "search box": "search" is content and "box" a role word. A query made only
-  // of role words ("checkbox") keeps them as a pure role filter.
+  // of role words ("checkbox") lists that kind of control first.
+  const leftOut = smallWords.length > 0 ? smallWords : roleWords
   const names = nameForms(query, {
     normalize: normalizeText,
     isLeadIn: (word) => LEADING_VERBS.has(word) || POINTING_WORDS.has(word),
     isRoleWord: (word) => Object.hasOwn(ROLE_WORDS, word),
   })
-  return { tokens, roles, phrase: tokens.join(' '), names }
+  return {
+    tokens,
+    roles,
+    phrase: tokens.join(' '),
+    leftOut: tokens.length > 0 ? [] : leftOut,
+    names,
+  }
 }
 
 function tokenMatch(query: string, token: string): number {
@@ -378,7 +393,13 @@ export function scoreCandidate(
   const name = normalizeText(candidate.name)
   let score = 0
   if (query.tokens.length === 0) {
-    if (roleMatches) score = 5
+    const nameTokens = tokenize(candidate.name)
+    const named =
+      query.leftOut.length > 0 &&
+      query.leftOut.every((word) => nameTokens.includes(word))
+    if (named) matched.push(...query.leftOut)
+    if (roleMatches) score = named ? 8 : 5
+    else if (named) score = 4
   } else if (coverage > 0) {
     score = (10 * coverage) / query.tokens.length
     if (name && name === query.phrase) score += 3
