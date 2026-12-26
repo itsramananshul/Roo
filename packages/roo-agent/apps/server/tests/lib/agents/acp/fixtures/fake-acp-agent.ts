@@ -32,6 +32,7 @@
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
+ * `slow:MS` takes MS milliseconds to start.
  * `FAKE_ACP_HANG_FILE` names a file that holds a method. While it exists, no
  * agent answers that method; `<method>:<ms>` answers it that much later.
  * `FAKE_ACP_CLOSE=yes` makes it support `session/close`, as some CLIs do.
@@ -369,6 +370,7 @@ function heldBack(
   return true
 }
 
+if (initMode === 'slow') await Bun.sleep(Number(initCount))
 let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk: string) => {
