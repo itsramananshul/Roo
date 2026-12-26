@@ -64,5 +64,5 @@ it('says under the list why it was not saved and keeps the text', async () => {
   await pressSubmit()
   expect(saved).toEqual([{ excludedDomains: ['gov', 'a.example b.example'] }])
   expect(document.querySelector('form')?.textContent).toContain(refusal)
-  expect(handlersOf(list).value).toBe('gov\na.example b.example')
+  expect(String(handlersOf(list).value)).toBe('gov\na.example b.example')
 })
