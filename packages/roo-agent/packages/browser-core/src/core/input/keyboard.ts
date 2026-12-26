@@ -1,5 +1,6 @@
 import { platform } from 'node:os'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 
 // Meta (Cmd) on macOS, Control on everything else.
 const PLATFORM_MODIFIER = platform() === 'darwin' ? 4 : 2
@@ -129,14 +130,23 @@ export function modifierBitmask(modifiers: string[]): number {
  * Types literal text character-by-character, emitting keydown/char/keyup so frameworks observe it.
  * Stops between characters once `signal` aborts: the tool call that started the typing has
  * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
+ * Several lines go into a code editor in one piece. `frame` is the session of the frame that
+ * holds the field, when the caller knows it.
  */
 export async function typeText(
   session: ProtocolApi,
   text: string,
   signal?: AbortSignal,
+  opts: { frame?: ProtocolApi } = {},
 ): Promise<void> {
   // "\r" alone is Enter's text, so "\r\n" would otherwise type two new lines.
-  for (const char of text.replace(/\r\n?/g, '\n')) {
+  const typed = text.replace(/\r\n?/g, '\n')
+  // A new line at the end alone is meant as the Enter key.
+  if (/\n\s*\S/.test(typed)) {
+    signal?.throwIfAborted()
+    if (await pasteIntoCodeEditor(opts.frame ?? session, typed)) return
+  }
+  for (const char of typed) {
     signal?.throwIfAborted()
     const isNewline = char === '\n'
     const key = isNewline ? 'Enter' : char

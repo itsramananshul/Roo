@@ -246,7 +246,7 @@ export class Input {
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
-    await typeText(keys, value, opts.signal)
+    await typeText(keys, value, opts.signal, { frame: session })
     return coords
   }
 
