@@ -161,6 +161,21 @@ describe('filesystem_grep', () => {
     expect(result.text).toContain('Unable to read file')
   })
 
+  it('names the files it left out for their size', async () => {
+    await writeFile(
+      join(tmpDir, 'large.log'),
+      `needle${'x'.repeat(MAX_GREP_FILE_SIZE)}`,
+    )
+    const none = await exec({ pattern: 'needle' })
+    expect(none.text).toContain('No matches found')
+    expect(none.text).toContain('Not searched')
+    expect(none.text).toContain('large.log')
+    await writeFile(join(tmpDir, 'small.txt'), 'needle')
+    const some = await exec({ pattern: 'needle' })
+    expect(some.text).toContain('small.txt:1:needle')
+    expect(some.text).toContain('large.log')
+  })
+
   it('handles regex special characters', async () => {
     await writeFile(join(tmpDir, 'regex.txt'), 'price is $42.00\nno match')
     const result = await exec({ pattern: '\\$\\d+\\.\\d+' })

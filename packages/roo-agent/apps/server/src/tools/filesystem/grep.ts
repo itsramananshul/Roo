@@ -27,11 +27,28 @@ const GREP_FILE_OPEN_FLAGS =
   constants.O_RDONLY |
   (typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0)
 
+/** A file over the size limit, told apart from one that cannot be read. */
+const TOO_LARGE = Symbol('too large')
+
+/** Files named in the "not searched" note; the rest are counted. */
+const MAX_SKIPPED_NAMES = 5
+
+/**
+ * Says which files were not searched, so that "no matches" is not taken to
+ * mean the text is nowhere.
+ */
+function skippedNote(skipped: string[]): string {
+  if (skipped.length === 0) return ''
+  const names = skipped.slice(0, MAX_SKIPPED_NAMES).join(', ')
+  const more = skipped.length - MAX_SKIPPED_NAMES
+  return `\n\n(Not searched, larger than ${MAX_GREP_FILE_SIZE / 1024 / 1024} MB: ${names}${more > 0 ? ` and ${more} more` : ''}.)`
+}
+
 /** Reads grep input from a descriptor so final-component symlinks are rejected. */
 async function readGrepFileContent(
   filePath: string,
-  maxBytes?: number,
-): Promise<string | null> {
+  maxBytes: number,
+): Promise<string | typeof TOO_LARGE | null> {
   let handle: Awaited<ReturnType<typeof open>>
   try {
     handle = await open(filePath, GREP_FILE_OPEN_FLAGS)
@@ -42,7 +59,7 @@ async function readGrepFileContent(
   try {
     const fileStat = await handle.stat()
     if (!fileStat.isFile()) return null
-    if (maxBytes !== undefined && fileStat.size > maxBytes) return null
+    if (fileStat.size > maxBytes) return TOO_LARGE
     return await handle.readFile({ encoding: 'utf-8' })
   } catch {
     return null
@@ -188,6 +205,7 @@ export function createGrepTool(cwd: string): Tool {
           }
         }
         const allMatches: GrepMatch[] = []
+        const skipped: string[] = []
         let totalMatchCount = 0
 
         if (pathStat.isFile()) {
@@ -195,7 +213,7 @@ export function createGrepTool(cwd: string): Tool {
             searchPath,
             MAX_GREP_FILE_SIZE,
           )
-          if (content === null) {
+          if (content === null || content === TOO_LARGE) {
             return {
               text: `Unable to read file: ${params.path || searchPath}`,
               isError: true,
@@ -223,6 +241,10 @@ export function createGrepTool(cwd: string): Tool {
               MAX_GREP_FILE_SIZE,
             )
             if (content === null) continue
+            if (content === TOO_LARGE) {
+              skipped.push(relPath)
+              continue
+            }
 
             const lines = content.split('\n')
             const remaining = limit - totalMatchCount
@@ -244,7 +266,7 @@ export function createGrepTool(cwd: string): Tool {
         }
 
         if (allMatches.length === 0) {
-          return { text: 'No matches found.' }
+          return { text: `No matches found.${skippedNote(skipped)}` }
         }
 
         let result = formatMatches(allMatches, context)
@@ -252,7 +274,7 @@ export function createGrepTool(cwd: string): Tool {
           result += `\n\n(Showing first ${limit} matches. Use limit=${limit * 2} to see more.)`
         }
 
-        return { text: result }
+        return { text: result + skippedNote(skipped) }
       }),
     toModelOutput,
   })
