@@ -1,5 +1,6 @@
 import { platform } from 'node:os'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 
 // Meta (Cmd) on macOS, Control on everything else.
 const PLATFORM_MODIFIER = platform() === 'darwin' ? 4 : 2
@@ -160,6 +161,17 @@ export function modifierBitmask(modifiers: string[]): number {
   return mask
 }
 
+/** Types literal text with key presses. Several lines go into a code editor in one piece. */
+export async function typeText(
+  session: ProtocolApi,
+  text: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  signal?.throwIfAborted()
+  if (await pasteIntoCodeEditor(session, text)) return
+  await pressKeysFor(session, text, signal)
+}
+
 /**
  * Types literal text character-by-character, emitting keydown/keypress/keyup so frameworks
  * observe it. The character travels on the keydown, as for a real key: a page that cancels the
@@ -171,7 +183,7 @@ export function modifierBitmask(modifiers: string[]): number {
  * A tab is the Tab key, which moves on to the next field or cell; with `tabsAsText` it goes into
  * the field like any other character.
  */
-export async function typeText(
+export async function pressKeysFor(
   session: ProtocolApi,
   text: string,
   signal?: AbortSignal,
