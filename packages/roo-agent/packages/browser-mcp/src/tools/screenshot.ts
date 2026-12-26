@@ -1,7 +1,9 @@
 import type { ScreenshotCaptureOptions } from '@roo/browser-core/core/screenshot'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
+import { type ImageDimensions, readImageDimensions } from '../documents/image'
 import { defineTool, errorResult } from './framework'
 
 const DEFAULT_SCREENSHOT_FORMAT = 'jpeg'
@@ -47,7 +49,7 @@ export const screenshotTiming = { layoutProbeMs: 3_000 }
 /** Layout metrics, or undefined when the page does not answer in time. */
 async function layoutMetricsWithin(
   session: ProtocolApi,
-  ms: number,
+  ms = screenshotTiming.layoutProbeMs,
 ): Promise<
   Awaited<ReturnType<ProtocolApi['Page']['getLayoutMetrics']>> | undefined
 > {
@@ -75,10 +77,7 @@ async function buildScreenshotClip(
   session: ProtocolApi,
   target?: ScreenshotSize,
 ): Promise<Viewport | undefined> {
-  const metrics = await layoutMetricsWithin(
-    session,
-    screenshotTiming.layoutProbeMs,
-  )
+  const metrics = await layoutMetricsWithin(session)
   if (!metrics) return undefined
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
   // Capture the user's CSS viewport without resizing the page. No default cap
@@ -136,6 +135,60 @@ export async function buildRegionClip(
   }
 }
 
+/**
+ * How to get from this picture to the page pixels `act` and `region` take.
+ * Chrome multiplies every capture by the display scale (1.25 at 125%, 2 on
+ * Retina), so a point read off the picture is otherwise a different point on
+ * the page. Undefined when both are the same.
+ */
+function pagePixelsNote(
+  size: ImageDimensions,
+  area: { x: number; y: number; width: number; height: number },
+  kind: 'viewport' | 'region' | 'fullPage',
+): string | undefined {
+  if (!(area.width > 0)) return undefined
+  const factor = Number((size.width / area.width).toFixed(3))
+  if (factor === 1 && area.x === 0 && area.y === 0) return undefined
+  const intro = `This image is ${size.width}x${size.height} pixels`
+  if (kind === 'region') {
+    return `${intro}. For coordinates in act: x = ${area.x} + image x / ${factor}, y = ${area.y} + image y / ${factor}.`
+  }
+  const shown =
+    kind === 'fullPage'
+      ? 'the whole page (y counts from its top, not from the visible part)'
+      : 'the visible page'
+  return `${intro}; ${shown} is ${Math.round(area.width)}x${Math.round(area.height)}. For coordinates in act or region, divide image x and y by ${factor}.`
+}
+
+/** The page's layout metrics, or undefined when it cannot give them. */
+export async function readLayoutMetrics(browser: BrowserSession, page: number) {
+  try {
+    const { session } = await browser.pages.getSession(page)
+    return await layoutMetricsWithin(session)
+  } catch {
+    return undefined
+  }
+}
+
+async function captureNote(
+  browser: BrowserSession,
+  args: { page: number; region?: ScreenshotRegion },
+  { clip, fullPage }: ScreenshotCaptureOptions,
+  image: Uint8Array,
+): Promise<string | undefined> {
+  const size = readImageDimensions(image)
+  if (!size) return undefined
+  if (clip) {
+    const { x = 0, y = 0 } = args.region ?? {}
+    const { width, height } = clip
+    const kind = args.region ? 'region' : 'viewport'
+    return pagePixelsNote(size, { x, y, width, height }, kind)
+  }
+  if (!fullPage) return undefined
+  const content = (await readLayoutMetrics(browser, args.page))?.cssContentSize
+  return content && pagePixelsNote(size, { ...content, x: 0, y: 0 }, 'fullPage')
+}
+
 export const screenshot = defineTool({
   name: 'screenshot',
   description:
@@ -160,7 +213,7 @@ export const screenshot = defineTool({
       region: screenshotRegion
         .optional()
         .describe(
-          'Zoom into part of the viewport to read small text or charts: x, y, width, height in CSS px from the top-left of the visible page (as in a normal screenshot), magnified by scale (default 2). Not with fullPage or annotate.',
+          'Zoom into part of the viewport to read small text or charts: x, y, width, height in CSS px from the top-left of the visible page, magnified by scale (default 2). Not with fullPage or annotate.',
         ),
     })
     .strict(),
@@ -194,6 +247,8 @@ export const screenshot = defineTool({
     }
 
     const result = await ctx.session.screenshot(args.page, captureOptions)
+    const bytes = Buffer.from(result.data, 'base64')
+    const note = await captureNote(ctx.session, args, captureOptions, bytes)
     return {
       content: [
         { type: 'image', data: result.data, mimeType: result.mimeType },
@@ -205,11 +260,12 @@ export const screenshot = defineTool({
               },
             ]
           : []),
+        ...(note ? [{ type: 'text' as const, text: note }] : []),
       ],
       structuredContent: {
         page: args.page,
         format: args.format,
-        bytes: Buffer.from(result.data, 'base64').length,
+        bytes: bytes.length,
         ...(layoutUnknown && { layoutUnknown: true }),
         ...(result.annotations.length > 0 && {
           annotations: result.annotations,

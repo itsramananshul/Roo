@@ -1,8 +1,10 @@
 import type { ScreenshotAnnotation } from '@roo/browser-core/core/screenshot'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool } from './framework'
 import { type PageMark, pageMarksKey, rememberMarks } from './marks-store'
 import { writeTempToolOutputBinaryFile } from './output-file'
+import { readLayoutMetrics } from './screenshot'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -48,6 +50,23 @@ function formatMarkTable(marks: PageMark[]): string {
   ].join('\n')
 }
 
+/**
+ * The saved file is in screen pixels, the marks in page pixels. On a scaled
+ * display they differ, so say what image_annotate needs to draw on the file.
+ */
+async function fileScaleNote(
+  session: BrowserSession,
+  page: number,
+): Promise<string> {
+  const metrics = await readLayoutMetrics(session, page)
+  const css = metrics?.cssLayoutViewport?.clientWidth
+  const device = metrics?.layoutViewport?.clientWidth
+  if (!css || !device) return ''
+  const factor = Number((device / css).toFixed(3))
+  if (factor === 1) return ''
+  return `\nThe image has ${factor} pixels per page pixel; the table is in page pixels, as act takes them. To draw on the saved image with these coordinates, pass image_annotate scale=${factor}.`
+}
+
 export const screenshot_marks = defineTool({
   name: 'screenshot_marks',
   description:
@@ -89,6 +108,7 @@ export const screenshot_marks = defineTool({
       extension: args.format === 'jpeg' ? 'jpg' : args.format,
       content: bytes,
     })
+    const scaleNote = await fileScaleNote(ctx.session, args.page)
     const summary =
       marks.length === 0
         ? 'No visible interactive elements were found in the viewport. Scroll, or use snapshot.'
@@ -99,7 +119,10 @@ export const screenshot_marks = defineTool({
     return {
       content: [
         { type: 'image', data: capture.data, mimeType: capture.mimeType },
-        { type: 'text', text: `${summary}\nImage saved to: ${path}` },
+        {
+          type: 'text',
+          text: `${summary}\nImage saved to: ${path}${scaleNote}`,
+        },
       ],
       structuredContent: { page: args.page, path, marks },
     }
