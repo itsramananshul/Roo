@@ -25,7 +25,7 @@ globalThis.Date = class extends RealDate {
   constructor(...args: [] | [number | string | Date]) {
     super(args.length === 0 ? RealDate.now() + clockAheadMs : args[0])
   }
-  static now() {
+  static override now() {
     return RealDate.now() + clockAheadMs
   }
 } as DateConstructor
