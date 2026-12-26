@@ -125,4 +125,85 @@ describe('page watch notifications', () => {
     expect(next.cursor).toBe(MINUTE + 49)
     expect(watchChangesSince(next, 5 * MINUTE)).toBe(MINUTE + 48)
   })
+
+  describe('after the computer clock was set back', () => {
+    const DAY = 24 * 60 * MINUTE
+    const ahead = 10 * DAY
+    const back = 7 * DAY
+
+    /** Polls every minute against a server holding `rows`, 50 per answer. */
+    function client(rows: PageWatchChange[], start: WatchPollState) {
+      let state = start
+      return (now: number): string[] => {
+        const since = watchChangesSince(state, now)
+        const answer = rows
+          .filter((row) => row.checkedAt > since)
+          .sort((a, b) => a.checkedAt - b.checkedAt)
+          .slice(0, 50)
+        const { notification, next } = poll(state, answer, now)
+        state = next
+        if (!notification) return []
+        return notification.kind === 'single'
+          ? [notification.change.checkId]
+          : notification.changes.map((each) => each.checkId)
+      }
+    }
+
+    it('does not hold a watch back for a notification in the future', () => {
+      const rows = [change('before', 'w1', ahead)]
+      const pollAt = client(rows, { ...started, cursor: ahead - MINUTE })
+      expect(pollAt(ahead)).toEqual(['before'])
+
+      expect(pollAt(back)).toEqual([])
+      rows.push(change('after', 'w1', back + MINUTE))
+      expect(pollAt(back + MINUTE)).toEqual(['after'])
+      // The usual limit counts from the new notification, also once the clock
+      // is back at the time of the old one.
+      rows.push(change('soon', 'w1', back + 2 * MINUTE))
+      expect(pollAt(back + 2 * MINUTE)).toEqual([])
+      rows.push(change('later', 'w1', ahead + MINUTE))
+      expect(pollAt(ahead + MINUTE)).toEqual(['later'])
+    })
+
+    it('does not announce the changes from before again', () => {
+      const rows = Array.from({ length: 30 }, (_, index) =>
+        change(`old${index}`, 'w1', ahead - (30 - index) * MINUTE),
+      )
+      const pollAt = client(rows, { ...started, cursor: ahead - 31 * MINUTE })
+      expect(pollAt(ahead)).toEqual(['old29'])
+      expect(pollAt(back)).toEqual([])
+      expect(pollAt(back + MINUTE)).toEqual([])
+      rows.push(change('after', 'w1', back + 2 * MINUTE))
+      expect(pollAt(back + 2 * MINUTE)).toEqual(['after'])
+      // Nor when the clock reaches their times.
+      for (let now = ahead - 32 * MINUTE; now <= ahead + MINUTE; now += MINUTE)
+        expect(pollAt(now)).toEqual([])
+    })
+
+    it('still announces a change found just before the clock was set back', () => {
+      const rows = [change('last', 'w1', ahead + 1000)]
+      const pollAt = client(rows, { ...started, cursor: ahead })
+      expect(pollAt(back)).toEqual(['last'])
+    })
+
+    it('still announces a change when the clock is put right by seconds', () => {
+      const rows = [change('c1', 'w1', ahead + 50_000)]
+      const pollAt = client(rows, { ...started, cursor: ahead })
+      expect(pollAt(ahead + 30_000)).toEqual(['c1'])
+    })
+
+    it('does not page through the changes from before', () => {
+      const rows = Array.from({ length: 400 }, (_, index) =>
+        change(`old${index}`, `w${index % 8}`, ahead - (400 - index) * MINUTE),
+      )
+      const pollAt = client(rows, { ...started, cursor: ahead })
+      pollAt(back)
+      pollAt(back + MINUTE)
+      for (let i = 2; i < 12; i++) {
+        const now = back + i * MINUTE
+        rows.push(change(`new${i}`, `n${i}`, now - 1000))
+        expect(pollAt(now)).toEqual([`new${i}`])
+      }
+    })
+  })
 })
