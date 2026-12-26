@@ -71,6 +71,39 @@ describe('significant figures', () => {
     expect(result.latex).toBe('1.20 \\times 10^{24}')
   })
 
+  it('squares before it applies a minus sign', () => {
+    expect(evaluateSigFigs('-3.0^2').text).toBe('-9.0')
+    expect(evaluateSigFigs('(-3.0)^2').text).toBe('9.0')
+    expect(evaluateSigFigs('2.0 * -3.0').text).toBe('-6.0')
+  })
+
+  it('does not let the 10 of a power of ten limit the figures', () => {
+    expect(evaluateSigFigs('6.02 × 10^23').text).toBe('6.02e23')
+    expect(evaluateSigFigs('6.02*10^23 * 2.00').text).toBe('1.20e24')
+    expect(evaluateSigFigs('5.0*10^-3').text).toBe('0.0050')
+    expect(evaluateSigFigs('6.02 x 10^ 23').text).toBe('6.02e23')
+  })
+
+  it('shows very small and very large exact values', () => {
+    const small = evaluateSigFigs('10^-14')
+    expect(small.text).toBe('1e-14')
+    expect(small.latex).toBe('1 \\times 10^{-14}')
+    expect(evaluateSigFigs('10^-3 * 10^-12').text).toBe('1e-15')
+    expect(evaluateSigFigs('10^14 / 10^29').text).toBe('1e-15')
+    expect(evaluateSigFigs('-1.25*10^-14', ['1.25']).text).toBe('-1.25e-14')
+    expect(evaluateSigFigs('10^3 + 10^-2').text).toBe('1000.01')
+    expect(evaluateSigFigs('10^30').text).toBe('1e30')
+    expect(evaluateSigFigs('10^30 + 1', ['1']).text).toBe(
+      '1000000000000000000000000000001',
+    )
+  })
+
+  it('does not show a tiny unrounded value or step as 0', () => {
+    const result = evaluateSigFigs('2.0*10^-20 * 3.0')
+    expect(result.exact).toBe('6e-20')
+    expect(result.steps.at(-1)?.expression).toBe('2e-20 * 3')
+  })
+
   it('rejects input it cannot read', () => {
     expect(() => evaluateSigFigs('sqrt(2)')).toThrow()
     expect(() => evaluateSigFigs('2^0.5')).toThrow(/whole numbers/)
