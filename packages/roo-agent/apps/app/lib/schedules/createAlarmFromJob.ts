@@ -1,3 +1,5 @@
+import { type ArmedRun, forgetArmedRun, rememberArmedRun } from './armedRun'
+import { localDay } from './localDay'
 import type { ScheduledJob } from './scheduleTypes'
 
 /**
@@ -38,6 +40,10 @@ export const isDailyAlarmMisaligned = (
   return scheduledTime !== getNextScheduledTime(job.scheduleTime, now)
 }
 
+/** Whether an earlier run comes first now: the clock was set back. */
+export const isTooFarAhead = ({ time, at }: ArmedRun, now: Date): boolean =>
+  at > now.getTime() && at !== getNextScheduledTime(time, now)
+
 export const createAlarmFromJob = async (job: ScheduledJob) => {
   const alarmName = `scheduled-job-${job.id}`
 
@@ -47,10 +53,14 @@ export const createAlarmFromJob = async (job: ScheduledJob) => {
     // A fixed 24-hour period drifts an hour at each daylight-saving change,
     // so each firing re-creates this alarm for the next local occurrence
     // (scheduledJobRuns). The period is only a fallback in case that fails.
-    time = {
-      when: getNextScheduledTime(job.scheduleTime),
-      periodInMinutes: 24 * 60,
-    }
+    const when = getNextScheduledTime(job.scheduleTime)
+    time = { when, periodInMinutes: 24 * 60 }
+    // First: the alarm can go off right away.
+    await rememberArmedRun(job.id, {
+      day: localDay(when),
+      time: job.scheduleTime,
+      at: when,
+    })
   } else if (job.scheduleType === 'hourly' && job.scheduleInterval) {
     const intervalInMinutes = job.scheduleInterval * 60
     time = {
@@ -66,4 +76,9 @@ export const createAlarmFromJob = async (job: ScheduledJob) => {
   if (time) {
     await chrome.alarms.create(alarmName, time)
   }
+}
+
+export const clearJobAlarm = async (jobId: string) => {
+  await chrome.alarms.clear(`scheduled-job-${jobId}`)
+  await forgetArmedRun(jobId)
 }

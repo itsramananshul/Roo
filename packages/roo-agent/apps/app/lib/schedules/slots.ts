@@ -1,9 +1,11 @@
+import { localDay, localTimeOn } from './localDay'
 import type { ScheduledJob } from './scheduleTypes'
 
 /**
  * The scheduled occurrence a firing at `now` belongs to, or null for a job
  * with no schedule. A daily job's slot is the latest local `HH:MM` at or
- * before `now`; an interval job's slot is the whole interval that `now` falls
+ * before `now`, named after that local day: it stays the same day in every
+ * time zone. An interval job's slot is the whole interval that `now` falls
  * in, counted from when the job was last set up, like the alarm of the profile
  * that did it. The name holds the interval and the time it began, so a changed
  * schedule never reuses the name of an earlier occurrence.
@@ -17,7 +19,7 @@ export function scheduledSlot(job: ScheduledJob, now: Date): string | null {
       slot.setDate(slot.getDate() - 1)
       slot.setHours(hours, minutes, 0, 0)
     }
-    return `daily-${slot.getTime()}`
+    return dailySlot(localDay(slot), job.scheduleTime)
   }
   if (
     (job.scheduleType === 'hourly' || job.scheduleType === 'minutes') &&
@@ -33,8 +35,19 @@ export function scheduledSlot(job: ScheduledJob, now: Date): string | null {
   return null
 }
 
+/** The occurrence of a daily job on that local day. */
+export const dailySlot = (day: string, time: string) =>
+  `daily-${time.replace(':', '')}-${day}`
+
+const DAILY_SLOT = /^daily-(\d\d)(\d\d)-(\d{4}-\d\d-\d\d)$/
+
+/** The local day a daily job's slot is for. */
+export const slotDay = (slot: string) => DAILY_SLOT.exec(slot)?.[3]
+
 /** When the occurrence a slot names began (epoch ms). */
 export function slotStart(slot: string): number {
+  const daily = DAILY_SLOT.exec(slot)
+  if (daily) return localTimeOn(daily[3], `${daily[1]}:${daily[2]}`)
   return Number(slot.slice(slot.lastIndexOf('-') + 1))
 }
 

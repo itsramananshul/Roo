@@ -67,6 +67,9 @@ export async function claimScheduledRun(
       retryOf?: string
       slot?: string
       slotStart?: number
+      day?: string
+      again?: boolean
+      noteOnly?: boolean
       patient?: boolean
     },
 ) {

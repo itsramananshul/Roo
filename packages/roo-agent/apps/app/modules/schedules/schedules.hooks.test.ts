@@ -31,6 +31,9 @@ mock.module('@/lib/schedules/retry', () => ({
 }))
 mock.module('@/lib/schedules/createAlarmFromJob', () => ({
   createAlarmFromJob: async () => {},
+  clearJobAlarm: async (jobId: string) => {
+    alarms.delete(`scheduled-job-${jobId}`)
+  },
 }))
 mock.module('@/lib/schedules/thisWorker', () => ({
   browserProfileId: async () => 'this-profile',
