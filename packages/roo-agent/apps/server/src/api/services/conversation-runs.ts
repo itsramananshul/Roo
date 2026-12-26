@@ -10,7 +10,11 @@ import type {
   ConversationRunStatus,
 } from '@roo/shared/schemas/conversation-panels'
 import type { UIMessage, UIMessageChunk } from 'ai'
-import type { RooNoticeMetadata } from '../../agent/message-validation'
+import {
+  partsOf,
+  type RooNoticeMetadata,
+  withoutRooNotice,
+} from '../../agent/message-validation'
 import { isAnswer } from '../../agent/steering'
 import {
   type AskUserBroker,
@@ -537,6 +541,11 @@ export class ConversationRuns {
    */
   takeNotices(conversationId: string): RunNotice[] {
     return this.runs.get(conversationId)?.notices.splice(0) ?? []
+  }
+
+  /** Has the history the next turn saves hold these, which an earlier took. */
+  keepNotices(conversationId: string, notices: readonly RunNotice[]): void {
+    this.runs.get(conversationId)?.notices.unshift(...notices)
   }
 
   /**
@@ -1303,6 +1312,14 @@ export function noticeMessage(notices: readonly RunNotice[]): UIMessage {
     metadata: ROO_NOTICE,
     parts: notices.map(({ text }) => ({ type: 'text', text, state: 'done' })),
   }
+}
+
+/** What Roo said in a message that holds nothing the agent has said. */
+export function noticesIn(message: UIMessage): RunNotice[] {
+  const own = new Set(partsOf(withoutRooNotice(message)))
+  return partsOf(message).flatMap((part) =>
+    part.type === 'text' && !own.has(part) ? [{ text: part.text }] : [],
+  )
 }
 
 function newSteerEntry(text: string, id?: string): SteerEntry {
