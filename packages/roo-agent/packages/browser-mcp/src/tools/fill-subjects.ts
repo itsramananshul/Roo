@@ -488,7 +488,7 @@ const MENTIONS_ROLE = new RegExp(
     `^(?:(?:contact|message) (?:agents?|landlords?|landlady)|(?:book|request) ${EXPERT})$`,
     // Whoever fills this in wants to meet the doctor.
     `^(?:schedule|book|arrange|make|request|set up) (?:an?|the|your) ${ADJECTIVES}${MEETING} (?:with|from) (?:(?:an?|the|our|your|one of our) )?${ADJECTIVES}${CONTACTED}(?![a-z])${NO_DETAILS}`,
-    `^${EXPERT} (?:appointments?|consultations?|visits?)$`,
+    `^${EXPERT} (?:appointments?|consultations?)$`,
     '^(?:pets?|dogs?|kids?) (?:insurance|clubs?)\\b|^(?:pets?|dogs?) adoption\\b',
     `${ROLE.source} (?:will|can|may) (?:see|read|review|check) (?:this|it|your|the)\\b`,
   ].join('|'),
