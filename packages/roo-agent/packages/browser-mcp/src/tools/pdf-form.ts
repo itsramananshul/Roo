@@ -6,6 +6,7 @@ import {
   PDFDocument,
   PDFDropdown,
   type PDFField,
+  PDFName,
   PDFOptionList,
   PDFRadioGroup,
   PDFSignature,
@@ -49,6 +50,59 @@ export interface PdfFieldInfo {
 
 export type PdfFieldValue = string | boolean | string[]
 
+/**
+ * The choices of a checkbox field drawn as several boxes with different
+ * values, such as Yes [ ] No [ ], as label -> name in the file. Undefined for
+ * an ordinary checkbox. pdf-lib itself only knows the first box.
+ */
+function boxChoices(field: PDFCheckBox): Map<string, PDFName> | undefined {
+  const labels = field.acroField.getExportValues() ?? []
+  const choices = new Map<string, PDFName>()
+  for (const [index, box] of field.acroField.getWidgets().entries()) {
+    const name = box.getOnValue()
+    if (name) choices.set((labels[index] ?? name).decodeText(), name)
+  }
+  return choices.size > 1 ? choices : undefined
+}
+
+/** Ticks the boxes with this value and unticks the others of the field. */
+function tickChoice(field: PDFCheckBox, choice: PDFName): void {
+  const { acroField } = field
+  const off = PDFName.of('Off')
+  acroField.dict.set(PDFName.of('V'), choice)
+  for (const box of acroField.getWidgets()) {
+    box.setAppearanceState(box.getOnValue() === choice ? choice : off)
+  }
+  field.doc.getForm().markFieldAsDirty(field.ref)
+}
+
+function setBoxChoice(
+  field: PDFCheckBox,
+  choices: Map<string, PDFName>,
+  value: PdfFieldValue,
+): string | undefined {
+  const wanted = String(Array.isArray(value) ? value[0] : value).trim()
+  if (!wanted) {
+    field.uncheck()
+    return undefined
+  }
+  const labels = [...choices.keys()]
+  const sameWord = labels.filter(
+    (label) => label.toLowerCase() === wanted.toLowerCase(),
+  )
+  const label = labels.includes(wanted)
+    ? wanted
+    : sameWord.length === 1
+      ? sameWord[0]
+      : undefined
+  const choice = label === undefined ? undefined : choices.get(label)
+  if (!choice) {
+    return `"${field.getName()}" has one box per choice: use one of ${JSON.stringify(labels)}, or "" for none, not ${JSON.stringify(value)}.`
+  }
+  tickChoice(field, choice)
+  return undefined
+}
+
 function describeField(field: PDFField): PdfFieldInfo {
   const base = {
     name: field.getName(),
@@ -66,6 +120,16 @@ function describeField(field: PDFField): PdfFieldInfo {
     }
   }
   if (field instanceof PDFCheckBox) {
+    const choices = boxChoices(field)
+    if (choices) {
+      const selected = field.acroField.getValue()
+      return {
+        ...base,
+        type: 'checkbox',
+        value: [...choices].find(([, name]) => name === selected)?.[0] ?? null,
+        options: [...choices.keys()],
+      }
+    }
     return { ...base, type: 'checkbox', value: field.isChecked() }
   }
   if (field instanceof PDFRadioGroup) {
@@ -113,6 +177,21 @@ function tickOf(value: PdfFieldValue): boolean | undefined {
   return UNCHECKED.includes(text ?? '') ? false : undefined
 }
 
+function setCheckBox(
+  field: PDFCheckBox,
+  value: PdfFieldValue,
+): string | undefined {
+  const choices = boxChoices(field)
+  if (choices) return setBoxChoice(field, choices, value)
+  const tick = tickOf(value)
+  if (tick === undefined) {
+    return `"${field.getName()}" is a checkbox: use true or false, not ${JSON.stringify(value)}.`
+  }
+  if (tick) field.check()
+  else field.uncheck()
+  return undefined
+}
+
 /** Sets one field; returns an error message instead of throwing so all problems are reported together. */
 function setField(field: PDFField, value: PdfFieldValue): string | undefined {
   const name = field.getName()
@@ -121,12 +200,7 @@ function setField(field: PDFField, value: PdfFieldValue): string | undefined {
     if (field instanceof PDFTextField) {
       field.setText(Array.isArray(value) ? value.join(', ') : String(value))
     } else if (field instanceof PDFCheckBox) {
-      const tick = tickOf(value)
-      if (tick === undefined) {
-        return `"${name}" is a checkbox: use true or false, not ${JSON.stringify(value)}.`
-      }
-      if (tick) field.check()
-      else field.uncheck()
+      return setCheckBox(field, value)
     } else if (field instanceof PDFRadioGroup) {
       const option = Array.isArray(value) ? value[0] : String(value)
       const options = field.getOptions()
@@ -223,7 +297,7 @@ const valueInput = z.union([z.string(), z.boolean(), z.array(z.string())])
 export const pdf_form = defineTool({
   name: 'pdf_form',
   description:
-    'Inspect or fill a fillable (AcroForm) PDF from a local path, e.g. one saved by `download`. action="inspect" lists each field: name, type (text, checkbox, radio, dropdown, optionlist, button, signature), options and current value. action="fill" sets fields from `values` (field name -> text, true/false for checkboxes, an option for radio/dropdown, a list for multi-select), optionally flattens the form so it can no longer be edited, and saves a new PDF, returning its path. The source file is never modified. Always inspect first and use the exact field names.',
+    'Inspect or fill a fillable (AcroForm) PDF from a local path, e.g. one saved by `download`. action="inspect" lists each field: name, type (text, checkbox, radio, dropdown, optionlist, button, signature), options and current value. action="fill" sets fields from `values` (field name -> text, true/false for checkboxes, or an option if the checkbox lists options, an option for radio/dropdown, a list for multi-select), optionally flattens the form so it can no longer be edited, and saves a new PDF, returning its path. The source file is never modified. Always inspect first and use the exact field names.',
   input: z
     .object({
       action: z.enum(['inspect', 'fill']),
