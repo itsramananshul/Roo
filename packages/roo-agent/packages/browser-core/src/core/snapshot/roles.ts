@@ -18,6 +18,7 @@ export const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
   'treeitem',
   'listbox',
   'DisclosureTriangle',
+  'ColorWell',
 ])
 
 export const SKIP_ROLES: ReadonlySet<string> = new Set([
