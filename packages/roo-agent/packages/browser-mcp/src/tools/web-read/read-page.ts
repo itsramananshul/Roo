@@ -11,6 +11,7 @@ import {
   type Extracted,
   extractWithDefuddle,
   extractWithReadability,
+  MIN_USEFUL_CHARS,
 } from './html-extract'
 import { tryMarkdownFirst } from './markdown-first'
 import {
@@ -34,8 +35,6 @@ import {
   youtubeToMarkdown,
 } from './youtube'
 
-/** Below this, a generic extractor's output is treated as a miss. */
-const MIN_USEFUL_CHARS = 200
 /** Detection attempts (~500ms apart) for the pre-read consent pass. */
 const READ_CONSENT_RETRIES = 3
 const POST_CONSENT_SETTLE_MS = 600

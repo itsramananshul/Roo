@@ -5,7 +5,11 @@ import { parseHTML } from 'linkedom'
 import { planRead } from './extractor-registry'
 import { feedToMarkdown, looksLikeFeed, parseFeed } from './feeds'
 import { type JsonFetcher, parseGithubUrl, readGithub } from './github'
-import { extractWithDefuddle, extractWithReadability } from './html-extract'
+import {
+  extractWithDefuddle,
+  extractWithReadability,
+  MIN_USEFUL_CHARS,
+} from './html-extract'
 import { redditJsonUrl, redditThreadToMarkdown } from './reddit'
 import { classifyWalls, type PageSignals, pageSignalsExpression } from './walls'
 import {
@@ -115,6 +119,23 @@ describe('main-content extraction', () => {
         ).toEqual([1])
       },
     )
+
+    it('leaves a lone card too short to pass for the article', async () => {
+      const cards = [2, 3, 4, 5]
+        .map(
+          (i) =>
+            `<article class="card"><h3><a href="/${i}">Harbour ferry ${i} returns to service after winter repairs</a></h3><p>Short words on it, ${i}.</p></article>`,
+        )
+        .join('')
+      const paragraph =
+        '<p>A kettle whistles when the steam leaves through the two plates in its lid, and the sound climbs as the water comes closer to the boil, until somebody takes it off the stove.</p>'
+      const html = `<!doctype html><html><head><title>Kettles</title></head><body><div><h1>Kettles</h1>${paragraph.repeat(3)}</div><section class="stories">${cards}</section></body></html>`
+      const url = 'https://kettles.example/whistle'
+      const first = await extractWithDefuddle(html, url)
+      expect(first?.markdown.length).toBeLessThan(MIN_USEFUL_CHARS)
+      const second = extractWithReadability(html, url)
+      expect(second?.markdown.match(/A kettle whistles/g)).toHaveLength(3)
+    })
 
     it('keeps an article that quotes one of its comments', async () => {
       const comment = (i: number) =>
