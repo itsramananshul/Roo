@@ -38,8 +38,9 @@ A small helper script takes over:
 2. It checks the permissions and the free space, deletes the old `Roo.app.previous`, copies
    the new app to `Roo.app.new` in the same folder, verifies the copy, and clears its
    download quarantine flag. If anything fails up to here, Roo keeps running.
-3. It asks Roo to quit, giving it up to 80 seconds before forcing it.
-4. It renames the old app to `Roo.app.previous` and the new one to `Roo.app`.
+3. It asks Roo to quit, giving it up to 60 seconds before forcing it.
+4. It exchanges the old app and the new one in a single step, and keeps the old one as
+   `Roo.app.previous`. On a disk that can't do that, it renames them one after the other.
 5. It opens Roo on the new version with the tabs that were open, whatever **On startup** says.
 
 After an update, macOS may ask once whether Roo's browser may use its keychain entry. Choose

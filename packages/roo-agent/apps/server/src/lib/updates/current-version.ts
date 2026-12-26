@@ -32,12 +32,16 @@ export interface CurrentVersion {
  * Returns the outermost `*.app` directory containing `path`, or null. The
  * outermost one matters: Roo.app nests Browser.app inside its Resources, and
  * replacing only the inner bundle would leave the launcher and server stale.
+ * Roo can also run from the Roo.app.previous of an update that was cut off;
+ * the app to update is still Roo.app then.
  */
 export function findOutermostAppBundle(path: string): string | null {
   let current = resolve(path)
   let found: string | null = null
   while (true) {
-    if (basename(current).endsWith('.app')) found = current
+    if (/\.app(\.previous)?$/.test(basename(current))) {
+      found = current.replace(/\.previous$/, '')
+    }
     const parent = dirname(current)
     if (parent === current) return found
     current = parent

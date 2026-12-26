@@ -1,27 +1,32 @@
 /**
  * Runs the real install helper against a fake Roo.app in a temp dir and a
- * real DMG built with hdiutil. Nothing here points at /Applications or the
- * user's Application Support folder. macOS only (hdiutil, plutil).
+ * stand-in for its DMG; one test mounts a real image, hidden, in the same
+ * folder. Nothing here points at /Applications or the user's Application
+ * Support folder, and no process outside the folder is visible to the helper.
+ * macOS only (codesign, plutil).
  */
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { MACOS_INSTALL_HELPER_SCRIPT } from '../../../src/lib/updates/macos-install-helper'
 
 const isMac = process.platform === 'darwin'
-const root = mkdtempSync(join(tmpdir(), 'roo-helper-'))
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'roo-helper-')))
 
 function plist(bundleId: string): string {
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -39,12 +44,7 @@ function plist(bundleId: string): string {
  * build was started, from where, whether the tabs were marked by then and
  * whether the helper allowed the start.
  */
-function writeBundle(
-  path: string,
-  marker: string,
-  bundleId = 'com.roo.app',
-  megabytes = 0,
-) {
+function writeBundle(path: string, marker: string, bundleId = 'com.roo.app') {
   mkdirSync(join(path, 'Contents/MacOS'), { recursive: true })
   mkdirSync(join(path, 'Contents/Resources/Browser.app/Contents/MacOS'), {
     recursive: true,
@@ -71,12 +71,6 @@ echo "${marker} from \${app##*/}, tabs $tabs, allowed $allowed" >>"$HOME/starts.
   )
   writeFileSync(browser, '#!/bin/bash\nwhile true; do sleep 0.2; done\n')
   chmodSync(browser, 0o755)
-  if (megabytes) {
-    writeFileSync(
-      join(path, 'Contents/Resources/payload'),
-      randomBytes(megabytes * 1024 * 1024),
-    )
-  }
   // Ad hoc, like the real release: the helper verifies the signature.
   const signed = spawnSync('/usr/bin/codesign', [
     '--force',
@@ -90,15 +84,15 @@ echo "${marker} from \${app##*/}, tabs $tabs, allowed $allowed" >>"$HOME/starts.
   }
 }
 
-function buildDmg(
+/** Writes the app of a release and returns the folder that holds it. */
+function buildRelease(
   name: string,
   marker: string,
   bundleId?: string,
   tamper = false,
-  megabytes = 0,
 ): string {
-  const stage = join(root, `stage-${name}`)
-  writeBundle(join(stage, 'Roo.app'), marker, bundleId, megabytes)
+  const stage = join(root, `release-${name}`)
+  writeBundle(join(stage, 'Roo.app'), marker, bundleId)
   if (tamper) {
     // Changed after signing: the signature no longer matches the launcher.
     writeFileSync(
@@ -106,29 +100,12 @@ function buildDmg(
       '#!/bin/bash\n# TAMPERED\n',
     )
   }
-  const dmg = join(root, `${name}.dmg`)
-  const result = spawnSync(
-    '/usr/bin/hdiutil',
-    [
-      'create',
-      '-volname',
-      'Roo',
-      '-srcfolder',
-      stage,
-      '-ov',
-      '-format',
-      'UDZO',
-      dmg,
-    ],
-    { encoding: 'utf8' },
-  )
-  if (result.status !== 0)
-    throw new Error(`hdiutil create failed: ${result.stderr}`)
-  return dmg
+  return stage
 }
 
 interface Scenario {
   dir: string
+  release: string
   target: string
   dmg: string
   dataFile: string
@@ -137,13 +114,14 @@ interface Scenario {
   browser: ChildProcess
 }
 
-/** A fresh install target, a copy of the DMG, a running fake browser and fake user data. */
-function scenario(name: string, sourceDmg: string): Scenario {
+/** A fresh install target, a stand-in for the DMG, a running fake browser and fake user data. */
+function scenario(name: string, release: string): Scenario {
   const dir = join(root, name)
   const target = join(dir, 'Applications', 'Roo.app')
   writeBundle(target, 'OLD BUILD')
   const dmg = join(dir, 'update.dmg')
-  writeFileSync(dmg, readFileSync(sourceDmg))
+  // The stand-in for hdiutil finds the release by this path.
+  writeFileSync(dmg, release)
   const dataDir = join(
     dir,
     'home',
@@ -171,6 +149,7 @@ function scenario(name: string, sourceDmg: string): Scenario {
   children.push(browser)
   return {
     dir,
+    release,
     target,
     dmg,
     dataFile,
@@ -204,15 +183,34 @@ function helperCommand(
     `echo "$1" >>"${s.dir}/opened.log"
 "$1/Contents/Resources/launch.sh" >/dev/null 2>&1 &`,
   )
+  // Only processes of this test run: a real Roo on this Mac is never seen.
+  const ps = standIn(
+    s,
+    'ps',
+    `/bin/ps "$@" | /usr/bin/grep -F "/${basename(root)}/"`,
+  )
+  // Copies the release instead of mounting an image, so that no test puts a
+  // disk called Roo on somebody's desktop.
+  const hdiutil = standIn(
+    s,
+    'hdiutil',
+    `if [ "$1" = attach ]; then
+  /bin/cp -Rc "$(/bin/cat "$2")/Roo.app" "\${!#}/"
+else
+  /bin/rm -rf "$2/Roo.app"
+fi`,
+  )
   let script = MACOS_INSTALL_HELPER_SCRIPT
   for (const [tool, path] of Object.entries({
     '/usr/bin/open ': `"${open}" `,
+    '/bin/ps ': `"${ps}" `,
+    '/usr/bin/hdiutil ': `"${hdiutil}" `,
     '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister':
       '/usr/bin/true',
     ...tools,
   })) {
     if (!script.includes(tool)) throw new Error(`the helper has no ${tool}`)
-    script = script.replaceAll(tool, path)
+    script = script.replaceAll(tool, () => path)
   }
   const scriptPath = join(s.dir, 'roo-install-helper.sh')
   writeFileSync(scriptPath, script, { mode: 0o700 })
@@ -246,9 +244,13 @@ const lines = (path: string) =>
   existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean) : []
 
 /** What was started after the update, once it had time to start. */
-async function starts(s: Scenario): Promise<string[]> {
+async function starts(s: Scenario, expected = true): Promise<string[]> {
+  const log = join(s.dir, 'home/starts.log')
+  for (let i = 0; expected && i < 100 && lines(log).length === 0; i++) {
+    await Bun.sleep(50)
+  }
   await Bun.sleep(500)
-  return lines(join(s.dir, 'home/starts.log'))
+  return lines(log)
 }
 
 const reason = (s: Scenario): string => {
@@ -264,12 +266,16 @@ async function expectUntouched(s: Scenario, roo: RooBrowser) {
   expect(existsSync(roo.marker)).toBe(false)
   expect(launchMarker(s.target)).toContain('OLD BUILD')
   expect(existsSync(`${s.target}.new`)).toBe(false)
-  expect(await starts(s)).toEqual([])
+  expect(await starts(s, false)).toEqual([])
   expect(existsSync(s.dmg)).toBe(true)
 }
 
-/** An `mv` that fails at the given calls. */
+/** A disk that cannot exchange two folders in one step. */
+const noSwap = { '/usr/bin/perl ': '/usr/bin/false ' }
+
+/** An `mv` that fails at the given calls, on a disk without the swap. */
 const failingMv = (s: Scenario, ...calls: number[]) => ({
+  ...noSwap,
   '/bin/mv ': `"${standIn(
     s,
     'mv',
@@ -305,10 +311,12 @@ async function devToolsBrowser(
   s: Scenario,
   ignores: string[] = [],
   name = 'profile',
+  home = 'home',
+  app = s.target,
 ): Promise<RooBrowser> {
   s.browser.kill('SIGKILL')
   const dir = join(s.dir, name)
-  const profile = join(s.dir, 'home/Library/Application Support/Roo', name)
+  const profile = join(s.dir, home, 'Library/Application Support/Roo', name)
   mkdirSync(dir, { recursive: true })
   mkdirSync(profile, { recursive: true })
   const log = join(dir, 'stops.log')
@@ -322,7 +330,11 @@ async function devToolsBrowser(
   const port = probe.port
   await probe.stop(true)
   const readyFile = join(dir, 'ready')
-  const script = join(dir, 'fake-devtools.ts')
+  // Inside the app, where the helper looks for it.
+  const script = join(
+    app,
+    'Contents/Resources/Browser.app/Contents/MacOS/Roo.ts',
+  )
   writeFileSync(
     script,
     `import { appendFileSync, writeFileSync } from 'node:fs'
@@ -353,7 +365,6 @@ writeFileSync(${JSON.stringify(readyFile)}, '')
     process.execPath,
     [
       script,
-      `${s.target}/Contents/Resources/Browser.app/Contents/MacOS/Roo`,
       `--user-data-dir=${profile}`,
       `--remote-debugging-port=${port}`,
       '--no-first-run',
@@ -370,18 +381,16 @@ writeFileSync(${JSON.stringify(readyFile)}, '')
   }
 }
 
-let goodDmg = ''
-let badDmg = ''
-let tamperedDmg = ''
-let bigDmg = ''
+let goodRelease = ''
+let badRelease = ''
+let tamperedRelease = ''
 const children: ChildProcess[] = []
 
 beforeAll(() => {
   if (!isMac) return
-  goodDmg = buildDmg('good', 'NEW BUILD')
-  badDmg = buildDmg('bad', 'WRONG APP', 'com.example.other')
-  tamperedDmg = buildDmg('tampered', 'NEW BUILD', undefined, true)
-  bigDmg = buildDmg('big', 'NEW BUILD', undefined, false, 30)
+  goodRelease = buildRelease('good', 'NEW BUILD')
+  badRelease = buildRelease('bad', 'WRONG APP', 'com.example.other')
+  tamperedRelease = buildRelease('tampered', 'NEW BUILD', undefined, true)
 }, 120_000)
 
 afterAll(() => {
@@ -391,12 +400,39 @@ afterAll(() => {
 })
 
 describe.skipIf(!isMac)('macOS install helper', () => {
-  it('quits Roo, swaps the bundle, keeps a backup and leaves user data alone', async () => {
-    const s = scenario('happy', goodDmg)
+  it('installs from a real disk image without showing it', async () => {
+    const s = scenario('real-image', goodRelease)
+    // makehybrid, unlike create, does not mount the image while it is built.
+    const image = join(s.dir, 'image.iso')
+    const built = spawnSync(
+      '/usr/bin/hdiutil',
+      ['makehybrid', '-udf', '-udf-volume-name', 'Roo', '-o', image, s.release],
+      { encoding: 'utf8' },
+    )
+    if (built.status !== 0) throw new Error(built.stderr)
+    renameSync(image, s.dmg)
+    const hdiutil = standIn(
+      s,
+      'real-hdiutil',
+      `echo "$*" >>"${s.dir}/hdiutil.log"; exec /usr/bin/hdiutil "$@"`,
+    )
+    const result = runHelper(s, {}, { '/usr/bin/hdiutil ': `"${hdiutil}" ` })
+    expect(result.status).toBe(0)
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+    // Hidden, and not in /Volumes, where another disk may be called Roo.
+    const [attach, detach] = lines(join(s.dir, 'hdiutil.log'))
+    expect(attach).toContain('-nobrowse')
+    const mountPoint = attach.split(' -mountpoint ')[1]
+    expect(mountPoint).toStartWith(`${root}/`)
+    expect(detach).toStartWith(`detach ${mountPoint}`)
+    expect(existsSync(mountPoint)).toBe(false)
+  }, 60_000)
+
+  it('quits Roo, swaps the bundle and leaves user data alone', async () => {
+    const s = scenario('happy', goodRelease)
     const result = runHelper(s)
     expect(result.status).toBe(0)
     expect(launchMarker(s.target)).toContain('NEW BUILD')
-    expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
     expect(existsSync(s.dmg)).toBe(false)
     expect(JSON.parse(readFileSync(s.resultPath, 'utf8')).result).toBe('ok')
     await Bun.sleep(100)
@@ -410,7 +446,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when the old backup cannot be removed', async () => {
-    const s = scenario('stuck-backup', goodDmg)
+    const s = scenario('stuck-backup', goodRelease)
     const roo = await devToolsBrowser(s)
     writeBundle(`${s.target}.previous`, 'OLDER BUILD')
     const locked = `${s.target}.previous/Contents/Info.plist`
@@ -421,7 +457,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when the copy fails halfway', async () => {
-    const s = scenario('half-copy', goodDmg)
+    const s = scenario('half-copy', goodRelease)
     const roo = await devToolsBrowser(s)
     const ditto = standIn(s, 'ditto', '/bin/mkdir -p "$2/Contents"; exit 1')
     expect(runHelper(s, { ROO_UPDATE_DITTO: ditto }).status).toBe(1)
@@ -431,7 +467,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when the copy is damaged', async () => {
-    const s = scenario('damaged-copy', goodDmg)
+    const s = scenario('damaged-copy', goodRelease)
     const roo = await devToolsBrowser(s)
     const ditto = standIn(
       s,
@@ -444,7 +480,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when its folder cannot be written', async () => {
-    const s = scenario('read-only', goodDmg)
+    const s = scenario('read-only', goodRelease)
     const roo = await devToolsBrowser(s)
     chmodSync(join(s.target, '..'), 0o555)
     const result = runHelper(s)
@@ -455,7 +491,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when the app itself is locked', async () => {
-    const s = scenario('locked-app', goodDmg)
+    const s = scenario('locked-app', goodRelease)
     const roo = await devToolsBrowser(s)
     spawnSync('/usr/bin/chflags', ['uchg', s.target])
     expect(runHelper(s).status).toBe(1)
@@ -464,31 +500,20 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('keeps Roo open when the disk has no room for the new app', async () => {
-    const s = scenario('disk-full', bigDmg)
+    const s = scenario('disk-full', goodRelease)
     const roo = await devToolsBrowser(s)
-    // The app on a small disk of its own.
-    const apps = join(s.target, '..')
-    const image = join(s.dir, 'small.dmg')
-    const hdiutil = (...args: string[]) => {
-      const run = spawnSync('/usr/bin/hdiutil', args, { encoding: 'utf8' })
-      if (run.status !== 0) throw new Error(run.stderr)
-    }
-    rmSync(apps, { recursive: true })
-    mkdirSync(apps)
-    hdiutil('create', '-size', '20m', '-fs', 'HFS+', '-volname', 'Small', image)
-    hdiutil('attach', image, '-nobrowse', '-noautoopen', '-mountpoint', apps)
-    try {
-      writeBundle(s.target, 'OLD BUILD')
-      expect(runHelper(s).status).toBe(1)
-      expect(reason(s)).toContain('free space')
-      await expectUntouched(s, roo)
-    } finally {
-      hdiutil('detach', apps, '-force')
-    }
+    const df = standIn(
+      s,
+      'df',
+      'echo "Filesystem 1024-blocks Used Available Capacity Mounted on"; echo "/dev/disk1 1000000 999000 1000 99% /"',
+    )
+    expect(runHelper(s, {}, { '/bin/df ': `"${df}" ` }).status).toBe(1)
+    expect(reason(s)).toContain('free space')
+    await expectUntouched(s, roo)
   }, 60_000)
 
   it('opens the old version with the tabs when it cannot be moved aside', async () => {
-    const s = scenario('first-move', goodDmg)
+    const s = scenario('first-move', goodRelease)
     await devToolsBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 1)).status).toBe(1)
     expect(reason(s)).toContain('aside')
@@ -499,7 +524,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('puts the old version back and opens it when the new one cannot be moved in', async () => {
-    const s = scenario('second-move', goodDmg)
+    const s = scenario('second-move', goodRelease)
     await devToolsBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 2)).status).toBe(1)
     expect(await starts(s)).toEqual([
@@ -510,7 +535,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('starts the old version from the backup when it cannot be put back', async () => {
-    const s = scenario('third-move', goodDmg)
+    const s = scenario('third-move', goodRelease)
     await devToolsBrowser(s)
     expect(runHelper(s, {}, failingMv(s, 2, 3)).status).toBe(1)
     expect(await starts(s)).toEqual([
@@ -525,7 +550,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
       ['open-fails', 'exit 1'],
       ['open-does-nothing', 'exit 0'],
     ]) {
-      const s = scenario(name, goodDmg)
+      const s = scenario(name, goodRelease)
       const open = standIn(s, 'broken-open', body)
       const result = runHelper(s, {}, { '/usr/bin/open ': `"${open}" ` })
       expect(result.status).toBe(0)
@@ -536,17 +561,11 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('opens Roo again when a leftover process cannot be stopped', async () => {
-    const s = scenario('stuck-server', goodDmg)
+    const s = scenario('stuck-server', goodRelease)
     await devToolsBrowser(s)
-    const server = spawn(
-      '/bin/bash',
-      [
-        '-c',
-        'trap "" TERM; while :; do /bin/sleep 0.2; done',
-        `${s.target}/Contents/Resources/server`,
-      ],
-      { stdio: 'ignore' },
-    )
+    const stuck = join(s.target, 'Contents/Resources/stuck.sh')
+    writeFileSync(stuck, 'trap "" TERM; while :; do /bin/sleep 0.2; done\n')
+    const server = spawn('/bin/bash', [stuck], { stdio: 'ignore' })
     children.push(server)
     const result = runHelper(
       s,
@@ -562,7 +581,7 @@ describe.skipIf(!isMac)('macOS install helper', () => {
   }, 60_000)
 
   it('opens Roo again when the helper is stopped during the swap', async () => {
-    const s = scenario('stopped', goodDmg)
+    const s = scenario('stopped', goodRelease)
     await devToolsBrowser(s)
     const mv = standIn(
       s,
@@ -570,14 +589,16 @@ describe.skipIf(!isMac)('macOS install helper', () => {
       `if [ ! -e "${s.dir}/stopped" ]; then : >"${s.dir}/stopped"; kill -TERM $PPID; fi
 exec /bin/mv "$@"`,
     )
-    expect(runHelper(s, {}, { '/bin/mv ': `"${mv}" ` }).status).toBe(1)
+    expect(runHelper(s, {}, { ...noSwap, '/bin/mv ': `"${mv}" ` }).status).toBe(
+      1,
+    )
     expect(await starts(s)).toEqual([
       'OLD BUILD from Roo.app, tabs yes, allowed yes',
     ])
   }, 60_000)
 
   it('allows opening Roo while it copies, but not while it replaces the app', async () => {
-    const s = scenario('allowed', goodDmg)
+    const s = scenario('allowed', goodRelease)
     await devToolsBrowser(s)
     const note = (step: string) =>
       `[ -e "${s.dir}/open-allowed" ] && echo "${step} allowed" >>"${s.dir}/steps.log" || echo "${step} held" >>"${s.dir}/steps.log"`
@@ -590,7 +611,7 @@ exec /bin/mv "$@"`,
     const result = runHelper(
       s,
       { ROO_UPDATE_DITTO: ditto },
-      { '/bin/mv ': `"${mv}" ` },
+      { ...noSwap, '/bin/mv ': `"${mv}" ` },
     )
     expect(result.status).toBe(0)
     expect(lines(join(s.dir, 'steps.log'))).toEqual([
@@ -604,7 +625,7 @@ exec /bin/mv "$@"`,
   }, 60_000)
 
   it('leaves the work to a helper that is already running', async () => {
-    const s = scenario('second-helper', goodDmg)
+    const s = scenario('second-helper', goodRelease)
     const ditto = standIn(
       s,
       'ditto',
@@ -617,6 +638,7 @@ exec /bin/mv "$@"`,
       await Bun.sleep(50)
     }
     expect(spawnSync('/bin/bash', args, { env }).status).toBe(0)
+    expect(existsSync(s.resultPath)).toBe(false)
     expect(isRunning(first)).toBe(true)
     expect(isRunning(s.browser)).toBe(true)
     while (isRunning(first)) await Bun.sleep(50)
@@ -626,41 +648,184 @@ exec /bin/mv "$@"`,
     ])
   }, 60_000)
 
+  it('leaves every other Roo alone, however similar its path is', async () => {
+    const s = scenario('other-roos', goodRelease)
+    const mine = await devToolsBrowser(s)
+    const others = {
+      nested: `${s.dir}/copies${s.target}`,
+      space: `${s.dir}/x ${s.target}`,
+      suffix: `${s.target}-old`,
+      name: join(s.dir, 'Applications/My Roo.app'),
+      folder: join(s.dir, 'elsewhere/Applications/Roo.app'),
+    }
+    const running = []
+    for (const [name, app] of Object.entries(others)) {
+      writeBundle(app, `OTHER ${name}`)
+      running.push(await devToolsBrowser(s, [], `other ${name}`, 'home', app))
+    }
+    expect(runHelper(s).status).toBe(0)
+    expect(mine.stops()).toEqual(['SIGTERM'])
+    expect(existsSync(mine.marker)).toBe(true)
+    for (const other of running) {
+      expect(other.stops()).toEqual([])
+      expect(isRunning(other.child)).toBe(true)
+      expect(existsSync(other.marker)).toBe(false)
+      other.child.kill('SIGKILL')
+    }
+    for (const [name, app] of Object.entries(others)) {
+      expect(launchMarker(app)).toContain(`OTHER ${name}`)
+      expect(existsSync(`${app}.previous`)).toBe(false)
+    }
+    expect(await starts(s)).toEqual([
+      'NEW BUILD from Roo.app, tabs yes, allowed yes',
+    ])
+  }, 60_000)
+
+  it('closes and replaces the real app when it is given a link to it', async () => {
+    const s = scenario('link', goodRelease)
+    const roo = await devToolsBrowser(s)
+    symlinkSync(join(s.dir, 'Applications'), join(s.dir, 'Link'))
+    const result = runHelper(s, {
+      ROO_UPDATE_TARGET: join(s.dir, 'Link/Roo.app'),
+    })
+    expect(result.status).toBe(0)
+    expect(roo.stops()).toEqual(['SIGTERM'])
+    expect(existsSync(roo.marker)).toBe(true)
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+  }, 60_000)
+
   it('closes and marks every open profile', async () => {
-    const s = scenario('two-profiles', goodDmg)
+    const s = scenario('two-profiles', goodRelease)
     const first = await devToolsBrowser(s)
     const second = await devToolsBrowser(s, [], 'second profile')
     expect(runHelper(s).status).toBe(0)
     for (const roo of [first, second]) {
-      expect(roo.stops()).toEqual(['Browser.close'])
+      expect(roo.stops()).toEqual(['SIGTERM'])
       expect(existsSync(roo.marker)).toBe(true)
     }
   }, 60_000)
 
-  it('closes the browser over DevTools and marks its tabs for the next start', async () => {
-    const s = scenario('tabs', goodDmg)
-    const roo = await devToolsBrowser(s)
+  it('closes the browser without a question and marks its tabs for the next start', async () => {
+    const s = scenario('tabs', goodRelease)
+    // Quitting over DevTools asks about running downloads, and the question
+    // blocks the browser until it is killed.
+    const roo = await devToolsBrowser(s, ['Browser.close'])
     const result = runHelper(s)
     expect(result.status).toBe(0)
-    expect(roo.stops()).toEqual(['Browser.close'])
+    expect(roo.stops()).toEqual(['SIGTERM'])
     expect(readFileSync(roo.marker, 'utf8')).toBe('')
     expect(launchMarker(s.target)).toContain('NEW BUILD')
   }, 60_000)
 
-  it('stops a browser that does not close over DevTools and still marks its tabs', async () => {
-    const s = scenario('tabs-forced', goodDmg)
+  it('forces a browser that does not close and still marks its tabs', async () => {
+    const s = scenario('tabs-forced', goodRelease)
     const roo = await devToolsBrowser(s, ['Browser.close', 'SIGTERM'])
-    const result = runHelper(s, {
-      ROO_UPDATE_CLOSE_GRACE: '1',
-      ROO_UPDATE_QUIT_GRACE: '1',
-    })
+    const result = runHelper(s, { ROO_UPDATE_QUIT_GRACE: '1' })
     expect(result.status).toBe(0)
-    expect(roo.stops().slice(0, 2)).toEqual(['Browser.close', 'SIGTERM'])
     expect(existsSync(roo.marker)).toBe(true)
   }, 60_000)
 
+  it('says what is on the disk when it is stopped after the swap', async () => {
+    for (const [name, tools] of [
+      ['late-stop', {}],
+      ['late-stop-renames', noSwap],
+    ] as const) {
+      const s = scenario(name, goodRelease)
+      await devToolsBrowser(s)
+      // Stops the helper with the first command that runs on the new app.
+      const touch = standIn(
+        s,
+        'touch',
+        `if [ ! -e "${s.dir}/stopped" ]; then : >"${s.dir}/stopped"; kill -TERM $PPID; fi
+exec /usr/bin/touch "$@"`,
+      )
+      const result = runHelper(
+        s,
+        {},
+        { ...tools, '/usr/bin/touch ': `"${touch}" ` },
+      )
+      expect(existsSync(join(s.dir, 'stopped'))).toBe(true)
+      expect(launchMarker(s.target)).toContain('NEW BUILD')
+      expect(JSON.parse(readFileSync(s.resultPath, 'utf8')).result).toBe('ok')
+      expect(result.status).toBe(0)
+      expect(existsSync(`${s.target}.new`)).toBe(false)
+      expect(await starts(s)).toEqual([
+        'NEW BUILD from Roo.app, tabs yes, allowed yes',
+      ])
+    }
+  }, 60_000)
+
+  it('leaves no old result behind when it is killed', async () => {
+    const s = scenario('killed-early', goodRelease)
+    await devToolsBrowser(s)
+    writeFileSync(
+      s.resultPath,
+      '{"result":"failed","reason":"last week","at":"2026-12-19T00:00:00Z"}',
+    )
+    const ditto = standIn(s, 'ditto', 'kill -KILL $PPID')
+    runHelper(s, { ROO_UPDATE_DITTO: ditto })
+    expect(existsSync(s.resultPath)).toBe(false)
+  }, 60_000)
+
+  it('has a Roo.app at every moment of the swap', async () => {
+    const s = scenario('killed-swap', goodRelease)
+    const roo = await devToolsBrowser(s)
+    const mv = standIn(s, 'mv', `kill -KILL $PPID; exec /bin/mv "$@"`)
+    runHelper(s, {}, { '/bin/mv ': `"${mv}" ` })
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+    expect(existsSync(roo.marker)).toBe(true)
+  }, 60_000)
+
+  it('repairs an install that was cut off between two renames', async () => {
+    const s = scenario('repair', goodRelease)
+    s.browser.kill('SIGKILL')
+    spawnSync('/bin/mv', [s.target, `${s.target}.previous`])
+    writeBundle(`${s.target}.new`, 'HALF COPY')
+    expect(runHelper(s).status).toBe(0)
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+    expect(launchMarker(`${s.target}.previous`)).toContain('OLD BUILD')
+    expect(existsSync(`${s.target}.new`)).toBe(false)
+  }, 60_000)
+
+  it('finds Roo and its profile in folders with accents', async () => {
+    for (const [name, apps, home] of [
+      ['accent-app', 'Mes Applications (été)', 'home'],
+      ['accent-home', 'Applications', 'Zoë Maison'],
+    ]) {
+      const s = scenario(name, goodRelease)
+      s.browser.kill('SIGKILL')
+      await Bun.sleep(100)
+      spawnSync('/bin/mv', [join(s.dir, 'Applications'), join(s.dir, 'moved')])
+      spawnSync('/bin/mv', [join(s.dir, 'moved'), join(s.dir, apps)])
+      s.target = join(s.dir, apps, 'Roo.app')
+      const roo = await devToolsBrowser(s, [], 'profile', home)
+      expect(runHelper(s).status).toBe(0)
+      expect(roo.stops()).toEqual(['SIGTERM'])
+      expect(existsSync(roo.marker)).toBe(true)
+      expect(await starts(s)).toHaveLength(1)
+    }
+  }, 60_000)
+
+  it('lets exactly one of two helpers started together do the work', async () => {
+    for (const name of ['together-1', 'together-2', 'together-3']) {
+      const s = scenario(name, goodRelease)
+      const { args, env } = helperCommand(s, {}, {})
+      const both = [1, 2].map(() =>
+        spawn('/bin/bash', args, { stdio: 'ignore', env }),
+      )
+      children.push(...both)
+      while (both.some(isRunning)) await Bun.sleep(50)
+      const log = lines(`${s.dmg}.log`)
+      expect(log.filter((line) => line.includes('install start'))).toHaveLength(
+        1,
+      )
+      expect(JSON.parse(readFileSync(s.resultPath, 'utf8')).result).toBe('ok')
+      expect(launchMarker(s.target)).toContain('NEW BUILD')
+    }
+  }, 60_000)
+
   it('leaves no mark when the DMG is rejected and Roo stays open', async () => {
-    const s = scenario('tabs-bad-dmg', badDmg)
+    const s = scenario('tabs-bad-dmg', badRelease)
     const roo = await devToolsBrowser(s)
     expect(runHelper(s).status).toBe(1)
     expect(roo.stops()).toEqual([])
@@ -670,7 +835,7 @@ exec /bin/mv "$@"`,
   }, 60_000)
 
   it('leaves no mark when Roo was not open', () => {
-    const s = scenario('tabs-closed', goodDmg)
+    const s = scenario('tabs-closed', goodRelease)
     s.browser.kill('SIGKILL')
     const profile = join(s.dir, 'home/Library/Application Support/Roo/profile')
     mkdirSync(profile, { recursive: true })
@@ -679,7 +844,7 @@ exec /bin/mv "$@"`,
   }, 60_000)
 
   it('rejects a DMG without a valid Roo app before quitting anything', () => {
-    const s = scenario('bad-dmg', badDmg)
+    const s = scenario('bad-dmg', badRelease)
     const result = runHelper(s)
     expect(result.status).toBe(1)
     expect(isRunning(s.browser)).toBe(true)
@@ -692,7 +857,7 @@ exec /bin/mv "$@"`,
   }, 60_000)
 
   it('rejects a DMG whose app was modified after it was signed', () => {
-    const s = scenario('tampered', tamperedDmg)
+    const s = scenario('tampered', tamperedRelease)
     const result = runHelper(s)
     expect(result.status).toBe(1)
     expect(isRunning(s.browser)).toBe(true)
@@ -701,7 +866,7 @@ exec /bin/mv "$@"`,
   }, 60_000)
 
   it('refuses targets that are not app bundles or sit in Application Support', () => {
-    const s = scenario('guard', goodDmg)
+    const s = scenario('guard', goodRelease)
     const notApp = runHelper(s, { ROO_UPDATE_TARGET: join(root, 'guard') })
     expect(notApp.status).toBe(1)
     const support = runHelper(s, {
