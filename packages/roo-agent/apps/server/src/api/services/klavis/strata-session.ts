@@ -7,9 +7,13 @@
 import {
   type CallToolResult,
   Client,
+  SdkErrorCode,
+  SdkHttpError,
   StreamableHTTPClientTransport,
+  type Tool,
 } from '@modelcontextprotocol/client'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
+import { logger } from '../../../lib/logger'
 import type { KlavisClient } from './client'
 import type { KlavisStrataCache } from './strata-cache'
 import type { KlavisSessionHandle } from './types'
@@ -32,10 +36,16 @@ export interface ConnectKlavisStrataSessionDeps {
   servers: readonly string[]
 }
 
-/** Opens one MCP client session for the Roo-managed Klavis Strata server. */
-export async function connectKlavisStrataSession(
+interface StrataConnection {
+  client: Client
+  tools: Tool[]
+  /** Calls still waiting for an answer; a replaced connection outlives them. */
+  pending: number
+}
+
+async function openConnection(
   deps: ConnectKlavisStrataSessionDeps,
-): Promise<KlavisSessionHandle> {
+): Promise<StrataConnection> {
   const strata = await deps.cache.getOrFetch(
     deps.client,
     deps.rooId,
@@ -52,15 +62,97 @@ export async function connectKlavisStrataSession(
   await withTimeout(client.connect(transport), 'connect')
 
   const { tools } = await withTimeout(client.listTools(), 'listTools')
+  return { client, tools, pending: 0 }
+}
+
+/**
+ * MCP servers answer 404 to a request for a session they no longer have. The
+ * request was refused, so nothing was carried out and it is safe to repeat.
+ */
+function isSessionEnded(error: unknown): boolean {
+  return (
+    error instanceof SdkHttpError &&
+    error.code === SdkErrorCode.ClientHttpNotImplemented &&
+    error.status === 404
+  )
+}
+
+/**
+ * Opens one MCP client session for the Roo-managed Klavis Strata server. When
+ * the server has ended that session, the handle opens a new one and repeats the
+ * refused call once, so tools handed out earlier keep working.
+ */
+export async function connectKlavisStrataSession(
+  deps: ConnectKlavisStrataSessionDeps,
+): Promise<KlavisSessionHandle> {
+  let current = await openConnection(deps)
+  let reopening: Promise<StrataConnection> | undefined
+  let closed = false
+
+  const callOn = async (
+    connection: StrataConnection,
+    name: string,
+    args: Record<string, unknown>,
+  ) => {
+    connection.pending++
+    try {
+      return await withTimeout(
+        connection.client.callTool({
+          name,
+          arguments: args,
+        }) as Promise<CallToolResult>,
+        `callTool(${name})`,
+      )
+    } finally {
+      connection.pending--
+      closeIfReplaced(connection)
+    }
+  }
+
+  const closeIfReplaced = (connection: StrataConnection) => {
+    if (connection === current || connection.pending > 0) return
+    void connection.client.close().catch(() => {})
+  }
+
+  const reopen = async (): Promise<StrataConnection> => {
+    // The address may have gone together with the session.
+    deps.cache.invalidate(deps.rooId)
+    const next = await openConnection(deps)
+    if (closed) {
+      await next.client.close().catch(() => {})
+      throw new Error('Klavis session was closed')
+    }
+    const ended = current
+    current = next
+    closeIfReplaced(ended)
+    logger.info('Klavis session had ended, opened a new one')
+    return next
+  }
 
   return {
     rooId: deps.rooId,
-    tools,
-    callTool: (name, args) =>
-      withTimeout(
-        client.callTool({ name, arguments: args }) as Promise<CallToolResult>,
-        `callTool(${name})`,
-      ),
-    close: () => client.close(),
+    get tools() {
+      return current.tools
+    },
+    callTool: async (name, args) => {
+      const used = current
+      try {
+        return await callOn(used, name, args)
+      } catch (error) {
+        if (closed || !isSessionEnded(error)) throw error
+      }
+      // Calls refused together share one new session.
+      if (used === current) {
+        reopening ??= reopen().finally(() => {
+          reopening = undefined
+        })
+        await reopening
+      }
+      return callOn(current, name, args)
+    },
+    close: () => {
+      closed = true
+      return current.client.close()
+    },
   }
 }
