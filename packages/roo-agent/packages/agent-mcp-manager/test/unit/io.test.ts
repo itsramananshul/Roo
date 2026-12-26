@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import {
+  chmod,
+  lstat,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -167,3 +175,32 @@ describe('applyPlan', () => {
     expect(res.removedPaths).toEqual([])
   })
 })
+
+describe.skipIf(process.platform === 'win32')(
+  'applyPlan on an existing config file',
+  () => {
+    const planFor = (path: string) =>
+      ({
+        ops: [{ kind: 'writeFile', path, content: '{"a":1}', ensureDir: true }],
+      }) as unknown as Parameters<typeof applyPlan>[0]
+
+    test('keeps a private file private', async () => {
+      const file = join(workspaceDir, 'config.json')
+      await Bun.write(file, '{}')
+      await chmod(file, 0o600)
+      await applyPlan(planFor(file))
+      expect((await stat(file)).mode & 0o777).toBe(0o600)
+      expect(await readFile(file, 'utf8')).toBe('{"a":1}')
+    })
+
+    test('writes through a symlink instead of replacing it', async () => {
+      const target = join(workspaceDir, 'dotfiles.json')
+      const link = join(workspaceDir, 'config.json')
+      await Bun.write(target, '{}')
+      await symlink(target, link)
+      await applyPlan(planFor(link))
+      expect((await lstat(link)).isSymbolicLink()).toBe(true)
+      expect(await readFile(target, 'utf8')).toBe('{"a":1}')
+    })
+  },
+)

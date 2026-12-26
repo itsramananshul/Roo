@@ -5,16 +5,26 @@ import * as path from 'node:path'
  * Write `data` to `file` via a sibling temp file + rename. Creates the
  * parent directory if needed. The rename is atomic on POSIX
  * filesystems; cross-platform "good enough" elsewhere.
+ *
+ * An existing file keeps its permissions (agent configs can hold keys and
+ * are often private to the user), and a symlinked one is written through.
  */
 export async function atomicWriteFile(
   file: string,
   data: string,
 ): Promise<void> {
   await fsp.mkdir(path.dirname(file), { recursive: true })
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`
+  const target = await fsp.realpath(file).catch(() => file)
+  const mode = await fsp.stat(target).then(
+    (info) => info.mode & 0o777,
+    () => undefined,
+  )
+  const tmp = `${target}.tmp-${process.pid}-${Date.now()}`
   try {
-    await fsp.writeFile(tmp, data, 'utf8')
-    await fsp.rename(tmp, file)
+    await fsp.writeFile(tmp, data, { encoding: 'utf8', mode })
+    // The mode above is narrowed by the umask.
+    if (mode !== undefined) await fsp.chmod(tmp, mode)
+    await fsp.rename(tmp, target)
   } catch (err) {
     // Best-effort cleanup of the temp file on failure.
     try {
