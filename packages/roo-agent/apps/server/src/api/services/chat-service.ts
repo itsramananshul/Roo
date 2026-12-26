@@ -67,10 +67,15 @@ import {
   sessionModelConfig,
 } from '../../agent/session-store'
 import {
-  asStoppedBeforeStart,
+  asUnanswered,
   endsWithAssistantReply,
   insertSteerMessages,
+  isAnswer,
+  isAnswerChunk,
+  isUndeliveredSteer,
   mergeUndeliveredSteers,
+  type UnansweredMetadata,
+  unansweredReason,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
 } from '../../agent/steering'
@@ -153,6 +158,7 @@ import {
   handOverMessage,
   holdsRequest,
   isReply,
+  isServerNote,
   lastTurnOpener,
   planRetry,
   type ReplyCutOffMetadata,
@@ -357,6 +363,10 @@ export class ChatService {
   private readonly removedMessages = new Map<string, ReadonlySet<string>>()
   /** What each conversation's latest run went to, for a view that joins it. */
   private readonly runTargets = new Map<string, ChatRequest['target']>()
+  /** Conversations whose turn in progress has begun its answer. */
+  private readonly answering = new Set<string>()
+  /** Marked messages of a stopped turn, which may still write its history. */
+  private readonly stoppedMessages = new Map<string, UIMessage[]>()
   /** The save of each conversation that was asked for last. */
   private readonly latestSaves = new Map<string, symbol>()
   /**
@@ -592,6 +602,8 @@ export class ChatService {
     let admittedRunId: string | undefined
     // Id of the message that opened the turn in flight.
     let openedBy: string | undefined
+    // The same of its first turn.
+    let begunBy: string | undefined
     let isAccepted = false
     // The agent has the message of the run's first turn.
     let isStarted = false
@@ -618,7 +630,10 @@ export class ChatService {
       // turn short (createTurnStream registers that interrupter).
       createStream: async (abortSignal, runId, updateMessages, steer) => {
         const publishTranscript: UpdateMessages = (messages, opensTurn) => {
-          if (opensTurn) openedBy = messages.at(-1)?.id
+          if (opensTurn) {
+            openedBy = messages.at(-1)?.id
+            begunBy ??= openedBy
+          }
           return updateMessages(
             this.fullTranscript(request.conversationId, messages),
             opensTurn,
@@ -629,12 +644,26 @@ export class ChatService {
         admittedRunId = runId
         onAdmitted?.()
         this.deletedConversations.delete(request.conversationId)
+        this.stoppedMessages.delete(request.conversationId)
         await this.keepInterruptedRun(request, resumption)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
         // from; what is recorded for a restart is the mode it runs in.
         request.accessMode =
           this.accessModes.get(request.conversationId) ?? request.accessMode
+        if (abortSignal.aborted) {
+          // Stopped while the chat was read. The run is over, so it must not be
+          // recorded any more: a restart would do what the user stopped.
+          if (this.isTyped(request)) {
+            await this.keepUnstartedMessage(
+              request,
+              isAcp,
+              publishTranscript,
+              true,
+            )
+          }
+          abortSignal.throwIfAborted()
+        }
         // Recorded before any model work, so a restart from here on finds it.
         this.beginRunState(request, isAcp, runId, asked, resumption)
         isAccepted = true
@@ -695,6 +724,13 @@ export class ChatService {
           this.isTyped(request)
         ) {
           kept = this.keepUnstartedMessage(request, isAcp, publish, isStopped)
+        } else if (
+          status === 'aborted' &&
+          isStarted &&
+          begunBy &&
+          !this.answering.has(request.conversationId)
+        ) {
+          kept = this.markStoppedBeforeAnswer(request, isAcp, begunBy, publish)
         }
         if (leftovers.length === 0) return
         void deliverLeftoverMessages({
@@ -800,10 +836,7 @@ export class ChatService {
     const notes = entries.map((entry) =>
       undeliveredSteerMessage(entry.id, entry.text),
     )
-    this.undeliveredSteers.set(conversationId, [
-      ...(this.undeliveredSteers.get(conversationId) ?? []),
-      ...notes,
-    ])
+    this.addUndelivered(conversationId, notes)
 
     let messages: UIMessage[] | undefined
     let persistInput: Omit<SaveConversationInput, 'messages'> | undefined
@@ -924,6 +957,24 @@ export class ChatService {
     await this.persistConversation({ ...savedAs, messages: [...history] })
   }
 
+  /**
+   * Takes the server's own note for a turn that could not begin out of the
+   * saved chat again: a later turn must not go by it.
+   */
+  private async removeNote(
+    request: HydratedChatRequest,
+    savedAs: Omit<SaveConversationInput, 'messages'>,
+    history: readonly UIMessage[],
+    noteId: string,
+  ): Promise<void> {
+    if (!shouldPersist(request)) return
+    await this.persistConversation({
+      ...savedAs,
+      messages: [...history],
+      removes: [noteId],
+    })
+  }
+
   /** Adds messages to a chat whose agent is not there to take them. */
   private async saveWithoutAgent(
     request: HydratedChatRequest,
@@ -938,7 +989,14 @@ export class ChatService {
     if (!own) return
     // A message with only a document has nothing the chat can show.
     const visible = filterValidMessages([...added])
-    const messages = mergeUndeliveredSteers(own, visible)
+    const ids = new Set(visible.map((message) => message.id))
+    const messages = mergeUndeliveredSteers(
+      mergeUndeliveredSteers(own, visible),
+      // Stopped while the chat was read: it is marked by now.
+      (this.undeliveredSteers.get(request.conversationId) ?? []).filter(
+        (message) => ids.has(message.id),
+      ),
+    )
     publish?.(messages)
     if (!shouldPersist(request) || visible.length === 0) return
     const { conversationId: id, origin, target } = request
@@ -962,8 +1020,9 @@ export class ChatService {
   /**
    * Keeps a message in the chat that left the queue for a turn that could not
    * start, for example because the CLI is still winding down the last one.
-   * Try again then sends it, and not what it replaced. One that the user
-   * stopped is marked: the agent must not act on it by itself later.
+   * Try again then sends it, and not what it replaced. It is marked: the agent
+   * must not act later by itself on one that the user stopped, and has to hear
+   * about one that it refused.
    */
   private async keepUnstartedMessage(
     request: HydratedChatRequest,
@@ -973,19 +1032,26 @@ export class ChatService {
   ): Promise<void> {
     const { conversationId } = request
     const sent = await this.sentMessage(request)
-    const message = isStopped ? asStoppedBeforeStart(sent) : sent
+    // A model provider is sent the whole chat every time, this one included.
+    const reason = isStopped
+      ? 'stoppedBeforeStart'
+      : isAcp
+        ? 'refusedBeforeStart'
+        : undefined
+    const message = reason
+      ? asUnanswered(sent, reason, fileNames(request))
+      : sent
     const history = this.liveHistory(request, isAcp)
     if (!history) {
       // No agent holds the chat now; the next turn adds it.
-      this.undeliveredSteers.set(conversationId, [
-        ...(this.undeliveredSteers.get(conversationId) ?? []),
-        message,
-      ])
-      if (isStopped) {
+      this.addUndelivered(conversationId, [message])
+      if (reason) {
         await this.saveWithoutAgent(request, isAcp, [message], updateMessages)
       }
       return
     }
+    // A stopped turn may still write its history once more.
+    if (isStopped) this.keepMarks(conversationId, [message])
     // In place: a stopped turn may still hold this array.
     const kept = mergeUndeliveredSteers(history, [message])
     history.splice(0, history.length, ...kept)
@@ -994,6 +1060,81 @@ export class ChatService {
     if (saved && shouldPersist(request)) {
       await this.persistConversation({ ...saved, messages: [...history] })
     }
+  }
+
+  /**
+   * Marks what its agent had been given in a run, and what the user stopped
+   * before the first word of a reply: the last message, and those before it
+   * that "steer now" cut off or that an earlier turn refused.
+   */
+  private async markStoppedBeforeAnswer(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    begunBy: string,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+  ): Promise<void> {
+    const { conversationId } = request
+    const history = this.liveHistory(request, isAcp)
+    const first = history?.findIndex((message) => message.id === begunBy) ?? -1
+    if (!history || first < 0) return
+    const start = Math.max(first, history.findLastIndex(isAnswer) + 1)
+    const passedOn = history
+      .slice(0, start)
+      .findLastIndex(
+        (message) => unansweredReason(message) !== 'refusedBeforeStart',
+      )
+    const stopped = history
+      .slice(passedOn + 1)
+      .filter(
+        (message) =>
+          message.role === 'user' &&
+          !isServerNote(message) &&
+          !isUndeliveredSteer(message) &&
+          !unansweredReason(message)?.startsWith('stopped'),
+      )
+      .map((message) =>
+        asUnanswered(
+          message,
+          'stoppedBeforeAnswer',
+          message.id === request.messageId
+            ? fileNames(request)
+            : (message.metadata as UnansweredMetadata | undefined)?.files,
+        ),
+      )
+    if (stopped.length === 0) return
+    this.keepMarks(conversationId, stopped)
+    const marked = mergeUndeliveredSteers(history, stopped)
+    // In place, like all that a stopped turn may still hold.
+    history.splice(0, history.length, ...marked)
+    publish?.(history)
+    const saved = this.savedAs.get(conversationId)
+    if (saved && shouldPersist(request)) {
+      await this.persistConversation({ ...saved, messages: [...history] })
+    }
+  }
+
+  /** Has marked messages stay so when their turn writes its history late. */
+  private keepMarks(
+    conversationId: string,
+    messages: readonly UIMessage[],
+  ): void {
+    this.stoppedMessages.set(conversationId, [
+      ...(this.stoppedMessages.get(conversationId) ?? []),
+      ...messages,
+    ])
+  }
+
+  /** Adds messages for the next turn to put in the chat, each once. */
+  private addUndelivered(
+    conversationId: string,
+    messages: readonly UIMessage[],
+  ): void {
+    const added = new Set(messages.map((message) => message.id))
+    const pending = this.undeliveredSteers.get(conversationId) ?? []
+    this.undeliveredSteers.set(conversationId, [
+      ...pending.filter((message) => !added.has(message.id)),
+      ...messages,
+    ])
   }
 
   /** Hands pending undelivered notes to the turn that is starting. */
@@ -1057,6 +1198,7 @@ export class ChatService {
     ): Promise<ReadableStream<UIMessageChunk>> => {
       const turn = new AbortController()
       boundary = new StepBoundary(isAcp)
+      this.answering.delete(request.conversationId)
       const mode = this.accessModes.get(request.conversationId)
       // In place, because internal notes are found by the request object.
       if (mode) turnRequest.accessMode = mode
@@ -1215,7 +1357,10 @@ export class ChatService {
         holdError: isAcp ? undefined : isTransientTurnError,
         // A Stop aborts the run too; that ending is forwarded as before.
         interrupted: () => interrupted && !abortSignal.aborted,
-        onChunk: (chunk) => boundary.observe(chunk),
+        onChunk: (chunk) => {
+          boundary.observe(chunk)
+          if (isAnswerChunk(chunk)) this.answering.add(request.conversationId)
+        },
       },
     )
   }
@@ -2357,7 +2502,10 @@ export class ChatService {
             ],
             // A stop can settle the run before this callback lands; the
             // instructions it never delivered must survive this rewrite.
-            this.undeliveredSteers.get(request.conversationId) ?? [],
+            [
+              ...(this.stoppedMessages.get(request.conversationId) ?? []),
+              ...(this.undeliveredSteers.get(request.conversationId) ?? []),
+            ],
           )
           const known = new Set(messagesBeforeTurn)
           session.ownReplies ??= new WeakSet()
@@ -2419,6 +2567,12 @@ export class ChatService {
         retried.undo()
         session.agent.messages = historyBeforeTurn
         updateMessages(historyBeforeTurn)
+        await this.removeNote(
+          request,
+          savedAs,
+          historyBeforeTurn,
+          wrappedUserMessageId,
+        )
       }
       throw error
     }
@@ -2444,6 +2598,8 @@ export class ChatService {
     this.acpTurnStarts.delete(conversationId)
     this.savedAs.delete(conversationId)
     this.latestSaves.delete(conversationId)
+    this.answering.delete(conversationId)
+    this.stoppedMessages.delete(conversationId)
     this.accessModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
@@ -2697,10 +2853,23 @@ export class ChatService {
     } catch (error) {
       // What the user wrote stays, for Try again. After a Stop the chat may
       // have gone on, so then nothing is taken back.
-      if (!this.isTyped(request) && !abortSignal.aborted) {
-        retried.undo()
-        history.splice(0, history.length, ...historyBeforeTurn)
-        updateMessages(history)
+      if (!abortSignal.aborted) {
+        if (this.isTyped(request)) {
+          // The agent never got it, and hears of it with the next message.
+          const at = history.findIndex((message) => message.id === messageId)
+          const sent = history[at]
+          if (sent) {
+            const files = fileNames(request)
+            history[at] = asUnanswered(sent, 'refusedBeforeStart', files)
+          }
+          updateMessages(history)
+          await this.saveTurnStart(request, savedAs, history)
+        } else {
+          retried.undo()
+          history.splice(0, history.length, ...historyBeforeTurn)
+          updateMessages(history)
+          await this.removeNote(request, savedAs, history, messageId)
+        }
       }
       if (error instanceof AcpAgentSessionBusyError) {
         throw new ChatRequestError(
@@ -3806,6 +3975,13 @@ async function insist<T>(attempt: () => Promise<T>): Promise<T> {
     }
   }
   return await attempt()
+}
+
+/** The names of the files a request brings, for a note about it. */
+function fileNames(request: HydratedChatRequest): string[] {
+  return (request.attachments ?? []).map(
+    ({ name, mediaType }) => name || mediaType,
+  )
 }
 
 /** The files of a saved message, as a request brings them. */

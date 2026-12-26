@@ -12,7 +12,7 @@
  * kept instead of being dropped.
  */
 
-import type { ModelMessage, UIMessage } from 'ai'
+import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
 
 /**
  * Appends freshly delivered instructions to a model step's prompt.
@@ -103,32 +103,102 @@ export function undeliveredSteerMessage(id: string, text: string): UIMessage {
   }
 }
 
-/** Metadata on a request that was stopped while its agent was starting. */
-export interface StoppedBeforeStartMetadata {
-  stoppedBeforeStart: true
+/** Why a request got no answer, as its agent is told the next time. */
+const UNANSWERED_NOTES = {
+  stoppedBeforeStart:
+    '[Not started: the user stopped this before you began. Do not act on it unless the user asks for it, for example by writing "go on".',
+  stoppedBeforeAnswer:
+    '[Stopped: the user stopped this before you answered. Do not act on it unless the user asks for it, for example by writing "go on".',
+  refusedBeforeStart:
+    '[Not delivered: this message of the user did not reach you before. It is a normal request; act on it together with what follows.',
+} as const
+
+export type UnansweredReason = keyof typeof UNANSWERED_NOTES
+
+/** Metadata on a request that got no answer, by the reason. */
+export type UnansweredMetadata = Partial<Record<UnansweredReason, true>> & {
+  /** Names of the files sent with it, which may not have reached the agent. */
+  files?: string[]
 }
 
-export function isStoppedBeforeStart(message: UIMessage): boolean {
-  const metadata = message.metadata as
-    | Partial<StoppedBeforeStartMetadata>
-    | null
-    | undefined
-  return message.role === 'user' && metadata?.stoppedBeforeStart === true
+export function unansweredReason(
+  message: UIMessage,
+): UnansweredReason | undefined {
+  if (message.role !== 'user') return undefined
+  const metadata = message.metadata as UnansweredMetadata | null | undefined
+  return (Object.keys(UNANSWERED_NOTES) as UnansweredReason[]).find(
+    (reason) => metadata?.[reason] === true,
+  )
 }
 
-export function asStoppedBeforeStart(message: UIMessage): UIMessage {
+export function asUnanswered(
+  message: UIMessage,
+  reason: UnansweredReason,
+  files: readonly string[] = [],
+): UIMessage {
+  const {
+    stoppedBeforeStart: _start,
+    stoppedBeforeAnswer: _answer,
+    refusedBeforeStart: _refused,
+    ...metadata
+  } = (message.metadata ?? {}) as UnansweredMetadata
   return {
     ...message,
     metadata: {
-      ...(message.metadata as object | undefined),
-      stoppedBeforeStart: true,
-    } satisfies StoppedBeforeStartMetadata,
+      ...metadata,
+      [reason]: true,
+      ...(files.length > 0 && { files: [...files] }),
+    } satisfies UnansweredMetadata,
   }
+}
+
+function unansweredNote(message: UIMessage, reason: UnansweredReason): string {
+  const { files } = message.metadata as UnansweredMetadata
+  const named = files?.length
+    ? ` Files sent with it: ${files.map((name) => JSON.stringify(name)).join(', ')}. If you need one that you were not given, ask the user to attach it again.`
+    : ''
+  return `${UNANSWERED_NOTES[reason]}${named}]`
+}
+
+/** Whether its agent still has to hear why this message got no answer. */
+function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
+  const message = messages[index]
+  const reason = message && unansweredReason(message)
+  if (!reason) return false
+  const after = messages.slice(index + 1)
+  if (reason === 'stoppedBeforeStart') return true
+  // Its first words may arrive just after the Stop.
+  if (reason === 'stoppedBeforeAnswer') return !after[0] || !isAnswer(after[0])
+  // It was passed on with the next message that got an answer.
+  return !after.some(isAnswer)
+}
+
+/** Whether an agent said or did something in a message, not only thought. */
+export function isAnswer(message: UIMessage): boolean {
+  return (
+    message.role === 'assistant' &&
+    message.parts.some(
+      (part) =>
+        (part.type === 'text' && part.text.trim() !== '') ||
+        part.type === 'file' ||
+        part.type === 'dynamic-tool' ||
+        part.type.startsWith('tool-'),
+    )
+  )
+}
+
+/** The same for a piece of a reply that is still being written. */
+export function isAnswerChunk(chunk: UIMessageChunk): boolean {
+  return (
+    (chunk.type === 'text-delta' && chunk.delta.trim() !== '') ||
+    chunk.type === 'file' ||
+    chunk.type.startsWith('tool-')
+  )
 }
 
 /**
  * Appends pending undelivered entries that the list does not hold yet. One that
- * was saved when it was sent, and stopped since, is marked where it is.
+ * was saved when it was sent, and got no answer, is marked where it is.
  */
 export function mergeUndeliveredSteers(
   messages: UIMessage[],
@@ -137,13 +207,17 @@ export function mergeUndeliveredSteers(
   if (pending.length === 0) return messages
   const present = new Set(messages.map((message) => message.id))
   const missing = pending.filter((message) => !present.has(message.id))
-  const stopped = new Set(
-    pending.filter(isStoppedBeforeStart).map((message) => message.id),
+  const marked = new Map(
+    pending.filter(unansweredReason).map((message) => [message.id, message]),
   )
-  const known = messages.some((message) => stopped.has(message.id))
-    ? messages.map((message) =>
-        stopped.has(message.id) ? asStoppedBeforeStart(message) : message,
-      )
+  const known = messages.some((message) => marked.has(message.id))
+    ? messages.map((message) => {
+        const mark = marked.get(message.id)
+        const reason = mark && unansweredReason(mark)
+        if (!reason) return message
+        const { files } = mark.metadata as UnansweredMetadata
+        return asUnanswered(message, reason, files)
+      })
     : messages
   return missing.length > 0 ? [...known, ...missing] : known
 }
@@ -157,17 +231,13 @@ export function promptTextForUndeliveredSteer(text: string): string {
   return `[Not delivered: the user stopped the run before this message reached you. Do not act on it unless the user asks again.]\n${text}`
 }
 
-/** The same for a request that was stopped while its agent was starting. */
-const STOPPED_BEFORE_START_NOTE =
-  '[Not started: the user stopped this before you began. Do not act on it unless the user asks for it, for example by writing "go on".]'
-
 /**
- * Rewrites undelivered entries, and requests stopped before they began, into
- * their prompt form; everything else is returned untouched. The caller restores
+ * Rewrites undelivered entries, and requests that got no answer, into their
+ * prompt form; everything else is returned untouched. The caller restores
  * the raw text by id afterwards.
  */
 export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
-  return messages.map((message) => {
+  return messages.map((message, index) => {
     if (isUndeliveredSteer(message)) {
       return {
         ...message,
@@ -178,11 +248,12 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
         ),
       }
     }
-    if (isStoppedBeforeStart(message)) {
+    const reason = unansweredReason(message)
+    if (reason && isUnexplained(messages, index)) {
       return {
         ...message,
         parts: [
-          { type: 'text', text: STOPPED_BEFORE_START_NOTE },
+          { type: 'text', text: unansweredNote(message, reason) },
           ...message.parts,
         ],
       }
@@ -193,13 +264,15 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
 
 /**
  * What an agent that knows the chat up to its last reply still has to hear: the
- * latest message, behind those right before it that never reached it.
+ * latest message, behind those right before it that it did not get or answer.
  */
 export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
   const last = messages.findLastIndex((message) => message.role === 'user')
   if (last < 0) return []
   const isUnheard = (message: UIMessage) =>
-    isUndeliveredSteer(message) || isStoppedBeforeStart(message)
+    message.role === 'assistant'
+      ? !isAnswer(message)
+      : isUndeliveredSteer(message) || unansweredReason(message) !== undefined
   const first =
     messages.slice(0, last).findLastIndex((message) => !isUnheard(message)) + 1
   return [
@@ -207,7 +280,7 @@ export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
       ...messages[last],
       parts: messages
         .slice(first, last + 1)
-        .flatMap((message) => message.parts),
+        .flatMap((message) => (message.role === 'user' ? message.parts : [])),
     },
   ]
 }
