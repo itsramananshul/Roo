@@ -399,8 +399,8 @@ describe('ACP sessions: leaving Full access', () => {
     // acpx keeps the mode a Full access turn set and replays it whenever it
     // has to replace a session the CLI can no longer resume.
     for (const [accessMode, kept] of [
-      ['manual', undefined],
-      ['auto', undefined],
+      ['manual', 'default'],
+      ['auto', 'default'],
       ['full', 'bypassPermissions'],
     ] as const) {
       const { agent, runtime, stateDir } = await fixture()
