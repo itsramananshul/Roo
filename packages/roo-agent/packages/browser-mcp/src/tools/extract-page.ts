@@ -25,6 +25,15 @@ export type ExtractSpec =
     }
   | { mode: 'auto'; maxRows: number; maxCellChars: number }
 
+/** Where a row was read, to tell rows apart while the page scrolls. */
+export interface RowMark {
+  /** Distance from the start of the scrolled content, in pixels. */
+  top: number
+  height: number
+  /** Its number in the whole list, when the page gives one. */
+  index?: number
+}
+
 export interface ExtractedDataset {
   name: string
   header: string[]
@@ -33,6 +42,10 @@ export interface ExtractedDataset {
   totalRows: number
   /** Where the data came from: a table description or the item selector. */
   source: string
+  /** Auto mode: the element that holds the items, whatever their classes. */
+  within?: string
+  /** One per row, where the page has a layout. Not part of the result. */
+  marks?: RowMark[]
   /**
    * Auto mode: per-column selector/attr, reusable with mode="records". A
    * column that no selector finds (merged cells) is missing.
@@ -91,6 +104,34 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return clip(element.getAttribute(attr) ?? '')
   }
 
+  const scrolledBy = new Map<Element, number>()
+  /** How far everything around the children of `parent` is scrolled. */
+  const scrollAround = (parent: Element | null): number => {
+    if (!parent) return 0
+    const known = scrolledBy.get(parent)
+    if (known !== undefined) return known
+    const total = (parent.scrollTop || 0) + scrollAround(parent.parentElement)
+    scrolledBy.set(parent, total)
+    return total
+  }
+  const marksOf = (elements: Element[]): { marks?: RowMark[] } => {
+    const marks: RowMark[] = []
+    for (const element of elements.slice(0, spec.maxRows)) {
+      const box = element.getBoundingClientRect?.()
+      if (!box) return {}
+      const index = Number(
+        element.getAttribute('aria-rowindex') ??
+          element.getAttribute('aria-posinset'),
+      )
+      marks.push({
+        top: box.top + scrollAround(element.parentElement),
+        height: box.height,
+        ...(Number.isInteger(index) && index > 0 && { index }),
+      })
+    }
+    return { marks }
+  }
+
   const isCell = (element: Element) =>
     element.tagName === 'TD' || element.tagName === 'TH'
   const cellsOf = (tr: Element) => Array.from(tr.children).filter(isCell)
@@ -147,6 +188,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     source: string,
     headerRows: string[][],
     bodyRows: string[][],
+    bodyElements: Element[],
   ): ExtractedDataset | undefined => {
     const width = Math.max(
       0,
@@ -161,19 +203,20 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         .filter((part, index, all) => part && all.indexOf(part) === index)
       header.push(parts.join(' / ') || `Column ${column + 1}`)
     }
-    const rows = bodyRows
-      .filter((row) => row.some((cell) => cell !== ''))
-      .map((row) => {
-        const padded = row.slice(0, width)
-        while (padded.length < width) padded.push('')
-        return padded
-      })
+    const isFilled = (row: string[]) => row.some((cell) => cell !== '')
+    const filled = bodyElements.filter((_, index) => isFilled(bodyRows[index]))
+    const rows = bodyRows.filter(isFilled).map((row) => {
+      const padded = row.slice(0, width)
+      while (padded.length < width) padded.push('')
+      return padded
+    })
     return {
       name,
       header,
       rows: rows.slice(0, spec.maxRows),
       totalRows: rows.length,
       source,
+      ...marksOf(filled),
     }
   }
 
@@ -220,6 +263,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       `<table> #${index + 1}`,
       grid.slice(0, headerCount),
       grid.slice(headerCount),
+      trs.slice(headerCount).map(({ tr }) => tr),
     )
   }
 
@@ -361,6 +405,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       `[role=${grid.getAttribute('role')}] #${index + 1}`,
       header.map(read),
       body.map(read),
+      body.map(({ row }) => row),
     )
   }
 
@@ -422,6 +467,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
           rows: rows.slice(0, spec.maxRows),
           totalRows: rows.length,
           source: itemSelector,
+          ...marksOf(items),
         },
       ],
     }
@@ -863,7 +909,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       rows: rows.slice(0, spec.maxRows),
       totalRows: rows.length,
       source: `${cssPath(group.parent)} > ${group.selector}`,
+      within: cssPath(group.parent),
       fields,
+      ...marksOf(group.items),
     }
   }
 
@@ -886,13 +934,23 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   return auto()
 }
 
+/** What part of the scrolled content is on screen. */
+export interface ScrollPosition {
+  height: number
+  top: number
+  bottom: number
+}
+
 /**
  * One lazy-load scroll pass: scrolls the page (or its dominant scroll
  * container when the document itself does not scroll) to the bottom and
  * reports its scroll height, so the caller can stop once it stops growing.
- * With `scroll` false it only measures the same target.
+ * With `move` false it only measures the same target; "top" goes back to the
+ * start and "down" moves on by less than a screen, so nothing is skipped.
  */
-export function scrollPassInPage(scroll: boolean): { height: number } {
+export function scrollPassInPage(
+  move: boolean | 'top' | 'down',
+): ScrollPosition {
   const doc = document.scrollingElement ?? document.documentElement
   let target: Element = doc
   if (doc.scrollHeight <= window.innerHeight + 4) {
@@ -910,6 +968,15 @@ export function scrollPassInPage(scroll: boolean): { height: number } {
       }
     }
   }
-  if (scroll) target.scrollTop = target.scrollHeight
-  return { height: target.scrollHeight }
+  if (move === true) target.scrollTop = target.scrollHeight
+  else if (move) {
+    const down = target.scrollTop + target.clientHeight * 0.7
+    // At once, also on pages that ask for smooth scrolling.
+    target.scrollTo({ top: move === 'top' ? 0 : down, behavior: 'instant' })
+  }
+  return {
+    height: target.scrollHeight,
+    top: target.scrollTop,
+    bottom: target.scrollTop + target.clientHeight,
+  }
 }
