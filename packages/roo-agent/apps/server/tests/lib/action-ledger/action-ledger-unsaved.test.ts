@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { ActionNotesLostError } from '@roo/browser-mcp/tools/action-ledger'
+import { FileActionLedger } from '../../../src/lib/action-ledger/action-ledger-store'
+
+const CALLER = 'conversation:c1'
+/** What `act` asks for in Full access. */
+const FULL = { once: true, orInMemory: true }
+
+let dir: string
+let path: string
+let diskFull: boolean
+let ledger: FileActionLedger
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'roo-ledger-unsaved-'))
+  path = join(dir, 'action-ledger.json')
+  diskFull = true
+  ledger = new FileActionLedger(path)
+  const disk = ledger as unknown as { write(...args: unknown[]): Promise<void> }
+  const write = disk.write.bind(ledger)
+  spyOn(disk, 'write').mockImplementation(async (...args) => {
+    if (diskFull) throw new Error('ENOSPC: no space left on device')
+    await write(...args)
+  })
+})
+
+afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+const note = (key: string) => ({
+  callerId: CALLER,
+  key,
+  label: 'Place order',
+  site: 'https://shop.example',
+  kind: 'click',
+  startedAt: Date.now(),
+})
+
+/** The notes as the next start reads them. */
+const afterRestart = () => new FileActionLedger(path)
+
+describe('an action note that cannot be saved', () => {
+  it('is kept in memory in Full access, and still stops a repeat', async () => {
+    expect(await ledger.start(note('pay'), FULL)).toBe('in-memory')
+    expect(await ledger.start(note('pay'), FULL)).toMatchObject({
+      status: 'started',
+    })
+    await ledger.settle(CALLER, 'pay', 'done')
+    expect(await ledger.start(note('pay'), FULL)).toMatchObject({
+      status: 'done',
+    })
+    // The same chat, switched to Auto.
+    expect(await ledger.start(note('pay'), { once: true })).toMatchObject({
+      status: 'done',
+    })
+    // `repeat: true` works all the same.
+    expect(await ledger.start(note('pay'), { orInMemory: true })).toBe(
+      'in-memory',
+    )
+  })
+
+  it('is saved with the next one once saving works again', async () => {
+    await ledger.start(note('pay'), FULL)
+    await ledger.settle(CALLER, 'pay', 'done')
+    expect(await afterRestart().find(CALLER, 'pay')).toBeUndefined()
+    diskFull = false
+    expect(await ledger.start(note('other'), FULL)).toBeUndefined()
+    expect(await afterRestart().find(CALLER, 'pay')).toMatchObject({
+      status: 'done',
+    })
+    // From here on the file alone counts.
+    await afterRestart().discard(CALLER, 'pay')
+    expect(await ledger.find(CALLER, 'pay')).toBeUndefined()
+  })
+
+  it('is forgotten when the action never ran', async () => {
+    await ledger.start(note('pay'), FULL)
+    await ledger.discard(CALLER, 'pay')
+    expect(await ledger.start(note('pay'), FULL)).toBe('in-memory')
+  })
+
+  it('lets one of two calls at the same moment through', async () => {
+    const answers = await Promise.all([
+      ledger.start(note('pay'), FULL),
+      ledger.start(note('pay'), FULL),
+    ])
+    expect(answers.filter((answer) => answer === 'in-memory')).toHaveLength(1)
+  })
+
+  it('does not hide what the saved notes say', async () => {
+    diskFull = false
+    await ledger.start(note('pay'), FULL)
+    diskFull = true
+    expect(await ledger.start(note('pay'), FULL)).toMatchObject({
+      status: 'started',
+    })
+    writeFileSync(path, 'damaged')
+    await expect(ledger.start(note('buy'), FULL)).rejects.toThrow(
+      ActionNotesLostError,
+    )
+    expect(await ledger.start(note('buy'), { orInMemory: true })).toBe(
+      'in-memory',
+    )
+  })
+
+  it('leaves an action in doubt when the saved notes cannot be read', async () => {
+    mkdirSync(path)
+    await expect(ledger.start(note('pay'), FULL)).rejects.toThrow(
+      ActionNotesLostError,
+    )
+    expect(await ledger.start(note('pay'), { orInMemory: true })).toBe(
+      'in-memory',
+    )
+    expect(await ledger.start(note('pay'), FULL)).toMatchObject({
+      status: 'started',
+    })
+  })
+
+  it('fails the start outside Full access', async () => {
+    for (const once of [true, false]) {
+      await expect(ledger.start(note('pay'), { once })).rejects.toThrow(
+        'ENOSPC',
+      )
+    }
+    expect(await ledger.find(CALLER, 'pay')).toBeUndefined()
+  })
+
+  it.skipIf(process.platform !== 'win32')(
+    'is kept in memory while another program has the file open',
+    async () => {
+      diskFull = false
+      await ledger.start(note('first'), FULL)
+      const file = openSync(path, 'r')
+      try {
+        expect(await ledger.start(note('pay'), FULL)).toBe('in-memory')
+      } finally {
+        closeSync(file)
+      }
+      await ledger.settle(CALLER, 'pay', 'done')
+      expect(await afterRestart().find(CALLER, 'pay')).toMatchObject({
+        status: 'done',
+      })
+    },
+  )
+})
