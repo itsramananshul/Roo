@@ -460,6 +460,151 @@ def _repeats_within(seconds, *args):
     return found == [True]
 
 
+# The solutions of a single equation, and whether they are decimals because there
+# is no formula for them.
+def _solve_one(relation, syms, digits):
+    sympy = _sympy()[0]
+    poly = sympy.numer(sympy.together(_difference(relation))).as_poly(*syms) if len(syms) == 1 else None
+    if poly is not None and (poly.degree() < 1 or not all(c.is_number for c in poly.coeffs())):
+        poly = None
+    solutions = []
+    # Naming the exact roots can take minutes for high powers.
+    if poly is None or poly.degree() <= 12:
+        try:
+            solutions = sympy.solve(relation, *syms, dict=True)
+        except NotImplementedError:
+            pass
+        if poly is None or (solutions and not any(v.has(sympy.CRootOf) for sol in solutions for v in sol.values())):
+            return solutions, False
+    try:
+        roots = [root for root in poly.sqf_part().nroots(n=digits + 15, maxsteps=200)
+                 if _fits([_difference(relation)], {syms[0]: root})]
+    except Exception:
+        return solutions, False
+    return [{syms[0]: root} for root in sorted(roots, key=lambda r: not r.is_real)], True
+
+
+# Decimals are worked out with more digits than are shown.
+def _rounded(solutions, digits):
+    sympy = _sympy()[0]
+
+    def shown(value):
+        if not value.has(sympy.Float) or value.free_symbols:
+            return value
+        value = sympy.N(value, digits + 10)
+        parts = value.as_real_imag()
+        # A part that is nothing next to the other one is rounding.
+        real, imaginary = (0 if abs(p) <= 1e-15 * abs(value) else sympy.N(p, digits) for p in parts)
+        return real + imaginary * sympy.I
+
+    return [{s: shown(v) for s, v in sol.items()} for sol in solutions]
+
+
+_DECIMALS = 'no closed form; decimal values shown'
+
+
+# Whether the numbers of a solution fit every equation. None of the equations may
+# divide by zero there.
+def _fits(exprs, solution):
+    sympy = _sympy()[0]
+    point = {s: sympy.N(v, 40) for s, v in solution.items()}
+    beside = {s: v * (1 + n * sympy.Rational(1, 10**6)) if v else sympy.Rational(n, 10**6) for n, (s, v) in enumerate(point.items(), 1)}
+    for expr in exprs:
+        terms = [sympy.N(term.subs(point), 30) for term in sympy.Add.make_args(expr)]
+        if any(term.has(sympy.nan, sympy.zoo, sympy.oo) for term in terms):
+            return False
+        total = sum(terms)
+        if not total.free_symbols and abs(total) > 1e-12 * sum(abs(term) for term in terms):
+            # The terms say nothing about a product such as (x + 1)*(x^5 - x + 1):
+            # there the value has to be far smaller than right beside the solution.
+            near = sympy.N(expr.subs(beside), 30)
+            if not near.is_finite or abs(total) > 1e-12 * abs(near):
+                return False
+    return True
+
+
+# Real solutions, looked for from some starting points for a few seconds.
+def _solve_numerically(exprs, syms, digits):
+    sympy = _sympy()[0]
+    if len(exprs) != len(syms) or set().union(*(e.free_symbols for e in exprs)) != set(syms):
+        return []
+    found = []
+    stop = time.monotonic() + 5
+    for n in range(60):
+        if time.monotonic() > stop:
+            break
+        # Spread over both signs and over sizes from 0.1 to 10.
+        start = [(-1) ** (n >> k) * 10 ** ((n * (0.618 + 0.283 * k)) % 2 - 1) for k in range(len(syms))]
+        try:
+            point = sympy.nsolve(exprs, syms, start, prec=digits + 15)
+            # Where a function only comes near zero, such as exp(-x), further
+            # steps keep moving.
+            again = sympy.nsolve(exprs, syms, list(point), prec=2 * digits + 30)
+        except Exception:
+            continue
+        if any(not v.is_real or abs(v - w) > 1e-10 * max(1, abs(w)) for v, w in zip(point, again)):
+            continue
+        if any(all(abs(v - w) <= 1e-8 * max(1, abs(w)) for v, w in zip(again, other)) for other in found):
+            continue
+        if _fits(exprs, dict(zip(syms, again))):
+            found.append(list(again))
+    return [dict(zip(syms, values)) for values in sorted(found)]
+
+
+# A second try for equations of which sympy.solve returned nothing. It does so
+# too when there are solutions but no formula for them, as for x^5 - x + 1 = 0.
+# Returns the solutions, or None if it is not known whether there are any, and a
+# note about them.
+def _solve_again(relations, syms, digits):
+    sympy = _sympy()[0]
+    if any(not isinstance(rel, (sympy.Eq, sympy.Expr)) for rel in relations if rel is not sympy.true):
+        return [], None
+    every = exprs = [_difference(rel) for rel in relations if rel is not sympy.true]
+    left, known = list(syms), []
+    while True:
+        exprs = [e for e in exprs if e != 0 and sympy.expand(e) != 0]
+        if any(e.has(sympy.nan, sympy.zoo) or not e.free_symbols & set(left) for e in exprs):
+            return [], None
+        # An unknown that one equation gives in terms of the others goes into the
+        # rest. The one with the lowest powers there comes first, so that the rest
+        # stays short.
+        polys = {(n, s): e.as_poly(s) for n, e in enumerate(exprs) for s in left}
+        powers = {key: 99 if poly is None else poly.degree() for key, poly in polys.items()}
+        given = [(max((powers[m, s] for m in range(len(exprs)) if m != n), default=0), n, s)
+                 for (n, s), poly in polys.items() if powers[n, s] == 1 and poly.LC().is_number]
+        if not given:
+            break
+        _, n, var = min(given, key=lambda g: g[:2])
+        value = -polys[n, var].nth(0) / polys[n, var].LC()
+        exprs = [e.subs(var, value) for m, e in enumerate(exprs) if m != n]
+        left.remove(var)
+        known.append((var, value))
+
+    def complete(solutions):
+        for solution in solutions:
+            for var, value in reversed(known):
+                solution[var] = value.subs(solution)
+        fitting = [s for s in solutions if _fits(every, s)]
+        return _rounded([{var: s[var] for var in syms if var in s} for s in fitting], digits)
+
+    if not exprs:
+        return complete([{}]), None
+    if len(exprs) == 1:
+        solutions, decimals = _solve_one(exprs[0], left, digits)
+        if solutions:
+            return complete(solutions), _DECIMALS if decimals else None
+        if len(left) == 1 and sympy.solveset(exprs[0], left[0], domain=sympy.S.Complexes) is sympy.S.EmptySet:
+            return [], None
+    # High powers can take minutes here.
+    elif all(power <= 12 for power in powers.values()):
+        try:
+            if not sympy.solve_poly_system(exprs, *left, strict=True):
+                return [], None
+        except Exception:
+            pass
+    return complete(_solve_numerically(exprs, left, digits)) or None, 'real solutions found numerically; there may be more'
+
+
 def _symbols(names_text):
     sympy = _sympy()[0]
     if not names_text:
@@ -564,6 +709,12 @@ def _sympy_reply(req):
             return _out(value)
         started = time.monotonic()
         solutions = sympy.solve(relations, syms, dict=True)
+        solved_note = None
+        # An empty list does not mean that there is no solution.
+        if not solutions and len(relations) == 1 and isinstance(relations[0], (sympy.Eq, sympy.Expr)):
+            solutions, decimals = _solve_one(relations[0], syms, digits)
+            if decimals:
+                solutions, solved_note = _rounded(solutions, digits), _DECIMALS
         took = time.monotonic() - started
         if not solutions:
             always = {'text': 'True for every value of %s for which both sides are defined.' % (', '.join(s.name for s in syms) or 'the variables'),
@@ -574,10 +725,16 @@ def _sympy_reply(req):
                 value = sympy.solveset(relations[0], syms[0], domain=sympy.S.Complexes)
                 if value == sympy.S.Complexes and not _differs(relations[0]):
                     return always
-                return _out(value, extra={'note': 'solve found no closed form; solveset result shown'})
+                approx = [_numeric(v, digits) for v in value] if isinstance(value, sympy.FiniteSet) else []
+                return _out(value, ', '.join(n for n in approx if n) or None,
+                            extra={'note': 'solve found no closed form; solveset result shown'})
             if all(_always_true(rel) for rel in relations):
                 return always
-            return {'text': 'No solution found.', 'latex': '\\emptyset'}
+            solutions, solved_note = _solve_again(relations, syms, digits)
+            if solutions is None:
+                raise UserError('could not solve this; that does not mean that there is no solution')
+            if not solutions:
+                return {'text': 'No solution found.', 'latex': '\\emptyset'}
         lines, latex, numeric = [], [], []
         for sol in solutions:
             lines.append(', '.join('%s = %s' % (k, sympy.sstr(v)) for k, v in sol.items()))
@@ -592,7 +749,9 @@ def _sympy_reply(req):
         reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
         if numeric:
             reply['numeric'] = '\n'.join(numeric)
-        if _repeats_within(max(2, took), relations, solutions):
+        if solved_note:
+            reply['note'] = solved_note
+        elif _repeats_within(max(2, took), relations, solutions):
             reply['note'] = 'solutions within one period; the equation is periodic, so there are more'
         return reply
     if action == 'diff':
