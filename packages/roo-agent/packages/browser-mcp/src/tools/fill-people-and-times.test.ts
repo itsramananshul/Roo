@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
 import { FIND_OPTION_SOURCE } from './fill-form-page'
-import { splitPersonName } from './fill-plan'
+import {
+  buildFillPlan,
+  type FormField,
+  factsFromText,
+  splitPersonName,
+} from './fill-plan'
 import { matchOption, parseDate } from './fill-values'
 
 describe('a nationality in a list of countries', () => {
@@ -110,5 +115,78 @@ describe('titles and suffixes of a name', () => {
       expect([name, split(name)]).toEqual([name, [given, family]])
     expect(split('Smith Jr.')).toBeUndefined()
     expect(split('Madonna')).toBeUndefined()
+  })
+})
+
+describe('several details in one line of text', () => {
+  const box = (label: string, inputType = 'text'): FormField => ({
+    id: label,
+    kind: 'text',
+    inputType,
+    label,
+    name: '',
+    htmlId: '',
+    placeholder: '',
+    autocomplete: '',
+    required: false,
+    visible: true,
+    disabled: false,
+    readOnly: false,
+    value: '',
+    section: '',
+    frame: 'main',
+  })
+  const filled = (text: string, ...fields: FormField[]) =>
+    buildFillPlan(fields, factsFromText(`Jane Doe\n${text}\n`)).entries.map(
+      (entry) => entry.value,
+    )
+
+  it('ends each value where the next detail starts', () => {
+    for (const line of [
+      'Phone: 555-123-4567 | Email: jane@x.com',
+      'Phone: 555-123-4567 • jane@x.com • London',
+      'Phone: 555-123-4567, Email: jane@x.com',
+      'Phone: 555-123-4567 / E-mail: jane@x.com',
+      'Email: jane@x.com\tPhone: 555-123-4567',
+    ])
+      expect([
+        line,
+        ...filled(line, box('Phone', 'tel'), box('Email', 'email')),
+      ]).toEqual([line, '555-123-4567', 'jane@x.com'])
+    for (const separator of [' | ', ' · ', ', ', ' '])
+      expect(
+        filled(
+          `Address: 12 High Street, London NW1 6XE${separator}Phone: 020 7946 0958`,
+          box('Street'),
+          box('City'),
+          box('Postcode'),
+          box('Phone', 'tel'),
+        ),
+      ).toEqual(['12 High Street', 'London', 'NW1 6XE', '020 7946 0958'])
+  })
+
+  it('keeps the details of somebody else with that person', () => {
+    const line = 'Emergency contact: Grace Hopper | Phone: 555-999-0000'
+    expect(
+      filled(
+        line,
+        box('Phone', 'tel'),
+        box('Emergency contact name'),
+        box('Emergency contact phone', 'tel'),
+      ),
+    ).toEqual([undefined, 'Grace Hopper', '555-999-0000'])
+    expect(
+      filled("Father's name: George | Phone: 555-123-4567", box('Phone')),
+    ).toEqual(['555-123-4567'])
+  })
+
+  it('keeps an answer with separators whole', () => {
+    for (const [label, value] of [
+      ['Skills', 'JS | Go | Rust'],
+      ['Languages', 'Frontend: JS | Backend: Go'],
+      ['Reference numbers', '12345678 | 87654321'],
+      ['Summary', 'Reach me by email: jane@x.com'],
+    ])
+      expect(filled(`${label}: ${value}`, box(label))).toEqual([value])
   })
 })
