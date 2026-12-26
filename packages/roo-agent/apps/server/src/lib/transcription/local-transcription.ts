@@ -7,7 +7,7 @@
 import { accessSync, constants, readdirSync, statSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, delimiter, join, resolve } from 'node:path'
+import { basename, delimiter, join, resolve, win32 } from 'node:path'
 import { isoLanguage } from './transcription-providers'
 
 /**
@@ -129,6 +129,9 @@ export type HelperRunner = (
   options?: {
     onLine?: (line: HelperLine) => void
     signal?: AbortSignal
+    cwd?: string
+    /** Fed to the helper's standard input, which is empty otherwise. */
+    stdin?: Uint8Array
     /** Test seam for HELPER_KILL_GRACE_MS. */
     killGraceMs?: number
   },
@@ -150,7 +153,8 @@ export const spawnHelper: HelperRunner = async (binary, args, options) => {
   const child = Bun.spawn([binary, ...args], {
     stdout: 'pipe',
     stderr: 'ignore',
-    stdin: 'ignore',
+    stdin: options?.stdin ?? 'ignore',
+    cwd: options?.cwd,
     // whisper-cli.exe is a console program: no console window on Windows.
     windowsHide: true,
   })
@@ -788,6 +792,16 @@ export class LocalTranscriptionService {
         ? this.appleCommand(language, input.words === true)
         : this.whisperCommand(language)
 
+    if (this.platform === 'win32') {
+      return command.parse(
+        await this.runHelper(command.binary, command.args, {
+          signal: input.signal,
+          cwd: command.cwd,
+          stdin: input.audio,
+        }),
+      )
+    }
+
     const dir = await mkdtemp(join(tmpdir(), 'roo-voice-'))
     const file = join(dir, `speech.${extension}`)
     try {
@@ -933,6 +947,7 @@ export class LocalTranscriptionService {
     const binary = this.requireHelper()
     return {
       binary,
+      cwd: undefined,
       args: [
         'transcribe',
         ...(language ? ['--locale', language] : []),
@@ -984,10 +999,27 @@ export class LocalTranscriptionService {
       )
     }
     const iso = isoLanguage(language)
+    // -nt: no timestamps, -np: no progress prints, so stdout is the text.
+    const options = ['-nt', '-np', '-l', iso ?? 'auto']
+    // whisper-cli.exe can't open a path with accented or non-Latin letters (a
+    // Windows user name is enough), so it is given none: it runs in the model's
+    // folder and reads the audio from stdin (`-f -`). That mutes stdout unless
+    // an output name is set, so `-of` names a file that is never written.
+    const windows = this.platform === 'win32'
     return {
       binary: whisper.binary,
-      // -nt: no timestamps, -np: no progress prints, so stdout is the text.
-      args: ['-m', whisper.model, '-nt', '-np', '-l', iso ?? 'auto', '-f'],
+      args: windows
+        ? [
+            '-m',
+            win32.basename(whisper.model),
+            ...options,
+            '-of',
+            'speech',
+            '-f',
+            '-',
+          ]
+        : ['-m', whisper.model, ...options, '-f'],
+      cwd: windows ? win32.dirname(whisper.model) : undefined,
       parse: ({ exitCode, stdout }: HelperRun) => {
         if (exitCode !== 0) {
           throw new LocalTranscriptionError(
