@@ -26,9 +26,11 @@ mock.module('@/modules/schedules/schedules.api', () => ({
   }),
   announceScheduledRuns: async () => {},
   reportScheduledRunOutcome: async () => {},
+  stopScheduledJobRun: async () => {},
   listRunsWithLiveIdsOrNull: async () => ({
     runs: [...runs.values()],
     liveRunIds: [],
+    stoppedRunIds: [],
   }),
   listScheduledJobsOrNull: async () => jobs,
   listScheduledJobRunsOrNull: async () => [...runs.values()],

@@ -105,11 +105,49 @@ describe('scheduled job run routes', () => {
           return store.list()
         },
       },
-      claims: { liveRunIds: () => [...live] },
+      claims: {
+        liveRunIds: () => [...live],
+        stoppedRunIds: () => ['run-9'],
+        stopRun: async () => true,
+      },
     })
     expect(await (await routes.request('/')).json()).toMatchObject({
       liveRunIds: ['ends-meanwhile', 'starts-meanwhile'],
     })
+  })
+
+  it('stops a run for the app, but not for a web page', async () => {
+    const stopped: string[] = []
+    const routes = createScheduledJobRunRoutes({
+      store: memoryStore().store,
+      claims: {
+        liveRunIds: () => [],
+        stoppedRunIds: () => [],
+        stopRun: async (runId) => {
+          stopped.push(runId)
+          return true
+        },
+      },
+    })
+    const stop = (origin: string) =>
+      routes.request(
+        `/${RUN_ID}/stop`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Host: 'localhost',
+            Origin: origin,
+          },
+          body: '{}',
+        },
+        { server: { requestIP: () => ({ address: '127.0.0.1' }) } },
+      )
+    expect((await stop('https://example.com')).status).toBe(403)
+    expect(stopped).toEqual([])
+    const response = await stop('chrome-extension://roo')
+    expect(await response.json()).toEqual({ stopped: true })
+    expect(stopped).toEqual([RUN_ID])
   })
 
   it('clears "Interrupted" from a run that finished after all', async () => {

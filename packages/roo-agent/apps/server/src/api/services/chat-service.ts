@@ -1047,6 +1047,21 @@ export class ChatService {
     return stopped
   }
 
+  /**
+   * Stops a run nobody will continue, such as a scheduled one, and closes the
+   * page it worked on. False when nothing was running.
+   */
+  async endRun(conversationId: string): Promise<boolean> {
+    const stopped = await this.stop(conversationId)
+    const session = this.deps.sessionStore.get(conversationId)
+    if (stopped && session?.scheduledPageId !== undefined) {
+      const pageId = session.scheduledPageId
+      session.scheduledPageId = undefined
+      this.closeScheduledPage(pageId, conversationId)
+    }
+    return stopped
+  }
+
   subscribePanelAssignments() {
     return this.conversationRuns.subscribePanelAssignments()
   }

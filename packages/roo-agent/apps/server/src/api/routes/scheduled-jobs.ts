@@ -193,8 +193,8 @@ export function createScheduledJobRoutes(
       )
       .delete('/:jobId', zValidator('param', IdParamSchema), async (c) => {
         const { jobId } = c.req.valid('param')
-        claims.forgetJob(jobId)
         const deleted = await store.remove(jobId)
+        claims.endJob(jobId)
         if (!deleted) return c.json({ error: 'Unknown scheduled job' }, 404)
         return c.json({ success: true })
       })
