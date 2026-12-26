@@ -24,6 +24,7 @@ import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { SessionStore } from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
+import { askUserBroker } from '../../src/lib/ask-user/ask-user-broker'
 import { DbConversationStore } from '../../src/lib/conversations/conversation-store'
 import { closeDb, initializeDb } from '../../src/lib/db'
 
@@ -151,6 +152,7 @@ function openChat(options: {
     } as never,
   })
   return {
+    conversationId,
     modelCalls,
     clicked,
     pick: (mode: ChatAccessMode) => service.setAccessMode(conversationId, mode),
@@ -221,6 +223,27 @@ describe.skipIf(!isolated)('changing the access mode while Roo works', () => {
     await chat.send('press both', 'full')
     expect(chat.clicked).toHaveLength(2)
     expect(chat.modelCalls.map((call) => call.mode)).toEqual(['full', 'auto'])
+  })
+
+  it('answers an open question when the user switches to Full access', async () => {
+    let response: unknown
+    const chat = openChat({
+      script: (call) => (call === 0 ? clicks(1) : answer),
+      onClick: async () => {
+        const asked = askUserBroker.ask({
+          conversationId: chat.conversationId,
+          kind: 'approval',
+          question: 'Send the form?',
+        })
+        await pause()
+        await chat.pick('full')
+        response = await asked.answer
+      },
+    })
+    await chat.send('send the form', 'manual')
+    expect(response).toMatchObject({ kind: 'approval', approved: true })
+    expect(chat.modelCalls.map((call) => call.mode)).toEqual(['manual', 'full'])
+    expect((await chat.saved())?.accessMode).toBe('full')
   })
 
   it('goes back to the picked mode for the next message of the chat', async () => {

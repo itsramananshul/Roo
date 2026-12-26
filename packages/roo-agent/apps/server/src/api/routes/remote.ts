@@ -63,6 +63,10 @@ const ALLOWED_API_CALLS: Array<{ method: string; pattern: RegExp }> = [
   { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/(state|stream)$/ },
   { method: 'POST', pattern: /^\/chat$/ },
   { method: 'POST', pattern: /^\/chat\/[0-9a-f-]{36}\/stop$/ },
+  // The chat's access mode, so the phone shows and changes the one the agent
+  // works in instead of a copy of its own.
+  { method: 'GET', pattern: /^\/chat\/[0-9a-f-]{36}\/access-mode$/ },
+  { method: 'PUT', pattern: /^\/chat\/[0-9a-f-]{36}\/access-mode$/ },
   // Steering a live run from the phone: add a message, list the queue, and
   // send a queued message now. Editing or withdrawing queued ones stays on
   // the computer.
