@@ -896,9 +896,10 @@ export class ChatService {
     history: readonly UIMessage[],
   ): Promise<void> {
     if (!shouldPersist(request)) return
-    const messages = filterValidMessages([...history])
-    if (messages.at(-1) !== history.at(-1)) return
-    await this.persistConversation({ ...savedAs, messages })
+    // A message with only a document has nothing the chat can show.
+    const last = history.at(-1)
+    if (!last || filterValidMessages([last]).length === 0) return
+    await this.persistConversation({ ...savedAs, messages: [...history] })
   }
 
   /** Adds messages to a chat whose agent is not there to take them. */
@@ -2293,14 +2294,18 @@ export class ChatService {
             }
           }
           session.agent.messages = mergeUndeliveredSteers(
-            filterValidMessages(
-              insertSteerMessages(
-                [...messagesBeforeTurn, ...restored],
-                steered,
-                addition,
-                wrappedUserMessageId,
+            [
+              ...messagesBeforeTurn,
+              // Only of this turn: what was in the chat before stays there.
+              ...filterValidMessages(
+                insertSteerMessages(
+                  restored,
+                  steered,
+                  addition,
+                  wrappedUserMessageId,
+                ),
               ),
-            ),
+            ],
             // A stop can settle the run before this callback lands; the
             // instructions it never delivered must survive this rewrite.
             this.undeliveredSteers.get(request.conversationId) ?? [],
@@ -3376,7 +3381,7 @@ export class ChatService {
       const isOnlyNew =
         this.newRequests.has(request) &&
         own.every((message) => message.id === request.messageId)
-      if (!isOnlyNew) return closeUnfinishedToolParts(own)
+      if (own.length > 0 && !isOnlyNew) return closeUnfinishedToolParts(own)
     } catch (error) {
       logger.warn('Failed to load ACP display history', {
         conversationId: request.conversationId,

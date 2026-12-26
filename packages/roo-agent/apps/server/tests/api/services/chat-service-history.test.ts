@@ -1789,6 +1789,24 @@ describe('an incognito chat the server does not have yet', () => {
     ['this panel', true],
     ['an older panel', false],
   ] as const) {
+    it(`gives a CLI agent the chat on Try again from ${client}`, async () => {
+      const f = fixture()
+      const reply = await f.acp(crypto.randomUUID(), 'SECRET', {
+        ...m1,
+        retry: true,
+        previousConversation: [
+          said('user', 'earlier', ids ? 'u0' : undefined),
+          said('assistant', 'answer', ids ? 'r0' : undefined),
+          said('user', 'SECRET', ids ? 'm1' : undefined),
+        ],
+      })
+      await reply.text()
+      const sent = JSON.stringify(acpPrompts.at(-1))
+      expect(sent).toMatch(/earlier.*answer.*SECRET/)
+      expect(count(sent, 'SECRET')).toBe(1)
+      expect(f.rows.size + f.records.size).toBe(0)
+    })
+
     it(`says it once on Try again from ${client}`, async () => {
       const f = fixture()
       const retry = (reply: { role: string; content: string }[]) => ({
