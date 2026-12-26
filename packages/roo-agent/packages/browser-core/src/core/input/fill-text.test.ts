@@ -99,3 +99,32 @@ describe('Input.fill with line breaks in a one-line field', () => {
     expect(field.text).toBe('12 Main St Springfield')
   })
 })
+
+describe('Input.fill with line breaks in a box where Enter means Send', () => {
+  const DRAFT = 'Hi Ann,\nthe offer is 500.\r\nBob'
+
+  for (const kind of ['textarea', 'contenteditable'] as const) {
+    it(`keeps the draft in one piece in a ${kind}`, async () => {
+      const sent: string[] = []
+      const { field, input } = fakeField(kind, (key, shift, box) => {
+        if (key !== 'Enter' || shift) return true
+        sent.push(box.text)
+        box.text = ''
+        return false
+      })
+      await input.fill('e1', DRAFT)
+      expect(sent).toEqual([])
+      expect(field.text).toBe('Hi Ann,\nthe offer is 500.\nBob')
+    })
+  }
+
+  it('does not pick a suggestion that is open at the end of a line', async () => {
+    const { field, input } = fakeField('textarea', (key, _shift, box) => {
+      if (key !== 'Enter' || !box.text.endsWith('@bob')) return true
+      box.text = box.text.replace('@bob', '@BobbyTables ')
+      return false
+    })
+    await input.fill('e1', 'hi @bob\nthanks')
+    expect(field.text).toBe('hi @bob\nthanks')
+  })
+})
