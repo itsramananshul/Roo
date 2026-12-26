@@ -29,6 +29,7 @@ import {
   scopeDocumentReads,
 } from '../../agent/attachments'
 import { toChatErrorText } from '../../agent/chat-error'
+import { computerUseFlavor } from '../../agent/computer-use'
 import { formatUserMessage } from '../../agent/format-message'
 import {
   activeGoal,
@@ -49,6 +50,7 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
+import { plainEarlierReplies } from '../../agent/replayed-history'
 import {
   type AgentSession,
   type SessionStore,
@@ -1190,11 +1192,19 @@ export class ChatService {
 
     // Only the request copy is changed. session.agent.messages keeps everything
     // so it still persists to SQLite and renders in the client history; the
-    // model must not see replayed reasoning (see stripReasoningParts) or calls of
-    // tools it does not have.
+    // model must not see replayed reasoning (see stripReasoningParts), calls of
+    // tools it does not have, or another connection's ids and screenshots.
+    const { ownReplies } = session
+    const { toolNames } = session.agent
     const replayable = sanitizeMessagesForToolset(
-      filterValidMessages(session.agent.messages),
-      session.agent.toolNames,
+      plainEarlierReplies(filterValidMessages(session.agent.messages), {
+        isOwnReply: (message) => ownReplies?.has(message) === true,
+        nativeComputer:
+          toolNames.has('computer') &&
+          computerUseFlavor(agentConfig.provider, agentConfig.model) !==
+            undefined,
+      }),
+      toolNames,
     )
     const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
       stripReasoningParts(replayable),
@@ -1295,6 +1305,11 @@ export class ChatService {
             // instructions it never delivered must survive this rewrite.
             this.undeliveredSteers.get(request.conversationId) ?? [],
           )
+          const known = new Set(messagesBeforeTurn)
+          session.ownReplies ??= new WeakSet()
+          for (const message of session.agent.messages) {
+            if (!known.has(message)) session.ownReplies.add(message)
+          }
           updateMessages(session.agent.messages)
 
           // Only persist a turn that produced an assistant reply. A stream that
@@ -2227,6 +2242,9 @@ export class ChatService {
       outputFileAccess,
     }
     newSession.agent.messages = previousMessages
+    if (isDeepStrictEqual(session.modelConfig, newSession.modelConfig)) {
+      newSession.ownReplies = session.ownReplies
+    }
     this.deps.sessionStore.set(request.conversationId, newSession)
     return newSession
   }
