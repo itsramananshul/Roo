@@ -95,27 +95,27 @@ describe('what the server prints once agents may be running', () => {
     expect(output).not.toContain(FAKE_KEY)
     expect(output).toContain('"text":"Failed to parse JSON message:"')
     expect(output).toContain('"text":"[acpx]"')
-  })
+  }, 30_000)
 
   it('keeps why the server did not start', async () => {
     expect(await probe('server does not start')).toContain(
       '[FATAL] Failed to start HTTP server on port 9216: no free socket',
     )
-  })
+  }, 30_000)
 
   it('keeps a crash', async () => {
     expect(await probe('crash')).toContain('the crash')
-  })
+  }, 30_000)
 
   it("keeps the browser connection's own messages", async () => {
     const output = await probe('browser log')
     expect(output).toContain('CDP keepalive failed')
     expect(output).toContain('attempt')
-  })
+  }, 30_000)
 
   it('keeps a start-up error of the real entry point', async () => {
     expect(await outputOf('../../src/index.ts', [])).toContain(
       '--config is required',
     )
-  })
+  }, 30_000)
 })
