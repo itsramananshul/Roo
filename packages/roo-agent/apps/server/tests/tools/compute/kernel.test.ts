@@ -170,6 +170,17 @@ done
     expect(logged('cells.log').join()).not.toContain('late')
   })
 
+  it('keeps the new session when the access mode changes while code runs', async () => {
+    const old = answer(runPython({ code: 'loop' }, ctx))
+    const deadline = Date.now() + 5_000
+    while (logged('cells.log').length === 0 && Date.now() < deadline)
+      await Bun.sleep(10)
+    const full = { ...ctx, fullAccess: true }
+    expect(await answer(runPython({ code: 'a' }, full))).toContain('42')
+    expect(await old).toContain('killed by SIGKILL')
+    expect(await answer(runPython({ code: 'b' }, full))).toBe('Result:\n42')
+  })
+
   it('says why Python did not start, and the next call tries again', async () => {
     tell('die-at-start')
     const failed = await answer(runPython({ code: 'a' }, ctx))
