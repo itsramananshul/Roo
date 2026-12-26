@@ -163,6 +163,12 @@ describe('locator helpers', () => {
     expect(urlMatches('', 'https://anything.test/')).toBe(true)
   })
 
+  it('does not take an existing record for the page of a new one', () => {
+    const recorded = urlPatternOf('https://x.test/orders/new')
+    expect(urlMatches(recorded, 'https://x.test/orders/8812')).toBe(false)
+    expect(urlMatches(recorded, 'https://x.test/orders/new?from=1')).toBe(true)
+  })
+
   it('validates role and name, ignoring case and whitespace', () => {
     expect(
       matchesIdentity(

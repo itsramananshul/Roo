@@ -72,7 +72,11 @@ export function urlPatternOf(url: string | undefined): string {
   return `${parsed.origin}${path}`
 }
 
-/** True when `url` has the shape `pattern` recorded (an empty pattern matches anything). */
+/**
+ * True when `url` has the shape `pattern` recorded (an empty pattern matches
+ * anything). An id does not stand for a recorded word: a step recorded on
+ * `/orders/new` must not run on the existing order `/orders/8812`.
+ */
 export function urlMatches(pattern: string, url: string | undefined): boolean {
   if (!pattern) return true
   const current = urlPatternOf(url)
@@ -81,7 +85,7 @@ export function urlMatches(pattern: string, url: string | undefined): boolean {
   const b = current.split('/')
   return (
     a.length === b.length &&
-    a.every((segment, i) => segment === '*' || b[i] === '*' || segment === b[i])
+    a.every((segment, i) => segment === '*' || segment === b[i])
   )
 }
 
