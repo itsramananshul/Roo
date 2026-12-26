@@ -92,7 +92,7 @@ export interface AgentSession {
    * reach the model at its next step and are merged back into durable history
    * when the turn finishes, so a steer survives the run it interrupted.
    */
-  steered?: string[]
+  steered?: { id: string; text: string }[]
 }
 
 export class SessionStore {

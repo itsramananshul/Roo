@@ -91,6 +91,10 @@ export interface ResumeNoteOptions {
    * stored, so a resumed turn runs without them.
    */
   droppedCustomMcpServers?: readonly string[]
+  /** The agent finds the request nowhere else, so it is quoted in full. */
+  requestUnsaved?: boolean
+  /** What the user sent since, which the agent may not have seen. */
+  added?: readonly string[]
 }
 
 /**
@@ -103,8 +107,17 @@ export function resumeAfterRestartMessage(
   options: ResumeNoteOptions = {},
 ): string {
   const dropped = options.droppedCustomMcpServers ?? []
+  const added = options.added ?? []
+  const request = options.requestUnsaved
+    ? userRequest.trim()
+    : quoteRequest(userRequest)
   return [
-    `[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: "${quoteRequest(userRequest)}"]`,
+    `[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: "${request}"]`,
+    ...(added.length > 0
+      ? [
+          `Since that request the user also sent you this, in this order. You may not have seen all of it. Where it differs from the request, it counts:\n${added.map((text) => `"${text}"`).join('\n')}`,
+        ]
+      : []),
     'The browser may have restarted too: tabs you opened may be gone or have new ids, and pages may have reloaded or lost what you typed. Before doing anything else, re-check the current state: list the tabs and look at the page you were working in.',
     'Tabs you were working in that are still open on the same page are yours again and show as yours in the tab list: continue in them rather than opening new ones. Any other tab belongs to the user, even one that looks like yours.',
     ...(dropped.length > 0

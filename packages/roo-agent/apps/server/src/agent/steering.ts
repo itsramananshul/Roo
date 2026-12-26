@@ -47,10 +47,10 @@ export function appendSteerModelMessages(
  * user message that opened the current turn (`anchorId`), so they stay in the
  * turn they belong to. Without an anchor they follow the latest user message.
  */
-export function insertSteerMessages<T extends { role: string; id?: string }>(
+export function insertSteerMessages<T extends { role: string; id?: string }, S>(
   messages: T[],
-  steered: readonly string[],
-  make: (text: string) => T,
+  steered: readonly S[],
+  make: (steer: S) => T,
   anchorId?: string,
 ): T[] {
   if (steered.length === 0) return messages
@@ -70,7 +70,7 @@ export function insertSteerMessages<T extends { role: string; id?: string }>(
   }
   return [
     ...messages.slice(0, insertAt),
-    ...steered.map((text) => make(text)),
+    ...steered.map(make),
     ...messages.slice(insertAt),
   ]
 }
