@@ -735,3 +735,81 @@ describe('radio buttons without a value attribute', () => {
     expect(back.status).toBe('mismatch')
   })
 })
+
+describe('boxes without a label of their own', () => {
+  const labelsOf = (body: string) =>
+    fieldsOf(`<html><body>${body}</body></html>`).map((field) => field.label)
+  const valuesOf = (body: string, data: Record<string, string>) =>
+    buildFillPlan(
+      fieldsOf(`<html><body>${body}</body></html>`),
+      factsFromData(data),
+    ).entries.map((item) => item.value)
+
+  it('do not take the heading over several boxes as their label', () => {
+    const boxes =
+      '<input placeholder="First name"><input placeholder="City"><input placeholder="Postcode">'
+    const data = {
+      'first name': 'Ada',
+      city: 'London',
+      address: '12 Main St',
+      postcode: 'N1 1AA',
+    }
+    for (const form of [
+      `<form><h2>Shipping address</h2>${boxes}</form>`,
+      `<form><div><h2>Shipping address</h2></div><div>${boxes}</div></form>`,
+      `<form><p>Shipping address</p>${boxes}</form>`,
+    ])
+      expect(valuesOf(form, data)).toEqual(['Ada', 'London', 'N1 1AA'])
+  })
+
+  it('do not take the label of the box before them', () => {
+    const data = { 'first name': 'Ada', 'last name': 'Lovelace' }
+    for (const form of [
+      '<div><label for="f">First name</label><input id="f"></div><div><input placeholder="Last name"></div>',
+      '<div><label>First name <input></label><input placeholder="Last name"></div>',
+      '<div><span>First name</span><input><input placeholder="Last name"></div>',
+    ])
+      expect(valuesOf(form, data)).toEqual(['Ada', 'Lovelace'])
+  })
+
+  it('take a label that floats behind them', () => {
+    expect(
+      labelsOf(
+        '<div><input><label>First name</label></div><div><input><label>Last name</label></div>',
+      ),
+    ).toEqual(['First name', 'Last name'])
+    const [answer] = fieldsOf(
+      '<html><body><div><input type="radio" name="a"><label>Yes</label><input type="radio" name="a"><label>No</label></div></body></html>',
+    )
+    expect(answer.options?.map((option) => option.label)).toEqual(['Yes', 'No'])
+  })
+
+  it('leave the heading of a question to its radio buttons', () => {
+    expect(
+      labelsOf(
+        '<h3>Contact by</h3><div><label><input type="radio" name="q1" value="a">Phone</label></div><div><label><input type="radio" name="q1" value="b">Post</label></div><h3>Note</h3><input>',
+      ),
+    ).toEqual(['Contact by', 'Note'])
+  })
+
+  it('keep the text or heading that stands before them alone', () => {
+    expect(
+      labelsOf(
+        '<div><label for="c">Country</label><div id="c"><input placeholder="Select"></div></div><div><div>Email</div><input placeholder="you@example.com"></div><div><div>City</div><div><input></div></div><h3>Your phone</h3><input><h3>Company</h3><input><h3>Address</h3><table><tr><td>Street</td><td><input></td><td>Postcode</td><td><input></td></tr></table>',
+      ),
+    ).toEqual([
+      'Country',
+      'Email',
+      'City',
+      'Your phone',
+      'Company',
+      'Street',
+      'Postcode',
+    ])
+    expect(
+      fieldsOf(
+        '<html><body><div><span>Yes</span><input type="radio" name="a"><span>No</span><input type="radio" name="a"></div></body></html>',
+      )[0].options?.map((option) => option.label),
+    ).toEqual(['Yes', 'No'])
+  })
+})
