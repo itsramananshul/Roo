@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { DatabaseNotice } from '@roo/shared/types/database-notice'
+import type { ReplacedDatabaseNotice } from '@roo/shared/types/database-notice'
 import { logger } from '../../logger'
 import {
   isDamaged,
@@ -281,7 +281,12 @@ function replaceNow(options: ReplaceOptions): boolean {
         .map((end) => ({ from: dbPath + end, to: kept + end })),
       replacement: { from: files.fresh, to: dbPath },
       fingerprint: before,
-      notice: { id: crypto.randomUUID(), keptFile: kept, ...result },
+      notice: {
+        kind: 'replaced',
+        id: crypto.randomUUID(),
+        keptFile: kept,
+        ...result,
+      },
     }
     swapFiles(plan, files.plan)
     return true
@@ -296,7 +301,7 @@ function replaceNow(options: ReplaceOptions): boolean {
 function fillNewDatabase(
   options: ReplaceOptions,
   limits: { savedAt: number; patience: Patience },
-): Pick<DatabaseNotice, 'chats' | 'cutShort' | 'complete'> {
+): Pick<ReplacedDatabaseNotice, 'chats' | 'cutShort' | 'complete'> {
   const { copy, fresh } = workFiles(options.dbPath)
   for (const end of ['', ...COMPANIONS]) rmSync(fresh + end, { force: true })
   const target = new Database(fresh)

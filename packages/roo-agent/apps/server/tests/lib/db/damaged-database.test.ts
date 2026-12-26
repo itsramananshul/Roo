@@ -424,6 +424,7 @@ describe('a damaged database', () => {
         replacement: { from: join(work, 'new.sqlite'), to: dbPath },
         fingerprint: '',
         notice: {
+          kind: 'replaced',
           id: 'a',
           keptFile: kept,
           chats: 40,
@@ -572,7 +573,8 @@ describe('a database that is not damaged stays where it is', () => {
       db.sqlite.close()
     }
     expect(keptFiles(dir)).toEqual([])
-    expect(readNotice(dir)).toBeNull()
+    // About the chat (see damaged-chat.test.ts), not about the database.
+    expect(readNotice(dir)).toMatchObject({ kind: 'chat' })
   })
 
   it('locked by another process', async () => {
@@ -583,7 +585,7 @@ describe('a database that is not damaged stays where it is', () => {
     )
     expect(() => void open({ dbPath })).toThrow(/locked/)
     expectUntouched(dir)
-  })
+  }, 60_000) // Roo waits half a minute for the other one.
 
   it('really damaged, but open in a second Roo', async () => {
     const { dbPath, dir } = makeDatabase()

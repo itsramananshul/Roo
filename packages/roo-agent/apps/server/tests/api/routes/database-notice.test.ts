@@ -12,6 +12,7 @@ import { createDatabaseNoticeRoutes } from '../../../src/api/routes/database-not
 import { noticePath } from '../../../src/lib/db/damaged/notice'
 
 const notice = {
+  kind: 'replaced' as const,
   id: 'first',
   keptFile: '/data/roo-damaged-2026-12-26-014530.sqlite',
   chats: 3,
