@@ -50,6 +50,11 @@ export function watchChangesSince(state: WatchPollState, now: number): number {
   return Math.max(0, state.cursor - WATCH_CHANGE_OVERLAP_MS)
 }
 
+/** A time in the future means the clock was set back, so it does not count. */
+function notifiedRecently(at: number, localNow: number): boolean {
+  return at <= localNow && localNow - at < WATCH_NOTIFY_INTERVAL_MS
+}
+
 export function planWatchNotifications(input: {
   state: WatchPollState
   changes: readonly PageWatchChange[]
@@ -69,9 +74,7 @@ export function planWatchNotifications(input: {
     for (const change of fresh) {
       if (!change.notify) continue
       const last = state.lastNotifiedAt[change.watchId]
-      if (last !== undefined && localNow - last < WATCH_NOTIFY_INTERVAL_MS) {
-        continue
-      }
+      if (last !== undefined && notifiedRecently(last, localNow)) continue
       const current = latestByWatch.get(change.watchId)
       if (!current || change.checkedAt >= current.checkedAt) {
         latestByWatch.set(change.watchId, change)
@@ -101,7 +104,7 @@ export function planWatchNotifications(input: {
 
   const lastNotifiedAt: Record<string, number> = {}
   for (const [watchId, at] of Object.entries(state.lastNotifiedAt)) {
-    if (localNow - at < WATCH_NOTIFY_INTERVAL_MS) lastNotifiedAt[watchId] = at
+    if (notifiedRecently(at, localNow)) lastNotifiedAt[watchId] = at
   }
   for (const change of notifying) lastNotifiedAt[change.watchId] = localNow
 

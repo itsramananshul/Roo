@@ -75,6 +75,15 @@ describe('page watch notifications', () => {
     expect(third.notification?.kind).toBe('single')
   })
 
+  it('still notifies after the clock is set back', () => {
+    const wrongClock = 365 * 24 * 60 * MINUTE
+    const first = poll(started, [change('c1', 'w1', wrongClock)], wrongClock)
+    expect(first.notification?.kind).toBe('single')
+
+    const second = poll(first.next, [change('c2', 'w1', MINUTE)], MINUTE)
+    expect(second.notification?.kind).toBe('single')
+  })
+
   it('groups changes to several watches in one poll into one notification', () => {
     const { notification } = poll(
       started,
