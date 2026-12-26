@@ -36,7 +36,12 @@ import type { AcpAgentDefinition } from '../agent-types'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { type AcpAgentPolicy, buildAcpAgentPolicy } from './acp-agent-policy'
 import { ensureAcpWorkspace } from './roo-instructions'
-import { describeStartFailure } from './start-failure'
+import {
+  agentErrorLog,
+  describeStartFailure,
+  isStartFailure,
+  type StartFailureContext,
+} from './start-failure'
 
 export interface AcpAgentRuntimeOptions {
   serverPort: number
@@ -298,6 +303,7 @@ export class AcpAgentRuntime {
     }
     this.activeTurns.add(sessionKey)
 
+    const startContext = startFailureContext(input.agent)
     let createdSession = false
     let streamStarted = false
 
@@ -391,9 +397,9 @@ export class AcpAgentRuntime {
           logger.error('ACP agent stream failed', {
             agentId: input.agent.id,
             conversationId: input.conversationId,
-            error: error instanceof Error ? error.message : String(error),
+            ...agentErrorLog(error, startContext),
           })
-          return acpUiErrorMessage(error)
+          return acpUiErrorMessage(error, startContext)
         },
       })
       streamStarted = true
@@ -411,19 +417,18 @@ export class AcpAgentRuntime {
       if (createdSession) {
         await this.close(input.agent.id, input.conversationId).catch(() => {})
       }
+      const isOwnError =
+        error instanceof AcpAgentModelError ||
+        error instanceof AcpAgentPreparationError
       logger.error('ACP agent preparation failed', {
         agentId: input.agent.id,
         conversationId: input.conversationId,
-        error: error instanceof Error ? error.message : String(error),
+        ...(isOwnError
+          ? { error: error.message }
+          : agentErrorLog(error, startContext)),
       })
       throw new AcpAgentPreparationError(
-        error instanceof AcpAgentModelError ||
-          error instanceof AcpAgentPreparationError
-          ? error.message
-          : describeStartFailure(error, {
-              agentName: input.agent.name,
-              workingDirectory: input.agent.workingDirectory,
-            }),
+        isOwnError ? error.message : describeStartFailure(error, startContext),
       )
     } finally {
       if (!streamStarted) this.activeTurns.delete(sessionKey)
@@ -527,7 +532,7 @@ export class AcpAgentRuntime {
           sendStart: false,
           onError: (error) => {
             turnError = error
-            return acpUiErrorMessage(error)
+            return acpUiErrorMessage(error, startFailureContext(input.agent))
           },
         }),
       )
@@ -841,7 +846,7 @@ export class AcpAgentRuntime {
         .catch((error) => {
           logger.warn('Failed to close evicted ACP session', {
             sessionKey,
-            error: error instanceof Error ? error.message : String(error),
+            ...agentErrorLog(error),
           })
         })
         .finally(() => {
@@ -940,7 +945,7 @@ export class AcpAgentRuntime {
       void session.provider.close('idle').catch((error) => {
         logger.warn('Failed to close idle ACP session', {
           sessionKey,
-          error: error instanceof Error ? error.message : String(error),
+          ...agentErrorLog(error),
         })
       })
     }, this.idleTimeoutMs)
@@ -1514,7 +1519,7 @@ async function applyReasoningEffort(
       agentId: agent.id,
       adapter: agent.type,
       reasoningEffort: agent.reasoningEffort,
-      error: error instanceof Error ? error.message : String(error),
+      ...agentErrorLog(error),
     })
   }
 }
@@ -1548,7 +1553,7 @@ async function applyRequestedModel(
     statusKnown = false
     logger.warn('ACP model status was unavailable', {
       modelId,
-      error: error instanceof Error ? error.message : String(error),
+      ...agentErrorLog(error),
     })
   }
   if (statusKnown && !models) return
@@ -1558,7 +1563,7 @@ async function applyRequestedModel(
   } catch (error) {
     logger.warn('ACP model switch was rejected', {
       modelId,
-      error: error instanceof Error ? error.message : String(error),
+      ...agentErrorLog(error),
     })
     throw new AcpAgentModelError(modelId, { cause: error })
   }
@@ -1622,7 +1627,15 @@ function latestUserTurn(messages: UIMessage[]): UIMessage[] {
   return []
 }
 
-function acpUiErrorMessage(error: unknown): string {
+function startFailureContext(agent: AcpAgentDefinition): StartFailureContext {
+  return { agentName: agent.name, workingDirectory: agent.workingDirectory }
+}
+
+function acpUiErrorMessage(
+  error: unknown,
+  context: StartFailureContext,
+): string {
+  if (isStartFailure(error)) return describeStartFailure(error, context)
   return error instanceof AcpxError
     ? error.message
     : 'The ACP agent failed to respond.'
