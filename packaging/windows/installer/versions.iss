@@ -376,7 +376,11 @@ begin
   if Result then Exit;
   Old := FreeFolder(App, 'roo-old');
   if not CreateDir(Old) then Exit;
-  FileCopy(Kept + '\' + NewFileList, Old + '\' + FileList, False);
+  // On a full disk the list cannot be copied, but it can be moved.
+  if not FileCopy(Kept + '\' + NewFileList, Old + '\' + FileList, False) then begin
+    DeleteFile(Old + '\' + FileList);
+    RenameFile(Kept + '\' + NewFileList, Old + '\' + FileList);
+  end;
   for I := 0 to PartCount - 1 do begin
     Name := '\' + RooPart(I);
     // What stands in the place of a moved folder is the unfinished new version.

@@ -415,7 +415,13 @@ static class RooLauncher
             string old = Path.Combine(here, "roo-old-" + n);
             Directory.CreateDirectory(old);
             // Which of the files in roo-old-N are Roo's, for the next Setup.
-            if (File.Exists(Path.Combine(kept, "new-files.txt"))) File.Copy(Path.Combine(kept, "new-files.txt"), Path.Combine(old, "roo-files.txt"));
+            string list = Path.Combine(kept, "new-files.txt"), listCopy = Path.Combine(old, "roo-files.txt");
+            if (File.Exists(list))
+            {
+                // On a full disk it cannot be copied, but it can be moved.
+                try { File.Copy(list, listCopy); }
+                catch (Exception) { File.Delete(listCopy); File.Move(list, listCopy); }
+            }
             foreach (string part in new[] { "browser", "server", "extension", "app" })
             {
                 string from = Path.Combine(kept, part), to = Path.Combine(here, part);
@@ -427,9 +433,9 @@ static class RooLauncher
             if (File.Exists(previous) && !SameFile(previous, self))
             {
                 // A running program can't be replaced, but it can be renamed.
-                File.Copy(previous, self + ".new", true);
+                // Renaming also works on a full disk.
                 File.Move(self, Path.Combine(old, "Roo.exe"));
-                try { File.Move(self + ".new", self); }
+                try { File.Move(previous, self); }
                 catch (Exception) { File.Move(Path.Combine(old, "Roo.exe"), self); throw; }
             }
             File.Delete(marks[0]);
