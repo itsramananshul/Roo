@@ -62,6 +62,21 @@ describe('checkUrlEligibility', () => {
     })
   })
 
+  it('honours a site name typed with accents or non-Latin letters', () => {
+    const settings = {
+      excludedDomains: normalizeDomainList(['Bücher.de', 'пример.рф']),
+      pausedHosts: [],
+    }
+    for (const url of ['https://www.bücher.de/konto', 'https://пример.рф/']) {
+      expect(checkUrlEligibility(url, settings)).toMatchObject({
+        ok: false,
+        reason: 'excluded-domain',
+      })
+    }
+    // The list keeps showing what the user typed.
+    expect(settings.excludedDomains).toEqual(['bücher.de', 'пример.рф'])
+  })
+
   it('does not treat a lookalike as a subdomain', () => {
     expect(
       checkUrlEligibility('https://notchase.com/blog', defaults),

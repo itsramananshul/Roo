@@ -16,6 +16,7 @@
  * to it or remove any entry from Settings > Memory.
  */
 
+import { domainToASCII } from 'node:url'
 import { isReservedWatchTarget } from '../watches/watch-input'
 
 /**
@@ -110,9 +111,15 @@ export function normalizeDomainList(entries: readonly string[]): string[] {
   return out
 }
 
-/** True when `host` is `suffix` or one of its subdomains. */
+/**
+ * True when `host` is `suffix` or one of its subdomains. Hosts come from URLs,
+ * which spell "bücher.de" as "xn--bcher-kva.de", so a suffix typed with
+ * non-ASCII letters is compared in that form.
+ */
 export function hostMatchesSuffix(host: string, suffix: string): boolean {
-  return host === suffix || host.endsWith(`.${suffix}`)
+  const ascii = /[^\x20-\x7e]/.test(suffix) ? domainToASCII(suffix) : suffix
+  if (!ascii) return false
+  return host === ascii || host.endsWith(`.${ascii}`)
 }
 
 /** The lowercased hostname of an http(s) URL, without a trailing dot. */
