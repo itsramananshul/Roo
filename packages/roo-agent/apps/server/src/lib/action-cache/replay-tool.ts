@@ -211,7 +211,11 @@ export function createPlaybookReplayTool(
       // Replay drives the page itself; it is not recorded as model steps.
       recording?.replay(target.scope, startAt)
       let healUsed = false
-      const driver = createCdpReplayDriver(ctx.session, args.page, ctx.signal)
+      const notices: string[] = []
+      const driver = createCdpReplayDriver(ctx.session, args.page, {
+        call: ctx,
+        onNotice: (notice) => notices.push(notice),
+      })
       const outcome = await replayActions(
         entries.map((entry) => entry.action),
         driver,
@@ -258,8 +262,9 @@ export function createPlaybookReplayTool(
       // A replay the user cut short stops as well, but nobody continues it.
       if (outcome.stoppedAt && !ctx.signal?.aborted) {
         const { index, reason } = outcome.stoppedAt
-        // After a dialog the stored steps go on as they are.
-        if (reason !== 'dialog' && (reason !== 'needs_model' || healUsed)) {
+        // After a dialog or a refused repeat the stored steps stay as they are.
+        const keepsSteps = reason === 'dialog' || reason === 'refused'
+        if (!keepsSteps && (reason !== 'needs_model' || healUsed)) {
           recording?.resumeAt(target, index, {
             // Only this one is followed by "call playbook_replay again".
             oneStep: reason === 'needs_value',
@@ -268,6 +273,7 @@ export function createPlaybookReplayTool(
       }
       return replayResult(target.label, target.scope, entries.length, outcome, {
         healAttempted: healUsed,
+        notices,
       })
     },
   })
@@ -340,7 +346,11 @@ async function replayRecipe(
       `resumeFrom ${args.resumeFrom} is past the last step of recipe "${recipe.id}" (${entries.length}).`,
     )
   }
-  const driver = createCdpReplayDriver(ctx.session, args.page, ctx.signal)
+  const notices: string[] = []
+  const driver = createCdpReplayDriver(ctx.session, args.page, {
+    call: ctx,
+    onNotice: (notice) => notices.push(notice),
+  })
   const first = entries[startAt]?.action
   if (first && first.kind !== 'navigate') {
     const here = originOf(await driver.currentUrl())
@@ -371,7 +381,8 @@ async function replayRecipe(
   await deps.recipes
     .recordOutcome(recipe.id, recipeOutcome(outcome, heldBack))
     .catch(() => undefined)
-  return recipeResult(recipe, scope, actions, outcome, heldBack ? submitAt : -1)
+  const stopAt = heldBack ? submitAt : -1
+  return recipeResult(recipe, scope, actions, outcome, stopAt, notices)
 }
 
 function recipeOutcome(
@@ -380,8 +391,11 @@ function recipeOutcome(
 ): RecipeOutcome {
   if (heldBack) return 'used'
   if (outcome.completed) return 'success'
-  const reason = outcome.stoppedAt?.reason
-  return reason === 'needs_value' || reason === 'dialog' ? 'used' : 'failure'
+  // The recipe still fits the site when only a value or an answer is missing.
+  return outcome.stoppedAt?.reason === 'needs_model' ||
+    outcome.stoppedAt?.reason === 'failed'
+    ? 'failure'
+    : 'used'
 }
 
 /** The tool result of a recipe replay: what ran, and what is left. */
@@ -391,12 +405,14 @@ function recipeResult(
   actions: readonly CachedAction[],
   outcome: ReplayOutcome,
   submitAt: number,
+  notices: readonly string[],
 ): ToolResult {
   const stopped = outcome.stoppedAt
   const submitAction = submitAt === -1 ? undefined : actions[submitAt]
   const lines = [
     `Reused steps from a previous visit to ${recipe.origin} (recipe "${recipe.id}"):`,
     ...stepLines(outcome.steps),
+    ...notices,
   ]
   const structured = {
     replay: {
@@ -460,11 +476,12 @@ function replayResult(
   scopeKey: string,
   total: number,
   outcome: ReplayOutcome,
-  options: { healAttempted: boolean },
+  options: { healAttempted: boolean; notices: readonly string[] },
 ): ToolResult {
   const lines = [
     `Replayed ${label} from the action cache:`,
     ...stepLines(outcome.steps),
+    ...options.notices,
   ]
   const structured = {
     replay: {
@@ -495,8 +512,8 @@ function replayResult(
   if (!stopped) return textResult(lines.join('\n'), structured)
   const step = stopped.index + 1
   const what = describeStopped(stopped)
-  if (stopped.reason === 'dialog') {
-    lines.push(dialogLine(stopped, total))
+  if (stopped.reason === 'dialog' || stopped.reason === 'refused') {
+    lines.push(goOnLine(stopped, total))
   } else if (stopped.reason === 'needs_model' && !options.healAttempted) {
     lines.push(
       `Stopped at step ${step} (${what}): ${stopped.detail}.`,
@@ -514,22 +531,25 @@ function replayResult(
   return textResult(lines.join('\n'), structured)
 }
 
-/** What to do about a dialog, and where the replay goes on after it. */
-function dialogLine(
+/** After a dialog or a refused repeat: what happened, and where to go on. */
+function goOnLine(
   stopped: NonNullable<ReplayOutcome['stoppedAt']>,
   total: number,
   target = '',
 ): string {
   const step = stopped.index + 1
-  const next = stopped.done ? step + 1 : step
-  const happened = stopped.done
-    ? `Step ${step} (${describeStopped(stopped)}) was done and a dialog is open, so replay stopped. Do not do step ${step} again.`
-    : `Stopped before step ${step} (${describeStopped(stopped)}): a dialog is open.`
-  const goOn =
+  const what = `step ${step} (${describeStopped(stopped)})`
+  const resumeAt = (next: number) =>
     next > total
       ? 'That was the last step.'
       : `Then call playbook_replay with ${target}resumeFrom=${next} to continue.`
-  return `${happened} ${stopped.detail} Answer it as the task needs and check the page. ${goOn}`
+  if (stopped.reason === 'refused') {
+    return `Stopped before ${what}: ${stopped.detail} Do not start the replay over. When it is certain that this step was done, go on after it. ${resumeAt(step + 1)}`
+  }
+  const answer = `${stopped.detail} Answer it as the task needs and check the page.`
+  return stopped.done
+    ? `Replay did ${what} and stopped, because a dialog is open. Do not do step ${step} again. ${answer} ${resumeAt(step + 1)}`
+    : `Stopped before ${what}: a dialog is open. ${answer} ${resumeAt(step)}`
 }
 
 /** A placeholder step (typed text the recipe did not keep), explained. */

@@ -7,12 +7,7 @@ import {
 } from '../action-cache/locator'
 import type { ToolResponse } from '../response'
 import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
-import {
-  probeCommitTarget,
-  runLedgered,
-  stricterModeRefusal,
-  tabClosedRefusal,
-} from './act-commit-guard'
+import { probeCommitTarget, runLedgeredCall } from './act-commit-guard'
 import { fieldReadback } from './act-field-readback'
 import { takeActTurn } from './act-queue'
 import type { DiffDetail } from './diff-format'
@@ -207,26 +202,12 @@ async function actOnPage(
   let outcome: ActUiOutcome<ToolResult | undefined>
   let ledgerNotice: string | undefined
   if (commit && ctx.actionLedger) {
-    const ledgered = await runLedgered(
+    const ledgered = await runLedgeredCall(
+      ctx,
       ctx.actionLedger,
-      ctx.caller?.id ?? LOCAL_CALLER_ID,
+      args.page,
       commit,
-      {
-        kind: args.kind,
-        repeat: args.repeat,
-        attended: ctx.attended,
-        fullAccess: ctx.fullAccess,
-        signal: ctx.signal,
-        calledOff: async () => {
-          if (!(await ctx.session.pages.refresh(args.page))) {
-            return tabClosedRefusal(args.kind, commit)
-          }
-          const mode = ctx.stricterAccessMode?.()
-          return mode
-            ? stricterModeRefusal(args.kind, commit, mode, ctx.attended)
-            : undefined
-        },
-      },
+      { kind: args.kind, repeat: args.repeat },
       async (lastLook) => {
         const value = await perform(lastLook)
         return { value, ran: dispatchedBy(value, env) }
@@ -297,9 +278,6 @@ async function aimKeys(
   }
   return undefined
 }
-
-/** Ledger owner for in-process calls that carry no caller. */
-const LOCAL_CALLER_ID = 'local'
 
 /**
  * Whether an act outcome dispatched its input, for the action ledger: a

@@ -1,10 +1,17 @@
 import { waitForLoad } from '@roo/browser-core/core/navigation'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { probeCommitTarget, runLedgeredCall } from '../tools/act-commit-guard'
+import type { ToolContext } from '../tools/framework'
 import { formatDialogNote, pageUiOf, raceDialog } from '../tools/page-ui-notes'
 import { selectInControl } from '../tools/select-widget'
+import type { CachedAction } from './cached-action'
 import { captureLocator, type LocatorBundle, liveIdentity } from './locator'
-import type { LocateStrategy, ReplayDriver } from './replay'
+import {
+  type LocateStrategy,
+  type ReplayDriver,
+  ReplayRefusedError,
+} from './replay'
 import { LIVE_ROW_FN, type LiveRow, rowTargetsExpression } from './row'
 
 /**
@@ -12,6 +19,8 @@ import { LIVE_ROW_FN, type LiveRow, rowTargetsExpression } from './row'
  * page's main document (cross-site frames are out of reach of a selector
  * evaluated there) and actions go through the same Input layer `act` uses,
  * so a replayed click is the same trusted mouse event an agent's click is.
+ * With an action ledger, a step that orders, pays, sends or deletes is written
+ * down like an act call, and one this conversation already did is refused.
  */
 
 const MAX_CANDIDATES = 5
@@ -90,8 +99,15 @@ async function elementsAndRows(
 export function createCdpReplayDriver(
   session: BrowserSession,
   pageId: number,
-  signal?: AbortSignal,
+  options: {
+    /** The replaying tool call; its ledger notes the steps that commit. */
+    call?: ToolContext
+    /** Takes what the model must hear about a step that ran. */
+    onNotice?: (notice: string) => void
+  } = {},
 ): ReplayDriver {
+  const { call, onNotice } = options
+  const signal = call?.signal
   const pageSession = async () =>
     (await session.pages.getSession(pageId)).session
   const input = () => session.input(pageId)
@@ -104,6 +120,55 @@ export function createCdpReplayDriver(
     const href = evaluated.result?.value
     return typeof href === 'string' ? href : session.pages.getInfo(pageId)?.url
   }
+  const act = async (action: CachedAction, backendNodeId?: number) => {
+    const id = backendNodeId as number
+    switch (action.kind) {
+      case 'navigate':
+        await session.nav(pageId).goto(action.url ?? 'about:blank', { signal })
+        return
+      case 'press':
+        await input().press(action.key ?? '')
+        return
+      case 'type':
+        await input().type(action.value ?? '')
+        return
+      case 'click':
+        await input().clickBackendNode(id)
+        return
+      case 'fill':
+        await input().fillBackendNode(id, action.value ?? '', {
+          clear: !action.append,
+        })
+        return
+      case 'select': {
+        const outcome = await selectInControl(
+          await pageSession(),
+          { press: (key) => input().press(key) },
+          id,
+          action.value ?? '',
+        )
+        if (!outcome.ok) throw new Error(`${outcome.code}: ${outcome.message}`)
+        return
+      }
+      case 'check':
+        await input().checkBackendNode(id)
+        return
+      case 'uncheck':
+        await input().uncheckBackendNode(id)
+        return
+      case 'hover':
+        await input().hoverBackendNode(id)
+        return
+      case 'focus':
+        if (!action.forKeys) {
+          await input().focusBackendNode(id)
+        } else if ((await input().focusBackendNodeForKeys(id)) === 'active') {
+          throw new Error('this element does not take the keyboard any more')
+        }
+        return
+    }
+  }
+
   return {
     currentUrl,
     async candidates(bundle, strategy) {
@@ -153,56 +218,35 @@ export function createCdpReplayDriver(
       )
     },
     async perform(action, backendNodeId, onInput) {
-      const id = backendNodeId as number
-      onInput?.()
-      switch (action.kind) {
-        case 'navigate':
-          await session
-            .nav(pageId)
-            .goto(action.url ?? 'about:blank', { signal })
-          return
-        case 'press':
-          await input().press(action.key ?? '')
-          return
-        case 'type':
-          await input().type(action.value ?? '')
-          return
-        case 'click':
-          await input().clickBackendNode(id)
-          return
-        case 'fill':
-          await input().fillBackendNode(id, action.value ?? '', {
-            clear: !action.append,
-          })
-          return
-        case 'select': {
-          const outcome = await selectInControl(
-            await pageSession(),
-            { press: (key) => input().press(key) },
-            id,
-            action.value ?? '',
-          )
-          if (!outcome.ok)
-            throw new Error(`${outcome.code}: ${outcome.message}`)
-          return
-        }
-        case 'check':
-          await input().checkBackendNode(id)
-          return
-        case 'uncheck':
-          await input().uncheckBackendNode(id)
-          return
-        case 'hover':
-          await input().hoverBackendNode(id)
-          return
-        case 'focus':
-          if (!action.forKeys) {
-            await input().focusBackendNode(id)
-          } else if ((await input().focusBackendNodeForKeys(id)) === 'active') {
-            throw new Error('this element does not take the keyboard any more')
-          }
-          return
+      const ledger = call?.actionLedger
+      const commit = ledger
+        ? await probeCommitTarget(session, pageId, { ...action, backendNodeId })
+        : undefined
+      if (!call || !ledger || !commit) {
+        onInput?.()
+        return act(action, backendNodeId)
       }
+      const ledgered = await runLedgeredCall(
+        call,
+        ledger,
+        pageId,
+        commit,
+        { kind: action.kind },
+        async (lastLook) => {
+          await lastLook()
+          onInput?.()
+          const race = await raceDialog(pageUiOf(session), pageId, () =>
+            act(action, backendNodeId),
+          )
+          const ran = race.kind === 'dialog' ? 'unconfirmed' : true
+          return { value: undefined, ran }
+        },
+      )
+      if ('refused' in ledgered) {
+        const [first] = ledgered.refused.content
+        throw new ReplayRefusedError(first?.type === 'text' ? first.text : '')
+      }
+      if (ledgered.notice) onNotice?.(ledgered.notice)
     },
     async settle() {
       await new Promise((resolve) => setTimeout(resolve, SETTLE_START_MS))
