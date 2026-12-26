@@ -131,20 +131,24 @@ function fixture(rows = new Map<string, any>()) {
     } as never,
     serverPort: 9100,
     acpAgentStore: {
-      get: async () => ({
-        id: AGENT_ID,
-        name: 'Claude Code',
-        type: 'claude',
-        workingDirectory: '/tmp',
-        createdAt: 1,
-        updatedAt: 1,
-      }),
+      get: async (id: string) =>
+        deletedAgents.has(id)
+          ? null
+          : {
+              id: AGENT_ID,
+              name: 'Claude Code',
+              type: 'claude',
+              workingDirectory: '/tmp',
+              createdAt: 1,
+              updatedAt: 1,
+            },
     } as never,
     acpRuntime: {
       // Finishes the way AcpAgentRuntime does: over the real SDK stream, which
       // always reports a reply, even one with nothing in it.
       async stream(input: AcpAgentStreamInput) {
         const outcome = acpOutcome
+        acpPrompts.push(JSON.stringify(input.messages))
         if (outcome.busy) throw new AcpAgentSessionBusyError()
         const id = crypto.randomUUID()
         return createUIMessageStream<UIMessage>({
@@ -242,6 +246,9 @@ function fixture(rows = new Map<string, any>()) {
   return { rows, runs, service, native, acp }
 }
 
+/** What a CLI agent was sent for each turn, in order. */
+const acpPrompts: string[] = []
+const deletedAgents = new Set<string>()
 /** Makes reading a saved conversation fail. */
 let readFails = false
 let acpOutcome: {
@@ -267,6 +274,8 @@ beforeEach(() => {
   acpOutcome = { text: 'done' }
   builtWith.length = 0
   prompts.length = 0
+  acpPrompts.length = 0
+  deletedAgents.clear()
   readFails = false
   cannotStart = false
 })
@@ -439,6 +448,57 @@ describe('a conversation continued on another agent and opened again', () => {
       'user: three',
       'assistant: ok',
     ])
+  })
+})
+
+describe('a conversation whose agent was deleted', () => {
+  const said = [
+    'user: read my notes',
+    'assistant: Milk',
+    'user: and the eggs?',
+    'assistant: ok',
+    'user: thanks',
+    'assistant: ok',
+  ]
+
+  it('is continued by a model that knows what was said', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, claudeRow(id))
+    deletedAgents.add(AGENT_ID)
+
+    await f.native(id, 'and the eggs?')
+    await f.service.deleteSession(id)
+    await f.native(id, 'thanks')
+
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt).toContain('User: read my notes')
+      expect(prompt).toContain('Assistant: Milk')
+      // The old agent's tool calls would make a model provider refuse.
+      expect(prompt).not.toContain('toolu_1')
+    }
+    // Every message stays as it was, with its tools, and none is added.
+    expect(transcript(f.rows.get(id))).toEqual(said)
+    expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual(said)
+  })
+
+  it('is continued by another agent that knows what was said', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, { ...claudeRow(id), agentId: 'deleted-agent' })
+    deletedAgents.add('deleted-agent')
+    acpOutcome = { text: 'ok' }
+
+    await (await f.acp(id, 'and the eggs?')).text()
+    await (await f.acp(id, 'thanks')).text()
+
+    expect(acpPrompts[0]).toContain('User: read my notes')
+    expect(acpPrompts[0]).toContain('Assistant: Milk')
+    expect(acpPrompts[0]).not.toContain('toolu_1')
+    expect(transcript(f.rows.get(id))).toEqual(said)
+    expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
   })
 })
 
