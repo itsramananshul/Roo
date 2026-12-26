@@ -395,6 +395,13 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(integral.text).toContain('LaTeX: \\sqrt{\\pi}')
   })
 
+  it('tells G from g', async () => {
+    const constant = async (expr: string) =>
+      (await runMath({ action: 'constant', expr }, ctx)).text
+    expect(await constant('G')).toContain('Newtonian constant of gravitation')
+    expect(await constant('g')).toContain('standard acceleration of gravity')
+  }, 60_000)
+
   it('converts units and refuses mismatched dimensions', async () => {
     expect(
       (await runMath({ action: 'units', expr: '60 mph', to: 'm/s' }, ctx)).text,
