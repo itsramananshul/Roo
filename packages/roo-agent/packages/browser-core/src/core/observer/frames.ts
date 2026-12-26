@@ -14,6 +14,8 @@ interface DetachedParams {
 export interface FrameTarget {
   session: ProtocolApi
   axParams: { frameId?: FrameId }
+  /** Set when the frame runs in its own process, where node ids are its own. */
+  frameSession?: SessionId
 }
 
 /**
@@ -67,7 +69,11 @@ export class FrameRegistry {
     }
     const oopif = this.oopifSessions.get(frameId)
     if (oopif) {
-      return { session: this.cdp.session(oopif), axParams: {} }
+      return {
+        session: this.cdp.session(oopif),
+        axParams: {},
+        frameSession: oopif,
+      }
     }
     return { session: this.cdp.session(pageSessionId), axParams: { frameId } }
   }

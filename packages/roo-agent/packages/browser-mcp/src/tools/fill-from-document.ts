@@ -2,6 +2,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { loadDocument } from './document-read'
+import { mayNameTerritory } from './fill-concepts'
 import {
   FIND_OPTION_SOURCE,
   type FormReadResult,
@@ -304,7 +305,8 @@ async function factsFromFile(
     return { facts: factsFromCsvRow(text, row ?? 1), notes }
   }
   if (document.format === 'xlsx') {
-    return { facts: factsFromCsvRow(sheetCsv(text, sheet), row ?? 1), notes }
+    const csv = sheetCsv(text, sheet)
+    return { facts: factsFromCsvRow(csv, row ?? 1, document.formulas), notes }
   }
   if (document.format === 'json') {
     let parsed: unknown
@@ -651,12 +653,14 @@ async function applyEntry(
       return
     }
     case 'custom-select': {
+      const isCountry =
+        entry.concept === 'country' || entry.concept === 'nationality'
       await input.clickBackendNode(await backendNodeOf(session, handle))
       const option = await callOn(
         session,
         handle,
         FIND_OPTION_SOURCE,
-        [entry.display ?? value],
+        [entry.display ?? value, isCountry && mayNameTerritory(value)],
         false,
       )
       if (!option?.objectId) {

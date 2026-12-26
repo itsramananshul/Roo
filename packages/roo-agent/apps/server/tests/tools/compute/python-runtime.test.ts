@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { runCodeCheck } from '../../../src/tools/compute/checker'
 import { sandboxConfinementSupported } from '../../../src/tools/compute/confine'
 import { stopAllKernels } from '../../../src/tools/compute/kernel'
@@ -27,6 +28,7 @@ import {
   findClang,
   findJdk,
 } from '../../../src/tools/compute/toolchains'
+import { sandboxWorkspacePath } from '../../../src/tools/sandbox/workspace'
 
 const available =
   !!process.env[PYTHON_DIR_ENV] ||
@@ -395,6 +397,263 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(integral.text).toContain('LaTeX: \\sqrt{\\pi}')
   })
 
+  const firstLine = async (args: Parameters<typeof runMath>[0]) =>
+    (await runMath(args, ctx)).text.split('\n')[0]
+
+  it('reads x1, v0 and words as names, not as products of letters', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'simplify', expr: 'x1 + x2' }),
+      firstLine({ action: 'solve', expr: 'P1*V1 = P2*V2', var: 'V2' }),
+      firstLine({ action: 'evaluate', expr: 'v0*t', subs: { v0: 3, t: 2 } }),
+      firstLine({ action: 'solve', expr: 'speed = dist/time', var: 'time' }),
+      firstLine({ action: 'diff', expr: 'rate*t^2', var: 't' }),
+      firstLine({ action: 'evaluate', expr: 'E*2', subs: { E: 5 } }),
+      firstLine({ action: 'simplify', expr: 'N*k + gamma' }),
+      firstLine({ action: 'diff', expr: 'a1x + a2x^2', var: 'x' }),
+      firstLine({
+        action: 'solve',
+        expr: 'a1x+b1y=c1; a2x+b2y=c2',
+        var: 'x,y',
+      }),
+    ])
+    expect(answers).toEqual([
+      'x1 + x2',
+      'V2 = P1*V1/P2',
+      '6 = 6.00000000000000',
+      'time = dist/speed',
+      '2*rate*t',
+      '10 = 10.0000000000000',
+      'N*k + gamma',
+      'a1 + 2*a2*x',
+      'x = (-b1*c2 + b2*c1)/(a1*b2 - a2*b1), y = (a1*c2 - a2*c1)/(a1*b2 - a2*b1)',
+    ])
+  }, 60_000)
+
+  it('still reads letters written together as a product', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'diff', expr: 'xyz + mgh', var: 'x' }),
+      firstLine({ action: 'simplify', expr: 'sin x + 2x(x+1)' }),
+      firstLine({ action: 'diff', expr: 'e^(ikx)', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'e^(-iwt)', var: 't' }),
+      firstLine({ action: 'series', expr: 'e^(iax)', var: 'x', order: 3 }),
+      firstLine({ action: 'diff', expr: 'kxe^x', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'xxy', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'mad', var: 'a' }),
+    ])
+    expect(answers).toEqual([
+      'y*z',
+      '2*x*(x + 1) + sin(x)',
+      'I*k*exp(I*k*x)',
+      '-I*w*exp(-I*t*w)',
+      '1 + I*a*x - a**2*x**2/2 + O(x**3)',
+      'k*(x + 1)*exp(x)',
+      '2*x*y',
+      'd*m',
+    ])
+  }, 60_000)
+
+  it('leaves method calls alone', async () => {
+    const answers = await Promise.all(
+      [
+        '(x^2+x).subs(x,2)',
+        'Sum(1/n^2,(n,1,oo)).doit()',
+        'Integral(x^2,(x,0,1)).doit()',
+        'Matrix([[1,2],[3,4]]).norm()',
+        'Matrix([1,2,3]).dot(Matrix([4,5,6]))',
+        'factorial(5).rewrite(gamma)',
+      ].map((expr) => firstLine({ action: 'evaluate', expr })),
+    )
+    expect(answers.map((answer) => answer.split(' = ')[0])).toEqual([
+      '6',
+      'pi**2/6',
+      '1/3',
+      'sqrt(30)',
+      '32',
+      '120',
+    ])
+  }, 60_000)
+
+  it('knows log10 and arcsin, and says when it does not know a function', async () => {
+    const evaluate = (expr: string) =>
+      runMath({ action: 'evaluate', expr }, ctx)
+    expect((await evaluate('log10(1000)')).text).toStartWith('3 =')
+    expect((await evaluate('arcsin(1)')).text).toStartWith('pi/2 =')
+    const unknown = await evaluate('mode(7, 3)')
+    expect(unknown.isError).toBe(true)
+    expect(unknown.text).toContain('unknown function mode')
+    const glued = await evaluate('sin2x')
+    expect(glued.isError).toBe(true)
+    expect(glued.text).toContain('write sin(2x)')
+    expect((await evaluate('masin(x)')).isError).toBe(true)
+  }, 60_000)
+
+  it('reads the signs of printed math', async () => {
+    const evaluate = (expr: string) => firstLine({ action: 'evaluate', expr })
+    expect(
+      await firstLine({ action: 'solve', expr: '2x − 4 = 0', var: 'x' }),
+    ).toBe('x = 2')
+    expect(await firstLine({ action: 'solve', expr: 'x ≤ 3' })).toContain(
+      'x <= 3',
+    )
+    expect(await evaluate('5 − 3 × 4 ÷ 2')).toContain('-1 = ')
+    expect(await evaluate('2π')).toContain('2*pi = 6.28318')
+    expect(await evaluate('3² + √4')).toContain('11 = ')
+    expect(await evaluate('√2x')).toContain('unclear root')
+    expect(await evaluate('e²ˣ')).toContain('raised characters')
+  }, 60_000)
+
+  it('says how it read a word, and that I is the imaginary unit', async () => {
+    const word = await runMath(
+      { action: 'diff', expr: 'rate*t', var: 't' },
+      ctx,
+    )
+    expect(word.text).toContain('read as one variable each: rate')
+    const ohm = await runMath(
+      { action: 'solve', expr: 'V = I*R', var: 'R' },
+      ctx,
+    )
+    expect(ohm.text).toContain('I was read as the imaginary unit')
+  }, 60_000)
+
+  it('tells an equation that is always true from one without a solution', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    for (const expr of [
+      'x = x',
+      '2(x+1) = 2x + 2',
+      '(x+1)^2 = x^2+2x+1',
+      // Without an equals sign: the expression is set to 0.
+      'sin(x)^2 + cos(x)^2 - 1',
+      '(x+1)^2 - x^2 - 2x - 1',
+      '(x+y)^2 - x^2 - 2x*y - y^2',
+    ]) {
+      expect([expr, await solve(expr)]).toEqual([
+        expr,
+        expect.stringMatching(/^True for every value/),
+      ])
+    }
+    expect(await solve('x + 1 = x')).toContain('No solution found')
+    expect(await solve('x = x; y = 2')).toStartWith('y = 2')
+    // Not true for x = 1, and not for negative x.
+    for (const expr of [
+      '(x^2-1)/(x-1) = x+1',
+      'sqrt(x^2) = x',
+      'sqrt(x^2) - x',
+    ]) {
+      const answer = await runMath({ action: 'solve', expr }, ctx)
+      expect(answer.isError).toBeUndefined()
+      expect(answer.text).not.toContain('True for every value')
+    }
+    expect(await solve('5')).toContain('No solution found')
+  }, 60_000)
+
+  it('finds the solutions of a system that have no formula', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    const shifted = await solve('x^7 = 5; y = x + 1')
+    expect(shifted).toContain('x = 5**(1/7), y = 1 + 5**(1/7)')
+    expect(shifted).toContain('x ≈ 1.258')
+    expect(await solve('x^5 - x + 1 = 0; y = 2x')).toContain(
+      'x = -1.16730397826142, y = -2.33460795652284',
+    )
+    expect(await solve('P = 1000; F = 1500; F = P*(1+r)^7')).toContain(
+      'r = 0.0596340226670484',
+    )
+    expect(await solve('x^3 + y^3 + x = 2; x^2*y + y^5 = 1')).toContain(
+      'x = 0.831605198802516, y = 0.840273869884963',
+    )
+    for (const none of ['x + y = 1; x + y = 2', 'exp(x) = 0; y = x'])
+      expect(await solve(none)).toContain('No solution found.')
+  }, 60_000)
+
+  it('gives decimals for one equation without a formula', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    expect(await solve('x^5 - x + 1 = 0')).toContain('x = -1.16730397826142\n')
+    expect(await solve('(1+r)^10 = 2')).toContain('r ≈ 0.0717734625362932')
+  }, 60_000)
+
+  it('does not simplify a long equation that it can solve', async () => {
+    const terms = [1, 2, 3, 4, 5].map(
+      (n) => `sin(${n}*x)*cos(${n + 1}*w)/(x+${n})`,
+    )
+    const solved = await runMath(
+      { action: 'solve', expr: `z = ${terms.join(' + ')}`, var: 'z' },
+      ctx,
+    )
+    expect(solved.text).toStartWith('z = ')
+  }, 20_000)
+
+  it('says that a periodic equation has more solutions than it lists', async () => {
+    const more = async (expr: string, variable?: string) =>
+      (
+        await runMath({ action: 'solve', expr, var: variable }, ctx)
+      ).text.includes('there are more')
+    for (const expr of [
+      'sin(x) = 1/2',
+      'sin(pi*x) = 1/2',
+      'sin(x) = 1/2; y = 2x',
+      'v*cos(a)*t = 10; v*sin(a)*t - 4.9*t^2 = 0; v = 20',
+      '1.3e12*sin(x) = 5.1e11',
+      'y = A*sin(w*t); A = 1e-10; w = 3e15; y = 5e-11',
+      '5*(sin(2*x+0.3) - 1) = 0',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, true])
+    }
+    for (const expr of [
+      'x^2 = 4',
+      'y = sin(x)',
+      'x = pi/6; y = 2sin(x)',
+      'sin(x)^2 + cos(x)^2 = x',
+      'a = g*sin(theta); g = 9.8; theta = pi/6',
+      // One period further on is a tiny step here, but not the same value.
+      'y = A*sin(w*t); A = 2; w = 3e15; t = 1e-15',
+      'q = C*V; q = 1e-9; C = 1e-10; y = sin(V)',
+      'V = U*sin(2*pi*f*t); U = 5; f = 2.4e9; t = 1',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, false])
+    }
+    expect(await more('F = m*g*sin(theta)', 'theta')).toBe(true)
+    expect(await more('y*sin(2) = 1', 'y')).toBe(false)
+  }, 60_000)
+
+  it('says so too when another equation uses the angle', async () => {
+    const more = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text.includes(
+        'there are more',
+      )
+    const periodic = [
+      'F = m*g*sin(a); m = 2; g = 9.8; F = 5; b = pi/2 - a',
+      'sin(x)=y; y=0.5; z=2x',
+      'h = L*(1-cos(a)); L = 2; h = 0.1; s = L*a',
+      'F = m*g*sin(a*pi/180); m = 2; g = 9.8; F = 5; b = 90 - a',
+      'sin(x) = y; y = 0.3; z = x^2',
+      // Answered right before the others were, and has to stay so.
+      'n1*sin(a) = n2*sin(b); n1 = 1; n2 = 1.5; a = 0.5; d = 2*b',
+      // Both unknowns in the sine move on.
+      'sin(x+y) = c; c = 0.4; x = y',
+    ]
+    const once = [
+      'x = v*t; v = 3e8; t = 1e-9; y = cos(k*x); k = 1e12',
+      'F = m*g*sin(a); m = 2; g = 9.8; a = 0.3; b = pi/2 - a',
+      'h = L*(1-cos(a)); L = 2; s = 0.64; s = L*a',
+    ]
+    const wrong: string[] = []
+    for (const expr of periodic) if (!(await more(expr))) wrong.push(expr)
+    for (const expr of once) if (await more(expr)) wrong.push(expr)
+    expect(wrong).toEqual([])
+  }, 60_000)
+
+  it('does not keep an answer back to look for more solutions', async () => {
+    // Solved in under a second; looking for more takes over half a minute.
+    const solved = await runMath(
+      { action: 'solve', expr: 'y*tan(x+y) = y; z = x*y' },
+      ctx,
+    )
+    expect(solved.isError).toBeUndefined()
+    expect(solved.text).toStartWith('x = ')
+  }, 25_000)
+
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
       (await runMath({ action: 'constant', expr }, ctx)).text
@@ -415,12 +674,45 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(bad.text).toContain('dimensions differ')
   })
 
+  it('reads degrees inside compound units as differences', async () => {
+    const convert = async (expr: string, to: string) => {
+      const { text } = await runMath({ action: 'units', expr, to }, ctx)
+      return Number(/ = ([-+.\de]+)/.exec(text)?.[1])
+    }
+    expect(await convert('4.18 J/(g*degC)', 'J/(g*K)')).toBeCloseTo(4.18, 9)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * (80 degC - 20 degC)', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * 60 degC', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(await convert('0.45 J/g/degC * 50 g * 30 K', 'J')).toBeCloseTo(
+      675,
+      6,
+    )
+    expect(await convert('1.8 / degF', '1/K')).toBeCloseTo(3.24, 9)
+    // A temperature by itself, or times the gas constant, stays absolute.
+    expect(await convert('25 degC', 'K')).toBeCloseTo(298.15, 9)
+    expect(await convert('8.314 J/(mol*K) * 25 degC', 'J/mol')).toBeCloseTo(
+      2478.8191,
+      4,
+    )
+  }, 60_000)
+
   it('looks up CODATA constants', async () => {
     const result = await runMath({ action: 'constant', expr: 'N_A' }, ctx)
     expect(result.text).toContain(
       'Avogadro constant = 6.02214076e+23 mol^-1 (exact)',
     )
   })
+
+  it('keeps very small results', async () => {
+    const evaluate = async (expr: string) =>
+      (await runMath({ action: 'evaluate', expr }, ctx)).text
+    expect(await evaluate('1.6e-19 * 9.11e-31')).toMatch(/1\.45760*e-49/)
+    expect(await evaluate('6.626e-34 * 1.05')).toMatch(/6\.95730*e-34/)
+    expect(await evaluate('0.1 + 0.2')).toContain('3/10')
+  }, 60_000)
 
   it('fits a calibration line and inverts it', async () => {
     const result = await runPlot(
@@ -437,6 +729,82 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(result.text).toMatch(/y = 0\.375 → x = 0\.249\d+/)
     expect(result.images).toHaveLength(1)
   })
+
+  it('fits a line through the origin', async () => {
+    const result = await runPlot(
+      {
+        action: 'fit',
+        x: [0, 1, 2, 3, 4],
+        y: [0.1, 0.9, 2.1, 2.9, 4.1],
+        through_origin: true,
+      },
+      ctx,
+    )
+    expect(result.text).toContain('Equation: y = 1.00667*x')
+    expect(result.images).toHaveLength(1)
+  }, 60_000)
+
+  it('fits data whose best intercept is zero, with the right uncertainty', async () => {
+    const fit = async (args: Record<string, unknown>) =>
+      (await runPlot({ action: 'fit', plot: false, ...args }, ctx)).text
+    expect(await fit({ x: [1, 2, 3, 4], y: [2, 4, 6, 8] })).toMatch(
+      /slope = 2 ± [\s\S]*R² = 1\.000000/,
+    )
+    expect(
+      await fit({
+        x: [0, 1, 2, 3],
+        y: [0, 1, 4, 9],
+        model: 'polynomial',
+      }),
+    ).toMatch(/a2 = 1 ± /)
+    // Textbook formula: 265 for the slope, 0.00725 for the intercept.
+    const small = await fit({
+      x: [1e-5, 2e-5, 3e-5, 4e-5],
+      y: [0.12, 0.24, 0.37, 0.48],
+    })
+    expect(small).toContain('slope = 12100 ± 2.6e+02')
+    expect(small).toMatch(/intercept = \S+ ± 0\.0072 /)
+  }, 60_000)
+
+  it('draws steep curves whole and breaks the line only at poles', async () => {
+    // The first line after the axes in the SVG: M starts a piece, L goes on.
+    const draw = async (expr: string, range?: [number, number]) => {
+      const { text } = await runPlot(
+        { action: 'function', functions: [expr], range, format: 'svg' },
+        ctx,
+      )
+      const file = text.match(/plots\/function-\d+\.svg/)?.[0] ?? ''
+      const svg = await Bun.file(
+        join(sandboxWorkspacePath(ctx.conversationId), file),
+      ).text()
+      const line = svg.match(/<path d="([^"]*)" clip-path[^>]*#257de0/)?.[1]
+      const points = [...(line ?? '').matchAll(/[ML] (\S+) (\S+)/g)]
+      const width = points.map((point) => Number(point[1]))
+      const height = points.map((point) => Number(point[2]))
+      return {
+        pieces: line?.match(/M/g)?.length,
+        width: Math.max(...width) - Math.min(...width),
+        height: Math.max(...height) - Math.min(...height),
+      }
+    }
+    for (const [expr, range] of [
+      ['exp(-x^2)'],
+      ['exp(-20*x^2)'],
+      ['exp(x)'],
+      ['1/(1+exp(-5x))'],
+      ['Max(0, x)', [-10, 5]],
+      ['sin(x)/x'],
+    ] as [string, [number, number]?][]) {
+      const curve = await draw(expr, range)
+      expect(curve.pieces).toBe(1)
+      expect(curve.width).toBeGreaterThan(300)
+      expect(curve.height).toBeGreaterThan(200)
+      expect(curve.height).toBeLessThan(400)
+    }
+    expect((await draw('1/x')).pieces).toBe(2)
+    expect((await draw('tan(x)')).pieces).toBe(7)
+    expect((await draw('sign(x)')).pieces).toBe(2)
+  }, 120_000)
 
   it('renders an equation with mathtext', async () => {
     const result = await runPlot(

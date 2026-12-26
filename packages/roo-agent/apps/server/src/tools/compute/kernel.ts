@@ -24,10 +24,13 @@ import { createInterface } from 'node:readline'
 import type { Readable } from 'node:stream'
 import { logger } from '../../lib/logger'
 import {
+  type ProcessTree,
+  trackProcessTree,
+} from '../../lib/process-tree/process-tree'
+import {
   buildComputeProfile,
   computeEnv,
   confinedArgv,
-  killGroup,
   readDenyRoots,
   realDir,
   sandboxConfinementSupported,
@@ -74,6 +77,7 @@ export class PythonKernel {
   readonly confined: boolean
   lastUsed = Date.now()
   private proc?: ChildProcess
+  private tree?: ProcessTree
   private exited = false
   /** Set as soon as a kill is sent, before the exit event arrives. */
   private killed = false
@@ -133,6 +137,7 @@ export class PythonKernel {
       windowsHide: true,
     })
     this.proc = proc
+    this.tree = trackProcessTree(proc)
     const appendRaw = (chunk: Buffer) => {
       if (this.raw.length < MAX_RAW_OUTPUT) {
         this.raw += chunk.toString('utf-8').slice(0, MAX_RAW_OUTPUT)
@@ -145,6 +150,7 @@ export class PythonKernel {
       this.end(new KernelDiedError(error.message))
     })
     proc.once('exit', (code, signal) => {
+      this.tree?.release()
       const detail = this.takeRaw().trim().split('\n').slice(-12).join('\n')
       this.end(
         new KernelDiedError(
@@ -234,7 +240,7 @@ export class PythonKernel {
   kill(): void {
     if (!this.proc || this.exited) return
     this.killed = true
-    killGroup(this.proc.pid, 'SIGKILL')
+    this.tree?.kill()
   }
 }
 

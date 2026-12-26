@@ -1823,6 +1823,21 @@ ${REMOTE_STREAM_SCRIPT}
   $('newBtn').onclick = function(){ newChat(); };
   $('drawerNew').onclick = function(){ newChat(); };
 
+  /* The computer does not store why a run failed, so a refresh keeps the
+     error this page saw at the end of its turn, until the chat goes on. */
+  function keepError(messages){
+    var failed = S.messages[S.messages.length - 1];
+    if (!failed || !failed.error) return messages;
+    var turn;
+    for (var i = 0; i < messages.length; i++) if (messages[i].role === 'user') turn = messages[i].id;
+    if (failed.turn && failed.turn !== turn) return messages;
+    var last = messages[messages.length - 1];
+    var stored = last.role === 'assistant' && (last.id === failed.id ||
+      !S.messages.some(function(m){ return m.id === last.id; }));
+    var kept = Object.assign({}, stored ? last : failed, { error: failed.error, turn: turn });
+    return (stored ? messages.slice(0, -1) : messages).concat([kept]);
+  }
+
   async function openConversation(id, opts){
     opts = opts || {};
     var seq = ++S.loadSeq;
@@ -1866,17 +1881,18 @@ ${REMOTE_STREAM_SCRIPT}
     var messages = snapshot && snapshot.messages && snapshot.messages.length ? snapshot.messages : (conv && conv.messages) || [];
     // A quiet refresh never trades what is on screen for an empty answer.
     if (opts.quiet && !messages.length && S.messages.length) messages = S.messages;
+    else if (opts.quiet && messages.length) messages = keepError(messages);
     S.messages = messages.slice();
     setLoading(false);
     renderThread();
     updateHeader();
     if (!opts.quiet) { S.stick = true; toBottom(false); updateJump(); }
     if (snapshot && snapshot.status === 'running' && snapshot.runId) {
-      followStream(id, snapshot.runId);
+      followStream(id, snapshot.runId, snapshot.replayFrom);
     }
   }
 
-  async function followStream(id, runId){
+  async function followStream(id, runId, from){
     var controller = new AbortController();
     S.abort = controller;
     var live = startLive();
@@ -1884,7 +1900,7 @@ ${REMOTE_STREAM_SCRIPT}
     pollSteers();
     var ended = false;
     try {
-      var response = await fetch('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(runId), {
+      var response = await fetch('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(runId) + (from ? '&from=' + from : ''), {
         headers: { authorization: 'Bearer ' + token },
         signal: controller.signal,
         cache: 'no-store'
@@ -1906,6 +1922,14 @@ ${REMOTE_STREAM_SCRIPT}
     }
   }
 
+  /* Puts a message that was not sent back in the box, before anything typed
+     since. */
+  function putBack(text){
+    var typed = $('input').value;
+    $('input').value = /\S/.test(typed) ? text + '\n\n' + typed : text;
+    autosize();
+  }
+
   async function send(){
     var text = $('input').value.trim();
     if (!text) return;
@@ -1920,6 +1944,10 @@ ${REMOTE_STREAM_SCRIPT}
     $('input').value = '';
     autosize();
     clearErr();
+    var wasNew = S.isNew;
+    var known = S.messages.map(function(m){ return m.id; });
+    var accepted = false;
+    var refused = false;
     if (S.isNew) { S.title = text.replace(/\s+/g, ' '); S.isNew = false; }
     rememberChoice();
     var userMessage = { id: 'local-' + Date.now(), role: 'user', parts: [{ type: 'text', text: text }] };
@@ -1947,11 +1975,13 @@ ${REMOTE_STREAM_SCRIPT}
           memoryEnabled: true
         })
       });
-      if (response.status === 401) { logout('expired'); return; }
+      if (response.status === 401) { putBack(text); logout('expired'); return; }
       if (!response.ok) {
+        refused = true;
         var body = await response.json().catch(function(){ return {}; });
         throw new Error((body.error && body.error.message) || (typeof body.error === 'string' ? body.error : '') || ('Roo could not start (' + response.status + ')'));
       }
+      accepted = true;
       // The POST response is the live stream; feed it through the same parser.
       await consume(response, live);
     } catch (error) {
@@ -1959,9 +1989,25 @@ ${REMOTE_STREAM_SCRIPT}
     } finally {
       if (S.abort === controller) {
         S.abort = null;
-        endLive(live, true);
+        endLive(live, accepted);
+        var typed = $('input').value;
+        if (!accepted) {
+          S.messages = S.messages.filter(function(m){ return m !== userMessage; });
+          if (wasNew) { S.isNew = true; S.title = ''; }
+          renderThread();
+          putBack(text);
+        }
+        var restored = $('input').value;
         setRunning(false);
         if (S.current === id) await openConversation(id, { quiet: true });
+        // Only the answer was lost: the computer has the message after all.
+        if (!accepted && !refused && S.current === id && S.messages.some(function(m){
+          return m.role === 'user' && known.indexOf(m.id) < 0 && messageText(m) === text;
+        })) {
+          S.isNew = false;
+          if ($('input').value === restored) { $('input').value = typed; autosize(); }
+          clearErr();
+        }
         loadSessions();
       }
     }
@@ -1984,10 +2030,9 @@ ${REMOTE_STREAM_SCRIPT}
     } catch (error) {
       S.steers = S.steers.filter(function(s){ return s.id !== steerId; });
       renderQueue();
+      putBack(text);
       if (error.status === 401) return;
       if (error.status === 409) {
-        $('input').value = text;
-        autosize();
         showErr('Roo had just finished, so your message wasn’t added. It’s back in the box to send as a new message.');
       } else {
         showErr(error.message);

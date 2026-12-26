@@ -24,6 +24,8 @@ export interface ConversationRunSnapshot {
   status: ConversationRunStatus
   messages: UIMessage[]
   chunkCount: number
+  /** While running: the first buffered chunk `messages` does not show yet. */
+  replayFrom?: number
 }
 
 export interface ConversationTabGroupPresentation {
@@ -69,9 +71,12 @@ export interface StartConversationRunInput {
   createStream: (
     signal: AbortSignal,
     runId: string,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    /** `opensTurn`: the messages end where the next turn's chunks begin. */
+    updateMessages: (messages: UIMessage[], opensTurn?: boolean) => boolean,
     steer: SteerChannel,
   ) => ReadableStream<UIMessageChunk> | Promise<ReadableStream<UIMessageChunk>>
+  /** Called when an instruction is queued, changed or withdrawn. */
+  onQueueChange?: () => void
   /**
    * Called once the run is over, with any instructions that were never folded
    * into it (texts, and the same entries with their ids). The service chains a
@@ -192,6 +197,12 @@ interface ConversationRunRecord {
   status: ConversationRunStatus
   messages: UIMessage[]
   chunks: UIMessageChunk[]
+  /**
+   * The transcript as the turn in flight began, and how many chunks came
+   * before it. A view that joins shows these messages and replays from there;
+   * replaying the whole run would repeat the replies they already hold.
+   */
+  turn?: { messages: UIMessage[]; from: number }
   panelsVisible: boolean
   tabGroup?: ConversationTabGroupPresentation
   /** Tabs this run has worked in; published while it runs, for the glow. */
@@ -228,6 +239,7 @@ interface ConversationRunRecord {
    * but never answered, because the next turn would then find the queue empty.
    */
   interruptPending: boolean
+  onQueueChange?: () => void
   onSettled?: StartConversationRunInput['onSettled']
 }
 
@@ -317,6 +329,7 @@ export class ConversationRuns {
       steers: (input.steers ?? []).map((text) => newSteerEntry(text)),
       deliveredSteerIds: existing?.deliveredSteerIds ?? new Set(),
       interruptPending: false,
+      onQueueChange: input.onQueueChange,
       onSettled: input.onSettled,
     }
 
@@ -331,8 +344,13 @@ export class ConversationRuns {
       const stream = await input.createStream(
         record.abortController.signal,
         record.runId,
-        (messages) =>
-          this.updateMessages(record.conversationId, record.runId, messages),
+        (messages, opensTurn) =>
+          this.updateMessages(
+            record.conversationId,
+            record.runId,
+            messages,
+            opensTurn,
+          ),
         {
           register: (handler) => {
             record.steerHandler = handler
@@ -362,10 +380,14 @@ export class ConversationRuns {
     }
   }
 
-  /** Replays buffered chunks, then attaches to the same live ordered stream. */
+  /**
+   * Replays buffered chunks, then attaches to the same live ordered stream.
+   * `from` is a snapshot's `replayFrom`, to replay only what follows it.
+   */
   subscribe(
     conversationId: string,
     runId?: string,
+    from = 0,
   ): ReadableStream<UIMessageChunk> {
     const record = this.runs.get(conversationId)
     if (!record || (runId !== undefined && record.runId !== runId)) {
@@ -376,7 +398,7 @@ export class ConversationRuns {
     return new ReadableStream<UIMessageChunk>({
       start: (controller) => {
         subscriber = controller
-        for (const chunk of record.chunks) controller.enqueue(chunk)
+        for (const chunk of record.chunks.slice(from)) controller.enqueue(chunk)
         if (record.status === 'running') {
           record.subscribers.add(controller)
         } else {
@@ -473,6 +495,7 @@ export class ConversationRuns {
     }
     const entry = newSteerEntry(text, id)
     record.steers.push(entry)
+    record.onQueueChange?.()
     this.offerSteer(record, entry)
     return toPendingSteer(entry)
   }
@@ -500,6 +523,7 @@ export class ConversationRuns {
     if (!next) return this.cancelSteer(conversationId, steerId)
     found.entry.text = next
     found.entry.updatedAt = Date.now()
+    found.record.onQueueChange?.()
     return { ok: true, steer: toPendingSteer(found.entry) }
   }
 
@@ -509,6 +533,7 @@ export class ConversationRuns {
     if (!found.ok) return found
     const index = found.record.steers.indexOf(found.entry)
     if (index >= 0) found.record.steers.splice(index, 1)
+    found.record.onQueueChange?.()
     return { ok: true, steer: toPendingSteer(found.entry) }
   }
 
@@ -766,12 +791,14 @@ export class ConversationRuns {
   }
 
   private snapshot(record: ConversationRunRecord): ConversationRunSnapshot {
+    const turn = record.status === 'running' ? record.turn : undefined
     return {
       conversationId: record.conversationId,
       runId: record.runId,
       status: record.status,
-      messages: [...record.messages],
+      messages: [...(turn?.messages ?? record.messages)],
       chunkCount: record.chunks.length,
+      ...(turn && { replayFrom: turn.from }),
     }
   }
 
@@ -779,10 +806,14 @@ export class ConversationRuns {
     conversationId: string,
     runId: string,
     messages: UIMessage[],
+    opensTurn = false,
   ): boolean {
     const record = this.runs.get(conversationId)
     if (!record || record.runId !== runId) return false
     record.messages = [...messages]
+    if (opensTurn) {
+      record.turn = { messages: record.messages, from: record.chunks.length }
+    }
     return true
   }
 

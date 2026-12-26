@@ -18,6 +18,8 @@ export interface FieldText {
   /** Character count of the field's text (also set for a password). */
   length: number
   secret: boolean
+  /** A slider, colour, date or time: it keeps the value in its own form. */
+  picker?: 'whole' | 'part'
 }
 
 /**
@@ -41,6 +43,9 @@ const FIELD_OF_FN = `function fieldOf(el){
 
 const READ_FIELD_FN = `function(){
   ${FIELD_OF_FN}
+  var root=this.getRootNode&&this.getRootNode(),host=root&&root.host;
+  var picker=this.localName==='input'?this:host&&host.localName==='input'?host:null;
+  if(picker&&/^(range|color|date|month|week|time|datetime-local)$/.test(picker.type)) return {kind:'input',text:picker.value,length:picker.value.length,secret:false,picker:picker===this?'whole':'part'};
   var f=fieldOf(this);
   if(!f) return null;
   if(f.tagName==='TEXTAREA') return {kind:'textarea',text:f.value,length:f.value.length,secret:false};
@@ -49,6 +54,13 @@ const READ_FIELD_FN = `function(){
     return {kind:'input',text:secret?'':f.value,length:f.value.length,secret:secret};
   }
   var text=f.innerText||'';
+  // Slate and CodeMirror show the hint of an empty editor inside the editor.
+  var hint='[data-slate-placeholder],.cm-placeholder';
+  if(f.querySelector(hint)){
+    var rest=f.cloneNode(true);
+    rest.querySelectorAll(hint).forEach(function(n){n.remove()});
+    if(!rest.textContent.replace(/[\\s\\u200B\\uFEFF]/g,'')) text='';
+  }
   return {kind:'contenteditable',text:text,length:text.length,secret:false};
 }`
 
@@ -105,14 +117,21 @@ export async function readFieldText(
   return (value as FieldText | null) ?? null
 }
 
+/** The page's handle of the focused element, if any. */
+export async function focusedElementHandle(
+  session: ProtocolApi,
+): Promise<string | undefined> {
+  const focused = await session.Runtime.evaluate({
+    expression: FOCUSED_ELEMENT_EXPR,
+  })
+  return focused.result?.objectId
+}
+
 /** What the focused text field holds; null when focus is not in a text field. */
 export async function readFocusedFieldText(
   session: ProtocolApi,
 ): Promise<FieldText | null> {
-  const focused = await session.Runtime.evaluate({
-    expression: FOCUSED_ELEMENT_EXPR,
-  })
-  const objectId = focused.result?.objectId
+  const objectId = await focusedElementHandle(session)
   if (!objectId) return null
   const result = await session.Runtime.callFunctionOn({
     functionDeclaration: READ_FIELD_FN,
@@ -120,4 +139,20 @@ export async function readFocusedFieldText(
     returnByValue: true,
   })
   return (result.result?.value as FieldText | null) ?? null
+}
+
+/**
+ * True for an `<input>` with nothing in it. A number or date field holding text
+ * it cannot read also reports an empty value, but is not empty.
+ */
+export async function isEmptyInput(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const empty = await callOnElement(
+    session,
+    backendNodeId,
+    "function(){return this.tagName==='INPUT'&&this.value===''&&!(this.validity&&this.validity.badInput)}",
+  )
+  return empty === true
 }

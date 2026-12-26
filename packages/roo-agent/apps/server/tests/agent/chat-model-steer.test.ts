@@ -196,10 +196,11 @@ function fixture(options: {
         prepareMessages: (messages) => messages,
         // Same contract as ChatService.createRooAgent's drain.
         drainSteers: () => {
+          const queued = runs.listSteers(conversationId)
           const texts = runs.takeSteers(conversationId)
           if (texts.length > 0) {
             session.steered ??= []
-            session.steered.push(...texts)
+            session.steered.push(...queued)
           }
           return texts
         },
@@ -221,6 +222,19 @@ function fixture(options: {
     }),
   })
   const service = new ChatService({
+    conversationStore: {
+      get: async () => null,
+      getAccessMode: async () => undefined,
+      setAccessMode: async () => false,
+      save: async () => {},
+    } as never,
+    runStates: {
+      get: async () => undefined,
+      begin: async () => {},
+      updateProgress: async () => {},
+      finish: async () => {},
+      delete: async () => {},
+    } as never,
     sessionStore: {
       get: () => session,
       set: () => {},

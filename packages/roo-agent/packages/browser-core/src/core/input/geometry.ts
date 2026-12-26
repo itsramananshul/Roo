@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { ensureInputFocus } from './focus'
 
 function quadCenter(q: number[]): { x: number; y: number } {
   const x = ((q[0] ?? 0) + (q[2] ?? 0) + (q[4] ?? 0) + (q[6] ?? 0)) / 4
@@ -62,6 +63,19 @@ async function viewportOf(session: ProtocolApi): Promise<Box | null> {
   }
 }
 
+/**
+ * `point` (viewport CSS pixels, as input takes it) in the coordinates
+ * DOM.getNodeForLocation takes: from the top of the document, so a scrolled
+ * page adds its scroll offset.
+ */
+export async function documentPoint(
+  session: ProtocolApi,
+  point: { x: number; y: number },
+): Promise<{ x: number; y: number }> {
+  const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
+  return { x: Math.round(point.x + v.pageX), y: Math.round(point.y + v.pageY) }
+}
+
 /** Whether input at `point` reaches the page. True when the viewport is unknown. */
 export async function isPointOnScreen(
   session: ProtocolApi,
@@ -113,6 +127,21 @@ export async function pointOnScreen(
   return (await visible()) ?? getElementCenter(session, backendNodeId)
 }
 
+/**
+ * Where to click an element: its centre, or the centre of the part on screen
+ * when it is so large (a long document in an editor) that its own centre is
+ * outside the window, where a click reaches nothing.
+ */
+export async function getClickPoint(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<{ x: number; y: number }> {
+  const center = await getElementCenter(session, backendNodeId)
+  if (await isPointOnScreen(session, center)) return center
+  const visible = await visibleCenter(session, backendNodeId).catch(() => null)
+  return visible ?? center
+}
+
 export async function scrollIntoView(
   session: ProtocolApi,
   backendNodeId: number,
@@ -128,6 +157,9 @@ export async function focusElement(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<void> {
+  // A page without focus sends its focus events only when the first key comes,
+  // so a dialog that keeps the keyboard to itself would take it back too late.
+  await ensureInputFocus(session)
   // DOM.focus takes the backend id directly. Pushing it to a frontend node id
   // first needs DOM.getDocument on this session, which nothing guarantees:
   // without it every focus failed with "Document needs to be requested first".
@@ -186,4 +218,18 @@ export async function callOnElement(
     ...(args && { arguments: args.map((value) => ({ value })) }),
   })
   return result.result?.value
+}
+
+/** Like callOnElement for an object that stays in the page; its handle, if any. */
+export async function handleFrom(
+  session: ProtocolApi,
+  backendNodeId: number,
+  fn: string,
+): Promise<string | undefined> {
+  const objectId = await resolveObjectId(session, backendNodeId)
+  const result = await session.Runtime.callFunctionOn({
+    functionDeclaration: fn,
+    objectId,
+  })
+  return result.result?.objectId
 }

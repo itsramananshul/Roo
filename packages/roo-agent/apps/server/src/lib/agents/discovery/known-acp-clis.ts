@@ -17,14 +17,19 @@
  * - Everything else becomes a `custom` agent whose command is the CLI plus its
  *   ACP mode. The flag or subcommand that starts ACP has changed between
  *   releases of several CLIs, so each lists candidates and the scan keeps the
- *   first one the installed binary's own `--help` advertises. A CLI whose help
- *   advertises none is reported but never added: guessing a launch command
- *   would save an agent that cannot answer.
+ *   first one the installed binary's own `--help` advertises (or, for one the
+ *   CLI hides there, `<subcommand> --help`). A CLI whose help advertises none
+ *   is reported but never added: guessing a launch command would save an agent
+ *   that cannot answer.
  */
 
 export type AcpInvocation =
-  /** `<bin> <name>`, advertised as a subcommand line in the help text. */
-  | { kind: 'subcommand'; name: string }
+  /**
+   * `<bin> <name>`, advertised as a subcommand line in the help text. With
+   * `hidden`, the CLI has it but leaves it out of that list, so the scan also
+   * asks for the subcommand's own help.
+   */
+  | { kind: 'subcommand'; name: string; hidden?: true }
   /** `<bin> <flag>`, advertised verbatim in the help text. */
   | { kind: 'flag'; flag: string }
 
@@ -43,6 +48,11 @@ export interface KnownAcpCli {
    * up through an adapter package (e.g. `npx -y …/codex-acp`).
    */
   adapterHints?: readonly string[]
+  /**
+   * Other ways a saved custom command can name the same CLI: its package for
+   * `npx` and the like, or another command name it installs.
+   */
+  savedAs?: readonly string[]
 }
 
 export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
@@ -64,6 +74,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'opencode',
     name: 'OpenCode',
     bins: ['opencode'],
+    savedAs: ['opencode-ai'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'subcommand', name: 'acp' }],
@@ -73,6 +84,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'gemini',
     name: 'Gemini CLI',
     bins: ['gemini'],
+    savedAs: ['@google/gemini-cli'],
     launch: {
       type: 'custom',
       invocations: [
@@ -85,6 +97,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'qwen',
     name: 'Qwen Code',
     bins: ['qwen'],
+    savedAs: ['@qwen-code/qwen-code'],
     launch: {
       type: 'custom',
       invocations: [
@@ -106,10 +119,11 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'cursor',
     name: 'Cursor Agent',
     bins: ['cursor-agent'],
+    savedAs: ['agent acp'],
     launch: {
       type: 'custom',
       invocations: [
-        { kind: 'subcommand', name: 'acp' },
+        { kind: 'subcommand', name: 'acp', hidden: true },
         { kind: 'flag', flag: '--acp' },
       ],
     },
@@ -118,6 +132,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'kimi',
     name: 'Kimi CLI',
     bins: ['kimi'],
+    savedAs: ['@moonshot-ai/kimi-code', 'kimi-cli'],
     launch: {
       type: 'custom',
       invocations: [
@@ -130,6 +145,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'auggie',
     name: 'Auggie',
     bins: ['auggie'],
+    savedAs: ['@augmentcode/auggie'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'flag', flag: '--acp' }],
@@ -139,6 +155,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     kind: 'hermes',
     name: 'Hermes',
     bins: ['hermes'],
+    savedAs: ['hermes-acp'],
     launch: {
       type: 'custom',
       invocations: [{ kind: 'subcommand', name: 'acp' }],

@@ -113,10 +113,20 @@ export class AcpxProvider {
     return { handle: cached.handle, sessionKey, mode, isFresh }
   }
 
-  markSessionKeyUsed(sessionKey: string): boolean {
-    const wasFresh = !this.usedKeys.has(sessionKey)
+  /** Whether the session was already given the conversation so far. */
+  isSessionKeyUsed(sessionKey: string): boolean {
+    return this.usedKeys.has(sessionKey)
+  }
+
+  /**
+   * Marks the session as holding the conversation, so later turns send only
+   * their new message. `promptStarted` rejects when the turn that carries the
+   * conversation ends before the agent was given it (stopped or failed first);
+   * the next turn then has to send all of it again.
+   */
+  markSessionKeyUsed(sessionKey: string, promptStarted: Promise<void>): void {
     this.usedKeys.add(sessionKey)
-    return wasFresh
+    promptStarted.catch(() => this.usedKeys.delete(sessionKey))
   }
 
   resolveSessionKey(opts: AcpxLanguageModelOptions): string {

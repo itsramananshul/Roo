@@ -154,6 +154,12 @@ describe('sanitizeRunRequest', () => {
 })
 
 describe('resumeAfterRestartMessage', () => {
+  it('lets the agent say that its last reply had finished the task', () => {
+    expect(resumeAfterRestartMessage('ship it')).toContain(
+      'If your last reply already finished it, just say so.',
+    )
+  })
+
   it('says to continue in its own tabs and names custom servers it lost', () => {
     const note = resumeAfterRestartMessage('ship it', {
       droppedCustomMcpServers: ['Linear', 'Jira'],
@@ -162,6 +168,16 @@ describe('resumeAfterRestartMessage', () => {
     expect(note).toContain('continue in them')
     expect(note).toContain('(Linear, Jira) are not available')
     expect(resumeAfterRestartMessage('ship it')).not.toContain('MCP')
+  })
+
+  it('never cuts an emoji in half when it shortens the request', () => {
+    // In one of them every emoji starts at an odd place.
+    for (const start of ['', 'x']) {
+      const note = resumeAfterRestartMessage(start + '😀'.repeat(400))
+      expect(note).toContain('😀')
+      expect(note).toContain('…')
+      expect(note).not.toMatch(/\p{Surrogate}/u)
+    }
   })
 })
 

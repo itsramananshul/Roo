@@ -276,6 +276,101 @@ describe('tool_call — pending and in_progress', () => {
   })
 })
 
+describe('tool_call — a call that is still running', () => {
+  /** The `tool-call` inputs, which move a step from "preparing" to "running". */
+  const calls = (parts: LanguageModelV2StreamPart[]) =>
+    parts.flatMap((p) => (p.type === 'tool-call' ? [p.input] : []))
+  const types = (parts: LanguageModelV2StreamPart[]) => parts.map((p) => p.type)
+  const command = { command: 'sleep 9' }
+
+  test('is reported as soon as the agent says it is in progress', () => {
+    const t = newTranslator()
+    // Codex reports a command this way.
+    const started = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'sleep 9',
+        status: 'in_progress',
+        tag: 'tool_call',
+        rawInput: command,
+      }),
+    ])
+    expect(types(started)).toEqual([
+      'tool-input-start',
+      'tool-input-delta',
+      'tool-input-end',
+      'tool-call',
+    ])
+    expect(calls(started)).toEqual(['{"command":"sleep 9"}'])
+
+    // Output that arrives meanwhile does not report the call again.
+    const update = {
+      toolCallId: 't1',
+      title: 'tool call',
+      tag: 'tool_call_update' as const,
+    }
+    expect(
+      feed(t, [tool({ ...update, status: 'in_progress', text: 'line 1' })]),
+    ).toEqual([])
+    const ended = feed(t, [
+      tool({ ...update, status: 'completed', rawOutput: 'done' }),
+    ])
+    expect(types(ended)).toEqual(['tool-result'])
+  })
+
+  test('is reported once its input arrives when the agent never says so', () => {
+    const t = newTranslator()
+    const update = (rawInput: unknown) =>
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        tag: 'tool_call_update',
+        rawInput,
+      })
+    // Claude Code keeps a call pending until its result.
+    const pending = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        tag: 'tool_call',
+        rawInput: {},
+      }),
+    ])
+    expect(types(pending)).toEqual(['tool-input-start'])
+    expect(calls(feed(t, [update(command)]))).toEqual(['{"command":"sleep 9"}'])
+    // It sends long inputs field by field: the last one is the complete one.
+    const more = feed(t, [update({ ...command, timeout: 1 })])
+    expect(types(more)).toEqual(['tool-call'])
+    expect(calls(more)).toEqual(['{"command":"sleep 9","timeout":1}'])
+
+    const ended = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        tag: 'tool_call_update',
+        rawOutput: 'done',
+      }),
+    ])
+    expect(types(ended)).toEqual(['tool-result'])
+  })
+
+  test('is not reported while its input has not arrived', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      tool({ toolCallId: 't1', title: 'Terminal', status: 'pending' }),
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        rawInput: {},
+      }),
+    ])
+    expect(calls(parts)).toEqual([])
+  })
+})
+
 describe('tool_call — acpx display summaries', () => {
   // acpx 0.19 sets `text` to a display line, "<title> (<status>): <detail>",
   // and forwards the agent's real input and output as rawInput / rawOutput.
@@ -324,6 +419,62 @@ describe('tool_call — acpx display summaries', () => {
     expect(result.result).toBe('ok (click)')
   })
 
+  test('a later title names the finished call; an update without one does not', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      // Claude Code opens a call before its input has arrived.
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        text: 'Terminal (pending)',
+        rawInput: {},
+        tag: 'tool_call',
+      }),
+      tool({
+        toolCallId: 't1',
+        title: 'git status',
+        text: 'git status: git status',
+        rawInput: { command: 'git status' },
+        tag: 'tool_call_update',
+      }),
+      // acpx names an update without a title "tool call".
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        text: 'tool call (completed): clean',
+        rawOutput: 'clean',
+        tag: 'tool_call_update',
+      }),
+    ])
+    expect(parts).toEqual([
+      {
+        type: 'tool-input-start',
+        id: 't1',
+        toolName: 'Terminal',
+        providerExecuted: true,
+        dynamic: true,
+      } as LanguageModelV2StreamPart,
+      { type: 'tool-input-delta', id: 't1', delta: '{"command":"git status"}' },
+      { type: 'tool-input-end', id: 't1' },
+      {
+        type: 'tool-call',
+        toolCallId: 't1',
+        toolName: 'git status',
+        input: '{"command":"git status"}',
+        providerExecuted: true,
+        dynamic: true,
+      } as LanguageModelV2StreamPart,
+      {
+        type: 'tool-result',
+        toolCallId: 't1',
+        toolName: 'git status',
+        result: 'clean',
+      },
+    ])
+  })
+
   test('rawInput and rawOutput are used as the call input and result', () => {
     const t = newTranslator()
     const parts = feed(t, [
@@ -360,6 +511,228 @@ describe('tool_call — acpx display summaries', () => {
       result: unknown
     }
     expect(result.result).toBe('{"output":"ok (click)"}')
+  })
+
+  // Claude Code reports a screenshot in its own format in rawOutput, and as
+  // ACP blocks in content.
+  const screenshotEvent = (status: string) =>
+    acpx({
+      toolCallId: 't1',
+      title: 'mcp__roo__screenshot',
+      status,
+      tag: 'tool_call_update',
+      text: `mcp__roo__screenshot (${status}): Saved`,
+      rawOutput: [
+        { type: 'text', text: 'Saved' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+        },
+      ],
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Saved' } },
+        {
+          type: 'content',
+          content: { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        },
+      ],
+    })
+
+  test('a result with a picture keeps its content blocks', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('completed')])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: {
+        content: [
+          { type: 'text', text: 'Saved' },
+          { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        ],
+      },
+    })
+  })
+
+  test('a picture sent before the call completes is kept', () => {
+    const parts = feed(newTranslator(), [
+      screenshotEvent('in_progress'),
+      acpx({ toolCallId: 't1', status: 'completed', tag: 'tool_call_update' }),
+    ])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: { content: [{ type: 'text' }, { type: 'image', data: 'AAAA' }] },
+    })
+  })
+
+  test('a failed result with a picture stays text, as errors are', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('failed')])
+    const result = parts.find((p) => p.type === 'tool-result') as {
+      result: unknown
+      isError?: boolean
+    }
+    expect(result.isError).toBe(true)
+    expect(typeof result.result).toBe('string')
+  })
+})
+
+describe('tool_call — which report holds the result', () => {
+  // The shapes acpx 0.19 makes of what agents send. An update carries only the
+  // fields that changed, so the last one often has nothing but a status.
+  const start = (
+    fields: Partial<Extract<AcpRuntimeEvent, { type: 'tool_call' }>>,
+  ) =>
+    tool({
+      toolCallId: 't1',
+      title: 'npm test',
+      status: 'in_progress',
+      tag: 'tool_call',
+      ...fields,
+    })
+  const update = (
+    fields: Partial<Extract<AcpRuntimeEvent, { type: 'tool_call' }>>,
+  ) =>
+    tool({
+      toolCallId: 't1',
+      title: 'tool call',
+      text: fields.status ? `tool call (${fields.status})` : 'tool call',
+      tag: 'tool_call_update',
+      ...fields,
+    })
+  const content = (value: string) => [
+    {
+      type: 'content' as const,
+      content: { type: 'text' as const, text: value },
+    },
+  ]
+  const outcome = (events: AcpRuntimeEvent[]) => {
+    const part = feed(newTranslator(), events).find(
+      (p) => p.type === 'tool-result',
+    ) as { result: unknown; isError?: boolean }
+    return { result: part.result, failed: part.isError === true }
+  }
+  const command = { command: 'npm test', cwd: '/proj' }
+
+  test('a result sent before the final status is kept', () => {
+    const early = [
+      { content: content('the file text') },
+      { rawOutput: 'the file text' },
+      { status: 'in_progress', content: content('the file text') },
+    ]
+    for (const fields of early) {
+      const events = [
+        start({ rawInput: { path: '/a' }, text: 'npm test (in_progress): /a' }),
+        update(fields),
+      ]
+      expect(outcome([...events, update({ status: 'completed' })])).toEqual({
+        result: 'the file text',
+        failed: false,
+      })
+      expect(outcome([...events, update({ status: 'failed' })])).toEqual({
+        result: 'the file text',
+        failed: true,
+      })
+    }
+  })
+
+  test('a later result replaces an earlier one', () => {
+    expect(
+      outcome([
+        start({ rawInput: command }),
+        update({ content: content('1 of 2') }),
+        update({ content: content('1 of 2\n2 of 2') }),
+        update({ status: 'completed' }),
+      ]).result,
+    ).toBe('1 of 2\n2 of 2')
+    // Claude Code answers a silent command with an empty output.
+    expect(
+      outcome([
+        start({ rawInput: command }),
+        update({ content: content('Run the tests') }),
+        update({ status: 'completed', rawOutput: '' }),
+      ]).result,
+    ).toBe('')
+  })
+
+  test('without a result the input is not shown as one', () => {
+    const terminal = [{ type: 'terminal' as const, terminalId: 't1' }]
+    const begin = start({
+      rawInput: command,
+      content: terminal,
+      text: 'npm test (in_progress): npm test',
+    })
+    // Codex sends a command's output only in _meta, which acpx drops.
+    expect(
+      outcome([begin, update({}), update({ status: 'completed' })]),
+    ).toEqual({ result: '', failed: false })
+    expect(outcome([begin, update({}), update({ status: 'failed' })])).toEqual({
+      result: 'No error details were received.',
+      failed: true,
+    })
+  })
+
+  test('a summary of the input is not taken for the result', () => {
+    // acpx puts the input in `text` when an update has no output to summarise.
+    expect(
+      outcome([
+        start({ rawInput: {} }),
+        update({
+          status: 'completed',
+          rawInput: command,
+          text: 'tool call (completed): npm test',
+        }),
+      ]).result,
+    ).toBe('')
+    // A call reported only once: `text` names its input, not its output.
+    expect(
+      outcome([
+        start({
+          status: 'completed',
+          rawInput: command,
+          content: content('ok'),
+          text: 'npm test (completed): npm test',
+        }),
+      ]).result,
+    ).toBe('ok')
+  })
+
+  test('content that describes the input is not kept as the result', () => {
+    expect(
+      outcome([
+        start({ rawInput: {}, content: content('Look for the bug') }),
+        update({
+          rawInput: { prompt: 'Look for the bug' },
+          content: content('Look for the bug'),
+        }),
+        update({ status: 'completed' }),
+      ]).result,
+    ).toBe('')
+  })
+
+  test('a long text result is saved whole', () => {
+    const long = 'x'.repeat(2_000)
+    expect(
+      outcome([
+        start({ rawInput: { path: '/a' } }),
+        update({
+          status: 'completed',
+          content: content(long),
+          text: `tool call (completed): ${long.slice(0, 499)}…`,
+        }),
+      ]).result,
+    ).toBe(long)
+  })
+
+  test('a changed file is named when nothing else is reported', () => {
+    expect(
+      outcome([
+        start({ rawInput: { path: '/a' } }),
+        update({
+          status: 'completed',
+          content: [
+            { type: 'diff', path: '/a', oldText: 'one', newText: 'two' },
+          ],
+          text: 'tool call (completed): diff /a',
+        }),
+      ]).result,
+    ).toBe('diff /a')
   })
 })
 
@@ -459,6 +832,63 @@ describe('tool_call — completed and failed', () => {
     ])
     const start = parts.find((p) => p.type === 'tool-input-start')
     expect(start).toBeDefined()
+  })
+
+  test('an update that arrives after the call finished changes nothing', () => {
+    const t = newTranslator()
+    feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        rawInput: { command: 'ls' },
+        status: 'completed',
+        rawOutput: 'a',
+        tag: 'tool_call_update',
+      }),
+      text('The folder '),
+    ])
+    // Claude Code reports its PostToolUse hook this way: no title, no status.
+    const parts = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        text: 'tool call',
+        tag: 'tool_call_update',
+      }),
+      text('has one file.'),
+    ])
+    // The text that was being written is not split either.
+    expect(parts).toEqual([
+      { type: 'text-delta', id: 'id-1', delta: 'has one file.' },
+    ])
+    expect(t.flush()).toEqual([{ type: 'text-end', id: 'id-1' }])
+  })
+
+  test('a new tool_call may still reuse the id of a finished one', () => {
+    const t = newTranslator()
+    feed(t, [tool({ toolCallId: 't1', title: 'one', status: 'completed' })])
+    const parts = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'two',
+        status: 'pending',
+        tag: 'tool_call',
+      }),
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        rawOutput: 'b',
+        tag: 'tool_call_update',
+      }),
+    ])
+    expect(parts.map((p) => p.type)).toEqual([
+      'tool-input-start',
+      'tool-input-end',
+      'tool-call',
+      'tool-result',
+    ])
+    expect(parts.at(-1)).toMatchObject({ toolName: 'two', result: 'b' })
   })
 })
 

@@ -106,6 +106,7 @@ function run(argv) {
   ObjC.bindFunction('AXUIElementPerformAction', ['int', ['id', 'id']]);
   ObjC.bindFunction('AXUIElementCopyElementAtPosition', ['int', ['id', 'float', 'float', 'id*']]);
   ObjC.bindFunction('AXUIElementGetPid', ['int', ['id', 'int*']]);
+  ObjC.bindFunction('CFEqual', ['bool', ['id', 'id']]);
   ObjC.bindFunction('CGWindowListCopyWindowInfo', ['id', ['int', 'int']]);
   ObjC.bindFunction('CGEventCreateScrollWheelEvent2', ['id', ['id', 'int', 'int', 'int', 'int', 'int']]);
   ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []]);
@@ -247,7 +248,7 @@ function resolveTarget(t) {
   if (!el) return { stale: 'path' };
   var i = info(el);
   if (i.role !== t.role || (t.title !== undefined && t.title !== null && label(i) !== t.title)) return { stale: 'changed', now: i };
-  return { el: el, info: i, app: app };
+  return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
 function activate(pid) {
   if (frontPid() === pid) return true;
@@ -283,8 +284,53 @@ function scrollAt(x, y, dx, dy) {
   $.CGEventPost(0, e);
 }
 function centre(i) { return (typeof i.x === 'number' && typeof i.w === 'number' && i.w > 0 && i.h > 0) ? { x: Math.round(i.x + i.w / 2), y: Math.round(i.y + i.h / 2) } : null; }
+function elementAt(x, y) {
+  var r = Ref();
+  return $.AXUIElementCopyElementAtPosition($.AXUIElementCreateSystemWide(), x, y, r) === 0 && r[0] ? r[0] : null;
+}
+function pidOf(el) { var r = Ref(); $.AXUIElementGetPid(el, r); return Number(r[0]); }
+function withParents(el) {
+  var out = [];
+  for (var p = el; p && out.length < 100; p = rawAttr(p, 'AXParent')) out.push(p);
+  return out;
+}
+// Whether a click at c, where hit is on top, reaches el: hit is el or a part
+// of it. Some apps only report the container; that counts while c is not
+// scrolled out of it.
+function reaches(hit, el, c) {
+  if (!hit) return false;
+  var up = withParents(hit);
+  for (var i = 0; i < up.length; i++) if ($.CFEqual(up[i], el)) return true;
+  var around = withParents(el);
+  for (var j = 1; j < around.length; j++) {
+    var box = info(around[j]);
+    if ((box.role === 'AXScrollArea' || box.role === 'AXWindow') && (c.x < box.x || c.y < box.y || c.x >= box.x + box.w || c.y >= box.y + box.h)) return false;
+    if ($.CFEqual(around[j], hit)) return true;
+    if (box.role === 'AXWindow') return false;
+  }
+  return false;
+}
+// A click lands on whatever is on top at that point, so make sure that is the
+// element before clicking: bring its window up, else click nothing.
+function clickElement(t, pid, c, button, count) {
+  var front = activate(pid), hit = elementAt(c.x, c.y);
+  if (!reaches(hit, t.el, c)) {
+    if (t.window) $.AXUIElementPerformAction(t.window, $('AXRaise'));
+    for (var i = 0; i < 10 && !reaches(hit, t.el, c); i++) { delay(0.1); hit = elementAt(c.x, c.y); }
+    if (!reaches(hit, t.el, c)) return { error: 'covered', at: c, now: hit ? info(hit) : null, app: hit ? appInfo(pidOf(hit)) : null };
+  }
+  clickAt(c.x, c.y, button, count);
+  return { did: 'click', at: c, frontmost: front, info: t.info };
+}
 function isSecure(i) { return !!i && (i.subrole === 'AXSecureTextField' || i.role === 'AXSecureTextField'); }
 function axErr(code) { return { error: 'ax', code: code }; }
+// AXPress on el, or the error. -25204 means the app got the press but did not
+// answer in time, as while the press shows a modal dialog: never press again.
+function pressed(el, done) {
+  var code = $.AXUIElementPerformAction(el, $('AXPress'));
+  if (code === -25204) done.unanswered = true;
+  return code === 0 || code === -25204 ? done : axErr(code);
+}
 
 function walkTree(el, depth, budget, maxDepth, path) {
   var node = info(el);
@@ -373,18 +419,14 @@ function handle(req) {
     if (req.op === 'info') return { did: 'info', info: inf };
     if ((req.op === 'set_value' || req.op === 'focus') && isSecure(inf)) return { refused: 'secure', info: inf };
     if (req.op === 'press') {
-      var code = $.AXUIElementPerformAction(el, $('AXPress'));
-      if (code === 0) return { did: 'AXPress', info: inf };
-      if (!c) return axErr(code);
-      activate(req.target.pid);
-      clickAt(c.x, c.y, 'left', 1);
-      return { did: 'click', at: c, axError: code, info: inf };
+      var press = pressed(el, { did: 'AXPress', info: inf });
+      // Click only when the element has no press: anything else may have worked.
+      if (!c || [-25205, -25206, -25208].indexOf(press.code) < 0) return press;
+      return clickElement(t, req.target.pid, c, 'left', 1);
     }
     if (req.op === 'click') {
       if (!c) return { error: 'no-frame', info: inf };
-      var front = activate(req.target.pid);
-      clickAt(c.x, c.y, req.button || 'left', req.count || 1);
-      return { did: 'click', at: c, frontmost: front, info: inf };
+      return clickElement(t, req.target.pid, c, req.button || 'left', req.count || 1);
     }
     if (req.op === 'focus') {
       var fc = $.AXUIElementSetAttributeValue(el, $('AXFocused'), $.NSNumber.numberWithBool(true));
@@ -428,12 +470,10 @@ function handle(req) {
           for (var z = 0; z < menus.length; z++) $.AXUIElementPerformAction(menus[z], $('AXCancel'));
           return { error: hit ? 'disabled' : 'no-option', options: items.slice(0, 80), info: inf };
         }
-        var pc = $.AXUIElementPerformAction(hit.el, $('AXPress'));
-        return pc === 0 ? { did: 'select-option', option: hit.info.title, info: inf } : axErr(pc);
+        return pressed(hit.el, { did: 'select-option', option: hit.info.title, info: inf });
       }
       if (role === 'AXRadioButton' || role === 'AXCheckBox' || role === 'AXTab' || role === 'AXMenuItem') {
-        var rc = $.AXUIElementPerformAction(el, $('AXPress'));
-        return rc === 0 ? { did: 'AXPress', info: inf } : axErr(rc);
+        return pressed(el, { did: 'AXPress', info: inf });
       }
       var gs = $.AXUIElementSetAttributeValue(el, $('AXSelected'), $.NSNumber.numberWithBool(true));
       return gs === 0 ? { did: 'select', info: inf } : axErr(gs);
@@ -441,13 +481,7 @@ function handle(req) {
     return { error: 'unknown-op' };
   }
   if (req.mode === 'hit' || req.mode === 'click_at') {
-    var sw = $.AXUIElementCreateSystemWide(), hr = Ref();
-    var hc = $.AXUIElementCopyElementAtPosition(sw, req.x, req.y, hr);
-    var hi = null, hpid = 0;
-    if (hc === 0 && hr[0]) {
-      hi = info(hr[0]);
-      var pr = Ref(); $.AXUIElementGetPid(hr[0], pr); hpid = Number(pr[0]);
-    }
+    var he = elementAt(req.x, req.y), hi = he ? info(he) : null, hpid = he ? pidOf(he) : 0;
     var happ = hpid ? appInfo(hpid) : null;
     if (req.mode === 'hit') return { hit: hi, app: happ };
     if (req.expect && (!hi || hpid !== req.expect.pid || hi.role !== req.expect.role || label(hi) !== req.expect.title)) return { error: 'stale', reason: 'changed', now: hi };
@@ -483,8 +517,7 @@ function handle(req) {
       }
     }
     if (cur.info.enabled === false) return { error: 'disabled', resolved: resolved };
-    var mc = $.AXUIElementPerformAction(cur.el, $('AXPress'));
-    return mc === 0 ? { did: 'menu', resolved: resolved, app: ma } : axErr(mc);
+    return pressed(cur.el, { did: 'menu', resolved: resolved, app: ma });
   }
   if (req.mode === 'focused' || req.mode === 'keys') {
     if (req.pid) {

@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createEditTool } from '../../../src/tools/filesystem/edit'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
+import { createWriteTool } from '../../../src/tools/filesystem/write'
 
 let tmpDir: string
 let exec: (params: Record<string, unknown>) => Promise<FilesystemToolResult>
@@ -39,6 +41,74 @@ describe('filesystem_edit', () => {
 
     const content = await readFile(join(tmpDir, 'test.ts'), 'utf-8')
     expect(content).toBe('const x = 1\nconst y = 42\nconst z = 3')
+  })
+
+  it('keeps every change of calls sent together', async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const write = createWriteTool(tmpDir) as any
+    for (let round = 0; round < 10; round++) {
+      const path = `new-${round}.txt`
+      const edit = (old_string: string, new_string: string) =>
+        exec({ path, old_string, new_string })
+      const results = await Promise.all([
+        write.execute({ path, content: 'one\ntwo\nthree\n' }),
+        edit('one', 'ONE'),
+        edit('missing', 'x'),
+        edit('two', 'TWO'),
+        edit('three', 'THREE'),
+      ])
+      expect(results.map((r) => Boolean(r.isError))).toEqual([
+        false,
+        false,
+        true,
+        false,
+        false,
+      ])
+      expect(await readFile(join(tmpDir, path), 'utf-8')).toBe(
+        'ONE\nTWO\nTHREE\n',
+      )
+    }
+  })
+
+  it('leaves out the calls still waiting when the user presses Stop', async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const write = createWriteTool(tmpDir) as any
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const edit = createEditTool(tmpDir) as any
+    const stop = new AbortController()
+    const options = { abortSignal: stop.signal }
+    await writeFile(join(tmpDir, 'test.ts'), 'one\ntwo\n')
+
+    const first = edit.execute(
+      { path: 'test.ts', old_string: 'one', new_string: 'ONE' },
+      options,
+    )
+    const waiting = [
+      edit.execute(
+        { path: 'test.ts', old_string: 'two', new_string: 'TWO' },
+        options,
+      ),
+      write.execute({ path: 'new.txt', content: 'new' }, options),
+    ]
+    // The first call has its turn now, the others wait for it.
+    await Promise.resolve()
+    stop.abort()
+
+    expect((await first).isError).toBeUndefined()
+    for (const result of await Promise.all(waiting)) {
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('stopped by the user')
+    }
+    expect(await readFile(join(tmpDir, 'test.ts'), 'utf-8')).toBe('ONE\ntwo\n')
+    expect(existsSync(join(tmpDir, 'new.txt'))).toBe(false)
+
+    // A call of the next message is not held up or refused.
+    const next = await exec({
+      path: 'test.ts',
+      old_string: 'two',
+      new_string: 'TWO',
+    })
+    expect(next.isError).toBeUndefined()
   })
 
   it('refuses an empty old_string instead of searching forever', async () => {

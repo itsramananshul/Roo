@@ -9,13 +9,21 @@
 export interface ListItem {
   text: string
   level: number
+  /** Set when the item is marked differently from its list: bullets under a number. */
+  marker?: 'bullet' | 'number'
+}
+
+export interface ListBlock {
+  type: 'bullets' | 'numbered'
+  items: ListItem[]
+  /** Goes on with the numbers of the last list of its type, after what came in between. */
+  continues?: true
 }
 
 export type DocBlock =
   | { type: 'heading'; level: number; text: string }
   | { type: 'paragraph'; text: string }
-  | { type: 'bullets'; items: ListItem[] }
-  | { type: 'numbered'; items: ListItem[] }
+  | ListBlock
   | { type: 'table'; header?: string[]; rows: string[][] }
   | { type: 'code'; text: string }
   | { type: 'quote'; text: string }
@@ -31,14 +39,23 @@ export interface InlineRun {
 
 const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/
 const BULLET = /^(\s*)[-*+]\s+(.*)$/
-const NUMBERED = /^(\s*)\d+[.)]\s+(.*)$/
+const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
+/** Far enough in to belong to the list item above it. */
+const INDENTED = /^(?: ?\t|\s{2})/
 const FENCE = /^\s*(```|~~~)/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
-function indentLevel(indent: string): number {
+/**
+ * An item's nesting level, from the indents of the items it sits under: how
+ * many spaces make a level differs (2 under "-", 3 or 4 under "1.").
+ * `open` holds those indents and is updated for this item.
+ */
+function nestingLevel(indent: string, open: number[]): number {
   const width = indent.replace(/\t/g, '    ').length
-  return Math.min(Math.floor(width / 2), 4)
+  while (open.length > 0 && width < open[open.length - 1]) open.pop()
+  if (open.length === 0 || width >= open[open.length - 1] + 2) open.push(width)
+  return Math.min(open.length - 1, 4)
 }
 
 function splitTableRow(line: string): string[] {
@@ -52,6 +69,36 @@ function splitTableRow(line: string): string[] {
     .map((cell) => cell.trim().replace(/\\\|/g, '|'))
 }
 
+interface ListState {
+  /** The list that goes on when another item follows: only indented lines came after it. */
+  open?: { type: ListBlock['type']; indents: number[] }
+  /** The number written at the last item of a numbered list. */
+  lastNumber?: number
+}
+
+interface ItemLine {
+  type: ListBlock['type']
+  indent: string
+  text: string
+  number?: number
+}
+
+function itemAt(line: string): ItemLine | undefined {
+  // "* * *" is a rule, not an item.
+  if (RULE.test(line)) return undefined
+  const bullet = line.match(BULLET)
+  if (bullet) return { type: 'bullets', indent: bullet[1], text: bullet[2] }
+  const numbered = line.match(NUMBERED)
+  return numbered
+    ? {
+        type: 'numbered',
+        indent: numbered[1],
+        text: numbered[3],
+        number: Number(numbered[2]),
+      }
+    : undefined
+}
+
 /**
  * A block reader looks at the line at `index`. When it recognises its block it
  * returns the block (or none, for rules) and the index after it; otherwise
@@ -60,6 +107,7 @@ function splitTableRow(line: string): string[] {
 type BlockReader = (
   lines: string[],
   index: number,
+  lists: ListState,
 ) => { block?: DocBlock; next: number } | undefined
 
 const readFence: BlockReader = (lines, index) => {
@@ -74,8 +122,9 @@ const readFence: BlockReader = (lines, index) => {
   return { block: { type: 'code', text: body.join('\n') }, next: next + 1 }
 }
 
-const readHeading: BlockReader = (lines, index) => {
-  const heading = lines[index].match(HEADING)
+const readHeading: BlockReader = (lines, index, { open }) => {
+  const line = open ? lines[index].trimStart() : lines[index]
+  const heading = line.match(HEADING)
   if (!heading) return undefined
   return {
     block: { type: 'heading', level: heading[1].length, text: heading[2] },
@@ -106,32 +155,6 @@ const readTable: BlockReader = (lines, index) => {
   return { block: { type: 'table', header: splitTableRow(line), rows }, next }
 }
 
-const readList: BlockReader = (lines, index) => {
-  const type = BULLET.test(lines[index])
-    ? 'bullets'
-    : NUMBERED.test(lines[index])
-      ? 'numbered'
-      : undefined
-  if (!type) return undefined
-  const pattern = type === 'bullets' ? BULLET : NUMBERED
-  const items: ListItem[] = []
-  let next = index
-  while (next < lines.length) {
-    const current = lines[next]
-    const match = current.match(pattern)
-    if (match) {
-      items.push({ text: match[2], level: indentLevel(match[1]) })
-    } else if (current.trim() && /^\s{2,}/.test(current)) {
-      // An indented line that is not a new item continues the previous one.
-      items[items.length - 1].text += ` ${current.trim()}`
-    } else {
-      break
-    }
-    next++
-  }
-  return { block: { type, items }, next }
-}
-
 const readQuote: BlockReader = (lines, index) => {
   if (!lines[index].trimStart().startsWith('>')) return undefined
   const quote: string[] = []
@@ -141,6 +164,78 @@ const readQuote: BlockReader = (lines, index) => {
     next++
   }
   return { block: { type: 'quote', text: quote.join(' ') }, next }
+}
+
+/** Blocks that stand on their own even when they are indented under an item. */
+const ITEM_BLOCK_READERS: BlockReader[] = [
+  readFence,
+  readHeading,
+  readTable,
+  readQuote,
+]
+
+const readList: BlockReader = (lines, index, lists) => {
+  const first = itemAt(lines[index])
+  if (!first) return undefined
+
+  /** Whether an item belongs to the open list; `apart` when something is in between. */
+  const goesOn = (item: ItemLine, apart: boolean): boolean => {
+    if (!lists.open) return false
+    if (INDENTED.test(item.indent)) return true
+    if (item.type !== lists.open.type) return false
+    // "1. 2. 3.", a blank line and "1." again is a new list; "1. 1. 1." is not.
+    return !(apart && item.number === 1 && (lists.lastNumber ?? 0) > 1)
+  }
+
+  let list = goesOn(first, true) ? lists.open : undefined
+  let continues = list !== undefined
+  if (!list) {
+    list = { type: first.type, indents: [] }
+    lists.open = list
+    // "1. one", a paragraph, "2. two".
+    continues =
+      first.number !== undefined && first.number - 1 === lists.lastNumber
+  }
+  const { type, indents } = list
+
+  const items: ListItem[] = []
+  let next = index
+  while (next < lines.length) {
+    // Blank lines between items belong to the list; ending it there would
+    // start the numbering over at every item.
+    let at = next
+    while (at < lines.length && !lines[at].trim()) at++
+    const line = lines[at]
+    if (line === undefined) break
+    const item = itemAt(line)
+    if (item) {
+      if (at > index && !goesOn(item, at > next)) break
+      const level = nestingLevel(item.indent, indents)
+      if (level === 0 && item.type === 'numbered')
+        lists.lastNumber = item.number
+      items.push({
+        text: item.text,
+        level,
+        ...(item.type !== type && {
+          marker: item.type === 'bullets' ? 'bullet' : 'number',
+        }),
+      })
+    } else if (
+      at === next &&
+      INDENTED.test(line) &&
+      !ITEM_BLOCK_READERS.some((read) => read(lines, at, lists))
+    ) {
+      // An indented line right below continues the text of the item.
+      items[items.length - 1].text += ` ${line.trim()}`
+    } else {
+      break
+    }
+    next = at + 1
+  }
+  return {
+    block: { type, items, ...(continues && { continues: true as const }) },
+    next,
+  }
 }
 
 const BLOCK_READERS: BlockReader[] = [
@@ -156,6 +251,7 @@ const BLOCK_READERS: BlockReader[] = [
 export function parseMarkdownBlocks(markdown: string): DocBlock[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const blocks: DocBlock[] = []
+  const lists: ListState = {}
   let paragraph: string[] = []
   const flushParagraph = () => {
     if (paragraph.length) {
@@ -171,9 +267,12 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
       index++
       continue
     }
+    if (!INDENTED.test(lines[index]) && !itemAt(lines[index])) {
+      lists.open = undefined
+    }
     let read: ReturnType<BlockReader>
     for (const reader of BLOCK_READERS) {
-      read = reader(lines, index)
+      read = reader(lines, index, lists)
       if (read) break
     }
     if (read) {

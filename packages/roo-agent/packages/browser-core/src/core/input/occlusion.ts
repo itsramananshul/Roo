@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { documentPoint } from './geometry'
 
 /**
  * Hit-testing before a click: is the element we mean to click the one under
@@ -17,9 +18,21 @@ export const ROO_GLOW_OVERLAY_ID = 'roo-glow-overlay'
  * Returns null when the click would reach the target (the hit is the target,
  * inside it, an ancestor of it or one of its labels), otherwise a short
  * description of the outermost element covering it.
+ *
+ * Parents are those the page is drawn with: an element placed in a slot sits
+ * inside the web component's own button or link. A closed shadow root hides
+ * that slot (assignedSlot is null), so the slots of the roots around the
+ * target and the hit are asked instead.
  */
 const COVER_FN = `function (hit) {
-  const parent = (n) => n.parentNode || n.host || null;
+  const roots = new Set();
+  for (const start of [this, hit]) for (let r = start && start.getRootNode(); r && r.host; r = r.host.getRootNode()) roots.add(r);
+  const slotOf = (n) => {
+    if (n.assignedSlot) return n.assignedSlot;
+    for (const r of roots) if (r.host === n.parentNode) for (const s of r.querySelectorAll('slot')) if (s.assignedNodes().includes(n)) return s;
+    return null;
+  };
+  const parent = (n) => slotOf(n) || n.parentNode || n.host || null;
   const contains = (a, b) => { for (let n = b; n; n = parent(n)) if (n === a) return true; return false; };
   if (hit && hit.nodeType !== 1) hit = hit.parentElement || parent(hit);
   if (!hit || hit.nodeType !== 1) return null;
@@ -42,16 +55,14 @@ const COVER_FN = `function (hit) {
   return top === hit ? describe(hit) : describe(top) + ' (topmost: ' + describe(hit) + ')';
 }`
 
-/** Names the element covering `backendNodeId` at `point`, or null. Best effort. */
-export async function findCoveringElement(
+/** The node a click at `point` lands on; undefined when it cannot be told. */
+export async function nodeAt(
   session: ProtocolApi,
-  backendNodeId: number,
   point: { x: number; y: number },
-): Promise<string | null> {
+): Promise<number | undefined> {
   try {
     const hit = await session.DOM.getNodeForLocation({
-      x: Math.round(point.x),
-      y: Math.round(point.y),
+      ...(await documentPoint(session, point)),
       includeUserAgentShadowDOM: false,
       // Hit-test the way a real click lands: an element with
       // pointer-events: none lets the click through, so it never covers
@@ -60,10 +71,24 @@ export async function findCoveringElement(
       // refused.
       ignorePointerEventsNone: false,
     })
-    if (!hit.backendNodeId || hit.backendNodeId === backendNodeId) return null
+    return hit.backendNodeId || undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Names the element covering `backendNodeId` at `point`, or null. Best effort. */
+export async function findCoveringElement(
+  session: ProtocolApi,
+  backendNodeId: number,
+  point: { x: number; y: number },
+): Promise<string | null> {
+  try {
+    const hit = await nodeAt(session, point)
+    if (!hit || hit === backendNodeId) return null
     const [target, covering] = await Promise.all([
       session.DOM.resolveNode({ backendNodeId }),
-      session.DOM.resolveNode({ backendNodeId: hit.backendNodeId }),
+      session.DOM.resolveNode({ backendNodeId: hit }),
     ])
     const targetId = target.object?.objectId
     const coveringId = covering.object?.objectId

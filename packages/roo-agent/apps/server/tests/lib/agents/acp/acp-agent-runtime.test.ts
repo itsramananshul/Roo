@@ -23,7 +23,7 @@ import type {
   AcpSessionRecord,
 } from 'acpx/runtime'
 import { createFileSessionStore } from 'acpx/runtime'
-import type { UIMessage, UIMessageChunk } from 'ai'
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import { ChatService } from '../../../../src/api/services/chat-service'
 import {
@@ -593,6 +593,28 @@ describe('AcpAgentRuntime', () => {
     )
   })
 
+  it('continues whatever the parts of an older message look like', async () => {
+    for (const parts of [
+      null,
+      'old',
+      [null],
+      [{ text: 'old' }],
+      [{ type: 'text' }],
+      [{ type: 'file', mimeType: 'image/png' }],
+      [{ type: 'tool-invocation', toolInvocation: {} }],
+    ]) {
+      for (const role of ['user', 'assistant']) {
+        const fixture = await runtimeFixture({})
+        const input = historyInput(fixture, 'legacy-message')
+        input.messages[1] = { id: 'legacy', role, parts } as never
+        await collect(await fixture.runtime.stream(input))
+        expect(fixture.acpRuntime.startTurnCalls[0]?.text).toEndWith(
+          'User: new question',
+        )
+      }
+    }
+  })
+
   it('persists every reply in SQLite across newtab, sidepanel, and a cold restart', async () => {
     const fixture = await runtimeFixture({
       idleTimeoutMs: 0,
@@ -685,6 +707,72 @@ describe('AcpAgentRuntime', () => {
       await fixture.runtime.closeAllForAgent(fixture.agent.id)
       handle.sqlite.close()
     }
+  })
+
+  it('does not save or remember a Codex usage limit as its reply', async () => {
+    // codex-acp sends the failure as text first, then as the turn's error.
+    const limit = "You've hit your usage limit. Try again at 3:00 PM."
+    const fixture = await runtimeFixture({
+      adapter: 'codex',
+      runtime: new RecordingAcpRuntime({
+        turns: [
+          [{ type: 'text_delta', text: `${limit}\n\n`, stream: 'output' }],
+        ],
+        results: [{ status: 'failed', error: { message: limit } }],
+      }),
+    })
+    const saves: UIMessage[][] = []
+    const learned: string[] = []
+    const service = new ChatService({
+      sessionStore: {
+        get: () => undefined,
+        set: () => {},
+        remove: () => false,
+        delete: async () => false,
+        count: () => 0,
+      } as never,
+      browser: { resolveTabIds: async () => new Map() } as never,
+      browserMcp: {
+        createLease: () => ({
+          token: BROWSER_TOOL_LEASE_TOKEN,
+          updateBrowserContext: () => {},
+          revoke: () => {},
+        }),
+      } as never,
+      serverPort: 9100,
+      acpAgentStore: { get: async () => fixture.agent },
+      acpRuntime: fixture.runtime,
+      conversationStore: {
+        get: async () => null,
+        save: async (input: { messages: UIMessage[] }) => {
+          saves.push(structuredClone(input.messages))
+        },
+      } as never,
+      memory: {
+        retrieve: async () => ({ candidates: [], notes: [], summaries: [] }),
+        learn: async (input: { assistantMessage: string }) => {
+          learned.push(input.assistantMessage)
+        },
+      } as never,
+    })
+    const response = await service.processMessage(
+      {
+        target: { type: 'codex', agentId: fixture.agent.id },
+        conversationId: crypto.randomUUID(),
+        message: 'Book me a table',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    const body = await response.text()
+    await fixture.runtime.closeAllForAgent(fixture.agent.id)
+
+    expect(body.split(limit)).toHaveLength(2)
+    expect(body).toContain(JSON.stringify({ type: 'error', errorText: limit }))
+    expect(saves.at(-1)?.map((message) => message.role)).toEqual(['user'])
+    expect(learned).toEqual([])
   })
 
   it('uses Codex config and falls back across full-access mode ids', async () => {
@@ -1038,6 +1126,68 @@ describe('AcpAgentRuntime', () => {
     expect(fixture.acpRuntime.closeCalls).toEqual([
       { reason: 'policy-change', discardPersistentState: false },
     ])
+  })
+
+  it('leaves screenshots out of the history a replacement session gets', async () => {
+    const picture = 'iVBORw0KGgo'.repeat(1000)
+    const acpRuntime = new RecordingAcpRuntime({
+      turns: [
+        [
+          {
+            type: 'tool_call',
+            tag: 'tool_call_update',
+            toolCallId: 'shot',
+            title: 'mcp__roo__screenshot',
+            status: 'completed',
+            text: 'mcp__roo__screenshot (completed)',
+            rawOutput: [
+              { type: 'text', text: 'Screenshot of page 1' },
+              {
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: 'image/png',
+                  data: picture,
+                },
+              },
+            ],
+          },
+          { type: 'text_delta', text: 'first answer', stream: 'output' },
+        ],
+      ],
+    })
+    const fixture = await runtimeFixture({ runtime: acpRuntime })
+    const request = {
+      agent: fixture.agent,
+      conversationId: 'conversation-screenshots',
+      browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+      readOnly: false,
+      messages: [textMessage('user-1', 'user', 'take a screenshot')],
+    }
+    let reply: UIMessage | undefined
+    for await (const message of readUIMessageStream({
+      stream: await fixture.runtime.stream(request),
+    }))
+      reply = message
+    if (!reply) throw new Error('No reply')
+
+    await collect(
+      await fixture.runtime.stream({
+        ...request,
+        agent: { ...fixture.agent, workingDirectory: '/other/workspace' },
+        messages: [
+          ...request.messages,
+          reply,
+          textMessage('user-2', 'user', 'go on'),
+        ],
+      }),
+    )
+
+    const text = acpRuntime.startTurnCalls[1]?.text
+    expect(text).toContain('Screenshot of page 1')
+    expect(text).toContain('first answer')
+    expect(text).toContain('go on')
+    expect(text).not.toContain(picture)
   })
 })
 

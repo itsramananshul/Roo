@@ -2,10 +2,10 @@
  * The Python half of the `math` and `plot` tools (science.ts, plot-tool.ts).
  *
  * Each call runs this program once in the managed environment, confined like
- * a kernel (no network, writes only to the workspace). The request is one
- * JSON object on stdin; the reply is one JSON object printed after REPLY_MARKER
- * on stdout. Anything else the libraries print goes to stderr, so it cannot
- * be mistaken for the reply.
+ * a kernel (no network, writes only to the workspace). helper.ts sends this
+ * program and then the request, one JSON object, over stdin; the reply is one
+ * JSON object printed after REPLY_MARKER on stdout. Anything else the
+ * libraries print goes to stderr, so it cannot be mistaken for the reply.
  *
  * Expressions are parsed with sympy's parse_expr, which evaluates Python:
  * the confinement, not the parser, is what makes untrusted input safe here.
@@ -14,7 +14,7 @@
 export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
 
 export const COMPUTE_HELPER = String.raw`
-import json, math, os, re, sys, contextlib
+import builtins, contextlib, io, json, math, os, re, sys, threading, time, tokenize, unicodedata
 
 MARKER = '@@ROO-COMPUTE-REPLY@@'
 
@@ -28,28 +28,247 @@ class UserError(Exception):
 def _sympy():
     import sympy
     from sympy.parsing.sympy_parser import (
-        parse_expr, standard_transformations,
-        implicit_multiplication_application, convert_xor)
-    return sympy, parse_expr, standard_transformations + (implicit_multiplication_application, convert_xor)
+        parse_expr, standard_transformations, implicit_multiplication,
+        implicit_application, function_exponentiation, convert_xor)
+    return sympy, parse_expr, standard_transformations, (
+        implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
 
 
 def _locals(sympy, names=()):
     local = {'e': sympy.E, 'E': sympy.E, 'pi': sympy.pi, 'oo': sympy.oo, 'inf': sympy.oo,
              'i': sympy.I, 'I': sympy.I, 'ln': sympy.log, 'Matrix': sympy.Matrix}
+    # Names sympy lacks; without them log10(100) is read as l*o*g*10*100.
+    local.update({'log10': lambda x: sympy.log(x, 10), 'log2': lambda x: sympy.log(x, 2)})
+    for name in ('sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth', 'sech', 'csch'):
+        local['arc' + name] = getattr(sympy, 'a' + name)
     for name in names:
         local[name] = sympy.Symbol(name)
     return local
 
 
+# How the words of this request were read, for the note under the answer.
+_readings = {'name': [], 'product': [], 'constant': []}
+
+
+def _note_reading(kind, word):
+    if word not in _readings[kind]:
+        _readings[kind].append(word)
+
+
+def _reading_notes(action):
+    notes = []
+    if _readings['name']:
+        notes.append('read as one variable each: %s (write * between letters for a product)' % ', '.join(_readings['name']))
+    if _readings['product']:
+        notes.append('read as a product of single letters: %s' % ', '.join(_readings['product']))
+    if action == 'solve' and _readings['constant']:
+        meaning = {'E': 'E was read as the number 2.718...', 'I': 'I was read as the imaginary unit'}
+        notes.append('%s; if it is a variable, give it another name, such as %s_0' % (
+            ' and '.join(meaning[c] for c in _readings['constant']), _readings['constant'][0]))
+    return notes
+
+
+# "time", "Vin" and "area" look like words; "mgh", "ikx" and "kxe" do not.
+# Letters that also make sense as a product ("mad", "kit", "kaxy") stay one.
+def _looks_like_word(word):
+    if not (word.isupper() or word[1:].islower()):
+        return any(len(run) > 2 and _looks_like_word(run) for run in re.findall('[A-Z]?[a-z]+', word))
+    lower = word.lower()
+    if len(word) < 3 or (word.isupper() and len(word) == 3):
+        return False
+    algebra = any(c in 'xyz' for c in lower)
+    if not re.search('[^aeiou][aeiou]+[^aeiou]', lower):
+        vowels = sum(c in 'aeiou' for c in lower)
+        return (len(word) > 3 and vowels > 1 and not algebra and lower[0] != 'i'
+                and any(c in 'eo' for c in lower) and ''.join(sorted(lower)) != lower)
+    if any(c in 'eo' for c in lower):
+        return True
+    if 'i' in lower:
+        return not word.isupper() and not algebra and (len(word) > 3 or word[0].isupper())
+    if word[0].isupper() and re.search('[^aeiou][aeiou]+[^aeiou]', word[1:]):
+        return True
+    return not algebra and (len(word) > 4 or len(set(lower)) < len(word))
+
+
+def _is_letter_name(word):
+    if len(word) == 1 or word in ('hbar', 'ell'):
+        return True
+    try:
+        return bool(unicodedata.lookup('GREEK SMALL LETTER ' + word))
+    except KeyError:
+        return False
+
+
+# The variables an unknown word stands for. exponent has the letters of the
+# power that follows it, if any: "kxe^x" is k*x*e^x, "time^2" is a square.
+def _split_word(word, local, names, exponent=()):
+    if word in local or '_' in word or _is_letter_name(word):
+        return [word]
+    parts = re.findall(r'[^\W\d]+\d*', word)
+    if len(parts) > 1:
+        return [name for part in parts[:-1] for name in _split_word(part, local, names)] + _split_word(parts[-1], local, names, exponent)
+    letters = word.rstrip('0123456789')
+    digits = word[len(letters):]
+    if digits:
+        # A number belongs to the letter in front of it: Gm1 is G*m1.
+        if _is_letter_name(letters) or re.search('[^aeiou][aeiou]+[^aeiou]', letters.lower()):
+            return [word]
+        return _split_word(letters[:-1], local, names) + [letters[-1] + digits]
+    if all(c in names for c in word):
+        return list(word)
+    if re.fullmatch('pi[^aeiou]{1,2}', word):
+        return ['pi'] + list(word[2:])
+    if word[-1] == 'e' and exponent and any(c in exponent or c in 'xyz' for c in word[:-1]):
+        return _split_word(word[:-1], local, names) + ['e']
+    if _looks_like_word(word):
+        _note_reading('name', word)
+        return [word]
+    if re.search('[^aeiou][aeiou]+[^aeiou]', word.lower()):
+        _note_reading('product', word)
+    return list(word)
+
+
+_FUNCTIONS = '(?:arc|a)?(?:sin|cos|tan)h?|sqrt|exp|ln|log10|log2|log'
+
+
+# Replaces sympy's own splitting, which turns every name it does not know into
+# single letters: x1 + x2 became 3*x and time became t*I*m*e.
+def _split_names(names):
+    def split(tokens, local, known):
+        sympy = _sympy()[0]
+        result, at = [], 0
+        while at < len(tokens):
+            token = tokens[at]
+            # sympy has marked every unknown name as Symbol('name') by now, or as
+            # Function('name') before a parenthesis; one written out has a STRING.
+            quoted = tokens[at + 2] if at + 2 < len(tokens) else (None, '')
+            if token[1] not in ('Symbol', 'Function') or quoted[0] != tokenize.NAME or quoted[1][:1] not in ('"', "'"):
+                if token[1] in ('E', 'I') and local.get(token[1]) in (sympy.E, sympy.I) and tokens[at - 1][1] != '.':
+                    _note_reading('constant', token[1])
+                result.append(token)
+                at += 1
+                continue
+            word = quoted[1][1:-1]
+            if not re.sub('[0-9]', '', word).isalpha() and '_' not in word:
+                raise UserError('could not read %s; write powers with ^, such as x^2' % word)
+            called = token[1] == 'Function'
+            after = tokens[at + 4:]
+            at += 4
+            glued = re.fullmatch('(?:[a-z]?(%s)([0-9]+[a-z]*|[xyz]))+' % _FUNCTIONS, word)
+            if glued and not called:
+                raise UserError('unclear name %s: write %s(%s) for the function, or use another name for a variable' % (word, glued[1], glued[2]))
+            before = re.fullmatch('([^_]+?)(%s)' % _FUNCTIONS, word) if called else None
+            if before and re.match('a(?!rc)', before[2]):
+                raise UserError('unclear name %s: write * or a space before the function' % word)
+            if before:
+                pieces = _split_word(before[1], local, names) + [before[2]]
+            else:
+                pieces = _split_word(word, local, names, _power_letters(after))
+            if pieces == [word]:
+                if called and word.isalpha() and _looks_like_word(word) and not _is_letter_name(word):
+                    raise UserError('unknown function %s' % word)
+                result.extend([(tokenize.NAME, 'Symbol' if any(c.isdigit() for c in word) else token[1]),
+                               (tokenize.OP, '('), (tokenize.NAME, repr(word)), (tokenize.OP, ')')])
+                continue
+            for piece in pieces:
+                if piece in local or (before and piece == before[2]):
+                    if piece in ('E', 'I') and piece not in names:
+                        _note_reading('constant', piece)
+                    result.append((tokenize.NAME, piece))
+                else:
+                    result.extend([(tokenize.NAME, 'Symbol'), (tokenize.OP, '('), (tokenize.NAME, repr(piece)), (tokenize.OP, ')')])
+        return result
+    return split
+
+
+def _power_letters(tokens):
+    if not tokens or tokens[0][1] not in ('^', '**'):
+        return set()
+    letters, depth = set(), 0
+    for kind, text in tokens[1:]:
+        if text == '(':
+            depth += 1
+        elif text == ')':
+            depth -= 1
+            if depth <= 0:
+                break
+        elif kind == tokenize.NAME and text not in ('Symbol', 'Function', 'Integer', 'Float'):
+            letters.update(c for c in text if c.isalpha())
+            if depth == 0:
+                break
+    return letters
+
+
+def _is_value(value):
+    sympy = _sympy()[0]
+    if isinstance(value, (list, tuple, set)):
+        return all(_is_value(item) for item in value)
+    return isinstance(value, (sympy.Basic, sympy.MatrixBase, bool, int, float, complex))
+
+
+# Functions that are used as variables: N*k, gamma*2, S = 2*pi*r*h.
+def _functions_as_variables(text):
+    sympy = _sympy()[0]
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except Exception:
+        return set()
+    bare, applied = set(), set()
+    for token, following in zip(tokens, tokens[1:]):
+        word = token.string
+        if token.type != tokenize.NAME:
+            continue
+        known = getattr(sympy, word) if word in sympy.__all__ else getattr(builtins, word, None)
+        elementary = isinstance(known, type) and issubclass(known, sympy.Function) and word not in ('beta', 'gamma', 'zeta')
+        if known is None or isinstance(known, sympy.Basic) or elementary:
+            continue
+        used = following.string in ('(', '.') or following.type in (tokenize.NAME, tokenize.NUMBER)
+        (applied if used else bare).add(word)
+    return bare - applied
+
+
+_SIGNS = {'−': '-', '–': '-', '×': '*', '·': '*', '⋅': '*', '∙': '*', '÷': '/', '∕': '/', '⁄': '/',
+          '≤': '<=', '≥': '>=', '≠': '!=', 'π': ' pi '}
+
+
+# The signs of printed math, as in text copied from a web page or a PDF. Python
+# allows most of them in names, so sympy read 2x − 4 as a product of variables.
+def _plain_signs(text):
+    text = re.sub(r'√\s*(?=\()', ' sqrt', text)
+    text = re.sub(r'√\s*(\d+(?:\.\d+)?(?![\d.])|[^\W\d])(?![\w^⁰-⁹]|\s*\*\*)', r' sqrt(\1)', text)
+    if '√' in text:
+        raise UserError('unclear root in %s; write it with parentheses, such as √(2x)' % text.strip())
+    if re.search('[ʰ-ˣⁱ⁺-ⁿ]', text):
+        raise UserError('could not read the raised characters in %s; write powers with ^, such as x^2' % text.strip())
+    text = re.sub('[⁰¹²³⁴-⁹]+', lambda power: '**' + unicodedata.normalize('NFKC', power[0]), text)
+    return ''.join(_SIGNS.get(c, c) for c in text)
+
+
 def _parse(text, names=()):
-    sympy, parse_expr, transformations = _sympy()
-    text = text.strip()
+    sympy, parse_expr, standard, implicit = _sympy()
+    text = _plain_signs(text).strip()
     if not text:
         raise UserError('empty expression')
+    transformations = standard + (_split_names(names),) + implicit
+    local = _locals(sympy, names)
+    value = failure = None
     try:
-        return parse_expr(text, local_dict=_locals(sympy, names), transformations=transformations)
+        value = parse_expr(text, local_dict=local, transformations=transformations)
+        if _is_value(value):
+            return value
+    except UserError:
+        raise
     except Exception as error:
-        raise UserError('could not parse %r: %s' % (text, error))
+        failure = error
+    variables = _functions_as_variables(text)
+    if variables:
+        try:
+            return parse_expr(text, local_dict={**local, **{name: sympy.Symbol(name) for name in variables}}, transformations=transformations)
+        except Exception as error:
+            failure = failure or error
+    if failure:
+        raise UserError('could not parse %r: %s' % (text, failure))
+    return value
 
 
 def _split_equations(text):
@@ -62,6 +281,7 @@ def _split_equations(text):
 
 def _parse_relation(text, names=()):
     sympy = _sympy()[0]
+    text = _plain_signs(text)
     for op in ('<=', '>=', '!=', '==', '<', '>'):
         if op in text:
             left, right = text.split(op, 1)
@@ -72,6 +292,317 @@ def _parse_relation(text, names=()):
         left, right = text.split('=', 1)
         return sympy.Eq(_parse(left, names), _parse(right, names))
     return _parse(text, names)
+
+
+# What an equation says is zero. solve reads an expression without = as one
+# that is set to 0.
+def _difference(rel):
+    sympy = _sympy()[0]
+    return rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel
+
+
+# Whether the two sides of an equation differ at a sample point.
+def _differs(rel):
+    sympy = _sympy()[0]
+    difference = _difference(rel)
+    letters = sorted(difference.free_symbols, key=str)
+    # A negative one too: sqrt(x^2) = x holds for positive numbers only.
+    for sign in (1, -1):
+        point = {s: sign * sympy.Rational(1237 + 410 * n, 1009) for n, s in enumerate(letters)}
+        try:
+            if abs(sympy.N(difference.subs(point), 30)) > 1e-12:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+# Whether an equation holds everywhere. The sample points come first because
+# simplify can take minutes on a long equation.
+def _always_true(rel):
+    sympy = _sympy()[0]
+    if not isinstance(rel, (sympy.Eq, sympy.Expr)):
+        return rel is sympy.true
+    return not _differs(rel) and sympy.simplify(_difference(rel)) == 0
+
+
+# Every number as the fraction it is written as. Next to t = 1, a step of 2e-15 is
+# lost in rounding.
+def _exact(expr):
+    sympy = _sympy()[0]
+    return expr.xreplace({n: sympy.Rational(str(n)) for n in expr.atoms(sympy.Float)})
+
+
+# How far the two sides of an equation come apart between two points, and how
+# much the terms change on the way.
+def _change(difference, before, after):
+    sympy = _sympy()[0]
+    wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
+    moving = [s for s in after if after[s] != before[s]]
+    total = size = 0
+    for term in sympy.Add.make_args(difference):
+        if not term.has(*moving):
+            continue
+        here = sympy.N(term.subs(before), 60)
+        change = sympy.N(term.subs(after), 60) - here
+        waves = [w for w in term.atoms(wave) if w.has(*moving)]
+        if waves:
+            # A sine that comes back to its value has not changed: the rest is
+            # rounding. It counts as about 1, also where it is 0. Not exactly
+            # 1, or 1 - sin(x) would count as nothing.
+            about = sympy.N(term.xreplace({w: sympy.Rational(6, 5) for w in waves}).subs(before), 60)
+            if abs(change) <= 1e-9 * (abs(here) + abs(about)):
+                continue
+        total += change
+        size += abs(change)
+    return total, size
+
+
+# One solution of linear equations, each a row of factors and then the right
+# side. None if one of the first firm rows contradicts the rows before it; a
+# later one that does is left out. What is left when two numbers cancel is
+# rounding.
+def _solve_rows(rows, firm):
+    pivots = []
+    for at, row in enumerate(rows):
+        for column, pivot in pivots:
+            factor = row[column]
+            if factor != 0:
+                left = [(a, factor * b) for a, b in zip(row, pivot)]
+                row = [0 if abs(a - b) <= 1e-9 * (abs(a) + abs(b)) else a - b for a, b in left]
+        column = next((n for n, a in enumerate(row[:-1]) if a != 0), None)
+        if column is not None:
+            pivots.append((column, [a / row[column] for a in row]))
+        elif row[-1] != 0 and at < firm:
+            return None
+    values = [0] * (len(rows[0]) - 1)
+    for column, pivot in reversed(pivots):
+        parts = [-a * v for n, (a, v) in enumerate(zip(pivot, values)) if n != column] + [pivot[-1]]
+        if abs(sum(parts)) > 1e-40 * sum(abs(p) for p in parts):
+            values[column] = sum(parts)
+    return values
+
+
+# Whether there is a solution with var moved on by one period. The other unknowns
+# may have to follow: with b = pi/2 - a, b moves when a does. This is done in
+# numbers and compares changes only. The given solution is rounded, so solving
+# the equations exactly from there finds a contradiction, and in SI units
+# everything can be tiny or huge.
+def _solution_moves(differences, solution, var, moved):
+    sympy = _sympy()[0]
+    # The equations without a sine come first and say how the others follow. One
+    # with a sine is only checked: in sin(x + y) = 1/2; x = y, y has to move on by
+    # a period as well, which its slope does not show.
+    wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
+    waving = [any(w.has(*solution) for w in d.atoms(wave)) for d in differences]
+    differences = [d for d, w in zip(differences, waving) if not w] + [d for d, w in zip(differences, waving) if w]
+    letters = set().union(*(d.free_symbols for d in differences), *(v.free_symbols for v in solution.values())) - set(solution)
+    # Letters without a value may be anything; a number each will do here.
+    point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(letters, key=str))}
+    before = {**point, **{s: sympy.N(v.subs(point), 60) for s, v in solution.items()}}
+    after = {**before, var: sympy.N(moved.subs(point), 60)}
+    others = [s for s in solution if s != var]
+    # Newton's method. One step is enough when the others follow in proportion.
+    for _ in range(12):
+        changes = [_change(d, before, after) for d in differences]
+        apart = [0 if abs(total) <= 1e-9 * size else total for total, size in changes]
+        if not any(apart):
+            return True
+        steps = _solve_rows([[sympy.N(d.diff(s).subs(after), 60) for s in others] + [-total] for d, total in zip(differences, apart)], waving.count(False))
+        if steps is None or not any(steps):
+            return False
+        after.update({s: after[s] + step for s, step in zip(others, steps)})
+    return False
+
+
+# Whether a sine, cosine or tangent makes the equations hold again one period
+# further on. sympy lists the solutions of one period only.
+def _repeats(relations, solutions):
+    sympy = _sympy()[0]
+    differences = [sympy.expand_mul(_exact(_difference(rel))) for rel in relations if rel is not sympy.true]
+    solutions = [{s: _exact(v) for s, v in solution.items()} for solution in solutions]
+    waves = set().union(*(d.atoms(sympy.functions.elementary.trigonometric.TrigonometricFunction) for d in differences))
+    for solution in solutions:
+        tried = set()
+        for wave in sorted(waves, key=str):
+            for var in sorted(wave.free_symbols & set(solution), key=str):
+                try:
+                    angle = wave.args[0].subs({s: v for s, v in solution.items() if s != var})
+                    here = solution[var]
+                    for moved in sympy.solve(angle - angle.subs(var, here) - 2 * sympy.pi, var):
+                        if (var, moved) in tried or any(moved == other.get(var) for other in solutions):
+                            continue
+                        tried.add((var, moved))
+                        if _solution_moves(differences, solution, var, moved):
+                            return True
+                except (TypeError, ValueError, NotImplementedError):
+                    continue
+    return False
+
+
+# The same, given up after some seconds: a try can take far longer than the
+# solving did, and the answer must not wait for a note. sympy cannot be
+# interrupted, so the thread is left behind and ends with this program.
+def _repeats_within(seconds, *args):
+    found = []
+
+    def look():
+        try:
+            found.append(_repeats(*args))
+        except Exception:
+            pass
+
+    # sympy recurses deeply, and a thread's own stack is small on a Mac.
+    threading.stack_size(64 * 1024 * 1024)
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return found == [True]
+
+
+# The solutions of a single equation, and whether they are decimals because there
+# is no formula for them.
+def _solve_one(relation, syms, digits):
+    sympy = _sympy()[0]
+    poly = sympy.numer(sympy.together(_difference(relation))).as_poly(*syms) if len(syms) == 1 else None
+    if poly is not None and (poly.degree() < 1 or not all(c.is_number for c in poly.coeffs())):
+        poly = None
+    solutions = []
+    # Naming the exact roots can take minutes for high powers.
+    if poly is None or poly.degree() <= 12:
+        try:
+            solutions = sympy.solve(relation, *syms, dict=True)
+        except NotImplementedError:
+            pass
+        if poly is None or (solutions and not any(v.has(sympy.CRootOf) for sol in solutions for v in sol.values())):
+            return solutions, False
+    try:
+        roots = [root for root in poly.sqf_part().nroots(n=digits + 15, maxsteps=200)
+                 if _fits([_difference(relation)], {syms[0]: root})]
+    except Exception:
+        return solutions, False
+    return [{syms[0]: root} for root in sorted(roots, key=lambda r: not r.is_real)], True
+
+
+# Decimals are worked out with more digits than are shown.
+def _rounded(solutions, digits):
+    sympy = _sympy()[0]
+
+    def shown(value):
+        if not value.has(sympy.Float) or value.free_symbols:
+            return value
+        value = sympy.N(value, digits + 10)
+        parts = value.as_real_imag()
+        # A part that is nothing next to the other one is rounding.
+        real, imaginary = (0 if abs(p) <= 1e-15 * abs(value) else sympy.N(p, digits) for p in parts)
+        return real + imaginary * sympy.I
+
+    return [{s: shown(v) for s, v in sol.items()} for sol in solutions]
+
+
+_DECIMALS = 'no closed form; decimal values shown'
+
+
+# Whether the numbers of a solution fit every equation. None of the equations may
+# divide by zero there.
+def _fits(exprs, solution):
+    sympy = _sympy()[0]
+    point = {s: sympy.N(v, 40) for s, v in solution.items()}
+    beside = {s: v * (1 + n * sympy.Rational(1, 10**6)) if v else sympy.Rational(n, 10**6) for n, (s, v) in enumerate(point.items(), 1)}
+    for expr in exprs:
+        terms = [sympy.N(term.subs(point), 30) for term in sympy.Add.make_args(expr)]
+        if any(term.has(sympy.nan, sympy.zoo, sympy.oo) for term in terms):
+            return False
+        total = sum(terms)
+        if not total.free_symbols and abs(total) > 1e-12 * sum(abs(term) for term in terms):
+            # The terms say nothing about a product such as (x + 1)*(x^5 - x + 1):
+            # there the value has to be far smaller than right beside the solution.
+            near = sympy.N(expr.subs(beside), 30)
+            if not near.is_finite or abs(total) > 1e-12 * abs(near):
+                return False
+    return True
+
+
+# Real solutions, looked for from some starting points for a few seconds.
+def _solve_numerically(exprs, syms, digits):
+    sympy = _sympy()[0]
+    if len(exprs) != len(syms) or set().union(*(e.free_symbols for e in exprs)) != set(syms):
+        return []
+    found = []
+    stop = time.monotonic() + 5
+    for n in range(60):
+        if time.monotonic() > stop:
+            break
+        # Spread over both signs and over sizes from 0.1 to 10.
+        start = [(-1) ** (n >> k) * 10 ** ((n * (0.618 + 0.283 * k)) % 2 - 1) for k in range(len(syms))]
+        try:
+            point = sympy.nsolve(exprs, syms, start, prec=digits + 15)
+            # Where a function only comes near zero, such as exp(-x), further
+            # steps keep moving.
+            again = sympy.nsolve(exprs, syms, list(point), prec=2 * digits + 30)
+        except Exception:
+            continue
+        if any(not v.is_real or abs(v - w) > 1e-10 * max(1, abs(w)) for v, w in zip(point, again)):
+            continue
+        if any(all(abs(v - w) <= 1e-8 * max(1, abs(w)) for v, w in zip(again, other)) for other in found):
+            continue
+        if _fits(exprs, dict(zip(syms, again))):
+            found.append(list(again))
+    return [dict(zip(syms, values)) for values in sorted(found)]
+
+
+# A second try for equations of which sympy.solve returned nothing. It does so
+# too when there are solutions but no formula for them, as for x^5 - x + 1 = 0.
+# Returns the solutions, or None if it is not known whether there are any, and a
+# note about them.
+def _solve_again(relations, syms, digits):
+    sympy = _sympy()[0]
+    if any(not isinstance(rel, (sympy.Eq, sympy.Expr)) for rel in relations if rel is not sympy.true):
+        return [], None
+    every = exprs = [_difference(rel) for rel in relations if rel is not sympy.true]
+    left, known = list(syms), []
+    while True:
+        exprs = [e for e in exprs if e != 0 and sympy.expand(e) != 0]
+        if any(e.has(sympy.nan, sympy.zoo) or not e.free_symbols & set(left) for e in exprs):
+            return [], None
+        # An unknown that one equation gives in terms of the others goes into the
+        # rest. The one with the lowest powers there comes first, so that the rest
+        # stays short.
+        polys = {(n, s): e.as_poly(s) for n, e in enumerate(exprs) for s in left}
+        powers = {key: 99 if poly is None else poly.degree() for key, poly in polys.items()}
+        given = [(max((powers[m, s] for m in range(len(exprs)) if m != n), default=0), n, s)
+                 for (n, s), poly in polys.items() if powers[n, s] == 1 and poly.LC().is_number]
+        if not given:
+            break
+        _, n, var = min(given, key=lambda g: g[:2])
+        value = -polys[n, var].nth(0) / polys[n, var].LC()
+        exprs = [e.subs(var, value) for m, e in enumerate(exprs) if m != n]
+        left.remove(var)
+        known.append((var, value))
+
+    def complete(solutions):
+        for solution in solutions:
+            for var, value in reversed(known):
+                solution[var] = value.subs(solution)
+        fitting = [s for s in solutions if _fits(every, s)]
+        return _rounded([{var: s[var] for var in syms if var in s} for s in fitting], digits)
+
+    if not exprs:
+        return complete([{}]), None
+    if len(exprs) == 1:
+        solutions, decimals = _solve_one(exprs[0], left, digits)
+        if solutions:
+            return complete(solutions), _DECIMALS if decimals else None
+        if len(left) == 1 and sympy.solveset(exprs[0], left[0], domain=sympy.S.Complexes) is sympy.S.EmptySet:
+            return [], None
+    # High powers can take minutes here.
+    elif all(power <= 12 for power in powers.values()):
+        try:
+            if not sympy.solve_poly_system(exprs, *left, strict=True):
+                return [], None
+        except Exception:
+            pass
+    return complete(_solve_numerically(exprs, left, digits)) or None, 'real solutions found numerically; there may be more'
 
 
 def _symbols(names_text):
@@ -121,6 +652,17 @@ def _numeric(value, digits=15):
 
 
 def op_sympy(req):
+    for words in _readings.values():
+        words.clear()
+    reply = _sympy_reply(req)
+    notes = [reply['note']] if reply.get('note') else []
+    notes += _reading_notes(req['action'])
+    if notes:
+        reply['note'] = '; '.join(notes)
+    return reply
+
+
+def _sympy_reply(req):
     sympy = _sympy()[0]
     action = req['action']
     expr_text = req.get('expr') or ''
@@ -138,10 +680,14 @@ def op_sympy(req):
         value = sympy.factor(_parse(expr_text, names))
         return _out(value)
     if action == 'evaluate':
-        value = _parse(expr_text, names)
+        # A name that is given a value is a variable, also e, i or N.
+        value = _parse(expr_text, names + list(req.get('subs') or {}))
         if req.get('subs'):
             value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
         exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
+        if value.is_Float and abs(exact - value) > abs(value) * 1e-14:
+            # nsimplify turns very small numbers into 0.
+            exact, digits = value, min(digits, 15)
         approx = sympy.N(exact, digits)
         return {'text': '%s = %s' % (sympy.sstr(exact), sympy.sstr(approx)) if approx != exact else sympy.sstr(exact),
                 'latex': sympy.latex(exact) + (' \\approx ' + sympy.latex(approx) if approx != exact else ''),
@@ -161,12 +707,34 @@ def op_sympy(req):
                 raise UserError('inequalities need exactly one variable')
             value = sympy.reduce_inequalities(relations, syms[0])
             return _out(value)
+        started = time.monotonic()
         solutions = sympy.solve(relations, syms, dict=True)
+        solved_note = None
+        # An empty list does not mean that there is no solution.
+        if not solutions and len(relations) == 1 and isinstance(relations[0], (sympy.Eq, sympy.Expr)):
+            solutions, decimals = _solve_one(relations[0], syms, digits)
+            if decimals:
+                solutions, solved_note = _rounded(solutions, digits), _DECIMALS
+        took = time.monotonic() - started
         if not solutions:
+            always = {'text': 'True for every value of %s for which both sides are defined.' % (', '.join(s.name for s in syms) or 'the variables'),
+                      'latex': '\\text{true for every value}'}
+            if all(rel is sympy.true for rel in relations):
+                return always
             if len(relations) == 1 and len(syms) == 1:
                 value = sympy.solveset(relations[0], syms[0], domain=sympy.S.Complexes)
-                return _out(value, extra={'note': 'solve found no closed form; solveset result shown'})
-            return {'text': 'No solution found.', 'latex': '\\emptyset'}
+                if value == sympy.S.Complexes and not _differs(relations[0]):
+                    return always
+                approx = [_numeric(v, digits) for v in value] if isinstance(value, sympy.FiniteSet) else []
+                return _out(value, ', '.join(n for n in approx if n) or None,
+                            extra={'note': 'solve found no closed form; solveset result shown'})
+            if all(_always_true(rel) for rel in relations):
+                return always
+            solutions, solved_note = _solve_again(relations, syms, digits)
+            if solutions is None:
+                raise UserError('could not solve this; that does not mean that there is no solution')
+            if not solutions:
+                return {'text': 'No solution found.', 'latex': '\\emptyset'}
         lines, latex, numeric = [], [], []
         for sol in solutions:
             lines.append(', '.join('%s = %s' % (k, sympy.sstr(v)) for k, v in sol.items()))
@@ -181,6 +749,10 @@ def op_sympy(req):
         reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
         if numeric:
             reply['numeric'] = '\n'.join(numeric)
+        if solved_note:
+            reply['note'] = solved_note
+        elif _repeats_within(max(2, took), relations, solutions):
+            reply['note'] = 'solutions within one period; the equation is periodic, so there are more'
         return reply
     if action == 'diff':
         expr = _parse(expr_text, names)
@@ -272,9 +844,93 @@ def _registry():
     return _ureg
 
 
-def _quantity(text):
+def _is_offset_unit(word):
     ureg = _registry()
-    text = text.strip().replace('^', '**')
+    try:
+        return not ureg._units[ureg.get_name(word)].is_multiplicative
+    except Exception:
+        return False
+
+
+def _is_constant(word):
+    try:
+        name = _registry().get_name(word)
+    except Exception:
+        return False
+    return name.endswith('_constant') or name == 'elementary_charge'
+
+
+# "25 degC" is a temperature, but in J/(g*degC) or degC/W the degree is a
+# temperature difference. pint would read both as a temperature (274.15 K).
+def _temperature_differences(text, per_degree):
+    tokens = re.findall(r'\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|°?[^\W\d]\w*|\*\*|.', text, re.S)
+    at = [i for i, token in enumerate(tokens) if not token.isspace()]
+    words = ['/' if tokens[i] == 'per' else tokens[i] for i in at]
+
+    def word(k):
+        return words[k] if 0 <= k < len(words) else ''
+
+    def is_number(k):
+        return word(k)[:1].isdigit() or (word(k)[:1] == '.' and len(word(k)) > 1)
+
+    def is_name(k):
+        return word(k)[:1] == '°' or word(k)[:1].isalpha() or word(k)[:1] == '_'
+
+    # Where the number in front of the unit starts: 25, or (80 - 20).
+    def number_start(k):
+        if word(k) == '*':
+            k -= 1
+        start = k
+        if word(k) == ')':
+            depth = 1
+            while depth and start > 0:
+                start -= 1
+                depth += {')': 1, '(': -1}.get(word(start), 0)
+                if is_name(start):
+                    return None
+        elif not is_number(k):
+            return None
+        before = start - 1
+        if word(before) in ('+', '-') and word(before - 1) in ('', '(', '*', '/', '**'):
+            start, before = before, before - 1
+        return None if word(before) == '**' else start
+
+    factors = []
+    for k in range(len(words)):
+        if not is_name(k) or not _is_offset_unit(words[k]):
+            continue
+        after = k + 1
+        if word(after) in ('*', '/'):
+            after += 1
+            while word(after) == '(':
+                after += 1
+        start = number_start(k - 1)
+        inside = word(k + 1) == '**' or (is_name(after) and not _is_constant(word(after)))
+        if not inside and start is None:
+            inside = word(k - 1) not in ('', '(', '+', '-')
+        if inside:
+            per_degree = True
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        elif start is not None:
+            left, right = start - 1, k + 1
+            while word(left) == '(' and word(right) == ')':
+                left, right = left - 1, right + 1
+            if word(left) in ('*', '/') or word(right) in ('*', '/'):
+                factors.append((start, k))
+    # c * m * 60 degC: with c per degree, 60 degC is a difference as well.
+    # Otherwise (R * 25 degC) it is a temperature, kept together with its number.
+    for start, k in factors:
+        if per_degree:
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        else:
+            tokens[at[start]] = '(' + tokens[at[start]]
+            tokens[at[k]] += ')'
+    return ''.join(tokens)
+
+
+def _quantity(text, per_degree=False):
+    ureg = _registry()
+    text = _temperature_differences(text.strip().replace('^', '**'), per_degree)
     try:
         return ureg.Quantity(text)
     except Exception:
@@ -297,16 +953,20 @@ def _fmt_q(q, spec):
 
 def op_units(req):
     import pint
-    q = _quantity(req['expr'])
-    if not isinstance(q, pint.Quantity):
-        q = _registry().Quantity(q)
     target = (req.get('to') or '').strip()
-    dims = str(q.dimensionality) or 'dimensionless'
+    unit = None
     if target:
         try:
             unit = _registry().parse_units(target.replace('^', '**'))
         except Exception as error:
             raise UserError('unknown unit %r: %s' % (target, error))
+    q = _quantity(req['expr'], 'delta_' in str(unit))
+    if not isinstance(q, pint.Quantity):
+        q = _registry().Quantity(q)
+    dims = str(q.dimensionality) or 'dimensionless'
+    if target:
+        if dims == '[temperature]' and 'delta_' in str(q.units) and _is_offset_unit(str(unit)):
+            unit = _registry().parse_units('delta_' + str(unit))
         try:
             converted = q.to(unit)
         except pint.DimensionalityError:
@@ -447,6 +1107,42 @@ def _floats(values, name):
         raise UserError('%s must be a list of numbers' % name)
 
 
+# The places between two samples where a curve is torn, at a pole or a step, and
+# whether it grows without end anywhere. Between two points of a connected curve
+# the difference disappears as they come closer; at a tear it stays or grows.
+def _find_tears(values, xs, ys):
+    import numpy as np
+    finite = ys[np.isfinite(ys)]
+    if finite.size < 2:
+        return np.array([], dtype=int), bool(np.isinf(ys).any())
+    low, high = np.percentile(finite, [5, 95])
+    jumps = np.abs(np.diff(ys))
+    size = np.maximum(np.abs(ys[:-1]), np.abs(ys[1:]))
+    # Smaller differences are rounding, or too small to see.
+    at = np.flatnonzero(np.isfinite(jumps) & (jumps > 1e-6 * (high - low) + 1e-9 * size + 1e-12))
+    a, b, fa, fb = xs[at], xs[at + 1], ys[at], ys[at + 1]
+    for _ in range(40):
+        # Not the exact middle, where 1/x and sin(x)/x have no value.
+        middle = a + (b - a) * 0.4871
+        fm = values(middle)
+        left = np.abs(fm - fa) >= np.abs(fb - fm)
+        a, fa = np.where(left, a, middle), np.where(left, fa, fm)
+        b, fb = np.where(left, middle, b), np.where(left, fm, fb)
+    after = np.nan_to_num(np.abs(fb - fa), nan=np.inf)
+    # A pole with the same sign on both sides, such as 1/x^2, is not a tear.
+    peak = int(np.nanargmax(np.where(np.isfinite(ys), np.abs(ys), np.nan)))
+    lo, hi = xs[max(peak - 1, 0)], xs[min(peak + 1, len(xs) - 1)]
+    top = abs(ys[peak])
+    for _ in range(20):
+        near = np.linspace(lo, hi, 9)
+        heights = np.nan_to_num(np.abs(values(near)), nan=0)
+        best = int(heights.argmax())
+        lo, hi = near[max(best - 1, 0)], near[min(best + 1, 8)]
+        top = max(top, heights[best])
+    endless = np.isinf(ys).any() or (after > 10 * jumps[at]).any() or top > 10 * abs(ys[peak])
+    return at[after > 0.2 * jumps[at]], bool(endless)
+
+
 def op_plot_function(req):
     import numpy as np
     sympy = _sympy()[0]
@@ -463,23 +1159,26 @@ def op_plot_function(req):
     xs = np.linspace(lo, hi, int(req.get('samples') or 800))
     fig, ax = plt.subplots()
     labels = req.get('labels') or []
+    poles = False
     for index, text in enumerate(exprs):
         expr = _parse(text, [var_name])
         extra = expr.free_symbols - {var}
         if extra:
             raise UserError('%s has other free symbols (%s); substitute numbers first' % (text, ', '.join(s.name for s in extra)))
         f = sympy.lambdify(var, expr, modules=['numpy'])
-        with np.errstate(all='ignore'):
-            ys = np.asarray(f(xs), dtype=complex) * np.ones_like(xs)
-        ys = np.where(np.abs(ys.imag) < 1e-12, ys.real, np.nan)
+
+        def values(at):
+            with np.errstate(all='ignore'):
+                found = np.asarray(f(at), dtype=complex) + np.zeros_like(at)
+            return np.where(np.abs(found.imag) < 1e-12, found.real, np.nan)
+
+        ys = values(xs)
         # Break the line at poles instead of drawing a vertical spike.
-        jumps = np.abs(np.diff(ys))
-        finite = jumps[np.isfinite(jumps)]
-        if finite.size:
-            cutoff = np.nanmedian(finite) * 1000 + 1e-12
-            ys[1:][jumps > cutoff] = np.nan
+        with np.errstate(all='ignore'):
+            tears, endless = _find_tears(values, xs, ys)
+        poles = poles or endless
         label = labels[index] if index < len(labels) else '$%s$' % sympy.latex(expr)
-        ax.plot(xs, ys, label=label)
+        ax.plot(np.insert(xs, tears + 1, xs[tears]), np.insert(ys, tears + 1, np.nan), label=label)
     if req.get('ylim'):
         ax.set_ylim(*[float(v) for v in req['ylim']])
     else:
@@ -491,7 +1190,7 @@ def op_plot_function(req):
             # central part of the values instead of the full range.
             lo_y, hi_y = np.percentile(allv, [5, 95])
             full_lo, full_hi = float(allv.min()), float(allv.max())
-            if hi_y > lo_y and full_hi - full_lo > 4 * (hi_y - lo_y):
+            if poles and hi_y > lo_y and full_hi - full_lo > 4 * (hi_y - lo_y):
                 span = hi_y - lo_y
                 ax.set_ylim(max(full_lo, lo_y - span / 2), min(full_hi, hi_y + span / 2))
     ax.axhline(0, color='#999999', linewidth=0.8)
@@ -573,12 +1272,33 @@ def _fit_model(model, degree):
     raise UserError('unknown model %s' % model)
 
 
-def _initial_guess(model, x, y, degree):
+# Models that are sums of coefficient * known column have an exact solution.
+# curve_fit estimates derivatives with steps in proportion to each coefficient,
+# so a coefficient of about zero gave it no usable uncertainty.
+def _least_squares(model, x, y, sigma, degree):
     import numpy as np
-    if model in ('linear', 'polynomial', 'proportional'):
-        deg = 1 if model != 'polynomial' else degree
-        coeffs = np.polyfit(x, y, deg)
-        return list(coeffs) if model != 'proportional' else [coeffs[0]]
+    if model == 'proportional':
+        columns = x[:, None]
+    elif model == 'logarithmic':
+        columns = np.column_stack([np.ones(len(x)), np.log(x)])
+    else:
+        columns = np.vander(x, (degree if model == 'polynomial' else 1) + 1)
+    weights = 1 / sigma if sigma is not None else np.ones(len(x))
+    columns = columns * weights[:, None]
+    scale = np.sqrt(np.sum(columns ** 2, axis=0))
+    scale[scale == 0] = 1
+    u, s, vt = np.linalg.svd(columns / scale, full_matrices=False)
+    if s[-1] <= s[0] * len(x) * np.finfo(float).eps:
+        raise UserError('these x values do not determine a %s fit; it needs more different x values' % model)
+    params = vt.T @ ((u.T @ (y * weights)) / s) / scale
+    cov = (vt.T / s ** 2) @ vt / np.outer(scale, scale)
+    if sigma is None:
+        cov = cov * np.sum((y - columns @ params) ** 2) / (len(x) - len(params))
+    return params, cov
+
+
+def _initial_guess(model, x, y):
+    import numpy as np
     if model == 'exponential':
         if np.all(y > 0):
             b, ln_a = np.polyfit(x, np.log(y), 1)
@@ -588,11 +1308,6 @@ def _initial_guess(model, x, y, degree):
         if np.all(x > 0) and np.all(y > 0):
             b, ln_a = np.polyfit(np.log(x), np.log(y), 1)
             return [math.exp(ln_a), b]
-        return [1.0, 1.0]
-    if model == 'logarithmic':
-        if np.all(x > 0):
-            b, a = np.polyfit(np.log(x), y, 1)
-            return [a, b]
     return [1.0, 1.0]
 
 
@@ -641,11 +1356,14 @@ def op_fit(req):
         sigma = np.asarray(_floats(req['yErr'], 'yErr'))
         if len(sigma) != len(y) or np.any(sigma <= 0):
             raise UserError('yErr needs one positive uncertainty per point')
-    p0 = _initial_guess(model, x, y, degree)
-    try:
-        params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
-    except Exception as error:
-        raise UserError('the %s fit did not converge: %s' % (model, error))
+    if model in ('exponential', 'power'):
+        p0 = _initial_guess(model, x, y)
+        try:
+            params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
+        except Exception as error:
+            raise UserError('the %s fit did not converge: %s' % (model, error))
+    else:
+        params, cov = _least_squares(model, x, y, sigma, degree)
     errors = np.sqrt(np.clip(np.diag(cov), 0, None)) if np.all(np.isfinite(cov)) else [float('nan')] * len(params)
     fitted = f(x, *params)
     residuals = y - fitted
@@ -666,21 +1384,22 @@ def op_fit(req):
     if model == 'linear':
         r = stats.pearsonr(x, y)
         lines.append('Pearson r = %.6f' % r.statistic)
-    eq_terms = {
-        'linear': 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-        'proportional': 'y = %.6g x' % params[0],
-        'exponential': 'y = %.6g e^{%.6g x}' % (params[0], params[1]),
-        'power': 'y = %.6g x^{%.6g}' % (params[0], params[1]),
-        'logarithmic': 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-    }
     if model == 'polynomial':
         terms = []
         for k, value in zip(range(degree, -1, -1), params):
             power = 'x^{%d}' % k if k > 1 else ('x' if k == 1 else '')
             terms.append('%.6g %s' % (value, power))
         latex = 'y = ' + ' + '.join(terms).replace('+ -', '- ')
+    elif model == 'linear':
+        latex = 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
+    elif model == 'proportional':
+        latex = 'y = %.6g x' % params[0]
+    elif model == 'exponential':
+        latex = 'y = %.6g e^{%.6g x}' % (params[0], params[1])
+    elif model == 'power':
+        latex = 'y = %.6g x^{%.6g}' % (params[0], params[1])
     else:
-        latex = eq_terms[model]
+        latex = 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
     latex = latex.strip() + ',\\quad R^2 = %.6f' % r2
     lines.append('Equation: ' + _plain_equation(model, params, degree))
     predictions = []

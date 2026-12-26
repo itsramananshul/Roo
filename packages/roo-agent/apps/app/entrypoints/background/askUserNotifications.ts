@@ -1,9 +1,12 @@
 import { storage } from '@wxt-dev/storage'
 import { EventSourceParserStream } from 'eventsource-parser/stream'
-import { conversationPanelViewsStorage } from '@/lib/browser/conversationPanelStorage'
+import {
+  conversationPanelViewsStorage,
+  requestedConversationStorage,
+} from '@/lib/browser/conversationPanelStorage'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { stallGuard, watchActivity } from '@/lib/browser/streamKeepalive'
-import { openSidePanel } from '@/lib/browser/toggleSidePanel'
+import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
 import { logError } from '@/lib/log-error'
 import {
   type AskUserRequest,
@@ -36,7 +39,9 @@ import {
  * fallback for a worker that was stopped anyway.
  *
  * Clicking a notification brings the conversation's tab to the front and
- * opens its side panel, where the question card is.
+ * opens its side panel, where the question card is. When that tab is closed,
+ * or never existed (a scheduled task), the conversation opens in the panel of
+ * the tab the user is on.
  */
 
 const NOTIFICATION_PREFIX = 'ask-user:'
@@ -201,6 +206,19 @@ async function openQuestion(id: string): Promise<void> {
         await chrome.windows.update(windowId, { focused: true })
       },
       openPanel: async (target) => {
+        // A closed panel shows its tab's conversation by itself when it opens.
+        // Any other has to be told, or the question's card stays hidden.
+        if (
+          parsed.conversationId &&
+          (target.tabId !== panelTab ||
+            (await isSidePanelOpen(target.tabId).catch(() => true)))
+        ) {
+          await requestedConversationStorage.setValue({
+            tabId: target.tabId,
+            conversationId: parsed.conversationId,
+            at: Date.now(),
+          })
+        }
         await openSidePanel(target)
       },
     })

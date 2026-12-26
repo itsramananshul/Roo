@@ -1,4 +1,5 @@
 import type { ScreenshotAnnotation } from '@roo/browser-core/core/screenshot'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool } from './framework'
 import { type PageMark, pageMarksKey, rememberMarks } from './marks-store'
@@ -48,6 +49,29 @@ function formatMarkTable(marks: PageMark[]): string {
   ].join('\n')
 }
 
+/**
+ * The saved file is in screen pixels, the marks in page pixels. On a scaled
+ * display or a zoomed page they differ, so say what image_annotate needs to
+ * draw on the file.
+ */
+async function fileScaleNote(
+  browser: BrowserSession,
+  page: number,
+): Promise<string> {
+  try {
+    const { session } = await browser.pages.getSession(page)
+    const { result } = await session.Runtime.evaluate({
+      expression: 'devicePixelRatio',
+      returnByValue: true,
+    })
+    const factor = Number(Number(result?.value).toPrecision(5))
+    if (!(factor > 0) || factor === 1) return ''
+    return `\nThe image has ${factor} pixels per page pixel; the table is in page pixels, as act takes them. To draw on the saved image with these coordinates, pass image_annotate scale=${factor}.`
+  } catch {
+    return ''
+  }
+}
+
 export const screenshot_marks = defineTool({
   name: 'screenshot_marks',
   description:
@@ -75,10 +99,14 @@ export const screenshot_marks = defineTool({
       }),
     })
     const marks = marksFromAnnotations(capture.annotations)
-    const url = ctx.session.pages.getInfo(args.page)?.url
+    // Of the snapshot the marks came from: the tab's own address is only
+    // brought up to date now and then.
+    const document = ctx.session.observe(args.page).lastDocument
+    const url = document?.url ?? ctx.session.pages.getInfo(args.page)?.url
     rememberMarks(pageMarksKey(ctx.session, args.page), {
       pageId: args.page,
       url,
+      documentId: document?.documentId,
       capturedAt: Date.now(),
       marks,
     })
@@ -89,6 +117,7 @@ export const screenshot_marks = defineTool({
       extension: args.format === 'jpeg' ? 'jpg' : args.format,
       content: bytes,
     })
+    const scaleNote = await fileScaleNote(ctx.session, args.page)
     const summary =
       marks.length === 0
         ? 'No visible interactive elements were found in the viewport. Scroll, or use snapshot.'
@@ -99,7 +128,10 @@ export const screenshot_marks = defineTool({
     return {
       content: [
         { type: 'image', data: capture.data, mimeType: capture.mimeType },
-        { type: 'text', text: `${summary}\nImage saved to: ${path}` },
+        {
+          type: 'text',
+          text: `${summary}\nImage saved to: ${path}${scaleNote}`,
+        },
       ],
       structuredContent: { page: args.page, path, marks },
     }

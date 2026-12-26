@@ -55,6 +55,8 @@ export interface RunResumedMetadata {
    * it from here.
    */
   request?: string
+  /** The id that request had in the panel that sent it. */
+  requestId?: string
 }
 
 /**
@@ -86,11 +88,17 @@ export interface RunAbandonedMetadata {
 
 const MAX_QUOTED_REQUEST = 500
 
-function quoteRequest(userRequest: string): string {
+/** What the user asked, short enough to quote in a note to the agent. */
+export function quoteRequest(userRequest: string): string {
   const text = userRequest.trim()
   return text.length > MAX_QUOTED_REQUEST
-    ? `${text.slice(0, MAX_QUOTED_REQUEST)}…`
+    ? `${withoutHalfSigns(text.slice(0, MAX_QUOTED_REQUEST))}…`
     : text
+}
+
+/** A cut may have gone through an emoji; some providers refuse the half. */
+export function withoutHalfSigns(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '\uFFFD')
 }
 
 export interface ResumeNoteOptions {
@@ -99,6 +107,12 @@ export interface ResumeNoteOptions {
    * stored, so a resumed turn runs without them.
    */
   droppedCustomMcpServers?: readonly string[]
+  /** The agent may find the request nowhere else, so it is quoted in full. */
+  fullRequest?: boolean
+  /** What the user sent since, which the agent may not have seen. */
+  added?: readonly string[]
+  /** What the agent was told about the work of another one. */
+  handOver?: string
 }
 
 /**
@@ -111,8 +125,22 @@ export function resumeAfterRestartMessage(
   options: ResumeNoteOptions = {},
 ): string {
   const dropped = options.droppedCustomMcpServers ?? []
+  const added = options.added ?? []
+  const request = options.fullRequest
+    ? userRequest.trim()
+    : quoteRequest(userRequest)
   return [
-    `[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: "${quoteRequest(userRequest)}"]`,
+    `[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: "${request}"]`,
+    ...(added.length > 0
+      ? [
+          `Since that request the user also sent you this, in this order. You may not have seen all of it. Where it differs from the request, it counts:\n${added.map((text) => `"${text}"`).join('\n')}`,
+        ]
+      : []),
+    ...(options.handOver
+      ? [
+          `Another agent had worked on it before you. You were told this, and may not have seen it:\n${options.handOver}`,
+        ]
+      : []),
     'The browser may have restarted too: tabs you opened may be gone or have new ids, and pages may have reloaded or lost what you typed. Before doing anything else, re-check the current state: list the tabs and look at the page you were working in.',
     'Tabs you were working in that are still open on the same page are yours again and show as yours in the tab list: continue in them rather than opening new ones. Any other tab belongs to the user, even one that looks like yours.',
     ...(dropped.length > 0
@@ -120,7 +148,7 @@ export function resumeAfterRestartMessage(
           `The custom MCP servers this chat had connected (${dropped.join(', ')}) are not available after the restart, because their addresses are not stored. Do not try to use their tools; if the task needs them, say so, and they come back when the user sends a message.`,
         ]
       : []),
-    'Then continue the task from where you stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
+    'Then continue the task from where you stopped. Do not redo steps that already succeeded. If your last reply already finished it, just say so. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
   ].join('\n\n')
 }
 
@@ -177,6 +205,20 @@ export function requestInHistory(
   return progress.requestSaved ?? progress.saved
 }
 
+/** What an interrupted run was working on, and what was added to that. */
+export function requestInProgress(record: {
+  userRequest: string
+  progress: RunStateRecord['progress']
+}): { text: string; added: string[]; isLater: boolean } {
+  const messages = record.progress.messages ?? []
+  const at = messages.findLastIndex((message) => message.isNext)
+  return {
+    text: messages[at]?.text ?? record.userRequest,
+    added: messages.slice(at + 1).map((message) => message.text),
+    isLater: at >= 0,
+  }
+}
+
 /** Decides which interrupted runs to resume and which to abandon. */
 export function planRunRecovery(
   records: readonly RunStateRecord[],
@@ -209,6 +251,8 @@ export function planRunRecovery(
  * addresses) of the custom MCP servers the run had.
  */
 export const STORED_CUSTOM_MCP_NAMES_KEY = 'customMcpServerNames'
+/** Key for what the run's agent was told about another agent's work. */
+export const STORED_HAND_OVER_KEY = 'handOver'
 
 /** Request fields that are never written to the run record. */
 const UNSTORED_REQUEST_FIELDS = [
@@ -257,6 +301,14 @@ export function storedCustomMcpServerNames(
   return Array.isArray(names)
     ? names.filter((name): name is string => typeof name === 'string')
     : []
+}
+
+/** What a stored run's agent was told about another agent's work. */
+export function storedHandOver(
+  stored: Record<string, unknown>,
+): string | undefined {
+  const handOver = stored[STORED_HAND_OVER_KEY]
+  return typeof handOver === 'string' ? handOver : undefined
 }
 
 function withoutPerMessageContext(context: BrowserContext): BrowserContext {

@@ -68,6 +68,8 @@ export interface ExtractedDocument {
   /** PDF pages, PPTX slides or XLSX sheets. */
   pageCount?: number
   image?: ImageDimensions
+  /** XLSX: formulas shown in the text for lack of a result; they are no values. */
+  formulas?: ReadonlySet<string>
   ocr: OcrReport
   /** Short caveats for the model, e.g. that OCR stopped at the page cap. */
   notes: string[]
@@ -126,6 +128,7 @@ export async function extractDocument(
       return {
         ...base,
         text: result.text,
+        formulas: result.formulas,
         pageCount: result.parts,
         ocr: notNeeded,
       }

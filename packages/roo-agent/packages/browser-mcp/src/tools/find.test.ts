@@ -101,6 +101,127 @@ describe('rankCandidates', () => {
   })
 })
 
+function namesFor(query: string, controls: Array<[string, string]>): string[] {
+  const listed = controls.map(([role, name], order) => ({
+    ref: `e${order}`,
+    role,
+    name,
+    order,
+  }))
+  return rankCandidates(query, listed, 5).map((found) => found.name)
+}
+
+describe('a control that has exactly the asked name', () => {
+  it.each([
+    ['switch account', 'button', 'Account', 'button', 'Switch account'],
+    ['select all', 'tab', 'All', 'checkbox', 'Select all'],
+    ['show password', 'textbox', 'Password', 'button', 'Show password'],
+    ['click show more', 'button', 'More', 'button', 'Show more'],
+    ['where to buy', 'button', 'Buy', 'link', 'Where to buy'],
+    ['box office', 'textbox', 'Office', 'link', 'Box office'],
+    ['the box office link', 'textbox', 'Office', 'link', 'Box office'],
+    [
+      'Add to cart button',
+      'button',
+      'Add protection plan to cart',
+      'button',
+      'Add to cart',
+    ],
+    ['Add to list', 'button', 'Add to Wish List', 'button', 'Add to list'],
+    ['C# course', 'link', 'C++ course', 'link', 'C# course'],
+  ])('"%s" is not %s "%s"', (query, otherRole, other, role, name) => {
+    expect(
+      namesFor(query, [
+        [otherRole, other],
+        [role, name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still prefers the asked kind of control', () => {
+    expect(
+      namesFor('account field', [
+        ['link', 'Account'],
+        ['textbox', 'Account number'],
+      ])[0],
+    ).toBe('Account number')
+  })
+})
+
+describe('a query made only of small words or control words', () => {
+  const fields: Array<[string, string]> = [
+    ['textbox', 'From'],
+    ['textbox', 'To'],
+    ['button', 'Select'],
+  ]
+
+  it.each([
+    ['to field', 'To'],
+    ['To', 'To'],
+    ['Select', 'Select'],
+    ['select button', 'Select'],
+  ])('"%s" finds "%s"', (query, name) => {
+    expect(namesFor(query, fields)[0]).toBe(name)
+  })
+
+  it('uses the words when they are only a part of the name', () => {
+    expect(
+      namesFor('the to field', [
+        ['textbox', 'Where from?'],
+        ['textbox', 'Where to?'],
+      ])[0],
+    ).toBe('Where to?')
+    expect(namesFor('Select', [['button', 'Select size']])).toEqual([
+      'Select size',
+    ])
+  })
+
+  it('finds one-letter options and signs', () => {
+    const options: Array<[string, string]> = [
+      ['radio', 'B'],
+      ['radio', 'A'],
+      ['button', '+'],
+    ]
+    expect(namesFor('option A', options)[0]).toBe('A')
+    expect(namesFor('A', options)).toEqual(['A'])
+    expect(namesFor('+', options)).toEqual(['+'])
+  })
+
+  it('still lists every control of a kind', () => {
+    expect(
+      namesFor('the checkbox', [
+        ['link', 'Checkbox demo'],
+        ['checkbox', 'Remember me'],
+        ['checkbox', 'Send news'],
+      ]).slice(0, 2),
+    ).toEqual(['Remember me', 'Send news'])
+  })
+})
+
+describe('names with a capital letter inside', () => {
+  it.each([
+    ['paypal', 'Pay with card', 'PayPal'],
+    ['paypal', 'Pay with card', 'Pay with PayPal'],
+    ['PayPal', 'Pay with card', 'Pay with Paypal'],
+    ['paypal button', 'Pay with card', 'Pay with PayPal'],
+    ['javascript', 'Java', 'JavaScript course'],
+    ['iphone', 'Phone cases', 'iPhone 17'],
+  ])('"%s" is not "%s"', (query, other, name) => {
+    expect(
+      namesFor(query, [
+        ['button', other],
+        ['button', name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still matches the parts', () => {
+    expect(namesFor('search', [['button', 'searchToggle']])).toEqual([
+      'searchToggle',
+    ])
+  })
+})
+
 describe('suggestAction', () => {
   it('picks fill, select, check and click by role', () => {
     expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({

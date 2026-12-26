@@ -79,6 +79,60 @@ describe('fresh vs continuation', () => {
   })
 })
 
+describe('a turn that ends before its prompt is sent', () => {
+  const unsent = {
+    events: [],
+    result: acpResult.cancelled(),
+    promptStartedError: new Error('cancelled before prompt submission'),
+  }
+
+  test('leaves the history to the next call when it was the first turn', async () => {
+    const runtime = new MockAcpRuntime({
+      turnScripts: [unsent, ...noopScripts(2)],
+    })
+    const provider = createAcpxProvider({ agent: 'claude', cwd: '/r', runtime })
+    const model = provider.languageModel()
+    for (let call = 0; call < 3; call += 1) {
+      await drain((await model.doStream({ prompt: HISTORY })).stream)
+    }
+
+    expect(runtime.startTurnCalls[1]?.text).toContain('User: first')
+    expect(runtime.startTurnCalls[1]?.text).toContain('User: second')
+    expect(runtime.startTurnCalls[2]?.text).toBe('User: second')
+  })
+
+  test('does not repeat the history when the agent already has it', async () => {
+    const runtime = new MockAcpRuntime({
+      turnScripts: [...noopScripts(1), unsent, ...noopScripts(1)],
+    })
+    const provider = createAcpxProvider({ agent: 'claude', cwd: '/r', runtime })
+    const model = provider.languageModel()
+    for (let call = 0; call < 3; call += 1) {
+      await drain((await model.doStream({ prompt: HISTORY })).stream)
+    }
+
+    expect(runtime.startTurnCalls[2]?.text).toBe('User: second')
+  })
+
+  test('leaves the history to the next call when the prompt cannot be converted', async () => {
+    const runtime = new MockAcpRuntime({ turnScripts: noopScripts(1) })
+    const provider = createAcpxProvider({ agent: 'claude', cwd: '/r', runtime })
+    const model = provider.languageModel()
+    const unsupported: LanguageModelV2CallOptions['prompt'] = [
+      {
+        role: 'user',
+        content: [{ type: 'file', mediaType: 'application/pdf', data: 'Zm9v' }],
+      },
+    ]
+    await expect(model.doStream({ prompt: unsupported })).rejects.toThrow(
+      'Unsupported ACP file type',
+    )
+    await drain((await model.doStream({ prompt: HISTORY })).stream)
+
+    expect(runtime.startTurnCalls[0]?.text).toContain('User: first')
+  })
+})
+
 describe('runtime injection and lifecycle methods', () => {
   test('provided runtime is used directly without createAcpRuntime', () => {
     const runtime = new MockAcpRuntime()

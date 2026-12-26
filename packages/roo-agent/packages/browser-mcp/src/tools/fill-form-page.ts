@@ -159,22 +159,88 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     )
   }
 
-  /** Nearest preceding text in the same container, for unlabelled controls. */
+  const CONTROLS =
+    'input:not([type="hidden"]):not([type="submit"]):not([type="button"]):not([type="reset"]):not([type="image"]),select,textarea,[contenteditable=""],[contenteditable="true"],[role="combobox"],[role="radio"],[role="checkbox"],[role="switch"]'
+  const HEADINGS = 'h1,h2,h3,h4,h5,h6,legend,[role="heading"]'
+  const holds = (element: Element, selector: string) =>
+    element.matches(selector) || element.querySelector(selector) !== null
+
+  /** Whether a text stands over several boxes, so it names none of them. */
+  const headsSeveral = (text: Element, heading: boolean): boolean => {
+    let count = 0
+    let next = text.nextElementSibling
+    while (next && !(heading && holds(next, HEADINGS))) {
+      if (holds(next, CONTROLS)) {
+        // A box with a text of its own is not under this one.
+        if (!heading && !next.matches(CONTROLS) && labelText(next)) break
+        count += next.matches(CONTROLS)
+          ? 1
+          : next.querySelectorAll(CONTROLS).length
+      } else if (!heading && labelText(next)) break
+      next = next.nextElementSibling
+    }
+    return count > 1
+  }
+
+  /** What the text before `element` calls it; '' when it means other boxes. */
+  const textAsLabel = (text: Element, element: Element): string => {
+    const target = text.getAttribute('for')
+    // The label of another box, not of a wrapper around this one.
+    if (target && byIdIn(element.ownerDocument, target)?.matches(CONTROLS))
+      return ''
+    const heading = holds(text, HEADINGS)
+    const box = element.matches(CONTROLS)
+    return box &&
+      (heading || element.hasAttribute('placeholder')) &&
+      headsSeveral(text, heading)
+      ? ''
+      : labelText(text)
+  }
+
+  /**
+   * Nearest preceding text in the same container, for unlabelled controls and
+   * for the container of a radio group.
+   */
   const nearbyText = (element: Element): string => {
     let node: Element | null = element
     for (let depth = 0; node && depth < 3; depth++) {
       let sibling = node.previousElementSibling
       while (sibling) {
-        if (!sibling.matches('input,select,textarea,button,br')) {
-          const text = labelText(sibling)
-          if (text && text.length <= 80) return text
-        }
+        // What stands before another control belongs to that one.
+        if (holds(sibling, CONTROLS)) return ''
+        const text = sibling.matches('input,button,br')
+          ? ''
+          : labelText(sibling)
+        if (text && text.length <= 80) return textAsLabel(sibling, element)
         sibling = sibling.previousElementSibling
       }
       node = node.parentElement
       if (node?.matches('form,fieldset,body')) break
     }
     return ''
+  }
+
+  /** A label right behind its box: a floating label, or the text of a radio. */
+  const followingLabel = (element: Element): string => {
+    const textAfter = (box: Element) => {
+      const next = box.nextElementSibling
+      return next?.matches('label:not([for]),span') && !holds(next, CONTROLS)
+        ? labelText(next)
+        : ''
+    }
+    const parent = element.parentElement
+    if (!parent) return ''
+    if (element.matches('input[type="radio"],input[type="checkbox"]')) {
+      // "o Yes o No" ends with a text, "Yes o No o" with a box.
+      const boxes = Array.from(parent.children).filter((child) =>
+        child.matches('input[type="radio"],input[type="checkbox"]'),
+      )
+      return textAfter(boxes[boxes.length - 1]) ? textAfter(element) : ''
+    }
+    return element.nextElementSibling?.matches('label') &&
+      parent.querySelectorAll(CONTROLS).length === 1
+      ? textAfter(element)
+      : ''
   }
 
   const labelFor = (element: Element): string => {
@@ -199,7 +265,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     if (aria) return aria
     const title = squash(element.getAttribute('title'))
     if (title) return title
-    return nearbyText(element)
+    return followingLabel(element) || nearbyText(element)
   }
 
   const sectionOf = (element: Element): string => {
@@ -365,7 +431,11 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
         sectionOf(element) ||
         nearbyText(element.closest('div,p,li,td,fieldset') ?? element),
       {
-        value: input.value || optionLabel,
+        // Without a value attribute every radio reports "on".
+        value:
+          (element.hasAttribute('value') ? input.value : optionLabel) ||
+          optionLabel ||
+          input.value,
         label: clip(optionLabel || input.value),
         ...(input.checked && { selected: true }),
         ...(input.disabled && { disabled: true }),
@@ -712,5 +782,8 @@ export function findOptionInPage(
   return new Set(near.map(textOf)).size === 1 ? near[0] : null
 }
 
-/** findOptionInPage with its helper, as one function CDP can call. */
-export const FIND_OPTION_SOURCE = `function(text){return (${findOptionInPage.toString()}).call(this,text,(${startsWithChoice.toString()}))}`
+/**
+ * findOptionInPage with its helper, as one function CDP can call. With `whole`
+ * an option that only starts with the text does not count.
+ */
+export const FIND_OPTION_SOURCE = `function(text,whole){return (${findOptionInPage.toString()}).call(this,text,whole?()=>false:(${startsWithChoice.toString()}))}`

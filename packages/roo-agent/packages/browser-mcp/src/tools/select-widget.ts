@@ -21,7 +21,7 @@ import {
 /**
  * Widget-aware `act kind=select`.
  *
- * A native `<select>` is set directly (selectedIndex plus input/change
+ * A native `<select>` is set directly (its option plus input/change
  * events). Anything else is treated as a custom widget, the way Radix,
  * Headless UI and MUI build them: a `combobox`/`button` that opens a popup
  * whose choices are `role=option` nodes, often portalled to the end of
@@ -50,6 +50,11 @@ export {
 const OPTION_POLL_ATTEMPTS = 10
 const OPTION_POLL_MS = 100
 
+/** An option that kept its place this long has stopped moving. */
+const SETTLED_MS = 100
+/** Longest wait for a popup that keeps moving. */
+const SETTLE_LIMIT_MS = 1_500
+
 /** Reads what kind of control this is, and a native select's options. */
 const INSPECT_FN = `function(){
   var el=this,tag=(el.localName||'').toLowerCase();
@@ -66,8 +71,9 @@ const INSPECT_FN = `function(){
   return out;
 }`
 
+/** A list that takes several choices keeps the ones it has: selectedIndex would clear them. */
 const SELECT_INDEX_FN = `function(i){
-  this.selectedIndex=i;
+  if(this.multiple&&this.options[i]) this.options[i].selected=true; else this.selectedIndex=i;
   this.dispatchEvent(new Event('input',{bubbles:true}));
   this.dispatchEvent(new Event('change',{bubbles:true}));
   var o=this.options[i];return o?(o.label||o.textContent||'').trim():null;
@@ -107,6 +113,8 @@ interface ControlInfo {
 
 interface AxOption extends SelectChoice {
   backendNodeId: number
+  /** The list or native select it sits in, when it sits in one. */
+  list?: number
 }
 
 async function callOn(
@@ -123,6 +131,7 @@ async function callOn(
     functionDeclaration: fn,
     objectId,
     returnByValue: true,
+    awaitPromise: true,
     arguments: args.map((value) => ({ value })),
   })
   return result.result?.value
@@ -160,9 +169,11 @@ async function readAxOptions(
       : nodes.filter((node) => node.backendDOMNodeId === scope)
   const options: AxOption[] = []
   const seen = new Set<string>()
-  const visit = (node: AXNode | undefined) => {
+  const visit = (node: AXNode | undefined, parentList?: number) => {
     if (!node || seen.has(node.nodeId)) return
     seen.add(node.nodeId)
+    const holdsOptions = /^(?:listbox|combobox)$/.test(axString(node, 'role'))
+    const list = (holdsOptions && node.backendDOMNodeId) || parentList
     if (
       !node.ignored &&
       node.backendDOMNodeId !== undefined &&
@@ -172,9 +183,10 @@ async function readAxOptions(
         label: axString(node, 'name').trim(),
         disabled: axFlag(node, 'disabled'),
         backendNodeId: node.backendDOMNodeId,
+        ...(list !== undefined && { list }),
       })
     }
-    for (const childId of node.childIds ?? []) visit(byId.get(childId))
+    for (const childId of node.childIds ?? []) visit(byId.get(childId), list)
   }
   for (const root of roots) visit(root)
   return options
@@ -195,6 +207,40 @@ async function controlledElement(
   const described = await session.DOM.describeNode({ objectId })
   await session.Runtime.releaseObject({ objectId }).catch(() => {})
   return described.node?.backendNodeId
+}
+
+/** Whose list this is: a native select's, or one some element points at. */
+const LIST_OWNER_FN = `function(){
+  if(this.closest('select')) return 'native';
+  var id=this.id&&CSS.escape(this.id);
+  return id&&this.getRootNode().querySelector('[aria-controls~="'+id+'"],[aria-owns~="'+id+'"]')?'named':'';
+}`
+
+/**
+ * Leaves out the options that belong to other controls, for a control that
+ * does not say which list is its own. Undefined when that stays unclear:
+ * several lists were open before this control was touched.
+ */
+async function ownOptions(
+  session: ProtocolApi,
+  options: AxOption[],
+  opened: boolean,
+): Promise<AxOption[] | undefined> {
+  const owners = new Map<number | undefined, unknown>()
+  for (const { list } of options) {
+    if (owners.has(list)) continue
+    owners.set(
+      list,
+      list === undefined ? '' : await callOn(session, list, LIST_OWNER_FN),
+    )
+  }
+  const without = (from: AxOption[], owner: string) =>
+    from.filter((option) => owners.get(option.list) !== owner)
+  const listCount = (of: AxOption[]) => new Set(of.map((o) => o.list)).size
+  const custom = without(options, 'native')
+  if (opened || listCount(custom) < 2) return custom
+  const unnamed = without(custom, 'named')
+  return listCount(unnamed) === 1 ? unnamed : undefined
 }
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -218,6 +264,28 @@ export async function clickInSession(
   }
   await dispatchClick(session, point.x, point.y, 'left', 1, 0)
 }
+
+/**
+ * Waits until an element stops moving. A popup that opens with an animation
+ * (Material UI) is in the accessibility tree before it has its size, and a
+ * click measured then lands on a neighbouring option or on none. The page
+ * itself has to watch, frame by frame: read from outside, an animation can
+ * stand still between two reads because no frame was drawn.
+ */
+const SETTLE_FN = `function(still,limit){
+  var el=this;
+  return new Promise(function(done){
+    var last='',since=0,frames=0;
+    setTimeout(done,limit);
+    var look=function(){
+      var r=el.getBoundingClientRect(),now=[r.left,r.top,r.width,r.height].join(),t=performance.now();
+      if(now!==last){last=now;since=t;frames=0}
+      if(++frames>3&&t-since>=still) done(); else if(t<end) requestAnimationFrame(look);
+    };
+    var end=performance.now()+limit;
+    look();
+  });
+}`
 
 /** What the select needs from the page besides reading it. */
 export interface SelectActions {
@@ -314,31 +382,42 @@ async function selectNative(
 
 /**
  * Opens a custom widget if needed and polls the accessibility tree for its
- * options. With `aria-controls` the options are read under that element;
- * without it (Radix and MUI portal the popup to the end of <body>) the
- * options are the ones that appeared after opening, so other widgets'
- * options on the page are not mistaken for this one's.
+ * options. With `aria-controls` the options are read under that element once
+ * it is on the page. Without it (Radix and MUI portal the popup to the end of
+ * <body>) the options are the ones that appeared after opening, so other
+ * widgets' options on the page are not mistaken for this one's. Undefined
+ * when the widget was open already and several lists could be its own.
  */
 async function openWidgetOptions(
   session: ProtocolApi,
   backendNodeId: number,
   info: ControlInfo,
-): Promise<AxOption[]> {
-  const before =
-    info.controls || info.expanded === 'true'
-      ? undefined
-      : new Set(
-          (await readAxOptions(session, undefined)).map((o) => o.backendNodeId),
-        )
-  if (info.expanded !== 'true') await clickInSession(session, backendNodeId)
-  for (let attempt = 0; attempt < OPTION_POLL_ATTEMPTS; attempt++) {
+): Promise<AxOption[] | undefined> {
+  const opens = info.expanded !== 'true'
+  const before = new Set(
+    opens
+      ? (await readAxOptions(session, undefined)).map((o) => o.backendNodeId)
+      : [],
+  )
+  if (opens) await clickInSession(session, backendNodeId)
+  for (let attempt = 1; attempt <= OPTION_POLL_ATTEMPTS; attempt++) {
     const scope = info.controls
       ? await controlledElement(session, info.controls)
       : undefined
-    const options = (await readAxOptions(session, scope)).filter(
-      (option) => !before?.has(option.backendNodeId),
-    )
-    if (options.length > 0) return options
+    if (scope !== undefined) {
+      const options = await readAxOptions(session, scope)
+      if (options.length > 0) return options
+    } else if (opens || !info.controls || attempt === OPTION_POLL_ATTEMPTS) {
+      // An open widget may name a list that is still to come. Only when it
+      // never comes is the name wrong.
+      const shown = await readAxOptions(session, undefined)
+      const own = await ownOptions(
+        session,
+        shown.filter((option) => !before.has(option.backendNodeId)),
+        opens,
+      )
+      if (!own || own.length > 0) return own
+    }
     await pause(OPTION_POLL_MS)
   }
   return []
@@ -373,6 +452,12 @@ async function selectWidget(
     if (opened) await input.press('Escape').catch(() => {})
   }
 
+  if (!options) {
+    return refusal(
+      'ambiguous',
+      'act select: several option lists are open and the control does not say which one is its own. Snapshot the page and click the option by its ref.',
+    )
+  }
   if (options.length === 0) {
     await closePopup()
     return refusal(
@@ -387,6 +472,14 @@ async function selectWidget(
     return choice
   }
   const chosen = options[choice.index] as AxOption
+  // A listbox was on the page before; a popup may still be opening.
+  if (role !== 'listbox') {
+    await scrollIntoView(session, chosen.backendNodeId)
+    await callOn(session, chosen.backendNodeId, SETTLE_FN, [
+      SETTLED_MS,
+      SETTLE_LIMIT_MS,
+    ])
+  }
   await clickInSession(session, chosen.backendNodeId)
   return {
     ok: true,

@@ -30,7 +30,10 @@ interface Calls {
   [method: string]: unknown[][]
 }
 
-/** One fake tab: records input calls; `url` can change to simulate navigation. */
+/**
+ * One fake tab: records input calls. Changing `state` navigates; the tab's own
+ * address (getInfo) stays the old one, as after a click on a link.
+ */
 function fakeBrowser(targetId = 'target-1') {
   const calls: Calls = {}
   const record =
@@ -39,13 +42,17 @@ function fakeBrowser(targetId = 'target-1') {
       calls[method] ??= []
       calls[method].push(args)
     }
-  const state = { url: 'https://app.example/login' }
+  const state = { url: 'https://app.example/login', documentId: 'doc-1' }
+  let lastDocument: typeof state | undefined
   const session = {
-    screenshot: async () => ({
-      data: Buffer.from('jpeg').toString('base64'),
-      mimeType: 'image/jpeg',
-      annotations: ANNOTATIONS,
-    }),
+    screenshot: async () => {
+      lastDocument = { ...state }
+      return {
+        data: Buffer.from('jpeg').toString('base64'),
+        mimeType: 'image/jpeg',
+        annotations: ANNOTATIONS,
+      }
+    },
     input: () => ({
       click: record('click'),
       clickAt: record('clickAt'),
@@ -57,9 +64,13 @@ function fakeBrowser(targetId = 'target-1') {
       focus: record('focus'),
     }),
     observe: () => ({
+      lastDocument,
+      currentDocument: async () => ({ ...state }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
     }),
-    pages: { getInfo: () => ({ url: state.url, targetId }) },
+    pages: {
+      getInfo: () => ({ url: 'https://app.example/login', targetId }),
+    },
   } as unknown as BrowserSession
   return { session, calls, state }
 }
@@ -195,6 +206,49 @@ describe('act with marks', () => {
       { session },
     )
     expect(textOf(stale)).toContain('marks are stale')
+  })
+
+  it('refuses marks from before a reload at the same address', async () => {
+    const { session, calls, state } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    state.documentId = 'doc-2'
+    for (const kind of ['click', 'click_at']) {
+      const stale = await executeTool(
+        act,
+        { page: 1, kind, mark: 7 },
+        { session },
+      )
+      expect(textOf(stale)).toContain('marks are stale')
+    }
+    expect(calls).toEqual({})
+  })
+
+  it('refuses a mark sent together with the click that left its page', async () => {
+    const { session, calls, state } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    const input = session.input(1)
+    session.input = () =>
+      ({
+        ...input,
+        click: async (ref: string) => {
+          await input.click(ref)
+          await Bun.sleep(5)
+          state.url = 'https://app.example/home'
+          state.documentId = 'doc-2'
+        },
+      }) as unknown as ReturnType<BrowserSession['input']>
+    const [first, second] = await Promise.all(
+      [7, 3].map((mark) =>
+        executeTool(
+          act,
+          { page: 1, kind: 'click', mark, diff: 'none' },
+          { session },
+        ),
+      ),
+    )
+    expect(first?.isError).toBeFalsy()
+    expect(textOf(second as ToolResult)).toContain('marks are stale')
+    expect(calls.click).toHaveLength(1)
   })
 
   it('keeps marks per tab', async () => {

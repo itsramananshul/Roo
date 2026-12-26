@@ -41,6 +41,7 @@ describe('chat request preparation', () => {
         },
       ],
       ...commonRequestInput(),
+      messageId: 'panel-1',
     })
 
     expect(request.api).toBe('http://127.0.0.1:5151/chat')
@@ -58,6 +59,7 @@ describe('chat request preparation', () => {
       previousConversation: commonRequestInput().previousConversation,
       persist: undefined,
       retry: undefined,
+      messageId: 'panel-1',
       declinedApps: ['gmail'],
       selectedText: 'selected text',
       selectedTextSource: commonRequestInput().selectedTextSource,

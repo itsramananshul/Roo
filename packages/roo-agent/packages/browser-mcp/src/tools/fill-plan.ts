@@ -16,6 +16,7 @@
  */
 
 import { parseAmount, parseInvoiceText } from '../documents/invoice'
+import { factSide, factsForSide, fieldSide } from './fill-address-sides'
 import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
@@ -26,6 +27,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { lineParts } from './fill-line-parts'
 import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
@@ -217,8 +219,15 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((cells) => cells.some((value) => value.trim() !== ''))
 }
 
-/** One data row (1-based, after the header) of a CSV table as facts. */
-export function factsFromCsvRow(text: string, row: number): Fact[] {
+/**
+ * One data row (1-based, after the header) of a CSV table as facts. Cells that
+ * show one of `formulas` instead of its result say nothing.
+ */
+export function factsFromCsvRow(
+  text: string,
+  row: number,
+  formulas?: ReadonlySet<string>,
+): Fact[] {
   const rows = parseCsv(text)
   const header = rows[0]
   const values = rows[row]
@@ -227,11 +236,11 @@ export function factsFromCsvRow(text: string, row: number): Fact[] {
       `row ${row} does not exist (the table has ${Math.max(0, rows.length - 1)} data row(s)).`,
     )
   }
-  return header.flatMap((key, index) => {
+  return header.flatMap((label, index) => {
+    const key = label.trim()
     const value = (values[index] ?? '').trim()
-    return key.trim() && value
-      ? [{ key: key.trim(), value, confidence: 1, origin: `row ${row}` }]
-      : []
+    if (!key || !value || formulas?.has(key) || formulas?.has(value)) return []
+    return [{ key, value, confidence: 1, origin: `row ${row}` }]
   })
 }
 
@@ -318,16 +327,15 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    const match = KEY_VALUE_LINE.exec(line)
-    if (!match || /^https?$/i.test(match[1])) continue
-    const key = match[1].trim()
-    // "Address:" followed by more unlabelled lines is one address.
-    const more =
-      conceptFromText(key)?.concept === 'street-address'
-        ? followingLines(lines, index, 4)
-        : []
-    const next = continuation(lines, index, match[2])
-    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
+    for (const { key, value, last } of lineParts(line)) {
+      // "Address:" followed by more unlabelled lines is one address.
+      const more =
+        last && conceptFromText(key)?.concept === 'street-address'
+          ? followingLines(lines, index, 4)
+          : []
+      const next = last ? continuation(lines, index, value) : undefined
+      add(key, [value, ...more].join(', '), 0.9, undefined, { next })
+    }
   }
 }
 
@@ -424,7 +432,14 @@ export function factsFromText(text: string): Fact[] {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
-    if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
+    const side = factSide({ key, origin })
+    const known = facts.some((fact) => {
+      if (normalizeLabel(fact.key) !== label) return false
+      // "Bill to" and "Ship to" are two addresses.
+      const other = factSide(fact)
+      return !side || !other || side === other
+    })
+    if (known) return
     facts.push({
       key,
       value: clean,
@@ -493,22 +508,62 @@ const NAME_PARTICLES = new Set([
   'al',
 ])
 
+const NAME_TITLE = /^(?:mr|mrs|ms|miss|mx|dr|prof|professor|herr|frau)\.?$/i
+/** "Jr.", "III" and "Ph.D." behind a name, compared without their dots. */
+const NAME_SUFFIX =
+  /^(?:[Jj][Rr]|[Ss][Rr]|II|III|IV|[Pp][Hh][Dd]|[Ee][Ss][Qq]|MBA|DDS|CPA|MSc|BSc)$/
+/** Also initials, or short for a first name: only behind a name of two words. */
+const PERHAPS_SUFFIX = /^(?:MD|JD|DO|RN|MA|BA|MS|BS)$/
+
+/**
+ * The words between the commas of a name, without titles and suffixes:
+ * "Dr. Jane Doe, PhD" -> [["Jane", "Doe"]].
+ */
+function nameParts(full: string): { parts: string[][]; titled: boolean } {
+  let titled = false
+  const parts: string[][] = []
+  for (const text of full.split(',')) {
+    const words = text.trim().split(/\s+/).filter(Boolean)
+    while (NAME_TITLE.test(words[0] ?? '')) {
+      words.shift()
+      titled = true
+    }
+    const before = parts.flat().length
+    const isSuffix = (word: string, index: number) => {
+      const plain = word.replace(/\./g, '')
+      return (
+        NAME_SUFFIX.test(plain) ||
+        // In capitals "NGUYEN VAN DO" may be all name.
+        (PERHAPS_SUFFIX.test(plain) &&
+          before + index >= 2 &&
+          (before > 0 || /\p{Ll}/u.test(full)))
+      )
+    }
+    let end = words.length
+    while (end > 0 && isSuffix(words[end - 1], end - 1)) end -= 1
+    if (end > 0) parts.push(words.slice(0, end))
+  }
+  return { parts, titled }
+}
+
 /**
  * Splits a full name into given and family parts. "Doe, Jane" is family-first;
  * so are Chinese, Japanese and Korean names in their own script; otherwise the
  * last word (with any particles before it) is the family name.
  * Middle initials ("Q.") are dropped; middle names stay with the given name.
+ * Titles ("Dr.") and suffixes ("Jr.", "PhD") belong to neither. "Dr. Doe" has
+ * only a family name, so its given name is empty.
  */
 export function splitPersonName(
   full: string,
 ): { given: string; family: string } | undefined {
-  const comma = full.indexOf(',')
-  if (comma > 0) {
-    const family = full.slice(0, comma).trim()
-    const given = full.slice(comma + 1).trim()
-    return family && given ? { given, family } : undefined
+  const { parts, titled } = nameParts(full)
+  const [words = [], ...rest] = parts
+  if (rest.length > 0) {
+    const given = rest.map((part) => part.join(' ')).join(', ')
+    return { given, family: words.join(' ') }
   }
-  const words = full.trim().split(/\s+/).filter(Boolean)
+  if (titled && words.length === 1) return { given: '', family: words[0] }
   if (words.length < 2) return undefined
   // "山田 太郎", "김 민준": the family name comes first.
   if (/[\p{Script=Han}\p{Script=Hangul}]/u.test(full)) {
@@ -1015,7 +1070,14 @@ export function buildFillPlan(
   facts: readonly Fact[],
   options: FillPlanOptions = {},
 ): FillPlan {
-  const derived = deriveFacts(facts, options.dateOrder)
+  const sided = new Map(
+    ([undefined, 'shipping', 'billing'] as const).map((side) => {
+      const own = factsForSide(side, facts, (fact) =>
+        isOwn(fact) ? factConcept(fact.key) : undefined,
+      )
+      return [side, { own, derived: deriveFacts(own, options.dateOrder) }]
+    }),
+  )
   const considered = fields.filter(
     (field) => options.includeHidden || field.visible,
   )
@@ -1043,14 +1105,15 @@ export function buildFillPlan(
   const numberStyle = numberStyleOf(written)
   const unclearAmounts =
     facts.some((fact) => fact.unclearAmounts) || hasUnclearAmounts(written)
-  const entries = considered.map((field) =>
-    entryFor(field, aboutField(field.id), facts, derived, {
+  const entries = considered.map((field) => {
+    const { own = facts, derived = [] } = sided.get(fieldSide(field)) ?? {}
+    return entryFor(field, aboutField(field.id), own, derived, {
       ...options,
       numberStyle,
       unclearAmounts,
       splitAddress,
-    }),
-  )
+    })
+  })
 
   const used = new Set(
     entries

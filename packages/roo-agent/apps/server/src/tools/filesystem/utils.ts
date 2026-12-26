@@ -1,9 +1,9 @@
 import type { Dirent } from 'node:fs'
 import { lstat, readdir, realpath } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
-import { isPathInside } from './path-boundary'
+import { isPathInside, resolveWorkspaceRoot } from './path-boundary'
 
 const MAX_LINES = 2000
 const MAX_BYTES = 50 * 1024
@@ -226,6 +226,17 @@ export const IMAGE_MIME_TYPES: Record<string, string> = {
   '.ico': 'image/x-icon',
 }
 
+/**
+ * Where results of a search in `searchPath` lie in the workspace, to put before
+ * each path: the other file tools take paths from the workspace's top folder.
+ */
+export async function workspacePrefix(
+  cwd: string,
+  searchPath: string,
+): Promise<string> {
+  return relative(await resolveWorkspaceRoot(cwd), searchPath)
+}
+
 export interface WalkFileEntry {
   path: string
   realPath: string
@@ -331,6 +342,36 @@ export function runFilesystemTool(
     })
     return { text: errorText, isError: true }
   })
+}
+
+/** The last write of each workspace that is still running or waiting. */
+const lastWrites = new Map<string, Promise<unknown>>()
+
+/**
+ * Like `runFilesystemTool`, for tools that change files: one at a time per
+ * workspace, in the order they were called. A model sends several edits of one
+ * file together, and each one reads the file before it writes it, so without a
+ * turn the last to finish undoes the others. Calls whose turn comes after the
+ * user pressed Stop change nothing.
+ */
+export function runFilesystemWrite(
+  toolName: string,
+  cwd: string,
+  signal: AbortSignal | undefined,
+  fn: () => Promise<FilesystemToolResult>,
+): Promise<FilesystemToolResult> {
+  const workspace = resolve(cwd)
+  const previous = lastWrites.get(workspace) ?? Promise.resolve()
+  const result = previous.then(() =>
+    signal?.aborted
+      ? { text: 'Not done: stopped by the user.', isError: true }
+      : runFilesystemTool(toolName, fn),
+  )
+  lastWrites.set(workspace, result)
+  void result.finally(() => {
+    if (lastWrites.get(workspace) === result) lastWrites.delete(workspace)
+  })
+  return result
 }
 
 export function stripBom(content: string): {

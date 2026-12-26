@@ -41,7 +41,13 @@ const PendingQuerySchema = z.object({
 const IdParamSchema = z.object({ id: z.string().uuid() })
 
 const AnswerSchema = z.object({
-  text: z.string().max(MAX_ASK_ANSWER_CHARS).optional(),
+  text: z
+    .string()
+    .max(
+      MAX_ASK_ANSWER_CHARS,
+      `Too long: an answer can have up to ${MAX_ASK_ANSWER_CHARS.toLocaleString('en-US')} characters`,
+    )
+    .optional(),
   choice: z.string().max(MAX_ASK_ANSWER_CHARS).optional(),
   approved: z.boolean().optional(),
   done: z.boolean().optional(),
@@ -106,7 +112,12 @@ export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
     .post(
       '/:id/answer',
       zValidator('param', IdParamSchema),
-      zValidator('json', AnswerSchema),
+      // The card and the phone page show `error` as it is, so it must be text.
+      zValidator('json', AnswerSchema, (result, c) =>
+        result.success
+          ? undefined
+          : c.json({ error: result.error.issues[0].message }, 400),
+      ),
       (c) => {
         const result = broker.answer(
           c.req.valid('param').id,

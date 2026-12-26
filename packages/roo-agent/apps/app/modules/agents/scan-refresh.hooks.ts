@@ -6,15 +6,13 @@ import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useProvidersQuery } from '@/modules/llm-providers/llm-providers.hooks'
 import { AGENT_MODELS_QUERY_KEY, AGENTS_QUERY_KEY } from './agents.hooks'
-import type {
-  ScanRefreshAgentScan,
-  ScanRefreshModelItem,
-  ScanRefreshOutcome,
-  Settled,
+import {
+  PROVIDER_MODEL_STATUS_QUERY_KEY,
+  type ScanRefreshAgentScan,
+  type ScanRefreshModelItem,
+  type ScanRefreshOutcome,
+  type Settled,
 } from './scan-refresh.helpers'
-
-/** Latest provider model-list refresh, read by the chat chooser. */
-export const PROVIDER_MODEL_STATUS_QUERY_KEY = 'provider-model-status'
 
 export type ScanRefreshPhase = 'idle' | 'scanning' | 'refreshing'
 

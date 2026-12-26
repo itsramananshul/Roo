@@ -1,6 +1,7 @@
 import type { FileUIPart, UIMessage } from 'ai'
 import type { ChatAction } from '@/lib/chat-actions/types'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import { partsOf } from './message-parts'
 
 /**
  * Branching conversations from the panel.
@@ -56,7 +57,7 @@ export class ForkUnavailableError extends Error {
  * (edit draft, Replay, Copy).
  */
 export function messageRawText(message: Pick<UIMessage, 'parts'>): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
@@ -68,7 +69,7 @@ export function messageRawText(message: Pick<UIMessage, 'parts'>): string {
  * that is shown, copied or sent.
  */
 export function messagePlainText(message: Pick<UIMessage, 'parts'>): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
@@ -109,7 +110,7 @@ export function buildForkHint(
 
 /** The attachments a user message carried, to resend with it. */
 export function messageFiles(message: UIMessage): FileUIPart[] {
-  return message.parts.filter(
+  return partsOf(message).filter(
     (part): part is FileUIPart => part.type === 'file',
   )
 }
