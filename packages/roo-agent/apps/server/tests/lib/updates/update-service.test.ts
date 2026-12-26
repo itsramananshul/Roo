@@ -500,6 +500,55 @@ describe('install', () => {
     expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
   })
 
+  it('refuses an update that the disk has no room for', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    mkdirSync(join(dir, 'browser'))
+    writeFileSync(
+      join(dir, 'browser', 'big.bin'),
+      Buffer.alloc(3 * 1024 * 1024),
+    )
+    const updatesDir = join(dir, 'updates')
+    // 100 MB reserve, 3 MB for the new version, 0.25 MB for the download.
+    let free = 103 * 1024 * 1024
+    const { service, spawned } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: dir,
+      updatesDir,
+      freeBytes: async () => free,
+      env: { SystemRoot: 'C:\\Windows' },
+    })
+    await expect(service.startDownload()).rejects.toThrow(
+      'The update needs 104 MB, and 103 MB is free. Free up another 1 MB',
+    )
+    expect((await service.getStatus()).download.phase).toBe('idle')
+    expect(existsSync(updatesDir)).toBe(false)
+
+    free += 1024 * 1024
+    await service.startDownload()
+    await service.waitForDownload()
+    free = 50 * 1024 * 1024
+    await expect(service.install()).rejects.toThrow('Free up another 53 MB')
+    expect(spawned).toHaveLength(0)
+    free = 103 * 1024 * 1024
+    await service.install()
+    expect(spawned).toHaveLength(1)
+  })
+
+  it('downloads when the free space is unknown', async () => {
+    windowsRelease()
+    const { service } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: fakeWindowsInstall(),
+      freeBytes: async () => null,
+    })
+    await service.startDownload()
+    await service.waitForDownload()
+    expect((await service.getStatus()).download.phase).toBe('ready')
+  })
+
   it('marks an install under Program Files as all-users', async () => {
     windowsRelease()
     const dir = fakeWindowsInstall()

@@ -306,6 +306,8 @@ begin
   end;
   ExtractTemporaryFile(FileList);
   ExtractTemporaryFile('Roo.exe');
+  Result := MissingSpace(App);
+  if Result <> '' then Exit;
   if RunStopRoo('') = 1 then begin
     Result := 'Roo is still running and could not be closed. Close Roo, then click Back and Next to try again.';
     Exit;
