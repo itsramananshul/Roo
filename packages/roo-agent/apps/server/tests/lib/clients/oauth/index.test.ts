@@ -53,6 +53,165 @@ describe('OAuth client setup', () => {
       authenticated: true,
       email: undefined,
       provider: 'qwen-code',
+      updatedAt: expect.any(Number),
+    })
+  })
+
+  it.each([429, 503])(
+    'keeps the sign-in when the refresh gets a temporary %i',
+    async (status) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('busy', { status }),
+      )
+      try {
+        await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+          `status ${status}`,
+        )
+      } finally {
+        fetchSpy.mockRestore()
+      }
+      expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+    },
+  )
+
+  it.each([
+    ['a firewall page', 403, '<html>Blocked by your network</html>'],
+    ['a timeout', 408, ''],
+    ['a missing page', 404, '{"error":"not_found"}'],
+    ['a refusal about the app', 401, '{"error":"invalid_client"}'],
+    ['a login page', 401, '<html>Your refresh token</html>'],
+    ['an error with status 200', 200, '{"error":"server_error"}'],
+    ['a web page with status 200', 200, '<html>Accept the Wi-Fi terms</html>'],
+  ])('keeps the sign-in when the refresh gets %s', async (_, status, body) => {
+    const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+    storeExpiredTokens(manager)
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(body, { status }),
+    )
+    try {
+      await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+        `status ${status}`,
+      )
+    } finally {
+      fetchSpy.mockRestore()
+    }
+    expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+  })
+
+  it.each([
+    ['the OAuth standard', 400, { error: 'invalid_grant' }],
+    ['ChatGPT', 401, { error: { code: 'refresh_token_reused' } }],
+    [
+      'Qwen',
+      400,
+      {
+        error: 'invalid_request',
+        error_description: 'Invalid refresh token or client_id',
+      },
+    ],
+    [
+      'an ended ChatGPT session',
+      400,
+      {
+        error: {
+          message: 'Your session has ended. Please log in again.',
+          code: 'app_session_terminated',
+        },
+      },
+    ],
+    [
+      'an ended ChatGPT session with status 401',
+      401,
+      { error: { code: 'app_session_terminated' } },
+    ],
+    [
+      'a ChatGPT answer without a code',
+      401,
+      {
+        error: {
+          message:
+            'Could not validate your token. Please try signing in again.',
+          code: null,
+        },
+      },
+    ],
+    ['an expired token', 401, { error: { code: 'token_expired' } }],
+    ['a revoked token', 401, { error: { code: 'token_revoked' } }],
+    ['a closed account', 401, { error: { code: 'account_deactivated' } }],
+  ])(
+    'signs out when the refresh token is rejected as in %s',
+    async (_, status, body) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+        Response.json(body, { status }),
+      )
+      try {
+        await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+          'Please re-login',
+        )
+      } finally {
+        fetchSpy.mockRestore()
+      }
+      expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+    },
+  )
+
+  describe('when the sign-in changes while an old one is being renewed', () => {
+    const refused = () =>
+      Response.json({ error: 'invalid_grant' }, { status: 400 })
+    const renewed = () =>
+      Response.json({
+        access_token: 'renewed-old-access',
+        refresh_token: 'renewed-old-refresh',
+        expires_in: 3600,
+      })
+
+    /** Starts a renewal, runs `change` before the answer, then answers. */
+    async function renewDuring(answer: Response, change: () => void) {
+      let respond: (response: Response) => void = () => {}
+      const fetchSpy = spyOn(globalThis, 'fetch').mockReturnValue(
+        new Promise<Response>((resolve) => {
+          respond = resolve
+        }) as never,
+      )
+      try {
+        const renewal = getOAuthTokenManager()?.refreshIfExpired('qwen-code')
+        change()
+        respond(answer)
+        return await renewal
+      } finally {
+        fetchSpy.mockRestore()
+      }
+    }
+
+    it.each([
+      ['refused', refused],
+      ['accepted', renewed],
+    ])('keeps a newer sign-in when the renewal is %s', async (_, answer) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const tokens = await renewDuring(answer(), () =>
+        manager.storeTokens('qwen-code', {
+          accessToken: 'new-access',
+          refreshToken: 'new-refresh',
+          expiresIn: 3600,
+        }),
+      )
+      expect(tokens?.accessToken).toBe('new-access')
+      expect(manager.getTokens('qwen-code')?.refreshToken).toBe('new-refresh')
+    })
+
+    it('stays disconnected when the renewal is accepted', async () => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const tokens = await renewDuring(renewed(), () =>
+        manager.deleteTokens('qwen-code'),
+      )
+      expect(tokens).toBeNull()
+      expect(manager.getStatus('qwen-code').authenticated).toBe(false)
     })
   })
 
@@ -73,6 +232,14 @@ describe('OAuth client setup', () => {
     expect(stopSecond).toHaveBeenCalledTimes(1)
     expect(getOAuthTokenManager()).toBeNull()
   })
+
+  function storeExpiredTokens(manager: ReturnType<typeof initializeOAuth>) {
+    manager.storeTokens('qwen-code', {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 1,
+    })
+  }
 
   function initializeTestDb() {
     const dir = mkdtempSync(join(tmpdir(), 'roo-oauth-index-test-'))

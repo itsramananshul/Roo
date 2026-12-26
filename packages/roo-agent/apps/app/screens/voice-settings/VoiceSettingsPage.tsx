@@ -258,12 +258,19 @@ const EngineCard: FC<{
               <SelectItem value="browser">{ENGINE_LABELS.browser}</SelectItem>
             </SelectContent>
           </Select>
-          {settings.engine === 'auto' && !local.isLoading && (
+          {settings.engine === 'auto' && local.data && (
             <p className="text-muted-foreground text-xs">
               Chosen automatically:{' '}
               {appleAvailable
                 ? `this ${isMac ? 'Mac' : 'PC'} can transcribe on its own.`
                 : 'on-device transcription isn’t available here, so your AI provider is used.'}
+            </p>
+          )}
+          {/* Without the server, the provider settings below show the error. */}
+          {settings.engine === 'auto' && !local.data && local.error && (
+            <p className="text-muted-foreground text-xs">
+              Roo couldn’t check on-device transcription, so your AI provider is
+              used.
             </p>
           )}
         </div>

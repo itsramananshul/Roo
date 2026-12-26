@@ -22,6 +22,12 @@ export interface VoiceSessionHandlers {
    * hook then returns to idle; `error` says why when it was not normal.
    */
   onEnded?(error?: VoiceError): void
+  /**
+   * The microphone went away mid-recording (unplugged, or taken by another
+   * app). Nothing more is heard, but what was said until then is kept: the
+   * hook stops the session as if the user had.
+   */
+  onMicLost?(): void
 }
 
 export interface VoiceSession {

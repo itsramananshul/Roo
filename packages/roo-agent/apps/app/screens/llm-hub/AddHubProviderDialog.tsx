@@ -2,6 +2,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import type { FC } from 'react'
 import { useEffect } from 'react'
 import { useForm } from 'react-hook-form'
+import { toast } from 'sonner'
 import { z } from 'zod/v3'
 import { Button } from '@/components/ui/button'
 import {
@@ -22,27 +23,22 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import type { LlmHubProvider } from './models'
+import { logError } from '@/lib/log-error'
+import { type LlmHubProvider, toHubUrl } from './models'
 
 const formSchema = z.object({
   name: z
     .string()
+    .trim()
     .min(1, 'Provider name is required')
     .max(50, 'Name must be 50 characters or less'),
   url: z
     .string()
+    .trim()
     .min(1, 'URL is required')
-    .refine(
-      (val) => {
-        try {
-          new URL(val.startsWith('http') ? val : `https://${val}`)
-          return true
-        } catch {
-          return false
-        }
-      },
-      { message: 'Please enter a valid URL' },
-    ),
+    .refine((value) => toHubUrl(value) !== null, {
+      message: 'Please enter a valid URL',
+    }),
 })
 
 type FormValues = z.infer<typeof formSchema>
@@ -51,7 +47,7 @@ export interface AddHubProviderDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   initialValues?: LlmHubProvider | null
-  onSave: (provider: LlmHubProvider) => void
+  onSave: (provider: LlmHubProvider) => Promise<void>
 }
 
 export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
@@ -77,16 +73,18 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
     }
   }, [open, initialValues, form])
 
-  const onSubmit = (values: FormValues) => {
-    let url = values.url.trim()
-    if (!url.startsWith('http://') && !url.startsWith('https://')) {
-      url = `https://${url}`
-    }
-    if (url.endsWith('/')) {
-      url = url.slice(0, -1)
-    }
+  const onSubmit = async (values: FormValues) => {
+    const url = toHubUrl(values.url)
+    if (!url) return
 
-    onSave({ name: values.name.trim(), url })
+    // A failed save keeps the dialog and what was typed in it.
+    try {
+      await onSave({ name: values.name, url })
+    } catch (error) {
+      toast.error('Couldn’t save the provider. Please try again.')
+      logError(error, { message: 'Failed to save a chat hub provider' })
+      return
+    }
     form.reset()
     onOpenChange(false)
   }
@@ -145,7 +143,9 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
               >
                 Cancel
               </Button>
-              <Button type="submit">{isEditing ? 'Update' : 'Add'}</Button>
+              <Button type="submit" disabled={form.formState.isSubmitting}>
+                {isEditing ? 'Update' : 'Add'}
+              </Button>
             </DialogFooter>
           </form>
         </Form>

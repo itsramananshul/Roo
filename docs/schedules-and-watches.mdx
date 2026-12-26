@@ -39,8 +39,12 @@ issues.
 
 - The browser times the runs. At startup, Roo runs an enabled task once to catch up if
   it missed a run while closed and hasn’t run in the last 24 hours.
+- With several browser profiles open, each run happens once: in the profile where the task
+  was created, last edited or last switched on, with the apps connected there. If that
+  profile is closed, another open one runs it.
 - Runs have no time limit. If Roo closes mid-run, the run is marked failed with
-  “Interrupted: the browser closed or restarted during this run”.
+  “Interrupted: the browser closed or restarted during this run”. If only that profile
+  closed, another open profile picks the run up within about a minute.
 - An unreachable local server counts as a failed attempt and is retried like any other.
   If the final retry fails and notifications are on, the **Scheduled task failed**
   notification shows the task name, error and number of attempts.

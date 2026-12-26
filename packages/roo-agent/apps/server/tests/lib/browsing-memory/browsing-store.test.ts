@@ -233,6 +233,16 @@ describe('browsing memory retention and deletion', () => {
 })
 
 describe('parseMarkedSnippet', () => {
+  it('highlights the match when the page text has line breaks', () => {
+    const { snippet, highlights } = parseMarkedSnippet(
+      '\n# Prices\n\nToday\n\nthe \u0001laptop\u0002 costs less',
+    )
+    expect(snippet).toBe('# Prices Today the laptop costs less')
+    expect(highlights.map(([from, to]) => snippet.slice(from, to))).toEqual([
+      'laptop',
+    ])
+  })
+
   it('turns FTS markers into ranges', () => {
     expect(parseMarkedSnippet('…the \u0001cat\u0002 sat')).toEqual({
       snippet: '…the cat sat',

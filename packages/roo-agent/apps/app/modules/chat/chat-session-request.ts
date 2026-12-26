@@ -82,6 +82,9 @@ export function buildSidepanelPreparedSendMessagesRequest({
         userWorkingDir: common.userWorkingDir,
         supportsImages: common.supportsImages,
         previousConversation: common.previousConversation,
+        // False in incognito: absent would mean "save this chat".
+        persist: common.persist,
+        retry: common.retry,
         declinedApps: common.declinedApps,
         selectedText: common.selectedText,
         selectedTextSource: common.selectedTextSource,

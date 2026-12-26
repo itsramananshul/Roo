@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   htmlToText,
   readPageText,
@@ -51,5 +52,59 @@ describe('readPageText', () => {
     await expect(
       readPageText({ url: 'https://example.com', fetchImpl }),
     ).rejects.toThrow('HTTP 503')
+  })
+})
+
+describe('readPageText in the browser', () => {
+  /** A browser whose tab ends up showing `href` with `text` after goto. */
+  function browserShowing(href: string, text: string) {
+    const closed: number[] = []
+    const session = {
+      isConnected: () => true,
+      nav: () => ({ goto: async () => ({ complete: true }) }),
+      pages: {
+        newPage: async () => 7,
+        close: async (id: number) => {
+          closed.push(id)
+        },
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: async ({ expression }: { expression: string }) => ({
+                result: {
+                  value: new Function(
+                    'document',
+                    'location',
+                    `return ${expression}`,
+                  )({ body: { innerText: text } }, { href }),
+                },
+              }),
+            },
+          },
+        }),
+      },
+    } as unknown as BrowserSession
+    return { session, closed }
+  }
+
+  it('reads the page the tab shows', async () => {
+    const { session, closed } = browserShowing('https://example.com/', 'Hello')
+    const result = await readPageText({
+      url: 'https://example.com',
+      browserSession: session,
+    })
+    expect(result).toEqual({ text: 'Hello', source: 'browser' })
+    expect(closed).toEqual([7])
+  })
+
+  it.each([
+    ['chrome-error://chromewebdata/', 'No internet'],
+    ['about:blank', ''],
+  ])('fails instead of returning the text of %s', async (href, text) => {
+    const { session, closed } = browserShowing(href, text)
+    await expect(
+      readPageText({ url: 'https://example.com', browserSession: session }),
+    ).rejects.toThrow('The page could not be loaded')
+    expect(closed).toEqual([7])
   })
 })

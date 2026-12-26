@@ -15,6 +15,7 @@ import {
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
+import { readImageDimensions } from '../documents/image'
 import {
   defineTool,
   errorResult,
@@ -157,6 +158,8 @@ async function viewportOf(session: ProtocolApi) {
     height: view.clientHeight,
     pageX: view.pageX,
     pageY: view.pageY,
+    // Device pixels per CSS pixel: 1.5 on a Windows display at 150%, 2 on Retina.
+    ratio: metrics.visualViewport.clientWidth / view.clientWidth || 1,
   }
 }
 
@@ -164,10 +167,12 @@ async function capture(
   session: ProtocolApi,
   clip: { x: number; y: number; width: number; height: number },
   scale: number,
+  ratio: number,
 ): Promise<string> {
   const { data } = await session.Page.captureScreenshot({
     format: 'png',
-    clip: { ...clip, scale },
+    // Chrome multiplies the clip by the display's scale as well.
+    clip: { ...clip, scale: scale / ratio },
     captureBeyondViewport: false,
   })
   return data
@@ -306,14 +311,21 @@ async function screenshot(
   page: number,
 ): Promise<ToolResult> {
   const view = await viewportOf(session)
-  state.scale = screenshotScale(view)
+  const scale = screenshotScale(view)
   const data = await capture(
     session,
     { x: view.pageX, y: view.pageY, width: view.width, height: view.height },
-    state.scale,
+    scale,
+    view.ratio,
   )
-  const width = Math.round(view.width * state.scale)
-  const height = Math.round(view.height * state.scale)
+  const { width, height } = readImageDimensions(
+    Buffer.from(data, 'base64'),
+  ) ?? {
+    width: Math.round(view.width * scale),
+    height: Math.round(view.height * scale),
+  }
+  // From the image itself, so coordinates always match what the model sees.
+  state.scale = width / view.width || 1
   return imageResult(
     data,
     `Screenshot of page ${page}, ${width}x${height}. Coordinates are in this image's pixels.`,
@@ -344,6 +356,7 @@ async function zoom(
     session,
     { x: view.pageX + from.x, y: view.pageY + from.y, width, height },
     scale,
+    view.ratio,
   )
   // Zooming does not change the coordinate space: keep using the full screenshot's pixels.
   return imageResult(

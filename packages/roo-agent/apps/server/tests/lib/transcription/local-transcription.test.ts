@@ -335,11 +335,16 @@ describe('on-device transcription on Windows', () => {
   function windows(
     detect: () => typeof BUNDLED | ReturnType<typeof NO_WHISPER>,
   ) {
-    const calls: { binary: string; args: string[] }[] = []
+    const calls: {
+      binary: string
+      args: string[]
+      cwd?: string
+      stdin?: Uint8Array
+    }[] = []
     const local = new LocalTranscriptionService({
       platform: 'win32',
-      runHelper: async (binary, args) => {
-        calls.push({ binary, args })
+      runHelper: async (binary, args, options) => {
+        calls.push({ binary, args, cwd: options?.cwd, stdin: options?.stdin })
         return {
           exitCode: 0,
           result: null,
@@ -376,8 +381,29 @@ describe('on-device transcription on Windows', () => {
       'Hello from Windows.',
     )
     expect(calls[0]?.binary).toBe(BUNDLED.binary)
-    expect(calls[0]?.args.slice(0, 2)).toEqual(['-m', BUNDLED.model])
+    expect(calls[0]?.args.slice(0, 2)).toEqual(['-m', 'ggml-base-q5_1.bin'])
     expect(calls[0]?.args).toContain('en')
+  })
+
+  // whisper-cli.exe can't open a path with accented or non-Latin letters, and
+  // a Windows user name puts them in both the install and the temp folder.
+  it('never passes whisper.cpp a folder name, which may not be English', async () => {
+    const root = 'C:\\Users\\Jürgen 测试\\Roo\\resources'
+    const { local, calls } = windows(() => ({
+      available: true,
+      binary: `${root}\\bin\\whisper\\whisper-cli.exe`,
+      model: `${root}\\models\\whisper\\ggml-base-q5_1.bin`,
+    }))
+    const audio = new Uint8Array([1, 2, 3])
+    const result = await local.transcribe({
+      engine: 'whisper',
+      audio,
+      mediaType: 'audio/wav',
+    })
+    expect(result.text).toBe('Hello from Windows.')
+    expect(calls[0]?.args.filter((arg) => /[\\/]/.test(arg))).toEqual([])
+    expect(calls[0]?.cwd).toBe(`${root}\\models\\whisper`)
+    expect(calls[0]?.stdin).toEqual(audio)
   })
 
   it('says the engine is missing from the build instead of blaming the OS', async () => {

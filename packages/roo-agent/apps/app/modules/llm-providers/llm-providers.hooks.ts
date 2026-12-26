@@ -192,7 +192,12 @@ export function useLlmProviders(): UseLlmProvidersReturn {
         rollBackDefaultProvider(queryClient, context.write, context.previous)
       }
     },
-    onSettled: invalidateDefault,
+    // A failure must not wait for the re-read: with the server down it retries
+    // for seconds before the caller could say anything.
+    onSettled: (_data, error) => {
+      const reread = invalidateDefault()
+      return error ? undefined : reread
+    },
   })
 
   const setDefaultProvider = async (providerId: string) => {

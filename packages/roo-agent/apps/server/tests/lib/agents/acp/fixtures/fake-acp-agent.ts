@@ -20,7 +20,8 @@
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
- * at launch, as CLIs that run a server beside themselves do.
+ * at launch, as CLIs that run a server beside themselves do. Its pid is
+ * appended to `<FAKE_ACP_LOG>.children`.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -49,7 +50,10 @@ const hangsAtInit =
   initMode === 'hang' &&
   (initCount === undefined || priorLaunches < Number(initCount))
 if (process.env.FAKE_ACP_CHILD) {
-  spawn('sleep', [process.env.FAKE_ACP_CHILD], { stdio: 'ignore' })
+  const child = spawn('sleep', [process.env.FAKE_ACP_CHILD], {
+    stdio: 'ignore',
+  })
+  if (logPath) appendFileSync(`${logPath}.children`, `${child.pid}\n`)
 }
 let sessions = 0
 const pending = new Map<string, number | string>()
@@ -149,7 +153,20 @@ process.stdin.on('data', (chunk: string) => {
     if (logPath) {
       appendFileSync(
         logPath,
-        `${JSON.stringify({ method: message.method, pid: process.pid })}\n`,
+        `${JSON.stringify({
+          method: message.method,
+          pid: process.pid,
+          systemPrompt: (
+            message.params?._meta as
+              | { systemPrompt?: { append?: string } }
+              | undefined
+          )?.systemPrompt?.append,
+          promptText: (
+            message.params?.prompt as { text?: string }[] | undefined
+          )
+            ?.map((block) => block.text ?? '')
+            .join(''),
+        })}\n`,
       )
     }
     const params = message.params ?? {}

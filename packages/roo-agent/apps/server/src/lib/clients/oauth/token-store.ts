@@ -64,6 +64,7 @@ export class OAuthTokenStore implements OAuthTokenStoreContract {
       authenticated: row !== null,
       email: row?.email ?? undefined,
       provider,
+      updatedAt: row?.updatedAt,
     }
   }
 

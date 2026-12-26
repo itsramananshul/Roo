@@ -1,6 +1,7 @@
 import type { Playbook, PlaybookKind, PlaybookRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { toast } from 'sonner'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import type { ForkAnchorHint } from '@/modules/chat/conversation-branch'
@@ -79,6 +80,12 @@ export function usePlaybooks() {
       return id
     },
     onSuccess: () => invalidate(),
+    // Here rather than on mutate(), whose callbacks are dropped for all but the
+    // latest call and once the page is left.
+    onError: (error) =>
+      toast.error('Could not delete the playbook', {
+        description: error.message,
+      }),
   })
 
   return {

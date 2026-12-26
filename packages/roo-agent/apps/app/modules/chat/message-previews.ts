@@ -55,14 +55,15 @@ const MAX_DATA_URL_CHARS = 16 * 1024 * 1024
 
 // A path in backticks may contain spaces; an unquoted one may not.
 const BACKTICK_PATH = new RegExp(
-  `\`((?:/|file://)[^\`\\n]*?\\.(?:${EXTENSION_GROUP}))\``,
+  `\`((?:/|file://|[a-z]:[\\\\/])[^\`\\n]*?\\.(?:${EXTENSION_GROUP}))\``,
   'gi',
 )
 const BARE_PATH = new RegExp(
-  `(?:^|[\\s(\\[<"'])((?:file://)?/[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
+  `(?:^|[\\s(\\[<"'])((?:(?:file://)?/|[a-z]:[\\\\/])[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
   'gim',
 )
-const MARKDOWN_IMAGE_TARGET = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?/g
+// A target in angle brackets may contain spaces and parentheses.
+const MARKDOWN_IMAGE_TARGET = /!\[[^\]]*\]\(\s*(?:<([^<>\n]+)>|([^)\s>]+))/g
 const DATA_URL =
   /data:(image\/(?:png|jpeg|jpg|gif|webp|svg\+xml)|application\/pdf);base64,[A-Za-z0-9+/=]+/g
 
@@ -72,8 +73,15 @@ function extensionOf(name: string): string {
   return dot >= 0 ? clean.slice(dot + 1).toLowerCase() : ''
 }
 
+/** `C:\out\chart.png` or `C:/out/chart.png`. */
+const WINDOWS_PATH = /^[a-z]:[\\/]/i
+
+function segments(path: string): string[] {
+  return path.split(WINDOWS_PATH.test(path) ? /[\\/]/ : '/')
+}
+
 function basename(path: string): string {
-  const parts = path.split('/')
+  const parts = segments(path)
   return parts[parts.length - 1] || path
 }
 
@@ -95,35 +103,57 @@ export function kindForName(name: string, mediaType?: string): PreviewKind {
   return 'file'
 }
 
-/** Normalizes `file:///a%20b.png` and `/a b.png` to a plain absolute path. */
+/**
+ * A Markdown target as the path it stands for: `my%20chart.png` has a space.
+ * An encoded slash is part of a name, not a folder, so it stays encoded.
+ */
+function decodeTarget(target: string): string {
+  try {
+    return decodeURIComponent(target.replace(/%(?=2f|5c)/gi, '%25'))
+  } catch {
+    // A plain `100%.png`.
+    return target
+  }
+}
+
+/** Normalizes `file:///a%20b.png`, `/a b.png` and `C:\a b.png` to a plain absolute path. */
 export function toLocalPath(raw: string): string | null {
   let path = raw.trim()
   if (path.toLowerCase().startsWith('file://')) {
     path = path.slice('file://'.length)
     try {
-      path = decodeURIComponent(path)
+      // Folders in a URL are separated by forward slashes only.
+      path = decodeURIComponent(path).replaceAll('\\', '/')
     } catch {
       return null
     }
+    // file:///C:/out/chart.png
+    if (WINDOWS_PATH.test(path.slice(1))) path = path.slice(1)
   }
-  if (!path.startsWith('/') || path.startsWith('//')) return null
+  if (
+    !WINDOWS_PATH.test(path) &&
+    (!path.startsWith('/') || path.startsWith('//'))
+  )
+    return null
   // Reject traversal so a preview only ever names the path it shows.
-  if (path.split('/').includes('..')) return null
+  if (segments(path).includes('..')) return null
   return path
 }
 
 /**
  * Preview targets mentioned in assistant text. Paths already rendered as a
- * Markdown image are skipped (the Markdown renderer shows those), so a chart
- * is not displayed twice.
+ * Markdown image are skipped, so a chart is not displayed twice. The Markdown
+ * renderer shows only `/path` images; it blocks file:// and data: ones, which
+ * therefore keep their preview.
  */
 export function findTextPreviewTargets(text: string): PreviewTarget[] {
   const renderedImages = new Set<string>()
   for (const match of text.matchAll(MARKDOWN_IMAGE_TARGET)) {
-    const target = match[1]
-    if (!target) continue
+    const target = match[1] ?? match[2]
+    if (!target?.startsWith('/')) continue
+    // Both spellings: the text below still has the one written in the reply.
     renderedImages.add(target)
-    const local = toLocalPath(target)
+    const local = toLocalPath(decodeTarget(target))
     if (local) renderedImages.add(local)
   }
 
@@ -161,7 +191,7 @@ export function findTextPreviewTargets(text: string): PreviewTarget[] {
 
   for (const match of text.matchAll(DATA_URL)) {
     const url = match[0]
-    if (url.length > MAX_DATA_URL_CHARS || renderedImages.has(url)) continue
+    if (url.length > MAX_DATA_URL_CHARS) continue
     const mediaType = match[1] ?? ''
     add({
       key: `data:${url.length}:${url.slice(-32)}`,
@@ -228,7 +258,9 @@ export function resolveLocalHref(
   if (!href.startsWith('/') && !href.toLowerCase().startsWith('file://')) {
     return href
   }
-  const path = toLocalPath(href)
+  // The Markdown renderer percent-encodes spaces and accents. toLocalPath
+  // decodes a file:// URL itself.
+  const path = toLocalPath(href.startsWith('/') ? decodeTarget(href) : href)
   if (!path || !PREVIEW_EXTENSIONS.includes(extensionOf(path))) return href
   return rawFileUrl(baseUrl, path)
 }

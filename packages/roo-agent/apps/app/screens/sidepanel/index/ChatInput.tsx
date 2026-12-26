@@ -102,6 +102,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const inputRef = useRef(input)
     const mentionStateRef = useRef(mentionState)
+    /** A tab was picked in the open mention, so its `@…` is not message text. */
+    const pickedInMentionRef = useRef(false)
 
     useEffect(() => {
       inputRef.current = input
@@ -109,6 +111,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     })
 
     useEffect(() => {
+      pickedInMentionRef.current = false
       onTabMentionOpenChange?.(mentionState.isOpen)
     }, [mentionState.isOpen, onTabMentionOpenChange])
 
@@ -218,10 +221,16 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         const spaceIndex = textAfterAt.search(/\s/)
         const filterText =
           spaceIndex === -1 ? textAfterAt : textAfterAt.slice(0, spaceIndex)
+        // Only a space before the caret: the text after it was there already.
+        const wordEnded = /\s/.test(
+          value.slice(state.startPosition + 1, cursorPosition),
+        )
 
         if (
           cursorPosition <= state.startPosition ||
-          value[state.startPosition] !== '@'
+          value[state.startPosition] !== '@' ||
+          // A word ended without a pick: this is an ordinary @ in a sentence.
+          (wordEnded && !pickedInMentionRef.current)
         ) {
           const nextMentionState = {
             isOpen: false,
@@ -433,7 +442,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             isOpen={mentionState.isOpen}
             filterText={mentionState.filterText}
             selectedTabs={selectedTabs}
-            onToggleTab={onToggleTab}
+            onToggleTab={(tab) => {
+              pickedInMentionRef.current = true
+              onToggleTab(tab)
+            }}
             onClose={closeMention}
             anchorRef={textareaRef}
           />

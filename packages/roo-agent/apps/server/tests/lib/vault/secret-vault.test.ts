@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -65,6 +66,18 @@ describe('SecretVault', () => {
   })
 })
 
+describe('fileKeyProvider', () => {
+  it('gives every Roo that starts at once the same key', async () => {
+    const dir = tempDir()
+    // Each provider stands for another open Roo on the same data folder.
+    const keys = await Promise.all(
+      Array.from({ length: 8 }, () => fileKeyProvider(dir).getKey()),
+    )
+    const saved = await fileKeyProvider(dir).getKey()
+    expect(keys.filter((key) => !key.equals(saved))).toEqual([])
+  })
+})
+
 describe('keychainKeyProvider', () => {
   const KEY = Buffer.alloc(32, 7).toString('base64')
 
@@ -117,6 +130,14 @@ describe('keychainKeyProvider', () => {
 })
 
 describe('writePrivateFile', () => {
+  it('leaves no copy behind when the file cannot be replaced', async () => {
+    const dir = tempDir()
+    const target = join(dir, 'taken')
+    mkdirSync(target)
+    await expect(writePrivateFile(target, 'secret')).rejects.toThrow()
+    expect(readdirSync(dir)).toEqual(['taken'])
+  })
+
   it('creates the parent folder and nothing else beside the file', async () => {
     const dir = tempDir()
     const target = join(dir, 'vault', 'vault.key')

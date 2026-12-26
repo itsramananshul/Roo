@@ -24,6 +24,7 @@ import { sandboxPathResolver } from '../sandbox/operations'
 import { ensureSandboxWorkspace } from '../sandbox/workspace'
 import {
   type CompareMode,
+  hasRoundedInteger,
   outputsMatch,
   preview,
   valuesMatch,
@@ -38,7 +39,7 @@ import {
   runLimited,
   sandboxConfinementSupported,
 } from './confine'
-import { ensurePythonRuntime } from './python-runtime'
+import { directPython, ensurePythonRuntime } from './python-runtime'
 import {
   type ComputeContext,
   type ComputeToolResult,
@@ -253,12 +254,21 @@ interface TestOutcome {
   lines: string[]
 }
 
-function missingToolchain(language: CheckLanguage): string {
+export function missingToolchain(
+  language: CheckLanguage,
+  platform: NodeJS.Platform = process.platform,
+): string {
   switch (language) {
     case 'c':
     case 'cpp':
+      if (platform === 'win32') {
+        return `${language === 'c' ? 'C' : 'C++'} is not available in code_check on Windows. Nothing was run.`
+      }
       return `${language === 'c' ? 'C' : 'C++'} is unavailable on this Mac: no clang found (Apple's command line tools are not installed; the user can install them with "xcode-select --install"). Nothing was run.`
     case 'java':
+      if (platform === 'win32') {
+        return 'Java is unavailable: JAVA_HOME does not name a JDK. Nothing was run; the user would need to install a JDK (for example Temurin) and set JAVA_HOME.'
+      }
       return 'Java is unavailable on this Mac: no JDK is installed (macOS only has the java launcher stub). Nothing was run; the user would need to install a JDK (for example Temurin, or "brew install openjdk").'
     default:
       return `${language} is unavailable: Bun was not found. Nothing was run.`
@@ -350,9 +360,10 @@ async function prepare(
     await writeFile(source, code, 'utf-8')
     const harness = join(dir, 'harness.py')
     if (args.function) await writeFile(harness, PYTHON_HARNESS, 'utf-8')
+    const python = await directPython(runtime)
     return {
       argv: () => [
-        runtime.python,
+        python.command,
         '-B',
         '-E',
         '-s',
@@ -363,7 +374,7 @@ async function prepare(
       stdinFor,
       memoryLimitBytes,
       readable: [realDir(runtime.runtimeDir)],
-      extraEnv: { MPLBACKEND: 'Agg' },
+      extraEnv: { MPLBACKEND: 'Agg', ...python.env },
     }
   }
 
@@ -562,9 +573,12 @@ async function runTest(
     }
   }
   const expected = test.expected_stdout ?? ''
+  // Programs that print in text mode end lines with CRLF on Windows.
+  const lines = (text: string) =>
+    process.platform === 'win32' ? text.replace(/\r\n/g, '\n') : text
   const pass = outputsMatch(
-    expected,
-    result.stdout,
+    lines(expected),
+    lines(result.stdout),
     (args.compare ?? 'lines') as CompareMode,
     tolerance,
   )
@@ -637,6 +651,14 @@ export async function runCodeCheck(
     await mkdir(dir, { recursive: true })
     await mkdir(join(dir, '.tmp'), { recursive: true })
     const notes: string[] = []
+    const rounded = args.tests.flatMap((test, index) =>
+      hasRoundedInteger([test.args, test.expected]) ? [index + 1] : [],
+    )
+    if (rounded.length > 0) {
+      notes.push(
+        `Not an exact check for test ${rounded.join(', ')}: whole numbers above ${Number.MAX_SAFE_INTEGER} lose their last digits in args and expected, so a slightly wrong answer can pass and a right one can fail. For an exact check use a stdin test, or pass and return such numbers as strings.`,
+      )
+    }
     const timeLimitMs = args.time_limit_ms ?? DEFAULT_TIME_MS
     const memoryMb = args.memory_limit_mb ?? DEFAULT_MEMORY_MB
     // Messages name files relative to the scratch folder, not by full path.

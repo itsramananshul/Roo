@@ -47,6 +47,11 @@ export function nextRetryAttempt(options: {
 export interface RetryPolicy {
   maxRetries?: number
   notifyOnFailure?: boolean
+  /**
+   * When the scheduled firing being retried was (epoch ms), so its retries
+   * count as the same occurrence. Absent for a run the user started.
+   */
+  dueAt?: number
 }
 
 export interface RetryAlarm extends RetryPolicy {
@@ -56,7 +61,7 @@ export interface RetryAlarm extends RetryPolicy {
 
 /**
  * `scheduled-retry:<attempt>:<jobId>`, or with a policy
- * `scheduled-retry:<attempt>.<maxRetries>.<0|1>:<jobId>`.
+ * `scheduled-retry:<attempt>.<maxRetries>.<0|1>[.<dueAt>]:<jobId>`.
  */
 export function retryAlarmName(
   jobId: string,
@@ -65,7 +70,12 @@ export function retryAlarmName(
 ): string {
   const encoded =
     policy?.maxRetries !== undefined && policy.notifyOnFailure !== undefined
-      ? `${attempt}.${policy.maxRetries}.${policy.notifyOnFailure ? 1 : 0}`
+      ? [
+          attempt,
+          policy.maxRetries,
+          policy.notifyOnFailure ? 1 : 0,
+          ...(policy.dueAt === undefined ? [] : [policy.dueAt]),
+        ].join('.')
       : `${attempt}`
   return `${RETRY_ALARM_PREFIX}${encoded}:${jobId}`
 }
@@ -75,7 +85,9 @@ export function parseRetryAlarm(name: string): RetryAlarm | null {
   const rest = name.slice(RETRY_ALARM_PREFIX.length)
   const separator = rest.indexOf(':')
   if (separator <= 0) return null
-  const [attemptPart, maxPart, notifyPart] = rest.slice(0, separator).split('.')
+  const [attemptPart, maxPart, notifyPart, duePart] = rest
+    .slice(0, separator)
+    .split('.')
   const attempt = Number(attemptPart)
   const jobId = rest.slice(separator + 1)
   if (!Number.isInteger(attempt) || attempt < 2 || !jobId) return null
@@ -91,6 +103,7 @@ export function parseRetryAlarm(name: string): RetryAlarm | null {
       attempt,
       maxRetries,
       notifyOnFailure: notifyPart === '1',
+      ...(duePart && { dueAt: Number(duePart) }),
     }
   }
   return { jobId, attempt }
@@ -133,4 +146,24 @@ export async function clearRetryAlarms(jobId: string): Promise<void> {
       .filter((alarm) => parseRetryAlarm(alarm.name)?.jobId === jobId)
       .map((alarm) => chrome.alarms.clear(alarm.name)),
   )
+}
+
+const WATCH_ALARM_PREFIX = 'scheduled-watch:'
+
+/** How often a profile asks about an occurrence that another one has. */
+export const WATCH_DELAY_MINUTES = 1
+
+/** `scheduled-watch:<slot>:<jobId>`; see `scheduledSlot` for the slot. */
+export function watchAlarmName(jobId: string, slot: string): string {
+  return `${WATCH_ALARM_PREFIX}${slot}:${jobId}`
+}
+
+export function parseWatchAlarm(
+  name: string,
+): { jobId: string; slot: string } | null {
+  if (!name.startsWith(WATCH_ALARM_PREFIX)) return null
+  const rest = name.slice(WATCH_ALARM_PREFIX.length)
+  const separator = rest.indexOf(':')
+  if (separator <= 0 || separator === rest.length - 1) return null
+  return { slot: rest.slice(0, separator), jobId: rest.slice(separator + 1) }
 }

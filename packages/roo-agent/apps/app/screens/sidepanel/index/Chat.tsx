@@ -12,7 +12,12 @@ import {
 import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import {
+  composerDraftOf,
+  keepComposerDraft,
+} from '@/modules/chat/composer-draft'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
+import { draftAfterSend } from '@/modules/chat-actions/draft-after-send'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
@@ -62,18 +67,25 @@ export const Chat = () => {
     onDismiss: onDismissJtbdPopup,
   } = useJtbdPopup()
 
-  const [input, setInput] = useState('')
-  const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
+  // Coming back from the history screen picks up the draft left here. A
+  // conversation being opened from there starts with its own.
+  const [draft] = useState(() =>
+    isRestoringConversation ? undefined : composerDraftOf(conversationId),
+  )
+  const [input, setInput] = useState(draft?.input ?? '')
+  const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>(
+    draft?.attachedTabs ?? [],
+  )
   // Files are validated, read and (for large images) downscaled once, when
   // attached, by the shared composer helpers; sending only maps them to parts.
   const [pendingAttachments, setPendingAttachments] = useState<
     StagedAttachment[]
-  >([])
+  >(draft?.attachments ?? [])
 
   // The list also lives in a ref, and adds go through one serial stager, so
   // two overlapping adds are validated against each other rather than the
   // same stale render (which let 12 files through to a 10-file server cap).
-  const pendingAttachmentsRef = useRef<StagedAttachment[]>([])
+  const pendingAttachmentsRef = useRef<StagedAttachment[]>(pendingAttachments)
   const replacePendingAttachments = (next: StagedAttachment[]) => {
     pendingAttachmentsRef.current = next
     setPendingAttachments(next)
@@ -114,6 +126,24 @@ export const Chat = () => {
     stagerRef.current = createStager()
     replacePendingAttachments([])
   }, [conversationId])
+
+  const latestDraftRef = useRef({
+    conversationId,
+    draft: { input, attachedTabs, attachments: pendingAttachments },
+  })
+  useEffect(() => {
+    latestDraftRef.current = {
+      conversationId,
+      draft: { input, attachedTabs, attachments: pendingAttachments },
+    }
+  }, [conversationId, input, attachedTabs, pendingAttachments])
+  useEffect(
+    () => () => {
+      const latest = latestDraftRef.current
+      keepComposerDraft(latest.conversationId, latest.draft)
+    },
+    [],
+  )
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -121,6 +151,7 @@ export const Chat = () => {
   }, [])
 
   useEffect(() => {
+    if (draft) return
     ;(async () => {
       const currentTab = (
         await chrome.tabs.query({
@@ -130,7 +161,7 @@ export const Chat = () => {
       ).filter((tab) => tab.url?.startsWith('http'))
       setAttachedTabs(currentTab)
     })()
-  }, [])
+  }, [draft])
 
   // Trigger JTBD popup when AI finishes responding
   const previousChatStatus = useRef(status)
@@ -169,45 +200,24 @@ export const Chat = () => {
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
-  /** `now` ("steer now") only applies while the agent is working. */
-  const executeMessage = async (
+  // A /goal is saved on the server before its message is sent. Pressing Enter
+  // twice must not send it again meanwhile; anything else may be sent.
+  const savingGoalRef = useRef<string | undefined>(undefined)
+  const saveGoal = async (goal: string) => {
+    savingGoalRef.current = goal
+    try {
+      await setConversationGoal(goal)
+    } finally {
+      savingGoalRef.current = undefined
+    }
+  }
+
+  /** Sends the draft as a turn of its own, after saving the goal it sets. */
+  const startTurn = async (
+    sendText: string,
+    goal?: string,
     customMessageText?: string,
-    options: { now?: boolean } = {},
   ) => {
-    const raw = customMessageText ?? input
-    const messageText = raw.trim()
-    if (!messageText) return
-
-    const goalCommand = parseGoalCommand(messageText)
-    if (goalCommand?.kind === 'status') {
-      // The banner above the composer already shows the goal.
-      setInput('')
-      return
-    }
-    if (goalCommand?.kind === 'clear') {
-      await setConversationGoal(null)
-      setInput('')
-      return
-    }
-
-    const sendText =
-      goalCommand?.kind === 'set' ? goalCommand.goal : messageText
-    if (!sendText) return
-    recordMessageSent()
-
-    // A message typed while the agent is working joins that run. It is not a
-    // stop: the server folds it into the agent's next step, or, with "steer
-    // now", cuts the current turn short and makes it the next turn.
-    if (status === 'streaming' || status === 'submitted') {
-      if (goalCommand?.kind === 'set') {
-        await setConversationGoal(goalCommand.goal)
-      }
-      if (!steerMessage({ text: sendText, now: options.now })) return
-      setInput('')
-      setAttachedTabs([])
-      return
-    }
-
     // A send the server would refuse keeps the draft (text and files).
     const staged = pendingAttachmentsRef.current
     const attachmentProblem = attachmentSendError(staged)
@@ -216,9 +226,20 @@ export const Chat = () => {
       return
     }
 
-    // The goal must exist on the server before the turn that starts it.
-    if (goalCommand?.kind === 'set') {
-      await setConversationGoal(goalCommand.goal)
+    const clearDraft = () => {
+      setInput((draft) => draftAfterSend(draft, customMessageText))
+      setAttachedTabs([])
+      replacePendingAttachments([])
+    }
+
+    // The goal must exist on the server before the turn that starts it. The
+    // draft goes first: whatever is typed until then is the next message, and
+    // a screen left now must not bring this one back. With nothing connected
+    // the send below is refused, and the draft stays.
+    const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
+    if (startsGoal) {
+      clearDraft()
+      await saveGoal(goal)
     }
 
     const files = staged.length ? staged.map(toFilePart) : undefined
@@ -240,10 +261,49 @@ export const Chat = () => {
     // Keep the draft when the send did not happen. Clearing unconditionally
     // threw away what the user typed whenever sendMessage refused, which is
     // every send made with nothing connected.
-    if (!sent) return
-    setInput('')
-    setAttachedTabs([])
-    replacePendingAttachments([])
+    if (sent && !startsGoal) clearDraft()
+    if (!sent && startsGoal) setInput((typed) => typed || input)
+  }
+
+  /** `now` ("steer now") only applies while the agent is working. */
+  const executeMessage = async (
+    customMessageText?: string,
+    options: { now?: boolean } = {},
+  ) => {
+    const raw = customMessageText ?? input
+    const messageText = raw.trim()
+    if (!messageText) return
+
+    const goalCommand = parseGoalCommand(messageText)
+    if (goalCommand?.kind === 'status') {
+      // The banner above the composer already shows the goal.
+      setInput('')
+      return
+    }
+    if (goalCommand?.kind === 'clear') {
+      setInput('')
+      await setConversationGoal(null)
+      return
+    }
+
+    const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
+    if (goal && goal === savingGoalRef.current) return
+    const sendText = goal ?? messageText
+    if (!sendText) return
+    recordMessageSent()
+
+    // A message typed while the agent is working joins that run. It is not a
+    // stop: the server folds it into the agent's next step, or, with "steer
+    // now", cuts the current turn short and makes it the next turn.
+    if (status === 'streaming' || status === 'submitted') {
+      // It joins as text only: attached tabs and files wait for the next turn.
+      setInput((draft) => draftAfterSend(draft, customMessageText))
+      if (goal) await saveGoal(goal)
+      steerMessage({ text: sendText, now: options.now })
+      return
+    }
+
+    await startTurn(sendText, goal, customMessageText)
   }
 
   const handleSubmit = (e: React.FormEvent) => {

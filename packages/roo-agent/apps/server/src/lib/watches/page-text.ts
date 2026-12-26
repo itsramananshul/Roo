@@ -103,7 +103,11 @@ async function readInBrowser(
   await browserSession.nav(pageId).goto(url)
   await new Promise((resolve) => setTimeout(resolve, RENDER_SETTLE_MS))
   const { session } = await browserSession.pages.getSession(pageId)
+  // An unreachable site leaves the tab on Chrome's error page, and one that has
+  // not answered yet leaves it on about:blank. Neither is the page's text, so
+  // recording it would report a change now and another once the site is back.
   const expression = `(() => {
+    if (/^(chrome-error:|about:blank$)/.test(location.href)) return { unloaded: true };
     const selector = ${JSON.stringify(selector ?? null)};
     const nodes = selector ? Array.from(document.querySelectorAll(selector)) : [document.body];
     const found = nodes.filter(Boolean);
@@ -122,10 +126,12 @@ async function readInBrowser(
     )
   }
   const value = result.result?.value as
+    | { unloaded: true }
     | { missing: true }
     | { text: string }
     | undefined
   if (!value) throw new Error('Could not read the page')
+  if ('unloaded' in value) throw new Error('The page could not be loaded')
   if ('missing' in value) {
     if (selector) throw new SelectorNotFoundError(selector)
     throw new Error('The page has no body to read')

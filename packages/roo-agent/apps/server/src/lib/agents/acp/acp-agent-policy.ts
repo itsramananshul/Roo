@@ -14,7 +14,10 @@ import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
 import type { AcpAgentDefinition } from '../agent-types'
 import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
-import { resolveAcpSpawnCommand } from '../host-acp/launcher'
+import {
+  prepareAcpSpawnCommand,
+  resolveAcpSpawnCommand,
+} from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
@@ -42,8 +45,15 @@ export interface AcpAgentPolicy {
   cwd: string
   sessionKey: string
   agentRegistryOverrides: Record<string, string | string[]>
+  /** Start-up environment of the agent process. May hold keys: never log it. */
+  agentProcessEnv?: Record<string, string>
   mcpServers: AcpxMcpServerConfig[]
   sessionOptions: SessionAgentOptions
+  /**
+   * Instructions to send with the first message of a session, for CLIs that
+   * may ignore `sessionOptions.systemPrompt` (OpenCode does).
+   */
+  promptInstructions?: string
   fullAccessModeCandidates: readonly string[]
   /** Whether this turn may switch the CLI into its unattended mode. */
   fullAccess: boolean
@@ -65,6 +75,7 @@ export async function buildAcpAgentPolicy(
     input.agent.type === 'custom'
       ? `custom:${input.agent.id}`
       : input.agent.type
+  await prepareAcpSpawnCommand({ agentType: input.agent.type })
   const launcher = resolveAcpSpawnCommand({
     agentType: input.agent.type,
     customCommand:
@@ -76,11 +87,17 @@ export async function buildAcpAgentPolicy(
     spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
   })
 
+  const sessionOptions = buildSessionOptions(
+    input.agent,
+    instructions,
+    accessMode,
+  )
   return {
     adapter,
     cwd: input.agent.workingDirectory?.trim() || workspace,
     sessionKey: deriveAcpSessionKey(input.agent.id, input.conversationId),
     agentRegistryOverrides: { [adapter]: launcher.argv },
+    ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),
     mcpServers: buildAcpMcpServers({
       serverPort: input.serverPort,
       browserToolLeaseToken: input.browserToolLeaseToken,
@@ -88,7 +105,10 @@ export async function buildAcpAgentPolicy(
       browserContext: input.browserContext,
       toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
     }),
-    sessionOptions: buildSessionOptions(input.agent, instructions, accessMode),
+    sessionOptions,
+    ...(input.agent.type === 'custom'
+      ? { promptInstructions: customInstructions(input.agent, accessMode) }
+      : {}),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
     fullAccess: accessMode === 'full',
   }
@@ -117,19 +137,22 @@ function buildSessionOptions(
     // Custom CLIs have no built-in channel for Roo instructions, so the
     // one rule that must reach them regardless of configuration is appended to
     // whatever the user already supplied.
-    const append = [
-      agent.customConfig?.systemPromptAppend,
-      accessModeSection(accessMode),
-    ]
-      .filter(Boolean)
-      .join('\n\n')
     return {
       ...(agent.modelId ? { model: agent.modelId } : {}),
-      ...(append ? { systemPrompt: { append } } : {}),
+      systemPrompt: { append: customInstructions(agent, accessMode) },
     }
   }
 
   return {}
+}
+
+function customInstructions(
+  agent: AcpAgentDefinition,
+  accessMode: ChatAccessMode,
+): string {
+  return [agent.customConfig?.systemPromptAppend, accessModeSection(accessMode)]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 function buildSpawnEnvironment(

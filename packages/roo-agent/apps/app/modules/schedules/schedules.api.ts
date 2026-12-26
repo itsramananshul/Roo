@@ -4,6 +4,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import type { ThisWorker } from '@/lib/schedules/thisWorker'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import {
   type ScheduledJobRow,
@@ -14,6 +15,14 @@ import {
   toScheduledJobRunPayload,
 } from './schedules.helpers'
 import { bumpScheduleRevision } from './schedules.revision'
+
+/** What names a run, and the chat it streams from. */
+export interface RunIdentity {
+  runId: string
+  conversationId: string
+  startedAt: number
+  attempt: number
+}
 
 async function jobsClient() {
   const baseUrl = await resolveAgentServerUrl()
@@ -47,6 +56,62 @@ export async function putScheduledJob(job: ScheduledJob): Promise<void> {
   await bumpScheduleRevision()
 }
 
+/**
+ * Asks the server whether this profile may do a run. Several open profiles
+ * share the jobs, and only one of them does each scheduled occurrence.
+ */
+export async function claimScheduledRun(
+  jobId: string,
+  claim: ThisWorker &
+    RunIdentity & { slot?: string; slotStart?: number; patient?: boolean },
+) {
+  const client = await jobsClient()
+  const response = await client[':jobId'].claim.$post({
+    param: { jobId },
+    json: claim,
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to claim scheduled run (${response.status})`)
+  }
+  return response.json()
+}
+
+/**
+ * Tells the server which runs this profile gets to one after another, so that
+ * no other profile does them in the meantime. Replaces the previous list.
+ */
+export async function announceScheduledRuns(
+  worker: ThisWorker,
+  runs: Array<{ jobId: string; slot: string }>,
+): Promise<void> {
+  const client = await jobsClient()
+  const response = await client.upcoming.$post({ json: { worker, runs } })
+  if (!response.ok) {
+    throw new Error(`Failed to announce scheduled runs (${response.status})`)
+  }
+}
+
+/** Tells the server how a claimed run ended, so no other profile repeats it. */
+export async function reportScheduledRunOutcome(
+  jobId: string,
+  outcome: {
+    slot?: string
+    profileId: string
+    runId: string
+    attempt: number
+    retryInMinutes?: number
+  },
+): Promise<void> {
+  const client = await jobsClient()
+  const response = await client[':jobId'].outcome.$post({
+    param: { jobId },
+    json: outcome,
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to report scheduled run (${response.status})`)
+  }
+}
+
 export async function deleteScheduledJob(jobId: string): Promise<void> {
   const client = await jobsClient()
   const response = await client[':jobId'].$delete({ param: { jobId } })
@@ -56,14 +121,28 @@ export async function deleteScheduledJob(jobId: string): Promise<void> {
   await bumpScheduleRevision()
 }
 
-export async function listScheduledJobRuns(): Promise<ScheduledJobRun[]> {
+/** The run history, and the ids of the runs some open profile is doing. */
+export interface RunsWithLiveIds {
+  runs: ScheduledJobRun[]
+  liveRunIds: string[]
+}
+
+async function loadRuns(): Promise<RunsWithLiveIds> {
   const client = await runsClient()
   const response = await client.index.$get()
   if (!response.ok) {
     throw new Error(`Failed to load run history (${response.status})`)
   }
-  const { runs } = await response.json()
-  return (runs as ScheduledJobRunRow[]).map(toScheduledJobRun)
+  const { runs, liveRunIds } = await response.json()
+  return {
+    runs: (runs as ScheduledJobRunRow[]).map(toScheduledJobRun),
+    // An older server does not say.
+    liveRunIds: liveRunIds ?? [],
+  }
+}
+
+export async function listScheduledJobRuns(): Promise<ScheduledJobRun[]> {
+  return (await loadRuns()).runs
 }
 
 export async function putScheduledJobRun(run: ScheduledJobRun): Promise<void> {
@@ -99,6 +178,14 @@ export async function listScheduledJobRunsOrNull(): Promise<
 > {
   try {
     return await listScheduledJobRuns()
+  } catch {
+    return null
+  }
+}
+
+export async function listRunsWithLiveIdsOrNull(): Promise<RunsWithLiveIds | null> {
+  try {
+    return await loadRuns()
   } catch {
     return null
   }

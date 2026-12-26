@@ -22,6 +22,8 @@ export interface OAuthStatus {
   authenticated: boolean
   email?: string
   provider: string
+  /** When the saved sign-in last changed, so a client can spot a new one. */
+  updatedAt?: number
 }
 
 export interface OAuthTokenStore {
@@ -67,6 +69,49 @@ interface DeviceCodeTokenPollResponse {
   expires_in?: number
   error?: string
   interval?: number
+}
+
+/** Error codes that mean the saved sign-in is over. */
+const ENDED_SIGN_IN_CODES = new Set([
+  'invalid_grant',
+  'app_session_terminated',
+  'token_expired',
+  'token_invalidated',
+  'token_revoked',
+  'account_deactivated',
+])
+
+/**
+ * Whether a failed renewal means the sign-in itself is over: a known code, or
+ * an error about the refresh token or asking to sign in again. ChatGPT sends
+ * `refresh_token_reused` and the like, and sometimes only a message.
+ */
+function rejectsRefreshToken(status: number, body: string): boolean {
+  if (status !== 400 && status !== 401) return false
+  const reply = parseJson<{ error?: unknown; error_description?: unknown }>(
+    body,
+  )
+  const error = reply?.error
+  const { code, message } =
+    typeof error === 'object' && error !== null
+      ? (error as { code?: unknown; message?: unknown })
+      : { code: error, message: undefined }
+  return (
+    (typeof code === 'string' && ENDED_SIGN_IN_CODES.has(code)) ||
+    [code, message, reply?.error_description].some(
+      (text) =>
+        typeof text === 'string' &&
+        /refresh[ _]token|(log|sign)(ging|ing)? in again/i.test(text),
+    )
+  )
+}
+
+function parseJson<T>(body: string): Partial<T> | null {
+  try {
+    return JSON.parse(body)
+  } catch {
+    return null
+  }
 }
 
 export class OAuthTokenManager {
@@ -391,7 +436,7 @@ export class OAuthTokenManager {
   private async executeRefresh(
     provider: string,
     tokens: StoredOAuthTokens,
-  ): Promise<StoredOAuthTokens> {
+  ): Promise<StoredOAuthTokens | null> {
     if (!tokens.refreshToken) {
       this.store.deleteTokens(this.rooId, provider)
       throw new Error(
@@ -415,18 +460,32 @@ export class OAuthTokenManager {
         refresh_token: tokens.refreshToken,
       }),
     })
+    const body = await response.text()
 
-    if (!response.ok) {
+    // The user may have signed in again or disconnected meanwhile. This answer
+    // is about the old sign-in, so it must not replace or bring back anything.
+    const current = this.store.getTokens(this.rooId, provider)
+    if (current?.accessToken !== tokens.accessToken) return current
+
+    // A 200 can also carry an error, or a web page from a network in between.
+    const data = parseJson<OAuthTokenResponse>(body)
+    if (!response.ok || !data?.access_token || !data.expires_in) {
       logger.error('OAuth token refresh failed', {
         provider,
         status: response.status,
       })
-      this.store.deleteTokens(this.rooId, provider)
       const providerName = providerConfig.name
+      // Only the provider saying so ends the saved sign-in. A busy server, a
+      // firewall's block page or a timeout says nothing about it.
+      if (!rejectsRefreshToken(response.status, body)) {
+        throw new Error(
+          `${providerName} could not renew the sign-in right now (status ${response.status}). Try again in a moment. If this keeps happening, sign in to ${providerName} again.`,
+        )
+      }
+      this.store.deleteTokens(this.rooId, provider)
       throw new Error(`${providerName} session expired. Please re-login.`)
     }
 
-    const data = (await response.json()) as OAuthTokenResponse
     const { accountId, email } = parseAccessTokenClaims(data.access_token)
 
     const refreshed: StoredOAuthTokens = {

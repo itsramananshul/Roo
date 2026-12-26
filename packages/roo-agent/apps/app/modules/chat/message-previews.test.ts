@@ -51,6 +51,66 @@ describe('findTextPreviewTargets', () => {
     expect(targets[0]?.delimiter).toBe('\t')
   })
 
+  it('skips them when the reply encoded the name', () => {
+    expect(
+      findTextPreviewTargets(
+        '![a](/Users/me/a%20b.png) ![b](/Users/me/100%25.png) in `/Users/me/a b.png`',
+      ),
+    ).toEqual([])
+  })
+
+  it('skips them when the reply put the path in angle brackets', () => {
+    expect(
+      findTextPreviewTargets(
+        [
+          '![a](</Users/me/a b.png>) saved at `/Users/me/a b.png`',
+          '![c](</Users/me/chart (1).png> "Chart") at `/Users/me/chart (1).png`',
+          '![d](</Users/me/d.png>) at /Users/me/d.png',
+        ].join('\n'),
+      ),
+    ).toEqual([])
+  })
+
+  it('previews images the Markdown renderer refuses to show', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo='
+    const targets = findTextPreviewTargets(
+      `![a](file:///Users/me/a%20b.png) and ![b](${png})`,
+    )
+    expect(targets.map((t) => t.source)).toEqual([
+      { type: 'path', path: '/Users/me/a b.png' },
+      { type: 'url', url: png },
+    ])
+  })
+
+  it('finds Windows paths the same way', () => {
+    const targets = findTextPreviewTargets(
+      [
+        'Saved the chart to `C:\\Users\\Jo Smith\\sales.png`.',
+        'Data: C:\\Users\\me\\report.csv and D:/out/deck.pptx.',
+        'The PDF is at file:///C:/Users/me/a%20b.pdf',
+        '![plot](C:\\Users\\me\\plot.png)',
+        'The table is at file:///C:\\Users\\me\\t.csv',
+        'Not C:\\Users\\..\\x.png or https://example.com/a.png',
+      ].join('\n'),
+    )
+    expect(targets.map((t) => [t.kind, t.name, t.source])).toEqual([
+      [
+        'image',
+        'sales.png',
+        { type: 'path', path: 'C:\\Users\\Jo Smith\\sales.png' },
+      ],
+      [
+        'csv',
+        'report.csv',
+        { type: 'path', path: 'C:\\Users\\me\\report.csv' },
+      ],
+      ['office', 'deck.pptx', { type: 'path', path: 'D:/out/deck.pptx' }],
+      ['pdf', 'a b.pdf', { type: 'path', path: 'C:/Users/me/a b.pdf' }],
+      ['image', 'plot.png', { type: 'path', path: 'C:\\Users\\me\\plot.png' }],
+      ['csv', 't.csv', { type: 'path', path: 'C:/Users/me/t.csv' }],
+    ])
+  })
+
   it('previews inline data URLs once', () => {
     const url = 'data:image/png;base64,iVBORw0KGgo='
     const targets = findTextPreviewTargets(`${url} and again ${url}`)
@@ -116,8 +176,22 @@ describe('local URLs', () => {
     )
   })
 
+  it('loads an image whose name the Markdown renderer has encoded', () => {
+    const base = 'http://127.0.0.1:9100'
+    expect(resolveLocalHref('/Users/me/my%20caf%C3%A9.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/my café.png'),
+    )
+    expect(resolveLocalHref('/Users/me/100%.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/100%.png'),
+    )
+    expect(resolveLocalHref('/Users/me/a%2Fb%5Cc%20d.png', base)).toBe(
+      rawFileUrl(base, '/Users/me/a%2Fb%5Cc d.png'),
+    )
+  })
+
   it('normalizes file URLs and refuses non-absolute paths', () => {
     expect(toLocalPath('file:///tmp/a%20b.csv')).toBe('/tmp/a b.csv')
+    expect(toLocalPath('file:///tmp\\out\\a.csv')).toBe('/tmp/out/a.csv')
     expect(toLocalPath('tmp/a.csv')).toBeNull()
     expect(toLocalPath('//host/share.csv')).toBeNull()
   })

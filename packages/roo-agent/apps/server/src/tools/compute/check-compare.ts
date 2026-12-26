@@ -107,6 +107,22 @@ export function valuesMatch(
   return expected === actual
 }
 
+/**
+ * Whether a JSON value holds a whole number too large for JavaScript to keep
+ * exactly. Its last digits were already rounded off when the call was parsed,
+ * so a function test with one cannot tell nearby answers apart.
+ */
+export function hasRoundedInteger(value: unknown): boolean {
+  if (typeof value === 'number') {
+    return Number.isInteger(value) && !Number.isSafeInteger(value)
+  }
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.values(value).some(hasRoundedInteger)
+  )
+}
+
 /** Fallback for unordered lists whose items only match within tolerance. */
 function unorderedGreedy(
   expected: unknown[],

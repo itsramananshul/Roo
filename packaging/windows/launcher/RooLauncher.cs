@@ -80,6 +80,10 @@ static class RooLauncher
     // or null for a plain start.
     static string openTarget;
 
+    // The browser switches Windows started Roo with (its jump list), ready to
+    // append to a command line; empty for a plain start.
+    static string browserSwitches = "";
+
     [STAThread]
     static int Main()
     {
@@ -92,6 +96,7 @@ static class RooLauncher
             Directory.CreateDirectory(logDir);
             Log("launch " + RooVersion);
             RepairEnvironment();
+            browserSwitches = ReadBrowserSwitches();
             openTarget = ReadOpenTarget();
 
             // Double-clicking Roo while it is already running hands the request
@@ -106,7 +111,7 @@ static class RooLauncher
             if (ProfileInUse())
             {
                 Log("Roo is already running; handing over to it");
-                StartProcess(browserExe, Quote("--user-data-dir=" + profileDir) + OpenTargetArgs(), Path.GetDirectoryName(browserExe), false);
+                StartProcess(browserExe, Quote("--user-data-dir=" + profileDir) + browserSwitches + OpenTargetArgs(), Path.GetDirectoryName(browserExe), false);
                 return 0;
             }
             if (!owned)
@@ -167,11 +172,40 @@ static class RooLauncher
         else
         {
             string[] argv = Environment.GetCommandLineArgs();
-            if (argv.Length == 2) target = argv[1];
+            if (argv.Length == 2 || browserSwitches.Length > 0) target = argv[argv.Length - 1];
         }
-        if (!AcceptableOpenTarget(target)) return null;
+        if (!AcceptableOpenTarget(target) && !IsRooPageFromJumpList(target)) return null;
         Log("asked to open " + (target.Length > 200 ? target.Substring(0, 200) + "..." : target));
         return target;
+    }
+
+    // The jump list (right-click on Roo's taskbar icon) starts Roo.exe with the
+    // browser's own switches: `--user-data-dir=... --profile-directory=...
+    // --incognito`, or a page with `--win-jumplist-action=...`. Only these are
+    // passed on; the data folder is always this launcher's. A link that another
+    // program opens comes after --single-argument and can never add a switch.
+    static string ReadBrowserSwitches()
+    {
+        if (Environment.CommandLine.IndexOf(" --single-argument ", StringComparison.Ordinal) >= 0) return "";
+        var switches = new StringBuilder();
+        foreach (string arg in Environment.GetCommandLineArgs())
+        {
+            if (arg == "--incognito" ||
+                Regex.IsMatch(arg, "^--profile-directory=[A-Za-z0-9][A-Za-z0-9 _-]*$") ||
+                Regex.IsMatch(arg, "^--win-jumplist-action=[a-z-]+$"))
+                switches.Append(' ').Append(Quote(arg));
+        }
+        return switches.ToString();
+    }
+
+    // The jump list's Recently closed pages can be Roo's own: a page of the app,
+    // or a saved chat. Nothing else may follow, because the app acts on some
+    // addresses by itself (`?q=` sends the agent a message).
+    static bool IsRooPageFromJumpList(string target)
+    {
+        return browserSwitches.Contains("--win-jumplist-action=") &&
+            Regex.IsMatch(target, "^chrome-extension://" + ExtensionId + "/app\\.html" +
+                "(#/[a-z/-]*(\\?conversationId=[A-Za-z0-9_-]+)?)?\\z");
     }
 
     static bool AcceptableOpenTarget(string target)
@@ -403,6 +437,7 @@ static class RooLauncher
         foreach (string a in args) { if (line.Length > 0) line.Append(' '); line.Append(Quote(a)); }
         string extra = Env("ROO_EXTRA_BROWSER_ARGS");
         if (extra != null) line.Append(' ').Append(extra);
+        line.Append(browserSwitches);
         // Last: everything after --single-argument is the one page to open.
         line.Append(OpenTargetArgs());
 
@@ -457,9 +492,18 @@ static class RooLauncher
         StartServer(configPath);
 
         bool healthy = false;
+        int starts = 1;
         for (int i = 0; i < 120; i++)
         {
-            if (server.HasExited) break;
+            if (server.HasExited)
+            {
+                // Tried again like a server that stops later on (below).
+                if (starts > 5) break;
+                Log("server exited while starting (code " + server.ExitCode + "); restarting (attempt " + starts + ")");
+                Thread.Sleep(starts * 1000);
+                starts++;
+                StartServer(configPath);
+            }
             if (HttpGet("http://127.0.0.1:" + serverPort + "/health", 1000) != null) { healthy = true; break; }
             Thread.Sleep(250);
         }
