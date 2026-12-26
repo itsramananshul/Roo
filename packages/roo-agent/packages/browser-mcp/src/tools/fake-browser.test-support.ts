@@ -2,7 +2,8 @@
  * Test support for `crawl`, `fill_from_document` and `act`: a small fake of
  * the BrowserSession surface those tools use, backed by linkedom documents.
  * Snapshot refs are `data-ref` attributes (observe().resolveRef finds them),
- * and a `data-at="x,y"` attribute is what DOM.getNodeForLocation hits.
+ * and a `data-at="x,y"` attribute (from the top of the document, as CDP counts)
+ * is what DOM.getNodeForLocation hits.
  *
  * Expressions and function declarations are executed from their source text,
  * as CDP would, with DOM globals bound to the page's document, so the
@@ -29,6 +30,8 @@ export interface FakePage {
   status: number
   document: Document
   window: Window & typeof globalThis
+  /** How far the page is scrolled; not at all when absent. */
+  scroll?: { x: number; y: number }
 }
 
 export interface FakeBrowser {
@@ -233,6 +236,14 @@ export function createFakeBrowser(
       },
       releaseObjectGroup: async () => ({}),
       releaseObject: async () => ({}),
+    },
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: {
+          pageX: page.scroll?.x ?? 0,
+          pageY: page.scroll?.y ?? 0,
+        },
+      }),
     },
     DOM: {
       describeNode: async (params: { objectId: string }) => {
