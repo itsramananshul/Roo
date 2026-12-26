@@ -61,7 +61,10 @@ export default defineContentScript({
       readPageSnapshot(),
     )
 
-    document.addEventListener('mouseup', () => {
+    // Only the user's own mouse counts. The page can dispatch made-up events,
+    // and must not be able to attach its text to the user's next message.
+    document.addEventListener('mouseup', (event) => {
+      if (!event.isTrusted) return
       const text = window.getSelection()?.toString().trim()
 
       // The background keeps it: pages cannot reach session storage. Fails

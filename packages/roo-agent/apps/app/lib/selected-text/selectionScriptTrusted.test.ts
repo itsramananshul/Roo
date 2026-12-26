@@ -1,0 +1,59 @@
+import { afterAll, expect, it, mock } from 'bun:test'
+
+const sent: unknown[] = []
+mock.module('@/lib/messaging/runtime/runtimeMessages', () => ({
+  RuntimeMessageType: {
+    getPageContext: 'runtime.getPageContext',
+    selectedText: 'runtime.selectedText',
+  },
+  onRuntimeMessage: () => {},
+  sendRuntimeMessage: async (_type: string, data: unknown) => {
+    sent.push(data)
+  },
+}))
+
+const listeners = new Map<string, (event: unknown) => void>()
+let marked = ''
+const scope = globalThis as unknown as Record<string, unknown>
+const before = { window: scope.window, document: scope.document }
+scope.window = {
+  getSelection: () => ({ toString: () => marked }),
+  location: { href: 'https://a.example/' },
+}
+scope.document = {
+  title: 'A',
+  addEventListener: (type: string, listener: (event: unknown) => void) =>
+    listeners.set(type, listener),
+}
+scope.defineContentScript = (definition: unknown) => definition
+afterAll(() => {
+  Object.assign(scope, before)
+  delete scope.defineContentScript
+})
+
+it('takes text the user marked, not text the page marks by itself', async () => {
+  const script = (await import('@/entrypoints/selection.content'))
+    .default as unknown as { main: () => void }
+  script.main()
+  const mouseUp = (isTrusted: boolean) =>
+    listeners.get('mouseup')?.({ isTrusted })
+
+  marked = 'hidden orders'
+  mouseUp(false)
+  expect(sent).toEqual([])
+
+  marked = 'marked by the user'
+  mouseUp(true)
+  expect(sent).toEqual([
+    {
+      text: 'marked by the user',
+      pageUrl: 'https://a.example/',
+      pageTitle: 'A',
+    },
+  ])
+
+  // Nor can the page take the user's quote away again.
+  marked = ''
+  mouseUp(false)
+  expect(sent).toHaveLength(1)
+})
