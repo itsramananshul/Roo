@@ -83,3 +83,11 @@ export const DANGEROUS_ALLOW_MODE_CANDIDATES: Readonly<
   claude: ['bypassPermissions'],
   codex: ['agent-full-access', 'full-access'],
 }
+
+/**
+ * The mode to go back to when Full access ends, where the CLI has a fixed one.
+ * Codex needs none: a changed access mode starts it in a new session.
+ */
+export const DEFAULT_MODE: Readonly<Partial<Record<HostAcpAdapter, string>>> = {
+  claude: 'default',
+}

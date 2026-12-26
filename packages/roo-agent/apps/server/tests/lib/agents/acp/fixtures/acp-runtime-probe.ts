@@ -21,6 +21,12 @@
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
  *   `promptTexts` what each prompt said.
+ * - `modes:<step>,<step>…`: one turn per access mode named. A step `restart`
+ *   closes the runtime and goes on with a new one, as a restarted Roo does;
+ *   `forget-saved-mode` removes the CLI mode from the saved session, as
+ *   versions up to 0.0.200 did. `promptModes` lists the CLI mode each prompt
+ *   ran in. `PROBE_AGENT` is the agent's type, `PROBE_MODES` the agent's
+ *   `FAKE_ACP_MODES`.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -43,9 +49,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import { createFileSessionStore } from 'acpx/runtime'
 import type { UIMessage, UIMessageChunk } from 'ai'
-import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-runtime'
+import {
+  AcpAgentRuntime,
+  type AcpAgentRuntimeOptions,
+} from '../../../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
+import { deriveAcpSessionKey } from '../../../../../src/lib/agents/storage/acp-agent-store'
 
 const [scenario = 'reply', plan = 'one'] = process.argv.slice(2)
 const env = (name: string, fallback: number) =>
@@ -61,10 +72,11 @@ if (process.env.PROBE_WINDOWS) {
   )
   process.env.PATH = `${dir}:${process.env.PATH}`
 }
-const runtime = new AcpAgentRuntime({
+const stateDir = join(dir, 'state')
+const options: AcpAgentRuntimeOptions = {
   serverPort: 1,
   rooDir: dir,
-  stateDir: join(dir, 'state'),
+  stateDir,
   stallTimeoutMs: env('PROBE_STALL_MS', 60_000),
   cancelGraceMs: env('PROBE_GRACE_MS', 1_000),
   setupStallMs: env('PROBE_SETUP_MS', 60_000),
@@ -78,17 +90,22 @@ const runtime = new AcpAgentRuntime({
           `FAKE_ACP_LOG=${log}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
+          `FAKE_ACP_MODES=${process.env.PROBE_MODES ?? ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
       },
     }),
-})
+}
+let runtime = new AcpAgentRuntime(options)
 const agent: AcpAgentDefinition = {
   id: 'fake',
   name: 'Fake',
-  type: 'custom',
-  customConfig: { command: 'fake' },
+  type: process.env.PROBE_AGENT ?? 'custom',
+  customConfig: {
+    command: 'fake',
+    ...(process.env.PROBE_MODES ? { fullAccessModes: ['unattended'] } : {}),
+  },
   createdAt: 1,
   updatedAt: 1,
 } as AcpAgentDefinition
@@ -105,6 +122,14 @@ function describe(chunk: UIMessageChunk): string {
   return chunk.type
 }
 
+function userMessage(text: string): UIMessage {
+  return {
+    id: crypto.randomUUID(),
+    role: 'user',
+    parts: [{ type: 'text', text }],
+  }
+}
+
 async function turn(
   text: string,
   options: {
@@ -112,16 +137,12 @@ async function turn(
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
+    earlier?: UIMessage[]
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
   const started = Date.now()
   const chunks: string[] = []
-  const message: UIMessage = {
-    id: crypto.randomUUID(),
-    role: 'user',
-    parts: [{ type: 'text', text }],
-  }
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
@@ -141,7 +162,7 @@ async function turn(
       browserToolLeaseToken: 'lease',
       readOnly: false,
       accessMode: options.accessMode,
-      messages: [message],
+      messages: [...(options.earlier ?? []), userMessage(text)],
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -169,10 +190,43 @@ async function turn(
   return { ended, ms: Date.now() - started, chunks }
 }
 
+/** One turn per step, each with everything said so far, as the chat sends it. */
+async function runModes(steps: string[]): Promise<void> {
+  const said: UIMessage[] = []
+  for (const step of steps) {
+    if (step === 'restart') {
+      await runtime.closeAllForAgent(agent.id)
+      runtime = new AcpAgentRuntime(options)
+    } else if (step === 'forget-saved-mode') {
+      await runtime.closeAllForAgent(agent.id)
+      const store = createFileSessionStore({ stateDir })
+      const record = await store.load(deriveAcpSessionKey(agent.id, 'c1'))
+      if (!record) throw new Error('No saved session')
+      await store.save({
+        ...record,
+        acpx: { ...record.acpx, desired_mode_id: undefined },
+      })
+    } else {
+      const report = await turn(`message ${turns.length + 1}`, {
+        accessMode: step as ChatAccessMode,
+        earlier: said,
+      })
+      turns.push(report)
+      said.push(userMessage(`message ${turns.length}`), {
+        id: crypto.randomUUID(),
+        role: 'assistant',
+        parts: [{ type: 'text', text: `answer ${turns.length}` }],
+      })
+    }
+  }
+}
+
 const turns: TurnReport[] = []
 let error: string | undefined
 try {
-  if (plan === 'steer') {
+  if (plan.startsWith('modes:')) {
+    await runModes(plan.slice('modes:'.length).split(','))
+  } else if (plan === 'steer') {
     turns.push(await turn('one', { abortAfterMs: 300 }))
     turns.push(await turn('two'))
   } else if (plan === 'stop') {
@@ -206,6 +260,7 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         pid: number
         systemPrompt?: string
         promptText?: string
+        mode?: string
       },
   )
 const pids = [...new Set(requests.map((request) => request.pid))]
@@ -251,6 +306,6 @@ const taskkills = (
   })
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptModes: requests.filter((r) => r.method === 'session/prompt').map((r) => r.mode), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)

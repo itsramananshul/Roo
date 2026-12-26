@@ -22,6 +22,10 @@
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
+ * `FAKE_ACP_MODES` gives sessions a mode, `own` until `session/set_mode`
+ * changes it. A loaded session is back in `own` with `forget`; with `restore`
+ * it is in the mode of its last prompt and the agent reports its mode as a
+ * config option, as Claude Code's adapter does.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -56,7 +60,41 @@ if (process.env.FAKE_ACP_CHILD) {
   if (logPath) appendFileSync(`${logPath}.children`, `${child.pid}\n`)
 }
 let sessions = 0
+const modeStyle = process.env.FAKE_ACP_MODES
+/** This process serves one session at a time. */
+let currentMode = 'own'
 const pending = new Map<string, number | string>()
+
+/** The mode the last prompt of this session ran in, from the log. */
+function lastPromptMode(sessionId: unknown): string {
+  const last = (logPath ? readFileSync(logPath, 'utf8') : '')
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as Record<string, string>)
+    .findLast(
+      (entry) =>
+        entry.method === 'session/prompt' && entry.sessionId === sessionId,
+    )
+  return last?.mode ?? 'own'
+}
+
+/** The mode as a config option, for an agent that reports it. */
+function modeState(): Record<string, unknown> {
+  if (modeStyle !== 'restore') return {}
+  const ids = [...new Set(['own', 'default', 'unattended', currentMode])]
+  return {
+    configOptions: [
+      {
+        id: 'mode',
+        name: 'Mode',
+        category: 'mode',
+        type: 'select',
+        currentValue: currentMode,
+        options: ids.map((id) => ({ value: id, name: id })),
+      },
+    ],
+  }
+}
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -111,7 +149,7 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   }
 }
 
-function handle(method: string): unknown {
+function handle(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
       return {
@@ -121,9 +159,24 @@ function handle(method: string): unknown {
       }
     case 'session/new':
       sessions += 1
-      return { sessionId: `fake-session-${process.pid}-${sessions}` }
+      currentMode = 'own'
+      return {
+        sessionId: `fake-session-${process.pid}-${sessions}`,
+        ...modeState(),
+      }
     case 'session/load':
+      currentMode =
+        modeStyle === 'restore' ? lastPromptMode(params.sessionId) : 'own'
+      return modeState()
     case 'session/set_mode':
+      currentMode = String(params.modeId)
+      if (modeStyle === 'restore') {
+        update(String(params.sessionId), {
+          sessionUpdate: 'config_option_update',
+          ...modeState(),
+        })
+      }
+      return {}
     case 'session/set_config_option':
     case 'session/close':
       return {}
@@ -156,6 +209,8 @@ process.stdin.on('data', (chunk: string) => {
         `${JSON.stringify({
           method: message.method,
           pid: process.pid,
+          sessionId: message.params?.sessionId,
+          mode: currentMode,
           systemPrompt: (
             message.params?._meta as
               | { systemPrompt?: { append?: string } }
@@ -194,7 +249,7 @@ process.stdin.on('data', (chunk: string) => {
       send({
         jsonrpc: '2.0',
         id: message.id,
-        result: handle(message.method),
+        result: handle(message.method, params),
       })
     } catch (error) {
       send({
