@@ -14,8 +14,9 @@ interface MarkdownImport {
 }
 
 // Exported by the package but left out of its type definitions.
-const { importMarkdownToLexical } = mdx as unknown as {
+const { importMarkdownToLexical, mdastExtensions$ } = mdx as unknown as {
   importMarkdownToLexical: (input: MarkdownImport) => void
+  mdastExtensions$: typeof mdx.syntaxExtensions$
 }
 
 /** Imports into a throwaway document with the editor's own settings. */
@@ -32,7 +33,7 @@ function canRead(realm: mdx.Realm, markdown: string): boolean {
           markdown,
           visitors: realm.getValue(mdx.importVisitors$),
           syntaxExtensions: realm.getValue(mdx.syntaxExtensions$),
-          mdastExtensions: realm.getValue(mdx.mdastExtensions$),
+          mdastExtensions: realm.getValue(mdastExtensions$),
           jsxComponentDescriptors: realm.getValue(mdx.jsxComponentDescriptors$),
           jsxKindMismatchPolicy: realm.getValue(mdx.jsxKindMismatchPolicy$),
           directiveDescriptors: realm.getValue(mdx.directiveDescriptors$),
