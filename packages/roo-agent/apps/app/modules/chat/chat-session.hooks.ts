@@ -101,6 +101,10 @@ import { PanelConversationAttachment } from './panel-conversation-attachment'
 import { useRequestedConversation } from './requested-conversation.hooks'
 import { isServerNote } from './run-resume'
 import {
+  isShownInAnotherView,
+  markConversationShown,
+} from './shown-conversations'
+import {
   GOAL_RESUME_MESSAGE,
   type LocalSteer,
   reviseLocalSteers,
@@ -281,6 +285,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }
   }, [])
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
+  const [viewId] = useState(() => crypto.randomUUID())
+  useEffect(
+    () => markConversationShown(conversationId, viewId),
+    [conversationId, viewId],
+  )
   // An incognito chat opened here from its question stays unsaved.
   const [incognitoConversationId, setIncognitoConversationId] =
     useState<string>()
@@ -1471,10 +1480,17 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const resetConversationState = () => {
     const previousConversationId = conversationIdRef.current
-    attachmentRef.current?.retire(previousConversationId)
     pendingMessagesRef.current = []
     localStreamConversationRef.current = undefined
-    discardServerSession(previousConversationId)
+    // Another tab may show this conversation too, and its agent may be working
+    // for that tab: then only this tab leaves it.
+    void isShownInAnotherView(previousConversationId, viewId).then((shown) => {
+      if (!shown) discardServerSession(previousConversationId)
+    })
+    // This tab now owns a different conversation. Detaching it on the server
+    // stops a heartbeat from routing the tab back to the old one; other tabs
+    // keep their own conversations.
+    releasePanelTab(previousConversationId)
     const nextId = crypto.randomUUID()
     viewGenerationRef.current += 1
     startedHereRef.current.add(nextId)
@@ -2031,16 +2047,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     checkingRetryOf === conversationId && status !== 'streaming'
 
   const resetConversation = () => {
-    const previousConversationId = conversationIdRef.current
     resetConversationState()
     // A new chat starts from the saved default, not from the agent the last
     // conversation happened to be pinned to.
     clearConversationTarget()
     setGoalView(null)
-    // This tab now owns a different conversation. Detaching it on the server
-    // stops a heartbeat from routing the tab back to the old one; other tabs
-    // keep their own conversations.
-    releasePanelTab(previousConversationId)
   }
 
   const resetConversationRef = useRef(resetConversation)

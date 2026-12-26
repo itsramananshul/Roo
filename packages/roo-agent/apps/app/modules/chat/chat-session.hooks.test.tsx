@@ -242,6 +242,61 @@ describe('the agent of an old chat', () => {
   })
 })
 
+describe('a running chat shown in two tabs', () => {
+  const id = '00000000-0000-4000-8000-00000000000c'
+  const discarded = () => server.requests.includes(`DELETE /chat/${id}`)
+
+  async function twoPanels() {
+    server.follow = () => holdReply()
+    await routeRunToPanel({
+      conversationId: id,
+      runId: 'run-1',
+      status: 'running',
+      messages: [said('user', 'job')],
+      target: { type: 'browseros', providerId: OPENAI.id },
+    })
+    const first = await mountSession()
+    const second = await mountSession()
+    await second.settle()
+    expect(first.session().conversationId).toBe(id)
+    expect(second.session().conversationId).toBe(id)
+    return { first, second }
+  }
+
+  it('goes on when one of them starts a new conversation', async () => {
+    const { first, second } = await twoPanels()
+    await second.run((s) => s.resetConversation())
+    expect(second.session().messages).toEqual([])
+    expect(discarded()).toBe(false)
+    expect(server.requests).toContain('DELETE /chat/panels/7')
+    expect(first.session().conversationId).toBe(id)
+    // The last tab that shows it still ends it.
+    await first.run((s) => s.resetConversation())
+    expect(discarded()).toBe(true)
+    await first.unmount()
+    await second.unmount()
+  })
+
+  it('goes on when another AI is picked in one of them', async () => {
+    const { first, second } = await twoPanels()
+    const claude = second.session().providers.find((p) => p.id === CLAUDE.id)
+    await second.run((s) => claude && s.handleSelectProvider(claude))
+    expect(second.session().messages).toEqual([])
+    expect(discarded()).toBe(false)
+    expect(server.requests).toContain('DELETE /chat/panels/7')
+    await first.unmount()
+    await second.unmount()
+  })
+
+  it('ends with a new conversation once the other panel is closed', async () => {
+    const { first, second } = await twoPanels()
+    await first.unmount()
+    await second.run((s) => s.resetConversation())
+    expect(discarded()).toBe(true)
+    await second.unmount()
+  })
+})
+
 describe('an error in the chat', () => {
   it('is gone in a new conversation', async () => {
     server.answer = () => ({ status: 500, error: 'boom' })
