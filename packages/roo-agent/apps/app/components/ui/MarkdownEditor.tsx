@@ -13,14 +13,17 @@ import {
   type MDXEditorMethods,
   markdownShortcutPlugin,
   quotePlugin,
+  type Realm,
+  realmPlugin,
   Separator,
   thematicBreakPlugin,
   toolbarPlugin,
   UndoRedo,
 } from '@mdxeditor/editor'
 import { Check, Copy } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from '@/lib/utils'
+import { readableMarkdown } from './readable-markdown'
 
 interface MarkdownEditorProps {
   value: string
@@ -50,9 +53,20 @@ function EditorToolbar() {
   )
 }
 
-function usePlugins(readOnly?: boolean) {
+/** Hands out the editor's settings, which decide what text it can read. */
+const realmRefPlugin = realmPlugin<{ ref: React.RefObject<Realm | null> }>({
+  init(realm, params) {
+    if (params) params.ref.current = realm
+  },
+})
+
+function usePlugins(
+  realmRef: React.RefObject<Realm | null>,
+  readOnly?: boolean,
+) {
   return useMemo(
     () => [
+      realmRefPlugin({ ref: realmRef }),
       headingsPlugin(),
       listsPlugin(),
       quotePlugin(),
@@ -62,7 +76,7 @@ function usePlugins(readOnly?: boolean) {
       markdownShortcutPlugin(),
       ...(readOnly ? [] : [toolbarPlugin({ toolbarContents: EditorToolbar })]),
     ],
-    [readOnly],
+    [realmRef, readOnly],
   )
 }
 
@@ -108,7 +122,16 @@ export const MarkdownEditor = ({
   id,
 }: MarkdownEditorProps) => {
   const editorRef = useRef<MDXEditorMethods>(null)
-  const plugins = usePlugins(readOnly)
+  const realmRef = useRef<Realm | null>(null)
+  const plugins = usePlugins(realmRef, readOnly)
+
+  const readable = useCallback(
+    (markdown: string) =>
+      realmRef.current
+        ? readableMarkdown(realmRef.current, markdown)
+        : markdown,
+    [],
+  )
 
   const lastSetMarkdown = useRef(value)
 
@@ -117,9 +140,9 @@ export const MarkdownEditor = ({
     const current = editorRef.current?.getMarkdown() ?? ''
     if (current !== value) {
       lastSetMarkdown.current = value
-      editorRef.current?.setMarkdown(value)
+      editorRef.current?.setMarkdown(readable(value))
     }
-  }, [value])
+  }, [value, readable])
 
   const handlePaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const text = e.clipboardData.getData('text/plain')
@@ -131,7 +154,7 @@ export const MarkdownEditor = ({
 
     e.preventDefault()
     e.stopPropagation()
-    editorRef.current?.insertMarkdown(text)
+    editorRef.current?.insertMarkdown(readable(text))
   }
 
   return (
