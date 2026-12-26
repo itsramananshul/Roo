@@ -19,6 +19,7 @@ import {
   getGoal,
   setGoal,
 } from '../../../src/agent/goals'
+import { latestUserTurn } from '../../../src/agent/steering'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
@@ -290,17 +291,19 @@ describe('ACP steering', () => {
     expect(textOf(note)).toBe('only the 2024 ones')
     expect(note?.metadata).toEqual({ undeliveredSteer: true })
 
-    // The next turn tells the agent it never saw that message.
+    // The next turn tells the agent it never saw that message, in the newest
+    // one: a running agent is sent no other.
     const next = await f.service.processMessage(
       request(id, 'start over'),
       new AbortController().signal,
     )
     const nextDone = readAll(next)
     const turn = await f.nextTurn(1)
-    const prompt = turn.input.messages.find(
-      (message) => message.id === queued.id,
-    )
-    expect(textOf(prompt)).toContain('Not delivered')
+    const [newest] = latestUserTurn(turn.input.messages)
+    const prompt = textOf(newest)
+    expect(prompt).toContain('Not delivered')
+    expect(prompt).toContain('only the 2024 ones')
+    expect(prompt).toContain('start over')
     turn.reply('ok')
     await nextDone
   })

@@ -163,6 +163,7 @@ import {
   type StartConversationRunInput,
   type SteerChannel,
 } from './conversation-runs'
+import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
@@ -178,6 +179,9 @@ import {
   requestIn,
   restOfTurn,
   type TakesOverMetadata,
+  type TellsMetadata,
+  toldInHandOver,
+  toldInNote,
   typedText,
   workOfOthers,
 } from './retried-message'
@@ -268,7 +272,7 @@ interface RunResumption {
  * after a restart or continues one after a provider error), not the user.
  */
 interface InternalNote {
-  metadata: InternalNoteMetadata
+  metadata: InternalNoteMetadata & TellsMetadata
   /** What the user actually asked, for memory instead of the note. */
   userText: string
 }
@@ -1692,10 +1696,11 @@ export class ChatService {
       return asked
     }
     this.takesOver.set(request, asked.id)
-    this.internalNotes.set(request, {
+    const noteToAgent: InternalNote = {
       metadata: { ...TURN_CONTINUED_METADATA, triedAgain: true },
       userText: asked.text,
-    })
+    }
+    this.internalNotes.set(request, noteToAgent)
     // A note that got no answer is replaced, like a message would be.
     const note = plan.kind === 'answered' ? undefined : plan.note
     request.messageId = note?.id ?? crypto.randomUUID()
@@ -1710,6 +1715,7 @@ export class ChatService {
       // Another agent worked on it, whose part this one is never sent. It
       // needs the pictures and documents too.
       request.message = handOverMessage(all, plan, others)
+      noteToAgent.metadata.tells = toldInHandOver(all, plan, others)
       this.handOvers.set(request, request.message)
       return asked
     }
@@ -1971,10 +1977,12 @@ export class ChatService {
   }
 
   /** Metadata for the message a request adds to the history, if it has any. */
-  private messageMetadata(
-    request: HydratedChatRequest,
-  ):
-    | { metadata: Partial<InternalNoteMetadata> & TakesOverMetadata }
+  private messageMetadata(request: HydratedChatRequest):
+    | {
+        metadata: Partial<InternalNoteMetadata> &
+          TakesOverMetadata &
+          TellsMetadata
+      }
     | undefined {
     const note = this.internalNotes.get(request)
     const takesOver = this.takesOver.get(request)
@@ -2197,6 +2205,53 @@ export class ChatService {
       this.sharedHistory.delete(conversationId)
     }
     return true
+  }
+
+  /**
+   * The messages for an agent, with what was said by the ones before it that
+   * are gone. `history` is what the agent has itself.
+   */
+  private promptWithEarlierChat(
+    conversationId: string,
+    goneOwners: ReadonlySet<string>,
+    history: UIMessage[],
+    messages: UIMessage[],
+  ): UIMessage[] {
+    const transcript = this.fullTranscript(conversationId, history)
+    const isKnown = new Set(history.flatMap(toldInNote))
+    const earlier = transcript.filter(
+      (message) =>
+        goneOwners.has(savedBy(message) ?? '') && !isKnown.has(message.id),
+    )
+    return withEarlierChat(messages, transcript, new Set(earlier))
+  }
+
+  /** Those that answered in a conversation before this agent and are gone. */
+  private async goneOwners(
+    conversationId: string,
+    owner: string,
+  ): Promise<ReadonlySet<string>> {
+    const gone = new Set<string>()
+    const shared = this.sharedHistory.get(conversationId) ?? []
+    for (const other of new Set(shared.map(savedBy))) {
+      if (other && other !== owner && (await this.isAgentGone(other))) {
+        gone.add(other)
+      }
+    }
+    return gone
+  }
+
+  /**
+   * Whether the one that answered was deleted. All model providers save as one
+   * owner, so for them it is not known, and what they said is passed on.
+   */
+  private async isAgentGone(owner: string): Promise<boolean> {
+    if (owner === historyOwner('browseros')) return true
+    try {
+      return (await this.getAcpAgentStore().get(owner)) === null
+    } catch {
+      return false
+    }
   }
 
   /** An agent's messages in their place among what other agents saved. */
@@ -2636,6 +2691,10 @@ export class ChatService {
         ? `${contextChanges.map((c) => `[Context: ${c}]`).join('\n')}\n\n`
         : ''
 
+    const goneOwners = await this.goneOwners(
+      request.conversationId,
+      historyOwner('browseros'),
+    )
     // Stopped while it was prepared: the chat may already hold later messages.
     abortSignal.throwIfAborted()
 
@@ -2725,18 +2784,23 @@ export class ChatService {
       ),
       toolNames,
     )
-    const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
-      withAttachedDocuments(stripReasoningParts(replayable)),
-    ).map((message) =>
-      message.id === wrappedUserMessageId && message.role === 'user'
-        ? {
-            ...message,
-            parts: [
-              { type: 'text' as const, text: promptUserText },
-              ...message.parts.filter((part) => part.type !== 'text'),
-            ],
-          }
-        : message,
+    const promptUiMessages = this.promptWithEarlierChat(
+      request.conversationId,
+      goneOwners,
+      session.agent.messages,
+      withUndeliveredPromptText(
+        withAttachedDocuments(stripReasoningParts(replayable)),
+      ).map((message) =>
+        message.id === wrappedUserMessageId && message.role === 'user'
+          ? {
+              ...message,
+              parts: [
+                { type: 'text' as const, text: promptUserText },
+                ...message.parts.filter((part) => part.type !== 'text'),
+              ],
+            }
+          : message,
+      ),
     )
 
     // What the turn works on must outlive compaction, also when it only goes on.
@@ -3095,6 +3159,7 @@ export class ChatService {
     const promptText = goal
       ? `${promptBase}\n\n<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${request.accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''}\n</goal>`
       : promptBase
+    const goneOwners = await this.goneOwners(request.conversationId, agent.id)
     // Stopped while it was prepared: the chat may already hold later messages.
     abortSignal.throwIfAborted()
     // Instructions an earlier stopped run never delivered join the history
@@ -3133,13 +3198,18 @@ export class ChatService {
     this.acpTurnStarts.set(request.conversationId, messageId)
     if (goal) this.acpTurnGoals.set(request.conversationId, goal)
     else this.acpTurnGoals.delete(request.conversationId)
-    const promptMessages = withUndeliveredPromptText(history).map((message) =>
-      message.id === messageId
-        ? {
-            ...message,
-            parts: [{ type: 'text' as const, text: promptText }, ...files],
-          }
-        : message,
+    const promptMessages = this.promptWithEarlierChat(
+      request.conversationId,
+      goneOwners,
+      history,
+      withUndeliveredPromptText(history).map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              parts: [{ type: 'text' as const, text: promptText }, ...files],
+            }
+          : message,
+      ),
     )
     const checkpointBase = [...history]
     let turnSettled = false
