@@ -170,30 +170,35 @@ export const dbActionCacheStore: ActionCacheStore = {
   async writeSteps(scope, version, from, actions, options = {}) {
     const now = Date.now()
     const inScope = eq(actionCacheEntries.scope, scope)
-    getDb().transaction((tx) => {
-      const rows = tx
-        .select({ version: actionCacheEntries.scopeVersion })
-        .from(actionCacheEntries)
-        .where(inScope)
-        .all()
-      if (!continues(rows, version, from)) return
-      const replaced = [inScope, gte(actionCacheEntries.stepIndex, from)]
-      if (options.keepRest) {
-        replaced.push(lt(actionCacheEntries.stepIndex, from + actions.length))
-      }
-      tx.delete(actionCacheEntries)
-        .where(and(...replaced))
-        .run()
-      actions.forEach((action, offset) => {
-        tx.insert(actionCacheEntries)
-          .values({
-            id: crypto.randomUUID(),
-            createdAt: now,
-            ...rowValues(scope, version, from + offset, action, 'model', now),
-          })
+    // It reads first. SQLite fails such a transaction at once when another Roo
+    // is writing, unless it asks for the write lock from the start.
+    getDb().transaction(
+      (tx) => {
+        const rows = tx
+          .select({ version: actionCacheEntries.scopeVersion })
+          .from(actionCacheEntries)
+          .where(inScope)
+          .all()
+        if (!continues(rows, version, from)) return
+        const replaced = [inScope, gte(actionCacheEntries.stepIndex, from)]
+        if (options.keepRest) {
+          replaced.push(lt(actionCacheEntries.stepIndex, from + actions.length))
+        }
+        tx.delete(actionCacheEntries)
+          .where(and(...replaced))
           .run()
-      })
-    })
+        actions.forEach((action, offset) => {
+          tx.insert(actionCacheEntries)
+            .values({
+              id: crypto.randomUUID(),
+              createdAt: now,
+              ...rowValues(scope, version, from + offset, action, 'model', now),
+            })
+            .run()
+        })
+      },
+      { behavior: 'immediate' },
+    )
   },
 
   async putStep(scope, version, stepIndex, action, status) {

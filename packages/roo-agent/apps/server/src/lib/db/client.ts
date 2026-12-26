@@ -9,7 +9,8 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite'
-import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
+import { readMigrationFiles } from 'drizzle-orm/migrator'
+import { sql } from 'drizzle-orm/sql'
 import { logger } from '../logger'
 import * as schema from './schema'
 
@@ -36,6 +37,10 @@ export interface OpenDbOptions {
 /** How long a write waits for another process's write to finish. */
 const BUSY_TIMEOUT_MS = 5_000
 
+/** How long opening waits: another Roo may be updating the whole database. */
+const OPEN_TIMEOUT_MS = 30_000
+const OPEN_RETRY_MS = 20
+
 const sourceMigrationsDir = fileURLToPath(
   new URL('./migrations', import.meta.url),
 )
@@ -48,14 +53,14 @@ export function openRooDatabase(options: OpenDbOptions): DbHandle {
   const sqlite = new BunDatabase(options.dbPath)
   // Two Roos can share this file (a second install, or one still closing).
   // SQLite's default is not to wait at all, so one write would fail the other.
-  sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
-  sqlite.exec('PRAGMA journal_mode = WAL')
+  sqlite.exec(`PRAGMA busy_timeout = ${OPEN_TIMEOUT_MS}`)
+  useWriteAheadLog(sqlite)
   sqlite.exec('PRAGMA foreign_keys = ON')
 
   const db = drizzle(sqlite, { schema })
   if (options.runMigrations !== false) {
     if (migrationsDir) {
-      migrate(db, { migrationsFolder: migrationsDir })
+      applyMigrations(db, migrationsDir)
     } else {
       logger.warn(
         'Drizzle migrations unavailable; bootstrapping current schema',
@@ -66,6 +71,7 @@ export function openRooDatabase(options: OpenDbOptions): DbHandle {
       bootstrapCurrentSchema(sqlite)
     }
   }
+  sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
 
   return {
     path: options.dbPath,
@@ -73,6 +79,75 @@ export function openRooDatabase(options: OpenDbOptions): DbHandle {
     sqlite,
     db,
   }
+}
+
+/**
+ * Turns on WAL. SQLite never waits when it switches a new file over, whatever
+ * the busy timeout says, so two Roos creating it together need this loop.
+ */
+function useWriteAheadLog(sqlite: BunDatabase): void {
+  const giveUpAt = performance.now() + OPEN_TIMEOUT_MS
+  while (true) {
+    try {
+      sqlite.exec('PRAGMA journal_mode = WAL')
+      return
+    } catch (error) {
+      const { code } = error as { code?: string }
+      const busy = code?.startsWith('SQLITE_BUSY')
+      if (!busy || performance.now() >= giveUpAt) throw error
+      Bun.sleepSync(OPEN_RETRY_MS)
+    }
+  }
+}
+
+/**
+ * Applies the migrations this database lacks, all or none of them.
+ *
+ * Drizzle's own migrate() looks up the last applied migration before it takes
+ * the write lock. A second Roo starting at the same moment then waits, and runs
+ * the same migrations again. Here the lookup that counts happens under the lock.
+ */
+function applyMigrations(db: RooDatabase, migrationsDir: string): void {
+  const migrations = readMigrationFiles({ migrationsFolder: migrationsDir })
+  const pending = () => {
+    const last = lastMigrationTime(db)
+    return migrations.filter(
+      ({ folderMillis }) => last === null || last < folderMillis,
+    )
+  }
+  // An up-to-date database opens without waiting for anyone's write.
+  if (pending().length === 0) return
+
+  db.transaction(
+    (tx) => {
+      tx.run(sql`
+        CREATE TABLE IF NOT EXISTS __drizzle_migrations (
+          id SERIAL PRIMARY KEY,
+          hash text NOT NULL,
+          created_at numeric
+        )
+      `)
+      for (const migration of pending()) {
+        for (const statement of migration.sql) tx.run(sql.raw(statement))
+        tx.run(
+          sql`INSERT INTO __drizzle_migrations ("hash", "created_at") VALUES (${migration.hash}, ${migration.folderMillis})`,
+        )
+      }
+    },
+    { behavior: 'immediate' },
+  )
+}
+
+/** When the newest applied migration was made; null for a new database. */
+function lastMigrationTime(db: RooDatabase): number | null {
+  const table = db.get(
+    sql`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__drizzle_migrations'`,
+  )
+  if (!table) return null
+  const [last] = db.values<[number | string | null]>(
+    sql`SELECT max(created_at) FROM __drizzle_migrations`,
+  )
+  return last?.[0] == null ? null : Number(last[0])
 }
 
 /** Resolves migrations from explicit test paths, packaged resources, or the source tree. */
@@ -159,7 +234,8 @@ function isDrizzleJournal(
 
 /** Creates the current schema when packaged builds lack migration files, and marks those migrations applied. */
 function bootstrapCurrentSchema(sqlite: BunDatabase): void {
-  sqlite.exec('BEGIN')
+  // It reads before it writes, and SQLite does not wait for the write lock then.
+  sqlite.exec('BEGIN IMMEDIATE')
   try {
     for (const statement of currentSchemaStatements) {
       sqlite.exec(statement)
