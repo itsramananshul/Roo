@@ -43,6 +43,7 @@ import {
   agentErrorLog,
   describeStartFailure,
   errorChain,
+  isAccountFailure,
   isStartFailure,
   type StartFailureContext,
 } from './start-failure'
@@ -298,6 +299,13 @@ export class AcpAgentRuntime {
   private readonly evicting = new Map<string, Promise<void>>()
   /** Turns in a row that gave the agent the chat and got no answer. */
   private readonly unansweredChats = new Map<string, number>()
+  /**
+   * Conversations whose agent's account reached its limit or is signed out.
+   * A CLI may keep its account in memory (Codex does), so the next message
+   * starts a new process, which runs on the account the user signed in to
+   * meanwhile. Kept here because the session may be closed before that.
+   */
+  private readonly refusedAccounts = new Set<string>()
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -628,6 +636,9 @@ export class AcpAgentRuntime {
           },
         }),
       )
+      if (attempt.outcome === 'failed' && isAccountFailure(turnError)) {
+        this.refusedAccounts.add(sessionKey)
+      }
       return { attempt, turnError }
     } finally {
       session.unwinding = undefined
@@ -652,6 +663,8 @@ export class AcpAgentRuntime {
   async warm(input: AcpAgentWarmInput): Promise<void> {
     const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
     if (this.activeTurns.has(sessionKey) || this.warming.has(sessionKey)) return
+    // Only a message can tell that the user has signed in again.
+    if (this.refusedAccounts.has(sessionKey)) return
 
     let createdSession = false
     const setup = newSetup()
@@ -762,7 +775,8 @@ export class AcpAgentRuntime {
     // unwinds (or its process is restarted) before deciding to reuse it.
     await this.sessions.get(policy.sessionKey)?.unwinding
     const existing = this.sessions.get(policy.sessionKey)
-    if (existing?.policyFingerprint === fingerprint) {
+    const refused = this.refusedAccounts.delete(policy.sessionKey)
+    if (existing && !refused && existing.policyFingerprint === fingerprint) {
       clearIdleTimer(existing)
       // Map order is the LRU order for eviction: re-inserting marks this
       // session as the most recently used.
@@ -774,7 +788,7 @@ export class AcpAgentRuntime {
     if (existing) {
       this.sessions.delete(policy.sessionKey)
       clearIdleTimer(existing)
-      await existing.provider.close('policy-change')
+      await existing.provider.close(refused ? 'account' : 'policy-change')
     }
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
