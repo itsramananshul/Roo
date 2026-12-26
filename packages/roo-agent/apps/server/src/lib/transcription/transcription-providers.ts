@@ -8,6 +8,7 @@ import { createAzure } from '@ai-sdk/azure'
 import { createOpenAI } from '@ai-sdk/openai'
 import type { TranscriptionModelV4 } from '@ai-sdk/provider'
 import { resolveProviderHeaders } from '../clients/llm/headers'
+import { normalizeProviderAddress } from '../clients/llm/provider-address'
 import type { ProviderRow } from '../db/schema'
 import type { ProviderStore } from '../providers/provider-store'
 
@@ -58,7 +59,8 @@ type ProviderFields = Pick<
  * Whether a stored provider can be asked to transcribe. A key is required
  * except on an OpenAI-compatible server, which may be a local one without auth.
  */
-export function isTranscriptionCapable(row: ProviderFields): boolean {
+export function isTranscriptionCapable(stored: ProviderFields): boolean {
+  const row = normalizeProviderAddress(stored)
   if (row.kind !== 'llm' || !TRANSCRIPTION_PROVIDER_TYPES.has(row.type)) {
     return false
   }
@@ -163,9 +165,10 @@ export async function resolveTranscriptionTarget(
 
 /** Builds the AI SDK transcription model from the stored row's credentials. */
 export function createTranscriptionModel(
-  row: ProviderRow,
+  stored: ProviderRow,
   model: string,
 ): TranscriptionModelV4 {
+  const row = normalizeProviderAddress(stored)
   const headers = resolveProviderHeaders(row.headers ?? undefined)
   if (row.type === 'azure') {
     return createAzure({

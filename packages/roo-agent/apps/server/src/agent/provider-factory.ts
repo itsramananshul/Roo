@@ -13,6 +13,7 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
+import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
 import { createCodexFetch } from '../lib/clients/oauth/codex-fetch'
 import { createCopilotFetch } from '../lib/clients/oauth/copilot-fetch'
 import { createOpenRouterCompatibleFetch } from '../lib/openrouter-fetch'
@@ -256,7 +257,7 @@ export async function createLanguageModel(
   if (!factory) throw new Error(`Unknown provider: ${provider}`)
   return {
     model: factory({
-      ...config,
+      ...normalizeProviderAddress(config),
       headers: resolveProviderHeaders(config.headers, config.conversationId),
     })(config.model) as LanguageModel,
   }
