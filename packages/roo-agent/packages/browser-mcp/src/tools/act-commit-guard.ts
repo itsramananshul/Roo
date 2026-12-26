@@ -7,7 +7,12 @@ import {
   ActionNotesLostError,
   type ActionPlace,
 } from './action-ledger'
-import { errorResult, type ToolResult, throwIfAborted } from './framework'
+import {
+  errorResult,
+  type ToolContext,
+  type ToolResult,
+  throwIfAborted,
+} from './framework'
 import { pageUiOf } from './page-ui-notes'
 
 /**
@@ -436,6 +441,8 @@ export interface CommitTarget {
 export interface ProbeArgs {
   kind: string
   ref?: string
+  /** The element itself, for a caller that has no ref (a replay). */
+  backendNodeId?: number
   x?: number
   y?: number
   key?: string
@@ -510,6 +517,10 @@ async function runProbe(
     })
     if (!hit.backendNodeId) return null
     return probeNode(cdp, hit.backendNodeId)
+  }
+  if (args.backendNodeId !== undefined) {
+    const { session: cdp } = await session.pages.getSession(page)
+    return probeNode(cdp, args.backendNodeId)
   }
   if (!args.ref) return null
   const target = await session.observe(page).resolveRef(args.ref)
@@ -665,17 +676,14 @@ function unnotedRefusal(
 }
 
 /** The refusal when the tab went away while the action waited for its note. */
-export function tabClosedRefusal(
-  kind: string,
-  target: CommitTarget,
-): ToolResult {
+function tabClosedRefusal(kind: string, target: CommitTarget): ToolResult {
   return errorResult(
     `act ${kind} was not run: the tab was closed before "${target.label}" on ${target.site} was reached. Nothing was clicked or sent.`,
   )
 }
 
 /** The refusal when the user made the access mode stricter meanwhile. */
-export function stricterModeRefusal(
+function stricterModeRefusal(
   kind: string,
   target: CommitTarget,
   mode: string,
@@ -831,6 +839,34 @@ export async function runLedgered<T>(
       )
   ).catch(() => {})
   return { value: outcome.value, notice }
+}
+
+/** Ledger owner for in-process calls that carry no caller. */
+const LOCAL_CALLER_ID = 'local'
+
+/**
+ * runLedgered for the tool call `ctx` belongs to: its caller, who can be asked,
+ * its Stop, and a last look at the tab and the access mode.
+ */
+export async function runLedgeredCall<T>(
+  ctx: ToolContext,
+  ledger: ActionLedger,
+  page: number,
+  target: CommitTarget,
+  { kind, repeat }: { kind: string; repeat?: boolean },
+  work: Parameters<typeof runLedgered<T>>[4],
+): ReturnType<typeof runLedgered<T>> {
+  const callerId = ctx.caller?.id ?? LOCAL_CALLER_ID
+  const { attended, fullAccess, signal } = ctx
+  const calledOff = async () => {
+    if (!(await ctx.session.pages.refresh(page))) {
+      return tabClosedRefusal(kind, target)
+    }
+    const mode = ctx.stricterAccessMode?.()
+    return mode ? stricterModeRefusal(kind, target, mode, attended) : undefined
+  }
+  const options = { kind, repeat, attended, fullAccess, signal, calledOff }
+  return runLedgered(ledger, callerId, target, options, work)
 }
 
 /** Removes the note of an action that never ran; an `earlier` one returns. */
