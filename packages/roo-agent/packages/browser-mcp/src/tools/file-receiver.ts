@@ -5,11 +5,13 @@ import { isWebPage } from './framed-addresses'
 /**
  * Which website gets a local file, for the page gate.
  *
- *   element that takes the file -> the document it is in -> that frame's site
+ *   element that takes the file -> the document it is of -> that frame's site
  *
  * The address bar does not tell: an upload field can be in a frame of another
- * site. Everything here comes from the browser and nothing from scripts in
- * the page, because a page could lie about who it is.
+ * site. Many upload buttons use a field that is in no page at all; it still
+ * has a document, and that one gets the file. Everything here comes from the
+ * browser and nothing from scripts in the page, because a page could lie about
+ * who it is.
  */
 export interface FileReceiver {
   /** Its host; undefined if it is no website, or nobody can say which. */
@@ -45,14 +47,16 @@ interface FrameTree {
  * `session` is the one the file is sent on: the page's own, or the one of a
  * frame with a process of its own. `pageId` is the page around it, if known.
  * Without a `taker` (files dragged to a point) only a page without frames
- * has a certain receiver. Throws when the page does not answer.
+ * has a certain receiver. 'gone' if the document of the `taker` has been
+ * replaced: the browser would take the file and drop it without a word. Throws
+ * when the page does not answer.
  */
 export async function fileReceiver(
   browser: BrowserSession,
   session: ProtocolApi,
   pageId: number | undefined,
   taker?: FileTaker,
-): Promise<FileReceiver> {
+): Promise<FileReceiver | 'gone'> {
   const frames = framesOf(await treeOf(session))
   const [root] = frames
   const top = pageId === undefined ? undefined : await topOf(browser, pageId)
@@ -60,8 +64,8 @@ export async function fileReceiver(
 
   let frame: Frame | undefined
   if (taker) {
-    const id = frames.length > 1 ? await frameOf(session, taker) : root.id
-    frame = frames.find((candidate) => candidate.id === id)
+    frame = await frameOf(session, taker, frames)
+    if (!frame) return 'gone'
   } else if (frames.length === 1 && !(await hasFrames(browser, root.id))) {
     frame = root
   }
@@ -105,26 +109,49 @@ async function hasFrames(
   )
 }
 
-/** The frame whose document holds `taker`; undefined if it is not found. */
+/** The frame whose document `taker` is of; undefined if that is gone. */
 async function frameOf(
   session: ProtocolApi,
   { backendNodeId, nodeId, objectId }: FileTaker,
-): Promise<string | undefined> {
+  frames: readonly Frame[],
+): Promise<Frame | undefined> {
   // Given several names, the browser goes by the first of these.
   const id =
     nodeId === undefined && backendNodeId !== undefined
       ? backendNodeId
       : (await session.DOM.describeNode({ nodeId, objectId })).node
           .backendNodeId
-  // The only answer that puts a node and its frame together, and it leaves
-  // the node numbers a script may hold as they are.
-  const { documents, strings } = await session.DOMSnapshot.captureSnapshot({
-    computedStyles: [],
-  })
-  const holder = documents.find(({ nodes }) =>
-    nodes.backendNodeId?.includes(id),
+  const owns = await Promise.all(
+    frames.map((frame) => isOf(session, id, frame).catch(() => false)),
   )
-  return holder && strings[holder.frameId]
+  return frames.find((_, index) => owns[index])
+}
+
+/** Asked in a world of our own, like siteOf(). Fails if the node is gone. */
+async function isOf(
+  session: ProtocolApi,
+  backendNodeId: number,
+  { id }: Frame,
+): Promise<boolean> {
+  const { object } = await session.DOM.resolveNode({
+    backendNodeId,
+    executionContextId: await worldIn(session, id),
+  })
+  const { result } = await session.Runtime.callFunctionOn({
+    objectId: object.objectId,
+    functionDeclaration: 'function(){return this.ownerDocument===document}',
+    returnByValue: true,
+  })
+  return result.value === true
+}
+
+/** A script world in a frame that the page's own scripts cannot reach. */
+async function worldIn(session: ProtocolApi, frameId: string): Promise<number> {
+  const { executionContextId } = await session.Page.createIsolatedWorld({
+    frameId,
+    worldName: 'roo-file-receiver',
+  })
+  return executionContextId
 }
 
 /** A frame's document: its next one may come from somewhere else. */
@@ -135,8 +162,7 @@ function documentOf({ id, loaderId }: Frame): string {
 /**
  * The host of the website a document belongs to. One without an address of
  * its own (an empty frame, srcdoc) belongs to the page that made it, unless
- * it is sandboxed. Its real origin tells, asked in a world of our own: there
- * the page's scripts cannot change the answer.
+ * it is sandboxed. Its real origin tells.
  */
 async function siteOf(
   session: ProtocolApi,
@@ -145,12 +171,8 @@ async function siteOf(
   if (isWebPage(url)) {
     return new URL(url.replace(/^(?:blob:|view-source:)+/i, '')).host
   }
-  const { executionContextId } = await session.Page.createIsolatedWorld({
-    frameId: id,
-    worldName: 'roo-file-receiver',
-  })
   const { result } = await session.Runtime.evaluate({
-    contextId: executionContextId,
+    contextId: await worldIn(session, id),
     expression: 'self.origin',
     returnByValue: true,
   })

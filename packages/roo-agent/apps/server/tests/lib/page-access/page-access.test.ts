@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   createBrowserOutputFileAccess,
+  noteOutputSource,
   recordBrowserOutputFile,
   withBrowserOutputFileAccess,
 } from '@roo/browser-mcp/output-file'
@@ -177,6 +178,87 @@ describe('PageAccess', () => {
     ).rejects.toThrow(/not answered yet/)
   })
 
+  it('opens a link only where the user was told it leads', async () => {
+    const [notes, secret] = ['notes.txt', 'secret.txt'].map((name) => {
+      writeFileSync(join(root, name), '')
+      return join(root, name)
+    })
+    const link = join(root, 'link.txt')
+    symlinkSync(notes, link)
+    const opening = gate().admit(pathToFileURL(link).href)
+    for (let i = 0; i < 200 && broker.list().length === 0; i++) {
+      await Bun.sleep(5)
+    }
+    rmSync(link)
+    symlinkSync(secret, link)
+    expect((await answer(true))?.question).toEndWith(`\n${notes}`)
+    expect((await answer(false))?.question).toEndWith(`\n${secret}`)
+    await expect(opening).rejects.toThrow(`no to opening ${secret}`)
+  })
+
+  describe('files a local page shows', () => {
+    const url = (...path: string[]) => pathToFileURL(join(root, ...path)).href
+    const shown = (urls: string[], turn: Partial<PageAccessTurn> = {}) =>
+      gate(turn).admitShown(urls, { pages: [url('a.html')], budgetMs: 1000 })
+
+    it('asks once for all of them, by name', async () => {
+      const files = [url('b.png'), url('c.svg')]
+      const asking = shown(files)
+      expect((await answer(true))?.question).toBe(
+        `May the agent also see these 2 files on your computer? The page it opened shows them. It can then read them until this reply is finished.\n${join(root, 'b.png')}\n${join(root, 'c.svg')}`,
+      )
+      expect(await asking).toEqual({ refused: [] })
+      expect(await shown(files)).toEqual({ refused: [] })
+      // It may read them now, but nobody said that it may send them.
+      await gate().admit(files[0], { budgetMs: 1 })
+      await expect(
+        gate().admitFiles([join(root, 'b.png')], {
+          receiver: { site: 'example.com', document: 'd' },
+          budgetMs: 1,
+        }),
+      ).rejects.toThrow(/not answered yet/)
+      await expect(
+        shown([files[0], url('d.png')], { runId: 'run-2' }),
+      ).resolves.toMatchObject({ refused: [files[0], url('d.png')] })
+    })
+
+    it('leaves out what the user refuses, without asking again', async () => {
+      const file = url('b.png')
+      const asking = shown([file])
+      expect((await answer(false, 'private'))?.question).toBe(
+        `May the agent also see this file on your computer? The page it opened shows it. It can then read it until this reply is finished.\n${join(root, 'b.png')}`,
+      )
+      for (const result of [await asking, await shown([file])]) {
+        expect(result.refused).toEqual([file])
+        expect(result.why).toContain('The user said no')
+        expect(result.why).toContain('private')
+      }
+      await expect(gate().admit(file)).rejects.toThrow(/said no/)
+      expect(broker.list()).toEqual([])
+    })
+
+    it("asks nothing for the page's own folder and what is free", async () => {
+      mkdirSync(join(root, 'a_files', 'deep'), { recursive: true })
+      const secret = join(root, 'secret.png')
+      writeFileSync(secret, '')
+      symlinkSync(secret, join(root, 'a_files', 'link.png'))
+      const own = [url('a_files', 'x.png'), url('a_files', 'deep', 'y.css')]
+      expect(await shown(own)).toEqual({ refused: [] })
+      expect(
+        await shown([url('z.png')], { attachedUrls: [url('z.png')] }),
+      ).toEqual({ refused: [] })
+      expect(await shown([url('q.png')], { workspaceDir: root })).toEqual({
+        refused: [],
+      })
+      expect(broker.list()).toEqual([])
+      const link = shown([...own, url('a_files', 'link.png')])
+      expect((await answer(true))?.question).toEndWith(`\n${secret}`)
+      await link
+      access.setFullAccess(true)
+      expect(await shown([url('w.png')])).toEqual({ refused: [] })
+    })
+  })
+
   it('keeps a question open for the calls that still wait on it', async () => {
     const cancelled = new AbortController()
     const first = gate().admit(HOSTS, { signal: cancelled.signal })
@@ -245,7 +327,7 @@ describe('PageAccess', () => {
       expect(request?.question).toBe(
         `May the agent upload these 2 files from your computer to example.com? It can then send them there until this reply is finished.\n${a}\n${b}`,
       )
-      expect(await first).toBe('fine')
+      expect(await first).toEqual({ files: [a, b], note: 'fine' })
       await free({}, b)
       await free({}, a, b)
 
@@ -264,6 +346,27 @@ describe('PageAccess', () => {
           gate(turn).admitFiles([a], { receiver: target, budgetMs: 1 }),
         ).rejects.toThrow(/not answered yet/)
       }
+    })
+
+    it('sends what was allowed, not where a link leads by then', async () => {
+      const [ok, secret] = [file('ok.txt'), file('secret.txt')]
+      const link = join(root, 'link.txt')
+      const pointAt = (path: string) => {
+        rmSync(link, { force: true })
+        symlinkSync(path, link)
+      }
+      pointAt(ok)
+      const sending = gate().admitFiles([link], { receiver })
+      while (broker.list().length === 0) await Bun.sleep(5)
+      pointAt(secret)
+      expect((await answer(true))?.question).toContain(ok)
+      // It leads to another file now, so that one is asked about as well.
+      while (broker.list().length === 0) await Bun.sleep(5)
+      expect((await answer(false))?.question).toContain(secret)
+      await expect(sending).rejects.toThrow(/said no.*secret\.txt/)
+
+      pointAt(ok)
+      expect(await free({}, link)).toEqual({ files: [ok] })
     })
 
     it('says when a folder goes, and where a link leads', async () => {
@@ -399,6 +502,64 @@ describe('PageAccess', () => {
           budgetMs: 1,
         }),
       ).rejects.toThrow(/not answered yet/)
+    })
+
+    describe('made from something else', () => {
+      const outputFiles = createBrowserOutputFileAccess()
+      /** What a tool leaves behind that worked on `sources`. */
+      function made(name: string, ...sources: string[]) {
+        const path = file(name)
+        withBrowserOutputFileAccess(outputFiles, () => {
+          recordBrowserOutputFile(path)
+          // A tool may read more after it saved something.
+          for (const source of sources) {
+            noteOutputSource(
+              source.startsWith('/') ? pathToFileURL(source).href : source,
+            )
+          }
+        })
+        return path
+      }
+      const asks = async (path: string, turn: Partial<PageAccessTurn> = {}) =>
+        await expect(
+          free({ outputFiles, ...turn }, path),
+          path,
+        ).rejects.toThrow(/not answered yet/)
+
+      it("keeps the status of the user's file, also in a copy of a copy", async () => {
+        const mine = file('letter.pdf')
+        const copy = made('letter-filled.pdf', mine)
+        await asks(copy)
+        await asks(made('letter-again.pdf', copy))
+        await asks(made('mixed.pdf', made('own.csv'), mine))
+        // The folder is chosen for work, not for sending.
+        await asks(made('from-work.pdf', mine), { workspaceDir: root })
+      })
+
+      it("asks for what shows Roo's own pages, or nobody can tell", async () => {
+        await asks(made('settings.pdf', SETTINGS))
+        await asks(made('unknown.pdf', 'unknown:'))
+        const itself = join(root, 'itself.pdf')
+        await asks(made('itself.pdf', itself))
+      })
+
+      it('stays free when made from what is free, at any time in the chat', async () => {
+        const own = made('own.csv')
+        await Bun.sleep(5)
+        const later = { runId: 'run-2', runStartedAt: Date.now() }
+        await free({ outputFiles, ...later }, made('own.xlsx', own))
+
+        const form = file('form.pdf')
+        const downloaded = [{ path: form, startedAt: 1 }]
+        await gate({ outputFiles, ...later }).admitFiles(
+          [made('form-filled.pdf', form)],
+          { receiver, downloaded, budgetMs: 1 },
+        )
+
+        rememberAttachedFile(outputFiles, Buffer.from('attached'))
+        const attached = file('attached.png', 'attached')
+        await free({ outputFiles }, made('marked.png', attached))
+      })
     })
 
     it('asks for what was in the work folder, also after a change', async () => {

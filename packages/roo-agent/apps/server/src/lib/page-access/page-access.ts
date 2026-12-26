@@ -5,7 +5,7 @@
  */
 
 import { realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, parse, resolve } from 'node:path'
+import { isAbsolute, parse, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isPathInside } from '@roo/browser-mcp/documents/read-policy'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
@@ -14,7 +14,9 @@ import {
   type PageGate,
   type PageGateFilesOptions,
   PageGateRefusal,
+  type PageGateShownOptions,
   type PageGateWaitOptions,
+  type PagePurpose,
 } from '@roo/browser-mcp/tools/page-gate'
 import { sandboxWorkspacePath } from '../../tools/sandbox/workspace'
 import {
@@ -39,10 +41,16 @@ import { type GuardedAddress, guardedAddress } from './guarded-address'
  * once for all of them. So are files handed to a page, once per file and
  * website: a yes to opening a file is no yes to sending it somewhere, and
  * neither is choosing the folder it is in. Files the user attached and files
- * the agent made in this run go without.
+ * the agent made in this run go without, unless a tool made them from a file
+ * that would be asked about: a copy or a picture of it is still the user's.
+ *
+ * A web page on this computer can show other files. Those in its own
+ * `<name>_files` folder belong to it; the others are asked about by name, all
+ * in one question.
  *
  * An answer holds until the run ends: a task that needs a page several times
- * asks once, and the next message starts afresh. Switching to Full access
+ * asks once. A message sent while the agent works joins that run; one sent
+ * afterwards starts a new one, which asks again. Switching to Full access
  * answers what is open with yes and lifts every no.
  */
 
@@ -119,22 +127,98 @@ export class PageAccess {
     return {
       guards: (url, purpose) => guardedAddress(url, purpose) !== null,
       admit: async (url, options = {}) => {
-        const address = guardedAddress(url, options.purpose)
-        if (!address) return undefined
-        if (
-          address.kind === 'file' &&
-          (this.attached.has(address.key) ||
-            (await isInside(turn.workspaceDir, address)) ||
-            isPartOfPage(address, options.embeddedIn))
-        ) {
-          return undefined
+        const notes: string[] = []
+        // A link is asked about by where it leads. It can lead elsewhere once
+        // the user has answered, so it is followed again then.
+        for (let asked = ''; ; ) {
+          const address = await realAddress(url, options.purpose)
+          if (!address || address.key === asked) break
+          asked = address.key
+          if (
+            address.kind === 'file' &&
+            (await this.isFree(turn, url, address, [options.embeddedIn ?? '']))
+          ) {
+            break
+          }
+          const question = questionAbout(address)
+          const note = await this.ask(run, turn, question, options)
+          if (note) notes.push(note)
         }
-        return await this.ask(run, turn, questionAbout(address), options)
+        return notes.length > 0 ? notes.join(' ') : undefined
       },
+      admitShown: async (urls, options) =>
+        await this.admitShown(run, turn, urls, options),
       admitFiles: async (files, options) =>
         await this.admitFiles(run, turn, files, options),
       admitCode: async (options = {}) =>
         await this.ask(run, turn, CODE_QUESTION, options),
+    }
+  }
+
+  /** Whether seeing a file needs no question, where one of `pages` shows it. */
+  private async isFree(
+    turn: PageAccessTurn,
+    url: string,
+    address: FileAddress,
+    pages: readonly string[],
+  ): Promise<boolean> {
+    if (
+      this.attached.has(address.key) ||
+      this.attached.has(guardedAddress(url)?.key ?? '') ||
+      (await isInside(turn.workspaceDir, address))
+    ) {
+      return true
+    }
+    for (const page of pages) {
+      if (await isPartOfPage(address, page)) return true
+    }
+    return false
+  }
+
+  private async admitShown(
+    run: RunAnswers,
+    turn: PageAccessTurn,
+    urls: readonly string[],
+    options: PageGateShownOptions,
+  ): Promise<{ refused: string[]; why?: string; note?: string }> {
+    const refused: string[] = []
+    const whys: string[] = []
+    const notes: string[] = []
+    if (this.fullAccess) return { refused }
+    /** By file, as two addresses can name the same one. */
+    const undecided = new Map<string, { path: string; urls: string[] }>()
+    for (const url of urls) {
+      const address = await realAddress(url)
+      if (address?.kind !== 'file') continue
+      if (await this.isFree(turn, url, address, options.pages)) continue
+      const { key, path } = address
+      const earlier = run.verdicts.get(key)
+      if (earlier?.approved) continue
+      if (earlier) {
+        refused.push(url)
+        whys.push(saidNo(questionAbout(address), earlier.note).message)
+        continue
+      }
+      const entry = undecided.get(key) ?? { path: path ?? url, urls: [] }
+      entry.urls.push(url)
+      undecided.set(key, entry)
+    }
+    const files = [...undecided].map(([key, entry]) => ({ key, ...entry }))
+    for (const batch of batches(files)) {
+      try {
+        const question = questionAboutShown(batch)
+        const note = await this.ask(run, turn, question, options)
+        if (note) notes.push(note)
+      } catch (error) {
+        if (!(error instanceof PageGateRefusal)) throw error
+        refused.push(...batch.flatMap((file) => file.urls))
+        whys.push(error.message)
+      }
+    }
+    return {
+      refused,
+      ...(whys.length > 0 && { why: whys.join(' ') }),
+      ...(notes.length > 0 && { note: notes.join(' ') }),
     }
   }
 
@@ -143,49 +227,59 @@ export class PageAccess {
     turn: PageAccessTurn,
     files: readonly string[],
     options: PageGateFilesOptions,
-  ): Promise<string | undefined> {
-    if (this.fullAccess) return undefined
+  ): Promise<{ files: string[]; note?: string }> {
     const { receiver } = options
     // A yes is for a website, wherever it shows up. Without one it is for this
     // one document, because the next may belong to somebody else.
     const to = receiver.site ?? { document: receiver.document }
-    const undecided = new Map<string, FileToSend>()
-    for (const file of files) {
-      // Anything else could mean one file here and another in the browser.
-      if (
-        !isAbsolute(file) ||
-        file.includes('\0') ||
-        file.length > ROOM_FOR_NAMES
-      ) {
-        throw new PageGateRefusal(
-          `Nothing was uploaded: give the full path of each file, not "${readable(file)}".`,
-        )
-      }
-      // Links are followed, so the question names what is really sent.
-      const path = await canonical(file)
-      if (await this.isTheirs(turn, file, path, options)) continue
-      const key = JSON.stringify(['upload', to, path])
-      const folder = await stat(path).then(
-        (info) => info.isDirectory(),
-        () => false,
-      )
-      const entry = { key, path, folder }
-      const opening = [file, path]
-        .map((name) => run.verdicts.get(openingKey(name)))
-        .find((verdict) => verdict && !verdict.approved)
-      const earlier = opening ?? run.verdicts.get(key)
-      if (!earlier) undecided.set(key, entry)
-      else if (!earlier.approved) {
-        throw saidNo(questionAboutFiles([entry], receiver), earlier.note)
-      }
-    }
     const notes: string[] = []
-    for (const batch of batches([...undecided.values()])) {
-      const question = questionAboutFiles(batch, receiver)
-      const note = await this.ask(run, turn, question, options)
-      if (note) notes.push(note)
+    // A link can lead elsewhere once the user has answered, so it is followed
+    // again after every answer, until there is nothing left to ask.
+    for (;;) {
+      if (this.fullAccess) return { files: [...files] }
+      const paths: string[] = []
+      const undecided = new Map<string, FileToSend>()
+      for (const file of files) {
+        // Anything else could mean one file here and another in the browser.
+        if (
+          !isAbsolute(file) ||
+          file.includes('\0') ||
+          file.length > ROOM_FOR_NAMES
+        ) {
+          throw new PageGateRefusal(
+            `Nothing was uploaded: give the full path of each file, not "${readable(file)}".`,
+          )
+        }
+        const path = await canonical(file)
+        paths.push(path)
+        if (await this.isTheirs(turn, file, path, options)) continue
+        const key = JSON.stringify(['upload', to, path])
+        const folder = await stat(path).then(
+          (info) => info.isDirectory(),
+          () => false,
+        )
+        const entry = { key, path, folder }
+        const opening = [file, path]
+          .map((name) => run.verdicts.get(openingKey(name)))
+          .find((verdict) => verdict && !verdict.approved)
+        const earlier = opening ?? run.verdicts.get(key)
+        if (!earlier) undecided.set(key, entry)
+        else if (!earlier.approved) {
+          throw saidNo(questionAboutFiles([entry], receiver), earlier.note)
+        }
+      }
+      if (undecided.size === 0) {
+        return {
+          files: paths,
+          ...(notes.length > 0 && { note: notes.join(' ') }),
+        }
+      }
+      for (const batch of batches([...undecided.values()])) {
+        const question = questionAboutFiles(batch, receiver)
+        const note = await this.ask(run, turn, question, options)
+        if (note) notes.push(note)
+      }
     }
-    return notes.length > 0 ? notes.join(' ') : undefined
   }
 
   /** Whether sending the file needs no question: the user or the agent gave it. */
@@ -195,26 +289,78 @@ export class PageAccess {
     path: string,
     { downloaded = [] }: PageGateFilesOptions,
   ): Promise<boolean> {
-    if (
+    return (
       this.attached.has(openingKey(file)) ||
+      (await this.isGiven(turn, path)) ||
+      (await this.isMade(turn, path, downloaded, turn.runStartedAt))
+    )
+  }
+
+  /** Whether the user attached the file, as itself or as the tab it is in. */
+  private async isGiven(turn: PageAccessTurn, path: string): Promise<boolean> {
+    return (
       this.attached.has(openingKey(path)) ||
       (await isAttachedFile(turn.outputFiles, path))
+    )
+  }
+
+  /**
+   * Whether the agent made or downloaded the file at `since` or later, from
+   * nothing that is the user's. What it was made from may be older: that only
+   * has to be the agent's own as well.
+   */
+  private async isMade(
+    turn: PageAccessTurn,
+    path: string,
+    downloaded: NonNullable<PageGateFilesOptions['downloaded']>,
+    since: number,
+    within: readonly string[] = [],
+  ): Promise<boolean> {
+    // Made from itself: nobody can tell where it is from.
+    if (within.includes(path)) return false
+    for (const own of downloaded) {
+      if (own.startedAt >= since && (await canonical(own.path)) === path) {
+        return true
+      }
+    }
+    const sources = new Set<string>()
+    let made = false
+    for (const [at, time] of turn.outputFiles?.madeAt ?? []) {
+      if ((await canonical(at)) !== path) continue
+      if (time >= since) made = true
+      for (const call of turn.outputFiles?.madeFrom.get(at) ?? []) {
+        for (const source of call) sources.add(source)
+      }
+    }
+    if (
+      !made &&
+      (await isInside(sandboxWorkspacePath(turn.conversationId), { path }))
     ) {
-      return true
-    }
-    if (await isInside(sandboxWorkspacePath(turn.conversationId), { path })) {
       const info = await stat(path).catch(() => undefined)
-      if (info?.isFile() && info.mtimeMs >= turn.runStartedAt) return true
+      made = Boolean(info?.isFile() && info.mtimeMs >= since)
     }
-    const made = [
-      ...[...(turn.outputFiles?.madeAt ?? [])].map(([at, time]) => ({
-        path: at,
-        startedAt: time,
-      })),
-      ...downloaded,
-    ].filter(({ startedAt }) => startedAt >= turn.runStartedAt)
-    for (const own of made) {
-      if ((await canonical(own.path)) === path) return true
+    if (!made) return false
+    for (const source of sources) {
+      const address = guardedAddress(source)
+      if (address?.kind !== 'file' || !address.path) return false
+      const from = await canonical(address.path)
+      const own =
+        (await this.isGiven(turn, from)) ||
+        (await this.isPartOfAttached(address, sources)) ||
+        (await this.isMade(turn, from, downloaded, 0, [...within, path]))
+      if (!own) return false
+    }
+    return true
+  }
+
+  /** What an attached page keeps in its own folder came along with it. */
+  private async isPartOfAttached(
+    address: FileAddress,
+    pages: ReadonlySet<string>,
+  ): Promise<boolean> {
+    for (const page of pages) {
+      const attached = this.attached.has(guardedAddress(page)?.key ?? '')
+      if (attached && (await isPartOfPage(address, page))) return true
     }
     return false
   }
@@ -309,9 +455,30 @@ function questionAbout(address: GuardedAddress): Question {
   }
 }
 
-interface FileToSend {
+interface AskedFile {
   key: string
   path: string
+}
+
+/** The files a local page shows besides what belongs to it. */
+function questionAboutShown(files: readonly AskedFile[]): Question {
+  const one = files.length === 1
+  const them = one ? 'it' : 'them'
+  const names = files.map((file) => readable(file.path))
+  const list = names.join(', ')
+  const covers = files.map((file) => file.key)
+  return {
+    key: covers.join('\n'),
+    covers,
+    text: `May the agent also see ${one ? 'this file' : `these ${files.length} files`} on your computer? The page it opened shows ${them}. It can then read ${them} ${UNTIL}.\n${names.join('\n')}`,
+    refused: `The user said no to showing you ${list}. Do not try to reach ${them} another way or ask again; continue without ${them}, or say what you could not do.`,
+    closed: `The question whether you may see ${list} was closed without an answer. Continue without ${them}.`,
+    unanswered: (wait) =>
+      `Roo is asking the user whether you may see ${list}, and they have not answered yet. ${wait}`,
+  }
+}
+
+interface FileToSend extends AskedFile {
   folder: boolean
 }
 
@@ -362,8 +529,8 @@ function isUnknown({ site, inside }: FileReceiver): boolean {
 const ROOM_FOR_NAMES = MAX_ASK_QUESTION_CHARS - 400
 
 /** The card cuts long questions off, and nobody can allow what it hides. */
-function batches(files: readonly FileToSend[]): FileToSend[][] {
-  const result: FileToSend[][] = []
+function batches<T extends AskedFile>(files: readonly T[]): T[][] {
+  const result: T[][] = []
   let used = ROOM_FOR_NAMES
   for (const file of files) {
     used += file.path.length + 1
@@ -425,15 +592,27 @@ async function canonical(path: string): Promise<string> {
 }
 
 /**
- * A page saved with "Save page as" keeps its frames in `<name>_files` next to
- * it; those belong to the page. Any other file in a frame is its own file.
+ * A page saved with "Save page as" keeps its frames and pictures in
+ * `<name>_files` next to it; those belong to the page. Any other file it shows
+ * is a file of its own.
  */
-function isPartOfPage(
+async function isPartOfPage(
   { path }: FileAddress,
-  embeddedIn: string | undefined,
-): boolean {
-  const page = embeddedIn ? guardedAddress(embeddedIn) : null
+  shownBy: string,
+): Promise<boolean> {
+  const page = await realAddress(shownBy)
   if (!path || page?.kind !== 'file' || !page.path) return false
   const { dir, name } = parse(page.path)
-  return dirname(path) === resolve(dir, `${name}_files`)
+  return isPathInside(resolve(dir, `${name}_files`), await canonical(path))
+}
+
+/** Like guardedAddress(), but a link to a file counts as that file. */
+async function realAddress(
+  url: string,
+  purpose?: PagePurpose,
+): Promise<GuardedAddress | null> {
+  const address = guardedAddress(url, purpose)
+  if (address?.kind !== 'file' || !address.path) return address
+  const path = await canonical(address.path)
+  return { ...address, path, key: `file:${path}`, shown: path }
 }

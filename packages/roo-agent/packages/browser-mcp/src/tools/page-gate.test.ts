@@ -3,6 +3,11 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, executeTool, textResult } from './framework'
 import { navigate } from './navigate'
+import {
+  createBrowserOutputFileAccess,
+  recordBrowserOutputFile,
+  withBrowserOutputFileAccess,
+} from './output-file'
 import { type PageGate, PageGateRefusal } from './page-gate'
 import { run } from './run'
 import { tabs } from './tabs'
@@ -10,8 +15,13 @@ import { tabs } from './tabs'
 const WEB = 'https://example.com/'
 const FILE_A = 'file:///docs/a.html'
 const FILE_B = 'file:///docs/b.html'
+const PHOTO = 'file:///docs/photo.png'
+const KEY = 'file:///private/key.png'
 
-type Handler = (params: unknown, sessionId: string) => void
+interface Handler {
+  on: string
+  handler: (params: unknown, sessionId: string) => void
+}
 
 /** A browser with real histories, where a file page's links can be held. */
 function fakeBrowser(first = WEB) {
@@ -30,6 +40,14 @@ function fakeBrowser(first = WEB) {
     url: string
     parentFrameId?: string
   }[] = []
+  /** Files a page shows besides its frames, by its address. */
+  const parts = new Map<string, string[]>()
+  /** Those of them that have arrived, by page. */
+  const arrived = new Map<number, Set<string>>()
+  /** Files that were held and not let through; the browser lists them too. */
+  const refused = new Set<string>()
+  /** Files a page has painted and dropped: only its traffic told of them. */
+  const painted = new Set<number>()
   /** Pages too busy to say which frames they show. */
   const busy = new Set<number>()
   const loads: string[] = []
@@ -50,12 +68,54 @@ function fakeBrowser(first = WEB) {
     page.history = [...page.history.slice(0, page.index + 1), url]
     page.index += 1
     loads.push(url)
+    show(pageId, url)
   }
   const open = (url: string) => {
     const pageId = pages.size + 1
     pages.set(pageId, { history: [url], index: 0 })
     loads.push(url)
+    show(pageId, url)
     return pageId
+  }
+  const emit = (event: string, params: unknown) => {
+    for (const { on, handler } of [...handlers]) {
+      if (on === event) handler(params, 'watch')
+    }
+  }
+  /** The page asks for what it shows; a held file waits for the answer. */
+  const show = (pageId: number, url: string) => {
+    arrived.set(pageId, new Set())
+    const loaderId = `${pageId} ${loads.length}`
+    emit('Page.frameNavigated', { frame: { url, loaderId } })
+    for (const file of parts.get(url) ?? []) showPart(pageId, file)
+  }
+  const showPart = (pageId: number, file: string, held = holding) => {
+    const here = arrived.get(pageId)
+    const requestId = `request-${paused.size}`
+    const type = 'Image'
+    emit('Network.requestWillBeSent', {
+      requestId,
+      type,
+      request: { url: file },
+    })
+    const finish = (go: boolean) => {
+      if (go) here?.add(file)
+      else refused.add(file)
+      emit(go ? 'Network.responseReceived' : 'Network.loadingFailed', {
+        requestId,
+        ...(go && { type, response: { url: file } }),
+      })
+    }
+    paused.set(requestId, finish)
+    if (!held) finish(true)
+    else {
+      emit('Fetch.requestPaused', {
+        requestId,
+        request: { url: file },
+        resourceType: type,
+        frameId: `target-${pageId}`,
+      })
+    }
   }
   const info = (pageId: number) =>
     pages.has(pageId)
@@ -81,6 +141,22 @@ function fakeBrowser(first = WEB) {
         if (busy.has(pageId)) throw new Error('no answer')
         return treeOf(`target-${pageId}`, urlOf(pageId))
       },
+      getResourceTree: async () => ({
+        frameTree: {
+          resources: [
+            { url: urlOf(pageId), type: 'Document' },
+            ...[...(arrived.get(pageId) ?? [])]
+              .filter(() => !painted.has(pageId))
+              .map((url) => ({ url, type: 'Image' })),
+            ...[...refused].map((url) => ({
+              url,
+              type: 'Image',
+              canceled: true,
+              contentSize: 0,
+            })),
+          ],
+        },
+      }),
       getNavigationHistory: async () => {
         const page = pages.get(pageId)
         return {
@@ -93,6 +169,11 @@ function fakeBrowser(first = WEB) {
         const page = pages.get(pageId)
         if (page) page.index = entryId
       },
+    },
+    DOMSnapshot: {
+      captureSnapshot: async () => ({
+        strings: painted.has(pageId) ? ['CANVAS'] : [],
+      }),
     },
     Runtime: {
       evaluate: async () => {
@@ -156,12 +237,21 @@ function fakeBrowser(first = WEB) {
         open(url)
         return {}
       },
+      on: () => () => {},
     },
-    onSessionEvent: (_event: string, handler: Handler) => {
-      handlers.add(handler)
-      return () => handlers.delete(handler)
+    onSessionEvent: (on: string, handler: Handler['handler']) => {
+      const entry = { on, handler }
+      handlers.add(entry)
+      return () => handlers.delete(entry)
     },
     session: () => ({
+      Page: {
+        enable: async () => {},
+        getFrameTree: async () => ({
+          frameTree: { frame: { loaderId: 'before' } },
+        }),
+      },
+      Network: { enable: async () => {} },
       Fetch: {
         enable: async () => {
           holding = true
@@ -234,6 +324,15 @@ function fakeBrowser(first = WEB) {
     clicks,
     frames,
     separateFrames,
+    parts,
+    painted,
+    /** A page that was there before the call does not wait for anyone. */
+    showLate: (pageId: number, file: string) => showPart(pageId, file, false),
+    showInVain: (pageId: number, file: string) => {
+      showPart(pageId, file, true)
+      paused.get(`request-${paused.size - 1}`)?.(false)
+    },
+    arrived: (pageId: number) => [...(arrived.get(pageId) ?? [])],
     busy,
     files,
     landsOn,
@@ -252,9 +351,7 @@ function fakeBrowser(first = WEB) {
       paused.set(requestId, (go) => {
         if (go) load(pageId, url)
       })
-      for (const handler of handlers) {
-        handler({ requestId, request: { url }, frameId }, 'watch')
-      }
+      emit('Fetch.requestPaused', { requestId, request: { url }, frameId })
     },
   }
 }
@@ -271,6 +368,7 @@ const ROO_SETTINGS = 'chrome://roo/settings'
 function fakeGate(yes: string[] = [], { code = true } = {}) {
   const asked: string[] = []
   const embedded: (string | undefined)[] = []
+  const shown: string[][] = []
   const gate: PageGate = {
     guards: (url, purpose) =>
       url === SETTINGS || url === NEW_TAB
@@ -282,14 +380,22 @@ function fakeGate(yes: string[] = [], { code = true } = {}) {
       if (!yes.includes(url)) throw new PageGateRefusal(`no to ${url}`)
       return undefined
     },
+    admitShown: async (urls) => {
+      const open = urls.filter((url) => !shown.flat().includes(url))
+      if (open.length > 0) shown.push([...open])
+      const refused = urls.filter((url) => !yes.includes(url))
+      return refused.length > 0
+        ? { refused, why: `no to ${refused.join(', ')}.` }
+        : { refused }
+    },
     // Files for a page have tests of their own: page-gate-files.test.ts.
-    admitFiles: async () => undefined,
+    admitFiles: async (files) => ({ files: [...files] }),
     admitCode: async () => {
       if (!code) throw new PageGateRefusal('no to scripts')
       return undefined
     },
   }
-  return { gate, asked, embedded }
+  return { gate, asked, embedded, shown }
 }
 
 const readPage = defineTool({
@@ -357,7 +463,11 @@ describe('page gate', () => {
         pageGate: fakeGate([FILE_A]).gate,
       })
       expect(ok.isError, label).toBeUndefined()
-      expect(allowed.loads, label).toEqual([FILE_A])
+      // A file opens in an empty page, so that what it shows can be held.
+      expect(
+        allowed.loads.filter((url) => url !== 'about:blank'),
+        label,
+      ).toEqual([FILE_A])
     }
   })
 
@@ -502,6 +612,167 @@ describe('page gate', () => {
       expect(asked, url).toEqual([FILE_B])
       expect(browser.reads, url).toEqual([])
     }
+  })
+
+  it('holds what a local page shows until one question is answered', async () => {
+    for (const [def, args] of [
+      [tabs, { action: 'new', url: FILE_A }],
+      [navigate, { page: 1, action: 'url', url: FILE_A }],
+    ] as const) {
+      for (const yes of [[PHOTO], [PHOTO, KEY]]) {
+        const browser = fakeBrowser()
+        browser.parts.set(FILE_A, [PHOTO, KEY])
+        const { gate, shown } = fakeGate([FILE_A, ...yes])
+        const result = await executeTool(def, args, {
+          session: browser.session,
+          pageGate: gate,
+        })
+        const label = `${def.name} ${yes.length}`
+        // A no leaves the file out; the page is there all the same.
+        expect(result.isError, label).toBeFalsy()
+        expect(shown, label).toEqual([[PHOTO, KEY]])
+        const page = def === tabs ? 2 : 1
+        expect(browser.arrived(page), label).toEqual(yes)
+        expect(
+          textOf(result).includes('without some of its files'),
+          label,
+        ).toBe(yes.length === 1)
+
+        const read = await executeTool(
+          readPage,
+          { page },
+          { session: browser.session, pageGate: gate },
+        )
+        expect(textOf(read), label).toContain(`text of ${FILE_A}`)
+        expect(shown, label).toHaveLength(1)
+      }
+    }
+  })
+
+  it('asks about what a page showed before the call, then reads it', async () => {
+    const browser = fakeBrowser()
+    browser.parts.set(FILE_A, [PHOTO, KEY])
+    browser.open(FILE_A)
+    const no = fakeGate([FILE_A, PHOTO])
+    const refused = await executeTool(
+      readPage,
+      { page: 2 },
+      { session: browser.session, pageGate: no.gate },
+    )
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain(`no to ${KEY}`)
+    expect(no.shown).toEqual([[PHOTO, KEY]])
+    expect(browser.reads).toEqual([])
+
+    const yes = fakeGate([FILE_A, PHOTO, KEY])
+    const read = await executeTool(
+      readPage,
+      { page: 2 },
+      { session: browser.session, pageGate: yes.gate },
+    )
+    expect(textOf(read)).toContain(`text of ${FILE_A}`)
+    expect(yes.shown).toEqual([[PHOTO, KEY]])
+  })
+
+  it('withholds what was read when the page shows a file meanwhile', async () => {
+    const browser = fakeBrowser(FILE_A)
+    const { gate } = fakeGate([FILE_A])
+    const lateRead = defineTool({
+      name: 'read',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args, ctx) => {
+        const { text } = await ctx.session.observe(args.page).snapshot()
+        browser.showLate(args.page, KEY)
+        return textResult(text)
+      },
+    })
+    const result = await executeTool(
+      lateRead,
+      { page: 1 },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(`no to ${KEY}`)
+    expect(textOf(result)).not.toContain('text of')
+  })
+
+  it('remembers a file that a page has painted and dropped', async () => {
+    const browser = fakeBrowser()
+    const { gate } = fakeGate([FILE_A])
+    const call = { session: browser.session, pageGate: gate }
+    const args = { page: 1, action: 'url', url: FILE_A }
+    await executeTool(navigate, args, call)
+    // Between two calls nothing is held.
+    browser.showLate(1, KEY)
+    browser.painted.add(1)
+    browser.reads.length = 0
+    // Asking for it again, now in vain, does not take it off the canvas.
+    browser.showInVain(1, KEY)
+    const result = await executeTool(readPage, { page: 1 }, call)
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain(`no to ${KEY}`)
+    expect(browser.reads).toEqual([])
+  })
+
+  it('does not read a painted page that another local page opened', async () => {
+    const browser = fakeBrowser(FILE_A)
+    browser.open(FILE_B)
+    browser.painted.add(2)
+    const popup = { targetId: 'target-2', openerPageId: 1, url: FILE_B }
+    const session = Object.assign(browser.session, {
+      pageUi: {
+        supported: true,
+        popupsSince: () => [],
+        recentPopups: () => [popup],
+        pendingDialog: () => undefined,
+        onPageEvent: () => () => {},
+      },
+    })
+    const call = { session, pageGate: fakeGate([FILE_A, FILE_B]).gate }
+    const refused = await executeTool(readPage, { page: 2 }, call)
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain('with navigate')
+    expect(browser.reads).toEqual([])
+
+    // Opened again it is heard from the start.
+    await executeTool(navigate, { page: 2, action: 'url', url: FILE_B }, call)
+    const read = await executeTool(readPage, { page: 2 }, call)
+    expect(textOf(read)).toContain(`text of ${FILE_B}`)
+  })
+
+  it('marks what a call saves with the local files it read', async () => {
+    const save = defineTool({
+      name: 'read',
+      description: '',
+      input: z.object({ page: z.number() }),
+      handler: async (args, ctx) => {
+        recordBrowserOutputFile('/out/early.png')
+        await ctx.session.observe(args.page).snapshot()
+        recordBrowserOutputFile('/out/shot.png')
+        return textResult('saved')
+      },
+    })
+    const madeFrom = async (first: string, pageGate?: PageGate) => {
+      const browser = fakeBrowser()
+      browser.parts.set(FILE_A, [PHOTO])
+      browser.open(first)
+      const files = createBrowserOutputFileAccess()
+      await withBrowserOutputFileAccess(files, () =>
+        executeTool(save, { page: 2 }, { session: browser.session, pageGate }),
+      )
+      return ['early', 'shot'].map((name) =>
+        (files.madeFrom.get(`/out/${name}.png`) ?? []).flatMap((s) => [...s]),
+      )
+    }
+    const { gate } = fakeGate([FILE_A, PHOTO])
+    expect(await madeFrom(FILE_A, gate)).toEqual([
+      [FILE_A, PHOTO],
+      [FILE_A, PHOTO],
+    ])
+    expect(await madeFrom(WEB, gate)).toEqual([[], []])
+    // In Full access nobody looks, so nobody knows.
+    expect(await madeFrom(WEB)).toEqual([['unchecked:'], ['unchecked:']])
   })
 
   it('asks about files in frames that have their own process', async () => {

@@ -192,6 +192,16 @@ async function answer(
     backendNodeId,
   }))
   if (misplaced) return errorResult(`file_chooser: ${misplaced}`)
+  // The browser takes files for a field whose page is gone and drops them.
+  const field = await pageSession.DOM.resolveNode({ backendNodeId }).catch(
+    () => undefined,
+  )
+  if (!field) {
+    await closeChooser(session, tracker, request.pageId)
+    return errorResult(
+      'file_chooser: nothing was sent, because the page or frame that opened this chooser has moved on. Take a new snapshot, then open it again.',
+    )
+  }
   await pageSession.DOM.setFileInputFiles({ files, backendNodeId })
   tracker.takeFileChooser(request.pageId)
   await setIntercept(session, tracker, request.pageId, false)
