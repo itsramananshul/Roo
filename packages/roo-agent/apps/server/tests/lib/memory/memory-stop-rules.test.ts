@@ -47,6 +47,7 @@ function createStore(retrieval: MemoryRetrieval) {
       state.deleted.push(id)
       return true
     },
+    getSummary: async () => null,
     upsertSummary: async () => undefined,
   } as unknown as MemoryStore
   return { store, state }

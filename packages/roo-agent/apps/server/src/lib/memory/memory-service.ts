@@ -109,6 +109,8 @@ export interface MemoryLearnInput {
   assistantMessage: string
   /** The notes the turn was shown; the only legal `supersedes` targets. */
   candidates: MemoryRetrieval
+  /** What is stored about this conversation so far; filled in by `learn`. */
+  previousSummary?: string
 }
 
 export type MemoryExtractor = (
@@ -159,7 +161,7 @@ When the user says to remember something, treat it as an explicit instruction an
 
 If a new note contradicts or replaces an existing note listed under "Existing notes", return the replacement and list the old note id in \`supersedes\`. Otherwise leave \`supersedes\` empty. If the user's message revokes or contradicts an existing note and there is nothing to store instead (for example "keep working, don't stop" against a note telling the assistant to stop), list that note's id in \`retire\`. Never invent ids.
 
-Also return a two-to-three sentence summary of this conversation and a few topic words. The summary replaces the previous summary for this conversation, which may be supplied below.
+Also return a two-to-three sentence summary of this conversation and a few topic words. The summary replaces the previous summary for this conversation, which may be supplied below. You only see the latest message, so carry over what the previous summary says about the rest of the conversation and add what is new; never return a summary of the latest message alone when there is a previous one. The same goes for the topic words.
 
 Return no notes when nothing qualifies; an empty list is the normal case.
 
@@ -196,6 +198,9 @@ function buildExtractionPrompt(input: MemoryLearnInput): string {
     '',
     'Existing notes retrieved for this turn:',
     existing,
+    '',
+    'Previous summary of this conversation:',
+    input.previousSummary ?? '(none)',
     '',
     'User message:',
     input.userMessage.slice(0, 6000),
@@ -462,9 +467,13 @@ export class MemoryService {
       const before = await this.store.getSettings()
       if (!before.notesEnabled && !before.historyEnabled) return
 
+      const previous = before.historyEnabled
+        ? await this.store.getSummary(input.conversationId)
+        : null
+      const request = { ...input, previousSummary: previous?.summary }
       const extraction = this.deps.extract
-        ? await this.deps.extract(input)
-        : await extractWithProvider(input, this.deps.rooId)
+        ? await this.deps.extract(request)
+        : await extractWithProvider(request, this.deps.rooId)
       if (!extraction) return
 
       // The model call can take a while; a switch the user turned off meanwhile
