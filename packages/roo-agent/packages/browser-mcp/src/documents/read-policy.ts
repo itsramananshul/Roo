@@ -32,6 +32,7 @@ import {
   type BrowserOutputFileAccess,
   currentBrowserOutputFileAccess,
 } from '../tools/output-file'
+import { readWindowsDownloadsDir } from './windows-downloads'
 
 export interface DocumentReadScope {
   /**
@@ -63,9 +64,22 @@ export function setDocumentReadScope(
   if (access) scopes.set(access, { ...scope })
 }
 
-/** The browser's default download folder; Chromium uses ~/Downloads on macOS, Windows and Linux. */
-export function getDownloadsDir(): string {
-  return resolve(homedir(), 'Downloads')
+/** Which platform this is and how to ask Windows; tests put stand-ins here. */
+export const downloadsLookup = {
+  platform: process.platform,
+  windowsFolder: readWindowsDownloadsDir,
+}
+
+/**
+ * The browser's default download folder. Chromium uses ~/Downloads on macOS
+ * and Linux; on Windows it is wherever the user moved that folder to.
+ */
+export async function getDownloadsDir(): Promise<string> {
+  const moved =
+    downloadsLookup.platform === 'win32'
+      ? await downloadsLookup.windowsFolder()
+      : undefined
+  return moved ?? resolve(homedir(), 'Downloads')
 }
 
 export function isPathInside(root: string, candidate: string): boolean {
@@ -160,7 +174,7 @@ export async function resolveReadableDocumentPath(
   ) {
     return found('workspace')
   }
-  const downloadsDir = options.downloadsDir ?? getDownloadsDir()
+  const downloadsDir = options.downloadsDir ?? (await getDownloadsDir())
   if (isPathInside(await canonical(downloadsDir), path)) {
     return found('downloads')
   }
