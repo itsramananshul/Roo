@@ -580,6 +580,17 @@ export function isCompanyDetail(concept: Concept): boolean {
  * fill-subjects.ts).
  */
 export function conceptFromText(text: string): TextConcept | undefined {
+  if (concepts.has(text)) return concepts.get(text)
+  const concept = readConcept(text)
+  if (concepts.size > 5000) concepts.clear()
+  concepts.set(text, concept)
+  return concept
+}
+
+/** Every label of a table is looked at several times. */
+const concepts = new Map<string, Readonly<TextConcept> | undefined>()
+
+function readConcept(text: string): TextConcept | undefined {
   const normalized = normalizeLabel(text)
   const best = bestConcept(normalized)
   if (best?.concept !== 'organization' || best.phrase.endsWith('name'))

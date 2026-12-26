@@ -16,7 +16,13 @@
  */
 
 import { parseAmount, parseInvoiceText } from '../documents/invoice'
-import { factSide, factsForSide, fieldSide } from './fill-address-sides'
+import { CELL_BREAK } from '../documents/tables'
+import {
+  factSide,
+  factsForSide,
+  fieldSide,
+  type Side,
+} from './fill-address-sides'
 import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
@@ -27,8 +33,15 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { isFullName } from './fill-names'
 import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
+import {
+  isWritersEmail,
+  isWritersName,
+  type Writer,
+  writerIn,
+} from './fill-row-owners'
 import {
   type About,
   aboutOf,
@@ -38,6 +51,13 @@ import {
   isNameLike,
   sameSubject,
 } from './fill-subjects'
+import {
+  isEmptyField,
+  isOffice,
+  type RowFact,
+  type TableFacts,
+  tableFacts,
+} from './fill-tables'
 import {
   isSomebodyElses,
   KEY_VALUE_LINE,
@@ -61,6 +81,8 @@ export interface Fact {
   value: string
   /** 0..1: how sure we are the value belongs to the key. */
   confidence: number
+  /** About somebody no rule knows: only for a field with the very same label. */
+  sameLabel?: true
   /** Where it came from: "data", "text", "row", "derived from name", ... */
   origin: string
   /** A JSON number: "." can only be its decimal point. */
@@ -254,7 +276,7 @@ type AddFact = (
   value: string,
   confidence: number,
   origin?: string,
-  more?: Pick<Fact, 'written' | 'next'>,
+  more?: Pick<Fact, 'written' | 'next' | 'sameLabel'>,
 ) => void
 
 const PAGE_LINE = /^(?:page|seite) \d+(?: ?(?:\/|of|von) ?\d+)?$/i
@@ -303,11 +325,21 @@ function blockFacts(
   }
 }
 
-/** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
+/** "Postcode: NW1 6XE" on a line of its own. */
+function labelIn(line: string): RowFact[] {
+  const match = KEY_VALUE_LINE.exec(line)
+  if (!match || /^https?$/i.test(match[1])) return []
+  return [{ key: match[1].trim(), value: match[2], last: true }]
+}
+
+/** Labelled lines ("Postcode: NW1 6XE"), table rows and heading blocks. */
 function labelledFacts(
   lines: readonly string[],
+  tables: TableFacts,
   parts: ReadonlyArray<string | undefined>,
   addFact: AddFact,
+  /** Whether amounts count that may be only a part of the total. */
+  anyAmount: boolean,
 ): void {
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]
@@ -326,17 +358,96 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    const match = KEY_VALUE_LINE.exec(line)
-    if (!match || /^https?$/i.test(match[1])) continue
-    const key = match[1].trim()
-    // "Address:" followed by more unlabelled lines is one address.
-    const more =
-      conceptFromText(key)?.concept === 'street-address'
-        ? followingLines(lines, index, 4)
-        : []
-    const next = continuation(lines, index, match[2])
-    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
+    for (const fact of tables.rows.get(index) ?? labelIn(line)) {
+      if (fact.unread || (fact.perhaps && !anyAmount)) continue
+      const { key, value, last, sameLabel } = fact
+      // "Address:" followed by more unlabelled lines is one address.
+      const more =
+        last && conceptFromText(key)?.concept === 'street-address'
+          ? followingLines(lines, index, 4)
+          : []
+      const next = last ? continuation(lines, index, value) : undefined
+      add(key, [value, ...more].join(', '), 0.9, undefined, {
+        next,
+        sameLabel,
+      })
+    }
   }
+}
+
+/**
+ * A match inside one cell of a table row. Phone numbers in two cells next to
+ * each other are two numbers; only a cell that says so itself ("Tel 555 ...")
+ * tells which one counts.
+ */
+function inOneCell(
+  line: string,
+  start: number,
+  text: string,
+  pattern: RegExp,
+): string | undefined {
+  const cells = text.split(/[\t\v]/).map((cell) => cell.trim())
+  // "+44 | 20 7946 0958" is one number.
+  if (
+    cells.length === 1 ||
+    (cells.length === 2 && /^\+\d{1,3}$/.test(cells[0]))
+  )
+    return text
+  const isWhole = (cell: string) => cell.match(pattern)?.[0] === cell
+  const labelled = /[^\t\v]*$/.exec(line.slice(0, start))?.[0].trim()
+  return isWhole(cells[0]) && (labelled || !cells.slice(1).some(isWhole))
+    ? cells[0]
+    : undefined
+}
+
+/** "Bob Smith, 555 ..., bob@example.com" in the form of Ada Lovelace. */
+function startsWithAnother(line: string, writer: Writer): boolean {
+  if (line.length > 200) return false
+  const [name, detail = ''] = line.split(/\s*[,;|\t\v•·]\s*|\s[-–—]\s/)
+  return (
+    isFullName(name) &&
+    (detail.includes('@') || /^\+?[\d\s().-]{7,}$/.test(detail)) &&
+    !isWritersName(name, writer) &&
+    !line.split(/[\s,;|]+/).some((word) => isWritersEmail(word, writer))
+  )
+}
+
+/**
+ * The lines of a form that speak for the office it goes to, up to an empty
+ * one, or for somebody else.
+ */
+function othersLines(
+  lines: readonly string[],
+  tables: TableFacts,
+  writer: Writer,
+): ReadonlySet<number> {
+  let isOffices = false
+  return new Set(
+    lines.flatMap((line, index) => {
+      isOffices =
+        line !== '' &&
+        (isOffices || isOffice(line) || startsWithAnother(line, writer))
+      return isOffices && !tables.rows.has(index) ? [index] : []
+    }),
+  )
+}
+
+/** The writer's name, when a label asks for it. */
+function labelledWriter(
+  lines: readonly string[],
+  parts: ReadonlyArray<string | undefined>,
+): Writer | undefined {
+  const { rows } = tableFacts(lines, undefined, true)
+  const own = lines.flatMap((line, index) =>
+    parts[index] === undefined
+      ? (rows.get(index) ?? labelIn(line)).filter((fact) => !fact.other)
+      : [],
+  )
+  const writer = writerIn({
+    labels: own.map(({ key }) => key),
+    values: own.map(({ value }) => value),
+  })
+  return writer.given || writer.family ? writer : undefined
 }
 
 /**
@@ -345,14 +456,24 @@ function labelledFacts(
  */
 function patternFacts(
   lines: readonly string[],
+  tables: TableFacts,
   parts: ReadonlyArray<string | undefined>,
+  /** Known in a form, which asks for the name with a label. */
+  writer: Writer | undefined,
   add: AddFact,
 ): void {
   const first = lines.findIndex(Boolean)
+  const others = writer ? othersLines(lines, tables, writer) : new Set<number>()
   function* own(pattern: RegExp, only?: RegExp): Generator<string> {
     for (const [index, line] of lines.entries()) {
-      if (parts[index] !== undefined || (only && !only.test(line))) continue
-      for (const { index: start, 0: text } of line.matchAll(pattern)) {
+      if (parts[index] !== undefined || others.has(index)) continue
+      if (only && !only.test(line)) continue
+      const theirs = tables.rows.get(index)?.filter((fact) => fact.other)
+      for (const { index: start, 0: match } of line.matchAll(pattern)) {
+        const text = inOneCell(line, start, match, pattern)
+        // Behind two numbers without a label nothing says whose the next is.
+        if (!text) break
+        if (theirs?.some((fact) => fact.value.includes(text))) continue
         const end = start + text.length
         if (!isSomebodyElses(line, start, end, index === first)) yield text
       }
@@ -372,7 +493,10 @@ function patternFacts(
     add(kind, clean, kind === 'website' ? 0.6 : 0.85, 'text (URL)')
   }
   const name = leadingName(
-    lines.map((line, index) => (parts[index] === undefined ? line : undefined)),
+    lines.map((line, index) => {
+      if (index === first && tables.name) return tables.name
+      return parts[index] === undefined ? line : undefined
+    }),
   )
   if (
     name &&
@@ -415,6 +539,11 @@ function invoiceFacts(text: string, add: AddFact): void {
   add('vendor', invoice.vendor ?? '', 0.7, origin)
 }
 
+/** Whether a text says what its total is, apart from amounts in columns. */
+const statesTotal = (text: string, facts: readonly Fact[]) =>
+  facts.some((fact) => isOwn(fact) && factConcept(fact.key) === 'amount') ||
+  (/\binvoice\b/i.test(text) && parseInvoiceText(text).total !== undefined)
+
 /**
  * Facts from free text (a CV, an invoice, an email, OCR output). Labelled
  * lines ("Postcode: NW1 6XE") are the strongest signal; contact details are
@@ -424,22 +553,23 @@ function invoiceFacts(text: string, add: AddFact): void {
  */
 export function factsFromText(text: string): Fact[] {
   const facts: Fact[] = []
-  const lines = text
+  const seen = new Map<string, Array<Side | undefined>>()
+  const rawLines = text
     .replace(/\r\n?/g, '\n')
+    .replace(/\u00a0/g, ' ')
+    // "\v" is a line break too, but one that "." matches.
+    .replaceAll(CELL_BREAK, '\v')
     .split('\n')
-    .map((line) => line.replace(/\u00a0/g, ' ').trim())
+  const lines = rawLines.map((line) => line.trim())
   const add: AddFact = (key, value, confidence, origin = 'text', more) => {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
     const side = factSide({ key, origin })
-    const known = facts.some((fact) => {
-      if (normalizeLabel(fact.key) !== label) return false
-      // "Bill to" and "Ship to" are two addresses.
-      const other = factSide(fact)
-      return !side || !other || side === other
-    })
-    if (known) return
+    const sides = seen.get(label) ?? []
+    // "Bill to" and "Ship to" are two addresses.
+    if (sides.some((other) => !side || !other || side === other)) return
+    seen.set(label, [...sides, side])
     facts.push({
       key,
       value: clean,
@@ -447,11 +577,15 @@ export function factsFromText(text: string): Fact[] {
       origin,
       ...(more?.written && { written: more.written }),
       ...(more?.next && { next: more.next }),
+      ...(more?.sameLabel && { sameLabel: true as const }),
     })
   }
-  const parts = otherPeopleParts(lines)
-  labelledFacts(lines, parts, add)
-  patternFacts(lines, parts, add)
+  const parts = otherPeopleParts(lines, (at) => isEmptyField(rawLines, at))
+  const writer = labelledWriter(rawLines, parts)
+  const tables = tableFacts(rawLines, writer)
+  labelledFacts(lines, tables, parts, add, false)
+  patternFacts(lines, tables, parts, writer, add)
+  if (!statesTotal(text, facts)) labelledFacts(lines, tables, parts, add, true)
   invoiceFacts(text, add)
   // The lines of a table are no facts, but show what its total may mean.
   return hasUnclearAmountsInText(lines)
@@ -472,6 +606,7 @@ export function factConcept(key: string): Concept | undefined {
 
 /** Whether a fact is about the person filling the form. */
 function isOwn(fact: Fact): boolean {
+  if (fact.sameLabel) return false
   const about = aboutOf(fact.key, true)
   return about.people.length + about.things.length === 0
 }
@@ -749,8 +884,10 @@ function findFact(
     .filter(Boolean)
   const ownField = about.people.length + about.things.length === 0
   const leaf = (fact: Fact) => fact.key.split('.').pop() ?? fact.key
-  const candidates = facts.filter((fact) =>
-    sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
+  const candidates = facts.filter(
+    (fact) =>
+      !fact.sameLabel &&
+      sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
   )
   // "Name" can ask for a person's or a company's name; so can "company.name".
   const otherName = (fact: Fact) => {
@@ -948,9 +1085,18 @@ function entryFor(
       }
     : findFact(field, about, concept, facts, derived)
   if (!found) {
+    // Say so when the document has the detail, but not surely the writer's.
+    const others =
+      concept &&
+      about.people.length + about.things.length === 0 &&
+      facts.find(
+        (fact) => !isOwn(fact) && factConcept(fact.key) === concept.concept,
+      )
     return skipEntry(
       base,
-      'no matching fact',
+      others
+        ? `no matching fact; "${others.key}" seems to be about somebody else`
+        : 'no matching fact',
       concept ? { concept: concept.concept } : {},
     )
   }
