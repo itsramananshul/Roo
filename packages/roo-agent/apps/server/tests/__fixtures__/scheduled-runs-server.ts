@@ -5,14 +5,17 @@
  * browser profiles against it. Usage: bun scheduled-runs-server.ts <dbPath>
  */
 
+import { NOBODY_ANSWERED_TEXT } from '@roo/shared/constants/tool-results'
 import type { UIMessageChunk } from 'ai'
 import { createUIMessageStreamResponse } from 'ai'
 import { Hono } from 'hono'
+import { createAskUserRoutes } from '../../src/api/routes/ask-user'
 import { createChatRoutes } from '../../src/api/routes/chat'
 import { createScheduledJobRunRoutes } from '../../src/api/routes/scheduled-job-runs'
 import { createScheduledJobRoutes } from '../../src/api/routes/scheduled-jobs'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
 import type { Env } from '../../src/api/types'
+import { askUserBroker } from '../../src/lib/ask-user/ask-user-broker'
 import { getDb, initializeDb } from '../../src/lib/db'
 import { scheduledJobs } from '../../src/lib/db/schema'
 import { RunClaims } from '../../src/lib/schedules/run-claims'
@@ -44,6 +47,12 @@ const agents = new Map<
 const app = new Hono<Env>()
 app.route('/scheduled-jobs', createScheduledJobRoutes({ claims }))
 app.route('/scheduled-job-runs', createScheduledJobRunRoutes({ claims }))
+app.route(
+  '/ask-user',
+  createAskUserRoutes({
+    scheduledRunOf: (conversationId) => claims.runIdOfChat(conversationId),
+  }),
+)
 app.post('/chat', async (c) => {
   const body = await c.req.json()
   const { conversationId } = body
@@ -54,6 +63,7 @@ app.post('/chat', async (c) => {
   await conversationRuns.start({
     conversationId,
     messages: [],
+    panelsVisible: false,
     createStream: () =>
       new ReadableStream<UIMessageChunk>({
         start: (controller) => {
@@ -93,6 +103,21 @@ app.post('/test/end', async (c) => {
     agent?.enqueue({ type: 'finish', finishReason: 'stop' })
   }
   agent?.close()
+  return c.json({ ok: true })
+})
+app.post('/test/ask', async (c) => {
+  const { conversationId, question } = await c.req.json()
+  const { answer } = askUserBroker.ask({
+    conversationId,
+    kind: 'question',
+    question,
+  })
+  answer.catch(() => {})
+  return c.json({ ok: true })
+})
+app.post('/test/nobody-answers', async (c) => {
+  const { conversationId } = await c.req.json()
+  await conversationRuns.stop(conversationId, NOBODY_ANSWERED_TEXT)
   return c.json({ ok: true })
 })
 app.post('/test/advance', async (c) => {

@@ -56,6 +56,8 @@ const AnswerSchema = z.object({
 
 export interface AskUserRouteDeps {
   broker?: AskUserBroker
+  /** The scheduled run a chat belongs to, whose result page shows the card. */
+  scheduledRunOf?: (conversationId: string) => string | undefined
 }
 
 function sseFrame(requests: AskUserRequest[]): string {
@@ -64,12 +66,19 @@ function sseFrame(requests: AskUserRequest[]): string {
 
 export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
   const broker = deps.broker ?? askUserBroker
+  const withScheduledRun = (request: AskUserRequest) => {
+    const scheduledRunId =
+      request.conversationId && deps.scheduledRunOf?.(request.conversationId)
+    return scheduledRunId ? { ...request, scheduledRunId } : request
+  }
 
   return new Hono<Env>()
     .get('/pending', zValidator('query', PendingQuerySchema), (c) => {
       c.header('Cache-Control', 'no-store')
       return c.json({
-        requests: broker.list(c.req.valid('query').conversationId),
+        requests: broker
+          .list(c.req.valid('query').conversationId)
+          .map(withScheduledRun),
       })
     })
     .get('/events', (c) => {

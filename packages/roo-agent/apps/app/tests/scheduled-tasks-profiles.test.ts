@@ -104,6 +104,7 @@ class Profile {
   resume = () => this.ask<null>('resume', JOB_ID)
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
+  stop = (runId: string) => this.ask<{ success: boolean }>('stop', runId)
   profileId = () => this.ask<string>('profileId')
   advance = (minutes: number) => this.ask<null>('advance', String(minutes))
 
@@ -477,5 +478,67 @@ describe('a run whose browser profile is gone', () => {
 
     await a.close()
     await runsBecome('failed', 'failed', 'running')
+  })
+})
+
+describe('a scheduled run that asks the user something', () => {
+  const questions = async () =>
+    (
+      await call<{ requests: Array<{ scheduledRunId?: string }> }>(
+        '/ask-user/pending',
+      )
+    ).requests
+
+  async function waitingRun() {
+    await saveJob()
+    const profile = await Profile.open('a')
+    await profile.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    const conversationId = (await chats())[0]?.conversationId ?? ''
+    await call('/test/ask', 'POST', {
+      conversationId,
+      question: 'Which account?',
+    })
+    return { profile, conversationId, runId: (await runs())[0]?.id ?? '' }
+  }
+
+  const expectStopped = async (profile: Profile) => {
+    await runsBecome('failed')
+    expect((await runs())[0]?.error).toBe('Cancelled by user')
+    expect(await questions()).toEqual([])
+    await settle()
+    expect((await profile.alarms()).join()).not.toContain('retry')
+    expect(await profile.notifications()).toEqual([])
+  }
+
+  it('is named with its question, so its result can show it', async () => {
+    const { runId } = await waitingRun()
+    expect(await questions()).toMatchObject([{ scheduledRunId: runId }])
+  })
+
+  it('takes the question back when it is cancelled', async () => {
+    const { profile, runId } = await waitingRun()
+    expect(await profile.stop(runId)).toEqual({ success: true })
+    await expectStopped(profile)
+  })
+
+  it('is not tried again when it is stopped in the side panel', async () => {
+    const { profile, conversationId } = await waitingRun()
+    await fetch(`http://127.0.0.1:${port}/chat/${conversationId}/stop`, {
+      method: 'POST',
+      headers: { Origin: 'chrome-extension://roo' },
+    })
+    await expectStopped(profile)
+  })
+
+  it('says that nobody answered, once, and leaves the task free', async () => {
+    const { profile, conversationId } = await waitingRun()
+    await call('/test/nobody-answers', 'POST', { conversationId })
+    await runsBecome('failed')
+    expect((await runs())[0]?.result).toStartWith('Nobody answered')
+    expect(await questions()).toEqual([])
+    await until(async () => (await profile.notifications()).length === 1)
+    expect((await profile.alarms()).join()).not.toContain('retry')
   })
 })

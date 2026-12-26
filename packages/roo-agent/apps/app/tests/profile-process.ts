@@ -31,7 +31,9 @@ globalThis.Date = class extends RealDate {
 } as DateConstructor
 
 type AlarmListener = (alarm: { name: string }) => unknown
+type MessageListener = (message: unknown, sender: unknown) => unknown
 const alarmListeners: AlarmListener[] = []
+const messageListeners: MessageListener[] = []
 const startupListeners: Array<() => unknown> = []
 const notifications: string[] = []
 const event = { addListener: () => {}, removeListener: () => {} }
@@ -61,7 +63,10 @@ const fakeChrome = {
   runtime: {
     id: 'roo',
     getURL: (path: string) => path,
-    onMessage: event,
+    onMessage: {
+      addListener: (fn: MessageListener) => messageListeners.push(fn),
+      removeListener: () => {},
+    },
     onStartup: {
       addListener: (fn: () => unknown) => startupListeners.push(fn),
     },
@@ -102,6 +107,14 @@ const fakeChrome = {
 }
 Object.assign(globalThis, { chrome: fakeChrome, browser: fakeChrome })
 
+// The server only lets Roo's own pages stop a run; a browser says who asks.
+const plainFetch = globalThis.fetch
+globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  const headers = new Headers(init?.headers)
+  headers.set('Origin', 'chrome-extension://roo')
+  return plainFetch(input, { ...init, headers })
+}) as typeof fetch
+
 const { createConversationPanelBroker } = await import(
   '@/lib/browser/conversationPanelBroker.browser'
 )
@@ -132,6 +145,13 @@ async function toggleJob(jobId: string, enabled: boolean): Promise<void> {
   await toggle?.(jobId, enabled)
 }
 
+/** Asks the background as the Scheduled tasks page does. */
+async function fromPage(type: string, data: unknown): Promise<unknown> {
+  const request = { id: 1, type, data, timestamp: Date.now() }
+  const answers = messageListeners.map((listen) => listen(request, {}))
+  return ((await answers.find(Boolean)) as { res: unknown }).res
+}
+
 void createConversationPanelBroker().start()
 await scheduledJobRuns()
 
@@ -150,6 +170,9 @@ process.on(
     }
     if (message.op === 'pause') await toggleJob(message.name ?? '', false)
     if (message.op === 'resume') await toggleJob(message.name ?? '', true)
+    if (message.op === 'stop') {
+      result = await fromPage('cancelScheduledJobRun', { runId: message.name })
+    }
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications

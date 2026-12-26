@@ -21,6 +21,8 @@ import {
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+import { useScheduledRunQuestions } from '@/modules/ask-user/ask-user.hooks'
+import { AskUserCard } from '@/screens/sidepanel/index/AskUserCard'
 import { MessageResponse } from './message'
 
 dayjs.extend(duration)
@@ -44,6 +46,28 @@ function formatDuration(startedAt: string, completedAt?: string): string {
   const secs = d.seconds()
   if (mins === 0) return `${secs} seconds`
   return `${mins}m ${secs}s`
+}
+
+const NO_RESULT = (
+  <div className="rounded-lg border border-border bg-muted/50 p-4 text-muted-foreground text-sm">
+    No result available
+  </div>
+)
+
+/** A run that is still going: what it asks the user, if it waits for that. */
+const RunningRun: FC<{ run: ScheduledJobRun }> = ({ run }) => {
+  const questions = useScheduledRunQuestions(run)
+  if (questions.length === 0) return NO_RESULT
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-muted-foreground text-sm">
+        This task is waiting for your answer.
+      </p>
+      {questions.map((request) => (
+        <AskUserCard key={request.id} request={request} />
+      ))}
+    </div>
+  )
 }
 
 export const RunResultDialog: FC<RunResultDialogProps> = ({
@@ -97,10 +121,10 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
             <div className="prose prose-sm dark:prose-invert [&_[data-streamdown='code-block']]:!w-full [&_[data-streamdown='table-wrapper']]:!w-full max-w-none break-words rounded-lg border border-border bg-muted/50 p-4 [&_[data-streamdown='table-wrapper']]:overflow-x-auto">
               <MessageResponse>{run.result}</MessageResponse>
             </div>
+          ) : run.status === 'running' ? (
+            <RunningRun run={run} />
           ) : (
-            <div className="rounded-lg border border-border bg-muted/50 p-4 text-muted-foreground text-sm">
-              No result available
-            </div>
+            NO_RESULT
           )}
         </ScrollArea>
 
