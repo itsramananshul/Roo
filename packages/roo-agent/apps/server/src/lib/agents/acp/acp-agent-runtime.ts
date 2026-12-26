@@ -996,6 +996,7 @@ export class AcpAgentRuntime {
     const isTakenOver = () => this.scheduled.get(sessionKey) !== turn
     await turn.started
     if (isTakenOver()) return
+    this.permissions.forget(sessionKey)
     this.endAfterStop(agentId, conversationId)
     await this.evicting.get(sessionKey)
     if (isTakenOver()) return

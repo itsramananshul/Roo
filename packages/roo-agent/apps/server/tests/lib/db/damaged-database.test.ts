@@ -1139,7 +1139,7 @@ function tablesOf(sqlite: Database) {
 function fillEveryTable(sqlite: Database): void {
   sqlite.exec('PRAGMA foreign_keys = OFF')
   const isList =
-    /messages|tags|topics|domains|hosts|headers|args|calls|input|steps|json|days/
+    /messages|tags|topics|domains|hosts|headers|args|calls|input|steps|json|days|notices/
   for (const { name, columns } of tablesOf(sqlite)) {
     for (let row = 2; row <= 4; row += 1) {
       const values = columns.map((column) => {
