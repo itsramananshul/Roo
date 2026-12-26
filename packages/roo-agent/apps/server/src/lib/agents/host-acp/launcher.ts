@@ -260,7 +260,7 @@ function resolveCustomSpawnCommand(
   if (platform !== 'win32') {
     return {
       // `env` resolves the command on the PATH given here.
-      argv: hasEnv ? ['/usr/bin/env', ...baseArgv] : baseArgv,
+      argv: hasEnv ? ['/usr/bin/env', ...envOperands(baseArgv)] : baseArgv,
       source: 'custom',
       ...(hasEnv ? { env: spawnEnv } : {}),
     }
@@ -338,6 +338,28 @@ const ENVIRONMENT_LAUNCHER_SOURCE = [
   "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))",
 ].join(';')
 
+/** A leading `NAME=value` word. A path such as `/my=dir/agent` is not one. */
+const ENV_ASSIGNMENT = /^[^/=]+=/
+
+/**
+ * `argv` as `env` must get it. `env` takes every leading word with a "=" for a
+ * value to set, a program path too, and prints the whole environment when no
+ * program is left. `nice -n 0` changes nothing, runs its first word whatever
+ * it holds, and exits like `env` when that program cannot be started.
+ */
+function envOperands(argv: string[]): string[] {
+  const first = argv.findIndex((word) => !ENV_ASSIGNMENT.test(word))
+  const program = first === -1 ? argv.length - 1 : first
+  if (!argv[program]?.includes('=')) return argv
+  return [
+    ...argv.slice(0, program),
+    '/usr/bin/nice',
+    '-n',
+    '0',
+    ...argv.slice(program),
+  ]
+}
+
 function withSpawnEnvironment(
   argv: string[],
   env: Record<string, string>,
@@ -350,7 +372,11 @@ function withSpawnEnvironment(
   )
   if (entries.length === 0 && !windowsVerbatimArguments) return argv
   if (platform !== 'win32') {
-    return ['env', ...entries.map(([key, value]) => `${key}=${value}`), ...argv]
+    return [
+      'env',
+      ...entries.map(([key, value]) => `${key}=${value}`),
+      ...envOperands(argv),
+    ]
   }
   const payload = Buffer.from(
     JSON.stringify({ argv, env, windowsVerbatimArguments }),

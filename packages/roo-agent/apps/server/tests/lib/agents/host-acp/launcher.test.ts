@@ -3,11 +3,16 @@
  * Copyright 2025 BrowserOS
  */
 
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
-import { dirname } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
-import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
+import {
+  type ResolveAcpSpawnCommandInput,
+  resolveAcpSpawnCommand,
+} from '../../../../src/lib/agents/host-acp/launcher'
 
 const FAKE_BUN_PATH = '/Volumes/Roo/bin/third_party/bun'
 const WINDOWS_BUN_PATH =
@@ -543,3 +548,76 @@ describe('resolveAcpSpawnCommand (custom)', () => {
     expect(out.env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin' })
   })
 })
+
+/** `env` reads a leading word with "=" as a value to set, not as a program. */
+describe.skipIf(process.platform === 'win32')(
+  'resolveAcpSpawnCommand (program paths with "=")',
+  () => {
+    let dir: string
+    let program: string
+
+    beforeEach(() => {
+      dir = join(mkdtempSync(join(tmpdir(), 'roo-launcher-')), 'my=dir')
+      program = join(dir, 'agent')
+      mkdirSync(dir)
+      writeFileSync(program, '#!/bin/sh\necho "ran $AGENT_KEY $*"\n', {
+        mode: 0o755,
+      })
+    })
+    afterEach(() => rmSync(join(dir, '..'), { recursive: true }))
+
+    /** Runs the command for real, in an environment that holds only fakes. */
+    function run(
+      input: Partial<ResolveAcpSpawnCommandInput> &
+        Pick<ResolveAcpSpawnCommandInput, 'agentType'>,
+    ) {
+      const { argv, env } = resolveAcpSpawnCommand({
+        env: { PATH: '/usr/bin:/bin' },
+        platform: process.platform,
+        spawnEnv: { AGENT_KEY: 'fake-key' },
+        resolveLoginShellPath: noLoginPath,
+        ...input,
+      })
+      const child = spawnSync(argv[0] as string, argv.slice(1), {
+        env: { PATH: '/usr/bin:/bin', ...env },
+        encoding: 'utf8',
+      })
+      return { status: child.status, stdout: child.stdout }
+    }
+
+    it('runs a custom agent', () => {
+      expect(
+        run({ agentType: 'custom', customCommand: `"${program}" acp --a=b` }),
+      ).toEqual({ status: 0, stdout: 'ran fake-key acp --a=b\n' })
+    })
+
+    it('runs a custom agent after values set in its command', () => {
+      expect(
+        run({
+          agentType: 'custom',
+          customCommand: `AGENT_KEY=other "${program}" acp`,
+        }),
+      ).toEqual({ status: 0, stdout: 'ran other acp\n' })
+    })
+
+    it('runs a built-in agent through a bundled Bun', () => {
+      const out = run({
+        agentType: 'claude',
+        resolveBundledBun: () => program,
+        resolveInstalledCli: noInstalledCli,
+      })
+      expect(out.status).toBe(0)
+      expect(out.stdout).toStartWith('ran fake-key x --bun')
+    })
+
+    it.each(['"/no/my=dir/agent"', 'my=agent'])(
+      'reports %s as not found and prints no environment',
+      (customCommand) => {
+        expect(run({ agentType: 'custom', customCommand })).toEqual({
+          status: 127,
+          stdout: '',
+        })
+      },
+    )
+  },
+)
