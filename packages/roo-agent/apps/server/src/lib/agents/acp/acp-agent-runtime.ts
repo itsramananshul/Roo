@@ -632,6 +632,18 @@ export class AcpAgentRuntime {
     return true
   }
 
+  /**
+   * Closes a conversation that was just stopped for good. Closing does not end
+   * a process whose prompt is still open, so this waits until the agent has
+   * acknowledged the stop or was killed for ignoring it.
+   */
+  async closeAfterStop(agentId: string, conversationId: string): Promise<void> {
+    const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    await this.sessions.get(sessionKey)?.unwinding
+    await this.close(agentId, conversationId)
+    await this.evicting.get(sessionKey)
+  }
+
   async closeAllForAgent(
     agentId: string,
     options: { discardPersistentState?: boolean } = {},

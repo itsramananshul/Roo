@@ -37,6 +37,7 @@ function deps(
   const calls: AcpAgentStreamInput[] = []
   const warmCalls: Array<Record<string, unknown>> = []
   const close = mock(async () => true)
+  const closeAfterStop = mock(async () => {})
   const leases: Array<{
     token: string
     readOnly: boolean
@@ -75,6 +76,7 @@ function deps(
       warmCalls.push(input)
     },
     close,
+    closeAfterStop,
   }
   const conversationStore = {
     get: mock(async () => null),
@@ -126,7 +128,15 @@ function deps(
     acpRuntime: acpRuntime as never,
     conversationStore: conversationStore as never,
   })
-  return { calls, close, leases, service, conversationStore, warmCalls }
+  return {
+    calls,
+    close,
+    closeAfterStop,
+    leases,
+    service,
+    conversationStore,
+    warmCalls,
+  }
 }
 
 describe('ChatService ACP dispatch', () => {
@@ -296,6 +306,29 @@ describe('ChatService ACP dispatch', () => {
       discardPersistentState: true,
     })
     expect(fixture.service.isAcpSession(conversationId)).toBe(false)
+  })
+
+  it('ends the agent of a stopped scheduled run and keeps its chat', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'hello',
+        isScheduledTask: true,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+
+    await fixture.service.endRun(conversationId)
+    expect(fixture.closeAfterStop.mock.calls).toEqual([
+      [AGENT_ID, conversationId],
+    ] as never)
+    expect(fixture.close).not.toHaveBeenCalled()
+    expect(fixture.service.isAcpSession(conversationId)).toBe(true)
   })
 
   it('returns conflict when the ACP conversation is already running', async () => {

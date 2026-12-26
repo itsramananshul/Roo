@@ -571,3 +571,87 @@ describe('a run that comes due while the last one is still going', () => {
     await chatCount(2)
   })
 })
+
+describe('stopping a scheduled run', () => {
+  const hourly = { scheduleType: 'hourly', scheduleInterval: 1 }
+  const endedChats = () => call<string[]>('/test/ended-chats')
+  const chatIds = async () => (await chats()).map((chat) => chat.conversationId)
+
+  it('ends the work of the agent, and no retry follows', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    const [run] = await runs()
+    expect(await a.stop(run?.id ?? '')).toEqual({ success: true })
+    expect(await endedChats()).toEqual(await chatIds())
+    await runsBecome('failed')
+    expect((await runs())[0]?.error).toBe('Cancelled by user')
+    await settle()
+    expect((await a.alarms()).join()).not.toContain('retry')
+    expect(await a.notifications()).toEqual([])
+
+    // The next one runs at its time, without the old one beside it.
+    await advance(60, a)
+    await a.fireDue()
+    await chatCount(2)
+    expect(await endedChats()).toHaveLength(1)
+  })
+
+  it('ends an agent that was only just being started', async () => {
+    await saveJob()
+    await call('/test/delay-chats', 'POST', { ms: 500 })
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await runsBecome('running')
+    await a.stop((await runs())[0]?.id ?? '')
+    await runsBecome('failed')
+    await Bun.sleep(700)
+    expect(await endedChats()).toEqual(await chatIds())
+    expect(await chats()).toHaveLength(1)
+  })
+
+  it('happens when its task is deleted, in whatever profile it runs', async () => {
+    await saveJob({ maxRetries: 0 })
+    await saveJob({}, 'job-2')
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue('job-2')
+    await chatCount(2)
+    await call(`/scheduled-jobs/${JOB_ID}`, 'DELETE')
+    const first = (await chatIds()).slice(0, 1)
+    await until(async () => (await endedChats()).length > 0)
+    await settle()
+    expect(await endedChats()).toEqual(first)
+    // Nobody wants to hear that a deleted task failed.
+    expect(await a.notifications()).toEqual([])
+    expect((await a.alarms()).join()).not.toContain('retry')
+  })
+
+  it('happens when its task is deleted while the agent is being started', async () => {
+    await saveJob()
+    await call('/test/delay-chats', 'POST', { ms: 500 })
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await runsBecome('running')
+    await call(`/scheduled-jobs/${JOB_ID}`, 'DELETE')
+    await until(async () => (await chats()).length > 0)
+    await until(async () => (await endedChats()).length > 0)
+    expect(await endedChats()).toEqual(await chatIds())
+  })
+
+  it('does not happen when the profile closes', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await a.close()
+    await runsBecome('failed')
+    await b.fireNext('watch')
+    await runsBecome('running')
+    expect(await endedChats()).toEqual([])
+  })
+})

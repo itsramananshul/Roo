@@ -82,7 +82,10 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     runs: dbScheduledJobRunStore,
     isChatRunning: (conversationId) =>
       conversationRuns.getSnapshot(conversationId)?.status === 'running',
+    endChat: async (conversationId) =>
+      (await endRun?.(conversationId)) ?? false,
   })
+  let endRun: ((conversationId: string) => Promise<boolean>) | undefined
   // Deleting a conversation from History runs the chat service's own
   // cleanup, so its run stops and is not resumed after a restart.
   let cleanUpConversation:
@@ -175,6 +178,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       acpRuntime,
       conversationRuns,
       scheduledRunClaims,
+      registerRunEnd: (end) => {
+        endRun = end
+      },
       registerStartupTask: deps.registerStartupTask,
       registerConversationCleanup: (cleanup) => {
         cleanUpConversation = cleanup

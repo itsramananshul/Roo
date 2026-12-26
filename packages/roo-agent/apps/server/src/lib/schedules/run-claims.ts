@@ -8,6 +8,9 @@ import { logger } from '../logger'
 import type { ScheduledJobRunStore } from './run-store'
 import type { ScheduledJobStore } from './schedule-store'
 
+/** How long a deleted job's run may take to start the chat that is to end. */
+const CHAT_START_WAIT_MS = 60_000
+
 /** How long a background worker may be disconnected before its runs count as dead. */
 const RECONNECT_GRACE_MS = 10_000
 /** How long the profile that owes a retry has it to itself. */
@@ -104,6 +107,8 @@ interface RunClaimsDeps {
   runs: Pick<ScheduledJobRunStore, 'get' | 'upsert'>
   /** Whether the agent is still at work in a chat, even with nobody reading. */
   isChatRunning?: (conversationId: string) => boolean
+  /** Ends the work of the agent in a chat; false when there was none. */
+  endChat?: (conversationId: string) => Promise<boolean>
   now?: () => number
   reconnectGraceMs?: number
 }
@@ -223,8 +228,35 @@ export class RunClaims {
     return [...this.live.keys()]
   }
 
-  forgetJob(jobId: string): void {
+  /** Forgets a deleted job and ends its runs, which nobody could stop now. */
+  endJob(jobId: string): void {
+    const ended: RunIdentity[] = []
+    for (const { run, state } of this.slotsOf(jobId).values()) {
+      if (state === 'lost') ended.push(run)
+    }
+    for (const live of this.live.values()) {
+      if (live.jobId === jobId) ended.push(live.run)
+    }
     this.occurrences.delete(jobId)
+    for (const run of ended) {
+      this.endRun(run).catch((error) =>
+        logger.warn('Could not end a run of a deleted scheduled job', {
+          jobId,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+      )
+    }
+  }
+
+  /** A live run may not have reached its chat yet, so this waits for it. */
+  private async endRun({ runId, conversationId }: RunIdentity): Promise<void> {
+    const { endChat } = this.deps
+    if (!endChat) return
+    const giveUpAt = Date.now() + CHAT_START_WAIT_MS
+    while (!(await endChat(conversationId))) {
+      if (!this.live.has(runId) || Date.now() > giveUpAt) return
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
   }
 
   private decide(claim: RunClaim, home: string | null): ClaimAnswer {

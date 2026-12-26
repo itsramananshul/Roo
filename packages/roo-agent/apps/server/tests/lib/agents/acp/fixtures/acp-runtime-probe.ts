@@ -17,6 +17,8 @@
  *   now"), then a second turn runs.
  * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
  *   second turn starts right away.
+ * - `stop-close`: the first turn is stopped and its conversation closed at
+ *   once, as for a scheduled run that is stopped.
  * - `one`: a single turn, read to its end.
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
@@ -178,6 +180,9 @@ try {
   } else if (plan === 'stop') {
     turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
     turns.push(await turn('two'))
+  } else if (plan === 'stop-close') {
+    turns.push(await turn('one', { abortAfterMs: 1_000, stop: true }))
+    await runtime.closeAfterStop('fake', 'c1')
   } else if (plan === 'switch-mode') {
     turns.push(await turn('one', { accessMode: 'full' }))
     turns.push(await turn('two', { accessMode: 'full' }))

@@ -100,6 +100,26 @@ describe('AcpAgentRuntime with an agent that stops responding', () => {
     expect(second?.chunks).toContain('text:turn 2: done')
   }, 60_000)
 
+  it.each([
+    ['ignores the cancel', 'stuck'],
+    ['is in the middle of a tool call', 'tool'],
+  ])(
+    'leaves no process behind when a stopped conversation is closed while the agent %s',
+    async (_name, scenario) => {
+      const result = await probe(scenario, 'stop-close', {
+        PROBE_GRACE_MS: '500',
+        PROBE_CHILD: '98761',
+        // Gone when the close is through, not some time later.
+        PROBE_SETTLE_MS: '0',
+      })
+      expect(result.error).toBeUndefined()
+      expect(result.launches).toBe(1)
+      expect(result.alive).toBe(0)
+      expect(result.orphans).toBe(0)
+    },
+    60_000,
+  )
+
   it('nudges a silent agent and continues the same turn', async () => {
     // acpx drains session updates for a moment after a reply, so the stall
     // window stays above that drain.

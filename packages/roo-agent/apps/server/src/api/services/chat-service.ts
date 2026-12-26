@@ -156,6 +156,11 @@ import {
 } from './turn-chain'
 import { noteLegacyChatMode } from './unified-mode'
 
+type ChatAcpRuntime = Pick<
+  AcpAgentRuntime,
+  'stream' | 'close' | 'closeAfterStop' | 'warm'
+>
+
 export interface ChatServiceDeps {
   sessionStore: SessionStore
   klavis?: KlavisService
@@ -167,7 +172,7 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+  acpRuntime?: ChatAcpRuntime
   conversationStore?: Pick<ConversationStore, 'get' | 'save'>
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
@@ -214,9 +219,7 @@ export interface RunRecoveryResult {
 
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
-  private acpRuntime:
-    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
-    | undefined
+  private acpRuntime: ChatAcpRuntime | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
   private readonly acpToolLeases = new Map<
@@ -922,6 +925,25 @@ export class ChatService {
     // Stop is an explicit "not now": an active goal must not silently resume
     // on the next, possibly unrelated, message. It waits to be resumed.
     if (stopped) pauseGoal(conversationId)
+    return stopped
+  }
+
+  /**
+   * Stops a run nobody will continue, such as a scheduled one, and resolves
+   * once its agent is gone. False when nothing was running.
+   */
+  async endRun(conversationId: string): Promise<boolean> {
+    const stopped = await this.stop(conversationId)
+    const agentId = this.acpConversationAgents.get(conversationId)
+    if (agentId) {
+      await this.getAcpRuntime().closeAfterStop(agentId, conversationId)
+    }
+    const session = this.deps.sessionStore.get(conversationId)
+    if (stopped && session?.scheduledPageId !== undefined) {
+      const pageId = session.scheduledPageId
+      session.scheduledPageId = undefined
+      this.closeScheduledPage(pageId, conversationId)
+    }
     return stopped
   }
 
@@ -2153,7 +2175,7 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
+  private getAcpRuntime(): ChatAcpRuntime {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,
