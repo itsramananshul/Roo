@@ -1,3 +1,4 @@
+import { open } from 'node:fs/promises'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { type CallBudget, startCallBudget } from '../call-budget'
 import {
@@ -6,6 +7,7 @@ import {
   type ToolContext,
   throwIfAborted,
 } from '../framework'
+import { ownFile } from '../own-file'
 import { guardedFetch, readText } from '../stall-guard'
 import { pageFetch, waitForSettle } from '../web-read/page-access'
 import {
@@ -39,11 +41,13 @@ import {
   discoverCaptionFilesExpression,
   PCM_SAMPLE_RATE,
   pullPcmExpression,
+  pushFileExpression,
   type RecordStartResult,
   type RecordStatus,
   type RecordStopResult,
   readTextTrackExpression,
   recordingStatusExpression,
+  releaseFileExpression,
   releasePcmExpression,
   startRecordingExpression,
   stopRecordingExpression,
@@ -62,6 +66,7 @@ import { openMutedTab } from './workspace'
  *   then the audio, recognized on this machine
  *     file URL / Blob           -> fetched with the page's session, decoded
  *                                  by Web Audio faster than real time
+ *                                  (Roo's own files are read from disk)
  *     MediaSource / HLS / other -> recorded while the element plays muted
  *                                  (real time divided by `speed`)
  *
@@ -78,6 +83,8 @@ export const TRANSCRIPT_LIMITS = {
   MAX_RECORD_SECONDS: 20 * 60,
   /** Target media seconds per recognized segment (one timestamp each). */
   SEGMENT_SECONDS: 30,
+  /** Bytes of one of Roo's own files handed to the page per evaluate. */
+  PUSH_BYTES: 3 * 1024 * 1024,
   /** Samples pulled from the page per evaluate (one minute, ~2.6 MB base64). */
   PULL_SAMPLES: PCM_SAMPLE_RATE * 60,
   /** A recording whose video time stops moving this long is ended. */
@@ -366,6 +373,29 @@ export const SPEECH_PCM: PcmFormat = {
   channels: 1,
 }
 
+/** Hands the page a file from disk, a part at a time. */
+async function pushFile(
+  session: ProtocolApi,
+  path: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const file = await open(path)
+  try {
+    const part = Buffer.alloc(TRANSCRIPT_LIMITS.PUSH_BYTES)
+    for (let first = true; ; first = false) {
+      throwIfAborted(signal)
+      const { bytesRead } = await file.read(part, 0, part.length)
+      if (bytesRead === 0) return
+      await evalPage(
+        session,
+        pushFileExpression(part.toString('base64', 0, bytesRead), first),
+      )
+    }
+  } finally {
+    await file.close()
+  }
+}
+
 /** Decodes [from, to) of a media file in `session`'s page. */
 export async function decodeIn(
   session: ProtocolApi,
@@ -375,17 +405,28 @@ export async function decodeIn(
   signal?: AbortSignal,
   format: PcmFormat = SPEECH_PCM,
 ): Promise<{ result: DecodeResult; audio?: CapturedAudio }> {
-  const result = await evalPage<DecodeResult>(
-    session,
-    decodeAudioExpression({
-      url,
-      from,
-      to,
-      maxBytes: TRANSCRIPT_LIMITS.MAX_DECODE_BYTES,
-      sampleRate: format.sampleRate,
-      channels: format.channels,
-    }),
-  )
+  const own = await ownFile(url)
+  if (own && own.size > TRANSCRIPT_LIMITS.MAX_DECODE_BYTES) {
+    return { result: { ok: false, bytes: own.size, error: 'too large' } }
+  }
+  let result: DecodeResult
+  try {
+    if (own) await pushFile(session, own.path, signal)
+    result = await evalPage<DecodeResult>(
+      session,
+      decodeAudioExpression({
+        url,
+        from,
+        to,
+        maxBytes: TRANSCRIPT_LIMITS.MAX_DECODE_BYTES,
+        sampleRate: format.sampleRate,
+        channels: format.channels,
+        pushed: own !== undefined,
+      }),
+    )
+  } finally {
+    if (own) await evalPage(session, releaseFileExpression()).catch(() => {})
+  }
   if (!result.ok || !result.samples) return { result }
   const pcm = await pullPcm(session, result.samples, signal)
   // The audio track may end before the video does (or before `to`): reaching
