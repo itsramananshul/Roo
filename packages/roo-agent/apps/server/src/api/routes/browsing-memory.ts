@@ -167,8 +167,9 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
       return c.json({ query: q, pages })
     })
     .delete('/pages', async (c) => {
-      const deleted = await store.deleteAll()
+      // First, so a page being read right now is not saved after the delete.
       capturer.reset()
+      const deleted = await store.deleteAll()
       const siteRecipesDeleted = await siteRecipes.clearAll()
       return c.json({ deleted, siteRecipesDeleted })
     })
