@@ -488,9 +488,8 @@ describe('compaction E2E: convergence', () => {
 
     const result = await prepareStep({ messages, steps: [] as StepsStub })
 
-    expect(result.messages.length).toBe(2)
-    expect(result.messages[0]).toEqual(messages[0])
-    expect(result.messages[1]).toEqual(messages[2])
+    // The request being worked on, not the old one that is as large.
+    expect(result.messages).toEqual([messages[2]])
   })
 
   it('reaches a fixed point after one pass', async () => {

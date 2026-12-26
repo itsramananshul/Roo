@@ -227,7 +227,13 @@ export class AiSdkAgent {
     private currentPage: CurrentPage,
     /** URLs of the custom MCP servers this agent has no tools of. */
     readonly missingMcpServers: readonly string[],
+    private turn: { messages: number },
   ) {}
+
+  /** How many user messages at the end of the chat the next turn works on. */
+  set turnMessages(count: number) {
+    this.turn.messages = count
+  }
 
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
   get toolNames(): Set<string> {
@@ -450,8 +456,10 @@ export class AiSdkAgent {
       // Configure compaction for context window management
       // A fitted request is budgeted from what is really sent: the system
       // prompt and the fitted tool schemas take most of an 8K window.
+      const turn = { messages: 1 }
       const compactionPrepareStep = createCompactionPrepareStep({
         contextWindow,
+        turnMessages: () => turn.messages,
         ...(fitted.fitted
           ? {
               overheadTokens: Math.ceil(
@@ -511,6 +519,7 @@ export class AiSdkAgent {
         new Set(Object.keys(agentTools)),
         currentPage,
         [...(config.skipMcpServers ?? []), ...customMcp.unavailable],
+        turn,
       )
       clientsTransferred = true
       return result
