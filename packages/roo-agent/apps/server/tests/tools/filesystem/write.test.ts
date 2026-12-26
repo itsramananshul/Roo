@@ -34,6 +34,14 @@ describe('filesystem_write', () => {
     expect(content).toBe('hello world')
   })
 
+  it('does not write outside through a link to a missing file', async () => {
+    const outside = `${tmpDir}-outside.txt`
+    await symlink(outside, join(tmpDir, 'link.txt'))
+    const result = await exec({ path: 'link.txt', content: 'escaped' })
+    expect(result.isError).toBe(true)
+    expect(await Bun.file(outside).exists()).toBe(false)
+  })
+
   it('overwrites an existing file', async () => {
     const filePath = join(tmpDir, 'exists.txt')
     await Bun.write(filePath, 'old content')
