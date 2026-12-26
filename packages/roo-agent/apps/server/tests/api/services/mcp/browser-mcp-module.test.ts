@@ -718,16 +718,32 @@ describe('BrowserMcpModule', () => {
       }
     })
 
+    it('goes on at once when the mode changes to Full access', async () => {
+      for (const change of [
+        (call: ReturnType<typeof openTab>) =>
+          call.browserMcp.setAccessMode(call.conversationId, 'full'),
+        (call: ReturnType<typeof openTab>) =>
+          call.lease.updateTurn?.({ accessMode: 'full' }),
+      ]) {
+        const call = openTab({ accessMode: 'auto' }, FILE)
+        expect(await call.question()).toBeDefined()
+        change(call)
+        expect((await call.result).isError).toBeUndefined()
+        expect(await call.question()).toBeUndefined()
+        expect(await call.opened()).toBe(true)
+      }
+    })
+
     it('asks before a script reaches the server in Auto and Manual', async () => {
       const code = `return typeof Bun`
-      for (const pageAccessMode of ['auto', 'manual', 'full'] as const) {
+      for (const accessMode of ['auto', 'manual', 'full'] as const) {
         const { browserMcp, runs } = moduleFixture()
         const conversationId = crypto.randomUUID()
         const lease = browserMcp.createLease({
           conversationId,
           readOnly: false,
           outputFileAccess: createBrowserOutputFileAccess(),
-          pageAccessMode,
+          accessMode,
         })
         runs.start(conversationId, 'run-1')
         const { run } = inspect(
@@ -736,7 +752,7 @@ describe('BrowserMcpModule', () => {
         const result = run.handler({ code })
         await Bun.sleep(20)
         const [question] = askUserBroker.list(conversationId)
-        if (pageAccessMode === 'full') {
+        if (accessMode === 'full') {
           expect(question).toBeUndefined()
           expect((await result).isError).toBeUndefined()
           continue

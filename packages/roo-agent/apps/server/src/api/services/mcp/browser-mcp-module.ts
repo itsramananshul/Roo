@@ -200,7 +200,7 @@ export class BrowserMcpModule {
       },
       updateTurn: (turn) => {
         if (this.leases.get(record.token) !== record) return
-        record.accessMode = turn.accessMode
+        this.applyAccessMode(record, turn.accessMode)
         record.workspaceDir = turn.workspaceDir
         if (turn.userRequest !== undefined) {
           record.userRequest = turn.userRequest
@@ -218,6 +218,29 @@ export class BrowserMcpModule {
         }
       },
     }
+  }
+
+  /**
+   * The user picked another access mode, perhaps while a run is going. It
+   * holds for the pages of the step under way too: a question it was waiting
+   * on is answered by Full access.
+   */
+  setAccessMode(conversationId: string, accessMode: ChatAccessMode): void {
+    for (const lease of this.leases.values()) {
+      if (lease.conversationId === conversationId) {
+        this.applyAccessMode(lease, accessMode)
+      }
+    }
+  }
+
+  private applyAccessMode(
+    lease: LeaseRecord,
+    accessMode: ChatAccessMode | undefined,
+  ): void {
+    lease.accessMode = accessMode
+    this.pageAccess
+      .get(lease.outputFileAccess)
+      ?.setFullAccess((accessMode ?? 'full') === 'full')
   }
 
   /** Validates transport admission; tool dispatch never rechecks this token. */
@@ -378,7 +401,7 @@ export class BrowserMcpModule {
     }
   }
 
-  /** Asks before Roo's own pages and local files, except in Full access. */
+  /** Asks before Roo's own pages, local files and scripts, except in Full access. */
   private pageGate(lease: LeaseRecord, run: ActiveConversationRun) {
     if ((lease.accessMode ?? 'full') === 'full') return undefined
     let access = this.pageAccess.get(lease.outputFileAccess)
@@ -386,6 +409,7 @@ export class BrowserMcpModule {
       access = new PageAccess()
       this.pageAccess.set(lease.outputFileAccess, access)
     }
+    access.setFullAccess(false)
     return access.gate({
       conversationId: lease.conversationId,
       runId: run.runId,
