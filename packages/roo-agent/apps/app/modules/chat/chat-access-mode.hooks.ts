@@ -72,6 +72,8 @@ interface OwnMode {
   picked?: boolean
   /** Picked here, and the server has not confirmed it yet. */
   unconfirmed?: boolean
+  /** The modes this view gave the chat before, which the server may still have. */
+  replaces?: ReadonlySet<ChatAccessMode>
 }
 
 /** A question to the server for the mode of one chat, asked before a send. */
@@ -85,6 +87,16 @@ export interface AccessModeQuestion {
   }>
   /** Ends the wait for the server, when it is shared with other questions. */
   limit?: AbortSignal
+}
+
+/** Waits for `work`, but no longer than until `limit`. */
+function withinLimit(work: Promise<void>, limit?: AbortSignal): Promise<void> {
+  if (!limit) return work
+  const over = new Promise<void>((resolve) => {
+    if (limit.aborted) resolve()
+    limit.addEventListener('abort', () => resolve(), { once: true })
+  })
+  return Promise.race([work, over])
 }
 
 /**
@@ -127,8 +139,12 @@ export function useChatAccessMode({
   }
   /** Counts what changes the mode, so an older answer cannot undo it. */
   const changes = useRef(0)
-  /** A message is on its way, carrying the mode it was sent with. */
-  const sending = useRef(false)
+  /** The message that is on its way, and the mode it was sent with. */
+  const sending = useRef<{ id: string; mode: ChatAccessMode } | undefined>(
+    undefined,
+  )
+  /** Picks that were handed to the server, with the save while it runs. */
+  const saves = useRef(new WeakMap<OwnMode, Promise<void> | 'ended'>())
 
   const refreshRef = useRef(async () => {})
   const refresh = useCallback(() => refreshRef.current(), [])
@@ -138,6 +154,50 @@ export function useChatAccessMode({
   const assumed = (id: string, known: AccessModePreference) =>
     startedHereRef.current.has(id) ? newChatMode(known) : unknownChatMode(known)
 
+  /**
+   * Hands a pick to the server. That settles it, whichever chat is shown by
+   * then: a mode set elsewhere later must not be overwritten with it again.
+   */
+  const sendPick = async (id: string, picked: OwnMode, isRepeated: boolean) => {
+    const serverUrl = await resolveAgentServerUrl()
+    if (isRepeated) {
+      // The first try may have arrived, and the mode may be a newer one now.
+      const saved = await fetchAccessMode(serverUrl, id)
+      if (ownOf(id) !== picked) return
+      if (
+        saved &&
+        saved !== picked.mode &&
+        !picked.replaces?.has(saved) &&
+        stricterMode(saved, picked.mode) === saved
+      ) {
+        setOwn(id, { mode: saved })
+        return
+      }
+    }
+    const known = await putAccessMode(serverUrl, id, picked.mode)
+    // A message sent before the pick may still reach the server after it, and
+    // takes the chat back to its own mode when that is stricter.
+    const sent = sending.current?.id === id ? sending.current.mode : picked.mode
+    if (
+      known &&
+      ownOf(id) === picked &&
+      stricterMode(picked.mode, sent) === picked.mode
+    ) {
+      setOwn(id, { mode: picked.mode, picked: true })
+    }
+  }
+
+  /** The same, never twice at once, and without failing. */
+  const savePick = (id: string, picked: OwnMode): Promise<void> => {
+    const earlier = saves.current.get(picked)
+    if (earlier && earlier !== 'ended') return earlier
+    const saving = sendPick(id, picked, earlier === 'ended')
+      .catch((error) => logError(error, { operation: 'sync-access-mode' }))
+      .finally(() => saves.current.set(picked, 'ended'))
+    saves.current.set(picked, saving)
+    return saving
+  }
+
   /** Reads the chat's mode from the server, or hands it a pick made here. */
   refreshRef.current = async () => {
     const id = conversationIdRef.current
@@ -145,21 +205,17 @@ export function useChatAccessMode({
     const change = changes.current
     const isCurrent = () =>
       changes.current === change && conversationIdRef.current === id
+    const picked = ownOf(id)
+    if (picked?.unconfirmed) return savePick(id, picked)
     try {
       const serverUrl = await resolveAgentServerUrl()
-      const picked = ownOf(id)
-      if (picked?.unconfirmed) {
-        const known = await putAccessMode(serverUrl, id, picked.mode)
-        // A message sent before the pick may still reach the server after it.
-        if (known && !sending.current && isCurrent()) {
-          setOwn(id, { mode: picked.mode, picked: true })
-        }
-        return
-      }
       const saved = await fetchAccessMode(serverUrl, id)
       const known = await load()
       if (!isCurrent()) return
-      if (saved) setOwn(id, { mode: saved })
+      if (saved) {
+        // The same mode says nothing new: it stays the pick it was.
+        if (ownOf(id)?.mode !== saved) setOwn(id, { mode: saved })
+      }
       // Settled now, so a pick in another chat cannot widen this one.
       else if (
         !ownOf(id) &&
@@ -192,7 +248,11 @@ export function useChatAccessMode({
   const setAccessMode = async (mode: ChatAccessMode) => {
     const id = conversationIdRef.current
     changes.current += 1
-    setOwn(id, { mode, picked: true, unconfirmed: true })
+    const before = ownOf(id)
+    const replaces = new Set(before?.unconfirmed ? before.replaces : [])
+    if (before) replaces.add(before.mode)
+    if (sending.current?.id === id) replaces.add(sending.current.mode)
+    setOwn(id, { mode, picked: true, unconfirmed: true, replaces })
     try {
       await pick(mode)
       await refresh()
@@ -209,7 +269,6 @@ export function useChatAccessMode({
     id: string,
     limit?: AbortSignal,
   ): AccessModeQuestion => {
-    sending.current = true
     const ask = async () => {
       await load()
       let own = ownOf(id)
@@ -218,8 +277,8 @@ export function useChatAccessMode({
         own = ownOf(id)
         // A message never widens a chat's mode on the server; only a pick does.
         if (own?.unconfirmed) {
-          await putAccessMode(serverUrl, id, own.mode, limit)
-          return { own }
+          await withinLimit(savePick(id, own), limit)
+          return { own: ownOf(id) }
         }
         return { own, saved: await fetchAccessMode(serverUrl, id, limit) }
       } catch (error) {
@@ -238,7 +297,15 @@ export function useChatAccessMode({
     id: string,
     asked?: AccessModeQuestion,
   ): Promise<ChatAccessMode> => {
-    sending.current = true
+    const mode = await modeForSend(id, asked)
+    sending.current = { id, mode }
+    return mode
+  }
+
+  const modeForSend = async (
+    id: string,
+    asked?: AccessModeQuestion,
+  ): Promise<ChatAccessMode> => {
     const known = await load()
     const question = asked?.id === id ? asked : askAccessMode(id)
     let { own, saved } = await question.answer
@@ -271,7 +338,7 @@ export function useChatAccessMode({
 
   /** The sent message was answered or refused: agree on the mode again. */
   const onSendSettled = useCallback(() => {
-    sending.current = false
+    sending.current = undefined
     void refresh()
   }, [refresh])
 
