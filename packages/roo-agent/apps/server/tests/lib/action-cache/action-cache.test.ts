@@ -211,6 +211,33 @@ describe('redactCachedAction', () => {
     expect(nav.secret).toBe(true)
     expect(nav.url).not.toContain('abc123')
   })
+
+  it('replays an address that is only written differently', () => {
+    for (const url of [
+      'https://example.com',
+      'https://Example.COM/About',
+      'https://x.test/my file?q=blue shoes',
+      'https://x.test/café',
+    ]) {
+      expect(redactCachedAction({ kind: 'navigate', url })).toEqual({
+        kind: 'navigate',
+        url,
+      })
+    }
+  })
+
+  it('still withholds a credential in an address written differently', () => {
+    for (const url of [
+      'https://Example.com?token=abc123',
+      'https://user:abc123@example.com',
+      'https://x.test?q=password: abc123xyz',
+      'https://x.test?q=sk-ant-api03-abc123aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    ]) {
+      const out = redactCachedAction({ kind: 'navigate', url })
+      expect(out.secret).toBe(true)
+      expect(out.url).not.toContain('abc123')
+    }
+  })
 })
 
 describe('ActionCacheRecorder', () => {
