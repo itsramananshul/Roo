@@ -18,7 +18,12 @@ import {
   recoverySnapshotText,
 } from './failure-recovery'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
-import { parkedWorkOf, parkKey, type StartedWork } from './parked-work'
+import {
+  type ParkedWorkStore,
+  parkedWorkOf,
+  parkKey,
+  type StartedWork,
+} from './parked-work'
 import {
   checkTabDrive,
   claimingSession,
@@ -541,6 +546,30 @@ function abortReason(signal: AbortSignal | undefined): Error {
   return error
 }
 
+/** Runs `work`, which may change the page, telling the store when it does. */
+async function notingChange<T>(
+  store: ParkedWorkStore | undefined,
+  pageId: number | undefined,
+  work: () => Promise<T>,
+): Promise<T> {
+  store?.noteChange(pageId)
+  try {
+    return await work()
+  } finally {
+    store?.noteChange(pageId)
+  }
+}
+
+/** Says that this result is the earlier call's, so nobody counts it twice. */
+function earlierOutcome(result: ToolResult | undefined): ToolResult {
+  const note = textResult(
+    'This is the outcome of the same call sent earlier, which was handed back while the page was busy. The repeat did not run it again: to do it a second time, send the call once more.',
+  )
+  return result
+    ? { ...result, content: [...result.content, ...note.content] }
+    : note
+}
+
 /**
  * Runs the handler under raceHold. A call the busy-page check-in handed back
  * is parked with its response; repeating it (same page, tool, caller and
@@ -553,30 +582,63 @@ async function runHandler(
   responseRef: { current: ToolResponse },
 ): Promise<{ result: ToolResult | undefined } | { held: ToolResult }> {
   const pageId = typeof args.page === 'number' ? args.page : undefined
+  const acts = drivesPage(def, args)
+  const store = ctx.session ? parkedWorkOf(ctx.session) : undefined
   const key =
     pageId === undefined
       ? undefined
       : parkKey(def.name, pageId, ctx.caller?.id, args)
-  const store = key === undefined ? undefined : parkedWorkOf(ctx.session)
-  const resumed =
+  const version = pageId === undefined ? 0 : (store?.version(pageId) ?? 0)
+  let resumed =
     key === undefined
       ? undefined
       : store?.take<ToolResult | undefined, ToolResponse>(key)
+  if (resumed && !acts && resumed.version !== version) {
+    // Read before another call changed the page: look again instead.
+    resumed.work.abort(abortError('The page was changed since.'))
+    resumed = undefined
+  }
   if (resumed) responseRef.current = resumed.extra
   const response = responseRef.current
-  const outcome = await raceHold(
-    def,
-    args,
-    ctx,
-    (signal) => def.handler(args, { ...ctx, signal }, response),
-    key === undefined || pageId === undefined
-      ? undefined
-      : {
-          ...(resumed && { resumed: resumed.work }),
-          park: (work) => store?.put(key, pageId, work, response),
-        },
-  )
-  return 'held' in outcome ? outcome : { result: outcome.value }
+  const run = (signal: AbortSignal) =>
+    def.handler(args, { ...ctx, signal }, response)
+  try {
+    const outcome = await raceHold(
+      def,
+      args,
+      ctx,
+      (signal) =>
+        acts ? notingChange(store, pageId, () => run(signal)) : run(signal),
+      key === undefined || pageId === undefined
+        ? undefined
+        : {
+            ...(resumed && { resumed: resumed.work }),
+            park: (work) =>
+              store?.put(
+                key,
+                pageId,
+                {
+                  work,
+                  extra: response,
+                  version: resumed?.version ?? version,
+                },
+                acts,
+              ),
+          },
+    )
+    if ('held' in outcome) return outcome
+    const { value } = outcome
+    return { result: resumed && acts ? earlierOutcome(value) : value }
+  } catch (error) {
+    if (!resumed || !acts || ctx.signal?.aborted || !isAbortError(error)) {
+      throw error
+    }
+    return {
+      held: textResult(
+        `${def.name}: the same call sent earlier was stopped when page ${pageId} navigated or closed. It may have gone through before that, and may be what made the page navigate, so it was not run again. Check the page with snapshot, and send the call once more only if it still needs doing.`,
+      ),
+    }
+  }
 }
 
 /** Tools whose results carry the WebMCP catalog announcement (webmcp.ts). */
