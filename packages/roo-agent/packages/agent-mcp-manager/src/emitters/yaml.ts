@@ -17,8 +17,21 @@ function parseDoc(raw: string): YAML.Document {
 }
 
 export function yamlDamage(raw: string): ConfigDamage | null {
-  const error = parseDoc(raw).errors[0]
-  return error ? damageAt(raw, error.pos[0], 'it is not valid YAML') : null
+  const doc = parseDoc(raw)
+  const error = doc.errors[0]
+  if (error) return damageAt(raw, error.pos[0], 'it is not valid YAML')
+  // Not in `errors`: the package throws only on writing, and quotes the name.
+  let unknown: YAML.Alias | undefined
+  YAML.visit(doc, {
+    Alias(_, alias) {
+      if (alias.resolve(doc)) return
+      unknown = alias
+      return YAML.visit.BREAK
+    },
+  })
+  return unknown
+    ? damageAt(raw, unknown.range?.[0] ?? 0, 'a "*" name is not set before it')
+    : null
 }
 
 export function yamlRead(raw: string, shapes: ResolvedShapes): string[] {
