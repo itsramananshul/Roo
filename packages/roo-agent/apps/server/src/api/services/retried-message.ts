@@ -14,7 +14,7 @@ import {
 } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
 import type { ChatRequest } from '../types'
-import { quoteRequest } from './run-recovery'
+import { quoteRequest, withoutHalfSigns } from './run-recovery'
 
 /** What the agent is told when its reply broke off and the user tries again. */
 export const CONTINUE_AFTER_FAILURE_MESSAGE =
@@ -421,11 +421,6 @@ function withoutMiddle(text: string, limit: number): string {
   if (text.length <= limit) return text
   const kept = `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
   return withoutHalfSigns(kept)
-}
-
-/** A cut may have gone through an emoji; some providers refuse the half. */
-function withoutHalfSigns(text: string): string {
-  return text.replace(/\p{Surrogate}/gu, '\uFFFD')
 }
 
 function describePart(part: UIMessage['parts'][number]): string[] {

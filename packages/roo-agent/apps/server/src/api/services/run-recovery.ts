@@ -92,8 +92,13 @@ const MAX_QUOTED_REQUEST = 500
 export function quoteRequest(userRequest: string): string {
   const text = userRequest.trim()
   return text.length > MAX_QUOTED_REQUEST
-    ? `${text.slice(0, MAX_QUOTED_REQUEST)}…`
+    ? `${withoutHalfSigns(text.slice(0, MAX_QUOTED_REQUEST))}…`
     : text
+}
+
+/** A cut may have gone through an emoji; some providers refuse the half. */
+export function withoutHalfSigns(text: string): string {
+  return text.replace(/\p{Surrogate}/gu, '\uFFFD')
 }
 
 export interface ResumeNoteOptions {
