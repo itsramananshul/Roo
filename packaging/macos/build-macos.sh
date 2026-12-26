@@ -708,9 +708,11 @@ warm_acp_adapter() {
 ) >/dev/null 2>&1 &
 
 # ROO_DIR keeps the server's state (db/roo.sqlite, moved once from
-# db/browseros.sqlite by the server) under Roo's data root.
+# db/browseros.sqlite by the server) under Roo's data root. With
+# ROO_MCP_PUBLIC_URL the server moves connected apps to this session's port.
 start_server() {
   NODE_ENV=production ROO_DIR="$DATA_DIR" \
+    ROO_MCP_PUBLIC_URL="http://127.0.0.1:$SERVER_PORT/mcp" \
     ROO_TRUSTED_ORIGINS="${ROO_TRUSTED_ORIGINS:-$ROO_EXTENSION_ORIGIN}" \
     "$SERVER_BIN" --config "$SERVER_CONFIG" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
