@@ -508,22 +508,62 @@ const NAME_PARTICLES = new Set([
   'al',
 ])
 
+const NAME_TITLE = /^(?:mr|mrs|ms|miss|mx|dr|prof|professor|herr|frau)\.?$/i
+/** "Jr.", "III" and "Ph.D." behind a name, compared without their dots. */
+const NAME_SUFFIX =
+  /^(?:[Jj][Rr]|[Ss][Rr]|II|III|IV|[Pp][Hh][Dd]|[Ee][Ss][Qq]|MBA|DDS|CPA|MSc|BSc)$/
+/** Also initials, or short for a first name: only behind a name of two words. */
+const PERHAPS_SUFFIX = /^(?:MD|JD|DO|RN|MA|BA|MS|BS)$/
+
+/**
+ * The words between the commas of a name, without titles and suffixes:
+ * "Dr. Jane Doe, PhD" -> [["Jane", "Doe"]].
+ */
+function nameParts(full: string): { parts: string[][]; titled: boolean } {
+  let titled = false
+  const parts: string[][] = []
+  for (const text of full.split(',')) {
+    const words = text.trim().split(/\s+/).filter(Boolean)
+    while (NAME_TITLE.test(words[0] ?? '')) {
+      words.shift()
+      titled = true
+    }
+    const before = parts.flat().length
+    const isSuffix = (word: string, index: number) => {
+      const plain = word.replace(/\./g, '')
+      return (
+        NAME_SUFFIX.test(plain) ||
+        // In capitals "NGUYEN VAN DO" may be all name.
+        (PERHAPS_SUFFIX.test(plain) &&
+          before + index >= 2 &&
+          (before > 0 || /\p{Ll}/u.test(full)))
+      )
+    }
+    let end = words.length
+    while (end > 0 && isSuffix(words[end - 1], end - 1)) end -= 1
+    if (end > 0) parts.push(words.slice(0, end))
+  }
+  return { parts, titled }
+}
+
 /**
  * Splits a full name into given and family parts. "Doe, Jane" is family-first;
  * so are Chinese, Japanese and Korean names in their own script; otherwise the
  * last word (with any particles before it) is the family name.
  * Middle initials ("Q.") are dropped; middle names stay with the given name.
+ * Titles ("Dr.") and suffixes ("Jr.", "PhD") belong to neither. "Dr. Doe" has
+ * only a family name, so its given name is empty.
  */
 export function splitPersonName(
   full: string,
 ): { given: string; family: string } | undefined {
-  const comma = full.indexOf(',')
-  if (comma > 0) {
-    const family = full.slice(0, comma).trim()
-    const given = full.slice(comma + 1).trim()
-    return family && given ? { given, family } : undefined
+  const { parts, titled } = nameParts(full)
+  const [words = [], ...rest] = parts
+  if (rest.length > 0) {
+    const given = rest.map((part) => part.join(' ')).join(', ')
+    return { given, family: words.join(' ') }
   }
-  const words = full.trim().split(/\s+/).filter(Boolean)
+  if (titled && words.length === 1) return { given: '', family: words[0] }
   if (words.length < 2) return undefined
   // "山田 太郎", "김 민준": the family name comes first.
   if (/[\p{Script=Han}\p{Script=Hangul}]/u.test(full)) {
