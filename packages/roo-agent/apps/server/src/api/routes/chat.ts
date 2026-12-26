@@ -75,7 +75,7 @@ interface ChatRouteDeps {
  */
 const credentialedProviderLookup: ChatProviderLookup = {
   get: (id) => dbProviderStore.getWithCredentials(id),
-  getDefault: () => dbProviderStore.getDefaultWithCredentials(),
+  getDefault: () => dbProviderStore.getSelectedWithCredentials(),
 }
 
 // /chat deliberately exposes a plain Hono type. Its AI SDK stream payloads are

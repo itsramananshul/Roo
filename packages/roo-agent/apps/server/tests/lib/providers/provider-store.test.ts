@@ -103,6 +103,42 @@ describe('dbProviderStore', () => {
     })
   })
 
+  // The app shows the first provider as the default until one is chosen, and
+  // again after the chosen one is deleted. Work that names no provider, such as
+  // a scheduled task, has to run on that same one.
+  test('with nothing selected, requests run on the first LLM provider', async () => {
+    useTempDb()
+    getDb()
+      .insert(providers)
+      .values({
+        id: 'acp-1',
+        kind: 'acp',
+        type: 'claude',
+        name: 'Claude Code',
+        createdAt: 1,
+        updatedAt: 1,
+      })
+      .run()
+    expect((await dbProviderStore.getSelectedWithCredentials())?.id).toBe(
+      'acp-1',
+    )
+
+    await dbProviderStore.upsert(baseProvider())
+    expect(await dbProviderStore.getSelectedWithCredentials()).toMatchObject({
+      id: PROVIDER_ID,
+      apiKey: 'sk-test',
+    })
+
+    await dbProviderStore.setDefault('acp-1')
+    expect((await dbProviderStore.getSelectedWithCredentials())?.id).toBe(
+      'acp-1',
+    )
+    await dbProviderStore.remove('acp-1')
+    expect((await dbProviderStore.getSelectedWithCredentials())?.id).toBe(
+      PROVIDER_ID,
+    )
+  })
+
   // A partial unique index allows one default row, so moving it has to clear
   // the old one first or the write violates the index.
   test('setting a default clears the previous one', async () => {

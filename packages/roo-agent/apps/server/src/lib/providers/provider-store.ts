@@ -88,6 +88,14 @@ export interface ProviderStore {
   /** The selected provider with its credentials, for the same callers as above. */
   getDefaultWithCredentials(): Promise<ProviderRow | null>
   /**
+   * What a request that names no provider runs on: the selected provider, or
+   * the first one when none is selected. The app resolves an unset default the
+   * same way (LLM providers first, then agents) and shows that row as the
+   * default, so the two must agree or a scheduled task fails on a provider the
+   * settings page says is selected. Null only when nothing is configured.
+   */
+  getSelectedWithCredentials(): Promise<ProviderRow | null>
+  /**
    * Points the default at one provider of any kind. Returns false when the id
    * is unknown, so a stale pointer cannot be stored.
    */
@@ -202,6 +210,16 @@ async function getDefaultWithCredentials(): Promise<ProviderRow | null> {
   return row ?? null
 }
 
+async function getSelectedWithCredentials(): Promise<ProviderRow | null> {
+  const selected = await getDefaultWithCredentials()
+  if (selected) return selected
+  const rows = await getDb().select().from(providers).all()
+  const agents = rows
+    .filter((row) => row.kind === 'acp')
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+  return rows.find((row) => row.kind === 'llm') ?? agents[0] ?? null
+}
+
 async function setDefault(id: string): Promise<boolean> {
   const target = await get(id)
   if (!target) return false
@@ -231,5 +249,6 @@ export const dbProviderStore: ProviderStore = {
   remove,
   getDefault,
   getDefaultWithCredentials,
+  getSelectedWithCredentials,
   setDefault,
 }
