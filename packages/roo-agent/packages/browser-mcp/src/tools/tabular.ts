@@ -6,7 +6,11 @@ import ExcelJS from 'exceljs'
  * formats can be unit-tested and the tools only decide what to write and where.
  */
 
-export type CellValue = string | number | boolean | null
+/**
+ * A string is always literal text, whatever it starts with: it may be copied
+ * from a page. Only `{ formula }` becomes a live formula.
+ */
+export type CellValue = string | number | boolean | null | { formula: string }
 
 export interface TabularSheet {
   name: string
@@ -16,11 +20,6 @@ export interface TabularSheet {
   widths?: number[]
   /** Keeps the header row visible while scrolling. Defaults to true when there is a header. */
   freezeHeader?: boolean
-  /**
-   * Treat strings starting with "=" as formulas. Only for content the agent
-   * authored: data scraped from a page must stay literal text.
-   */
-  formulas?: boolean
 }
 
 const MIN_AUTO_WIDTH = 6
@@ -54,6 +53,7 @@ export function neutralizeFormula(value: string): string {
 
 function cellText(value: CellValue | undefined): string {
   if (value === null || value === undefined) return ''
+  if (typeof value === 'object') return `=${value.formula}`
   return String(value)
 }
 
@@ -124,12 +124,11 @@ export function autoColumnWidths(
   return widths
 }
 
-function toExcelValue(value: CellValue, formulas: boolean): ExcelJS.CellValue {
-  if (value === null) return null
-  if (formulas && typeof value === 'string' && value.startsWith('=')) {
-    return { formula: value.slice(1) } as ExcelJS.CellFormulaValue
-  }
-  return value
+function toExcelValue(value: CellValue): ExcelJS.CellValue {
+  if (value === null || typeof value !== 'object') return value
+  return {
+    formula: value.formula.replace(/^=/, ''),
+  } as ExcelJS.CellFormulaValue
 }
 
 /** Builds an .xlsx workbook: bold header row, frozen header, sized columns. */
@@ -154,9 +153,7 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
       headerRow.font = { bold: true }
     }
     for (const row of sheet.rows) {
-      worksheet.addRow(
-        row.map((value) => toExcelValue(value, sheet.formulas ?? false)),
-      )
+      worksheet.addRow(row.map(toExcelValue))
     }
   })
 

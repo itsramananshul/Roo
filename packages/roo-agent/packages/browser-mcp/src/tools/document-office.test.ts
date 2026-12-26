@@ -341,7 +341,8 @@ describe('document_xlsx and document_csv', () => {
             rows: [
               ['Rent', 1200],
               ['Food', 400.5],
-              ['Total', '=SUM(B2:B3)'],
+              ['Total', { formula: 'SUM(B2:B3)' }],
+              ['Double', { formula: '=B4*2' }],
             ],
             widths: [20],
           },
@@ -359,10 +360,29 @@ describe('document_xlsx and document_csv', () => {
     expect(costs?.getColumn(2).width).toBeGreaterThanOrEqual(6)
     expect(costs?.getCell('B2').value).toBe(1200)
     expect(costs?.getCell('B4').value).toMatchObject({ formula: 'SUM(B2:B3)' })
+    expect(costs?.getCell('B5').value).toMatchObject({ formula: 'B4*2' })
     const notes = workbook.getWorksheet('Notes')
     expect(notes?.getCell('A1').value).toBe('plain')
     expect(notes?.getCell('B1').value).toBe(true)
     expect(notes?.views ?? []).toHaveLength(0)
+  })
+
+  it('keeps text that starts with "=" as text and says so', async () => {
+    const copied = ['=== Totals ===', '=HYPERLINK("http://x.test","Open")']
+    const result = await executeTool(
+      document_xlsx,
+      { sheets: [{ name: 'S', rows: copied.map((cell) => [cell]) }] },
+      { session },
+    )
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(pathOf(result))))
+    const sheet = workbook.getWorksheet('S')
+    expect([sheet?.getCell('A1').value, sheet?.getCell('A2').value]).toEqual(
+      copied,
+    )
+    expect(JSON.stringify(result.content)).toContain(
+      '2 cell(s) starting with \\"=\\" were saved as text',
+    )
   })
 
   it('writes RFC 4180 CSV', async () => {
