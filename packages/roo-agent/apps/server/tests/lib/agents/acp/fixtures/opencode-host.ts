@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 type Setting = string | Record<string, string | Record<string, string>>
 
 export interface OpenCodeSettings {
+  shell?: string
   permission?: Setting
   mcp?: Record<string, unknown>
   agent?: Record<string, { disable?: boolean; permission?: Setting }>
@@ -112,7 +113,12 @@ export async function pluginOf(
 /** Starts the plugin as OpenCode 2 does; returns its way to decide. */
 export async function start2(content: string | undefined) {
   const { plugin, options } = await pluginOf(content)
-  let hook = (_event: { action: string; effect: string }) => {}
+  type Evaluate = {
+    action: string
+    effect: string
+    metadata?: Record<string, unknown>
+  }
+  let hook = (_event: Evaluate) => {}
   await plugin.setup({
     options,
     permission: {
@@ -121,8 +127,12 @@ export async function start2(content: string | undefined) {
       },
     },
   })
-  return (action: string, effect: string) => {
-    const event = { action, effect }
+  return (
+    action: string,
+    effect: string,
+    metadata?: Record<string, unknown>,
+  ) => {
+    const event = { action, effect, metadata }
     hook(event)
     return event.effect
   }
