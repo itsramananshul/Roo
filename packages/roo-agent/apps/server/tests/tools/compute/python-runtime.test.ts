@@ -545,6 +545,32 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(await solve('5')).toContain('No solution found')
   }, 60_000)
 
+  it('finds the solutions of a system that have no formula', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    const shifted = await solve('x^7 = 5; y = x + 1')
+    expect(shifted).toContain('x = 5**(1/7), y = 1 + 5**(1/7)')
+    expect(shifted).toContain('x ≈ 1.258')
+    expect(await solve('x^5 - x + 1 = 0; y = 2x')).toContain(
+      'x = -1.16730397826142, y = -2.33460795652284',
+    )
+    expect(await solve('P = 1000; F = 1500; F = P*(1+r)^7')).toContain(
+      'r = 0.0596340226670484',
+    )
+    expect(await solve('x^3 + y^3 + x = 2; x^2*y + y^5 = 1')).toContain(
+      'x = 0.831605198802516, y = 0.840273869884963',
+    )
+    for (const none of ['x + y = 1; x + y = 2', 'exp(x) = 0; y = x'])
+      expect(await solve(none)).toContain('No solution found.')
+  }, 60_000)
+
+  it('gives decimals for one equation without a formula', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    expect(await solve('x^5 - x + 1 = 0')).toContain('x = -1.16730397826142\n')
+    expect(await solve('(1+r)^10 = 2')).toContain('r ≈ 0.0717734625362932')
+  }, 60_000)
+
   it('does not simplify a long equation that it can solve', async () => {
     const terms = [1, 2, 3, 4, 5].map(
       (n) => `sin(${n}*x)*cos(${n + 1}*w)/(x+${n})`,
