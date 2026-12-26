@@ -265,7 +265,7 @@ export const scheduledJobRuns = async () => {
         ...worker,
         ...identity,
         slot,
-        slotStart: slot && slotStart(slot),
+        slotStart: slot === undefined ? undefined : slotStart(slot),
         patient,
       })
       return { ...answer, profileId: worker.profileId }
