@@ -20,6 +20,7 @@ import { join } from 'node:path'
 import { EXCLUDED_URL_PREFIXES } from '@roo/browser-core/core/connection'
 import type { PendingDialog, PopupRecord } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 
 export interface FakeTab {
   pageId: number
@@ -212,6 +213,8 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
 
   let userFolder: string | undefined
   const frames = new Map<string, FakeTab>()
+  /** The tab each download began in. */
+  const starters = new Map<string, number>()
 
   const startDownload = (
     pageId: number,
@@ -221,6 +224,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     const tab = requireTab(pageId)
     const guid = `dl-${nextGuid++}`
     if (options.frameId) frames.set(options.frameId, tab)
+    starters.set(guid, tab.tabId)
     fire('downloadWillBegin', {
       guid,
       frameId: options.frameId ?? tab.targetId,
@@ -445,9 +449,16 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     if (name.startsWith('popup:')) openPopup(pageId, name.slice(6))
   }
 
-  const session = {
+  const session: BrowserSession = {
     protocol,
     connectionEpoch: () => 0,
+    /** Here whoever a tab belongs to has caused every download in it. */
+    downloadCauses: {
+      causeOf: async (guid: string) => {
+        const owner = tabOwnershipOf(session).get(starters.get(guid) ?? -1)
+        return owner ? { by: 'agent', agentId: owner.ownerId } : { by: 'user' }
+      },
+    },
     pageOfFrame: async (frameId: string) => {
       const tab = frames.get(frameId)
       return tab && { targetId: tab.targetId, tabId: tab.tabId }
