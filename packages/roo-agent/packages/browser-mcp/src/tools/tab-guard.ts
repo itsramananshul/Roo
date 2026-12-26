@@ -399,7 +399,8 @@ const liveSessions = new WeakMap<object, Set<string>>()
  * the renderer treat the page as focused and visible for this debugger
  * session, and the `active` lifecycle state thaws a frozen page. Both are
  * per-session overrides: they vanish when the session detaches, and
- * `releaseTabLive` turns them off when the agent gives the tab back.
+ * `releaseTabLive` turns them off when the agent gives the tab back or its run
+ * ends (`releaseTabsLive`).
  */
 export async function keepTabLive(
   session: BrowserSession,
@@ -414,9 +415,15 @@ export async function keepTabLive(
       liveSessions.set(key, applied)
     }
     if (applied.has(sessionId)) return true
-    await page.Emulation.setFocusEmulationEnabled({ enabled: true })
-    await page.Page.setWebLifecycleState({ state: 'active' }).catch(() => {})
+    // Noted before it is sent, so a release meanwhile is not overwritten.
     applied.add(sessionId)
+    try {
+      await page.Emulation.setFocusEmulationEnabled({ enabled: true })
+    } catch (error) {
+      applied.delete(sessionId)
+      throw error
+    }
+    await page.Page.setWebLifecycleState({ state: 'active' }).catch(() => {})
     return true
   } catch {
     // Best effort: a page that cannot take the override still works, only
@@ -438,19 +445,51 @@ export function isTabKeptLive(
   return liveSessions.get(key)?.has(sessionId) ?? false
 }
 
-/** Undoes keepTabLive when a tab goes back to the user. */
+/**
+ * Undoes keepTabLive when a tab goes back to the user. `stillNeeded` is asked
+ * at the last moment, for a tab that may be taken again meanwhile.
+ */
 export async function releaseTabLive(
   session: BrowserSession,
   pageId: number,
+  stillNeeded?: () => boolean,
 ): Promise<void> {
   try {
     const { session: page, sessionId } = await session.pages.getSession(pageId)
+    if (stillNeeded?.()) return
     const key = (session as { protocol?: object }).protocol ?? session
     liveSessions.get(key)?.delete(sessionId)
-    await page.Emulation.setFocusEmulationEnabled({ enabled: false })
     // Input needs it back on in a hidden tab (see core/input/focus).
     forgetInputFocus(page)
+    await page.Emulation.setFocusEmulationEnabled({ enabled: false })
   } catch {
     // The tab may already be closed.
   }
+}
+
+/**
+ * Lets the tabs a run worked in go back to the background once it is over:
+ * `tabIds` and every tab `ownerId` has claimed. Otherwise the page went on
+ * believing it is in front, and marked messages read or kept animating. The
+ * claims stay, so the owner's next turn makes a tab live again when it uses it.
+ * A tab a running agent holds is left alone.
+ */
+export async function releaseTabsLive(
+  session: BrowserSession,
+  ownerId: string,
+  tabIds: readonly number[] = [],
+): Promise<void> {
+  const ownership = tabOwnershipOf(session)
+  const ended = new Set([...tabIds, ...ownership.ownedBy(ownerId)])
+  if (ended.size === 0) return
+  const pages = await session.pages.list().catch(() => [])
+  await Promise.all(
+    pages
+      .filter((page) => ended.has(page.tabId))
+      .map((page) =>
+        releaseTabLive(session, page.pageId, () =>
+          ownership.heldByOther(page.tabId, undefined),
+        ),
+      ),
+  )
 }

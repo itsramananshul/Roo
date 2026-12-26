@@ -248,6 +248,12 @@ interface PanelAssignmentsSubscriber {
   heartbeat?: ReturnType<typeof setInterval>
 }
 
+/** Told when a run is over; `tabIds` are the tabs it worked in. */
+export type RunEndedListener = (
+  conversationId: string,
+  tabIds: readonly number[],
+) => void
+
 interface ConversationRunsDeps {
   activity?: ConversationRunActivity
   /**
@@ -282,8 +288,14 @@ export class ConversationRuns {
   private readonly runs = new Map<string, ConversationRunRecord>()
   private readonly panelByTab = new Map<number, ConversationRunRecord>()
   private readonly panelSubscribers = new Set<PanelAssignmentsSubscriber>()
+  private readonly runEndedListeners: RunEndedListener[] = []
 
   constructor(private readonly deps: ConversationRunsDeps = {}) {}
+
+  /** Calls `listener` whenever a run completed, failed or was stopped. */
+  onRunEnded(listener: RunEndedListener): void {
+    this.runEndedListeners.push(listener)
+  }
 
   async start(
     input: StartConversationRunInput,
@@ -1055,6 +1067,7 @@ export class ConversationRuns {
     // Publishing drops this run's working tabs, ending their glow.
     // Always: the run leaves `runningConversations` as well as its tabs.
     this.publishPanelAssignments()
+    this.announceRunEnded(record)
     try {
       if (record.activityStarted) this.deps.activity?.endChatStream()
     } finally {
@@ -1084,6 +1097,23 @@ export class ConversationRuns {
       } catch {
         // A failed follow-up must not turn into an unhandled rejection inside
         // stream teardown.
+      }
+    }
+  }
+
+  private announceRunEnded(record: ConversationRunRecord): void {
+    // A tab another run is working in too is left to that run's own end.
+    const others = [...this.runs.values()].filter(
+      (other) => other !== record && other.status === 'running',
+    )
+    const tabIds = [...record.workingTabIds].filter(
+      (tabId) => !others.some((other) => other.workingTabIds.has(tabId)),
+    )
+    for (const listener of this.runEndedListeners) {
+      try {
+        listener(record.conversationId, tabIds)
+      } catch {
+        // Like the cards above: it must not block the run's teardown.
       }
     }
   }
