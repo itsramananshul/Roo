@@ -46,7 +46,7 @@ function browserSession(): BrowserSession {
     },
   ]
 
-  return {
+  const session = {
     pages: {
       list: async () => pages,
       getActive: async () => pages[0],
@@ -59,6 +59,9 @@ function browserSession(): BrowserSession {
               entries: pages
                 .filter((page) => page.pageId === pageId)
                 .map(({ url }) => ({ id: 0, url })),
+            }),
+            getFrameTree: async () => ({
+              frameTree: { frame: { id: 'target-1', url: pages[0].url } },
             }),
           },
         },
@@ -82,6 +85,13 @@ function browserSession(): BrowserSession {
         return 2
       },
     },
+    observe: (pageId: number) => ({
+      resolveRef: async () => ({
+        ...(await session.pages.getSession(pageId)),
+        backendNodeId: 1,
+      }),
+    }),
+    input: () => ({ uploadFile: async () => undefined }),
     nav: (_pageId: number) => ({
       reload: async () => undefined,
     }),
@@ -96,6 +106,7 @@ function browserSession(): BrowserSession {
       session: () => ({}),
     },
   } as unknown as BrowserSession
+  return session
 }
 
 describe('BrowserMcpModule', () => {

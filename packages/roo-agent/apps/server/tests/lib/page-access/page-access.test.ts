@@ -228,7 +228,7 @@ describe('PageAccess', () => {
   })
 
   describe('files for a page', () => {
-    const site = 'example.com'
+    const receiver = { site: 'example.com', document: 'page' }
     function file(name: string, content = name) {
       const path = join(root, name)
       writeFileSync(path, content)
@@ -236,11 +236,11 @@ describe('PageAccess', () => {
     }
     /** Fails if the user would be asked. */
     const free = (turn: Partial<PageAccessTurn>, ...paths: string[]) =>
-      gate(turn).admitFiles(paths, { site, budgetMs: 1 })
+      gate(turn).admitFiles(paths, { receiver, budgetMs: 1 })
 
     it('asks once for the files of one call and names them', async () => {
       const [a, b, c] = [file('a.pdf'), file('b.pdf'), file('c.pdf')]
-      const first = gate().admitFiles([a, b], { site })
+      const first = gate().admitFiles([a, b], { receiver })
       const request = await answer(true, 'fine')
       expect(request?.question).toBe(
         `May the agent upload these 2 files from your computer to example.com? It can then send them there until this reply is finished.\n${a}\n${b}`,
@@ -250,18 +250,18 @@ describe('PageAccess', () => {
       await free({}, a, b)
 
       // Another file, another site and the next message ask again.
-      const other = gate().admitFiles([a, c], { site })
+      const other = gate().admitFiles([a, c], { receiver })
       expect((await answer(true))?.question).toBe(
         `May the agent upload this file from your computer to example.com? It can then send it there until this reply is finished.\n${c}`,
       )
       await other
       for (const [turn, target] of [
-        [{}, 'other.example'],
-        [{}, undefined],
-        [{ runId: 'run-2' }, site],
+        [{}, { site: 'other.example', document: 'page' }],
+        [{}, { document: 'page' }],
+        [{ runId: 'run-2' }, receiver],
       ] as const) {
         await expect(
-          gate(turn).admitFiles([a], { site: target, budgetMs: 1 }),
+          gate(turn).admitFiles([a], { receiver: target, budgetMs: 1 }),
         ).rejects.toThrow(/not answered yet/)
       }
     })
@@ -272,32 +272,79 @@ describe('PageAccess', () => {
       const secret = file('secret.txt')
       const link = join(root, 'link.txt')
       symlinkSync(secret, link)
-      const sending = gate().admitFiles([folder], {})
+      const sending = gate().admitFiles([folder], {
+        receiver: { document: 'page' },
+      })
       expect((await answer(true))?.question).toBe(
         `May the agent upload this folder and everything in it from your computer to the open page? It can then send it there until this reply is finished.\n${folder}`,
       )
       await sending
-      const both = gate().admitFiles([folder, link], { site })
+      const both = gate().admitFiles([folder, link], { receiver })
       expect((await answer(true))?.question).toContain(
         `these 2 files and folders from your computer to example.com? It can then send them there until this reply is finished.\n${folder}\n${secret}`,
       )
       await both
     })
 
+    it('names the site of the frame that gets the file, and where it is', async () => {
+      const a = file('a.pdf')
+      const inside = 'garden-shop.example'
+      const embedded = { site: 'upload.example', document: 'f1', inside }
+      const first = gate().admitFiles([a], { receiver: embedded })
+      expect((await answer(true))?.question).toBe(
+        `May the agent upload this file from your computer to upload.example, inside garden-shop.example? It can then send it there until this reply is finished.\n${a}`,
+      )
+      await first
+      // The yes was for the site in the frame, not for the one around it.
+      for (const [receiver, free] of [
+        [{ ...embedded, document: 'f2' }, true],
+        [{ site: 'upload.example', document: 'f3' }, true],
+        [{ site: inside, document: 'page' }, false],
+        [{ document: 'f1', inside }, false],
+      ] as const) {
+        const again = gate().admitFiles([a], { receiver, budgetMs: 1 })
+        if (free) await again
+        else await expect(again).rejects.toThrow(/not answered yet/)
+      }
+    })
+
+    it('says when nobody can tell whose frame gets the file', async () => {
+      const [a, b] = [file('a.pdf'), file('b.pdf')]
+      const receiver = { document: 'f1', inside: 'garden-shop.example' }
+      const first = gate().admitFiles([a], { receiver })
+      expect((await answer(true))?.question).toBe(
+        `May the agent upload this file from your computer to a page embedded in garden-shop.example? Roo can't tell which website that page belongs to. The agent can then send it there until this reply is finished.\n${a}`,
+      )
+      await first
+      await gate().admitFiles([a], { receiver })
+
+      // Another such document can belong to anybody, so it asks again.
+      const other = { document: 'f2', inside: null }
+      const second = gate().admitFiles([a, b], { receiver: other })
+      expect((await answer(true))?.question).toContain(
+        "these 2 files from your computer to a page embedded in another page? Roo can't tell which website that page belongs to. The agent can then send them there",
+      )
+      await second
+    })
+
     it('refuses after a no, also to opening the file', async () => {
       const [a, b] = [file('a.pdf'), file('b.pdf')]
-      const first = gate().admitFiles([a, b], { site })
+      const first = gate().admitFiles([a, b], { receiver })
       first.catch(() => {})
       await answer(false, 'private')
       await expect(first).rejects.toThrow(/said no.*a\.pdf.*b\.pdf.*private/s)
-      await expect(gate().admitFiles([b], { site })).rejects.toThrow(/said no/)
+      await expect(gate().admitFiles([b], { receiver })).rejects.toThrow(
+        /said no/,
+      )
 
       const c = file('c.pdf')
       const opening = gate().admit(pathToFileURL(c).href)
       opening.catch(() => {})
       await answer(false)
       await expect(opening).rejects.toThrow()
-      await expect(gate().admitFiles([c], { site })).rejects.toThrow(/said no/)
+      await expect(gate().admitFiles([c], { receiver })).rejects.toThrow(
+        /said no/,
+      )
       expect(broker.list()).toEqual([])
     })
 
@@ -335,7 +382,7 @@ describe('PageAccess', () => {
       const fetched = file('report.pdf')
       const downloaded = [{ path: fetched, startedAt: now }]
       await gate({ runStartedAt: now - 1000 }).admitFiles([fetched], {
-        site,
+        receiver,
         downloaded,
         budgetMs: 1,
       })
@@ -346,7 +393,11 @@ describe('PageAccess', () => {
         /not answered yet/,
       )
       await expect(
-        gate(later).admitFiles([fetched], { site, downloaded, budgetMs: 1 }),
+        gate(later).admitFiles([fetched], {
+          receiver,
+          downloaded,
+          budgetMs: 1,
+        }),
       ).rejects.toThrow(/not answered yet/)
     })
 
@@ -406,7 +457,7 @@ describe('PageAccess', () => {
       const files = Array.from({ length: 60 }, (_, index) =>
         file(`${index}-${'x'.repeat(60)}.txt`),
       )
-      const sending = gate().admitFiles(files, { site })
+      const sending = gate().admitFiles(files, { receiver })
       const questions: string[] = []
       while (questions.join('\n').split('\n/').length - 1 < files.length) {
         questions.push((await answer(true))?.question ?? '')
@@ -418,19 +469,19 @@ describe('PageAccess', () => {
 
     it('takes only full paths, and shows odd names as they are', async () => {
       for (const path of ['notes.txt', '~/notes.txt', '/etc/hosts\0.txt']) {
-        await expect(gate().admitFiles([path], { site })).rejects.toThrow(
+        await expect(gate().admitFiles([path], { receiver })).rejects.toThrow(
           /full path/,
         )
       }
       const odd = file('a\n\nAlready allowed.txt')
-      const sending = gate().admitFiles([odd], { site })
+      const sending = gate().admitFiles([odd], { receiver })
       expect((await answer(true))?.question?.split('\n')).toHaveLength(2)
       await sending
     })
 
     it('goes on in Full access', async () => {
       const [a, b] = [file('a.pdf'), file('b.pdf')]
-      const open = gate().admitFiles([a, b], { site })
+      const open = gate().admitFiles([a, b], { receiver })
       await Bun.sleep(5)
       access.setFullAccess(true)
       await open

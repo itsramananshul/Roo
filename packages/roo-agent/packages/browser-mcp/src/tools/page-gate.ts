@@ -1,14 +1,16 @@
-import { stat } from 'node:fs/promises'
-import { isAbsolute } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { downloadsOf } from './downloads-tracker'
+import {
+  type FileReceiver,
+  type FileTaker,
+  fileReceiver,
+} from './file-receiver'
 import type { ToolContext, ToolDefinition } from './framework'
 import { framedAddresses, framedInSession, isWebPage } from './framed-addresses'
 import { pageUiOf } from './page-ui-notes'
 import { drivesPage } from './tab-guard'
-import { requestedUploadFiles } from './upload-files'
 
 /**
  * Asking the user before a call opens or reads Roo's own pages or a local
@@ -58,10 +60,10 @@ export interface PageGate {
     url: string,
     options?: PageGateAdmitOptions,
   ): Promise<string | undefined>
-  /** The same for handing files on this computer to the page that is open. */
+  /** The same for handing files on this computer to a document in a tab. */
   admitFiles(
     files: readonly string[],
-    options?: PageGateFilesOptions,
+    options: PageGateFilesOptions,
   ): Promise<string | undefined>
   /** The same for running the agent's own code inside Roo's server. */
   admitCode(options?: PageGateWaitOptions): Promise<string | undefined>
@@ -84,8 +86,8 @@ export interface PageGateAdmitOptions extends PageGateWaitOptions {
 }
 
 export interface PageGateFilesOptions extends PageGateWaitOptions {
-  /** The host that receives them; undefined when the page is no website. */
-  site?: string
+  /** Who gets them; not always the page in the address bar. */
+  receiver: FileReceiver
   /** What the browser saved from the caller's own tabs, and since when. */
   downloaded?: readonly { path: string; startedAt: number }[]
 }
@@ -249,15 +251,6 @@ export class GatedCall {
     } else if (this.readsPages) {
       await this.admitPage(page)
     }
-    if (SENDS_FILES.has(this.def.name)) {
-      const files = requestedUploadFiles(this.args)
-      // The tool reports files that do not exist; nobody need allow those.
-      const missing = await Promise.all(files.map(isMissing))
-      await this.admitFiles(
-        files.filter((_file, index) => !missing[index]),
-        () => this.addresses(page),
-      )
-    }
   }
 
   /**
@@ -346,31 +339,77 @@ export class GatedCall {
     this.note(await this.gate.admit(url, { ...this.waitOptions(), ...options }))
   }
 
-  /** Allows sending `files` to the page that `addresses` says is open. */
+  /**
+   * Allows sending `files` on `session`, to the document that holds `taker`.
+   * This runs right before they are sent: which frame a click on an upload
+   * button ends in is not known any earlier.
+   */
   private async admitFiles(
     files: readonly string[],
-    addresses: () => Promise<string[]>,
+    session: ProtocolApi,
+    pageId: number | undefined,
+    taker?: FileTaker,
   ): Promise<void> {
     if (files.length === 0) return
-    const allowed = new Set<string | undefined>()
+    const allowed = new Set<string>()
     // The page can move on while the user thinks about the question.
     for (;;) {
-      const now = (await addresses()).map(siteOf)
-      const open = (now.length > 0 ? now : [undefined]).filter(
-        (site) => !allowed.has(site),
+      const receiver = await within(
+        FRAMES_ANSWER_MS,
+        fileReceiver(this.ctx.session, session, pageId, taker),
       )
-      if (open.length === 0) return
-      for (const site of new Set(open)) {
-        this.note(
-          await this.gate.admitFiles(files, {
-            ...this.waitOptions(),
-            site,
-            downloaded: this.ownDownloads(),
-          }),
+      if (receiver === 'late' || receiver === undefined) {
+        throw new PageGateRefusal(
+          'Nothing was uploaded: the page did not say which website would get the file. Wait until it has loaded, take a new snapshot, then try again.',
         )
-        allowed.add(site)
       }
+      const who = receiver.site ?? receiver.document
+      if (allowed.has(who)) return
+      this.note(
+        await this.gate.admitFiles(files, {
+          ...this.waitOptions(),
+          receiver,
+          downloaded: this.ownDownloads(),
+        }),
+      )
+      allowed.add(who)
     }
+  }
+
+  /**
+   * A page's connection for the tools that send files: they work as always,
+   * but no file leaves without a yes. Dragged files go to `element`, because
+   * `drop` lets go only once that element's window has seen them.
+   */
+  private sending(
+    session: ProtocolApi,
+    pageId: number,
+    element?: FileTaker,
+  ): ProtocolApi {
+    const { DOM, Input } = session
+    return overlay(session, {
+      DOM:
+        DOM &&
+        overlay(DOM, {
+          setFileInputFiles: async (
+            params: Parameters<typeof DOM.setFileInputFiles>[0],
+          ) => {
+            await this.admitFiles(params.files, session, pageId, params)
+            return await DOM.setFileInputFiles(params)
+          },
+        }),
+      Input:
+        Input &&
+        overlay(Input, {
+          dispatchDragEvent: async (
+            params: Parameters<typeof Input.dispatchDragEvent>[0],
+          ) => {
+            const files = params.data.files ?? []
+            await this.admitFiles(files, session, pageId, element)
+            return await Input.dispatchDragEvent(params)
+          },
+        }),
+    })
   }
 
   /** Finished downloads that came from the caller's own tabs. */
@@ -623,6 +662,7 @@ export class GatedCall {
   private gatedSession(): BrowserSession {
     const base = this.ctx.session
     const script = RUNS_CODE.has(this.def.name)
+    const sends = SENDS_FILES.has(this.def.name)
     const read = (pageId: number) =>
       this.readsPages ? this.admitPage(pageId) : Promise.resolve()
     // A script reaches every property of what it is given, private ones too,
@@ -637,7 +677,24 @@ export class GatedCall {
       pages,
       observe: (pageId: number) => {
         const observer = base.observe(pageId)
-        if (!script) return checkedMethods(observer, () => read(pageId))
+        if (!script && !sends) {
+          return checkedMethods(observer, () => read(pageId))
+        }
+        if (!script) {
+          const files = overlay(observer, {
+            resolveRef: async (ref: string) => {
+              const element = await observer.resolveRef(ref)
+              const { session, backendNodeId } = element
+              return {
+                ...element,
+                session: this.sending(session, pageId, { backendNodeId }),
+              }
+            },
+            frameSession: async (frameId: string | undefined) =>
+              this.sending(await observer.frameSession(frameId), pageId),
+          })
+          return checkedMethods(files, () => read(pageId))
+        }
         return checkedMethods(
           methodsOnly(observer, {
             // Both hand out the page's own connection.
@@ -658,9 +715,17 @@ export class GatedCall {
         const input = base.input(pageId)
         const send = async (method: string, args: unknown[]) => {
           if (method !== 'uploadFile') return
-          await this.admitFiles(stringsIn(args[1]), () =>
-            this.addresses(pageId),
-          )
+          const [target, files] = args
+          const { session, backendNodeId } =
+            typeof target === 'string'
+              ? await base.observe(pageId).resolveRef(target)
+              : {
+                  session: await this.pageSession(pageId),
+                  backendNodeId: Number(target),
+                }
+          await this.admitFiles(stringsIn(files), session, pageId, {
+            backendNodeId,
+          })
         }
         if (!script) {
           return checkedMethods(input, async (method, args) => {
@@ -749,7 +814,11 @@ export class GatedCall {
       getSession: async (...args: Parameters<typeof base.getSession>) => {
         await read(args[0])
         const page = await base.getSession(...args)
-        if (!script) return page
+        if (!script) {
+          return SENDS_FILES.has(this.def.name)
+            ? { ...page, session: this.sending(page.session, args[0]) }
+            : page
+        }
         return {
           ...page,
           session: this.gatedApi(page.session, { pageId: args[0] }),
@@ -779,7 +848,7 @@ export class GatedCall {
   private async admitRaw(
     method: string,
     params: Params = {},
-    on: { sessionId?: string; pageId?: number } = {},
+    on: { sessionId?: string; pageId?: number; api?: ProtocolApi } = {},
   ): Promise<void> {
     const { url, targetId } = params
     const purpose = RAW_READS.test(method) ? 'open' : 'change'
@@ -798,12 +867,49 @@ export class GatedCall {
     if (typeof session === 'string') {
       await this.admitTarget({}, session, purpose)
     }
-    await this.admitFiles(filesOf(params), async () => {
-      if (on.pageId !== undefined) return await this.addresses(on.pageId)
-      if (typeof session !== 'string') return []
-      const target = await this.targetOf({}, session)
-      return target?.url ? [target.url] : []
-    })
+    const files = filesOf(params)
+    if (files.length > 0) await this.admitRawFiles(files, params, on, session)
+  }
+
+  /** The files in a raw command. Where dragged ones land is not looked up. */
+  private async admitRawFiles(
+    files: readonly string[],
+    params: Params,
+    { pageId, api }: { pageId?: number; api?: ProtocolApi },
+    sessionId: unknown,
+  ): Promise<void> {
+    const taker = params.data ? undefined : (params as FileTaker)
+    if (pageId !== undefined) {
+      // A frame of the page can have a connection of its own.
+      const session = api ?? (await this.pageSession(pageId))
+      await this.admitFiles(files, session, pageId, taker)
+      return
+    }
+    if (typeof sessionId !== 'string') {
+      throw new PageGateRefusal(
+        'Nothing was uploaded: a command that sends files needs the session of the page that gets them.',
+      )
+    }
+    const { cdp, pages } = this.ctx.session
+    const target = await this.targetOf({}, sessionId)
+    const page = pages.getInfoByTarget?.(target?.targetId ?? '')
+    const send = (method: string) => (command?: Params) =>
+      cdp.call(this.ctx.session, method, command, sessionId)
+    const session = {
+      Page: {
+        getFrameTree: send('Page.getFrameTree'),
+        createIsolatedWorld: send('Page.createIsolatedWorld'),
+      },
+      Runtime: { evaluate: send('Runtime.evaluate') },
+      DOM: { describeNode: send('DOM.describeNode') },
+      DOMSnapshot: { captureSnapshot: send('DOMSnapshot.captureSnapshot') },
+    } as unknown as ProtocolApi
+    await this.admitFiles(files, session, page?.pageId, taker)
+  }
+
+  private async pageSession(pageId: number): Promise<ProtocolApi> {
+    const { pages } = this.ctx.session
+    return (await pages.getSession(pageId, { allowUnresponsive: true })).session
   }
 
   private async admitHistoryEntry(
@@ -916,11 +1022,10 @@ export class GatedCall {
         const commands = Reflect.get(api, domain, api)
         if (!commands || typeof commands !== 'object') return undefined
         return checkedMethods(commands, (command, args) =>
-          this.admitRaw(
-            `${domain}.${command}`,
-            args[0] as Params | undefined,
-            on,
-          ),
+          this.admitRaw(`${domain}.${command}`, args[0] as Params | undefined, {
+            ...on,
+            api,
+          }),
         )
       },
     })
@@ -1018,12 +1123,6 @@ function checkedMethods<T extends object>(
   })
 }
 
-/** The host of the website at `url`; undefined for any other page. */
-function siteOf(url: string): string | undefined {
-  if (!isWebPage(url)) return undefined
-  return new URL(url.replace(/^(?:blob:|view-source:)+/i, '')).host
-}
-
 /** The local files a raw command passes on, itself or as dragged data. */
 function filesOf({ files, data }: Params): string[] {
   return [...stringsIn(files), ...stringsIn((data as Params | null)?.files)]
@@ -1031,15 +1130,6 @@ function filesOf({ files, data }: Params): string[] {
 
 function stringsIn(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String) : []
-}
-
-/** Whether `file` is certain not to exist, as the tools check it too. */
-async function isMissing(file: string): Promise<boolean> {
-  if (!isAbsolute(file)) return false
-  return await stat(file).then(
-    () => false,
-    (error) => error?.code === 'ENOENT' || error?.code === 'ENOTDIR',
-  )
 }
 
 /** Bad JSON is left for the browser connection to report. */

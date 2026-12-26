@@ -4,7 +4,6 @@ import { z } from 'zod/v4'
 import { defineTool, executeTool, textResult } from './framework'
 import { navigate } from './navigate'
 import { type PageGate, PageGateRefusal } from './page-gate'
-import { BROWSER_TOOLS } from './registry'
 import { run } from './run'
 import { tabs } from './tabs'
 
@@ -36,7 +35,6 @@ function fakeBrowser(first = WEB) {
   const loads: string[] = []
   const reads: string[] = []
   const clicks: string[] = []
-  const uploads: unknown[] = []
   const paused = new Map<string, (go: boolean) => void>()
   const handlers = new Set<Handler>()
   let holding = false
@@ -139,8 +137,6 @@ function fakeBrowser(first = WEB) {
     if (method === 'Page.getNavigationHistory') {
       return await pageApi(pageId).Page.getNavigationHistory()
     }
-    if (method === 'DOM.setFileInputFiles') uploads.push(params.files)
-    if (method === 'Input.dispatchDragEvent') uploads.push(params.data)
     if (method === 'Browser.createTab') return open(String(params.url))
     if (method === 'Page.navigate') return load(pageId, String(params.url))
     if (method === 'Runtime.evaluate') {
@@ -216,7 +212,6 @@ function fakeBrowser(first = WEB) {
     input: (pageId: number) => ({
       click: async () => clicks.push(urlOf(pageId)),
       scroll: async () => {},
-      uploadFile: async (_ref: string, paths: string[]) => uploads.push(paths),
     }),
     screenshot: async (pageId: number) => {
       reads.push(urlOf(pageId))
@@ -237,7 +232,6 @@ function fakeBrowser(first = WEB) {
     loads,
     reads,
     clicks,
-    uploads,
     frames,
     separateFrames,
     busy,
@@ -276,7 +270,6 @@ const ROO_SETTINGS = 'chrome://roo/settings'
  */
 function fakeGate(yes: string[] = [], { code = true } = {}) {
   const asked: string[] = []
-  const sent: { files: readonly string[]; site?: string }[] = []
   const embedded: (string | undefined)[] = []
   const gate: PageGate = {
     guards: (url, purpose) =>
@@ -289,18 +282,14 @@ function fakeGate(yes: string[] = [], { code = true } = {}) {
       if (!yes.includes(url)) throw new PageGateRefusal(`no to ${url}`)
       return undefined
     },
-    admitFiles: async (files, options) => {
-      sent.push({ files, site: options?.site })
-      const no = files.find((file) => !yes.includes(file))
-      if (no) throw new PageGateRefusal(`no to sending ${no}`)
-      return undefined
-    },
+    // Files for a page have tests of their own: page-gate-files.test.ts.
+    admitFiles: async () => undefined,
     admitCode: async () => {
       if (!code) throw new PageGateRefusal('no to scripts')
       return undefined
     },
   }
-  return { gate, asked, embedded, sent }
+  return { gate, asked, embedded }
 }
 
 const readPage = defineTool({
@@ -860,112 +849,6 @@ describe('page gate', () => {
       expect(textOf(wanted), url).not.toContain('could not open')
     }
     expect(asked).toEqual([])
-  })
-
-  it('asks before any tool hands local files to a page', async () => {
-    const files = [import.meta.path, import.meta.dir]
-    const takers = BROWSER_TOOLS.filter((tool) => 'files' in tool.input.shape)
-    expect(takers.map((tool) => tool.name).sort()).toEqual([
-      'drop',
-      'file_chooser',
-      'upload',
-    ])
-    for (const tool of takers) {
-      const browser = fakeBrowser()
-      const args = {
-        page: 1,
-        ref: 'e1',
-        ...(tool.name === 'file_chooser' && { action: 'open' }),
-      }
-      for (const [given, expected] of [
-        [{ files }, files],
-        [{ file: files[0] }, [files[0]]],
-      ] as const) {
-        const { gate, sent } = fakeGate()
-        const result = await executeTool(
-          tool,
-          { ...args, ...given },
-          { session: browser.session, pageGate: gate },
-        )
-        expect(textOf(result), tool.name).toContain('no to sending')
-        // One question for all of them.
-        expect(sent, tool.name).toEqual([
-          { files: [...expected], site: 'example.com' },
-        ])
-      }
-      expect(browser.uploads, tool.name).toEqual([])
-    }
-  })
-
-  it('asks before a script hands local files to a page', async () => {
-    const file = import.meta.path
-    for (const code of [
-      `await browser.input(1).uploadFile('e1', ['${file}'])`,
-      `await browser.cdp('DOM.setFileInputFiles', { files: ['${file}'] }, 'session-1')`,
-      `await browser.cdp('Input.dispatchDragEvent', { data: { files: ['${file}'] } }, 'session-1')`,
-      `await browser.connection.rawSend('DOM.setFileInputFiles', { files: ['${file}'] }, 'session-1')`,
-    ]) {
-      const browser = fakeBrowser()
-      const no = fakeGate()
-      const refused = await executeTool(
-        run,
-        { code },
-        { session: browser.session, pageGate: no.gate },
-      )
-      expect(textOf(refused), code).toContain(`no to sending ${file}`)
-      expect(no.sent, code).toEqual([{ files: [file], site: 'example.com' }])
-      expect(browser.uploads, code).toEqual([])
-
-      await executeTool(
-        run,
-        { code },
-        { session: browser.session, pageGate: fakeGate([file]).gate },
-      )
-      expect(browser.uploads, code).toHaveLength(1)
-    }
-  })
-
-  it('asks again when the page moves to another site meanwhile', async () => {
-    const browser = fakeBrowser()
-    const { gate, sent } = fakeGate([import.meta.path])
-    const upload = defineTool({
-      name: 'upload',
-      description: '',
-      input: z.object({ page: z.number(), file: z.string() }),
-      handler: async () => textResult('sent'),
-    })
-    await executeTool(
-      upload,
-      { page: 1, file: import.meta.path },
-      {
-        session: browser.session,
-        pageGate: {
-          ...gate,
-          admitFiles: async (files, options) => {
-            if (sent.length === 0) browser.follow(1, 'https://other.example/')
-            return await gate.admitFiles(files, options)
-          },
-        },
-      },
-    )
-    expect(sent.map(({ site }) => site)).toEqual([
-      'example.com',
-      'other.example',
-    ])
-  })
-
-  it('does not ask about files that are not there', async () => {
-    const browser = fakeBrowser()
-    const { gate, sent } = fakeGate()
-    const upload = BROWSER_TOOLS.find((tool) => tool.name === 'upload')
-    if (!upload) throw new Error('no upload tool')
-    const result = await executeTool(
-      upload,
-      { page: 1, ref: 'e1', file: '/no/such/file.pdf' },
-      { session: browser.session, pageGate: gate },
-    )
-    expect(textOf(result)).toContain('not found on this computer')
-    expect(sent).toEqual([])
   })
 
   it("asks before a change in the browser's settings, not before a look", async () => {
