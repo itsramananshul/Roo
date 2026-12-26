@@ -21,6 +21,11 @@
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
  *   `promptTexts` what each prompt said.
+ * - `drop-model`: a turn on the agent's default model, one on `big-model`, then
+ *   two on the default again.
+ * - `drop-effort`: a turn with a high effort, then one without after the agent
+ *   process went away. For both, `ranOn` lists the model and effort of each
+ *   prompt.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -78,6 +83,7 @@ const runtime = new AcpAgentRuntime({
           `FAKE_ACP_LOG=${log}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
+          `FAKE_ACP_OPTIONS=${plan.startsWith('drop-') ? '1' : ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -112,16 +118,21 @@ async function turn(
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
+    modelId?: string
+    reasoningEffort?: string
+    earlier?: string[]
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
   const started = Date.now()
   const chunks: string[] = []
-  const message: UIMessage = {
-    id: crypto.randomUUID(),
-    role: 'user',
-    parts: [{ type: 'text', text }],
-  }
+  const messages = [...(options.earlier ?? []), text].map(
+    (said): UIMessage => ({
+      id: crypto.randomUUID(),
+      role: 'user',
+      parts: [{ type: 'text', text: said }],
+    }),
+  )
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
@@ -136,12 +147,16 @@ async function turn(
   // Stop can land while the agent is still starting: stream() then rejects.
   const stream = await runtime
     .stream({
-      agent,
+      agent: {
+        ...agent,
+        modelId: options.modelId,
+        reasoningEffort: options.reasoningEffort,
+      },
       conversationId: 'c1',
       browserToolLeaseToken: 'lease',
       readOnly: false,
       accessMode: options.accessMode,
-      messages: [message],
+      messages,
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -182,6 +197,15 @@ try {
     turns.push(await turn('one', { accessMode: 'full' }))
     turns.push(await turn('two', { accessMode: 'full' }))
     turns.push(await turn('three', { accessMode: 'manual' }))
+  } else if (plan === 'drop-model') {
+    turns.push(await turn('one'))
+    turns.push(await turn('two', { modelId: 'big-model', earlier: ['one'] }))
+    turns.push(await turn('three', { earlier: ['one', 'two'] }))
+    turns.push(await turn('four', { earlier: ['one', 'two', 'three'] }))
+  } else if (plan === 'drop-effort') {
+    turns.push(await turn('one', { reasoningEffort: 'high' }))
+    await runtime.closeAllForAgent(agent.id)
+    turns.push(await turn('two', { earlier: ['one'] }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -206,6 +230,8 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         pid: number
         systemPrompt?: string
         promptText?: string
+        model?: string
+        effort?: string
       },
   )
 const pids = [...new Set(requests.map((request) => request.pid))]
@@ -251,6 +277,6 @@ const taskkills = (
   })
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), ranOn: requests.filter((r) => r.method === 'session/prompt').map((r) => `${r.model}/${r.effort}`), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)

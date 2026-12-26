@@ -22,6 +22,9 @@
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
+ * `FAKE_ACP_OPTIONS=1` offers a model and an effort to pick; the log says with
+ * each message which ones it runs on. As the real CLIs do, a loaded session
+ * goes on with the model it last used (kept in `<FAKE_ACP_LOG>.models`).
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -29,7 +32,12 @@
  */
 
 import { spawn } from 'node:child_process'
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  writeFileSync,
+} from 'node:fs'
 
 const scenarios = (process.env.FAKE_ACP_SCENARIO ?? 'reply').split(',')
 const logPath = process.env.FAKE_ACP_LOG
@@ -56,6 +64,39 @@ if (process.env.FAKE_ACP_CHILD) {
   if (logPath) appendFileSync(`${logPath}.children`, `${child.pid}\n`)
 }
 let sessions = 0
+const running = { model: 'default-model', effort: 'medium' }
+const modelsPath = `${logPath}.models`
+
+function usedModels(): Record<string, string> {
+  return existsSync(modelsPath)
+    ? (JSON.parse(readFileSync(modelsPath, 'utf8')) as Record<string, string>)
+    : {}
+}
+
+function rememberModel(sessionId: string): void {
+  if (!process.env.FAKE_ACP_OPTIONS) return
+  const used = { ...usedModels(), [sessionId]: running.model }
+  writeFileSync(modelsPath, JSON.stringify(used))
+}
+
+/** What the agent offers to pick, in the answers that report it. */
+function options(): Record<string, unknown> {
+  if (!process.env.FAKE_ACP_OPTIONS) return {}
+  const select = (id: keyof typeof running, values: string[]) => ({
+    id,
+    name: id,
+    category: id === 'effort' ? 'thought_level' : id,
+    type: 'select',
+    currentValue: running[id],
+    options: values.map((value) => ({ value, name: value })),
+  })
+  return {
+    configOptions: [
+      select('model', ['default-model', 'big-model']),
+      select('effort', ['medium', 'high']),
+    ],
+  }
+}
 const pending = new Map<string, number | string>()
 
 function send(message: unknown): void {
@@ -79,6 +120,7 @@ function say(sessionId: string, text: string): void {
 
 function prompt(id: number | string, params: Record<string, unknown>): void {
   const sessionId = String(params.sessionId)
+  rememberModel(sessionId)
   // This prompt is already in the log, so it is number `prompts`.
   const scenario =
     scenarios[Math.min(prompts - 1, scenarios.length - 1)] ?? 'reply'
@@ -111,7 +153,7 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   }
 }
 
-function handle(method: string): unknown {
+function handle(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
       return {
@@ -121,10 +163,18 @@ function handle(method: string): unknown {
       }
     case 'session/new':
       sessions += 1
-      return { sessionId: `fake-session-${process.pid}-${sessions}` }
+      return {
+        sessionId: `fake-session-${process.pid}-${sessions}`,
+        ...options(),
+      }
     case 'session/load':
-    case 'session/set_mode':
+      running.model = usedModels()[String(params.sessionId)] ?? running.model
+      return options()
     case 'session/set_config_option':
+      if (params.configId === 'model') running.model = String(params.value)
+      if (params.configId === 'effort') running.effort = String(params.value)
+      return options()
+    case 'session/set_mode':
     case 'session/close':
       return {}
     default:
@@ -166,6 +216,7 @@ process.stdin.on('data', (chunk: string) => {
           )
             ?.map((block) => block.text ?? '')
             .join(''),
+          ...running,
         })}\n`,
       )
     }
@@ -194,7 +245,7 @@ process.stdin.on('data', (chunk: string) => {
       send({
         jsonrpc: '2.0',
         id: message.id,
-        result: handle(message.method),
+        result: handle(message.method, params),
       })
     } catch (error) {
       send({
