@@ -10,7 +10,11 @@ import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
-import { loadInstalledCliVersion, resolveInstalledCli } from './installed-cli'
+import {
+  installedCliSearchPath,
+  loadInstalledCliVersion,
+  resolveInstalledCli,
+} from './installed-cli'
 import { splitCommandLine } from './parse-command'
 import {
   loadLoginShellPath,
@@ -132,6 +136,15 @@ export function resolveAcpSpawnCommand(
               bunPath,
               rooDir: input.rooDir,
               env: input.env,
+              // The user's CLI can be a script that needs programs from
+              // their PATH, which an app started from Finder does not have.
+              searchPath: installedCli
+                ? installedCliSearchPath({
+                    env: input.env,
+                    platform,
+                    resolveLoginShellPath: input.resolveLoginShellPath,
+                  })
+                : undefined,
               platform,
             }),
             platform,
