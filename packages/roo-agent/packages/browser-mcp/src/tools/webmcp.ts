@@ -226,7 +226,7 @@ export const webmcp = defineTool({
     // (a navigation, reload, removed frame or closed tab): then no answer
     // ever comes, so those end the wait too.
     const gone = await watchInvocationGone(ctx, monitor, target)
-    let response: ToolRespondedEvent
+    let response: ToolRespondedEvent | { lost: string }
     let invocationId = ''
     try {
       ;({ invocationId } = await monitor.session.WebMCP.invokeTool({
@@ -256,25 +256,26 @@ export const webmcp = defineTool({
             resolve(event)
           })
         }),
-        gone.promise.then(
-          (reason): ToolRespondedEvent => ({
-            invocationId,
-            status: 'Error',
-            errorText: `no answer: ${reason} before the tool answered. Check the page (snapshot) before calling it again; the tool may or may not have acted.`,
-          }),
-        ),
+        gone.promise.then((lost) => ({ lost })),
       ])
     } finally {
       gone.dispose()
       state.pending.delete(invocationId)
     }
 
-    if (response.status !== 'Completed') {
-      const detail =
-        response.errorText ?? response.exception?.description ?? response.status
-      return errorResult(`webmcp call ${target.name}: ${detail}`)
+    if ('lost' in response) {
+      return errorResult(
+        `webmcp call ${target.name}: no answer: ${response.lost} before the tool answered. Check the page (snapshot) before calling it again; the tool may or may not have acted.`,
+      )
     }
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
+    if (response.status !== 'Completed') {
+      // The page can choose the error's text, so it is as untrusted as output.
+      const detail = response.errorText ?? response.exception?.description
+      return errorResult(
+        `webmcp call ${target.name}: ${response.status}${detail ? `\n${wrapUntrusted(detail, origin)}` : ''}`,
+      )
+    }
     const output =
       typeof response.output === 'string'
         ? response.output

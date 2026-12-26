@@ -116,17 +116,19 @@ export const evaluate = defineTool({
       ctx.signal?.removeEventListener('abort', onStop)
     }
 
+    const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     if (result.exceptionDetails) {
       if (stopped) {
         return errorResult(
           `evaluate: script stopped after ${formatSeconds(performance.now() - startedAt)}: it was still running`,
         )
       }
+      // The page can choose the error's text, so it is as untrusted as a result.
+      const detail =
+        result.exceptionDetails.exception?.description ??
+        result.exceptionDetails.text
       return errorResult(
-        `evaluate: ${
-          result.exceptionDetails.exception?.description ??
-          result.exceptionDetails.text
-        }`,
+        `evaluate: the script failed.\n${wrapUntrusted(detail, origin)}`,
       )
     }
 
@@ -136,7 +138,6 @@ export const evaluate = defineTool({
         ? result.result?.description
         : result.result.value
     const text = value === undefined ? 'undefined' : safeStringify(value)
-    const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     const inlineLimit = resolveInlineLimit(args.maxChars)
     if (text.length > inlineLimit) {
       const excerpt = text.slice(0, inlineLimit)
