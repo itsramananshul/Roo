@@ -42,6 +42,7 @@ import {
   sameOrigin,
   sectionPrefix,
 } from './crawl-plan'
+import { type RequestActivity, watchRequests } from './extract'
 import {
   type ExtractFieldSpec,
   type ExtractPageResult,
@@ -488,6 +489,42 @@ interface Worker {
   busy: boolean
   /** Stops answering dialogs on the worker tab (answerDialogsOnOwnTab). */
   release: () => void
+  /** The tab's data requests; undefined when the browser can't be asked. */
+  requests?: RequestActivity
+}
+
+/** A request's address without its query, which changes from call to call. */
+const endpointOf = (url: string) => url.split(/[?#]/)[0]
+
+/**
+ * Waits for items until the page went quiet with no data request running: a
+ * slow answer still brings items after a while without new elements. Requests
+ * still open at ITEMS_WAIT_MAX_MS (a long poll) go into `hanging` and are not
+ * waited for again.
+ */
+export async function waitUntilLoaded(
+  wait: (maxMs: number) => Promise<{ count: number; grew: boolean }>,
+  requests: Pick<RequestActivity, 'urls'> | undefined,
+  hanging: Set<string>,
+  signal: AbortSignal,
+  now: () => number = Date.now,
+): Promise<{ count: number; grew: boolean }> {
+  const loading = () =>
+    (requests?.urls() ?? []).map(endpointOf).filter((url) => !hanging.has(url))
+  const giveUpAt = now() + ITEMS_WAIT_MAX_MS
+  for (;;) {
+    throwIfAborted(signal)
+    const before = loading().length
+    const result = await wait(Math.max(0, giveUpAt - now()))
+    if (result.grew) return result
+    const after = loading()
+    // One more round after the last answer, so the page can show it.
+    if (before === 0 && after.length === 0) return result
+    if (now() >= giveUpAt) {
+      for (const url of after) hanging.add(url)
+      return result
+    }
+  }
 }
 
 class StopCrawl extends Error {
@@ -523,6 +560,8 @@ class CrawlRunner {
   private handingBack = false
   /** Pages being processed, so a save never loses one in flight. */
   private readonly inFlight = new Set<FrontierEntry>()
+  /** Endpoints whose requests never finish (see waitUntilLoaded). */
+  private readonly hangingRequests = new Set<string>()
   /** The user's Stop or the budget pause; every page operation uses it. */
   private readonly signal: AbortSignal
   /** Rejects when `signal` aborts; lets the frontier loop stop waiting. */
@@ -626,6 +665,7 @@ class CrawlRunner {
     await Promise.all(
       this.workers.map((worker) => {
         worker.release()
+        worker.requests?.dispose()
         return this.ctx.session.pages.close(worker.page).catch(() => undefined)
       }),
     )
@@ -652,6 +692,7 @@ class CrawlRunner {
       release: answerDialogsOnOwnTab(this.ctx.session, page),
     }
     this.workers.push(worker)
+    worker.requests = await watchRequests(this.ctx, page)
     await this.groupTab(page)
     return worker
   }
@@ -718,6 +759,7 @@ class CrawlRunner {
   private async visit(worker: Worker, url: string): Promise<PageStatus> {
     await this.politeGate()
     throwIfAborted(this.signal)
+    worker.requests?.forget()
     // A slow page keeps loading, but the crawl reads it once the load wait
     // returns: a page that never fires load (a stalled image, a streaming
     // response) used to hold the crawl forever.
@@ -1160,9 +1202,15 @@ class CrawlRunner {
     before: number,
     quietMs: number,
   ): Promise<{ count: number; grew: boolean }> {
-    return await this.evaluate(
-      worker.page,
-      `(${waitForItemsInPage.toString()})(${JSON.stringify({ selector, before, quietMs, maxMs: ITEMS_WAIT_MAX_MS })})`,
+    return await waitUntilLoaded(
+      (maxMs) =>
+        this.evaluate(
+          worker.page,
+          `(${waitForItemsInPage.toString()})(${JSON.stringify({ selector, before, quietMs, maxMs })})`,
+        ),
+      worker.requests,
+      this.hangingRequests,
+      this.signal,
     )
   }
 
