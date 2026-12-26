@@ -51,10 +51,10 @@ const { ChatSessionProvider } = await import(
   '@/modules/chat/chat-session-context'
 )
 
-let _showScreen: (screen: 'chat' | 'history') => void
+let showScreen: (screen: 'chat' | 'history') => void
 function Panel() {
   const [screen, setScreen] = useState<'chat' | 'history'>('chat')
-  _showScreen = setScreen
+  showScreen = setScreen
   return screen === 'chat' ? createElement(Chat) : null
 }
 const mountPanel = () =>
@@ -154,6 +154,17 @@ describe('the side panel composer', () => {
       expect(footer.input).toBe('what is')
       expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([42])
     })
+
+    it('does not bring the sent goal back after the history', async () => {
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      await panel.run(() => showScreen('history'))
+      await panel.settle(200)
+      await panel.run(() => showScreen('chat'))
+      expect(footer.input).toBe('')
+      await panel.run(submit)
+      expect(sent()).toEqual(['export invoices'])
+    })
   })
 
   it('keeps a goal that nothing can run', async () => {
@@ -171,5 +182,20 @@ describe('the side panel composer', () => {
     } finally {
       Object.assign(connected, { providers, agents })
     }
+  })
+
+  it('keeps the draft while the user looks at the history', async () => {
+    await panel.run(() => footer.onInputChange('half a thought'))
+    await panel.run(() => footer.onToggleTab(TAB))
+    await panel.run(() => showScreen('history'))
+    await panel.run(() => showScreen('chat'))
+    expect(footer.input).toBe('half a thought')
+    expect(footer.attachedTabs.map((tab) => tab.id)).toContain(42)
+
+    // Sent is sent: it does not come back.
+    await panel.run(submit)
+    await panel.run(() => showScreen('history'))
+    await panel.run(() => showScreen('chat'))
+    expect(footer.input).toBe('')
   })
 })
