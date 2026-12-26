@@ -422,6 +422,14 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     )
   })
 
+  it('keeps very small results', async () => {
+    const evaluate = async (expr: string) =>
+      (await runMath({ action: 'evaluate', expr }, ctx)).text
+    expect(await evaluate('1.6e-19 * 9.11e-31')).toMatch(/1\.45760*e-49/)
+    expect(await evaluate('6.626e-34 * 1.05')).toMatch(/6\.95730*e-34/)
+    expect(await evaluate('0.1 + 0.2')).toContain('3/10')
+  }, 60_000)
+
   it('fits a calibration line and inverts it', async () => {
     const result = await runPlot(
       {
