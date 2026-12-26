@@ -81,7 +81,11 @@ export const navigate = defineTool({
       ...(load?.failed && { failed: load.failed }),
       ...(load?.download && { download: true }),
     })
-    response.includeSnapshot(args.page)
+    // Nothing new to read, and in Auto and Manual the user would be asked about
+    // the page the tab stayed on instead of the address the agent named.
+    const stayed =
+      load?.noHistory || load?.download || load?.failed === 'net::ERR_ABORTED'
+    if (!stayed) response.includeSnapshot(args.page)
     return undefined
   },
 })
