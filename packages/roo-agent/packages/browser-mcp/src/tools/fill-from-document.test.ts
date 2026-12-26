@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseHTML } from 'linkedom'
+import { document_xlsx } from './document-xlsx'
 import { createFakeBrowser } from './fake-browser.test-support'
 import {
   conceptFromText,
@@ -606,6 +607,47 @@ describe('fill_from_document tool', () => {
     expect(
       structured.readBack.find((item) => item.label === 'T-shirt size')?.status,
     ).toBe('ok')
+  })
+
+  it('never fills in a formula that has no result yet', async () => {
+    const browser = createFakeBrowser(
+      {
+        'https://forms.test/order': `<form>
+          <label for="n">Full name</label><input id="n">
+          <label for="c">City</label><input id="c">
+          <label for="t">Total amount</label><input id="t">
+          <label for="q">Quantity</label><input id="q"></form>`,
+      },
+      {},
+    )
+    const page = browser.open('https://forms.test/order')
+    const workbook = await executeTool(
+      document_xlsx,
+      {
+        sheets: [
+          {
+            name: 'Order',
+            header: ['First', 'Quantity', 'Full name', 'City', 'Total amount'],
+            rows: [['Ada', 3, '=A2&" Lovelace"', 'London', '=B2*2']],
+          },
+        ],
+      },
+      { session: browser.session },
+    )
+    const { path } = workbook.structuredContent as { path: string }
+    const result = await executeTool(
+      fill_from_document,
+      { page, path },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const { plan } = result.structuredContent as { plan: PlanEntry[] }
+    expect(plan.map((item) => [item.label, item.value])).toEqual([
+      ['Full name', undefined],
+      ['City', 'London'],
+      ['Total amount', undefined],
+      ['Quantity', '3'],
+    ])
   })
 
   it('rejects calls without a source and unknown arguments', async () => {

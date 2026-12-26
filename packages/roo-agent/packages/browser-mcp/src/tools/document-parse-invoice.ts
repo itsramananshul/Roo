@@ -1,6 +1,7 @@
 import { basename } from 'node:path'
 import { z } from 'zod/v4'
 import { parseInvoiceText } from '../documents/invoice'
+import { withoutFormulas } from '../documents/xlsx-formulas'
 import { describeDocument, loadDocument } from './document-read'
 import { defineTool, errorResult, textResult } from './framework'
 import { wrapUntrusted } from './trust-boundary'
@@ -60,9 +61,11 @@ export const document_parse_invoice = defineTool({
     let text: string
     let source: string
     let description: string | undefined
+    let formulas: ReadonlySet<string> | undefined
     if (args.path !== undefined) {
       const loaded = await loadDocument(args.path, ctx.signal)
       text = loaded.document.text
+      formulas = loaded.document.formulas
       source = loaded.file.path
       description = describeDocument(loaded)
       if (!text.trim()) {
@@ -75,7 +78,9 @@ export const document_parse_invoice = defineTool({
       source = 'text'
     }
 
-    const invoice = parseInvoiceText(text.slice(0, MAX_TEXT_CHARS))
+    const invoice = parseInvoiceText(
+      withoutFormulas(text.slice(0, MAX_TEXT_CHARS), formulas),
+    )
     const excerpt = excerptOf(text)
     const summary = [
       `Invoice fields from ${source}${description ? ` (${description})` : ''}:`,

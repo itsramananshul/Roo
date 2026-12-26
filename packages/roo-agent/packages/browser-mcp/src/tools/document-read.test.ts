@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ParsedInvoice } from '../documents/invoice'
 import {
   resolveReadableDocumentPath,
   setDocumentReadScope,
@@ -16,6 +17,7 @@ import {
 import { getToolOutputDir } from '../tool-output-dir'
 import { document_parse_invoice } from './document-parse-invoice'
 import { document_read } from './document-read'
+import { document_xlsx } from './document-xlsx'
 import { executeTool, type ToolResult } from './framework'
 import {
   createBrowserOutputFileAccess,
@@ -177,6 +179,38 @@ describe('document_parse_invoice', () => {
       },
     })
     expect(text(result)).toContain('UNTRUSTED_PAGE_CONTENT')
+  })
+
+  it('takes no amount from a spreadsheet formula without a result', async () => {
+    const workbook = await executeTool(
+      document_xlsx,
+      {
+        sheets: [
+          {
+            name: 'Invoice',
+            rows: [
+              ['Invoice No', 'INV-77'],
+              ['Subtotal', 100],
+              ['Total due', '=B2*1.2'],
+            ],
+          },
+        ],
+      },
+      { session },
+    )
+    const { path } = workbook.structuredContent as { path: string }
+    const result = await executeTool(
+      document_parse_invoice,
+      { path },
+      { session },
+    )
+    const { invoice, excerpt } = result.structuredContent as {
+      invoice: ParsedInvoice
+      excerpt: string
+    }
+    expect(invoice.subtotal).toBe(100)
+    expect(invoice.total).toBeUndefined()
+    expect(excerpt).toContain('Total due,=B2*1.2')
   })
 
   it('requires exactly one source', async () => {
