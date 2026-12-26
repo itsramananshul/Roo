@@ -57,7 +57,6 @@ import {
 import {
   endsWithAssistantReply,
   insertSteerMessages,
-  isUndeliveredSteer,
   mergeUndeliveredSteers,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
@@ -937,10 +936,7 @@ export class ChatService {
       !isDeepStrictEqual(prior.modelConfig, sessionModelConfig(agentConfig))
 
     // One rebuild reflects every change, because rebuildSession reads the
-    // current agentConfig, mcpServerKey, and request. A narrower toolset drops
-    // the agent's record of tool calls it already made
-    // (sanitizeMessagesForToolset removes parts the toolset lacks) and widening
-    // it again does not restore them.
+    // current agentConfig, mcpServerKey, and request.
     if (
       session &&
       (mcpChanged ||
@@ -1192,11 +1188,16 @@ export class ChatService {
       )
     }
 
-    // Strip reasoning from the request copy only. session.agent.messages keeps
-    // reasoning so it still persists to SQLite and renders in the client history;
-    // the model must not see replayed reasoning (see stripReasoningParts).
+    // Only the request copy is changed. session.agent.messages keeps everything
+    // so it still persists to SQLite and renders in the client history; the
+    // model must not see replayed reasoning (see stripReasoningParts) or calls of
+    // tools it does not have.
+    const replayable = sanitizeMessagesForToolset(
+      filterValidMessages(session.agent.messages),
+      session.agent.toolNames,
+    )
     const promptUiMessages: UIMessage[] = withUndeliveredPromptText(
-      stripReasoningParts(filterValidMessages(session.agent.messages)),
+      stripReasoningParts(replayable),
     ).map((message) =>
       message.id === wrappedUserMessageId && message.role === 'user'
         ? {
@@ -1243,11 +1244,12 @@ export class ChatService {
           // From here the turn's own save is authoritative; a checkpoint still
           // in flight must not overwrite it with a partial reply.
           turnSettled = true
-          const undelivered = new Map(
-            messagesBeforeTurn
-              .filter(isUndeliveredSteer)
-              .map((message) => [message.id, message]),
+          // `messages` starts with the request copy, which leaves things out.
+          // Only what follows this turn's own message is new.
+          const turnStart = messages.findIndex(
+            (message) => message.id === wrappedUserMessageId,
           )
+          const turnMessages = messages.slice(turnStart)
           // A Stop, a "steer now" or a failure mid-tool leaves that tool call
           // without a result. Record one now, or the next turn's prompt is
           // rejected (MissingToolResultsError) and the panel shows it running
@@ -1257,7 +1259,7 @@ export class ChatService {
           // only a text part cut off before its first delta is dropped.
           const cutOff = abortSignal.aborted || isAborted
           const settled = closeUnfinishedToolParts(
-            cutOff ? dropEmptyTextParts(messages) : messages,
+            cutOff ? dropEmptyTextParts(turnMessages) : turnMessages,
             cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
           )
           const restored = settled.map((message) =>
@@ -1269,7 +1271,7 @@ export class ChatService {
                     ...message.parts.filter((part) => part.type !== 'text'),
                   ],
                 }
-              : (undelivered.get(message.id) ?? message),
+              : message,
           )
           // Mid-run instructions were folded into the model prompt, not into the
           // SDK's message list, so they are merged back here, inside the turn
@@ -1279,7 +1281,7 @@ export class ChatService {
           session.agent.messages = mergeUndeliveredSteers(
             filterValidMessages(
               insertSteerMessages(
-                restored,
+                [...messagesBeforeTurn, ...restored],
                 steered,
                 (text) => ({
                   id: crypto.randomUUID(),
@@ -2224,10 +2226,7 @@ export class ChatService {
       modelConfig: sessionModelConfig(agentConfig),
       outputFileAccess,
     }
-    newSession.agent.messages = sanitizeMessagesForToolset(
-      previousMessages,
-      agent.toolNames,
-    )
+    newSession.agent.messages = previousMessages
     this.deps.sessionStore.set(request.conversationId, newSession)
     return newSession
   }
