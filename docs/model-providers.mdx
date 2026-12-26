@@ -51,8 +51,9 @@ Model requests to a local server stay on your computer.
 3. **Match** the provider’s **context window** in Roo to the model’s configured context
    length. Use a large context for agent tasks.
 
-With a context window under 32K tokens, Roo sends the core browser tools and lets the model
-look up the rest as needed.
+When a context window is too small for all of Roo's tools (below about 60K tokens, or more if
+you added MCP servers), Roo sends the core browser tools and lets the model look up the rest as
+needed.
 
 ## Configure a model
 

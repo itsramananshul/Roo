@@ -239,7 +239,7 @@ describe('computeBudget: overhead', () => {
   }
 })
 
-describe('computeBudget: measured overhead for small windows', () => {
+describe('computeBudget: measured overhead of a fitted request', () => {
   it('8K model → budgets from what is sent and holds back an eighth', () => {
     expect(computeBudget(8_192, 6_335)).toEqual({
       contextWindow: 8_192,
@@ -252,8 +252,12 @@ describe('computeBudget: measured overhead for small windows', () => {
     expect(computeBudget(16_384, 6_335).threshold).toBe(16_384 - 2_048)
   })
 
-  it('a large window ignores the measurement', () => {
-    expect(computeBudget(200_000, 6_335)).toEqual(computeBudget(200_000))
+  it('40K model → budgets from what is sent too', () => {
+    expect(computeBudget(40_960, 7_800)).toEqual({
+      contextWindow: 40_960,
+      threshold: 40_960 - 5_120,
+      overhead: 7_800,
+    })
   })
 
   it('ignores a non-finite measurement', () => {

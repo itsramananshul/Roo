@@ -168,7 +168,7 @@ These are attached inside Roo's own agent loop and are not served over MCP. CLI 
 | `filesystem_write`, `filesystem_edit`, `filesystem_bash` | Create or overwrite files, make exact-match edits, and run shell commands in the workspace folder. | A workspace folder is selected, in Full access or Manual (withheld in Auto) |
 | `sandbox_exec` | Run a shell command in the conversation's sandbox folder (`/bin/sh` on macOS, `cmd.exe` on Windows). No time limit: it runs until it exits or you press Stop, which kills the whole process tree. | Full access only |
 | `goal_complete`, `goal_blocked` | End a `/goal`: complete with a summary, or blocked with what only you can resolve (login, CAPTCHA, 2FA, payment, real ambiguity). | Always attached; they do nothing unless a goal is set |
-| `tool_search`, `tool_run` | Look up and run any tool left out for a model with a small context window. | Context window below 32K tokens |
+| `tool_search`, `tool_run` | Look up and run any tool left out for a model with a small context window. | Context window too small for all tools (below about 60K tokens) |
 | `suggest_schedule`, `suggest_app_connection` | Offer to schedule a task that could recur, or to connect an app. Both appear as cards in the chat. | Interactive chats, not scheduled runs |
 
 In Full access, the native agent's `sandbox_*` tools also accept absolute and `~` paths, so they can work anywhere your user account can. See [Access modes](access-modes.mdx).
