@@ -24,7 +24,7 @@ import {
   randomBytes,
   timingSafeEqual,
 } from 'node:crypto'
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { getDataDir } from '../data-dir'
 import { logger } from '../logger'
@@ -52,6 +52,27 @@ export function vaultDir(base = getDataDir()): string {
   return join(base, 'vault')
 }
 
+/** Waits between tries to replace a file that is being read, about 2 s. */
+const REPLACE_RETRY_MS = [5, 10, 20, 50, 100, 200, 500, 1000]
+
+/** Windows refuses to replace a file while another program reads it. */
+async function replaceFile(temp: string, path: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rename(temp, path)
+      return
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      const wait = REPLACE_RETRY_MS[attempt]
+      const inUse =
+        process.platform === 'win32' &&
+        ['EPERM', 'EACCES', 'EBUSY'].includes(code)
+      if (!inUse || wait === undefined) throw error
+      await new Promise((resolve) => setTimeout(resolve, wait))
+    }
+  }
+}
+
 /** Writes a file atomically with owner-only permissions. */
 export async function writePrivateFile(
   path: string,
@@ -61,9 +82,14 @@ export async function writePrivateFile(
   // there made a stray folder named after the file minus its last letter.
   await mkdir(dirname(path), { recursive: true, mode: VAULT_DIR_MODE })
   const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
-  await writeFile(temp, content, { mode: VAULT_FILE_MODE })
-  await chmod(temp, VAULT_FILE_MODE)
-  await rename(temp, path)
+  try {
+    await writeFile(temp, content, { mode: VAULT_FILE_MODE })
+    await chmod(temp, VAULT_FILE_MODE)
+    await replaceFile(temp, path)
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => {})
+    throw error
+  }
 }
 
 /** A key kept in a 0600 file next to the vault's records. */
