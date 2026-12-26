@@ -1,6 +1,10 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import type { ActionLedger, ActionLedgerEntry } from './action-ledger'
+import {
+  type ActionLedger,
+  type ActionLedgerEntry,
+  ActionNotesLostError,
+} from './action-ledger'
 import { errorResult, type ToolResult } from './framework'
 import { pageUiOf } from './page-ui-notes'
 
@@ -422,6 +426,10 @@ async function withTimeout<T>(work: Promise<T>): Promise<T | null> {
 
 /** Structured code of a refused repeat. */
 export const REPEAT_COMMIT_CODE = 'repeat_commit_action'
+/** Structured code when notes were lost, so a repeat cannot be told. */
+export const ACTION_NOTES_LOST_CODE = 'action_notes_lost'
+/** Structured code when the action could not be written down first. */
+export const ACTION_NOT_NOTED_CODE = 'action_not_noted'
 
 /**
  * The refusal for a repeat of a commit action this caller already started:
@@ -435,15 +443,9 @@ export function repeatRefusal(
 ): ToolResult {
   const completed = entry.status === 'done'
   const when = formatWhen(entry.startedAt, now)
-  const unsure =
-    attended === false
-      ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
-      : 'If you cannot tell, ask the user with the ask_user tool.'
   const text = [
     `act ${kind} was not run: this looks like a repeat of "${entry.label}" on ${entry.site}, which this task already started at ${when} and ${completed ? 'completed' : 'never confirmed'}.`,
-    'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
-    'If it did not go through, call act again with repeat: true.',
-    unsure,
+    ...checkOrAsk(attended),
   ].join(' ')
   return {
     ...errorResult(text),
@@ -453,6 +455,46 @@ export function repeatRefusal(
       site: entry.site,
       startedAt: new Date(entry.startedAt).toISOString(),
       status: completed ? 'completed' : 'unconfirmed',
+    },
+  }
+}
+
+function checkOrAsk(attended: boolean | undefined): string[] {
+  return [
+    'Check the real site first for whether it went through (for example the orders page, the sent folder, or a confirmation message).',
+    'If it did not go through, call act again with repeat: true.',
+    attended === false
+      ? 'If you cannot tell, stop and report this step as blocked: nobody is watching this run to ask.'
+      : 'If you cannot tell, ask the user with the ask_user tool.',
+  ]
+}
+
+/** The refusal when the ledger could not say, or not write, what it must. */
+function unnotedRefusal(
+  kind: string,
+  target: CommitTarget,
+  attended: boolean | undefined,
+  error: unknown,
+): ToolResult {
+  const lost = error instanceof ActionNotesLostError
+  const text = lost
+    ? [
+        `act ${kind} was not run: some of Roo's notes of earlier actions were damaged, so it cannot tell whether this task already did "${target.label}" on ${target.site}.`,
+        ...checkOrAsk(attended),
+      ]
+    : [
+        `act ${kind} was not run: Roo could not write down "${target.label}" on ${target.site} first, and without that note a retry could do it twice.`,
+        'Nothing was clicked or sent. Try again in a moment; repeat: true does not help.',
+        attended === false
+          ? 'If it keeps failing, stop and report this step as blocked.'
+          : 'If it keeps failing, tell the user that Roo cannot save files in its data folder (the disk may be full) and let them do this step.',
+      ]
+  return {
+    ...errorResult(text.join(' ')),
+    structuredContent: {
+      code: lost ? ACTION_NOTES_LOST_CODE : ACTION_NOT_NOTED_CODE,
+      label: target.label,
+      site: target.site,
     },
   }
 }
@@ -485,11 +527,12 @@ export function failedBeforeDispatch(error: unknown): boolean {
 
 /**
  * Runs `work` (one act action) under the ledger:
- *   repeat found and not `repeat` → refusal, `work` never runs
- *   otherwise → note "started" → work → "done" / "unknown" / removed
- * `work` reports whether it ran (`ran: false` for a validation error or a
- * page that refused the act before any input). Ledger failures never fail
- * the action.
+ *   repeat found or notes lost, and not `repeat` → refusal
+ *   "started" could not be written → refusal
+ *   otherwise → work → "done" / "unknown" / removed
+ * `work` never runs after a refusal. It reports whether it ran (`ran: false`
+ * for a validation error or a page that refused the act before any input). An
+ * outcome that cannot be written leaves "started", which refuses a repeat too.
  */
 export async function runLedgered<T>(
   ledger: ActionLedger,
@@ -498,22 +541,25 @@ export async function runLedgered<T>(
   options: { kind: string; repeat?: boolean; attended?: boolean },
   work: () => Promise<{ value: T; ran: boolean | 'unconfirmed' }>,
 ): Promise<{ refused: ToolResult } | { value: T }> {
-  if (!options.repeat) {
-    const prior = await ledger.find(callerId, target.key).catch(() => undefined)
+  try {
+    const prior = await ledger.start(
+      {
+        callerId,
+        key: target.key,
+        label: target.label,
+        site: target.site,
+        kind: options.kind,
+        startedAt: Date.now(),
+      },
+      { once: !options.repeat },
+    )
     if (prior) {
       return { refused: repeatRefusal(options.kind, prior, options.attended) }
     }
+  } catch (error) {
+    const { kind, attended } = options
+    return { refused: unnotedRefusal(kind, target, attended, error) }
   }
-  await ledger
-    .start({
-      callerId,
-      key: target.key,
-      label: target.label,
-      site: target.site,
-      kind: options.kind,
-      startedAt: Date.now(),
-    })
-    .catch(() => {})
   let outcome: { value: T; ran: boolean | 'unconfirmed' }
   try {
     outcome = await work()

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { act } from './act'
-import { REPEAT_COMMIT_CODE } from './act-commit-guard'
+import {
+  ACTION_NOT_NOTED_CODE,
+  ACTION_NOTES_LOST_CODE,
+  REPEAT_COMMIT_CODE,
+} from './act-commit-guard'
 import { MemoryActionLedger } from './action-ledger'
 import { createFakeBrowser } from './fake-browser.test-support'
 import { executeTool, type ToolContext, type ToolResult } from './framework'
@@ -338,27 +342,89 @@ describe('act with an action ledger', () => {
     expect(probes).toBe(0)
   })
 
-  it('runs the act when the ledger itself fails', async () => {
+  it('does not act when it cannot write the action down first', async () => {
     const t = setup()
-    const broken = {
-      find: async () => {
-        throw new Error('disk gone')
-      },
-      start: async () => {
-        throw new Error('disk gone')
-      },
-      settle: async () => {
-        throw new Error('disk gone')
-      },
-      discard: async () => {
-        throw new Error('disk gone')
-      },
+    const broken = new MemoryActionLedger()
+    broken.start = async () => {
+      throw new Error('disk gone')
+    }
+    for (const repeat of [false, true]) {
+      const result = await t.run(
+        { kind: 'click', ref: 'e1', repeat },
+        { actionLedger: broken },
+      )
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain('was not run')
+      expect(textOf(result)).toContain('could not write')
+      expect(result.structuredContent).toMatchObject({
+        code: ACTION_NOT_NOTED_CODE,
+        label: 'Send',
+        site: 'https://mail.example',
+      })
+    }
+    expect(t.clicks()).toBe(0)
+    // An action that commits nothing needs no note.
+    const plain = await t.run(
+      { kind: 'click', ref: 'e2' },
+      { actionLedger: broken },
+    )
+    expect(plain.isError).toBeFalsy()
+  })
+
+  it('still answers when only the outcome cannot be written down', async () => {
+    const t = setup()
+    const ledger = new MemoryActionLedger()
+    ledger.settle = async () => {
+      throw new Error('disk gone')
     }
     const result = await t.run(
       { kind: 'click', ref: 'e1' },
-      { actionLedger: broken },
+      { actionLedger: ledger },
     )
     expect(result.isError).toBeFalsy()
+    // The note stays "started", so a repeat is refused all the same.
+    expect(
+      (await t.run({ kind: 'click', ref: 'e1' }, { actionLedger: ledger }))
+        .isError,
+    ).toBe(true)
+    expect(t.clicks()).toBe(1)
+  })
+
+  it('checks or asks instead of acting when its notes were lost', async () => {
+    const t = setup()
+    const ledger = new MemoryActionLedger([], { notesLostAt: Date.now() })
+    const click = (extra: Record<string, unknown>, attended?: boolean) =>
+      t.run(
+        { kind: 'click', ref: 'e1', ...extra },
+        { actionLedger: ledger, attended },
+      )
+    const first = await click({})
+    expect(first.isError).toBe(true)
+    expect(first.structuredContent).toMatchObject({
+      code: ACTION_NOTES_LOST_CODE,
+      label: 'Send',
+      site: 'https://mail.example',
+    })
+    expect(textOf(first)).toContain('Check the real site first')
+    expect(textOf(first)).toContain('ask the user with the ask_user tool')
+    expect(textOf(await click({}, false))).toContain(
+      'report this step as blocked',
+    )
+    expect(t.clicks()).toBe(0)
+    expect((await click({ repeat: true })).isError).toBeFalsy()
+    expect(t.clicks()).toBe(1)
+    expect((await click({})).structuredContent).toMatchObject({
+      code: REPEAT_COMMIT_CODE,
+    })
+  })
+
+  it('runs an action once when it is asked for twice at the same moment', async () => {
+    const t = setup()
+    const results = await Promise.all([
+      t.run({ kind: 'click', ref: 'e1' }),
+      t.run({ kind: 'click', ref: 'e1' }),
+    ])
+    expect(results.filter((result) => result.isError)).toHaveLength(1)
     expect(t.clicks()).toBe(1)
   })
 })
