@@ -195,3 +195,54 @@ describe('act check and uncheck', () => {
     expect(textOf(await run('check'))).toBe('ok (check)')
   })
 })
+
+describe('act type', () => {
+  it('reports the field that got the text, for the recording', async () => {
+    const login = {
+      DOM: { resolveNode: async () => ({ object: { objectId: 'o' } }) },
+      Runtime: {
+        callFunctionOn: async () => ({
+          result: { value: { sensitive: true } },
+        }),
+        releaseObject: async () => ({}),
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({
+          nodes: [{ role: { value: 'textbox' }, name: { value: 'Login' } }],
+        }),
+      },
+    }
+    const input = {
+      type: async () => {},
+      readFocusedField: async () => null,
+      focusedNode: async (): Promise<unknown> => ({
+        session: login,
+        backendNodeId: 7,
+      }),
+    }
+    const session = {
+      ...mockSession(DIFF),
+      input: () => input,
+    } as unknown as BrowserSession
+    const locatorsOf = async () => {
+      const result = await executeTool(
+        act,
+        { page: 0, kind: 'type', text: 'hunter', diff: 'none' },
+        { session, captureLocators: true },
+      )
+      return (result.structuredContent as { locators?: unknown }).locators
+    }
+    expect(await locatorsOf()).toEqual({
+      focused: {
+        role: 'textbox',
+        name: 'Login',
+        urlPattern: 'https://example.com/act',
+        sensitive: true,
+      },
+    })
+    input.focusedNode = async () => {
+      throw new Error('cannot be read')
+    }
+    expect(await locatorsOf()).toBeUndefined()
+  })
+})

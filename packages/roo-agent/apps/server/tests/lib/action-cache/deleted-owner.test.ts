@@ -92,7 +92,11 @@ describe('recorded steps of something the user deleted', () => {
       recording.observe({
         toolName: 'act',
         args: { page: 1, kind: 'type', text },
-        structured: {},
+        structured: {
+          locators: {
+            focused: { role: 'textbox', name: 'To', urlPattern: '' },
+          },
+        },
         isError: false,
       })
     type('12 Elm Street')

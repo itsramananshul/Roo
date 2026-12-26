@@ -458,6 +458,7 @@ function trackBrowserSessionPages(
 const INPUT_READS: ReadonlySet<PropertyKey> = new Set([
   'readField',
   'readFocusedField',
+  'focusedNode',
 ])
 
 /** Notes each method call on a page's `input` or `nav` as an action there. */

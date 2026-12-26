@@ -107,7 +107,10 @@ describe('actionsFromCall', () => {
     const code = locator({ role: 'textbox', name: 'Search' })
     expect(
       actionsFromCall(
-        actCall({ kind: 'type', ref: 'e2', text: 'shoes' }, { e2: code }),
+        actCall(
+          { kind: 'type', ref: 'e2', text: 'shoes' },
+          { e2: code, focused: code },
+        ),
       ),
     ).toEqual([
       { kind: 'focus', locator: code, forKeys: true },
@@ -125,7 +128,10 @@ describe('actionsFromCall', () => {
     const steps = actionsFromCall(
       actCall(
         { kind: 'type', ref: 'e1', text: 'hello' },
-        { e1: locator({ role: 'combobox', name: 'City' }) },
+        {
+          e1: locator({ role: 'combobox', name: 'City' }),
+          focused: locator({ role: 'textbox', name: 'City' }),
+        },
       ),
     ) as CachedAction[]
     const replay = async (takesKeys: 'element' | 'active') => {
@@ -147,6 +153,46 @@ describe('actionsFromCall', () => {
     expect(await replay('element')).toBe('hello')
     // Now the text would land in whatever else has focus.
     await expect(replay('active')).rejects.toThrow('keyboard')
+  })
+
+  it('never keeps what is typed into a password field', () => {
+    const login = locator({ role: 'textbox', name: 'Login', sensitive: true })
+    const secret = { kind: 'type', value: null, secret: true }
+    const type = { kind: 'type', text: 'hunter' }
+    expect(actionsFromCall(actCall(type, { focused: login }))).toEqual([secret])
+    // A wrapper named by the ref does not say what the field in it is, and
+    // text meant for a password field is one too, wherever it went.
+    const wrapper = locator({ role: 'group', name: 'Login' })
+    const withRef = (e2: LocatorBundle, focused?: LocatorBundle) =>
+      actionsFromCall(
+        actCall({ ...type, ref: 'e2' }, { e2, ...(focused && { focused }) }),
+      )
+    const focus = { kind: 'focus', locator: wrapper, forKeys: true }
+    expect(withRef(wrapper, login)).toEqual([focus, secret])
+    expect(withRef(login, wrapper)).toEqual([
+      { ...focus, locator: login },
+      secret,
+    ])
+    expect(withRef(wrapper)).toEqual([focus, secret])
+    const pin = locator({ role: 'textbox', name: 'Password' })
+    expect(actionsFromCall(actCall(type, { focused: pin }))).toEqual([secret])
+  })
+
+  it('does not keep text when it is not known where it went', () => {
+    expect(actionsFromCall(actCall({ kind: 'type', text: 'hunter' }))).toEqual([
+      { kind: 'type', value: null, secret: true },
+    ])
+  })
+
+  it('keeps no single character pressed in a password field', () => {
+    const focused = locator({ role: 'textbox', name: '', sensitive: true })
+    const press = (key: string) =>
+      actionsFromCall(actCall({ kind: 'press', key }, { focused }))
+    expect(press('h')).toEqual([{ kind: 'type', value: null, secret: true }])
+    expect(press('Shift+H')).toEqual([
+      { kind: 'type', value: null, secret: true },
+    ])
+    expect(press('Enter')).toEqual([{ kind: 'press', key: 'Enter' }])
   })
 
   it('records navigation and the run tab opened at a URL', () => {

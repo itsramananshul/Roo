@@ -23,7 +23,10 @@ import {
   type CachedAction,
   scopeVersion,
 } from '@roo/browser-mcp/action-cache/cached-action'
-import type { LocatorBundle } from '@roo/browser-mcp/action-cache/locator'
+import {
+  FOCUSED_LOCATOR,
+  type LocatorBundle,
+} from '@roo/browser-mcp/action-cache/locator'
 import { logger } from '../logger'
 import { redactSecrets } from '../memory/credential-guard'
 import {
@@ -237,10 +240,7 @@ function actActions(call: ObservedCall): CachedAction[] | null {
   const ref = str(args.ref)
   const locator = ref ? locators[ref] : undefined
   if (kind === 'press' || kind === 'type') {
-    const keys: CachedAction =
-      kind === 'press'
-        ? { kind, key: str(args.key) ?? '' }
-        : { kind, value: str(args.text) ?? '' }
+    const keys = keysAction(kind, args, locators[FOCUSED_LOCATOR], locator)
     // Without a locator the keys went to whatever had focus, as in a replay.
     return locator ? [{ kind: 'focus', locator, forKeys: true }, keys] : [keys]
   }
@@ -255,6 +255,29 @@ function fillStep(
 ): CachedAction {
   const append = args.clear === false && { append: true }
   return { kind: 'fill', locator, value, ...append }
+}
+
+/**
+ * Text or a key, without what went into a password, code or card field, or was
+ * meant to (`target`, the ref). Text is also left out when it is not known
+ * which field got it.
+ */
+function keysAction(
+  kind: 'press' | 'type',
+  args: Record<string, unknown>,
+  field: LocatorBundle | undefined,
+  target: LocatorBundle | undefined,
+): CachedAction {
+  const secret = [field, target].some(
+    (it) => it && (it.sensitive === true || isSensitiveFieldLabel(it.name)),
+  )
+  if (kind === 'press') {
+    const key = str(args.key) ?? ''
+    if (!secret || !/^(shift\+)?.$/iu.test(key)) return { kind, key }
+  } else if (field && !secret) {
+    return { kind, value: str(args.text) ?? '' }
+  }
+  return { kind: 'type', value: null, secret: true }
 }
 
 function targetedAction(

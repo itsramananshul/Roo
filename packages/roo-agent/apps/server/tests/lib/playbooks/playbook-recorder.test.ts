@@ -361,6 +361,57 @@ describe('playbook recorder', () => {
     expect(recorded.steps).toContain('Click the link "Get help"')
   })
 
+  test('keeps no password typed into a field its label does not give away', () => {
+    const act = (input: Record<string, unknown>, output = 'ok') => ({
+      type: 'tool-act',
+      toolCallId: `t${Math.random()}`,
+      state: 'output-available',
+      input: { page: 1, ...input },
+      output: mcpOutput(output),
+    })
+    const held = '(password) now holds 6 characters.'
+    const { steps } = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Sign in' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-snapshot',
+            toolCallId: 's',
+            state: 'output-available',
+            input: { page: 1 },
+            output: mcpOutput(SNAPSHOT),
+          },
+          act({ kind: 'click', ref: 'e1' }),
+          // The ref decides, not what was clicked before.
+          act({ kind: 'type', ref: 'e2', text: 'fakeaa' }),
+          act({ kind: 'press', key: 'q' }),
+          act(
+            { kind: 'type', ref: 'e1', text: 'fakeee' },
+            'ok (type)\ne1 cannot take the keyboard itself, so this went to the element that has focus.',
+          ),
+          act({ kind: 'click', ref: 'e5' }),
+          act({ kind: 'type', text: 'fakebb' }, `ok\nFocused field ${held}`),
+          act(
+            { kind: 'fill', ref: 'e5', value: 'fakecc' },
+            `ok (fill)\nField e5 ${held}`,
+          ),
+          act(
+            { kind: 'type_at', x: 1, y: 2, text: 'fakedd' },
+            `ok\nFocused field ${held}`,
+          ),
+          act({ kind: 'type', ref: 'e5', text: 'plain words' }),
+          act({ kind: 'press', key: 'Enter' }),
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(steps).not.toContain('fake')
+    expect(steps).not.toContain('Press q')
+    expect(steps).toContain('plain words')
+    expect(steps).toContain('Press Enter')
+  })
+
   test('helpers', () => {
     expect(normalizeToolName('mcp__roo_mcp__act')).toBe('act')
     expect(normalizeToolName('act')).toBe('act')

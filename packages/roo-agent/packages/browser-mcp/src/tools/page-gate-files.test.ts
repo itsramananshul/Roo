@@ -193,6 +193,10 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
       uploadFile: async (ref: string, files: string[]) => {
         uploads.push({ session: sessionOf(Number(ref.slice(1))), files })
       },
+      focusedNode: async () => ({
+        session: api(sessionOf(1)),
+        backendNodeId: 1,
+      }),
     }),
     connection: { rawSend: command },
     cdp: command,
@@ -519,6 +523,7 @@ describe('page gate for files', () => {
       ...[
         `const session = await browser.observe(1).frameSession('frame-1')`,
         `const { session } = await browser.observe(1).resolveRef('e1')`,
+        `const { session } = await browser.input(1).focusedNode()`,
       ].map(
         (found) =>
           [

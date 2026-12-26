@@ -314,7 +314,7 @@ function describeCall(
     case 'tabs':
       return describeTabs(input)
     case 'act':
-      return describeAct(input, refs, focused)
+      return describeAct(input, refs, focused, outputText(call.output))
     case 'read':
       return {
         text:
@@ -390,19 +390,39 @@ function describeTabs(input: Record<string, unknown>): Step {
   return { text: 'Check the open tabs', observation: 'tabs', count: 1 }
 }
 
+const PASSWORD_READBACK =
+  /^(?:Focused field|Field (e\d+)) \(password\) now holds/gm
+
+/**
+ * The password fields an act result says it typed into: their refs, and ''
+ * for the focused one. The label of a field does not always tell.
+ */
+function passwordFields(output: string): Set<string> {
+  const matches = output.matchAll(PASSWORD_READBACK)
+  return new Set([...matches].map(([, ref]) => ref ?? ''))
+}
+
 function describeAct(
   input: Record<string, unknown>,
   refs: Map<string, ElementInfo>,
   focused: { ref?: string },
+  output: string,
 ): Step {
+  const passwords = passwordFields(output)
   const kind = typeof input.kind === 'string' ? input.kind : 'click'
   const element = describeElement(input.ref, refs)
   const step = (text: string): Step => ({ text, count: 1 })
-  // `type` goes to whatever has focus, so remember what was last clicked or
-  // focused: that is the field whose sensitivity decides redaction.
+  const entered = (value: unknown, ref: unknown): string => {
+    const known = typeof ref === 'string' ? ref : ''
+    return passwords.has(known) ? REDACTED : typedValue(value, refs.get(known))
+  }
+  // `type` without a ref goes to whatever has focus, so remember what was last
+  // clicked or focused: that is the field whose sensitivity decides redaction.
+  // With a ref that cannot take the keyboard it goes there too (see act.ts).
   if (
-    (kind === 'click' || kind === 'focus' || kind === 'fill') &&
-    typeof input.ref === 'string'
+    ['click', 'focus', 'fill', 'type', 'press'].includes(kind) &&
+    typeof input.ref === 'string' &&
+    !output.includes('cannot take the keyboard itself')
   ) {
     focused.ref = input.ref
   }
@@ -416,34 +436,39 @@ function describeAct(
     case 'click_at':
       return step(`Click at (${input.x}, ${input.y})`)
     case 'type': {
-      const field = focused.ref ? refs.get(focused.ref) : undefined
+      const typed =
+        passwords.size || isSensitiveElement(refs.get(String(input.ref)))
+          ? REDACTED
+          : entered(input.text, focused.ref)
       const target = focused.ref
         ? describeElement(focused.ref, refs)
         : 'the focused field'
-      return step(`Type ${typedValue(input.text, field)} into ${target}`)
+      return step(`Type ${typed} into ${target}`)
     }
     case 'type_at':
       return step(
-        `Type ${typedValue(input.text, undefined)} at (${input.x}, ${input.y})`,
+        `Type ${entered(input.text, undefined)} at (${input.x}, ${input.y})`,
       )
     case 'fill': {
       if (Array.isArray(input.fields) && input.fields.length) {
         const entries = input.fields.map((entry) => {
           const field = asRecord(entry)
-          const info =
-            typeof field.ref === 'string' ? refs.get(field.ref) : undefined
-          return `${describeElement(field.ref, refs)} with ${typedValue(field.value, info)}`
+          return `${describeElement(field.ref, refs)} with ${entered(field.value, field.ref)}`
         })
         return step(`Fill ${entries.join('; ')}`)
       }
-      const info =
-        typeof input.ref === 'string' ? refs.get(input.ref) : undefined
-      return step(`Fill ${element} with ${typedValue(input.value, info)}`)
+      return step(`Fill ${element} with ${entered(input.value, input.ref)}`)
     }
-    case 'press':
-      return step(
-        `Press ${typeof input.key === 'string' ? oneLine(input.key, 40) : 'a key'}`,
-      )
+    case 'press': {
+      const key = typeof input.key === 'string' ? input.key : 'a key'
+      const typed = /^(shift\+)?.$/iu.test(key)
+      const secret =
+        passwords.size > 0 ||
+        [input.ref, focused.ref].some((ref) =>
+          isSensitiveElement(refs.get(String(ref))),
+        )
+      return step(`Press ${typed && secret ? REDACTED : oneLine(key, 40)}`)
+    }
     case 'hover':
       return step(`Hover over ${element}`)
     case 'focus':

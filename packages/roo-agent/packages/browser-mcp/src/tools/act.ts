@@ -2,6 +2,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import {
   captureLocator,
+  FOCUSED_LOCATOR,
   type LocatorBundle,
   refIdentity,
 } from '../action-cache/locator'
@@ -297,7 +298,8 @@ function dispatchedBy(
 /**
  * Locator bundles for the elements an act call targets (one ref, or each
  * field of a multi-fill), keyed by ref. Best effort: a target that cannot be
- * described is left out and the server records nothing for it.
+ * described is left out and the server records nothing for it. Text and keys
+ * also report the element that gets them, as FOCUSED_LOCATOR.
  */
 async function captureActLocators(
   session: BrowserSession,
@@ -305,10 +307,12 @@ async function captureActLocators(
   args: ActArgs,
   env: ActEnv,
 ): Promise<Record<string, LocatorBundle> | undefined> {
+  const sendsKeys = args.kind === 'type' || args.kind === 'press'
   const refs =
-    args.fields?.map((field) => field.ref) ?? (args.ref ? [args.ref] : [])
-  if (!REF_KINDS.has(args.kind) && !env.keysAtRef) return undefined
-  if (refs.length === 0) return undefined
+    args.fields?.map((field) => field.ref) ??
+    (args.ref && (!sendsKeys || env.keysAtRef) ? [args.ref] : [])
+  if (!REF_KINDS.has(args.kind) && !sendsKeys) return undefined
+  if (refs.length === 0 && !sendsKeys) return undefined
   const observer = session.observe(page)
   const url = session.pages.getInfo(page)?.url
   const out: Record<string, LocatorBundle> = {}
@@ -324,6 +328,20 @@ async function captureActLocators(
       )
     } catch {
       // Recording is an optimisation; the action itself still runs.
+    }
+  }
+  if (sendsKeys) {
+    try {
+      const node = await session.input(page).focusedNode()
+      if (node) {
+        out[FOCUSED_LOCATOR] = await captureLocator(
+          node.session,
+          node.backendNodeId,
+          url,
+        )
+      }
+    } catch {
+      // Left out: the server then does not store the text.
     }
   }
   return Object.keys(out).length ? out : undefined
