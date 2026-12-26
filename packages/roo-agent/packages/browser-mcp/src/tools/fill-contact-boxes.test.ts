@@ -154,3 +154,74 @@ describe('a phone number in a box with limits', () => {
     ).toEqual([undefined])
   })
 })
+
+describe('questions that only mention a known detail', () => {
+  const data = {
+    state: 'California',
+    address: '12 Main St',
+    'job title': 'Engineer',
+    company: 'Acme',
+    email: 'ada@x.org',
+    phone: '555-123-4567',
+    name: 'Ada Lane',
+    country: 'France',
+    position: 'Engineer',
+  }
+
+  it('leaves them empty', () => {
+    const labels = [
+      'State your reason for applying',
+      'Please state why you want to join our company',
+      'Years at current address',
+      'Number of years with current company',
+      'How many years in your current position?',
+      'How long have you lived at this address?',
+      'Reason for leaving current company',
+      'Reason for leaving (current company)',
+      'Why do you want to work for our company?',
+      'What do you know about our company?',
+      'Have you ever worked for this company?',
+      'Are you authorized to work in this country?',
+      'Start date in current position',
+      'Current position salary',
+    ]
+    for (const label of labels)
+      expect([label, ...filled(data, { label, name: 'company' })]).toEqual([
+        label,
+        undefined,
+      ])
+  })
+
+  it('still fills labels that ask for the detail', () => {
+    const cases: Array<[string, string]> = [
+      ['State', 'California'],
+      ['State (if applicable)', 'California'],
+      ['State / Province / Region', 'California'],
+      ['State your full name', 'Ada Lane'],
+      ['What is your current position?', 'Engineer'],
+      ['Which company do you work for?', 'Acme'],
+      ['What country are you from?', 'France'],
+      ['How can we reach you? Email', 'ada@x.org'],
+      ['Email address Why do we ask for this?', 'ada@x.org'],
+      ['Phone number (how we contact you)', '555-123-4567'],
+      ['Do you have a phone number?', '555-123-4567'],
+      ['Your current address, in full', '12 Main St'],
+    ]
+    for (const [label, value] of cases)
+      expect([label, ...filled(data, { label })]).toEqual([label, value])
+  })
+
+  it('takes an answer that the data holds', () => {
+    const label = 'Years at current address'
+    expect(filled({ [label]: '5' }, { label }, { label: 'Address' })).toEqual([
+      '5',
+      undefined,
+    ])
+    expect(
+      filled(
+        { company: 'Acme', 'reason leaving': 'Moved' },
+        { label: 'Reason for leaving current company' },
+      ),
+    ).toEqual(['Moved'])
+  })
+})
