@@ -118,6 +118,12 @@ import {
   describeWorkspaceChange,
 } from './chat-service.helpers'
 import {
+  historyOwner,
+  ownMessages,
+  savedBy,
+  withSavedBy,
+} from './conversation-owners'
+import {
   ConversationRunAlreadyActiveError,
   type ConversationRunSnapshot,
   ConversationRuns,
@@ -269,6 +275,14 @@ export class ChatService {
    * kept until the next turn has picked them up.
    */
   private readonly undeliveredSteers = new Map<string, UIMessage[]>()
+  /** The agent each conversation was last read or saved for. */
+  private readonly historyOwners = new Map<string, string>()
+  /**
+   * What was saved in a conversation before the agent working in it now took
+   * over. An agent keeps only its own messages in memory; saving replaces the
+   * whole row, so these are put back around them.
+   */
+  private readonly sharedHistory = new Map<string, UIMessage[]>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
 
@@ -346,7 +360,9 @@ export class ChatService {
       // right away when the user asks to "steer now", which cuts the current
       // turn short (createTurnStream registers that interrupter).
       createStream: async (abortSignal, runId, updateMessages, steer) => {
-        publish = updateMessages
+        const publishTranscript = (messages: UIMessage[]) =>
+          updateMessages(this.fullTranscript(request.conversationId, messages))
+        publish = publishTranscript
         admittedRunId = runId
         onAdmitted?.()
         // Recorded before any model work, so a restart from here on finds it.
@@ -364,7 +380,7 @@ export class ChatService {
           request,
           isAcp,
           abortSignal,
-          updateMessages,
+          publishTranscript,
           steer,
         )
       },
@@ -837,6 +853,17 @@ export class ChatService {
     abortSignal: AbortSignal,
     updateMessages: (messages: UIMessage[]) => boolean,
   ): Promise<ReadableStream<UIMessageChunk>> {
+    if (shouldPersist(request)) {
+      await this.readSharedHistory(
+        request.conversationId,
+        historyOwner(
+          request.target.type,
+          request.target.type === 'browseros'
+            ? undefined
+            : request.target.agentId,
+        ),
+      )
+    }
     if (isAcp) {
       return await this.processAcpMessage(
         request as AcpChatRequest,
@@ -849,6 +876,59 @@ export class ChatService {
       abortSignal,
       updateMessages,
     )
+  }
+
+  /**
+   * Before an agent other than the last one works in a conversation, reads what
+   * is saved in it, so saving this agent's messages does not erase the rest.
+   * False when that could not be read: it is tried again before the next save.
+   */
+  private async readSharedHistory(
+    conversationId: string,
+    owner: string,
+  ): Promise<boolean> {
+    if (this.historyOwners.get(conversationId) === owner) return true
+    let saved: UIMessage[]
+    try {
+      const stored = await this.getConversationStore().get(conversationId)
+      saved = stored ? withSavedBy(stored) : []
+    } catch (error) {
+      logger.warn('Failed to read the saved conversation', {
+        conversationId,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      return false
+    }
+    this.historyOwners.set(conversationId, owner)
+    // Only its own messages: the agent loads them as its history when it
+    // starts here, unless it already has a history that was built without them.
+    const alreadyStarted =
+      this.acpMessages.has(`${owner}:${conversationId}`) ||
+      this.deps.sessionStore.get(conversationId) !== undefined
+    if (
+      saved.length > 0 &&
+      (alreadyStarted || saved.some((message) => savedBy(message) !== owner))
+    ) {
+      this.sharedHistory.set(conversationId, closeUnfinishedToolParts(saved))
+    } else {
+      this.sharedHistory.delete(conversationId)
+    }
+    return true
+  }
+
+  /** An agent's messages in their place among what other agents saved. */
+  private fullTranscript(
+    conversationId: string,
+    messages: UIMessage[],
+  ): UIMessage[] {
+    const shared = this.sharedHistory.get(conversationId)
+    if (!shared) return messages
+    const own = new Map(messages.map((message) => [message.id, message]))
+    const sharedIds = new Set(shared.map((message) => message.id))
+    return [
+      ...shared.map((message) => own.get(message.id) ?? message),
+      ...messages.filter((message) => !sharedIds.has(message.id)),
+    ]
   }
 
   async getRunSnapshot(
@@ -1138,13 +1218,14 @@ export class ChatService {
         const stored = await this.getConversationStore().get(
           request.conversationId,
         )
-        // Only reuse a record this target owns; a conversationId shared with an
+        // Only reuse what this target saved; a conversationId shared with an
         // ACP agent must not bleed its history into the Roo agent.
-        if (stored?.messages.length && stored.targetType === 'browseros') {
-          session.agent.messages = stored.messages
+        const own = stored ? ownMessages(stored, historyOwner('browseros')) : []
+        if (own.length > 0) {
+          session.agent.messages = own
           logger.info('Hydrated conversation history from database', {
             conversationId: request.conversationId,
-            messageCount: stored.messages.length,
+            messageCount: own.length,
           })
         }
       } else if (request.previousConversation?.length) {
@@ -1482,6 +1563,8 @@ export class ChatService {
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
     this.undeliveredSteers.delete(conversationId)
+    this.historyOwners.delete(conversationId)
+    this.sharedHistory.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
@@ -2247,8 +2330,19 @@ export class ChatService {
   private async persistConversation(
     input: SaveConversationInput,
   ): Promise<void> {
+    const owner = historyOwner(input.targetType, input.agentId)
+    if (
+      this.historyOwners.get(input.id) !== owner &&
+      !(await this.readSharedHistory(input.id, owner))
+    ) {
+      // Saving now could erase what is there; the next save has this turn too.
+      return
+    }
     try {
-      await this.getConversationStore().save(input)
+      await this.getConversationStore().save({
+        ...input,
+        messages: this.fullTranscript(input.id, input.messages),
+      })
     } catch (error) {
       logger.warn('Failed to persist conversation history', {
         conversationId: input.id,
@@ -2268,11 +2362,10 @@ export class ChatService {
       const stored = await this.getConversationStore().get(
         request.conversationId,
       )
-      // Only reuse the display copy when it belongs to this agent; the in-memory
-      // key is agent-scoped, so a shared conversationId must not cross agents.
-      if (stored?.messages.length && stored.agentId === agentId) {
-        return closeUnfinishedToolParts(stored.messages)
-      }
+      // Only reuse what this agent saved; the in-memory key is agent-scoped, so
+      // a shared conversationId must not cross agents.
+      const own = stored ? ownMessages(stored, agentId) : []
+      if (own.length > 0) return closeUnfinishedToolParts(own)
     } catch (error) {
       logger.warn('Failed to load ACP display history', {
         conversationId: request.conversationId,
