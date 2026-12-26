@@ -179,6 +179,42 @@ describe('extractInPage', () => {
     ])
   })
 
+  describe('ARIA grids that place their rows by position', () => {
+    const gridOf = (inner: string) =>
+      runExtract(
+        { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+        `<html><body><div role="grid">${inner}</div></body></html>`,
+      ).datasets[0]
+    const cell = (column: number, text: string, role = 'gridcell') =>
+      `<div role="${role}" aria-colindex="${column}">${text}</div>`
+    const row = (index: number, ...cells: string[]) =>
+      `<div role="row" aria-rowindex="${index}">${cells.join('')}</div>`
+    const group = (...rows: string[]) =>
+      `<div role="rowgroup">${rows.join('')}</div>`
+
+    it('returns the rows in the order on screen, pinned rows where they are', () => {
+      const grid = gridOf(
+        group(row(1, cell(1, 'Name', 'columnheader'))) +
+          group(row(2, cell(1, 'Pinned'))) +
+          group(
+            row(4, cell(1, 'third')),
+            row(10, cell(1, 'last')),
+            row(2, cell(1, 'first')),
+            row(3, cell(1, 'second')),
+          ) +
+          group(row(2, cell(1, 'Total'))),
+      )
+      expect(grid.rows.flat()).toEqual([
+        'Pinned',
+        'first',
+        'second',
+        'third',
+        'last',
+        'Total',
+      ])
+    })
+  })
+
   it('extracts records from an item selector and field map', () => {
     const result = runExtract({
       mode: 'records',

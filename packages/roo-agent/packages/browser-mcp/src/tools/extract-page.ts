@@ -223,6 +223,45 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     )
   }
 
+  interface GridRow {
+    row: Element
+    values: string[]
+  }
+
+  /** A 1-based ARIA position (aria-rowindex, aria-colindex), if it is valid. */
+  const ariaIndex = (element: Element, name: string): number | undefined => {
+    const value = Number(element.getAttribute(name))
+    return Number.isInteger(value) && value > 0 ? value : undefined
+  }
+
+  /**
+   * Grids that reuse row elements place them by position, so DOM order is not
+   * what the user sees; aria-rowindex is. Rows are sorted only among those
+   * with the same parent: a pinned row lives in a container of its own and
+   * counts from the start again.
+   */
+  const inScreenOrder = (rows: GridRow[]): GridRow[] => {
+    const slots = new Map<Element | null, number[]>()
+    rows.forEach(({ row }, slot) => {
+      const own = slots.get(row.parentElement)
+      if (own) own.push(slot)
+      else slots.set(row.parentElement, [slot])
+    })
+    const ordered = [...rows]
+    for (const own of slots.values()) {
+      const indexed = own.map((slot) => ({
+        entry: rows[slot],
+        index: ariaIndex(rows[slot].row, 'aria-rowindex'),
+      }))
+      if (indexed.some(({ index }) => index === undefined)) continue
+      indexed.sort((a, b) => (a.index ?? 0) - (b.index ?? 0))
+      own.forEach((slot, place) => {
+        ordered[slot] = indexed[place].entry
+      })
+    }
+    return ordered
+  }
+
   const extractAriaGrid = (
     grid: Element,
     index: number,
@@ -235,7 +274,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const cellSelector =
       '[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]'
     const headerRows: string[][] = []
-    const bodyRows: string[][] = []
+    const bodyRows: GridRow[] = []
     for (const row of rows) {
       const cells = Array.from(row.querySelectorAll(cellSelector)).filter(
         (cell) => cell.closest('[role="row"]') === row,
@@ -246,7 +285,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         (cell) => cell.getAttribute('role') === 'columnheader',
       )
       if (isHeader && bodyRows.length === 0) headerRows.push(values)
-      else bodyRows.push(values)
+      else bodyRows.push({ row, values })
     }
     const name =
       squash(grid.getAttribute('aria-label')) ||
@@ -255,7 +294,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       name,
       `[role=${grid.getAttribute('role')}] #${index + 1}`,
       headerRows,
-      bodyRows,
+      inScreenOrder(bodyRows).map(({ values }) => values),
     )
   }
 
