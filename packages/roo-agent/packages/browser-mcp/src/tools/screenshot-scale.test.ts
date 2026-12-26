@@ -11,7 +11,8 @@ const CSS = { width: 1200, height: 800 }
  * Chrome multiplies every capture by the display scale; a clip is measured
  * without the page's own zoom, a whole view shows it.
  */
-function pageAt(display: number, zoom = 1): BrowserSession {
+function pageAt(display: number, zoom = 1, scrollbar = 0): BrowserSession {
+  let contentWidth = CSS.width - scrollbar
   const ratio = display * zoom
   const pageSession = {
     Page: {
@@ -24,7 +25,7 @@ function pageAt(display: number, zoom = 1): BrowserSession {
           clientHeight: CSS.height,
         },
         cssVisualViewport: { zoom },
-        cssContentSize: { x: 0, y: 0, width: CSS.width, height: 3000 },
+        cssContentSize: { x: 0, y: 0, width: contentWidth, height: 3000 },
       }),
     },
   }
@@ -37,11 +38,13 @@ function pageAt(display: number, zoom = 1): BrowserSession {
       },
     ) => {
       const clip = options.clip && chromeClip(options.clip)
+      // Without a clip Chrome takes a full page's size in page pixels.
       const { width, height, scale } = clip ?? {
-        width: CSS.width * zoom,
-        height: (options.fullPage ? 3000 : CSS.height) * zoom,
+        width: options.fullPage ? contentWidth : CSS.width * zoom,
+        height: options.fullPage ? 3000 : CSS.height * zoom,
         scale: 1,
       }
+      if (options.fullPage) contentWidth = CSS.width
       const png = Buffer.alloc(33)
       png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
       png.write('IHDR', 12, 'latin1')
@@ -113,6 +116,31 @@ describe('screenshots whose pixels are not page pixels', () => {
       { session: pageAt(1.25, 0.8) },
     )
     expect(noteOf(same)).toBe('')
+  })
+
+  it('describes a full-page picture as the page was before it', async () => {
+    // Taking the picture hides the scrollbar, which leaves the page wider.
+    const session = pageAt(1.25, 1, 15)
+    for (const _ of ['first', 'second']) {
+      const full = await executeTool(
+        screenshot,
+        { page: 1, fullPage: true },
+        { session },
+      )
+      expect(noteOf(full)).toContain('divide image x and y by 1.25.')
+    }
+  })
+
+  it('shows the whole of a zoomed page', async () => {
+    const full = await executeTool(
+      screenshot,
+      { page: 1, fullPage: true },
+      { session: pageAt(1, 1.5) },
+    )
+    expect(noteOf(full)).toContain('This image is 1800x4500 pixels')
+    expect(noteOf(full)).toContain('the whole page')
+    expect(noteOf(full)).toContain('is 1200x3000.')
+    expect(noteOf(full)).toContain('divide image x and y by 1.5.')
   })
 
   it('adds nothing when image and page pixels are the same', async () => {

@@ -104,6 +104,23 @@ async function buildScreenshotClip(
 }
 
 /**
+ * The whole page as it is before the picture. Chrome hides the scrollbar to
+ * take it and can leave the page laid out wider, so the size cannot be read
+ * afterwards. Undefined when the page does not report its layout in time.
+ */
+async function buildFullPageClip(
+  browser: BrowserSession,
+  page: number,
+): Promise<PageClip | undefined> {
+  const metrics = await readLayoutMetrics(browser, page)
+  const content = metrics?.cssContentSize
+  if (!content || !(content.width > 0 && content.height > 0)) return undefined
+  const { width, height } = content
+  const zoom = pageZoom(metrics)
+  return { x: 0, y: 0, width, height, scale: 1, ...(zoom !== 1 && { zoom }) }
+}
+
+/**
  * Clip for a zoomed region given in viewport CSS px: clamped to the visible
  * viewport, magnified by `scale` (default 2) but capped so the output stays
  * within MAX_REGION_OUTPUT_CSS_PX per side before device pixel density.
@@ -174,23 +191,17 @@ export async function readLayoutMetrics(browser: BrowserSession, page: number) {
   }
 }
 
-async function captureNote(
-  browser: BrowserSession,
-  args: { page: number; region?: ScreenshotRegion },
+function captureNote(
+  region: ScreenshotRegion | undefined,
   { clip, fullPage }: ScreenshotCaptureOptions,
   image: Uint8Array,
-): Promise<string | undefined> {
-  const size = readImageDimensions(image)
+): string | undefined {
+  const size = clip && readImageDimensions(image)
   if (!size) return undefined
-  if (clip) {
-    const { x = 0, y = 0 } = args.region ?? {}
-    const { width, height } = clip
-    const kind = args.region ? 'region' : 'viewport'
-    return pagePixelsNote(size, { x, y, width, height }, kind)
-  }
-  if (!fullPage) return undefined
-  const content = (await readLayoutMetrics(browser, args.page))?.cssContentSize
-  return content && pagePixelsNote(size, { ...content, x: 0, y: 0 }, 'fullPage')
+  const { x = 0, y = 0 } = region ?? {}
+  const { width, height } = clip
+  const kind = fullPage ? 'fullPage' : region ? 'region' : 'viewport'
+  return pagePixelsNote(size, { x, y, width, height }, kind)
 }
 
 export const screenshot = defineTool({
@@ -250,9 +261,14 @@ export const screenshot = defineTool({
       else layoutUnknown = true
     }
 
+    if (fullPage) {
+      const clip = await buildFullPageClip(ctx.session, args.page)
+      if (clip) captureOptions.clip = clip
+    }
+
     const result = await ctx.session.screenshot(args.page, captureOptions)
     const bytes = Buffer.from(result.data, 'base64')
-    const note = await captureNote(ctx.session, args, captureOptions, bytes)
+    const note = captureNote(args.region, captureOptions, bytes)
     return {
       content: [
         { type: 'image', data: result.data, mimeType: result.mimeType },

@@ -26,7 +26,10 @@ export interface ScreenshotCaptureOptions {
   quality?: number
   fullPage?: boolean
   annotate?: boolean
-  /** In page pixels; converted for Chrome when the picture is taken. */
+  /**
+   * In page pixels; converted for Chrome when the picture is taken. With
+   * fullPage it is the whole page.
+   */
   clip?: PageClip
 }
 
@@ -87,7 +90,7 @@ async function capturePlainScreenshot(
     ...(format !== 'png' &&
       options.quality !== undefined && { quality: options.quality }),
     captureBeyondViewport: fullPage,
-    ...(!fullPage && options.clip && { clip: chromeClip(options.clip) }),
+    ...(options.clip && { clip: chromeClip(options.clip) }),
   })
 
   return {
@@ -146,7 +149,7 @@ async function captureAnnotatedScreenshot({
       ...(format !== 'png' &&
         options.quality !== undefined && { quality: options.quality }),
       captureBeyondViewport: fullPage,
-      ...(!fullPage && options.clip && { clip: chromeClip(options.clip) }),
+      ...(options.clip && { clip: chromeClip(options.clip) }),
     })
     return {
       data: result.data,

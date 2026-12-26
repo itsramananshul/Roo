@@ -266,7 +266,7 @@ describe('registerBrowserTools', () => {
       },
     })
 
-    expect(layoutMetricCalls).toBe(1)
+    expect(layoutMetricCalls).toBe(2)
     expect(captureOptions).toEqual([
       {
         format: 'png',
