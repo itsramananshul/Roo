@@ -16,6 +16,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
+import { AcpAgentRuntime } from '../../../../src/lib/agents/acp/acp-agent-runtime'
 import { describeStartFailure } from '../../../../src/lib/agents/acp/start-failure'
 
 const FAKE_KEY = 'fake-key-0123456789'
@@ -25,7 +26,10 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true })
 })
 
-/** Answers `initialize`, then fails the way `MODE` says. */
+/**
+ * Answers `initialize`, then fails the way `MODE` says: `session/new`, or with
+ * `turn:` the second message of the chat.
+ */
 const AGENT = `
 const mode = process.env.MODE
 const say = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
@@ -35,10 +39,16 @@ const errors = {
   login: { code: -32000, message: 'Authentication required' },
   limit: { code: -32603, message: 'Internal error', data: { details: "You've hit your usage limit." } },
   other: { code: -32603, message: 'Internal error ' + process.env.KEY },
+  'turn:login': { code: -32000, message: 'Authentication required' },
+  'turn:tool': { code: -32603, message: 'GitHub authentication failed' },
 }
+let prompts = 0
 for await (const line of require('node:readline').createInterface({ input: process.stdin })) {
   const r = JSON.parse(line)
   if (r.method === 'initialize') say({ id: r.id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  else if (r.method === 'session/prompt') {
+    say(++prompts > 1 ? { id: r.id, error: errors[mode] } : { id: r.id, result: { stopReason: 'end_turn' } })
+  } else if (r.method === 'session/new' && mode.startsWith('turn:')) say({ id: r.id, result: { sessionId: 's' } })
   else if (r.method === 'session/new') {
     if (mode === 'drop') process.exit(1)
     say({ id: r.id, error: errors[mode] })
@@ -71,6 +81,54 @@ async function failure(mode: string, command?: string): Promise<string> {
   )
   await provider.close('test').catch(() => {})
   return describeStartFailure(error, { agentName: 'My Agent' })
+}
+
+/** Sends two messages in one chat and returns the errors of each. */
+async function turnErrors(mode: string): Promise<string[][]> {
+  const dir = mkdtempSync(join(tmpdir(), 'roo-start-failure-'))
+  dirs.push(dir)
+  const script = join(dir, 'agent.js')
+  writeFileSync(script, AGENT)
+  const runtime = new AcpAgentRuntime({
+    serverPort: 1,
+    rooDir: dir,
+    stateDir: join(dir, 'state'),
+    createProvider: (settings) =>
+      createAcpxProvider({
+        ...settings,
+        agentRegistryOverrides: {
+          [settings.agent]: ['/usr/bin/env', process.execPath, script],
+        },
+        agentProcessEnv: { MODE: mode, KEY: FAKE_KEY },
+      }),
+  })
+  const errors: string[][] = []
+  try {
+    for (const text of ['one', 'two']) {
+      const stream = await runtime.stream({
+        agent: {
+          id: 'fake',
+          name: 'My Agent',
+          type: 'custom',
+          customConfig: { command: 'fake' },
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        conversationId: 'c1',
+        browserToolLeaseToken: 'lease',
+        readOnly: false,
+        messages: [{ id: text, role: 'user', parts: [{ type: 'text', text }] }],
+      })
+      const said: string[] = []
+      for await (const chunk of stream) {
+        if (chunk.type === 'error') said.push(chunk.errorText)
+      }
+      errors.push(said)
+    }
+  } finally {
+    await runtime.close('fake', 'c1')
+  }
+  return errors
 }
 
 /**
@@ -192,5 +250,23 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
         agentName: 'My Agent',
       }),
     ).toStartWith('My Agent could not start.')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('a turn that fails', () => {
+  it('says how to go on when the agent was signed out during the chat', async () => {
+    expect(await turnErrors('turn:login')).toEqual([
+      [],
+      [
+        'My Agent is signed out. Sign in to it in a terminal, then send your message again.',
+      ],
+    ])
+  })
+
+  it('keeps the message when something else could not sign in', async () => {
+    expect(await turnErrors('turn:tool')).toEqual([
+      [],
+      ['GitHub authentication failed'],
+    ])
   })
 })

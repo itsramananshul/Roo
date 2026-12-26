@@ -39,8 +39,10 @@ import { ensureAcpWorkspace } from './roo-instructions'
 import {
   agentErrorLog,
   describeStartFailure,
+  isSignedOut,
   isStartFailure,
   type StartFailureContext,
+  signedOutMessage,
 } from './start-failure'
 
 export interface AcpAgentRuntimeOptions {
@@ -1652,6 +1654,7 @@ function acpUiErrorMessage(
   context: StartFailureContext,
 ): string {
   if (isStartFailure(error)) return describeStartFailure(error, context)
+  if (isSignedOut(error)) return signedOutMessage(context.agentName)
   return error instanceof AcpxError
     ? error.message
     : 'The ACP agent failed to respond.'
