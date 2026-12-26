@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   describeOwner,
   IDLE_CLAIM_EXPIRY_MS,
+  LATE_POPUP_MS,
   TabOwnership,
   tabOwnershipOf,
 } from './tab-ownership'
@@ -197,6 +198,30 @@ describe('TabOwnership', () => {
       run.busy = false
       expect(ownership.checkDrive(1, handedToBob).ok).toBe(true)
     })
+  })
+
+  it('knows when an agent acted in a tab', () => {
+    let now = 1_000
+    const ownership = new TabOwnership(() => now)
+    const acted = (at: number) => ownership.actedAt(1, alice.id, at)
+    // A click that first waits a while for its element.
+    const done = ownership.startAction(1, alice.id)
+    now += 60_000
+    expect(acted(now)).toBe(true)
+    done()
+    const end = now
+    // A script much later.
+    now += 60_000
+    ownership.startAction(1, alice.id)()
+    expect([
+      acted(999),
+      acted(1_000),
+      acted(end + LATE_POPUP_MS),
+      acted(end + LATE_POPUP_MS + 1),
+      acted(now),
+    ]).toEqual([false, true, true, false, true])
+    expect(ownership.actedAt(1, bob.id, now)).toBe(false)
+    expect(ownership.actedAt(2, alice.id, now)).toBe(false)
   })
 
   it('shares one registry across proxies of a session', () => {

@@ -22,6 +22,7 @@ import {
 } from '@roo/browser-core/core/tab-ownership'
 import { act } from './act'
 import { clipboard } from './clipboard'
+import { computer } from './computer'
 import { dialog } from './dialog'
 import { download } from './download'
 import { downloads } from './downloads'
@@ -571,6 +572,44 @@ describe('tabs that open from a tab an agent works in', () => {
     await close(browser, a, mail)
     expect(await ownerOf(browser, a, link)).toBe('user')
     expect(browser.tabs.has(link)).toBe(true)
+  })
+
+  it("are the user's when a call only waits on after its click", async () => {
+    const browser = createMultiAgentBrowser()
+    const mail = browser.openUserTab('https://mail.example')
+    const tabId = browser.tabs.get(mail)?.tabId as number
+    const a = agent('a', { grantedTabIds: [tabId] })
+    // The download takes a minute; the user reads on in the tab meanwhile.
+    let link = 0
+    browser.session.protocol.Browser.on('downloadWillBegin', () => {
+      setSystemTime(Date.now() + 60_000)
+      link = browser.openPopup(mail, 'https://news.example')
+    })
+    const saved = await executeTool(
+      download,
+      { page: mail, ref: 'download:invoice.pdf' },
+      { session: browser.session, caller: a },
+    )
+    expect(saved.isError).toBeFalsy()
+    expect(await ownerOf(browser, a, link)).toBe('user')
+    expect((await close(browser, a, link)).isError).toBe(true)
+    expect(browser.tabs.has(link)).toBe(true)
+  })
+
+  it("are the user's when the agent only watches the handed-over tab", async () => {
+    const browser = createMultiAgentBrowser()
+    const mail = browser.openUserTab('https://mail.example')
+    const tabId = browser.tabs.get(mail)?.tabId as number
+    const a = agent('a', { grantedTabIds: [tabId] })
+    const watching = executeTool(
+      computer,
+      { page: mail, action: 'wait', duration: 0.05 },
+      { session: browser.session, caller: a },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    const link = browser.openPopup(mail, 'https://news.example')
+    expect((await watching).isError).toBeFalsy()
+    expect(await ownerOf(browser, a, link)).toBe('user')
   })
 
   it("are the user's when nothing the agent did can have opened them", async () => {

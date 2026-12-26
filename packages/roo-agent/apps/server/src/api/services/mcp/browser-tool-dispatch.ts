@@ -175,6 +175,7 @@ async function executeBrowserTool(call: BrowserToolCall): Promise<ToolResult> {
         call.trace,
         call.run,
         call.context.caller,
+        call.tool.name === 'run',
       )
     : call.context.session
 
@@ -233,6 +234,10 @@ const RAW_SEND_METHODS: ReadonlySet<PropertyKey> = new Set([
   'rawSendJson',
 ])
 
+/** Raw CDP methods that act in a page, so a popup may follow them. */
+const RAW_ACTIONS =
+  /^(Input|WebMCP)\.|^Runtime\.(evaluate|callFunctionOn)$|^Page\.(navigate|reload|handleJavaScriptDialog)/
+
 /**
  * Wraps one call's BrowserSession so the open-ended `run` tool emits page facts
  * without mutating the shared session or leaking data across conversations.
@@ -242,6 +247,7 @@ function trackBrowserSessionPages(
   trace: BrowserToolPageTrace,
   run: ActiveConversationRun,
   caller: TabCaller | undefined,
+  scripted: boolean,
 ): BrowserSession {
   // Every page the call actually touches glows for this run (see
   // ConversationRuns.markWorkingTabs); pages merely listed do not. Reading a
@@ -263,37 +269,56 @@ function trackBrowserSessionPages(
       run.markWorkingTabs([tabId])
     } catch {}
   }
+  // When the call acts in a page, so that a popup opening then is told from
+  // one the user opens in the same tab (browser-mcp tab-guard.ts).
+  const startAction = (pageId: unknown): (() => void) => {
+    if (typeof pageId !== 'number' || !caller) return () => {}
+    try {
+      const tabId = session.pages.getTabId(pageId)
+      if (tabId === undefined) return () => {}
+      return tabOwnershipOf(session).startAction(tabId, caller.id)
+    } catch {
+      return () => {}
+    }
+  }
   // A `run` script can skip the SDK and drive a tab over raw CDP: through
   // cdp()/cdpJson() with a session id, or the connection itself (attach to
   // a target, then talk to that session). Sessions the script attaches are
   // not the page manager's, so they are remembered here for this call.
   const scriptSessions = new Map<string, string>()
-  const markTarget = (targetId: unknown) => {
-    if (typeof targetId !== 'string') return
+  const pageOfTarget = (targetId: unknown): number | undefined => {
+    if (typeof targetId !== 'string') return undefined
     try {
-      markWorking(session.pages.getInfoByTarget(targetId)?.pageId)
-    } catch {}
+      return session.pages.getInfoByTarget(targetId)?.pageId
+    } catch {
+      return undefined
+    }
   }
-  const markSession = (sessionId: unknown) => {
-    if (typeof sessionId !== 'string') return
-    const scripted = scriptSessions.get(sessionId)
-    if (scripted) return markTarget(scripted)
+  const pageOfSession = (sessionId: unknown): number | undefined => {
+    if (typeof sessionId !== 'string') return undefined
+    const attached = scriptSessions.get(sessionId)
+    if (attached) return pageOfTarget(attached)
     try {
-      markWorking(session.pages.getInfoBySession(sessionId)?.pageId)
-    } catch {}
+      return session.pages.getInfoBySession(sessionId)?.pageId
+    } catch {
+      return undefined
+    }
   }
   const noteAttach = (params: unknown, attached: unknown) => {
     const targetId = asRecord(params)?.targetId
     if (typeof targetId !== 'string') return
     const sessionId = asRecord(attached)?.sessionId
     if (typeof sessionId === 'string') scriptSessions.set(sessionId, targetId)
-    markTarget(targetId)
+    markWorking(pageOfTarget(targetId))
   }
   const rawSender =
     (value: (...args: unknown[]) => unknown, target: object) =>
     async (...args: unknown[]) => {
+      if (RAW_ACTIONS.test(String(args[0]))) {
+        startAction(pageOfSession(args[2]))()
+      }
       const result = await Reflect.apply(value, target, args)
-      markSession(args[2])
+      markWorking(pageOfSession(args[2]))
       if (args[0] === 'Target.attachToTarget') {
         const params = typeof args[1] === 'string' ? safeJson(args[1]) : args[1]
         noteAttach(params, result)
@@ -326,7 +351,10 @@ function trackBrowserSessionPages(
         if (property === 'session') {
           return (...args: unknown[]) => {
             const scoped = Reflect.apply(value, target, args)
-            markSession(args[0])
+            const pageId = pageOfSession(args[0])
+            markWorking(pageId)
+            // What the script does with it is not seen, here and below.
+            if (scripted) startAction(pageId)()
             return scoped
           }
         }
@@ -375,6 +403,7 @@ function trackBrowserSessionPages(
         return async (...args: unknown[]) => {
           const pageSession = await Reflect.apply(value, target, args)
           markWorking(args[0])
+          if (scripted) startAction(args[0])()
           return pageSession
         }
       }
@@ -401,12 +430,56 @@ function trackBrowserSessionPages(
         // They run only after the tab guard admitted the call, so a refused
         // call never lights another conversation's or the user's tab.
         return (...args: unknown[]) => {
+          if (
+            property === 'cdpJsonForPage' &&
+            RAW_ACTIONS.test(String(args[1]))
+          ) {
+            startAction(args[0])()
+          }
           const scoped = Reflect.apply(value, target, args)
           markWorking(args[0])
-          return scoped
+          return property === 'input' || property === 'nav'
+            ? trackActions(scoped, property, () => startAction(args[0]))
+            : scoped
         }
       }
       return value.bind(target)
+    },
+  })
+}
+
+/** Input methods that only read the page. */
+const INPUT_READS: ReadonlySet<PropertyKey> = new Set([
+  'readField',
+  'readFocusedField',
+])
+
+/** Notes each method call on a page's `input` or `nav` as an action there. */
+function trackActions(
+  scoped: unknown,
+  kind: 'input' | 'nav',
+  startAction: () => () => void,
+): unknown {
+  if (typeof scoped !== 'object' || scoped === null) return scoped
+  return new Proxy(scoped, {
+    get(target, method) {
+      const value = Reflect.get(target, method, target)
+      if (typeof value !== 'function') return value
+      if (INPUT_READS.has(method)) return value.bind(target)
+      return (...args: unknown[]) => {
+        const done = startAction()
+        let acting: Promise<unknown> | undefined
+        try {
+          const result = Reflect.apply(value, target, args)
+          // A click may first wait for its element. A navigation has acted
+          // once it started; what follows is only the page loading.
+          if (kind === 'input' && result instanceof Promise) acting = result
+          return result
+        } finally {
+          if (acting) void acting.then(done, done)
+          else done()
+        }
+      }
     },
   })
 }

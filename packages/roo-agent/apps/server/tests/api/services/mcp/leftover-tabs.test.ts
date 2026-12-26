@@ -3,7 +3,8 @@
  * agent" for hours because that chat is running again, but a tab its current
  * run works in, waits on or asks about is never taken from it. Runs, leases,
  * tools and the question broker are the production ones; only the browser and
- * the clock are fake.
+ * the clock are fake. The same setup shows whose tab one is that opens from a
+ * tab the user handed over.
  */
 
 import {
@@ -98,12 +99,12 @@ function setUp() {
         _registeredTools[tool]?.handler(args) as Promise<ToolCallResult>,
     }
   }
-  return chat
+  return { chat, browser }
 }
 
 /** Chat A opened a tab, its turn ended, and it runs again an hour later. */
 async function leftoverTab() {
-  const chat = setUp()
+  const { chat } = setUp()
   const a = chat('a')
   await a.start()
   const opened = await a.call('tabs', {
@@ -249,5 +250,91 @@ describe("a tab from a chat's earlier turn", () => {
       output: 'done',
     })
     expect(await listedForB()).toContain('[owner: user]')
+  })
+})
+
+describe('a tab that opens from the tab the user handed over', () => {
+  async function handedOver() {
+    const { chat, browser } = setUp()
+    const mail = browser.openUserTab('https://mail.example')
+    const a = chat('a', mail)
+    await a.start()
+    const newest = () => Math.max(...browser.tabs.keys())
+    return {
+      a,
+      browser,
+      mail,
+      newest,
+      /** Whether the chat may work in the newest tab and close it. */
+      expectNewestIsTheAgents: async (yes: boolean) => {
+        const page = newest()
+        expect(page).not.toBe(mail)
+        for (const [tool, args] of [
+          ['navigate', { page, url: 'https://a.example' }],
+          ['tabs', { action: 'close', page }],
+        ] as const) {
+          const result = await a.call(tool, args)
+          expect(result.isError ?? false).toBe(!yes)
+          if (!yes) expect(textOf(result)).toContain("user's own")
+        }
+      },
+    }
+  }
+
+  it("is the agent's when its script clicked the link", async () => {
+    const { a, mail, expectNewestIsTheAgents } = await handedOver()
+    await a.call('run', {
+      code: `await browser.input(${mail}).click('popup:https://mail.example/1')`,
+    })
+    await expectNewestIsTheAgents(true)
+  })
+
+  it("is the agent's when its script clicked over raw CDP", async () => {
+    const { a, browser, mail, expectNewestIsTheAgents } = await handedOver()
+    Object.assign(browser.session, {
+      cdpJsonForPage: async (page: number) => {
+        browser.openPopup(page, 'https://mail.example/1')
+      },
+    })
+    await a.call('run', {
+      code: `await browser.cdpJsonForPage(${mail}, 'Input.dispatchMouseEvent', '{}')`,
+    })
+    await expectNewestIsTheAgents(true)
+  })
+
+  it("is the agent's when its click came late in a long call", async () => {
+    const { a, browser, mail, expectNewestIsTheAgents } = await handedOver()
+    // Another download holds this one up for a minute before its click.
+    const { Browser } = browser.session.protocol
+    const setDownloadBehavior = Browser.setDownloadBehavior.bind(Browser)
+    let held = false
+    Browser.setDownloadBehavior = async (params) => {
+      if (!held) setSystemTime(Date.now() + MINUTE)
+      held = true
+      await setDownloadBehavior(params)
+    }
+    Browser.on('downloadWillBegin', () => {
+      browser.openPopup(mail, 'https://mail.example/thanks')
+    })
+    await a.call('download', { page: mail, ref: 'download:invoice.pdf' })
+    expect(held).toBe(true)
+    await expectNewestIsTheAgents(true)
+  })
+
+  it("is the user's when a script only looks at the tab or waits", async () => {
+    const { a, browser, mail, expectNewestIsTheAgents } = await handedOver()
+    const observe = browser.session.observe.bind(browser.session)
+    // The user opens a link while the script reads, long after its click.
+    browser.session.observe = (page) => {
+      setSystemTime(Date.now() + MINUTE)
+      browser.openPopup(page, 'https://news.example')
+      return observe(page)
+    }
+    const result = await a.call('run', {
+      code: `await browser.input(${mail}).click('e1')
+        return await browser.observe(${mail}).snapshot()`,
+    })
+    expect(result.isError).toBeFalsy()
+    await expectNewestIsTheAgents(false)
   })
 })
