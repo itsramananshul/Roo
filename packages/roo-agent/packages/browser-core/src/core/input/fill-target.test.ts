@@ -1,0 +1,112 @@
+import { describe, expect, it } from 'bun:test'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { Observer } from '../observer/observer'
+import type { PageManager } from '../pages'
+import { Input } from './input'
+
+interface FakePage {
+  /** Something lies over the field. */
+  cover?: string
+  /** What has focus when the page gives it to nothing or keeps it elsewhere. */
+  keepsFocus?: 'body' | 'modal'
+  /** What the page does when the field is clicked or gets the keyboard. */
+  onUse?: (el: Record<string, unknown>) => void
+}
+
+/** A text field (or `field.localName`) behind a fake CDP session. */
+function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
+  const log = { clicks: 0, typed: '' }
+  const root = { activeElement: null as unknown }
+  const el: Record<string, unknown> = {
+    localName: 'input',
+    readOnly: false,
+    matches: () => false,
+    contains: () => false,
+    getRootNode: () => root,
+    ...field,
+  }
+  // <body> contains every field; a modal does not.
+  const body = { contains: () => true }
+  const modal = { contains: () => false }
+  root.activeElement = page.keepsFocus === 'modal' ? modal : body
+  const focus = () => {
+    if (!page.keepsFocus) root.activeElement = el
+    page.onUse?.(el)
+  }
+  const session = {
+    DOM: {
+      scrollIntoViewIfNeeded: async () => ({}),
+      getContentQuads: async () => ({ quads: [[0, 0, 9, 0, 9, 9, 0, 9]] }),
+      getNodeForLocation: async () => ({ backendNodeId: page.cover ? 8 : 7 }),
+      resolveNode: async () => ({ object: { objectId: 'f' } }),
+      focus: async () => focus(),
+    },
+    Runtime: {
+      callFunctionOn: async ({
+        functionDeclaration: fn,
+      }: Record<string, string>) => {
+        if (fn.startsWith('function (hit)')) {
+          return { result: { value: page.cover ?? null } }
+        }
+        // Clearing and reading the text is not what these tests are about.
+        if (fn.includes('fieldOf') || fn.includes('textContent')) {
+          return { result: { value: null } }
+        }
+        return { result: { value: new Function(`return (${fn})`)().call(el) } }
+      },
+    },
+    Input: {
+      dispatchMouseEvent: async (e: { type: string }) => {
+        if (e.type !== 'mousePressed') return
+        log.clicks++
+        if (page.cover) page.onUse?.(el)
+        else focus()
+      },
+      dispatchKeyEvent: async (e: { text?: string }) => {
+        log.typed += e.text ?? ''
+      },
+    },
+  } as unknown as ProtocolApi
+  const observer = {
+    resolveRef: async () => ({ session, backendNodeId: 7 }),
+  } as unknown as Observer
+  const pages = {
+    getSession: async () => ({ session }),
+  } as unknown as PageManager
+  return { log, input: new Input(observer, pages, 1) }
+}
+
+describe('fill on a covered field', () => {
+  it('focuses the field instead of clicking what covers it', async () => {
+    const { log, input } = fakeField({}, { cover: '<a#banner>' })
+    await input.fill('e1', 'hello')
+    expect(log).toEqual({ clicks: 0, typed: 'hello' })
+  })
+
+  it('names the cover and types nothing when the page keeps the focus', async () => {
+    for (const keepsFocus of ['body', 'modal'] as const) {
+      const { log, input } = fakeField({}, { cover: '<div#modal>', keepsFocus })
+      await expect(input.fill('e1', 'hello')).rejects.toThrow('<div#modal>')
+      expect(log).toEqual({ clicks: 0, typed: '' })
+    }
+  })
+
+  it('still clicks a field nothing covers', async () => {
+    const { log, input } = fakeField()
+    await input.fill('e1', 'hello')
+    expect(log).toEqual({ clicks: 1, typed: 'hello' })
+  })
+
+  it('clicks the cover of an element that only stands in for an editor', async () => {
+    for (const field of [{ localName: 'div' }, { matches: () => true }]) {
+      const { log, input } = fakeField(field, {
+        cover: '<div.click-to-edit>',
+        onUse: (it) => {
+          it.matches = () => false
+        },
+      })
+      await input.fill('e1', 'hello')
+      expect(log).toEqual({ clicks: 1, typed: 'hello' })
+    }
+  })
+})
