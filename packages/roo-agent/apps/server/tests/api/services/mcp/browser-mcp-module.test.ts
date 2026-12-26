@@ -1,5 +1,12 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { currentActor } from '@roo/browser-core/core/actor'
@@ -864,6 +871,91 @@ describe('BrowserMcpModule', () => {
             expect(question?.question).toContain(own)
             expect(result.content[0]?.text).toContain('nothing was uploaded')
           }
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+
+    it("sends a downloaded file unasked only if it is surely the agent's and not refused", async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'upload-')))
+      try {
+        const cases = [
+          { name: 'own.pdf', by: 'agent', asks: false },
+          { name: 'yes.exe', by: 'agent', answer: true, asks: false },
+          { name: 'no.exe', by: 'agent', answer: false, asks: true },
+          { name: 'his.pdf', by: 'user', asks: true },
+          { name: 'his.exe', by: 'user', asks: true },
+          { name: 'unclear.pdf', by: 'unclear', asks: true },
+          { name: 'unclear.exe', by: 'unclear', answer: true, asks: true },
+        ]
+        for (const { name, by, answer, asks } of cases) {
+          const handlers = new Map<string, (event: unknown) => void>()
+          const session = browserSession()
+          const conversationId = crypto.randomUUID()
+          Object.assign(session, {
+            protocol: {
+              ...session.protocol,
+              Browser: {
+                on: (event: string, handler: (event: unknown) => void) =>
+                  handlers.set(event, handler),
+                setDownloadBehavior: async () => {},
+              },
+            },
+            downloadCauses: {
+              causeOf: async () => ({
+                by,
+                agentId: conversationOwnerId(conversationId),
+              }),
+            },
+          })
+          const { browserMcp, runs } = moduleFixture({ session })
+          const lease = browserMcp.createLease({
+            conversationId,
+            readOnly: false,
+            outputFileAccess: createBrowserOutputFileAccess(),
+            accessMode: 'auto',
+            browserContext: {
+              selectedTabs: [{ id: 101, url: 'https://example.com' }],
+            },
+          })
+          runs.start(conversationId, 'run-1', 'auto')
+          const { upload, tabs } = inspect(
+            browserMcp.createMcpServer({ leaseToken: lease.token }),
+          )._registeredTools
+          await tabs.handler({ action: 'list' })
+          const file = join(dir, name)
+          writeFileSync(file, 'x')
+          handlers.get('downloadWillBegin')?.({
+            guid: name,
+            frameId: 'target-1',
+            url: `https://files.example/${name}`,
+            suggestedFilename: name,
+          })
+          handlers.get('downloadProgress')?.({
+            guid: name,
+            state: 'completed',
+            filePath: file,
+          })
+          await Bun.sleep(30)
+          const [risk] = askUserBroker.list(conversationId)
+          expect(risk !== undefined, name).toBe(answer !== undefined)
+          if (risk) askUserBroker.answer(risk.id, { approved: answer })
+          await Bun.sleep(30)
+          // Another file may have taken the name of a refused one.
+          if (!existsSync(file)) writeFileSync(file, 'y')
+          utimesSync(file, new Date(0), new Date(0))
+          const result = upload.handler({ page: 1, ref: 'e1', file })
+          await Bun.sleep(30)
+          const [question] = askUserBroker.list(conversationId)
+          expect(question !== undefined, name).toBe(asks)
+          if (question) {
+            askUserBroker.answer(question.id, { approved: false })
+            expect((await result).content[0]?.text).toContain(
+              'nothing was uploaded',
+            )
+          }
+          await result
         }
       } finally {
         rmSync(dir, { recursive: true, force: true })
