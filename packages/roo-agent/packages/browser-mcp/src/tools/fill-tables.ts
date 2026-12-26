@@ -6,13 +6,19 @@
  * that stays empty is better than one with the heading of the next column.
  */
 
+import {
+  asksPerson,
+  type ColumnFact,
+  columnFacts,
+  isTotal,
+  listsGoods,
+  ownerOf,
+} from './fill-columns'
 import { conceptFromText, normalizeLabel } from './fill-concepts'
 import { aboutOf } from './fill-subjects'
 import { contactRole } from './fill-text-people'
 
-export interface RowFact {
-  key: string
-  value: string
+export interface RowFact extends ColumnFact {
   /** The value is the end of its line, so it may go on in the next one. */
   last: boolean
 }
@@ -74,7 +80,8 @@ const isSure = (cell: Cell) => cell.kind === 'label' && cell.sure
 /** Whether a cell reads like the heading of a column. */
 const isHeading = (cell: Cell) =>
   cell.kind === 'label' ||
-  (cell.kind === 'text' && HEADING.test(normalizeLabel(cell.text)))
+  (cell.kind === 'text' &&
+    (HEADING.test(normalizeLabel(cell.text)) || asksPerson(cell.text)))
 
 /** Whether a row starts with a label, as in a table that is a form. */
 const startsWithLabel = (row: readonly Cell[]) => filled(row)[0].kind !== 'text'
@@ -86,7 +93,7 @@ const mayStartWithLabel = (row: readonly Cell[]) =>
 const isAddress = (label: string) =>
   conceptFromText(label)?.concept === 'street-address'
 
-type Pair = Omit<RowFact, 'last'>
+type Pair = ColumnFact
 
 /** "First name: | Ada | Last name: | Lovelace", or "First name: Ada | ...". */
 function markedPairs(row: readonly Cell[]): Pair[] {
@@ -180,24 +187,23 @@ function headedPairs(
   below: ReadonlyArray<readonly Cell[]>,
 ): Pair[] {
   if (below.length !== 1 || below[0].length > heading.length) return []
-  return heading.flatMap((label, at) => {
-    const value = below[0][at]
-    return value && value.kind !== 'empty' && LABEL.test(label.text)
-      ? [{ key: label.text, value: value.text }]
-      : []
-  })
+  return columnFacts(
+    heading.map((cell) => cell.text),
+    heading.map((_, at) => below[0][at]?.text ?? ''),
+  ).filter(({ key }) => LABEL.test(key))
 }
 
 /** "Emergency contact: | Grace | Phone: | 555": that is Grace's phone. */
 function withOwners(pairs: readonly Pair[]): Pair[] {
   let owner: string | undefined
-  return pairs.map(({ key, value }) => {
+  return pairs.map((pair) => {
+    const { key } = pair
     const about = aboutOf(key)
     if (about.people.length > 0) {
-      owner = about.bare ? key : contactRole(key)
-      return { key, value }
+      owner = about.bare || contactRole(key) ? ownerOf(key) : undefined
+      return pair
     }
-    return { key: owner ? `${owner} ${key}` : key, value }
+    return owner ? { ...pair, key: `${owner} ${key}` } : pair
   })
 }
 
@@ -211,7 +217,7 @@ export function tableFacts(
     const end = filled(rows[index] ?? []).at(-1)?.text
     facts.set(
       index,
-      withOwners(pairs).map((pair) => ({
+      pairs.map((pair) => ({
         ...pair,
         last: end?.endsWith(pair.value) === true,
       })),
@@ -227,10 +233,18 @@ export function tableFacts(
       const next = table.findIndex((row, i) => i > 0 && mayStartWithLabel(row))
       at = next < 0 ? table.length : next
       const below = table.slice(1, at)
-      for (let row = 0; row < at; row++) put(start + row, [])
-      if (below.length > 0) put(start + 1, headedPairs(table[0], below))
+      const goods = listsGoods(table[0].map((cell) => cell.text))
+      put(start, [])
+      for (const [row, cells] of below.entries()) {
+        // Of goods only the last line counts: "Total due | | €1,200.00".
+        const pairs = goods
+          ? rowPairs(cells).filter(({ key }) => isTotal(key))
+          : headedPairs(table[0], below)
+        put(start + 1 + row, pairs)
+      }
     }
-    for (; at < table.length; at++) put(start + at, rowPairs(table[at]))
+    for (; at < table.length; at++)
+      put(start + at, withOwners(rowPairs(table[at])))
     start = end
   }
   return facts

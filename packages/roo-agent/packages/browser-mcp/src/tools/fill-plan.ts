@@ -309,12 +309,13 @@ function labelIn(line: string): RowFact[] {
 
 /** Labelled lines ("Postcode: NW1 6XE"), table rows and heading blocks. */
 function labelledFacts(
-  rawLines: readonly string[],
   lines: readonly string[],
+  tables: ReturnType<typeof tableFacts>,
   parts: ReadonlyArray<string | undefined>,
   addFact: AddFact,
+  /** Whether amounts count that may be only a part of the total. */
+  anyAmount: boolean,
 ): void {
-  const tables = tableFacts(rawLines)
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index]
     const part = parts[index]
@@ -332,7 +333,9 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    for (const { key, value, last } of tables.get(index) ?? labelIn(line)) {
+    for (const fact of tables.get(index) ?? labelIn(line)) {
+      if (fact.perhaps && !anyAmount) continue
+      const { key, value, last } = fact
       // "Address:" followed by more unlabelled lines is one address.
       const more =
         last && conceptFromText(key)?.concept === 'street-address'
@@ -375,6 +378,7 @@ function inOneCell(
  */
 function patternFacts(
   lines: readonly string[],
+  tables: ReturnType<typeof tableFacts>,
   parts: ReadonlyArray<string | undefined>,
   add: AddFact,
 ): void {
@@ -382,10 +386,12 @@ function patternFacts(
   function* own(pattern: RegExp, only?: RegExp): Generator<string> {
     for (const [index, line] of lines.entries()) {
       if (parts[index] !== undefined || (only && !only.test(line))) continue
+      const others = tables.get(index)?.filter((fact) => fact.other)
       for (const { index: start, 0: match } of line.matchAll(pattern)) {
         const text = inOneCell(line, start, match, pattern)
         // Behind two numbers without a label nothing says whose the next is.
         if (!text) break
+        if (others?.some((fact) => fact.value.includes(text))) continue
         const end = start + text.length
         if (!isSomebodyElses(line, start, end, index === first)) yield text
       }
@@ -448,6 +454,11 @@ function invoiceFacts(text: string, add: AddFact): void {
   add('vendor', invoice.vendor ?? '', 0.7, origin)
 }
 
+/** Whether a text says what its total is, apart from amounts in columns. */
+const statesTotal = (text: string, facts: readonly Fact[]) =>
+  facts.some((fact) => isOwn(fact) && factConcept(fact.key) === 'amount') ||
+  (/\binvoice\b/i.test(text) && parseInvoiceText(text).total !== undefined)
+
 /**
  * Facts from free text (a CV, an invoice, an email, OCR output). Labelled
  * lines ("Postcode: NW1 6XE") are the strongest signal; contact details are
@@ -477,8 +488,10 @@ export function factsFromText(text: string): Fact[] {
     })
   }
   const parts = otherPeopleParts(lines)
-  labelledFacts(rawLines, lines, parts, add)
-  patternFacts(lines, parts, add)
+  const tables = tableFacts(rawLines)
+  labelledFacts(lines, tables, parts, add, false)
+  patternFacts(lines, tables, parts, add)
+  if (!statesTotal(text, facts)) labelledFacts(lines, tables, parts, add, true)
   invoiceFacts(text, add)
   return facts
 }

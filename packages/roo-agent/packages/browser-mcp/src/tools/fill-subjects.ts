@@ -237,7 +237,7 @@ export const ROLE_WORDS = PEOPLE.filter(([, name]) => name !== COMPANY)
 const ROLE = new RegExp(`(?<![a-z0-9])(?:${ROLE_WORDS})(?![a-z0-9])`)
 
 /** Details nobody has of their own: "Message to your landlord". */
-const NO_DETAIL: ReadonlySet<Concept> = new Set([
+export const NO_DETAIL: ReadonlySet<Concept> = new Set([
   'message',
   'amount',
   'currency',
