@@ -116,11 +116,9 @@ export function createRecorderEngine(
       let paused = false
       const transcribe = async (): Promise<string> => {
         handlers.onPhase('transcribing')
-        let sending = false
         for (const piece of pieces) {
           if (piece.text !== undefined) continue
-          if (paused && sending) throw leftChatError()
-          sending = true
+          if (paused) throw leftChatError()
           const { target, ...using } = await currentOptions()
           abort.signal.throwIfAborted()
           const recorded = new Blob(piece.chunks, {

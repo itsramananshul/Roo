@@ -226,6 +226,15 @@ describe('recorder engine', () => {
     expect(await session.retry?.()).toBe('one two three')
   })
 
+  it('sends nothing when it was paused before the first piece', async () => {
+    const session = await record('provider', 'one')
+    session.pause?.()
+    await expect(session.stop()).rejects.toMatchObject({ code: 'interrupted' })
+    expect(sent).toEqual([])
+    await session.retry?.()
+    expect(sent).toEqual(['one'])
+  })
+
   it('lets go of the sound once it has the words', async () => {
     const session = await record('provider', 'one', 'two', 'three')
     answer = failing
