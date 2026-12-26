@@ -3,6 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createProvidersRoutes } from '../../../src/api/routes/providers'
 import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
 import { providers } from '../../../src/lib/db/schema'
 import { dbProviderStore } from '../../../src/lib/providers/provider-store'
@@ -361,6 +362,32 @@ describe('dbProviderStore', () => {
         (await dbProviderStore.getWithCredentials(PROVIDER_ID))?.apiKey,
       ).toBeNull()
       expect((await dbProviderStore.get(PROVIDER_ID))?.hasApiKey).toBe(false)
+    })
+  })
+
+  test('saving through the route never sends stored credentials back', async () => {
+    useTempDb()
+    await dbProviderStore.upsert({
+      ...baseProvider(),
+      apiKey: 'fake-stored-key',
+    })
+    const response = await createProvidersRoutes().request(
+      `/${baseProvider().id}`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...baseProvider(),
+          name: 'Renamed',
+          apiKey: undefined,
+        }),
+      },
+    )
+    expect(response.status).toBe(200)
+    const text = await response.text()
+    expect(text).not.toContain('fake-stored-key')
+    expect(JSON.parse(text)).toMatchObject({
+      provider: { name: 'Renamed', hasApiKey: true },
     })
   })
 })
