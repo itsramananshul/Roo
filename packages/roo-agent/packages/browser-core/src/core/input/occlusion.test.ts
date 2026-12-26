@@ -3,9 +3,14 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { findCoveringElement } from './occlusion'
 
 /** A session whose hit-test returns `hitId` and whose cover check says `cover`. */
-function session(hitId: number, cover: string | null) {
+function session(
+  hitId: number,
+  cover: string | null,
+  scroll = { pageX: 0, pageY: 0 },
+) {
   const hitTests: Array<Record<string, unknown>> = []
   const api = {
+    Page: { getLayoutMetrics: async () => ({ cssLayoutViewport: scroll }) },
     DOM: {
       getNodeForLocation: async (params: Record<string, unknown>) => {
         hitTests.push(params)
@@ -36,6 +41,14 @@ describe('findCoveringElement', () => {
         ignorePointerEventsNone: false,
       },
     ])
+  })
+
+  it('looks under the pointer on a scrolled page', async () => {
+    // The hit test counts from the top of the document, a click from the top
+    // of the window.
+    const { api, hitTests } = session(7, null, { pageX: 30, pageY: 600 })
+    await findCoveringElement(api, 7, { x: 10.4, y: 20.6 })
+    expect(hitTests[0]).toMatchObject({ x: 40, y: 621 })
   })
 
   it('is clear when the hit is the target itself', async () => {

@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { documentPoint } from './geometry'
 
 /**
  * Hit-testing before a click: is the element we mean to click the one under
@@ -49,8 +50,7 @@ export async function nodeAt(
 ): Promise<number | undefined> {
   try {
     const hit = await session.DOM.getNodeForLocation({
-      x: Math.round(point.x),
-      y: Math.round(point.y),
+      ...(await documentPoint(session, point)),
       includeUserAgentShadowDOM: false,
       // Hit-test the way a real click lands: an element with
       // pointer-events: none lets the click through, so it never covers
