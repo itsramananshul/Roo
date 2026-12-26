@@ -768,6 +768,105 @@ Prof Barbara Liskov, phone +1 555 000 2222`
     ).toEqual([undefined, 'ada@example.com', '+1 555 123 4567'])
   })
 
+  it('leave the contact details of a CV with a job title alone', () => {
+    const own = [
+      { label: 'Email', inputType: 'email' },
+      { label: 'Phone', inputType: 'tel' },
+    ]
+    const fromText = (text: string, fields: Array<Partial<FormField>> = own) =>
+      planOf(fields, factsFromText(text)).map((entry) => entry.value)
+    const mine = ['ada@x.dev', '+44 20 7946 0958']
+    for (const title of [
+      'Teacher',
+      'Manager',
+      'Project Manager',
+      'PROJECT MANAGER',
+      'Accountant',
+      'Dentist',
+      'Lawyer',
+      'Doctor',
+      'Supervisor',
+      'Partner',
+      'Referee',
+      'The Guardian',
+      'Emergency Physician',
+    ]) {
+      const labelled = `Ada Lovelace\n${title}\nEmail: ada@x.dev\nPhone: +44 20 7946 0958`
+      const plain = `Ada Lovelace\n${title}\nada@x.dev\nTel +44 20 7946 0958`
+      expect([title, ...fromText(labelled)]).toEqual([title, ...mine])
+      expect([title, ...fromText(plain)]).toEqual([title, ...mine])
+      expect(
+        fromText(labelled, [{ label: `${title} email`, inputType: 'email' }]),
+      ).toEqual([undefined])
+    }
+    for (const text of [
+      'Ada Lovelace | Project Manager | ada@x.dev | Tel +44 20 7946 0958',
+      'Ada Lovelace, Teacher, ada@x.dev, Tel +44 20 7946 0958',
+      'Ada Lovelace - Teacher - ada@x.dev - Tel +44 20 7946 0958',
+      'Ada Lovelace Teacher ada@x.dev Tel +44 20 7946 0958',
+      'Ada Lovelace, mother of two, ada@x.dev, phone +44 20 7946 0958',
+      'Ada Lovelace\nChild Psychologist, ada@x.dev, phone +44 20 7946 0958',
+      'Ada Lovelace\nEmergency Nurse | ada@x.dev | phone +44 20 7946 0958',
+      'I am a father of two. My email is ada@x.dev and my phone is +44 20 7946 0958.',
+      'My name is Ada, my email is ada@x.dev, my phone is +44 20 7946 0958, and I am a teacher',
+      'I am a teacher and my email is ada@x.dev, phone +44 20 7946 0958',
+      'Dear Hiring Manager:\nI am keen. Write to ada@x.dev or phone +44 20 7946 0958.',
+      'Dear Parents:\nWrite to ada@x.dev or phone +44 20 7946 0958.',
+      'Ada Lovelace\nInterests\nDogs\nEmail: ada@x.dev\nPhone: +44 20 7946 0958',
+      'Experience with children:\nEmail: ada@x.dev\nPhone: +44 20 7946 0958',
+      'Ada Lovelace\nada@x.dev\nPhone +44 20 7946 0958\nReferee email: bob@x.dev',
+    ]) {
+      expect([text, ...fromText(text)]).toEqual([text, ...mine])
+    }
+    expect(
+      fromText('Work experience\nManager\nCompany: Acme', [
+        { label: 'Company' },
+      ]),
+    ).toEqual(['Acme'])
+    expect(fromText('Julia Child\nada@x.dev', [{ label: 'Name' }])).toEqual([
+      'Julia Child',
+    ])
+  })
+
+  it("keep somebody else's details in a line out of the own fields", () => {
+    const own = [
+      { label: 'Email', inputType: 'email' },
+      { label: 'Phone', inputType: 'tel' },
+    ]
+    for (const line of [
+      'Referee: Grace Hopper, bob@x.dev, phone +1 555 000 1111',
+      'Emergency contact: Grace Hopper, phone +1 555 000 1111',
+      'Emergency contact Grace Hopper, phone +1 555 000 1111',
+      'My father George, bob@x.dev, phone +1 555 000 1111',
+      'My manager is Grace Hopper, bob@x.dev',
+      'Manager: bob@x.dev',
+      'Reported to manager Grace Hopper, bob@x.dev',
+      'In case of emergency call Grace Hopper on phone +1 555 000 1111',
+      'Manager: Grace Hopper, bob@x.dev, phone +1 555 000 1111',
+      "Teacher's email: bob@x.dev",
+      'Parent/guardian email: bob@x.dev',
+      "My referee's email is bob@x.dev",
+      'Contact my manager at bob@x.dev',
+      'Tel (emergency): +1 555 000 1111',
+      'bob@x.dev (referee)',
+      'Company phone: +1 555 000 1111',
+      'My manager\nbob@x.dev\nphone +1 555 000 1111',
+      'Manager contact details\nEmail: bob@x.dev\nPhone: +1 555 000 1111',
+      'Name: Ada\n\nManager\nName: Grace\nEmail: bob@x.dev\nPhone: +1 555 000 1111',
+    ]) {
+      expect([
+        line,
+        ...planOf(own, factsFromText(line)).map((entry) => entry.value),
+      ]).toEqual([line, undefined, undefined])
+    }
+    expect(
+      planOf(
+        own,
+        factsFromText('Referee email: bob@x.dev. My own email is ada@x.dev'),
+      )[0].value,
+    ).toBe('ada@x.dev')
+  })
+
   it('are not made of every label that mentions somebody', () => {
     const own = {
       name: 'Ada Lovelace',

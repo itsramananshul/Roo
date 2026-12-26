@@ -30,13 +30,18 @@ import { isMoneyLabel, numberStyleOf, type SourceStyle } from './fill-numbers'
 import {
   type About,
   aboutOf,
-  COMPANY,
   type FieldAbout,
   fieldsAbout,
   isCompany,
   isNameLike,
   sameSubject,
 } from './fill-subjects'
+import {
+  isSomebodyElses,
+  KEY_VALUE_LINE,
+  leadingName,
+  otherPeopleParts,
+} from './fill-text-people'
 import {
   adaptTextValue,
   type ChoiceOption,
@@ -222,12 +227,9 @@ export function factsFromCsvRow(text: string, row: number): Fact[] {
   })
 }
 
-const KEY_VALUE_LINE =
-  /^\s*([A-Za-z][A-Za-z0-9 .'&/()#_-]{0,48}?)\s*[:：|\t]\s*(.+?)\s*$/
-const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i
-const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/
+const EMAIL = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
+const PHONE = /(?:\+|\b)\d[\d\s().-]{6,}\d\b/g
 const URL_PATTERN = /\bhttps?:\/\/[^\s<>()]+|\b(?:www\.)[^\s<>()]+/gi
-const NAME_LINE = /^[A-Z][a-zA-Z'’-]+(?:\s+[A-Z][a-zA-Z'’.-]*){1,3}$/
 const BLOCK_HEADING =
   /^\s*(bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|address|mailing address|home address|customer)\s*:?\s*$/i
 
@@ -270,52 +272,6 @@ function blockFacts(
   }
 }
 
-/** Headings that end a part about other people, next to "Anything:" and capitals. */
-const NEW_PART =
-  /^(?:about me|personal|applicant|my|contact|education|experience|employment|work|career|skills|languages|projects|interests|hobbies|profile|summary|publications|awards|certificates|certifications|training|address|notes)\b/i
-
-/**
- * The heading each line stands under when that is another person's part of
- * the text ("Emergency contact", "Referees"). Such a part ends at an empty
- * line or a new heading; a list of referees only at a new heading.
- */
-function otherPeopleParts(
-  lines: readonly string[],
-): ReadonlyArray<string | undefined> {
-  let part: { title: string; list: boolean; filled: boolean } | undefined
-  return lines.map((line, index) => {
-    if (!line) {
-      if (part?.filled && !part.list) part = undefined
-      return undefined
-    }
-    const title = line.replace(/\s*:$/, '')
-    const heading =
-      title.length <= 60 && !/@/.test(title) && !KEY_VALUE_LINE.test(line)
-    const about = aboutOf(title)
-    if (
-      heading &&
-      about.people.length > 0 &&
-      (about.bare || title !== line) &&
-      lines.slice(index + 1).some(Boolean)
-    ) {
-      const list =
-        about.number === undefined && /\b(?:referees|references)\b/i.test(title)
-      part = { title, list, filled: false }
-      return title
-    }
-    if (
-      heading &&
-      (title !== line ||
-        NEW_PART.test(title) ||
-        /^[A-Z][A-Z &]{3,}$/.test(title))
-    ) {
-      part = undefined
-    }
-    if (part) part.filled = true
-    return part?.title
-  })
-}
-
 /** Labelled lines ("Postcode: NW1 6XE") and heading blocks. */
 function labelledFacts(
   lines: readonly string[],
@@ -350,38 +306,30 @@ function labelledFacts(
   }
 }
 
-/** "Referee email: ..." or "Company phone: ...", also in the middle of a line. */
-function isAboutOthers(line: string): boolean {
-  const words = line.replace(/\S*(?:@|:\/\/|www\.)\S*/g, ' ')
-  // A company in the line ("Ada, phone 555, company Acme") proves nothing;
-  // as the label of the line it does.
-  return (
-    aboutOf(words).people.some((item) => !item.includes(COMPANY)) ||
-    aboutOf(words.split(/[:|\t]/)[0]).people.length > 0
-  )
-}
-
 /**
- * Contact details recognised by shape, and a CV's leading name line. Lines
- * about somebody else ("Referee email: ...") are left out.
+ * Contact details recognised by shape, and a CV's leading name line. Those
+ * of somebody else ("Referee email: ...") are left out.
  */
 function patternFacts(
-  allLines: readonly string[],
+  lines: readonly string[],
   parts: ReadonlyArray<string | undefined>,
   add: AddFact,
 ): void {
-  const lines = allLines.filter(
-    (line, index) => parts[index] === undefined && !isAboutOthers(line),
-  )
-  const all = lines.join('\n')
-  const email = EMAIL.exec(all)?.[0]
+  const first = lines.findIndex(Boolean)
+  function* own(pattern: RegExp, only?: RegExp): Generator<string> {
+    for (const [index, line] of lines.entries()) {
+      if (parts[index] !== undefined || (only && !only.test(line))) continue
+      for (const { index: start, 0: text } of line.matchAll(pattern)) {
+        const end = start + text.length
+        if (!isSomebodyElses(line, start, end, index === first)) yield text
+      }
+    }
+  }
+  const [email] = own(EMAIL)
   if (email) add('email', email, 0.85, 'text (email pattern)')
-  const phoneLine = lines.find(
-    (line) => /\b(?:phone|tel|mobile|cell)\b/i.test(line) && PHONE.test(line),
-  )
-  const phone = PHONE.exec(phoneLine ?? '')?.[0]
+  const [phone] = own(PHONE, /\b(?:phone|tel|mobile|cell)\b/i)
   if (phone) add('phone', phone, 0.85, 'text (phone pattern)')
-  for (const url of all.match(URL_PATTERN) ?? []) {
+  for (const url of own(URL_PATTERN)) {
     const clean = url.replace(/[.,;]+$/, '')
     const kind = /linkedin\.com/i.test(clean)
       ? 'linkedin'
@@ -390,16 +338,14 @@ function patternFacts(
         : 'website'
     add(kind, clean, kind === 'website' ? 0.6 : 0.85, 'text (URL)')
   }
-  const firstLine = lines.find(Boolean)
+  const name = leadingName(
+    lines.map((line, index) => (parts[index] === undefined ? line : undefined)),
+  )
   if (
-    firstLine &&
-    NAME_LINE.test(firstLine) &&
-    !KEY_VALUE_LINE.test(firstLine) &&
-    !/\b(invoice|resume|curriculum|cv|receipt|statement|quote)\b/i.test(
-      firstLine,
-    )
+    name &&
+    !/\b(invoice|resume|curriculum|cv|receipt|statement|quote)\b/i.test(name)
   ) {
-    add('name', firstLine, 0.8, 'text (first line)')
+    add('name', name, 0.8, 'text (first line)')
   }
 }
 
