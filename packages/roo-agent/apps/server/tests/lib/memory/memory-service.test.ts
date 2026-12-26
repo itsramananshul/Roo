@@ -183,6 +183,38 @@ describe('MemoryService', () => {
     expect(extractorCalls).toBe(2)
   })
 
+  test('turning memory off while a turn is being learned stores nothing', async () => {
+    const candidates = {
+      notes: [note({ id: 'old-preference' })],
+      summaries: [],
+    }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => {
+        await store.updateSettings({
+          notesEnabled: false,
+          historyEnabled: false,
+        })
+        return {
+          notes: [
+            {
+              text: 'Ships on Thursdays',
+              kind: 'preference',
+              supersedes: ['old-preference'],
+            },
+          ],
+          summary: 'Talked about release days.',
+        }
+      },
+    })
+
+    await service.learn(turn(candidates))
+    expect(state.notes).toEqual([])
+    expect(state.deleted).toEqual([])
+    expect(state.summaries).toEqual([])
+  })
+
   test('a chat deleted while its summary was being written stays forgotten', async () => {
     const candidates = { notes: [], summaries: [] }
     const { store, state } = createStore(candidates)
