@@ -24,13 +24,14 @@ interface MainFrameState {
   frameDocuments: Map<FrameId | undefined, DocumentId>
 }
 
-interface RefScope {
+/** A loaded document: a reload gives a new id at the same address. */
+export interface PageDocument {
   documentId: DocumentId
   url: string
 }
 
 interface CaptureResult extends SnapshotResult {
-  scope?: RefScope
+  scope?: PageDocument
 }
 
 interface FrameTreeNode {
@@ -47,7 +48,7 @@ interface FrameTreeNode {
 export class Observer {
   private baseline?: { text: string; url: string }
   private refs = new RefMap()
-  private refScope?: RefScope
+  private refScope?: PageDocument
 
   constructor(
     private readonly pages: PageManager,
@@ -70,6 +71,18 @@ export class Observer {
 
   get lastRefs(): RefMap {
     return this.refs
+  }
+
+  /** The document the refs of the last snapshot belong to, when known. */
+  get lastDocument(): PageDocument | undefined {
+    return this.refScope
+  }
+
+  /** The document the page shows right now, read from the page itself. */
+  async currentDocument(): Promise<Partial<PageDocument>> {
+    const { session } = await this.pages.getSession(this.pageId)
+    const { documentId, url } = await this.readMainFrameState(session)
+    return { documentId, ...(url !== 'unknown' && { url }) }
   }
 
   /** Resolve a ref from the last snapshot to a live element, routed to its frame's session. */
@@ -257,7 +270,7 @@ function knownMainFrameChanged(
 }
 
 function shouldResetRefs(
-  current: RefScope | undefined,
+  current: PageDocument | undefined,
   next: MainFrameState,
 ): boolean {
   if (current === undefined || next.documentId === undefined) return true
@@ -265,7 +278,7 @@ function shouldResetRefs(
   return knownUrlsDiffer(current.url, next.url)
 }
 
-function refScopeFrom(state: MainFrameState): RefScope | undefined {
+function refScopeFrom(state: MainFrameState): PageDocument | undefined {
   if (state.documentId === undefined) return undefined
   return { documentId: state.documentId, url: state.url }
 }

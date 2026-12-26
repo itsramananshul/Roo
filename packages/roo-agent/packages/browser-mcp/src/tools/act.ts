@@ -19,7 +19,13 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
-import { latestMarks, type PageMark, pageMarksKey } from './marks-store'
+import {
+  latestMarks,
+  type PageMark,
+  type PageMarks,
+  pageMarksKey,
+} from './marks-store'
+import { pageUiOf } from './page-ui-notes'
 import { type SelectOutcome, selectInControl } from './select-widget'
 
 /** The act `diff` arg: how much of the change to report back. */
@@ -133,19 +139,21 @@ export const act = defineTool({
     destructiveHint: true,
   },
   handler: async (args, ctx, response) => {
-    const resolved = resolveMarks(
-      args,
-      args.mark === undefined && args.targetMark === undefined
-        ? undefined
-        : {
-            marks: latestMarks(pageMarksKey(ctx.session, args.page)),
-            currentUrl: ctx.session.pages.getInfo(args.page)?.url,
-          },
-    )
-    if ('content' in resolved) return resolved
-    // Acts sent together on one page take turns; see act-queue.ts.
-    return takeActTurn(pageMarksKey(ctx.session, args.page), ctx.signal, () =>
-      actOnPage(args, resolved, ctx, response),
+    // Acts sent together on one page take turns; see act-queue.ts. Marks are
+    // looked up in turn too: the act before may have left the page they are of.
+    return takeActTurn(
+      pageMarksKey(ctx.session, args.page),
+      ctx.signal,
+      async () => {
+        const resolved = resolveMarks(
+          args,
+          args.mark === undefined && args.targetMark === undefined
+            ? undefined
+            : await marksLookup(ctx.session, args.page),
+        )
+        if ('content' in resolved) return resolved
+        return actOnPage(args, resolved, ctx, response)
+      },
     )
   },
 })
@@ -338,6 +346,24 @@ const REF_KINDS = new Set([
 ])
 const POINT_KINDS = new Set(['click_at', 'hover_at', 'type_at'])
 
+interface MarksLookup {
+  marks: PageMarks | undefined
+  currentUrl?: string
+  currentDocumentId?: string
+}
+
+/** The page's latest marks and the document it shows now, to tell stale ones. */
+async function marksLookup(
+  session: BrowserSession,
+  page: number,
+): Promise<MarksLookup> {
+  const marks = latestMarks(pageMarksKey(session, page))
+  // A dialog freezes the page, and act refuses to run behind it anyway.
+  if (!marks || pageUiOf(session)?.pendingDialog(page)) return { marks }
+  const now = await session.observe(page).currentDocument()
+  return { marks, currentUrl: now.url, currentDocumentId: now.documentId }
+}
+
 /**
  * Rewrites `mark`/`targetMark` into the ref or coordinates the kind already
  * understands, so every existing act shape keeps one code path. Marks come
@@ -347,12 +373,7 @@ const POINT_KINDS = new Set(['click_at', 'hover_at', 'type_at'])
  */
 export function resolveMarks(
   args: ActArgs,
-  lookup:
-    | {
-        marks: { url?: string; marks: PageMark[] } | undefined
-        currentUrl?: string
-      }
-    | undefined,
+  lookup: MarksLookup | undefined,
 ): ActArgs | ToolResult {
   if (!lookup) return args
   const marks = lookup.marks
@@ -361,7 +382,10 @@ export function resolveMarks(
       `act: no screenshot_marks for page ${args.page ?? ''} yet. Call screenshot_marks first, then pass mark=N.`,
     )
   }
-  if (marks.url && lookup.currentUrl && marks.url !== lookup.currentUrl) {
+  if (
+    differ(marks.url, lookup.currentUrl) ||
+    differ(marks.documentId, lookup.currentDocumentId)
+  ) {
     return errorResult(
       'act: the page navigated since the last screenshot_marks, so its marks are stale. Call screenshot_marks again.',
     )
@@ -383,6 +407,11 @@ export function resolveMarks(
     next = applyTargetMark(next, target)
   }
   return next
+}
+
+/** Whether both are known and not the same. */
+function differ(before: string | undefined, now: string | undefined): boolean {
+  return before !== undefined && now !== undefined && before !== now
 }
 
 function missingMark(number: number, marks: PageMark[]): ToolResult {
