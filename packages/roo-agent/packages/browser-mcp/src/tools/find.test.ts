@@ -101,6 +101,53 @@ describe('rankCandidates', () => {
   })
 })
 
+function namesFor(query: string, controls: Array<[string, string]>): string[] {
+  const listed = controls.map(([role, name], order) => ({
+    ref: `e${order}`,
+    role,
+    name,
+    order,
+  }))
+  return rankCandidates(query, listed, 5).map((found) => found.name)
+}
+
+describe('a control that has exactly the asked name', () => {
+  it.each([
+    ['switch account', 'button', 'Account', 'button', 'Switch account'],
+    ['select all', 'tab', 'All', 'checkbox', 'Select all'],
+    ['show password', 'textbox', 'Password', 'button', 'Show password'],
+    ['click show more', 'button', 'More', 'button', 'Show more'],
+    ['where to buy', 'button', 'Buy', 'link', 'Where to buy'],
+    ['box office', 'textbox', 'Office', 'link', 'Box office'],
+    ['the box office link', 'textbox', 'Office', 'link', 'Box office'],
+    [
+      'Add to cart button',
+      'button',
+      'Add protection plan to cart',
+      'button',
+      'Add to cart',
+    ],
+    ['Add to list', 'button', 'Add to Wish List', 'button', 'Add to list'],
+    ['C# course', 'link', 'C++ course', 'link', 'C# course'],
+  ])('"%s" is not %s "%s"', (query, otherRole, other, role, name) => {
+    expect(
+      namesFor(query, [
+        [otherRole, other],
+        [role, name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still prefers the asked kind of control', () => {
+    expect(
+      namesFor('account field', [
+        ['link', 'Account'],
+        ['textbox', 'Account number'],
+      ])[0],
+    ).toBe('Account number')
+  })
+})
+
 describe('suggestAction', () => {
   it('picks fill, select, check and click by role', () => {
     expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({
