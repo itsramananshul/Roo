@@ -16,11 +16,15 @@ import { join } from 'node:path'
 
 const probeScript = join(import.meta.dir, 'fixtures', 'acp-runtime-probe.ts')
 
-async function probeImages(imagesAccepted: boolean) {
+async function probeImages(imagesAccepted: boolean, incognito = false) {
   const child = Bun.spawn([process.execPath, probeScript, 'reply', 'image'], {
     stdout: 'pipe',
     stderr: 'pipe',
-    env: { ...process.env, PROBE_IMAGES: imagesAccepted ? '1' : '' },
+    env: {
+      ...process.env,
+      PROBE_IMAGES: imagesAccepted ? '1' : '',
+      PROBE_INCOGNITO: incognito ? '1' : '',
+    },
   })
   const killer = setTimeout(() => child.kill('SIGKILL'), 45_000)
   const [stdout, stderr] = await Promise.all([
@@ -49,6 +53,12 @@ describe('AcpAgentRuntime with pictures in the chat', () => {
     expect(promptTexts[0]).toContain('what is this')
     // The picture of the earlier message and the one of the new message.
     expect(promptTexts[0]?.match(/cannot see images/g)).toHaveLength(2)
+  }, 60_000)
+
+  it('does so in a chat that must not be saved', async () => {
+    const { turns, promptImages } = await probeImages(false, true)
+    expect(turns[0]?.chunks).toContain('text:turn 1: done')
+    expect(promptImages).toEqual([0])
   }, 60_000)
 
   it('sends the pictures to an agent that takes them', async () => {

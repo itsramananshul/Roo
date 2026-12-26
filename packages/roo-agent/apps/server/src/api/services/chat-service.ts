@@ -2136,6 +2136,7 @@ export class ChatService {
       // One mode: chat turns always get the full tool catalogue.
       readOnly: false,
       accessMode: request.accessMode,
+      persist: shouldPersist(request),
       browserContext,
     })
   }
@@ -2942,6 +2943,9 @@ export class ChatService {
       browserToolLeaseToken: acpToolLease.token,
       readOnly: false,
       accessMode: request.accessMode,
+      // The agent's session record holds the whole chat. A scheduled run is
+      // only kept out of the chat list, so its record stays as it is.
+      persist: request.isScheduledTask || shouldPersist(request),
       messages: promptMessages,
       browserContext,
       abortSignal,

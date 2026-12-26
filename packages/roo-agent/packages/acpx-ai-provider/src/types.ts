@@ -14,6 +14,7 @@ import type {
   AcpRuntimeTurnResultError,
   AcpRuntimeUsageBreakdown,
   AcpRuntimeUsageCost,
+  AcpSessionStore,
   SessionAgentOptions,
   SystemPromptOption,
 } from 'acpx/runtime'
@@ -74,6 +75,11 @@ export interface AcpxProviderSettings {
    */
   agentProcessEnv?: Record<string, string>
   stateDir?: string
+  /**
+   * Where session records are kept instead of files under `stateDir`. Only
+   * honored when `runtime` is left undefined.
+   */
+  sessionStore?: AcpSessionStore
   resumeSessionId?: string
   turnTimeoutMs?: number
   /**
