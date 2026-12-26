@@ -268,12 +268,18 @@ export class KlavisService {
   async getUserIntegrations(): Promise<UserIntegration[]> {
     const { rooId, client } = this.requireConfigured()
     if (!this.active) return []
+    const before = await this.readConnectedApps()
     const integrations = await client.getUserIntegrations(rooId)
-    await this.writeConnectedApps(
-      integrations
-        .filter((integration) => integration.isAuthenticated)
-        .map((integration) => integration.name),
-    )
+    const connected = integrations
+      .filter((integration) => integration.isAuthenticated)
+      .map((integration) => integration.name)
+    // The answer can be older than an app added or removed meanwhile.
+    await this.updateConnectedApps((now) => [
+      ...connected.filter(
+        (name) => now.includes(name) || !before.includes(name),
+      ),
+      ...now.filter((name) => !before.includes(name)),
+    ])
     return integrations
   }
 
@@ -327,10 +333,7 @@ export class KlavisService {
     this.requireSupportedConnector(input.serverName)
     await client.submitApiKey(input.apiKeyUrl, input.apiKey)
     this.cache.invalidate(rooId)
-    await this.writeConnectedApps([
-      ...(await this.readConnectedApps()),
-      input.serverName,
-    ])
+    await this.updateConnectedApps((names) => [...names, input.serverName])
     this.start()
   }
 
@@ -340,8 +343,8 @@ export class KlavisService {
     const strata = await client.createStrata(rooId, [serverName])
     await client.deleteServersFromStrata(strata.strataId, [serverName])
     this.cache.invalidate(rooId)
-    await this.writeConnectedApps(
-      (await this.readConnectedApps()).filter((name) => name !== serverName),
+    await this.updateConnectedApps((names) =>
+      names.filter((name) => name !== serverName),
     )
   }
 
@@ -447,8 +450,10 @@ export class KlavisService {
     })
   }
 
-  private async writeConnectedApps(serverNames: string[]): Promise<void> {
-    await this.connectedApps.write(serverNames).catch((error) => {
+  private async updateConnectedApps(
+    edit: (serverNames: string[]) => string[],
+  ): Promise<void> {
+    await this.connectedApps.update(edit).catch((error) => {
       logger.warn('Could not save connected apps', {
         error: error instanceof Error ? error.message : String(error),
       })

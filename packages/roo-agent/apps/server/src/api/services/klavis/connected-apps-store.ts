@@ -9,8 +9,11 @@
  * Only catalog app names are kept; never tokens or account details.
  */
 
-import { readFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
+import { withFileLock } from '../../../lib/file-lock'
+import { logger } from '../../../lib/logger'
 import {
   removePrivateFile,
   writePrivateFile,
@@ -22,6 +25,8 @@ const FILE_NAME = 'klavis-connected-apps.json'
 export interface ConnectedAppsStore {
   read(): Promise<string[]>
   write(serverNames: readonly string[]): Promise<void>
+  /** Changes the saved list, keeping what others save at the same moment. */
+  update(edit: (serverNames: string[]) => string[]): Promise<void>
 }
 
 function normalize(serverNames: readonly unknown[]): string[] {
@@ -50,6 +55,10 @@ export class MemoryConnectedAppsStore implements ConnectedAppsStore {
   async write(serverNames: readonly string[]): Promise<void> {
     this.names = normalize(serverNames)
   }
+
+  async update(edit: (serverNames: string[]) => string[]): Promise<void> {
+    this.names = normalize(edit([...this.names]))
+  }
 }
 
 /** Keeps the list in a private file in the data directory. */
@@ -62,13 +71,7 @@ export class FileConnectedAppsStore implements ConnectedAppsStore {
 
   async read(): Promise<string[]> {
     const raw = await readFile(this.filePath, 'utf8').catch(() => '')
-    if (!raw) return []
-    try {
-      const parsed = JSON.parse(raw) as { servers?: unknown }
-      return Array.isArray(parsed.servers) ? normalize(parsed.servers) : []
-    } catch {
-      return []
-    }
+    return parseServers(raw) ?? []
   }
 
   async write(serverNames: readonly string[]): Promise<void> {
@@ -78,5 +81,38 @@ export class FileConnectedAppsStore implements ConnectedAppsStore {
       return
     }
     await writePrivateFile(this.filePath, `${JSON.stringify({ servers })}\n`)
+  }
+
+  /** Two open Roos can share the file: it is locked and read again first. */
+  update(edit: (serverNames: string[]) => string[]): Promise<void> {
+    return withFileLock(this.filePath, async () => {
+      await this.write(edit(await this.readToChange()))
+    })
+  }
+
+  /** Unlike `read`, never takes a file it cannot read for an empty list. */
+  private async readToChange(): Promise<string[]> {
+    let raw: string
+    try {
+      raw = await readFile(this.filePath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
+    const servers = parseServers(raw)
+    if (servers) return servers
+    await rename(this.filePath, `${this.filePath}.corrupt-${randomUUID()}`)
+    logger.warn('Connected apps file is damaged; set aside, starting empty')
+    return []
+  }
+}
+
+/** The apps in the file, or undefined when it is damaged. */
+function parseServers(raw: string): string[] | undefined {
+  try {
+    const { servers } = JSON.parse(raw) as { servers?: unknown }
+    return Array.isArray(servers) ? normalize(servers) : undefined
+  } catch {
+    return undefined
   }
 }
