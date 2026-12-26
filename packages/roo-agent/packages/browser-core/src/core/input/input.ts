@@ -1,5 +1,6 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { actingOnPage } from '../actor'
+import type { FrameId } from '../connection'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { type CheckOutcome, readChecked, setChecked } from './checked'
@@ -213,11 +214,19 @@ export class Input {
     opts: FillOptions = {},
   ): Promise<void> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    await this.fillNode(session, backendNodeId, value, opts, (field) => {
+    const entry = this.observer.lastRefs.get(ref)
+    const onReplaced = (field: number) => {
       // The ref now stands for the field the page put in its place.
-      const entry = this.observer.lastRefs.get(ref)
       if (entry) entry.backendNodeId = field
-    })
+    }
+    await this.fillNode(
+      session,
+      backendNodeId,
+      value,
+      opts,
+      onReplaced,
+      entry?.frameId,
+    )
   }
 
   /**
@@ -263,6 +272,7 @@ export class Input {
     value: string,
     opts: FillOptions = {},
     onReplaced?: (backendNodeId: number) => void,
+    frameId?: FrameId,
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, clickedNodeId)
     const picker = await setPickerValue(session, clickedNodeId, value)
@@ -282,7 +292,8 @@ export class Input {
 
     if (value && (await isPasswordField(session, backendNodeId))) {
       opts.signal?.throwIfAborted()
-      await enterPassword(session, backendNodeId, value, opts.clear !== false)
+      const replace = opts.clear !== false
+      await enterPassword(session, backendNodeId, frameId, value, replace)
       return coords
     }
 
