@@ -55,6 +55,24 @@ describe('act text-entry readback', () => {
     expect(text).not.toContain('does not match')
   })
 
+  it('does not ask to refill after adding text with clear:false', async () => {
+    const result = await executeTool(
+      act,
+      {
+        page: 0,
+        kind: 'fill',
+        ref: 'e9',
+        value: 'big ',
+        clear: false,
+        diff: 'none',
+      },
+      { session: mockSession(editor('hello big world')) },
+    )
+    const text = textOf(result)
+    expect(text).toContain('hello big world')
+    expect(text).not.toContain('does not match')
+  })
+
   it('reads back the focused field after type', async () => {
     const result = await executeTool(
       act,
