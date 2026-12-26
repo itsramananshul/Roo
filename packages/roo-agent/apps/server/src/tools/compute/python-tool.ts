@@ -25,6 +25,7 @@ import {
   ensurePythonRuntime,
   installPythonPackages,
   PREINSTALLED_PACKAGES,
+  seedWorkspaceCaches,
 } from './python-runtime'
 import {
   attachPngs,
@@ -218,10 +219,15 @@ export async function runPython(
     if (!args.code?.trim()) return fail('run needs `code`.')
     const runtime = await ensurePythonRuntime(ctx.signal)
     const notes = runtime.setupNote ? [runtime.setupNote] : []
-    const acquired = await acquireKernel({
+    const mplConfigDir = await seedWorkspaceCaches(workspace, runtime)
+    if (ctx.signal?.aborted) {
+      return fail('Stopped by the user before the code ran.')
+    }
+    const acquired = acquireKernel({
       conversationId,
       workspace,
       runtime,
+      mplConfigDir,
       fullAccess: ctx.fullAccess ?? false,
     })
     notes.push(...acquired.notes)
