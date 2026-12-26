@@ -192,3 +192,10 @@ describe('pages that run theme-boot', () => {
     })
   }
 })
+
+it('the app page is as wide as its window, also beside a wide scrollbar', async () => {
+  const file = join(import.meta.dir, '../../entrypoints/app/index.html')
+  const { document } = parseHTML(await readFile(file, 'utf8'))
+  // 100vw counts the scrollbar in, so Windows would scroll sideways too.
+  expect(document.body.classList.contains('w-screen')).toBe(false)
+})
