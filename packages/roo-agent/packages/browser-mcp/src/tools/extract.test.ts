@@ -239,6 +239,96 @@ describe('extractInPage', () => {
     expect(again.datasets[0].rows).toEqual(records.rows)
   })
 
+  describe('auto mode on table rows', () => {
+    const autoRows = (...rows: string[]) => {
+      const html = `<html><body><table><tbody>${rows
+        .map((row) => `<tr>${row}</tr>`)
+        .join('')}</tbody></table></body></html>`
+      const bounds = { maxRows: 100, maxCellChars: 100 }
+      const [records] = runExtract({ mode: 'auto', ...bounds }, html).datasets
+      const again = runExtract(
+        {
+          mode: 'records',
+          itemSelector: records.source,
+          fields: records.fields ?? {},
+          ...bounds,
+        },
+        html,
+      )
+      return { records, again: again.datasets[0] }
+    }
+
+    it('keeps every cell of plain rows', () => {
+      const { records, again } = autoRows(
+        '<td>Ada</td><td>36</td><td>London</td>',
+        '<td>Linus</td><td>28</td><td>Helsinki</td>',
+        '<td>Grace</td><td>45</td><td>New York</td>',
+      )
+      expect(records.rows).toEqual([
+        ['Ada', '36', 'London'],
+        ['Linus', '28', 'Helsinki'],
+        ['Grace', '45', 'New York'],
+      ])
+      expect(again.rows).toEqual(records.rows)
+    })
+
+    it('keeps the columns apart when a cell has another class in some rows', () => {
+      const { records, again } = autoRows(
+        '<td>Ada</td><td>36</td><td>London</td>',
+        '<td class="hot">Linus</td><td>28</td><td>Helsinki</td>',
+        '<td>Grace</td><td class="neg">-45</td><td>New York</td>',
+        '<th>Alan</th><td class="hot">41</td><td class="neg">Leeds</td>',
+      )
+      expect(records.rows).toEqual([
+        ['Ada', '36', 'London'],
+        ['Linus', '28', 'Helsinki'],
+        ['Grace', '-45', 'New York'],
+        ['Alan', '41', 'Leeds'],
+      ])
+      expect(again.rows).toEqual(records.rows)
+    })
+
+    it('returns fields that select the same cells when only some have a class', () => {
+      const { records, again } = autoRows(
+        '<td class="name">Ada</td><td>36</td><td><a href="/l">London</a></td>',
+        '<td class="name">Linus</td><td>28</td><td><a href="/h">Helsinki</a></td>',
+        '<td class="name">Grace</td><td>45</td><td><a href="/n">New York</a></td>',
+      )
+      expect(records.header).toEqual(['name', 'td', 'a', 'a_link'])
+      expect(records.rows[1]).toEqual(['Linus', '28', 'Helsinki', '/h'])
+      expect(again.rows).toEqual(records.rows)
+    })
+
+    it('keeps the order of the columns when the first row has an empty cell', () => {
+      const { records, again } = autoRows(
+        '<input type="hidden"><td>Ada</td><td></td><td>London</td>',
+        '<td>Linus</td><td>28</td><td>Helsinki</td>',
+        '<td>Grace</td><td>45</td><td>New York</td>',
+      )
+      expect(records.rows).toEqual([
+        ['Ada', '', 'London'],
+        ['Linus', '28', 'Helsinki'],
+        ['Grace', '45', 'New York'],
+      ])
+      expect(again.rows).toEqual(records.rows)
+    })
+
+    it('puts the cells after a merged cell in their own column', () => {
+      const { records } = autoRows(
+        '<td rowspan="2">North</td><td>Q1</td><td>100</td>',
+        '<td>Q2</td><td>120</td>',
+        '<td>South</td><td>Q1</td><td>90</td>',
+        '<td colspan="2">Total</td><td>310</td>',
+      )
+      expect(records.rows).toEqual([
+        ['North', 'Q1', '100'],
+        ['', 'Q2', '120'],
+        ['South', 'Q1', '90'],
+        ['Total', '', '310'],
+      ])
+    })
+  })
+
   it('is deterministic', () => {
     const spec: ExtractSpec = { mode: 'auto', maxRows: 100, maxCellChars: 100 }
     expect(runExtract(spec)).toEqual(runExtract(spec))
