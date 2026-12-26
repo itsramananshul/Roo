@@ -4,11 +4,12 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
  * PDF text layer extraction. Scanned pages are detected here (a page whose
- * text layer is empty or nearly so) and handed to OCR by the caller. Values
+ * text layer is empty or nearly so, or a picture with only a stamp as text)
+ * and handed to OCR by the caller. Values
  * filled into a form are not part of the text layer and are read separately.
  */
 
-import { extractText, getDocumentProxy } from 'unpdf'
+import { extractText, getDocumentProxy, getResolvedPDFJS } from 'unpdf'
 import { normalizeWhitespace } from './text'
 
 /**
@@ -18,10 +19,28 @@ import { normalizeWhitespace } from './text'
  */
 export const SCANNED_PAGE_MAX_CHARS = 24
 
+/**
+ * A scan can also carry printed text: a court or fax header, a Bates number,
+ * a signing service's stamp. Up to this many characters, a page is checked
+ * for a picture that covers most of it.
+ */
+const STAMP_MAX_CHARS = 300
+const SCAN_MIN_PAGE_SHARE = 0.5
+/** Text render mode of the hidden text a scanner's own OCR leaves behind. */
+const INVISIBLE_TEXT = 3
+
+type PdfDocument = Awaited<ReturnType<typeof getDocumentProxy>>
+type Matrix = readonly number[]
+
 export interface PdfTextLayer {
   pageCount: number
   /** Text per page, in order. */
   pages: string[]
+  /**
+   * Zero-based indexes of pages that are a picture with only a little text.
+   * The search ends after `maxStampedScans`, as it has to decode each picture.
+   */
+  stampedScans: number[]
   /** Set when the PDF has a form someone can fill in. */
   form?: PdfFormValues
 }
@@ -56,6 +75,7 @@ const NO_VIEW_FLAG = 1 << 5
 
 export async function readPdfTextLayer(
   bytes: Uint8Array,
+  options: { maxStampedScans: number; signal?: AbortSignal },
 ): Promise<PdfTextLayer> {
   // pdf.js may transfer (detach) the buffer it is given; hand it a copy so
   // the caller's bytes stay usable for OCR or a retry.
@@ -66,14 +86,115 @@ export async function readPdfTextLayer(
       normalizeWhitespace(String(page)),
     )
     const form = await readFormValues(pdf, totalPages)
-    return { pageCount: totalPages, pages, ...(form && { form }) }
+    const stampedScans = await findStampedScans(pdf, pages, options)
+    return {
+      pageCount: totalPages,
+      pages,
+      stampedScans,
+      ...(form && { form }),
+    }
   } finally {
     await pdf.loadingTask.destroy().catch(() => {})
   }
 }
 
+async function findStampedScans(
+  pdf: PdfDocument,
+  pages: readonly string[],
+  options: { maxStampedScans: number; signal?: AbortSignal },
+): Promise<number[]> {
+  const found: number[] = []
+  for (const [index, text] of pages.entries()) {
+    const chars = countChars(text)
+    if (chars < SCANNED_PAGE_MAX_CHARS || chars > STAMP_MAX_CHARS) continue
+    if (found.length >= options.maxStampedScans) break
+    options.signal?.throwIfAborted()
+    // A page that cannot be drawn must not cost the reader its text.
+    if (await isStampedScan(pdf, index).catch(() => false)) found.push(index)
+  }
+  return found
+}
+
+/** Follows the page's drawing commands and adds up the area of its pictures. */
+async function isStampedScan(
+  pdf: PdfDocument,
+  index: number,
+): Promise<boolean> {
+  const { OPS } = await getResolvedPDFJS()
+  const page = await pdf.getPage(index + 1)
+  try {
+    const { fnArray, argsArray } = await page.getOperatorList()
+    const [left = 0, bottom = 0, right = 0, top = 0] = page.view
+    let matrix: Matrix = [1, 0, 0, 1, 0, 0]
+    const saved: Matrix[] = []
+    let covered = 0
+    const addPicture = (at: Matrix) => {
+      // A picture fills the unit square of its matrix.
+      const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = at
+      const xs = [e, e + a, e + c, e + a + c]
+      const ys = [f, f + b, f + d, f + b + d]
+      const width =
+        Math.min(right, Math.max(...xs)) - Math.max(left, Math.min(...xs))
+      const height =
+        Math.min(top, Math.max(...ys)) - Math.max(bottom, Math.min(...ys))
+      if (width > 0 && height > 0) covered += width * height
+    }
+    for (const [position, op] of fnArray.entries()) {
+      const args = argsArray[position]
+      switch (op) {
+        case OPS.save:
+          saved.push(matrix)
+          break
+        case OPS.restore:
+        case OPS.paintFormXObjectEnd:
+          matrix = saved.pop() ?? matrix
+          break
+        case OPS.transform:
+          matrix = multiply(matrix, args)
+          break
+        case OPS.paintFormXObjectBegin:
+          saved.push(matrix)
+          if (args[0]) matrix = multiply(matrix, args[0])
+          break
+        case OPS.setTextRenderingMode:
+          // The scanner already read this page; its text is the page's text.
+          if (args[0] === INVISIBLE_TEXT) return false
+          break
+        case OPS.paintImageXObject:
+        case OPS.paintImageMaskXObject:
+        case OPS.paintInlineImageXObject:
+          addPicture(matrix)
+          break
+        // Scans cut into many strips arrive as one command.
+        case OPS.paintInlineImageXObjectGroup:
+        case OPS.paintImageMaskXObjectGroup:
+          for (const strip of args.at(-1) as { transform: Matrix }[]) {
+            addPicture(multiply(matrix, strip.transform))
+          }
+          break
+      }
+    }
+    return covered >= (right - left) * (top - bottom) * SCAN_MIN_PAGE_SHARE
+  } finally {
+    page.cleanup()
+  }
+}
+
+function multiply(m: Matrix, n: Matrix): Matrix {
+  const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0] = m
+  const [g = 0, h = 0, i = 0, j = 0, k = 0, l = 0] = n
+  return [
+    a * g + c * h,
+    b * g + d * h,
+    a * i + c * j,
+    b * i + d * j,
+    a * k + c * l + e,
+    b * k + d * l + f,
+  ]
+}
+
 async function readFormValues(
-  pdf: Awaited<ReturnType<typeof getDocumentProxy>>,
+  pdf: PdfDocument,
   pageCount: number,
 ): Promise<PdfFormValues | undefined> {
   const fields = new Map<string, { page: number; widgets: FormWidget[] }>()
@@ -149,9 +270,13 @@ function formValue(widgets: FormWidget[]): string {
 export function findScannedPages(pages: readonly string[]): number[] {
   const scanned: number[] = []
   for (const [index, text] of pages.entries()) {
-    if (text.replace(/\s+/g, '').length < SCANNED_PAGE_MAX_CHARS) {
+    if (countChars(text) < SCANNED_PAGE_MAX_CHARS) {
       scanned.push(index)
     }
   }
   return scanned
+}
+
+function countChars(text: string): number {
+  return text.replace(/\s+/g, '').length
 }
