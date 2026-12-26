@@ -88,8 +88,39 @@ export function computeBudget(
 }
 
 /**
- * Drops the oldest whole turns until the transcript fits, keeping the opening
- * user message and a protected recent tail.
+ * The text parts of the message that opened the running turn, taken from its
+ * first step, where that message is the last one the user sent.
+ */
+function openingTexts(messages: ModelMessage[]): string[] {
+  return userTexts(messages.findLast((message) => message.role === 'user'))
+}
+
+function userTexts(message: ModelMessage | undefined): string[] {
+  if (message?.role !== 'user') return []
+  if (typeof message.content === 'string') return [message.content]
+  return message.content.flatMap((part) =>
+    part.type === 'text' ? [part.text] : [],
+  )
+}
+
+/**
+ * Where that message is in a later step's transcript. Instructions typed since
+ * then, and pictures of tool results, can follow it as user messages too, or
+ * have been joined to it.
+ */
+function findOpening(messages: ModelMessage[], opening: string[]): number {
+  if (opening.length === 0) return 0
+  const index = messages.findLastIndex((message) => {
+    const texts = userTexts(message)
+    return opening.every((text) => texts.includes(text))
+  })
+  return Math.max(0, index)
+}
+
+/**
+ * Drops the oldest whole turns until the transcript fits, keeping the message
+ * that opened the running turn (at `opening`) and a protected recent tail. The
+ * chat's first message stays only while everything from the running turn does.
  *
  * Tool exchanges are the run's working memory: which refs it read, what a page
  * returned, what it already clicked. Clearing them (as an older fallback did)
@@ -104,8 +135,14 @@ function dropOldestTurns(
   messages: ModelMessage[],
   threshold: number,
   overhead: number,
+  opening: number,
 ): ModelMessage[] {
   if (messages.length <= 2) return messages
+
+  // Earlier turns go first, the chat's first message with them.
+  const turn = messages.slice(opening)
+  if (opening > 0 && estimateTotalTokens(turn, overhead) > threshold)
+    return dropOldestTurns(turn, threshold, overhead, 0)
 
   const costs = messages.map((message) => estimateTokens([message]))
   let budget = threshold - overhead - costs[0]
@@ -135,6 +172,7 @@ function dropOldestTurns(
     }
   }
 
+  if (opening > 0 && start > opening) return turn
   if (start >= messages.length) {
     // Nothing fits, but the most recent exchange is the run's working memory:
     // keep the last message and the call that produced it rather than only the
@@ -266,6 +304,9 @@ export function createCompactionPrepareStep(
     keepRecentMessages: keepRecent,
   })
 
+  // One agent works on one turn at a time.
+  let opening: string[] = []
+
   return async ({
     messages,
     steps,
@@ -273,6 +314,8 @@ export function createCompactionPrepareStep(
     messages: ModelMessage[]
     steps: ReadonlyArray<StepWithUsage>
   }): Promise<{ messages: ModelMessage[] }> => {
+    if (steps.length === 0) opening = openingTexts(messages)
+
     // Two readings of the same prompt. The SDK carries the messages this
     // callback returns into the next step (`stepMessagesForNextStep` in AI SDK
     // v7), so the last step's reported usage describes the prompt these
@@ -321,12 +364,17 @@ export function createCompactionPrepareStep(
     }
 
     // One fallback, in one move: drop the oldest whole turns while keeping the
-    // opening message and the recent tail intact. Tool calls and their results
-    // stay paired, and the run keeps the working memory it is mid-way through
-    // using.
+    // turn's opening message and the recent tail intact. Tool calls and their
+    // results stay paired, and the run keeps the working memory it is mid-way
+    // through using.
     // Only reached when pruning alone does not fit, and it drops the fewest
     // oldest messages that make the rest fit.
-    const dropped = dropOldestTurns(compacted, budget, overhead)
+    const dropped = dropOldestTurns(
+      compacted,
+      budget,
+      overhead,
+      findOpening(compacted, opening),
+    )
     // A single result bigger than what is left (a long page snapshot on an
     // 8K model) cannot be dropped without losing the step it belongs to, so
     // it is shortened instead.

@@ -454,14 +454,16 @@ describe('compaction E2E: convergence', () => {
     })
   }
 
-  it('keeps the first message when dropping the oldest', async () => {
+  it('keeps the latest request when dropping the oldest', async () => {
     const contextWindow = 8_000
     const prepareStep = createCompactionPrepareStep({ contextWindow })
 
     const messages = buildTextHeavyMessages(60, 4_000)
     const result = await prepareStep({ messages, steps: [] as StepsStub })
 
-    expect(result.messages[0]).toEqual(messages[0])
+    expect(result.messages[0]).toEqual(
+      messages.findLast((message) => message.role === 'user') as ModelMessage,
+    )
   })
 
   it('keeps the most recent message when dropping the oldest', async () => {
@@ -488,9 +490,7 @@ describe('compaction E2E: convergence', () => {
 
     const result = await prepareStep({ messages, steps: [] as StepsStub })
 
-    expect(result.messages.length).toBe(2)
-    expect(result.messages[0]).toEqual(messages[0])
-    expect(result.messages[1]).toEqual(messages[2])
+    expect(result.messages).toEqual([messages[2]])
   })
 
   it('reaches a fixed point after one pass', async () => {
@@ -697,5 +697,39 @@ describe('compaction E2E: generateText with tools and prepareStep', () => {
       const first = prompt.find((m) => m.role === 'user')
       expect(JSON.stringify(first)).toContain('ORIGINAL_REQUEST_SENTINEL')
     }
+  })
+
+  it('keeps the request of the running turn, not the first one of the chat', async () => {
+    const contextWindow = 8_000
+    const { threshold } = computeBudget(contextWindow)
+    const prepareStep = createCompactionPrepareStep({ contextWindow })
+    const prompts: string[] = []
+
+    const model = createMock(async (options) => {
+      prompts.push(JSON.stringify(options.prompt))
+      return prompts.length <= 8
+        ? toolCallResponse(
+            'navigate_to',
+            { url: `https://page${prompts.length}.com` },
+            Math.floor(threshold * 1.2),
+          )
+        : textResponse('Navigation complete!', 5_000)
+    })
+
+    await generateText({
+      model,
+      tools: testTools,
+      stopWhen: stepCountIs(10),
+      prepareStep,
+      messages: [
+        { role: 'user', content: 'What is the weather in Paris?' },
+        { role: 'assistant', content: 'Cloudy.' },
+        { role: 'user', content: 'CURRENT_REQUEST open my orders' },
+      ],
+    })
+
+    expect(prompts).toHaveLength(9)
+    for (const prompt of prompts) expect(prompt).toContain('CURRENT_REQUEST')
+    expect(prompts.at(-1)).not.toContain('Paris')
   })
 })
