@@ -382,7 +382,8 @@ describe('a place that logs an agent error', () => {
   const store = {
     get: async () => agent,
     list: async () => [agent],
-    update: async () => agent,
+    // Only a change to how the agent runs ends its sessions.
+    update: async () => ({ ...agent, modelId: 'other' }),
     delete: async () => true,
   } as never
   const json = (method: string, body: unknown) => ({
@@ -414,7 +415,7 @@ describe('a place that logs an agent error', () => {
       'Failed to refresh updated ACP agent sessions',
       () => createAgentRoutes({ store, onUpdate: fail }),
       `/${ID}`,
-      json('PUT', { name: 'My Agent' }),
+      json('PUT', { modelId: 'other' }),
     ],
     [
       'Failed to close deleted ACP agent sessions',
