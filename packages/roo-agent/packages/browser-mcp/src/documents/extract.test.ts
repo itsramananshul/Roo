@@ -289,6 +289,50 @@ describe('decodeText', () => {
     expect(decodeText(ansi)).toBe('Zoë;Orléans;10 €')
   })
 
+  it('reads a French capital before a no-break space', () => {
+    // On their own these two bytes would also be one rare UTF-8 letter.
+    const ansi = Buffer.from('Zo\xeb\r\nCAF\xc9\xa0! TR\xc8S\xa0?', 'latin1')
+    expect(decodeText(ansi)).toBe('Zoë\r\nCAFÉ\xa0! TRÈS\xa0?')
+  })
+
+  it('shows no wrong letters for old Mac files', () => {
+    const mac = (text: string) => decodeText(Buffer.from(text, 'latin1'))
+    // café, über Grün, garçon, voilà, más, spät in Mac OS Roman
+    expect(mac('caf\x8e')).toBe('caf\ufffd')
+    expect(mac('\x9fber Gr\x9fn')).toBe('\ufffdber Gr\ufffdn')
+    expect(mac('gar\x8don')).toBe('gar\ufffdon')
+    expect(mac('voil\x88')).toBe('voil\ufffd')
+    expect(mac('m\x87s')).toBe('m\ufffds')
+    expect(mac('sp\x8at')).toBe('sp\ufffdt')
+    // schön, with the line ends only those files have
+    expect(mac('sch\x9an\rneu')).toBe('sch\ufffdn\rneu')
+  })
+
+  it('still reads the Windows letters and signs those files share bytes with', () => {
+    const text = 'Škoda Žižka ŒUVRE cœur Ÿ don’t “a” – 5‰ ƒ(x) note‡ Roo™ …\r\n'
+    const bytes: Record<string, number> = {
+      Š: 0x8a,
+      Ž: 0x8e,
+      ž: 0x9e,
+      Œ: 0x8c,
+      œ: 0x9c,
+      Ÿ: 0x9f,
+      '’': 0x92,
+      '“': 0x93,
+      '”': 0x94,
+      '–': 0x96,
+      '‰': 0x89,
+      ƒ: 0x83,
+      '‡': 0x87,
+      '™': 0x99,
+      '…': 0x85,
+    }
+    const ansi = Buffer.from(
+      [...text].map((char) => bytes[char] ?? char.charCodeAt(0)),
+    )
+    expect(decodeText(ansi)).toBe(text)
+  })
+
   it('still reads UTF-8 with a damaged byte as UTF-8', () => {
     const damaged = Buffer.concat([Buffer.from('Zoë '), Buffer.from([0xff])])
     expect(decodeText(damaged)).toBe('Zoë \ufffd')
