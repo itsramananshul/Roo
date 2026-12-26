@@ -122,6 +122,37 @@ function Get-RooProcesses {
   return ,$found
 }
 
+$script:Profiles = @()
+
+# Asks the browser to quit as a whole, the way its own Exit does, so all windows
+# of all profiles stay in the saved session. Closing the windows one by one
+# would keep only the last one; that is the fallback.
+function Stop-Browser($Process) {
+  $line = [string]$Process.CommandLine
+  if ($line -match '--type=') { return }
+  $q = [char]34
+  if ($line -match ('--user-data-dir=' + $q + '?(.+?)(?:' + $q + '|\s--|$)')) { $script:Profiles += $Matches[1].TrimEnd('\', ' ') }
+  try {
+    if ($line -notmatch '--remote-debugging-port=(\d+)') { throw 'no DevTools port' }
+    $browser = Invoke-RestMethod -Uri ('http://127.0.0.1:' + $Matches[1] + '/json/version') -TimeoutSec 5
+    $socket = New-Object Net.WebSockets.ClientWebSocket
+    $limit = (New-Object Threading.CancellationTokenSource 5000).Token
+    $socket.ConnectAsync([Uri]$browser.webSocketDebuggerUrl, $limit).Wait()
+    $bytes = [Text.Encoding]::ASCII.GetBytes((ConvertTo-Json @{ id = 1; method = 'Browser.close' }))
+    $socket.SendAsync((New-Object 'ArraySegment[byte]' (, $bytes)), 'Text', $true, $limit).Wait()
+  } catch {
+    $null = Invoke-Quiet 'taskkill.exe' ('/PID ' + $Process.ProcessId)
+  }
+}
+
+# Tells the launcher to bring the tabs back at the next start, whatever the
+# startup setting is (RestoreTabsOnce in RooLauncher.cs).
+function Request-Tabs {
+  foreach ($d in $script:Profiles) {
+    try { [IO.File]::WriteAllText($d + '\restore-tabs-once', '') } catch {}
+  }
+}
+
 # One update at a time for an install folder. A second helper (Install clicked
 # in two windows) would report a failure and start Roo in the middle of the
 # first one's setup.
@@ -150,10 +181,10 @@ try {
   $running = Get-RooProcesses
   if ($running.Count -gt 0) {
     $script:Stopped = $true
-    # Close the browser's windows the way a user would, so it saves the
-    # session; the launcher then stops the server and exits by itself.
+    # The launcher stops the server and exits by itself once the browser has
+    # quit.
     foreach ($p in $running) {
-      if ($p.Name -ieq 'RooNav.exe') { $null = Invoke-Quiet 'taskkill.exe' ('/PID ' + $p.ProcessId) }
+      if ($p.Name -ieq 'RooNav.exe') { Stop-Browser $p }
     }
     $deadline = (Get-Date).AddSeconds($Grace)
     while ((Get-Date) -lt $deadline -and (Get-RooProcesses).Count -gt 0) {
@@ -168,6 +199,7 @@ try {
         Start-Sleep -Milliseconds 500
       }
     }
+    if (-not ((Get-RooProcesses) | Where-Object { $_.Name -ieq 'RooNav.exe' })) { Request-Tabs }
     if ((Get-RooProcesses).Count -gt 0) { Fail 'Roo did not stop' }
     Write-Log 'Roo stopped'
   }
