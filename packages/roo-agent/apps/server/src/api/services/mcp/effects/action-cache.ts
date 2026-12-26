@@ -20,6 +20,7 @@ export const applyActionCache: BrowserToolEffect = async ({ call, result }) => {
     args: call.args,
     structured: result.structuredContent,
     isError: result.isError === true,
+    readOnly: call.tool.annotations?.readOnlyHint === true,
   })
   if (!written?.length) return
   return markRecorded(result, written)
