@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
+import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import {
   type AttachmentStager,
@@ -49,6 +50,7 @@ export const Chat = () => {
     selectedProvider,
     getActionForMessage,
     isRestoringConversation,
+    lostTarget,
     isIncognito,
     retryLastTurn,
     hasAnyTarget,
@@ -347,6 +349,12 @@ export const Chat = () => {
             showDontShowAgain={showDontShowAgain}
             onTakeSurvey={onTakeSurvey}
             onDismissJtbdPopup={onDismissJtbdPopup}
+          />
+        )}
+        {lostTarget && selectedProvider && (
+          <LostTargetNotice
+            kind={lostTarget}
+            answeredBy={selectedProvider.name}
           />
         )}
         {agentUrlError && (

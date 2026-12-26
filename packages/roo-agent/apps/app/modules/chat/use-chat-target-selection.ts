@@ -30,6 +30,7 @@ export function useChatTargetSelection() {
     storedDefaultTargetId,
     setDefaultProvider,
     isLoading: isLoadingProviders,
+    isUnavailable: providersUnavailable,
   } = useLlmProviders()
   const {
     agents,
@@ -49,6 +50,12 @@ export function useChatTargetSelection() {
     () => chatTargets.map(toProviderOption),
     [chatTargets],
   )
+
+  // Both lists have to have settled before absence means anything. Reading it
+  // mid-load would tell someone their provider is gone every cold start.
+  const isSettled = !isLoadingProviders && agentsSettled
+  // A list that failed to load says nothing about what was deleted.
+  const areTargetsKnown = isSettled && !providersUnavailable
 
   // The stored id verbatim, not the one resolved through the LLM-only list.
   // Resolving first replaced a default naming a coding agent with the first
@@ -75,14 +82,15 @@ export function useChatTargetSelection() {
     if (!conversationTarget) return defaultChatTarget
     // Re-resolve against the live targets so an edited model or renamed agent
     // is read fresh; the stored object covers the lists reloading.
-    return (
-      chatTargets.find(
-        (entry) =>
-          entry.kind === conversationTarget.kind &&
-          entry.id === conversationTarget.id,
-      ) ?? conversationTarget
+    const live = chatTargets.find(
+      (entry) =>
+        entry.kind === conversationTarget.kind &&
+        entry.id === conversationTarget.id,
     )
-  }, [chatTargets, conversationTarget, defaultChatTarget])
+    if (live) return live
+    // Deleted while its chat is open: nothing can be sent to it anymore.
+    return areTargetsKnown ? defaultChatTarget : conversationTarget
+  }, [chatTargets, conversationTarget, defaultChatTarget, areTargetsKnown])
   const selectedProvider = useMemo(
     () => (selectedChatTarget ? toProviderOption(selectedChatTarget) : null),
     [selectedChatTarget],
@@ -146,10 +154,6 @@ export function useChatTargetSelection() {
     [chatTargets, selectChatTarget],
   )
 
-  // Both lists have to have settled before absence means anything. Reading it
-  // mid-load would tell someone their provider is gone every cold start.
-  const isSettled = !isLoadingProviders && agentsSettled
-
   return {
     llmProviders,
     selectedLlmProvider,
@@ -157,6 +161,8 @@ export function useChatTargetSelection() {
     setDefaultProvider,
     isLoadingProviders: isLoadingProviders || isLoadingAgents,
     isSettled,
+    /** Whether a target missing from the list was really deleted. */
+    areTargetsKnown,
     /** Whether anything at all is connected: an LLM provider or a coding agent. */
     hasAnyTarget: chatTargets.length > 0,
     agents,
