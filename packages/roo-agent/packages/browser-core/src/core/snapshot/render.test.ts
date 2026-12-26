@@ -84,20 +84,22 @@ describe('renderSnapshot', () => {
     )
   })
 
-  test('notes where each ref stood, also for the same role and name', () => {
-    const refs = new RefMap()
+  test('notes where a ref stood, unless its role and name appear twice', () => {
     const nodes: AXNode[] = [
-      ax('1', 'RootWebArea', { children: ['2', '3'] }),
+      ax('1', 'RootWebArea', { children: ['2', '3', '4'] }),
       ax('2', 'button', { name: name('OK'), backendDOMNodeId: 1 }),
       ax('3', 'button', { name: name('OK'), backendDOMNodeId: 2 }),
+      ax('4', 'button', { name: name('Send'), backendDOMNodeId: 3 }),
     ]
-    renderSnapshot(nodes, { refs })
+    const placesWith = (markup?: string) => {
+      const refs = new RefMap()
+      renderSnapshot(nodes, { refs, markup })
+      return ['e1', 'e2', 'e3'].map((ref) => refs.get(ref)?.place?.index)
+    }
 
-    const [first, second] = [refs.get('e1'), refs.get('e2')]
-    expect(first).toMatchObject({ backendNodeId: 1, name: 'OK' })
-    expect(second).toMatchObject({ backendNodeId: 2, name: 'OK' })
-    expect([first?.place?.index, second?.place?.index]).toEqual([0, 1])
-    expect(first?.place?.content).toBe(second?.place?.content as string)
+    expect(placesWith('<main></main>')).toEqual([undefined, undefined, 3])
+    // The markup could not be read.
+    expect(placesWith()).toEqual([undefined, undefined, undefined])
   })
 
   test('reuses refs for same-document backend nodes after insertion', () => {

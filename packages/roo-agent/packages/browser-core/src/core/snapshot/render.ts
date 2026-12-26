@@ -1,5 +1,5 @@
 import type { AXNode } from './ax-types'
-import { entryNodeIds, frameContent } from './content'
+import { entryNodeIds, placesOf } from './content'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
 import type { DocumentId, FrameId, RefMap, RefPlace } from './refs'
 import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
@@ -27,6 +27,8 @@ export interface RenderOptions {
   documentId?: DocumentId
   /** backendNodeId → reasons, from the DOM cursor-augmentation pass. */
   cursorHits?: Map<number, string[]>
+  /** The frame's markup, read before `nodes`; without it refs cannot outlive a redraw. */
+  markup?: string
   /** Extra indent levels to prepend (used when splicing a child frame under its iframe line). */
   baseDepth?: number
 }
@@ -39,8 +41,7 @@ export function renderSnapshot(
   const byId = new Map<string, AXNode>()
   for (const node of nodes) byId.set(node.nodeId, node)
 
-  const content = frameContent(nodes)
-  const places = new Map(content.nodes.map((node, index) => [node, index]))
+  const places = placesOf({ tree: nodes, markup: opts.markup })
 
   const base = opts.baseDepth ?? 0
   const lines: string[] = []
@@ -75,9 +76,15 @@ export function renderSnapshot(
       return
     }
 
-    const place = { content: content.digest, index: places.get(node) ?? -1 }
     lines.push(
-      formatLine(node, role as string, name, base + depth, opts, place),
+      formatLine(
+        node,
+        role as string,
+        name,
+        base + depth,
+        opts,
+        places.get(node),
+      ),
     )
     for (const childId of node.childIds ?? []) visit(childId, depth + 1)
   }
@@ -107,7 +114,7 @@ function formatLine(
   name: string,
   depth: number,
   opts: RenderOptions,
-  place: RefPlace,
+  place: RefPlace | undefined,
 ): string {
   let line = `${'  '.repeat(depth)}- ${role}`
   if (name) line += ` ${JSON.stringify(name)}`
