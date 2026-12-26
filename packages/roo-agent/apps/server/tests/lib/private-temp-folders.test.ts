@@ -2,7 +2,7 @@ import { Database } from 'bun:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { OwnerOnlyError } from '@roo/shared/windows-owner-only'
 import { BrowserImportService } from '../../src/lib/browser-import/browser-import-service'
 import { readSqliteCopy } from '../../src/lib/browser-import/files'
@@ -12,6 +12,7 @@ import {
 } from '../../src/lib/transcription/local-transcription'
 
 const EVERYONE = 'S-1-1-0'
+const PACKAGES = resolve(import.meta.dir, '../../../..')
 
 /** Runs a Windows program without a window and returns what it prints. */
 function run(...command: string[]): string {
@@ -94,6 +95,18 @@ describe.if(process.platform === 'win32')('temporary copies on Windows', () => {
     expect(accounts['texts.json']).not.toContain(EVERYONE)
     expect(readdirSync(temp)).toEqual([])
   })
+})
+
+it('no temporary folder takes over the rights of the shared one', async () => {
+  const open: string[] = []
+  for (const pattern of ['apps/server/src/**/*.ts', 'packages/*/src/**/*.ts']) {
+    for await (const file of new Bun.Glob(pattern).scan(PACKAGES)) {
+      if (file.includes('.test.')) continue
+      const text = await Bun.file(join(PACKAGES, file)).text()
+      if (/mkdtemp(Sync)?\(\s*join\(\s*tmpdir\(\)/.test(text)) open.push(file)
+    }
+  }
+  expect(open).toEqual([])
 })
 
 it('an import that cannot be kept private says so and names no path', async () => {

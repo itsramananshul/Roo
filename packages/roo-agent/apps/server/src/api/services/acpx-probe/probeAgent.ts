@@ -5,10 +5,11 @@
  */
 
 import { spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
+import { makePrivateFolder } from '@roo/shared/private-folder'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
 import {
@@ -191,7 +192,7 @@ async function cancellablePidFile(
 ): Promise<PidFile | undefined> {
   if (!signal) return undefined
   if (platform === 'win32' && !isEvalLauncher(argv)) return undefined
-  const dir = await mkdtemp(join(tmpdir(), 'roo-acp-probe-'))
+  const dir = await makePrivateFolder(join(tmpdir(), 'roo-acp-probe-'))
   return {
     path: join(dir, 'pid'),
     dispose: () => rm(dir, { recursive: true, force: true }),
