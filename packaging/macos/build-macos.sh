@@ -704,7 +704,7 @@ warm_acp_adapter() {
 }
 (
   warm_acp_adapter claude-agent-acp '@agentclientprotocol/claude-agent-acp@^0.115.1'
-  warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@^2.13.0'
+  warm_acp_adapter codex-acp '@agentclientprotocol/codex-acp@2.18.0'
 ) >/dev/null 2>&1 &
 
 # ROO_DIR keeps the server's state (db/roo.sqlite, moved once from

@@ -63,7 +63,7 @@ static class RooLauncher
     // (build-windows.ps1 checks they are).
     static readonly string[][] AcpAdapters = new string[][] {
         new string[] { "claude-agent-acp", "@agentclientprotocol/claude-agent-acp@^0.115.1" },
-        new string[] { "codex-acp", "@agentclientprotocol/codex-acp@^2.13.0" },
+        new string[] { "codex-acp", "@agentclientprotocol/codex-acp@2.18.0" },
     };
 
     static string here, browserExe, serverExe, legacyServerExe, resourcesDir, uvExe;
