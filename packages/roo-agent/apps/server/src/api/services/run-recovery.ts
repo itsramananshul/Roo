@@ -67,8 +67,19 @@ export interface TurnContinuedMetadata {
   turnContinued: true
 }
 
+/**
+ * Message metadata on the internal note that continues a run in the access
+ * mode the user picked while it was working (access-mode-change.ts).
+ */
+export interface AccessModeChangedMetadata {
+  accessModeChanged: true
+}
+
 /** Metadata of a user message the server wrote, not the user. */
-export type InternalNoteMetadata = RunResumedMetadata | TurnContinuedMetadata
+export type InternalNoteMetadata =
+  | RunResumedMetadata
+  | TurnContinuedMetadata
+  | AccessModeChangedMetadata
 
 /** Message metadata on the note left in a conversation whose run was abandoned. */
 export interface RunAbandonedMetadata {

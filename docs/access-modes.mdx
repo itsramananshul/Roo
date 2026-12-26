@@ -7,6 +7,12 @@ The pill under the composer sets how much the agent may do in this conversation.
 is **Full access**. No mode adds pop-up approval prompts: you choose the level up front. In
 **Manual**, the agent asks in the chat before it changes anything.
 
+Each chat keeps its own mode, also after you close the panel or restart Roo, and a new chat
+starts in the mode you picked last. If you change the mode while the agent works, the step it
+is on finishes first and everything after it follows the new mode. Switching to **Full access**
+also answers a question the agent is waiting on: it approves, or tells the agent to decide
+itself. A tab the agent handed to you, for example to log in, still waits for you.
+
 | Mode | In the picker | In one line |
 |---|---|---|
 | **Full access** | "Acts on pages and files without asking" | The agent can act anywhere on your computer that your user account can |
@@ -92,4 +98,4 @@ disk and shell, use **Auto**.
   without touching your files.
 - **Manual**: reading, reviewing, asking questions about pages you have open.
 
-Full access is the default.
+Full access is the default until you pick another mode.

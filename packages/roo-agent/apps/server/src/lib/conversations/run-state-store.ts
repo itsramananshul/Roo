@@ -9,6 +9,7 @@
  * its run is going: a run that settles or is abandoned deletes its row.
  */
 
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { and, eq, ne } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../db'
 import { conversationRunStates } from '../db/schema'
@@ -124,6 +125,14 @@ export interface RunStateStore {
     progress: RunProgress,
   ): Promise<void>
   /**
+   * The access mode a resume of the conversation's run continues in. False
+   * when it has no run to resume.
+   */
+  setAccessMode(
+    conversationId: string,
+    accessMode: ChatAccessMode,
+  ): Promise<boolean>
+  /**
    * Removes a run's record once it settled (completed, stopped, failed) or was
    * abandoned, but only while it is still the conversation's latest run.
    */
@@ -198,6 +207,32 @@ export class DbRunStateStore implements RunStateStore {
       })
       .where(where)
       .run()
+  }
+
+  async setAccessMode(
+    conversationId: string,
+    accessMode: ChatAccessMode,
+  ): Promise<boolean> {
+    const where = eq(conversationRunStates.conversationId, conversationId)
+    const row = this.db
+      .select({ requestJson: conversationRunStates.requestJson })
+      .from(conversationRunStates)
+      .where(where)
+      .get()
+    if (!row) return false
+    const { request, progress } = parseRequestJson(row.requestJson)
+    // A damaged record cannot be resumed; leave it for recovery to abandon.
+    if (Object.keys(request).length === 0) return false
+    this.db
+      .update(conversationRunStates)
+      .set({
+        requestJson: JSON.stringify(
+          withProgress({ ...request, accessMode }, progress),
+        ),
+      })
+      .where(where)
+      .run()
+    return true
   }
 
   async finish(conversationId: string, runId: string): Promise<void> {

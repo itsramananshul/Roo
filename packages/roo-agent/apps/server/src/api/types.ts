@@ -201,6 +201,11 @@ export const SteerRequestSchema = z.object({
 })
 export type SteerRequest = z.infer<typeof SteerRequestSchema>
 
+/** Picks the conversation's access mode without sending a turn. */
+export const AccessModeRequestSchema = z.object({
+  accessMode: ChatAccessModeSchema,
+})
+
 /** Sets or clears the conversation's standing goal without sending a turn. */
 export const GoalRequestSchema = z.object({
   goal: z.union([z.string().trim().min(1).max(4000), z.null()]),

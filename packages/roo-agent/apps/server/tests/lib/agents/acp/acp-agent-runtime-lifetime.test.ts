@@ -30,6 +30,7 @@ import type {
   AcpRuntimeTurn,
   AcpRuntimeTurnInput,
 } from 'acpx/runtime'
+import { createFileSessionStore } from 'acpx/runtime'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import {
   AcpAgentPreparationError,
@@ -163,7 +164,7 @@ async function fixture(options: { maxIdleSessions?: number } = {}) {
     createdAt: 1,
     updatedAt: 1,
   }
-  return { acp, agent, providers, runtime }
+  return { acp, agent, providers, runtime, stateDir: join(root, 'state') }
 }
 
 function text(id: string, role: UIMessage['role'], body: string): UIMessage {
@@ -390,5 +391,65 @@ describe('ACP model selection', () => {
       'could not switch to the model "chosen-model"',
     )
     expect(acp.turns).toHaveLength(0)
+  })
+})
+
+describe('ACP sessions: leaving Full access', () => {
+  it("does not let acpx restore the CLI's unattended mode under a stricter one", async () => {
+    // acpx keeps the mode a Full access turn set and replays it whenever it
+    // has to replace a session the CLI can no longer resume.
+    for (const [accessMode, kept] of [
+      ['manual', undefined],
+      ['auto', undefined],
+      ['full', 'bypassPermissions'],
+    ] as const) {
+      const { agent, runtime, stateDir } = await fixture()
+      const sessionKey = key(agent.id, 'c1')
+      const store = createFileSessionStore({ stateDir })
+      await store.save({
+        schema: 'acpx.session.v1',
+        acpxRecordId: sessionKey,
+        acpSessionId: 'cli-session',
+        agentCommand: 'claude',
+        cwd: '/',
+        name: sessionKey,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastUsedAt: '2026-12-01T00:00:00.000Z',
+        lastSeq: 0,
+        eventLog: {
+          active_path: '',
+          segment_count: 0,
+          max_segment_bytes: 0,
+          max_segments: 0,
+          last_write_error: null,
+        },
+        closed: false,
+        messages: [],
+        updated_at: '2026-12-01T00:00:00.000Z',
+        cumulative_token_usage: {},
+        request_token_usage: {},
+        acpx: {
+          desired_mode_id: 'bypassPermissions',
+          current_model_id: 'chosen-model',
+        },
+      } as never)
+      expect((await store.load(sessionKey))?.acpx?.desired_mode_id).toBe(
+        'bypassPermissions',
+      )
+
+      await collect(
+        await runtime.stream({
+          agent,
+          conversationId: 'c1',
+          browserToolLeaseToken: LEASE,
+          readOnly: false,
+          accessMode,
+          messages: [text('u1', 'user', 'hello')],
+        }),
+      )
+      const record = await store.load(sessionKey)
+      expect(record?.acpx?.desired_mode_id).toBe(kept)
+      expect(record?.acpx?.current_model_id).toBe('chosen-model')
+    }
   })
 })
