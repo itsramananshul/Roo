@@ -122,6 +122,16 @@ function Get-RooProcesses {
   return ,$found
 }
 
+# One update at a time for an install folder. A second helper (Install clicked
+# in two windows) would report a failure and start Roo in the middle of the
+# first one's setup.
+$only = New-Object Threading.Mutex($false, ('Local\RooUpdate-' + ([string]$Target).ToLowerInvariant().Replace('\', '/')))
+try { $mine = $only.WaitOne(0) } catch [Threading.AbandonedMutexException] { $mine = $true }
+if (-not $mine) {
+  Write-Log 'another update of this Roo is already running'
+  exit 0
+}
+
 try {
   if (-not $Installer -or -not (Test-Path -LiteralPath $Installer -PathType Leaf)) {
     Fail ('Installer not found: ' + $Installer)
