@@ -30,6 +30,7 @@ import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
 import { isPortInUseError } from './lib/port-binding'
 import { removePrivateFileLeftovers } from './lib/private-file-leftovers'
+import { endAllRunningCommands } from './lib/process-tree/running-commands'
 import { VERSION } from './version'
 
 export class Application {
@@ -133,6 +134,7 @@ export class Application {
     logger.info('Shutting down server...', { reason })
     removeServerConfigSync()
 
+    endAllRunningCommands()
     endAllAgentProcesses()
 
     // Immediate exit keeps the port free; signal exits stay non-zero so Chromium restarts us.
