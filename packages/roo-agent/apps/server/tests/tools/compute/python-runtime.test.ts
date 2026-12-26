@@ -395,6 +395,109 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(integral.text).toContain('LaTeX: \\sqrt{\\pi}')
   })
 
+  const firstLine = async (args: Parameters<typeof runMath>[0]) =>
+    (await runMath(args, ctx)).text.split('\n')[0]
+
+  it('reads x1, v0 and words as names, not as products of letters', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'simplify', expr: 'x1 + x2' }),
+      firstLine({ action: 'solve', expr: 'P1*V1 = P2*V2', var: 'V2' }),
+      firstLine({ action: 'evaluate', expr: 'v0*t', subs: { v0: 3, t: 2 } }),
+      firstLine({ action: 'solve', expr: 'speed = dist/time', var: 'time' }),
+      firstLine({ action: 'diff', expr: 'rate*t^2', var: 't' }),
+      firstLine({ action: 'evaluate', expr: 'E*2', subs: { E: 5 } }),
+      firstLine({ action: 'simplify', expr: 'N*k + gamma' }),
+      firstLine({ action: 'diff', expr: 'a1x + a2x^2', var: 'x' }),
+      firstLine({
+        action: 'solve',
+        expr: 'a1x+b1y=c1; a2x+b2y=c2',
+        var: 'x,y',
+      }),
+    ])
+    expect(answers).toEqual([
+      'x1 + x2',
+      'V2 = P1*V1/P2',
+      '6 = 6.00000000000000',
+      'time = dist/speed',
+      '2*rate*t',
+      '10 = 10.0000000000000',
+      'N*k + gamma',
+      'a1 + 2*a2*x',
+      'x = (-b1*c2 + b2*c1)/(a1*b2 - a2*b1), y = (a1*c2 - a2*c1)/(a1*b2 - a2*b1)',
+    ])
+  }, 60_000)
+
+  it('still reads letters written together as a product', async () => {
+    const answers = await Promise.all([
+      firstLine({ action: 'diff', expr: 'xyz + mgh', var: 'x' }),
+      firstLine({ action: 'simplify', expr: 'sin x + 2x(x+1)' }),
+      firstLine({ action: 'diff', expr: 'e^(ikx)', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'e^(-iwt)', var: 't' }),
+      firstLine({ action: 'series', expr: 'e^(iax)', var: 'x', order: 3 }),
+      firstLine({ action: 'diff', expr: 'kxe^x', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'xxy', var: 'x' }),
+      firstLine({ action: 'diff', expr: 'mad', var: 'a' }),
+    ])
+    expect(answers).toEqual([
+      'y*z',
+      '2*x*(x + 1) + sin(x)',
+      'I*k*exp(I*k*x)',
+      '-I*w*exp(-I*t*w)',
+      '1 + I*a*x - a**2*x**2/2 + O(x**3)',
+      'k*(x + 1)*exp(x)',
+      '2*x*y',
+      'd*m',
+    ])
+  }, 60_000)
+
+  it('leaves method calls alone', async () => {
+    const answers = await Promise.all(
+      [
+        '(x^2+x).subs(x,2)',
+        'Sum(1/n^2,(n,1,oo)).doit()',
+        'Integral(x^2,(x,0,1)).doit()',
+        'Matrix([[1,2],[3,4]]).norm()',
+        'Matrix([1,2,3]).dot(Matrix([4,5,6]))',
+        'factorial(5).rewrite(gamma)',
+      ].map((expr) => firstLine({ action: 'evaluate', expr })),
+    )
+    expect(answers.map((answer) => answer.split(' = ')[0])).toEqual([
+      '6',
+      'pi**2/6',
+      '1/3',
+      'sqrt(30)',
+      '32',
+      '120',
+    ])
+  }, 60_000)
+
+  it('knows log10 and arcsin, and says when it does not know a function', async () => {
+    const evaluate = (expr: string) =>
+      runMath({ action: 'evaluate', expr }, ctx)
+    expect((await evaluate('log10(1000)')).text).toStartWith('3 =')
+    expect((await evaluate('arcsin(1)')).text).toStartWith('pi/2 =')
+    const unknown = await evaluate('mode(7, 3)')
+    expect(unknown.isError).toBe(true)
+    expect(unknown.text).toContain('unknown function mode')
+    const glued = await evaluate('sin2x')
+    expect(glued.isError).toBe(true)
+    expect(glued.text).toContain('write sin(2x)')
+    expect((await evaluate('masin(x)')).isError).toBe(true)
+  }, 60_000)
+
+  it('says how it read a word, and that I is the imaginary unit', async () => {
+    const word = await runMath(
+      { action: 'diff', expr: 'rate*t', var: 't' },
+      ctx,
+    )
+    expect(word.text).toContain('read as one variable each: rate')
+    const ohm = await runMath(
+      { action: 'solve', expr: 'V = I*R', var: 'R' },
+      ctx,
+    )
+    expect(ohm.text).toContain('I was read as the imaginary unit')
+  }, 60_000)
+
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
       (await runMath({ action: 'constant', expr }, ctx)).text
