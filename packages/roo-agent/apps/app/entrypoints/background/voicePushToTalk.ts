@@ -24,13 +24,18 @@ export function voicePushToTalk(): void {
   // from the clock keeps seq increasing across restarts, so a restart cannot
   // make the release repeat the press's seq and get dropped.
   let seq = Date.now()
-  const relay = (tabId: number, phase: PushToTalkPhase) => {
+  const relay = (
+    tabId: number,
+    phase: PushToTalkPhase,
+    opensPanel: boolean,
+  ) => {
     seq += 1
     return pushToTalkSignalStorage.setValue({
       tabId,
       phase,
       seq,
       at: Date.now(),
+      opensPanel,
     })
   }
   /** A press that may still turn out to be typing instead of a hold. */
@@ -50,9 +55,10 @@ export function voicePushToTalk(): void {
         undecided = undefined
         return { panel: 'closed' }
       }
-      const typing = data.phase === 'cancel' && openedFor === tabId
+      const opened = openedFor === tabId
+      const typing = data.phase === 'cancel' && opened
       openedFor = undefined
-      await relay(tabId, data.phase)
+      await relay(tabId, data.phase, opened)
       // A character typed while the panel was opening: the user is writing on
       // the page, so the focus must not go to the panel.
       if (typing) await closeSidePanel({ tabId, windowId })
@@ -64,15 +70,20 @@ export function voicePushToTalk(): void {
     // key has been held alone for a moment. An open one starts right away.
     const press = { tabId }
     undecided = press
-    const isOpen = await isSidePanelOpen(tabId).catch(() => false)
+    const readIsOpen = () => isSidePanelOpen(tabId).catch(() => undefined)
+    let isOpen = await readIsOpen()
     if (!isOpen) {
       await new Promise((resolve) => setTimeout(resolve, HOTKEY_MIN_HOLD_MS))
+      // The user may have opened it meanwhile.
+      isOpen = await readIsOpen()
     }
     if (undecided !== press) return { panel: 'closed' }
     undecided = undefined
-    openedFor = isOpen ? undefined : tabId
+    // Only a panel known to have been closed may be closed again.
+    const opensPanel = isOpen === false
+    openedFor = opensPanel ? tabId : undefined
 
-    await relay(tabId, 'down')
+    await relay(tabId, 'down', opensPanel)
     return { panel: await ensurePanelOpen({ tabId, windowId }) }
   })
 }
