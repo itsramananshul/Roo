@@ -10,6 +10,8 @@ import type {
   ConversationRunStatus,
 } from '@roo/shared/schemas/conversation-panels'
 import type { UIMessage, UIMessageChunk } from 'ai'
+import type { RooNoticeMetadata } from '../../agent/message-validation'
+import { isAnswer } from '../../agent/steering'
 import {
   type AskUserBroker,
   askUserBroker,
@@ -1262,14 +1264,16 @@ function lastToolCallId(record: ConversationRunRecord): string | undefined {
 /**
  * `messages` with Roo's own messages added to the last reply, where the user
  * saw them: after the tool call they came up in. Tool calls made together
- * stay together, so a model provider gets them back as one step.
+ * stay together, so a model provider gets them back as one step. Without a
+ * reply they are a message of their own.
  */
 export function withNotices(
   messages: UIMessage[],
   notices: readonly RunNotice[],
 ): UIMessage[] {
   const reply = messages.at(-1)
-  if (notices.length === 0 || reply?.role !== 'assistant') return messages
+  if (notices.length === 0 || !reply) return messages
+  if (reply.role !== 'assistant') return [...messages, noticeMessage(notices)]
   const parts = [...reply.parts]
   for (const { text, afterToolCallId } of notices) {
     let at = parts.findIndex(
@@ -1280,7 +1284,25 @@ export function withNotices(
     if (parts[at]?.type === 'step-start') at++
     parts.splice(at, 0, { type: 'text', text, state: 'done' })
   }
-  return [...messages.slice(0, -1), { ...reply, parts }]
+  const metadata = isAnswer(reply)
+    ? reply.metadata
+    : { ...(reply.metadata as object | undefined), ...ROO_NOTICE }
+  return [
+    ...messages.slice(0, -1),
+    { ...reply, parts, ...(metadata !== undefined && { metadata }) },
+  ]
+}
+
+const ROO_NOTICE: RooNoticeMetadata = { rooNotice: true }
+
+/** A message from Roo itself, where there is no reply it can join. */
+export function noticeMessage(notices: readonly RunNotice[]): UIMessage {
+  return {
+    id: crypto.randomUUID(),
+    role: 'assistant',
+    metadata: ROO_NOTICE,
+    parts: notices.map(({ text }) => ({ type: 'text', text, state: 'done' })),
+  }
 }
 
 function newSteerEntry(text: string, id?: string): SteerEntry {

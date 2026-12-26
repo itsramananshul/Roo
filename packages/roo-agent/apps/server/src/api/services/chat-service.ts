@@ -162,6 +162,8 @@ import {
   type ConversationRunSnapshot,
   ConversationRuns,
   type ConversationTabGroupPresentation,
+  noticeMessage,
+  type RunNotice,
   type StartConversationRunInput,
   type SteerChannel,
   withNotices,
@@ -767,6 +769,12 @@ export class ChatService {
         else this.incognitoConversations.delete(request.conversationId)
         admittedRunId = runId
         onAdmitted?.()
+        // The chat's own mode, also for what pages of an earlier run download
+        // before the first turn begins.
+        this.conversationRuns.setAccessMode(
+          request.conversationId,
+          this.modeAfterRun(request.conversationId),
+        )
         this.deletedConversations.delete(request.conversationId)
         this.stoppedMessages.delete(request.conversationId)
         this.cutOffTurns.delete(request.conversationId)
@@ -1015,28 +1023,38 @@ export class ChatService {
     work: () => Promise<void>,
   ): Promise<boolean> {
     const { conversationId } = request
+    const known = this.conversationRuns.getSnapshot(conversationId)
     // Deleted meanwhile: there is no chat to say it in.
-    if (!this.conversationRuns.getSnapshot(conversationId)) return false
+    if (!known) return false
     let publish: ((messages: UIMessage[]) => boolean) | undefined
     const finished = Promise.withResolvers<boolean>()
     try {
       await this.conversationRuns.start({
         conversationId,
-        messages: this.historyOf(request, isAcp)?.messages ?? [],
+        messages: known.messages,
         panelsVisible: !request.isScheduledTask,
         accessMode: this.modeAfterRun(conversationId),
         saved: shouldPersist(request),
         onNotice: this.scheduledRunNotice(request),
-        createStream: (_signal, _runId, updateMessages) => {
-          publish = updateMessages
+        createStream: async (_signal, _runId, updateMessages) => {
+          // Only once what other agents saved here is read: the panel would
+          // lose their messages otherwise.
+          const isRead = await insist(() =>
+            this.ownHistory(request, isAcp),
+          ).then(
+            () => true,
+            () => false,
+          )
+          if (isRead) {
+            publish = (messages) =>
+              updateMessages(this.fullTranscript(conversationId, messages))
+          }
           return aroundWork(work)
         },
         onSettled: (status, leftovers, entries) => {
           const notices = this.conversationRuns.takeNotices(conversationId)
           if (notices.length > 0) {
-            this.amendHistory(request, isAcp, publish, (messages) =>
-              withNotices(messages, notices),
-            )
+            this.addNotices(request, isAcp, publish, notices)
           }
           this.deliverLeftovers(request, isAcp, publish, {
             completed: status === 'completed',
@@ -1051,6 +1069,26 @@ export class ChatService {
       throw error
     }
     return await finished.promise
+  }
+
+  /** Adds what Roo said after a run to the chat the run was in. */
+  private addNotices(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+    notices: readonly RunNotice[],
+  ): void {
+    const isKept = this.amendHistory(request, isAcp, publish, (messages) => {
+      const amended = withNotices(messages, notices)
+      // A model provider's own replies are known by the object.
+      const last = messages.length - 1
+      const own = this.deps.sessionStore.get(request.conversationId)?.ownReplies
+      if (own?.has(messages[last])) own.add(amended[last])
+      return amended
+    })
+    if (isKept) return
+    const note = noticeMessage(notices)
+    void this.saveWithoutAgent(request, isAcp, [note], publish)
   }
 
   private async startFollowUp(
@@ -2078,7 +2116,7 @@ export class ChatService {
     const after = restOfTurn(all, index)
     if (index < 0 || after.some(isReply)) return unchanged
     const dropped = new Set(
-      [all[index], ...after.filter((message) => message.role === 'assistant')]
+      [all[index], ...after.filter(isBlankReply)]
         .filter((message) => message !== undefined)
         .map((message) => message.id),
     )
@@ -3865,9 +3903,10 @@ export class ChatService {
           this.leaveNote(conversationId, text),
         )
         .catch((error) =>
-          logger.warn('Could not tell about downloads asked about earlier', {
-            error: error instanceof Error ? error.message : String(error),
-          }),
+          logger.warn(
+            'Could not tell about downloads asked about earlier',
+            anyErrorLog(error),
+          ),
         )
     }
   }
@@ -3883,11 +3922,7 @@ export class ChatService {
       id: conversationId,
       messages: [
         ...closeUnfinishedToolParts(stored.messages),
-        {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          parts: [{ type: 'text', text }],
-        },
+        noticeMessage([{ text }]),
       ],
       targetType: stored.targetType,
       origin: stored.origin,

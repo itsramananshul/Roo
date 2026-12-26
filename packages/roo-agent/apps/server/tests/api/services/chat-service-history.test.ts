@@ -29,6 +29,7 @@ import {
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import type { SaveConversationInput } from '../../../src/lib/conversations/conversation-store'
+import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
 
 type Script = () => LanguageModelV3StreamPart[]
 
@@ -166,6 +167,7 @@ function fixture(
 ) {
   const runs = new ConversationRuns()
   const sessions = new SessionStore()
+  const ended: EndedRun[] = []
   const service = new ChatService({
     sessionStore: sessions,
     conversationRuns: runs,
@@ -174,6 +176,12 @@ function fixture(
       listPages: async () => [],
     } as never,
     browserMcp: {
+      noteRunEnded: (_id: string, run: EndedRun) => ended.push(run),
+      tellAboutCutOffDownloads: async (
+        tell: (id: string, text: string) => Promise<boolean>,
+      ) => {
+        for (const id of cutOffDownloads.splice(0)) await tell(id, 'Careful')
+      },
       createLease: () => ({
         token: 'lease',
         updateBrowserContext: () => {},
@@ -348,7 +356,16 @@ function fixture(
       } as never,
       new AbortController().signal,
     )
-  return { rows, records, runs, sessions, service, native, acp }
+  /** What Roo says about a download that starts after the last run. */
+  const warn = async (conversationId: string, work = async () => {}) => {
+    const told = await ended.at(-1)?.reopen(async () => {
+      expect(runs.activeRun(conversationId)?.tellUser('Careful')).toBe(true)
+      await work()
+    })
+    expect(told).toBe(true)
+    await Bun.sleep(20)
+  }
+  return { rows, records, runs, sessions, service, native, acp, warn }
 }
 
 /** A model provider's session, for what its steps do beside the reply. */
@@ -368,6 +385,8 @@ const leftOut: UIMessage[] = []
 const agentPrompt = (index = -1) => JSON.stringify(acpPrompts.at(index))
 
 const deletedAgents = new Set<string>()
+/** Chats where a restart cut off a question about a download. */
+const cutOffDownloads: string[] = []
 /** Makes reading a saved conversation fail. */
 let readFails = false
 /** The same for some reads only, by their number. */
@@ -1084,6 +1103,113 @@ describe('deleting the agent that is working', () => {
       'user: book a table and a taxi',
       'assistant: Table booked, now the',
       'user: for four',
+    ])
+  })
+})
+
+describe('what Roo says about a download after the run', () => {
+  const notice = 'assistant: \n\nCareful\n\n'
+
+  it('keeps what other agents said, in the panel and on disk', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await (await f.acp(id, 'two')).text()
+    const all = ['user: one', 'assistant: ok', 'user: two', 'assistant: done']
+    await f.warn(id, async () => {
+      expect(transcript(f.runs.getSnapshot(id))).toEqual(all)
+    })
+    all[3] += '\n\nCareful\n\n'
+    expect(transcript(f.runs.getSnapshot(id))).toEqual(all)
+    expect(transcript(f.rows.get(id))).toEqual(all)
+  })
+
+  it('keeps them when the chat cannot be read just then', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await (await f.acp(id, 'two')).text()
+    f.service['historyOwners'].delete(id)
+    readFails = true
+    await f.warn(id)
+    expect(transcript(f.runs.getSnapshot(id))).toHaveLength(4)
+    readFails = false
+    await (await f.acp(id, 'three')).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: one',
+      'assistant: ok',
+      'user: two',
+      'assistant: done\n\nCareful\n\n',
+      'user: three',
+      'assistant: done',
+    ])
+  })
+
+  it('leaves a reply the own one of its model provider', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await f.warn(id)
+    const { agent, ownReplies } = sessionOf(f, id)
+    expect(transcript(agent)).toEqual([
+      'user: one',
+      'assistant: ok\n\nCareful\n\n',
+    ])
+    expect(ownReplies?.has(agent.messages[1])).toBe(true)
+  })
+
+  it('is no answer: Try again sends the message, and the warning stays', async () => {
+    for (const agent of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const messageId = crypto.randomUUID()
+      const send = async (extra = {}) => {
+        const request = { messageId, ...extra }
+        if (agent === 'native') await f.native(id, 'get it', request)
+        else await (await f.acp(id, 'get it', request)).text()
+      }
+      acpOutcome = { error: 'boom' }
+      script = () => {
+        throw new Error('invalid api key')
+      }
+      await send()
+      await f.warn(id)
+      expect(transcript(f.rows.get(id))).toEqual(['user: get it', notice])
+
+      acpOutcome = { text: 'got it' }
+      script = () => reply('got it')
+      await send({ retry: true })
+      expect(transcript(f.rows.get(id))).toEqual([
+        notice,
+        'user: get it',
+        'assistant: got it',
+      ])
+    }
+  })
+
+  it('is no answer when it comes after a restart either', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const messageId = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'get it', { messageId })).text()
+
+    const restarted = fixture(f.rows, f.records)
+    cutOffDownloads.push(id)
+    await restarted.service.resumeInterruptedRuns((async () => ({
+      ok: false,
+      reason: 'invalid_request',
+    })) as never)
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: get it',
+      'assistant: Careful',
+    ])
+    acpOutcome = { text: 'got it' }
+    await (await restarted.acp(id, 'get it', { messageId, retry: true })).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'assistant: Careful',
+      'user: get it',
+      'assistant: got it',
     ])
   })
 })

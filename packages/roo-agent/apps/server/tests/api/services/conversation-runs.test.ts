@@ -6,6 +6,7 @@
 
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage, UIMessageChunk } from 'ai'
+import { endsWithAssistantReply, isAnswer } from '../../../src/agent/steering'
 import {
   ConversationRunAlreadyActiveError,
   ConversationRuns,
@@ -793,7 +794,36 @@ describe('messages from Roo itself', () => {
       withNotices(messages, [{ text: 'Be careful' }])[1].parts.at(-1),
     ).toEqual(text('Be careful'))
     expect(withNotices(messages, [])).toBe(messages)
-    expect(withNotices([messages[0]], [{ text: 'x' }])).toEqual([messages[0]])
+  })
+
+  it('stay in the chat without a reply, and are none themselves', () => {
+    const asked: UIMessage = {
+      id: 'u',
+      role: 'user',
+      parts: [{ type: 'text', text: 'get it' }],
+    }
+    const answered = (...parts: UIMessage['parts']): UIMessage[] => [
+      asked,
+      { id: 'a', role: 'assistant', metadata: { replyCutOff: true }, parts },
+    ]
+    const notices = [{ text: 'Be careful' }]
+    const said = { type: 'text' as const, text: 'Done' }
+    for (const messages of [
+      [asked],
+      answered({ type: 'step-start' }),
+      answered({ type: 'reasoning', text: 'Let me see' }),
+    ]) {
+      const saved = withNotices(messages, notices)
+      expect(saved).toHaveLength(2)
+      expect(JSON.stringify(saved[1].parts)).toContain('Be careful')
+      expect(saved[1].metadata).toMatchObject({ rooNotice: true })
+      expect(isAnswer(saved[1])).toBe(false)
+      expect(endsWithAssistantReply(saved)).toBe(false)
+    }
+    const saved = withNotices(answered(said), notices)
+    expect(saved[1].metadata).toEqual({ replyCutOff: true })
+    expect(isAnswer(saved[1])).toBe(true)
+    expect(withNotices([], notices)).toEqual([])
   })
 })
 
