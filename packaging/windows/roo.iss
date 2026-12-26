@@ -362,10 +362,16 @@ begin
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
+var
+  Added: Integer;
 begin
   if (CurPageID <> wpFinished) or (Problem = '') then Exit;
   WizardForm.FinishedHeadingLabel.Caption := 'Roo was not installed';
   WizardForm.FinishedLabel.Caption := Problem;
+  // The label keeps the height of Inno's own text, which would hide the end of a longer one.
+  Added := WizardForm.FinishedLabel.AdjustHeight;
+  WizardForm.RunList.Top := WizardForm.RunList.Top + Added;
+  WizardForm.RunList.Height := WizardForm.RunList.Height - Added;
 end;
 
 // Everything {app} holds of an update that was cut off, before the uninstaller
