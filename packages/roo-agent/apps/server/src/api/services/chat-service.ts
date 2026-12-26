@@ -122,6 +122,7 @@ import {
 } from '../../lib/conversations/run-state-store'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
+import { codeApproval } from '../../tools/compute/code-approval'
 import type { KlavisService } from '../services/klavis'
 import type {
   BrowserMcpModule,
@@ -670,6 +671,7 @@ export class ChatService {
       this.accessModeChanges.get(conversationId)?.()
       // After the change is noted: the answer ends the step it waits for.
       if (accessMode === 'full') {
+        codeApproval.allowForFullAccess(conversationId)
         answerForFullAccess(askUserBroker, conversationId)
       }
     }

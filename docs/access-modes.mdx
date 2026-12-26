@@ -8,8 +8,9 @@ is **Full access**, where Roo never stops to ask for approval. In **Auto** and *
 asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
 in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages, or
 [runs a script of its own](#the-agents-own-scripts), and on Windows before it
-[runs code](#running-code-on-windows). In **Manual**, the agent also asks in the chat before it
-changes anything.
+[runs code](#running-code-on-windows). In **Manual**, Roo also asks before the agent
+[changes files or runs a command](#files-and-commands-in-manual) in the folder you picked, and the
+agent asks in the chat before it changes anything else.
 
 Each chat keeps its own mode, also after you close the panel or restart Roo, and a new chat
 starts in the mode you picked last. If you change the mode while the agent works, the step it
@@ -36,7 +37,7 @@ For a **native model agent** (a provider you added in Roo):
 | The agent's own scripts (`run`) | Yes | Only after you say yes | Only after you say yes |
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
-| Workspace folder: write, edit, shell | Yes | No | Yes; only after your go-ahead |
+| Workspace folder: write, edit, shell | Yes | No | Only after you say yes |
 | Compute tools (`python`, `code_check`, `plot`) on macOS, where they are confined | Yes | Yes | Yes |
 | The same tools on Windows, where they are not confined | Yes | Only after you say yes | Only after you say yes |
 | Sandbox file tools reach outside the sandbox (absolute and `~` paths) | Yes | No | No |
@@ -48,8 +49,7 @@ the composer. Without one, the file tools can read only the files Roo's own tool
 
 The compute tools run code the model writes. On macOS they are sandboxed in every mode: no
 network, and writes only in the conversation's folder. On Windows there is no such sandbox, so
-they run with your account's permissions, in Auto too. Use **Manual** on Windows if that
-matters.
+they run with your account's permissions, and Roo asks you first in Auto and Manual.
 
 For a **CLI agent** (Claude Code, Codex, OpenCode…):
 
@@ -137,7 +137,15 @@ them.
 On macOS the compute tools run confined: no network, and writes only in the conversation's
 workspace. On Windows they run with your account's permissions. So on Windows, in **Auto** and
 **Manual**, Roo shows a question in the chat before the agent runs its first code. One yes covers
-the rest of that run, and so does a no. In **Full access** nothing is asked.
+the rest of that run; after a no, the code does not run. In **Full access** nothing is asked.
+
+## Files and commands in Manual
+
+In **Manual**, Roo shows a question in the chat before the agent writes or edits a file in the
+folder you picked, or runs a command. It is the same question as for code on Windows: one yes
+covers files, commands and code until the agent has finished its reply. After a no nothing is
+changed, and the next attempt asks again. A scheduled task has nobody to answer, so there it is
+refused.
 
 ## What "Manual" means
 

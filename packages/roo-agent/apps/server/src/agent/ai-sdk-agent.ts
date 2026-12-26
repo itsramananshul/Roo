@@ -231,35 +231,47 @@ export function buildAgentFilesystemToolSet(
     onFileCreated: (path) => options.outputFileAccess?.record(path),
   })
   if (resolvedConfig.accessMode !== 'manual') return tools
-  return {
-    ...tools,
-    filesystem_bash: askBeforeShell(
-      tools.filesystem_bash as Tool,
+  const asked = Object.entries(CHANGING_TOOLS).map(([name, what]) => [
+    name,
+    askFirst(
+      name,
+      what,
+      tools[name] as Tool,
       resolvedConfig,
       options.approval ?? codeApproval,
     ),
-  }
+  ])
+  return { ...tools, ...Object.fromEntries(asked) }
 }
 
-/** The shell with the same question as Python (code-approval.ts). */
-function askBeforeShell(
-  bash: Tool,
+/** The tools that change something on the disk, and what each one does. */
+const CHANGING_TOOLS = {
+  filesystem_bash: 'runs a command',
+  filesystem_write: 'writes a file',
+  filesystem_edit: 'changes a file',
+}
+
+/** The tool with the same question as Python (code-approval.ts). */
+function askFirst(
+  name: string,
+  what: string,
+  changing: Tool,
   { conversationId, accessMode, isScheduledTask }: ResolvedAgentConfig,
   approval: CodeApproval,
 ): Tool {
   return {
-    ...bash,
-    description: `${bash.description} Roo asks the user once per task before it runs a command, so do not ask in the chat as well.`,
+    ...changing,
+    description: `${changing.description} Roo asks the user once per task before it ${what}, so do not ask in the chat as well.`,
     execute: (args, options) =>
       approval.run(
         {
-          tool: 'filesystem_bash',
+          tool: name,
           args,
           accessMode,
           attended: !isScheduledTask,
         },
         { conversationId, signal: options.abortSignal },
-        async () => await bash.execute?.(args, options),
+        async () => await changing.execute?.(args, options),
       ),
   } as Tool
 }
