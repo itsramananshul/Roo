@@ -164,6 +164,35 @@ export async function resolveTranscriptionTarget(
   return { ok: true, row, model }
 }
 
+/**
+ * Roo only uses the text. The AI SDK asks most models for `verbose_json`, which
+ * the gpt-4o transcription models refuse, and accepts only OpenAI's exact
+ * segment fields, which other servers don't send. So this asks for plain JSON
+ * and hands the SDK nothing but the text, for servers that answer verbosely
+ * anyway.
+ */
+const textOnlyFetch = (async (
+  url: Parameters<typeof fetch>[0],
+  init?: RequestInit,
+) => {
+  if (init?.body instanceof FormData) {
+    init.body.set('response_format', 'json')
+    init.body.delete('timestamp_granularities[]')
+  }
+  const response = await fetch(url, init)
+  if (!response.ok) return response
+  let reply = await response.text()
+  try {
+    const { text } = JSON.parse(reply)
+    if (typeof text === 'string') reply = JSON.stringify({ text })
+  } catch {
+    // Not JSON: the SDK reports it.
+  }
+  return new Response(reply, {
+    headers: { 'content-type': 'application/json' },
+  })
+}) as typeof fetch
+
 /** Builds the AI SDK transcription model from the stored row's credentials. */
 export function createTranscriptionModel(
   stored: ProviderRow,
@@ -173,6 +202,7 @@ export function createTranscriptionModel(
   const headers = resolveProviderHeaders(row.headers ?? undefined)
   if (row.type === 'azure') {
     return createAzure({
+      fetch: textOnlyFetch,
       ...(headers && { headers }),
       apiKey: row.apiKey ?? undefined,
       ...(row.resourceName && { resourceName: row.resourceName }),
@@ -184,6 +214,7 @@ export function createTranscriptionModel(
   // OpenAI-compatible servers implement the same multipart request, so the
   // OpenAI client pointed at their base URL is the protocol adapter for both.
   return createOpenAI({
+    fetch: textOnlyFetch,
     ...(headers && { headers }),
     apiKey: row.apiKey ?? '',
     ...(row.baseUrl && { baseURL: row.baseUrl }),

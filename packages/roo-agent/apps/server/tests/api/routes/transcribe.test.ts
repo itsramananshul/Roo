@@ -270,3 +270,74 @@ describe('transcribeAudio', () => {
     expect(seen.form?.get('model')).toBe('whisper-1')
   })
 })
+
+describe('/transcribe with a provider that only takes or sends plain JSON', () => {
+  async function transcribe(
+    overrides: Partial<ProviderRow>,
+    model: string,
+    reply: (form: FormData) => Response,
+  ) {
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => reply((await request.formData()) as FormData),
+    })
+    try {
+      const routes = createTranscribeRoutes({
+        providerStore: store([
+          row({ ...overrides, baseUrl: `http://127.0.0.1:${server.port}/v1` }),
+        ]),
+      })
+      const res = await routes.request('/', form({ model, language: 'en-US' }))
+      return { status: res.status, body: await res.json() }
+    } finally {
+      await server.stop(true)
+    }
+  }
+
+  // OpenAI's rule for its gpt-4o transcription models.
+  const jsonOnly = (request: FormData) =>
+    request.get('response_format') === 'json'
+      ? Response.json({ text: 'Hello.' })
+      : Response.json(
+          { error: { message: "response_format 'verbose_json' is refused" } },
+          { status: 400 },
+        )
+
+  it.each([
+    ['openai-compatible', 'openai/gpt-4o-mini-transcribe'],
+    ['openai', 'gpt-4o-mini-transcribe-2025-12-15'],
+    ['azure', 'my-transcribe'],
+  ])('asks %s for plain JSON (%s)', async (type, model) => {
+    const { status, body } = await transcribe({ type }, model, jsonOnly)
+    expect(body).toMatchObject({ text: 'Hello.' })
+    expect(status).toBe(200)
+  })
+
+  // LocalAI's segments lack fields OpenAI sends.
+  it.each(['whisper-1', 'whisper-large'])(
+    'reads the text of a verbose reply (%s)',
+    async (model) => {
+      const { body } = await transcribe(
+        { type: 'openai-compatible' },
+        model,
+        () =>
+          Response.json({
+            text: 'Hello.',
+            segments: [
+              { id: 0, start: 0, end: 1, text: 'Hello.', tokens: [1] },
+            ],
+          }),
+      )
+      expect(body).toMatchObject({ text: 'Hello.' })
+    },
+  )
+
+  it('keeps the provider’s own error', async () => {
+    const { status, body } = await transcribe({ type: 'openai' }, 'm', () =>
+      Response.json({ error: { message: 'bad key' } }, { status: 401 }),
+    )
+    expect(status).toBe(502)
+    expect(JSON.stringify(body)).toContain('bad key')
+  })
+})
