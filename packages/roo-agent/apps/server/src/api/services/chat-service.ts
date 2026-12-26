@@ -22,7 +22,7 @@ import {
   type UIMessage,
   type UIMessageChunk,
 } from 'ai'
-import { AiSdkAgent } from '../../agent/ai-sdk-agent'
+import { AiSdkAgent, type AiSdkAgentConfig } from '../../agent/ai-sdk-agent'
 import {
   formatAttachmentsForPrompt,
   prepareAttachments,
@@ -2229,6 +2229,7 @@ export class ChatService {
       agentConfig,
       browserContext,
       outputFileAccess,
+      { currentPageId: session.agent.currentPageId },
     )
     const newSession: AgentSession = {
       agent,
@@ -2254,6 +2255,7 @@ export class ChatService {
     agentConfig: ResolvedAgentConfig,
     browserContext: BrowserContext | undefined,
     outputFileAccess: BrowserOutputFileAccess,
+    replaced: Pick<AiSdkAgentConfig, 'currentPageId'> = {},
   ): Promise<{ agent: AiSdkAgent; browserToolLease: BrowserToolLease }> {
     const browserToolLease = this.deps.browserMcp.createLease({
       conversationId: agentConfig.conversationId,
@@ -2272,6 +2274,7 @@ export class ChatService {
         rooId: this.deps.rooId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
+        ...replaced,
         // Steering queue for this conversation. The agent drains it at each
         // model step, so a message typed mid-run reaches the model immediately.
         // The drained text is also recorded on the session so it can be merged

@@ -70,6 +70,8 @@ export interface AiSdkAgentConfig {
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
+  /** The page the replaced agent last worked on; the user's tab otherwise. */
+  currentPageId?: number
   /**
    * Mid-run instructions the user typed while this turn was already running.
    * Called once per model step; returns only instructions not handed over
@@ -221,11 +223,17 @@ export class AiSdkAgent {
     private _mcpClients: Array<{ close(): Promise<void> }>,
     private conversationId: string,
     private _toolNames: Set<string>,
+    private currentPage: CurrentPage,
   ) {}
 
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
   get toolNames(): Set<string> {
     return this._toolNames
+  }
+
+  /** The page the agent last worked on, for the agent that replaces this one. */
+  get currentPageId(): number | undefined {
+    return this.currentPage.get()
   }
 
   static async create(config: AiSdkAgentConfig): Promise<AiSdkAgent> {
@@ -282,7 +290,7 @@ export class AiSdkAgent {
       const reservedInternalToolNames = new Set(Object.keys(internalMcp.tools))
       // The page the agent last worked on, for a provider computer tool.
       const currentPage = new CurrentPage(
-        config.browserContext?.activeTab?.pageId,
+        config.currentPageId ?? config.browserContext?.activeTab?.pageId,
       )
 
       const customSpecs = await buildMcpServerSpecs({
@@ -492,6 +500,7 @@ export class AiSdkAgent {
         connectedMcpClients,
         config.resolvedConfig.conversationId,
         new Set(Object.keys(agentTools)),
+        currentPage,
       )
       clientsTransferred = true
       return result
