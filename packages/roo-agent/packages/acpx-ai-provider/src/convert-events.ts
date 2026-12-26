@@ -88,6 +88,7 @@ export class EventTranslator {
   private currentBlockId: string | null = null
   private currentMessageId: string | null = null
   private readonly toolCalls = new Map<string, ToolCallState>()
+  private readonly finishedToolCalls = new Set<string>()
   private lastUsageEvent: UsageUpdateEvent | undefined
 
   constructor(opts: EventTranslatorOptions) {
@@ -228,10 +229,21 @@ export class EventTranslator {
     const callId = event.toolCallId
     if (!callId) return []
 
+    let state = this.toolCalls.get(callId)
+    // An agent can still send an update after a call finished: Claude Code's
+    // PostToolUse hook does, without a title or status. It must not open the
+    // call again. Only a new `tool_call` may reuse the id.
+    if (
+      !state &&
+      event.tag === 'tool_call_update' &&
+      this.finishedToolCalls.has(callId)
+    ) {
+      return []
+    }
+
     const parts: LanguageModelV2StreamPart[] = []
     parts.push(...this.closeCurrentBlock())
 
-    let state = this.toolCalls.get(callId)
     if (!state) {
       const toolName = event.title?.trim() || 'tool'
       state = {
@@ -315,6 +327,7 @@ export class EventTranslator {
       ...(failed ? { isError: true } : {}),
     })
     this.toolCalls.delete(callId)
+    this.finishedToolCalls.add(callId)
     return parts
   }
 

@@ -38,3 +38,4 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
 - ACP `messageId` boundaries produce separate AI SDK text/reasoning blocks. Missing IDs continue the current block; a newly identified message separates preceding untagged text. Text is preserved verbatim, and generated block IDs avoid collisions across tools and text/reasoning transitions.
+- A `tool_call_update` that arrives after its call finished is ignored instead of opening the call again. Claude Code sends one from its PostToolUse hook, without a title or status.

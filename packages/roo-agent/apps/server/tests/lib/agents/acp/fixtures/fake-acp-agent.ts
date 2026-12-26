@@ -16,6 +16,8 @@
  * - `exit`: one text chunk, then the process exits with code 3.
  * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
  *   ends it as `cancelled`.
+ * - `late-update`: a finished tool call, then an update to it without a
+ *   status, as Claude Code's PostToolUse hook sends; then silent.
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
@@ -108,6 +110,30 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
       })
       pending.set(sessionId, id)
       return
+    case 'late-update': {
+      const toolCallId = `tool-${prompts}`
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'Terminal',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { command: 'ls' },
+      })
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: 'completed',
+        rawOutput: 'a',
+      })
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        _meta: { claudeCode: { toolName: 'Bash', toolResponse: {} } },
+      })
+      pending.set(sessionId, id)
+      return
+    }
   }
 }
 
