@@ -294,6 +294,8 @@ var
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   App: String;
+  Installed, Folders: TStringList;
+  IsUpdate: Boolean;
 begin
   Result := '';
   App := ExpandConstant('{app}');
@@ -314,19 +316,33 @@ begin
     Exit;
   end;
   DeleteOldFolders(App);
-  if not FileExists(App + '\Roo.exe') and not FileExists(App + '\Roo.vbs') and
-    not FileExists(App + '\browser\RooNav.exe') then Exit; // Roo is not installed here
-  Updating := SetPreviousAside(App);
-  if Updating then Exit;
-  Result := FilesInUse;
-  DeleteOldFolders(App);
+  IsUpdate := FileExists(App + '\Roo.exe') or FileExists(App + '\Roo.vbs') or FileExists(App + '\browser\RooNav.exe');
+  Installed := NewNames;
+  Folders := NewNames;
+  try
+    if IsUpdate then ReadInstalledFiles(App, Installed, Folders);
+    if not KeepUsersFiles(App, Installed) then begin
+      Result := FilesInUse;
+      Exit;
+    end;
+    if not IsUpdate then Exit;
+    Updating := SetPreviousAside(App, Installed);
+    if Updating then Exit;
+    Result := FilesInUse;
+    UndoKeepUsersFiles;
+    DeleteOldFolders(App);
+  finally
+    Folders.Free;
+    Installed.Free;
+  end;
 end;
 
 // Setup failed or was cancelled.
 procedure DeinitializeSetup;
 begin
-  if not Updating or not RestorePrevious(ExpandConstant('{app}')) then Exit;
-  DeleteOldFolders(ExpandConstant('{app}'));
+  if Finished then Exit;
+  if Updating and RestorePrevious(ExpandConstant('{app}')) then DeleteOldFolders(ExpandConstant('{app}'));
+  UndoKeepUsersFiles;
 end;
 
 // Inno Setup counts the copying as a success, so the caller has to be told.
