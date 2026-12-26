@@ -47,6 +47,8 @@ export interface DemoEvent {
   sensitive?: boolean
   value?: string
   key?: string
+  /** A click Enter caused on the element it was pressed on (a button, a link). */
+  byEnter?: boolean
 }
 
 export interface DemoStep {
@@ -103,11 +105,12 @@ const CAPTURE_SCRIPT = `(function(){
     try{var d=locate.call(el,120);d.type=type;d.url=location.href;d.role=role(el);d.name=name(el);
       for(var k in extra)d[k]=extra[k];send(JSON.stringify(d))}catch(e){}
   }
-  var pending=null,timer=0;
+  // What was last sent for a field, and the element Enter is held down on.
+  var pending=null,timer=0,sent=new WeakMap(),entered=null;
   function valueOf(el){return el.isContentEditable?(el.innerText||''):String(el.value||'')}
   function flush(){
     if(!pending)return;var el=pending;pending=null;clearTimeout(timer);
-    var d=locate.call(el,0);
+    var d=locate.call(el,0);sent.set(el,valueOf(el));
     emit('fill',el,d.sensitive?{sensitive:true}:{value:valueOf(el).slice(0,${MAX_VALUE_CHARS})});
   }
   document.addEventListener('click',function(e){
@@ -117,6 +120,12 @@ const CAPTURE_SCRIPT = `(function(){
     // Focus clicks, toggles and native selects are recorded by their input/change.
     if(textLike(el)||toggle(el)||el.localName==='select'||el.localName==='option')return;
     if(el.localName==='label'&&el.control&&(toggle(el.control)||textLike(el.control)||el.control.localName==='select'))return;
+    // Enter also clicks: the form's default button, or the button or link it
+    // was pressed on. A mouse click has a detail of 1 or more.
+    if(entered&&e.detail===0){
+      if(e.composedPath().indexOf(entered)>=0)emit('click',el,{byEnter:true});
+      return;
+    }
     flush();emit('click',el,{});
   },true);
   document.addEventListener('input',function(e){
@@ -129,14 +138,19 @@ const CAPTURE_SCRIPT = `(function(){
     if(el.localName==='select'){flush();var o=el.options[el.selectedIndex];
       emit('select',el,{value:o?txt(o.label||o.textContent):String(el.value)});return}
     if(toggle(el)){flush();emit(el.checked?'check':'uncheck',el,{});return}
-    if(textLike(el)){if(pending===el)flush();else{pending=el;flush()}}
+    // Enter and Tab send the field before its change event comes.
+    if(textLike(el)&&(pending===el||sent.get(el)!==valueOf(el))){pending=el;flush()}
   },true);
   document.addEventListener('focusout',function(e){if(pending&&pending===e.target)flush()},true);
   document.addEventListener('keydown',function(e){
-    if(!e.isTrusted||e.ctrlKey||e.metaKey||e.altKey)return;
+    if(!e.isTrusted)return;
+    entered=null;
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
     if(e.key!=='Enter'&&e.key!=='Escape'&&e.key!=='Tab')return;
+    if(e.key==='Enter')entered=e.composedPath()[0];
     flush();emit('press',e.target&&e.target.nodeType===1?e.target:document.body,{key:e.key});
   },true);
+  document.addEventListener('keyup',function(){entered=null},true);
   addEventListener('pagehide',flush,true);
 })()`
 
@@ -191,6 +205,7 @@ export function parseDemoEvent(payload: string): DemoEvent | null {
     // A sensitive field's value is never kept, even if a page sent one.
     value: raw.sensitive === true ? undefined : str(raw.value, MAX_VALUE_CHARS),
     key: str(raw.key, 32),
+    ...(raw.byEnter === true && { byEnter: true }),
   }
 }
 
@@ -250,6 +265,19 @@ export function appendDemoStep(steps: DemoStep[], action: CachedAction): void {
   }
   if (steps.length >= MAX_STEPS) return
   steps.push({ action, label: describeAction(action) })
+}
+
+/**
+ * Appends what one event stands for. Enter on a button or link is reported as
+ * the key and then as the click it causes; the click names its target, so it
+ * takes the place of the key press.
+ */
+export function appendDemoEvent(steps: DemoStep[], event: DemoEvent): void {
+  const last = steps[steps.length - 1]?.action
+  if (event.byEnter && last?.kind === 'press' && last.key === 'Enter') {
+    steps.pop()
+  }
+  appendDemoStep(steps, actionFromEvent(event))
 }
 
 /** The page's live role/name for the element a CSS selector finds, if any. */
@@ -362,7 +390,7 @@ export class DemoRecording {
         event.name = live.name
       }
     }
-    appendDemoStep(this.steps, actionFromEvent(event))
+    appendDemoEvent(this.steps, event)
   }
 
   /** Stops capturing; returns the steps recorded. */
