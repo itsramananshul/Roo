@@ -12,13 +12,14 @@
  *
  * Destructive controls follow the native rules: allowed when the user's
  * latest message asked for them, otherwise the user is asked to approve
- * through the ask_user broker. If the MCP request is cancelled (Stop, or the
- * client gave up), the approval is withdrawn and counts as a no.
+ * through the ask_user broker (step-approvals.ts). If the MCP request is
+ * cancelled, the approval is withdrawn and counts as a no. A client that gives
+ * up on a long call may leave its request open, so a wait for the user hands
+ * back before the client's call budget runs out.
  */
 
 import { defineTool, type ToolResult } from '@roo/browser-mcp/tools/framework'
 import type { ServerToolFactory } from '../../api/services/mcp/server-tools'
-import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
 import {
   MAC_APPS_DESCRIPTION,
   type MacAppsContext,
@@ -26,6 +27,7 @@ import {
   macAppsInput,
   runMacApps,
 } from './operations'
+import { StepApprovals } from './step-approvals'
 
 export interface MacAppsMcpToolOptions {
   /** Test seams. */
@@ -48,27 +50,12 @@ function toToolResult(output: MacAppsToolResult): ToolResult {
   }
 }
 
-async function approveViaAskUser(
-  conversationId: string,
-  question: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  try {
-    const { answer } = askUserBroker.ask(
-      { conversationId, kind: 'approval', question },
-      signal,
-    )
-    const response = await answer
-    return response.kind === 'approval' && response.approved
-  } catch {
-    return false
-  }
-}
-
 export function createMacAppsToolFactory(
   options: MacAppsMcpToolOptions = {},
 ): ServerToolFactory {
   const platform = options.platform ?? process.platform
+  // Outlives one /mcp request: a repeated step finds its question here.
+  const approvals = new StepApprovals()
   return (scope) => {
     const conversationId = scope.conversationId
     const fullAccess = () => scope.getAccessMode?.() === 'full'
@@ -91,6 +78,9 @@ export function createMacAppsToolFactory(
             isError: true,
           })
         }
+        const started = Date.now()
+        const step = { conversationId, key: JSON.stringify(args) }
+        approvals.beginStep(step)
         const macCtx: MacAppsContext = {
           conversationId,
           signal: ctx.signal,
@@ -101,7 +91,12 @@ export function createMacAppsToolFactory(
           requestApproval:
             options.requestApproval ??
             ((question, signal) =>
-              approveViaAskUser(conversationId, question, signal)),
+              approvals.ask(step, question, {
+                signal,
+                ...(ctx.callBudgetMs !== undefined && {
+                  budgetMs: ctx.callBudgetMs - (Date.now() - started),
+                }),
+              })),
           platform,
           ...(options.run && { run: options.run }),
         }
