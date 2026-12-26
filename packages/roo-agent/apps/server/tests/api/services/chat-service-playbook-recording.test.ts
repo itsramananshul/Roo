@@ -102,6 +102,7 @@ describe('the steps a playbook keeps', () => {
     service = new ChatService({
       conversationRuns: runs,
       browser: { listPages: async () => [] },
+      browserMcp: {},
       sessionStore: { get: () => undefined },
     } as never)
     const internals = service as unknown as { runTurn: unknown }
