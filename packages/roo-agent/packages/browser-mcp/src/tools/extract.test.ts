@@ -213,6 +213,29 @@ describe('extractInPage', () => {
         'Total',
       ])
     })
+
+    it('joins the parts of a row that pinned columns split', () => {
+      const title = (column: number, text: string) =>
+        cell(column, text, 'columnheader')
+      const grid = gridOf(
+        group(row(1, title(1, 'Name'))) +
+          group(row(1, title(2, 'Price'), title(3, 'City'))) +
+          group(row(3, cell(1, 'Linus')), row(2, cell(1, 'Ada'))) +
+          group(
+            // Cells in the order they were made, not the order on screen.
+            row(2, cell(3, 'London'), cell(2, '36')),
+            row(3, cell(2, '28')),
+          ) +
+          group(row(2, cell(1, 'Total'))) +
+          group(row(2, cell(2, '64'))),
+      )
+      expect(grid.header).toEqual(['Name', 'Price', 'City'])
+      expect(grid.rows).toEqual([
+        ['Ada', '36', 'London'],
+        ['Linus', '28', ''],
+        ['Total', '64', ''],
+      ])
+    })
   })
 
   it('extracts records from an item selector and field map', () => {
