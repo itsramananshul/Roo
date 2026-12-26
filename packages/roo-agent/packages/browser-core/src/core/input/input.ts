@@ -430,8 +430,8 @@ export class Input {
 
     const session = await this.pageSession()
     const metrics = await session.Page.getLayoutMetrics()
-    const x = metrics.layoutViewport.clientWidth / 2
-    const y = metrics.layoutViewport.clientHeight / 2
+    const x = metrics.cssLayoutViewport.clientWidth / 2
+    const y = metrics.cssLayoutViewport.clientHeight / 2
     await dispatchScroll(session, x, y, deltaX, deltaY)
   }
 
@@ -456,8 +456,8 @@ export class Input {
         y = center.y
       } else {
         const metrics = await session.Page.getLayoutMetrics()
-        x = metrics.layoutViewport.clientWidth / 2
-        y = metrics.layoutViewport.clientHeight / 2
+        x = metrics.cssLayoutViewport.clientWidth / 2
+        y = metrics.cssLayoutViewport.clientHeight / 2
       }
 
       const before =
