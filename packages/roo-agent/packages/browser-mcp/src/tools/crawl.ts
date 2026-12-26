@@ -28,6 +28,7 @@ import {
   detectLoginWall,
   type FieldMapping,
   fillRates,
+  type ItemUrlColumn,
   inSection,
   itemUrlColumn,
   mapDetailFields,
@@ -294,7 +295,7 @@ interface PageRecord extends FrontierEntry {
 interface CrawlSchema {
   itemSelector: string
   mapping: FieldMapping[]
-  urlColumn?: { selector: string; attr: string }
+  urlColumn?: ItemUrlColumn
   candidates: number
 }
 
@@ -1227,7 +1228,10 @@ class CrawlRunner {
         ...(entry.attr && { attr: entry.attr }),
       }
     })
-    if (schema.urlColumn) fields.__url = schema.urlColumn
+    if (schema.urlColumn) {
+      const { selector, attr } = schema.urlColumn
+      fields.__url = { selector, attr }
+    }
     if (Object.keys(fields).length === 0) fields.__text = { selector: '.' }
     const result = await this.evaluate<ExtractPageResult>(
       worker.page,
@@ -1258,7 +1262,12 @@ class CrawlRunner {
           values[entry.field] = absoluteUrl(values[entry.field], pageUrl)
         }
       }
-      return { values, source: pageUrl, ...(url && { url }) }
+      return {
+        values,
+        source: pageUrl,
+        ...(url && { url }),
+        ...(url && schema.urlColumn?.guessed && { urlGuessed: true as const }),
+      }
     })
   }
 
