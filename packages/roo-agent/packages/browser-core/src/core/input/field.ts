@@ -121,3 +121,19 @@ export async function readFocusedFieldText(
   })
   return (result.result?.value as FieldText | null) ?? null
 }
+
+/**
+ * True for an `<input>` with nothing in it. A number or date field holding text
+ * it cannot read also reports an empty value, but is not empty.
+ */
+export async function isEmptyInput(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const empty = await callOnElement(
+    session,
+    backendNodeId,
+    "function(){return this.tagName==='INPUT'&&this.value===''&&!(this.validity&&this.validity.badInput)}",
+  )
+  return empty === true
+}
