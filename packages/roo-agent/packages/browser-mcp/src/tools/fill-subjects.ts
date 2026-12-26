@@ -467,14 +467,18 @@ const ROLES = ['parent', 'emergency', 'kin', 'relative', 'dependant']
 
 const EXPERT =
   '(?:agents?|doctors?|physicians?|dentists?|teachers?|lawyers?|attorneys?|solicitors?|accountants?)'
+const CONTACTED = `(?:${EXPERT}|landlords?|landlady|managers?|sponsors?)`
 /**
  * Headings that mention a role but ask the person filling the form: "Become
  * a partner", "Find an agent", "Pet insurance", "Your manager will see this".
  */
 const MENTIONS_ROLE = new RegExp(
   [
-    `^(?:become|be|(?:join|register|apply|sign up|work)(?: us)? as) (?:[a-z]+ ){0,3}?${ROLE.source}`,
+    `^(?:become|be|(?:join|register|apply|sign up|work|volunteer|serve|train)(?: us)? as) (?:[a-z]+ ){0,3}?${ROLE.source}`,
     `^(?:find|ask|hire|meet|message|(?:talk|speak) (?:to|with)) (?:(?:an?|the|our|one of our) )?(?:(?!your|my)[a-z]+ )?${EXPERT}\\b`,
+    // "Contact a doctor" is a request, "Contact the doctor's details" is not.
+    `^(?:contact|book|call|email|see|get|request|chat with|get in touch with) (?:an?|the|our|one of our) (?:(?!your|my)[a-z]+ )?${CONTACTED}(?! (?:details|information|info|data|name|phone|email|address)\\b)(?![a-z])`,
+    `^(?:contact (?:agents?|landlords?|landlady)|(?:book|request) ${EXPERT})$`,
     '^(?:pets?|dogs?|kids?) (?:insurance|clubs?)\\b',
     `${ROLE.source} (?:will|can|may) (?:see|read|review|check) (?:this|it|your|the)\\b`,
   ].join('|'),
@@ -483,7 +487,10 @@ const NOBODY: About = { people: [], things: [], bare: false }
 
 /** Whom a section is about, by its heading. */
 const headingAbout = (heading: string): About =>
-  MENTIONS_ROLE.test(subjectText(heading)) ? NOBODY : aboutOf(heading)
+  // "Contact: agent" says who the contact is.
+  !/^\s*contact\s*:/i.test(heading) && MENTIONS_ROLE.test(subjectText(heading))
+    ? NOBODY
+    : aboutOf(heading)
 
 interface FieldTexts {
   label: string
