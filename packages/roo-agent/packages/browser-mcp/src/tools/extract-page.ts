@@ -573,22 +573,122 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   interface ItemGroup {
     parent: Element
-    signature: string
+    /** Matches the items among the parent's children. */
+    selector: string
     items: Element[]
     score: number
   }
 
-  /** Groups a parent's children by tag+classes; groups of 3+ are item candidates. */
-  const siblingGroups = (parent: Element): Map<string, Element[]> => {
-    const groups = new Map<string, Element[]>()
-    for (const child of Array.from(parent.children)) {
+  /** Tags whose siblings are items of one list, whatever their classes. */
+  const ITEM_TAGS = new Set(['TR', 'LI', 'ARTICLE'])
+  const MAX_KINDS = 20
+  const isHeadingRow = (item: Element) => {
+    const cells = cellsOf(item)
+    return cells.length > 0 && cells.every((cell) => cell.tagName === 'TH')
+  }
+
+  /** Siblings with exactly the same tag and classes. */
+  interface Variant {
+    signature: string
+    items: Element[]
+    /** What the first of them holds; read only when it is needed. */
+    keys?: Set<string>
+  }
+  const keysOf = (variant: Variant): Set<string> => {
+    variant.keys ??= new Set(leavesOf(variant.items[0]).map(({ key }) => key))
+    return variant.keys
+  }
+  /** Whether both hold mostly the same fields, or the same cells of a table. */
+  const isAlike = (a: Variant, b: Variant): boolean => {
+    const [first, second] = [a.items[0], b.items[0]]
+    if (first.tagName === 'TR') {
+      if (isHeadingRow(first) !== isHeadingRow(second)) return false
+      const width = cellsOf(first).length
+      if (width > 0 && width === cellsOf(second).length) return true
+    }
+    const shared = [...keysOf(a)].filter((key) => keysOf(b).has(key)).length
+    const all = keysOf(a).size + keysOf(b).size - shared
+    return all > 0 && shared * 2 >= all
+  }
+  const isRelated = (a: Variant, b: Variant): boolean => {
+    const [first, second] = [a.items[0], b.items[0]]
+    if (first.tagName !== second.tagName) return false
+    if (ITEM_TAGS.has(first.tagName)) return true
+    // Classes in turn (odd, even) leave several items of each.
+    if (a.items.length > 1 && b.items.length > 1) return true
+    return Array.from(first.classList).some((name) =>
+      second.classList.contains(name),
+    )
+  }
+
+  /**
+   * A selector for the items among the parent's children: what they share,
+   * without the siblings that share it too, or else each way they are written.
+   */
+  const childSelector = (
+    siblings: Element[],
+    variants: Variant[],
+    items: Set<Element>,
+  ): string => {
+    const signatures = variants.map(({ signature }) => signature)
+    if (signatures.length === 1) return selectorForSignature(signatures[0])
+    const [tag, ...classes] = signatures[0].split('.')
+    const names = classes.filter((name) =>
+      signatures.every((each) => each.split('.').slice(1).includes(name)),
+    )
+    const shared = selectorForSignature([tag, ...names].join('.'))
+    const others = siblings.filter(
+      (each) => !items.has(each) && each.matches(shared),
+    )
+    if (others.length === 0) return shared
+    const listOf = (each: string[]) =>
+      [...new Set(each)].map(selectorForSignature).join(', ')
+    const choices = [
+      `${shared}:not(${listOf(others.map(signatureOf))})`,
+      `:is(${listOf(signatures)})`,
+    ]
+    const exact = choices.find((selector) =>
+      siblings.every((each) => each.matches(selector) === items.has(each)),
+    )
+    return exact ?? shared
+  }
+
+  /**
+   * Groups a parent's children into kinds of items; groups of 3+ are item
+   * candidates. Items of one kind often differ in a class (odd, first, sale,
+   * post-101), so siblings with other classes join when they hold the same.
+   */
+  const siblingGroups = (
+    parent: Element,
+  ): Array<Pick<ItemGroup, 'selector' | 'items'>> => {
+    const variants = new Map<string, Variant>()
+    const children = Array.from(parent.children)
+    for (const child of children) {
       if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
       const signature = signatureOf(child)
-      const group = groups.get(signature)
-      if (group) group.push(child)
-      else groups.set(signature, [child])
+      const variant = variants.get(signature)
+      if (variant) variant.items.push(child)
+      else variants.set(signature, { signature, items: [child] })
     }
-    return groups
+    const kinds: Variant[][] = []
+    const bySize = [...variants.values()].sort(
+      (a, b) => b.items.length - a.items.length,
+    )
+    for (const variant of bySize) {
+      const kind = kinds
+        .slice(0, MAX_KINDS)
+        .find(([main]) => isRelated(main, variant) && isAlike(main, variant))
+      if (kind) kind.push(variant)
+      else kinds.push([variant])
+    }
+    return kinds.flatMap((kind) => {
+      const members = new Set(kind.flatMap(({ items }) => items))
+      if (members.size < 3) return []
+      return {
+        selector: childSelector(children, kind, members),
+        items: children.filter((child) => members.has(child)),
+      }
+    })
   }
 
   /**
@@ -619,11 +719,10 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     for (const parent of [root, ...elements]) {
       if (SKIP_TAGS.has(parent.tagName.toUpperCase())) continue
       if (parent.children.length < 3) continue
-      for (const [signature, items] of siblingGroups(parent)) {
-        if (items.length < 3) continue
+      for (const { selector, items } of siblingGroups(parent)) {
         const score = scoreGroup(items)
         if (score > 0 && (!best || score > best.score)) {
-          best = { parent, signature, items, score }
+          best = { parent, selector, items, score }
         }
       }
     }
@@ -763,7 +862,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       header,
       rows: rows.slice(0, spec.maxRows),
       totalRows: rows.length,
-      source: `${cssPath(group.parent)} > ${selectorForSignature(group.signature)}`,
+      source: `${cssPath(group.parent)} > ${group.selector}`,
       fields,
     }
   }
@@ -776,7 +875,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       return {
         datasets: [],
         error:
-          'No repeated item structure found (needs 3+ sibling elements with the same tag and classes). Use mode="records" with an explicit itemSelector.',
+          'No repeated item structure found (needs 3+ sibling elements of the same kind). Use mode="records" with an explicit itemSelector.',
       }
     }
     return { datasets: [recordsFromGroup(best)] }
