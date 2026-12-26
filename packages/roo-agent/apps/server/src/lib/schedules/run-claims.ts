@@ -240,13 +240,13 @@ export class RunClaims {
   }
 
   /**
-   * Forgets the runs from before the clock was set back by a day or more. The
+   * Forgets the runs from before the clock was set back to an earlier day. The
    * same days and hours come again, and must not count as done.
    */
   async forgetFutureRuns(): Promise<void> {
     for (const slots of this.occurrences.values()) this.dropFuture(slots)
     for (const { id, daysRun } of await this.deps.jobs.list()) {
-      const past = daysRun?.filter(({ at }) => !this.isFuture(at))
+      const past = daysRun?.filter(({ at, day }) => !this.isFuture(at, day))
       if (past && past.length < (daysRun?.length ?? 0)) {
         await this.deps.jobs.setDaysRun(id, past)
       }
@@ -399,19 +399,24 @@ export class RunClaims {
     }
   }
 
-  private isFuture(at: number): boolean {
-    return at > this.now() + CLOCK_SET_BACK_MS
+  /** `day` can also be the name of an occurrence, which ends with its day. */
+  private isFuture(at: number, day: string): boolean {
+    if (at <= this.now() + CLOCK_SET_BACK_MS) return false
+    // Set back within today, which must not come twice.
+    const today = new Date(this.now()).toLocaleDateString('sv')
+    return !day.endsWith(today)
   }
 
   private dropFuture(slots: Map<string, Occurrence>): void {
     for (const [slot, { state, run }] of slots) {
-      if (state === 'done' && this.isFuture(run.startedAt)) slots.delete(slot)
+      if (state === 'done' && this.isFuture(run.startedAt, slot))
+        slots.delete(slot)
     }
   }
 
   private async daysRun(jobId: string): Promise<DayRun[]> {
     const job = await this.deps.jobs.get(jobId)
-    return (job?.daysRun ?? []).filter(({ at }) => !this.isFuture(at))
+    return (job?.daysRun ?? []).filter(({ at, day }) => !this.isFuture(at, day))
   }
 
   private async recordDay(

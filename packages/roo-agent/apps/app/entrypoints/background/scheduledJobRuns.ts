@@ -8,11 +8,12 @@ import {
 import {
   clearJobAlarm,
   createAlarmFromJob,
+  getNextScheduledTime,
   isDailyAlarmMisaligned,
   isTooFarAhead,
 } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
-import { localDay, localTimeOn } from '@/lib/schedules/localDay'
+import { localDay } from '@/lib/schedules/localDay'
 import { missedRunDue } from '@/lib/schedules/missedRun'
 import {
   clearRetryAlarms,
@@ -125,7 +126,11 @@ const JOB_ALARM_PREFIX = 'scheduled-job-'
 
 /** How often alarms are compared with the computer's clock and time zone. */
 const CLOCK_CHECK_MS = 30_000
-const DAY_MS = 24 * 60 * 60_000
+
+/** An alarm this late was missed: Roo was closed or the computer asleep. */
+const MISSED_MS = 2 * 60_000
+/** A missed run is left out when the next one comes this soon. */
+const SOON_MS = 30 * 60_000
 
 /** Alarms can go off a little late. */
 const WATCH_MARGIN_MS = 15_000
@@ -134,6 +139,16 @@ const WATCH_MARGIN_MS = 15_000
 function canWait(job: ScheduledJob, slot: string): boolean {
   const next = Date.now() + WATCH_DELAY_MINUTES * 60_000 + WATCH_MARGIN_MS
   return scheduledSlot(job, new Date(next)) === slot
+}
+
+/**
+ * Whether the next daily run is minutes away. One missed earlier is not made up
+ * for then: the task would run twice in a row, and the next one is on time.
+ */
+function isDueSoon(job: ScheduledJob, now: Date): boolean {
+  if (job.scheduleType !== 'daily' || !job.scheduleTime) return false
+  const next = getNextScheduledTime(job.scheduleTime, now)
+  return next - now.getTime() <= SOON_MS
 }
 
 /** The server could not be reached, so no run row could be written. */
@@ -431,6 +446,7 @@ export const scheduledJobRuns = async () => {
       // Re-arm from the local clock, not a fixed 24-hour period, so a
       // daylight-saving change does not move the run by an hour.
       await createAlarmFromJob(job).catch((error) => logError(error))
+      if (dueAt && isDueSoon(job, dueAt)) return
     }
     if (!claimed) return
 
@@ -668,31 +684,32 @@ export const scheduledJobRuns = async () => {
 
   /**
    * The time zone changed while a daily task's alarm was waiting. Sets it for
-   * the local time here, runs the task now if today's time was jumped over,
-   * and says so if a whole day was.
+   * the local time here. Runs the task now if today's time was jumped over, or
+   * if a run was missed, and says so if a whole day was jumped over.
    */
   const moveToLocalTime = async (job: ScheduledJob, now: Date) => {
     const time = job.scheduleTime
     const armed = await armedRun(job.id)
     if (!time || !armed) return
     await createAlarmFromJob(job)
-    // Asleep or closed for longer, so not because of the time zone.
-    const wasWaiting = armed.at > now.getTime() - DAY_MS
     const today = localDay(now)
-    const runToday =
-      armed.day <= today &&
-      now.getTime() >= localTimeOn(today, time) &&
-      slotClaims.claim(job, now)
-    if (armed.day < today && wasWaiting) {
-      const skipped = dailySlot(armed.day, time)
-      await reportSkippedDay(job, skipped, armed.at)
+    // The latest time that has come here, today or yesterday.
+    const slot = scheduledSlot(job, now)
+    const day = slot && slotDay(slot)
+    if (!slot || !day) return
+    // Its moment came, but nobody was there: not because of the time zone.
+    const missed = armed.at < now.getTime() - MISSED_MS
+    if (armed.day < today && !missed) {
+      await reportSkippedDay(job, dailySlot(armed.day, time), armed.at)
     }
-    if (!runToday) return
+    if (armed.day > day) return
+    if (day !== today && (!missed || isDueSoon(job, now))) return
+    if (!slotClaims.claim(job, now)) return
     // Not awaited: it can take hours.
     executeScheduledJob(job.id, {
       trigger: 'missed',
       dueAt: now,
-      slot: dailySlot(today, time),
+      slot,
       slotStart: armed.at,
     }).catch((error) => logError(error))
   }
