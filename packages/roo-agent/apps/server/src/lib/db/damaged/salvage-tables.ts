@@ -132,7 +132,7 @@ function hasMessages(row: readonly CellValue[]): boolean {
 }
 
 /** Column order as the damaged file stored it; it differs between versions. */
-export function storedColumns(createSql: string): TableColumn[] | null {
+function storedColumns(createSql: string): TableColumn[] | null {
   const memory = new Database(':memory:')
   try {
     memory.exec(createSql)
@@ -147,6 +147,26 @@ export function storedColumns(createSql: string): TableColumn[] | null {
   }
 }
 
+/**
+ * The columns of a table in the order the damaged file has them. When its
+ * definition is damaged too, the known order that is most like it.
+ */
+export function columnsOf(table: TargetTable, createSql: string) {
+  const names = new Set(table.layouts[0].map(({ name }) => name))
+  const stored = storedColumns(createSql)
+  if (stored?.every(({ name }) => names.has(name))) return stored
+  const placeOf = ({ name }: TableColumn) =>
+    createSql.search(new RegExp(`\\b${name}\\b`))
+  const inOrder = (layout: TableColumn[]) =>
+    layout.filter(
+      (column, i) => i > 0 && placeOf(layout[i - 1]) < placeOf(column),
+    ).length
+  return table.layouts.reduce((best, layout) =>
+    inOrder(layout) > inOrder(best) ? layout : best,
+  )
+}
+
+/** The name can be nonsense from the damaged file, so it is not put in the SQL. */
 function tableColumns(sqlite: Database, table: string) {
   const info = sqlite
     .query<
@@ -157,9 +177,9 @@ function tableColumns(sqlite: Database, table: string) {
         dflt_value: string | null
         pk: number
       },
-      []
-    >(`PRAGMA table_info("${table}")`)
-    .all()
+      [string]
+    >('SELECT name, type, "notnull", dflt_value, pk FROM pragma_table_info(?)')
+    .all(table)
   const key = info.filter((column) => column.pk > 0).map(({ name }) => name)
   return {
     key,

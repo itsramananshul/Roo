@@ -449,6 +449,77 @@ describe('a damaged database', () => {
     expect(count(db, 'memory_notes')).toBe(5)
   })
 
+  it.each([
+    ['a letter', 'x'],
+    ['a quote', '"'],
+    ['a zero byte', '\0'],
+  ])('is %s in the name of a table', (_, broken) => {
+    for (const table of ['conversations', 'memory_notes']) {
+      const { dbPath } = makeDatabase()
+      damageInList(dbPath, table, (file, row) =>
+        file.write(broken, row + 'table'.length + 6),
+      )
+      const db = open({ dbPath })
+      expect(chatIds(db)).toEqual(allChats())
+      expect(count(db, 'memory_notes')).toBe(5)
+    }
+  })
+
+  it('is the name of a table wherever it is written', () => {
+    const { dbPath } = makeDatabase()
+    damageInList(dbPath, 'conversations', (file, row) => {
+      file.write('x', row + 'tablecon'.length)
+      file.write('y', row + 'tableconversationscon'.length)
+    })
+    expect(chatIds(open({ dbPath }))).toEqual(allChats())
+  })
+
+  it('is an unreadable letter where the list says what and whose a table is', () => {
+    const table = 'remote_settings'
+    for (const at of [2, 'table'.length + 3, `table${table}`.length + 3]) {
+      const { dbPath } = makeDatabase({
+        change: (sqlite) =>
+          sqlite.exec(
+            "INSERT INTO remote_settings (id, enabled, updated_at) VALUES ('main', 0, 7)",
+          ),
+      })
+      damageInList(dbPath, table, (file, row) => {
+        file[row + at] = 0xd7
+      })
+      expect(count(open({ dbPath }), table)).toBe(1)
+    }
+  })
+
+  it.each([
+    ['a word', 'CREATE', 'CREXTE'],
+    ['a column', 'last_messaged_at', 'last_messagXd_at'],
+    ['a type', 'text', '(ext'],
+  ])('is %s in the definition of a table', (_, right, wrong) => {
+    // The two ways to make the tables put the columns in a different order.
+    for (const migrationsDir of [undefined, '/nowhere']) {
+      const { dbPath, dir } = makeDatabase({ migrationsDir })
+      damageInList(dbPath, 'conversations', (file, row) =>
+        file.write(wrong, file.indexOf(right, row)),
+      )
+      const db = open({ dbPath })
+      expect(keptFiles(dir)).toHaveLength(1)
+      expect(chatIds(db)).toEqual(allChats())
+      expect(count(db, 'memory_notes')).toBe(5)
+    }
+  })
+
+  it('is a column that a rule of the table needs', () => {
+    // SQLite finds this file fine for reading, and refuses it for writing.
+    const { dbPath, dir } = makeDatabase()
+    damageInList(dbPath, 'providers', (file, row) =>
+      file.write('context_windXw', file.indexOf('context_window', row)),
+    )
+    const db = open({ dbPath })
+    expect(keptFiles(dir)).toHaveLength(1)
+    expect(chatIds(db)).toEqual(allChats())
+    expect(count(db, 'memory_notes')).toBe(5)
+  })
+
   it('is a broken search index alone: the new one can be searched', () => {
     const { dbPath, dir } = makeDatabase()
     const index = pageOf(dbPath, 'memory_notes_fts_config')
@@ -793,12 +864,27 @@ describe('a database that is not damaged stays where it is', () => {
 
   it('has a table definition only a newer version understands', () => {
     const { dbPath, dir } = makeDatabase({
-      change: (sqlite) =>
-        sqlite.exec('CREATE TABLE later (id text /* from a newer version */)'),
+      change: (sqlite) => {
+        sqlite.exec('CREATE TABLE later (id text /* from a newer version */)')
+        sqlite.exec(
+          "INSERT INTO __drizzle_migrations (hash, created_at) VALUES ('later', 1999999999999)",
+        )
+      },
     })
     damage(dbPath, (file) => {
       const at = file.indexOf('/* from a newer version */')
       file.write('CHECK FUTURE (id) OPTIONAL', at)
+    })
+    expect(() => void open({ dbPath })).toThrow(/malformed database schema/)
+    expectUntouched(dir)
+  })
+
+  it('has a definition nobody understands and no list of migrations', () => {
+    const { dbPath, dir } = makeDatabase({
+      change: (sqlite) => sqlite.exec('DELETE FROM __drizzle_migrations'),
+    })
+    damage(dbPath, (file) => {
+      file.write('CREATE TABLX', file.indexOf('CREATE TABLE `memory_notes`'))
     })
     expect(() => void open({ dbPath })).toThrow(/malformed database schema/)
     expectUntouched(dir)
@@ -926,6 +1012,27 @@ function addChats(sqlite: Database, from: number, to: number): void {
 function onDisk(sqlite: Database): Buffer {
   sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
   return readFileSync(sqlite.filename)
+}
+
+/**
+ * Changes a table's row in the list of tables, and what is left of that row in
+ * unused places: only one of them counts, and a test can't see which.
+ */
+function damageInList(
+  dbPath: string,
+  table: string,
+  change: (file: Buffer, row: number) => void,
+): void {
+  damage(dbPath, (file) => {
+    const start = `table${table}${table}`
+    const rows: number[] = []
+    for (let at = file.indexOf(start); at >= 0; ) {
+      rows.push(at)
+      at = file.indexOf(start, at + 1)
+    }
+    expect(rows.length).toBeGreaterThan(0)
+    for (const row of rows) change(file, row)
+  })
 }
 
 /** Puts one page back to an older version. */
