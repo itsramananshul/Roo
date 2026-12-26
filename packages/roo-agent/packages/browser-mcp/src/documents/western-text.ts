@@ -8,6 +8,10 @@
  * to stand where German, French, Spanish, Portuguese, Italian, Dutch, English
  * or a Nordic language puts it. A single one that does not is enough to say
  * no: a visible gap is better than a wrong letter that looks right.
+ *
+ * Signs and lone letters prove nothing: "10 ½" is "10 Ω" in an old Mac file.
+ * They count only in a text that also has a clear letter in a normal word, or
+ * an apostrophe inside one as in "don’t": older files have neither there.
  */
 
 const LOWER = 'a-zß-öø-ÿ'
@@ -337,8 +341,57 @@ const PAIRS = new Set(
   ),
 )
 
+/** Quotes that fit prove that dashes and dots are right too, not numbers. */
+const QUOTES = '’‘“”„‚'
+const PUNCTUATION = `${QUOTES}–—…•`
+const APOSTROPHE = /^[a-z]’[a-z]/
+const IS_LETTER = new RegExp(`[${LETTER}]`)
+const LONGEST_HALF = 40
+const NORMAL_WORD = new RegExp(`^[${LETTER}][${LOWER}œ]{2,}$`)
+
 /** A word that may end a file in an accent, as in "un café". */
 const LAST_WORD = /(?<![\w%@$])[A-Z]?[a-z]{3,}$/
+
+/** Letters whose bytes are ÷ ≤ ≥ ± · ° ³ and the like in older files. */
+const SIGN_LETTERS = 'œûêáàñóòöúùøüßôõ'
+const WORD_ONSET =
+  '(?:[b-df-hj-np-tv-z]|[bcfgps]l|[bcdfgpt]r|s[cklmnptw]|[cpstw]h|[ps]?[kw][nr]|s[cpt][rl]|[st]hr|sch|[dt]w|s?qu)?[aeiouy]'
+const UNIT = '(?:[kcm]?[mg]|k?[NWVAJ]|mol|min|Pa|lb|ft|in|[slhC])'
+/** Places in a word where the letter may be a sign, as in "total÷count". */
+const MAYBE_SIGN = new RegExp(
+  [
+    `(?<=${START}[A-Za-z]*[aeiouyAEIOUY][a-z]*)[${SIGN_LETTERS}](?=${WORD_ONSET})`,
+    `(?<=${START}(?![Ff][üö]r|[Aa]ño|[Mm][áê]s|[Ss][ûø]r|[Ff]ør|[Tt]ôt|[NnHh]ær)[A-Za-z])[æ${SIGN_LETTERS}](?=[a-z]${END})`,
+    `(?<=${START}${UNIT})[${SIGN_LETTERS}](?=${UNIT}${END})`,
+    `(?<=${START}(?:sin|cos|tan|cot|sec|csc|arc[a-z]{3}))[${LOWER}]${END}`,
+  ].join('|'),
+  'y',
+)
+/** Beginnings and ends of words that no sign beside a word looks like. */
+const WORD_START = new RegExp(
+  [
+    `é[${LOWER}]{2}|êt(?:re|es)${END}|œuvr|œuf|îles?${END}`,
+    `öff|öpp|över(?![is])|öst(?:er|lig)|önsk|über|übrig(?!h)|üblich|übung`,
+    `änd|ähn|ält|även|ännu|ärz|äu[sß]|åpn|års?${END}|åter${END}|ålder|åbn`,
+    `ændr|ældre|ønsk|økon|øvre|øverst|østlig`,
+    `últ|únic[ao]s?${END}|útil(?:es)?${END}|árb|áreas?${END}|áng|ámbito|óptim|índic|íconos?${END}`,
+    `Änd|Ähn|Ält|Äpf|Öff|Öst(?:er|lig)|Öpp|Över(?![is])|Über|Übung|Übrig(?!h)`,
+    `Åbn|Åpn|Års?${END}|Åter${END}|Ønsk|Økon|Øvre|Øverst|Østlig`,
+    'É(?:cran|cri[rt]|cole|cono|l[ée]m|lect|tat|gal|qui[pv]|v[ée]n|diti|dite[rz]|nerg|norm[eé])',
+    `Árb|Áng|Ámbito|Áreas?${END}|Índic|Íconos?${END}|Óptim|Últ|Únic[ao]s?${END}|Œuvr`,
+  ].join('|'),
+  'y',
+)
+const WORD_END = new RegExp(
+  [
+    '(?<=[A-Za-z])[éèëêìßç]|(?<=j)[àö]',
+    `(?<=[äö][a-z]{0,3}|${START}[Hh]yv)ä|(?<=${START}(?:[Oo]cks|[Oo]gs|[Ää]nd))å`,
+    `(?<=[bcdns]i|${START}[Pp]as)ó|(?<=${START}(?:[Pp]u|[Pp]er|[Cc]i))ò`,
+    `(?<=${START}[Mm]en)[üú]|(?<=${START}[Ee]st|[dt]r)á|(?<=ch|n|ç)ã`,
+    `(?<=[a-z]{3}[lv]it|itt|ibert|[tdr]r|voil)à`,
+  ].join('|'),
+  'y',
+)
 
 interface Rule {
   isLetter: boolean
@@ -348,7 +401,6 @@ interface Rule {
 
 /** The rules by byte. */
 const RULE_OF: (Rule | undefined)[] = new Array(256)
-const NO_BREAK_SPACE = 0xa0
 const CHARACTERS = new TextDecoder('windows-1252').decode(
   Uint8Array.from({ length: 256 }, (_, byte) => byte),
 )
@@ -381,9 +433,10 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
   const cutAt = cutCharacterStart(bytes, text)
   const isClearlyUsed = new Uint8Array(256)
   const isDoubtful = new Uint8Array(256)
-  let hasClear = false
-  let hasClearLetter = false
-  let hasDoubtfulEnd = false
+  let hasQuote = false
+  let hasWord = false
+  let needsQuote = false
+  let needsWord = false
   let previousLetter = -2
 
   for (
@@ -404,25 +457,50 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
       }
       previousLetter = i
     }
-    if (i >= cutAt) {
-      hasDoubtfulEnd = true
-    } else if (isClear) {
-      isClearlyUsed[byte] = 1
-      hasClear = true
-      hasClearLetter ||= rule.isLetter
-    } else {
-      isDoubtful[byte] = 1
+    if (PUNCTUATION.includes(text[i])) {
+      needsQuote = true
+      if (!isClear || i >= cutAt || !QUOTES.includes(text[i])) continue
+      hasQuote = true
+      hasWord ||= APOSTROPHE.test(text.slice(i - 1, i + 2))
+      continue
     }
+    needsWord = true
+    if (!rule.isLetter || i >= cutAt) continue
+    const uses = isClear ? isClearlyUsed : isDoubtful
+    uses[byte] = 1
+    hasWord ||= isClear && isInNormalWord(text, i)
   }
 
-  if (hasDoubtfulEnd && !hasClear) return null
-  const isBacked = (byte: number) => {
-    if (RULE_OF[byte]?.isLetter) return isClearlyUsed[byte] === 1
-    return byte === NO_BREAK_SPACE ? hasClearLetter : hasClear
+  const hasProof = needsWord ? hasWord : hasQuote || !needsQuote
+  return hasProof && isEachBacked(isDoubtful, isClearlyUsed) ? text : null
+}
+
+/** Whether each doubtful letter also has a clear place in the text. */
+function isEachBacked(isDoubtful: Uint8Array, isClear: Uint8Array): boolean {
+  return isDoubtful.every((doubtful, byte) => !doubtful || isClear[byte] === 1)
+}
+
+/** Whether the letter there is a clear part of a word in small letters. */
+function isInNormalWord(text: string, index: number): boolean {
+  let start = index
+  let end = index + 1
+  const isLetter = (at: number) => IS_LETTER.test(text[at] ?? '')
+  while (index - start <= LONGEST_HALF && isLetter(start - 1)) start--
+  while (end - index <= LONGEST_HALF && isLetter(end)) end++
+  if (isLetter(start - 1) || isLetter(end)) return false
+  const word = text.slice(start, end)
+  if (!NORMAL_WORD.test(word)) return false
+  // "min≤x≤max" has the same sign twice.
+  const letter = text[index]
+  if (SIGN_LETTERS.includes(letter) && word.split(letter).length > 2) {
+    return false
   }
-  return isDoubtful.every((doubtful, byte) => !doubtful || isBacked(byte))
-    ? text
-    : null
+  if (/\d/.test(`${text[start - 1]}${text[end]}`)) return false
+  if (index === start) return fitsAt(WORD_START, text, index)
+  if (index === end - 1) {
+    return fitsAt(WORD_END, text, index) && !fitsAt(MAYBE_SIGN, text, index)
+  }
+  return !fitsAt(MAYBE_SIGN, text, index)
 }
 
 function fitsAt(place: RegExp, text: string, index: number): boolean {

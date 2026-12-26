@@ -315,6 +315,45 @@ describe('decodeText', () => {
     expect(decodeText(Buffer.from(text, 'latin1'))).toBe(visibleGaps(text))
   })
 
+  it.each([
+    ['old Mac, ohm', 'R1 = 10 \xbd'],
+    ['old Mac, floor', '1\xbc piso'],
+    ['old Mac, division', '8\xd64 = 2'],
+    ['old Mac, bullet', '\xa51 first step'],
+    ['old Mac, trademark', 'Amazon\xaa, Office 1\xaa'],
+    ['old Mac, dash between capitals', 'NASA\xd1ESA'],
+    ['old Mac, footnote', 'see note\xe0 on page 1'],
+    ['old Mac, unit', '5 kg\xe1m'],
+    ['old Mac, dots', '\xc9 and 1 more'],
+    ['old Mac, difference', '\xc6t = 5 ms'],
+    ['DOS, micrograms', '5 \xe6g, 5 \xe6l, 1 \xe6s, \xe6sec'],
+    ['DOS, floor', '1\xa7 1'],
+    ['DOS, division', 'a\xf6b, total\xf6count, 5 \xf6 1'],
+    ['DOS, at most', 'x \xf3 5, size\xf3limit'],
+    ['DOS, range', 'min\xf3x\xf3max'],
+    ['DOS, degrees before a word', '5 \xf8left, \xf8version'],
+    ['DOS, torque', '25 N\xfam, 18 lb\xfaft'],
+    ['old Mac, roughly', '\xc5text, \xd6version'],
+    ['DOS, number sign', 'N\xf8 12'],
+    ['DOS, cubic', '5 cm\xfc'],
+    ['DOS, yen and cent', '\xbe100, 5\xbd'],
+    ['DOS, angle', 'cos\xe9 = 0.5'],
+    ['Windows, nothing but signs', '20 \xb0C, \xbd cup, \xa9 2024'],
+  ])('leaves gaps instead of wrong signs: %s', (_name, text) => {
+    expect(decodeText(Buffer.from(text, 'latin1'))).toBe(visibleGaps(text))
+  })
+
+  it('reads signs next to a word with a clear accent', () => {
+    const text =
+      'Gr\xf6\xdfe: 5 m\xb2, 20 \xb0C, \xbd l, \xa7 5, 3 \xd7 4, CAF\xc9'
+    expect(decodeText(Buffer.from(text, 'latin1'))).toBe(text)
+  })
+
+  it('reads signs in English with an apostrophe inside a word', () => {
+    const text = Buffer.from('Don\x92t add \xbd cup at 20 \xb0C', 'latin1')
+    expect(decodeText(text)).toBe('Don’t add ½ cup at 20 °C')
+  })
+
   it('checks a long file to its end', () => {
     const french = 'd\xe9j\xe0 vu\n'.repeat(20_000)
     const mixed = `${french}wys\xb3a\xe6\n`
