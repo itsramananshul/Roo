@@ -9,7 +9,8 @@
  *
  * There is deliberately no timeout (owner policy): a command runs until it
  * exits or the caller's AbortSignal fires (the user pressing Stop), which
- * kills the whole process group, not just the shell.
+ * kills the whole process group, not just the shell, and the groups its
+ * processes made for themselves (`timeout` does).
  *
  * "Exits" means the command itself. A process it started in the background
  * (`server &`) inherits the output pipes and keeps them open after the shell
@@ -23,6 +24,10 @@
 
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import {
+  otherGroupsStartedBy,
+  signalGroups,
+} from '../../lib/process-tree/other-groups'
 import {
   type Leftovers,
   trackProcessTree,
@@ -265,7 +270,14 @@ export function runSandboxCommand(
     let drain: ReturnType<typeof setTimeout> | undefined
     const onAbort = () => {
       aborted = true
+      const otherGroups = child.pid ? otherGroupsStartedBy(child.pid) : []
+      // The shell first, or it would go on to its next command.
       tree.kill('SIGTERM')
+      signalGroups(otherGroups, 'SIGTERM')
+      if (otherGroups.length > 0) {
+        // Not cancelled when the call returns: they can outlive the shell.
+        setTimeout(() => signalGroups(otherGroups, 'SIGKILL'), KILL_GRACE_MS)
+      }
       // A process that ignores SIGTERM still has to stop when the user asks,
       // and one that cannot be reached must not hold up the answer.
       forceKill = setTimeout(
