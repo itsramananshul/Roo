@@ -97,7 +97,8 @@ Roo’s data folder is `~/Library/Application Support/Roo/data` on macOS and
 `%LOCALAPPDATA%\Roo\data` on Windows. It holds the database, tool output, a sandbox per
 conversation and the shared working folder for CLI agents. Downloaded installers and the
 last install log live in the adjacent `updates` folder. When you delete a conversation or
-memory note in the app, Roo removes it from the database.
+memory note in the app, Roo removes it from the database, together with the messages a CLI
+agent's session kept of that conversation in `agents/acp-sessions`.
 
 ## Build from source
 
