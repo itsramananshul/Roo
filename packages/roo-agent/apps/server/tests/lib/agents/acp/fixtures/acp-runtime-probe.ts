@@ -197,15 +197,22 @@ const alive = pids.filter((pid) => {
   }
 })
 const childTag = process.env.PROBE_CHILD
-const orphans = childTag
-  ? Bun.spawnSync(['pgrep', '-f', `sleep ${childTag}`])
-      .stdout.toString()
-      .trim()
-      .split('\n')
-      .filter(Boolean).length
-  : 0
-if (childTag) Bun.spawnSync(['pkill', '-f', `sleep ${childTag}`])
-for (const pid of pids) {
+const childLog = `${log}.children`
+// Only the children the fake agents reported, and only while that pid still is
+// such a child: never by name, which would reach other processes.
+const orphanPids = (existsSync(childLog) ? readFileSync(childLog, 'utf8') : '')
+  .trim()
+  .split('\n')
+  .filter(Boolean)
+  .map(Number)
+  .filter(
+    (pid) =>
+      Bun.spawnSync(['ps', '-o', 'command=', '-p', String(pid)])
+        .stdout.toString()
+        .trim() === `sleep ${childTag}`,
+  )
+const orphans = orphanPids.length
+for (const pid of [...pids, ...orphanPids]) {
   try {
     process.kill(pid, 'SIGKILL')
   } catch {
