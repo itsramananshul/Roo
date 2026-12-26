@@ -74,6 +74,30 @@ export async function saveOAuthProviderFromStatus({
   return provider
 }
 
+/** Asks the server to start a sign-in: an address to open, or a device code. */
+export async function requestServerAuth(
+  agentServerUrl: string,
+  providerType: ProviderType,
+): Promise<
+  { authorizationUrl: string } | { userCode: string; verificationUri: string }
+> {
+  const res = await fetch(`${agentServerUrl}/oauth/${providerType}/start`)
+  const { authorizationUrl, userCode, verificationUri, error } = (await res
+    .json()
+    .catch(() => ({}))) as {
+    authorizationUrl?: string
+    userCode?: string
+    verificationUri?: string
+    error?: string
+  }
+  if (!res.ok || error) {
+    throw new Error(error || `Server returned ${res.status}`)
+  }
+  if (authorizationUrl) return { authorizationUrl }
+  if (userCode && verificationUri) return { userCode, verificationUri }
+  throw new Error('Invalid response from server')
+}
+
 /** Coordinates OAuth launch, status polling, and local provider creation. */
 export function useOAuthProviderFlow(
   config: OAuthProviderFlowConfig,
@@ -170,39 +194,23 @@ export function useOAuthProviderFlow(
   }
 
   async function handleServerAuth(agentServerUrl: string) {
-    const res = await fetch(
-      `${agentServerUrl}/oauth/${config.providerType}/start`,
-    )
+    const start = await requestServerAuth(agentServerUrl, config.providerType)
 
-    if (res.headers.get('content-type')?.includes('application/json')) {
-      const data = (await res.json()) as {
-        userCode?: string
-        verificationUri?: string
-        error?: string
-      }
-
-      if (!res.ok || data.error) {
-        throw new Error(data.error || `Server returned ${res.status}`)
-      }
-      if (!data.userCode || !data.verificationUri) {
-        throw new Error('Invalid response from server')
-      }
-
-      window.open(data.verificationUri, '_blank')
+    if ('authorizationUrl' in start) {
+      window.open(start.authorizationUrl, '_blank')
       startPolling(signInBeforeRef.current)
-      setPendingDeviceCode({
-        userCode: data.userCode,
-        providerName: config.displayName,
-        verificationUri: data.verificationUri,
+      toast.info(`Authenticating with ${config.displayName}`, {
+        description: 'Complete the login in the opened tab.',
       })
       return
     }
 
-    if (!res.ok) throw new Error(`Server returned ${res.status}`)
-    window.open(res.url, '_blank')
+    window.open(start.verificationUri, '_blank')
     startPolling(signInBeforeRef.current)
-    toast.info(`Authenticating with ${config.displayName}`, {
-      description: 'Complete the login in the opened tab.',
+    setPendingDeviceCode({
+      userCode: start.userCode,
+      providerName: config.displayName,
+      verificationUri: start.verificationUri,
     })
   }
 

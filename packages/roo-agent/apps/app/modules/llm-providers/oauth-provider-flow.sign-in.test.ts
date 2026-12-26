@@ -51,7 +51,7 @@ describe('signing in to ChatGPT', () => {
     spyOn(globalThis, 'fetch').mockImplementation((async (url: string) =>
       url.endsWith('/status')
         ? Response.json({ provider: 'chatgpt-pro', ...stored })
-        : new Response('login page')) as never)
+        : Response.json({ authorizationUrl: 'https://auth.test/' })) as never)
     // Polling runs when the test says so, not every two seconds.
     spyOn(globalThis, 'setInterval').mockImplementation(((
       callback: () => Promise<void>,

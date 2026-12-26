@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it, mock } from 'bun:test'
+import { afterEach, beforeAll, describe, expect, it, mock } from 'bun:test'
 import * as _providerTemplates from '../../lib/llm-providers/providerTemplates'
 import type { LlmProviderConfig } from '../../lib/llm-providers/types'
 import type { OAuthProviderFlowConfig } from './oauth-provider-flow.hooks'
@@ -64,11 +64,46 @@ const chatgptConfig: OAuthProviderFlowConfig = {
 }
 
 let saveOAuthProviderFromStatus: typeof import('./oauth-provider-flow.hooks').saveOAuthProviderFromStatus
+let requestServerAuth: typeof import('./oauth-provider-flow.hooks').requestServerAuth
 
 beforeAll(async () => {
-  ;({ saveOAuthProviderFromStatus } = await import(
+  ;({ requestServerAuth, saveOAuthProviderFromStatus } = await import(
     './oauth-provider-flow.hooks'
   ))
+})
+
+describe('requestServerAuth', () => {
+  const realFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = realFetch
+  })
+  const answer = (response: Response) => {
+    globalThis.fetch = (async () => response) as unknown as typeof fetch
+    return requestServerAuth('http://127.0.0.1:9105', 'chatgpt-pro')
+  }
+
+  it('returns the address to open, or the device code to show', async () => {
+    const authorizationUrl = 'https://auth.example.test/authorize?state=1'
+    expect(await answer(Response.json({ authorizationUrl }))).toEqual({
+      authorizationUrl,
+    })
+    const code = { userCode: 'AB-12', verificationUri: 'https://x.test/device' }
+    expect(await answer(Response.json({ ...code, expiresIn: 900 }))).toEqual(
+      code,
+    )
+  })
+
+  it('reports why a sign-in could not start', async () => {
+    await expect(
+      answer(Response.json({ error: 'callback port busy' }, { status: 503 })),
+    ).rejects.toThrow('callback port busy')
+    await expect(answer(new Response('no', { status: 400 }))).rejects.toThrow(
+      'Server returned 400',
+    )
+    await expect(answer(Response.json({}))).rejects.toThrow(
+      'Invalid response from server',
+    )
+  })
 })
 
 describe('saveOAuthProviderFromStatus', () => {
