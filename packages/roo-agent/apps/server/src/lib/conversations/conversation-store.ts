@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { isUtf8 } from 'node:buffer'
+import { dirname } from 'node:path'
 import {
   type ChatAccessMode,
   ChatAccessModeSchema,
@@ -16,6 +18,9 @@ import {
   withSavedBy,
 } from '../../api/services/conversation-owners'
 import { getDb, type RooDatabase } from '../db'
+import { keepChatText } from '../db/damaged/kept-chat-text'
+import { tellAboutChat } from '../db/damaged/notice'
+import { parseStoredMessages } from '../db/damaged/stored-messages'
 import {
   type ConversationRow,
   conversationSummaries,
@@ -216,13 +221,11 @@ export class DbConversationStore implements ConversationStore {
   }
 
   async get(id: string): Promise<ConversationDetail | null> {
-    const row =
-      this.db
-        .select()
-        .from(conversations)
-        .where(eq(conversations.id, id))
-        .get() ?? null
-    return row ? toDetail(row) : null
+    const stored = this.read(id)
+    if (!stored) return null
+    // Told when it is opened, not only when Roo first saves over it.
+    this.tryToKeepDamagedText(stored)
+    return toDetail(stored.row)
   }
 
   async save(input: SaveConversationInput): Promise<ConversationSummary> {
@@ -270,12 +273,12 @@ export class DbConversationStore implements ConversationStore {
     return this.withWriteLock(async () => {
       const existing =
         this.db
-          .select()
+          .select(SUMMARY_COLUMNS)
           .from(conversations)
           .where(eq(conversations.id, id))
           .get() ?? null
       if (!existing) return null
-      const next: ConversationRow = {
+      const next: SummaryFields = {
         ...existing,
         providerId: target?.providerId ?? null,
         modelId: target?.modelId ?? null,
@@ -322,13 +325,10 @@ export class DbConversationStore implements ConversationStore {
 
   async fork(input: ForkConversationInput): Promise<ForkConversationResult> {
     return this.withWriteLock(async () => {
-      const source =
-        this.db
-          .select()
-          .from(conversations)
-          .where(eq(conversations.id, input.sourceId))
-          .get() ?? null
-      if (!source) return { ok: false, reason: 'source_not_found' } as const
+      const stored = this.read(input.sourceId)
+      if (!stored) return { ok: false, reason: 'source_not_found' } as const
+      this.tryToKeepDamagedText(stored)
+      const source = stored.row
       const sourceMessages = withMessageIds(source.messages)
       const anchor = resolveForkAnchor(
         sourceMessages,
@@ -418,14 +418,70 @@ export class DbConversationStore implements ConversationStore {
     }
   }
 
+  private read(id: string): StoredConversation | null {
+    const found = this.db
+      .select({
+        ...SUMMARY_COLUMNS,
+        text: sql<string>`${conversations.messages}`,
+      })
+      .from(conversations)
+      .where(eq(conversations.id, id))
+      .get()
+    if (!found) return null
+    const { text, ...summary } = found
+    const { messages, isBroken } = parseStoredMessages(text)
+    return {
+      row: { ...summary, messages },
+      isBroken,
+      // Where bytes were no text any more, SQLite's answer has this character.
+      mayBeDamaged: isBroken || text.includes('\uFFFD'),
+    }
+  }
+
+  /**
+   * Keeps the stored text of a damaged chat, once, and tells the user when
+   * messages are missing. Throws when that fails: whoever is about to write
+   * over the text must not do it then.
+   */
+  private keepDamagedText({ row, isBroken, mayBeDamaged }: StoredConversation) {
+    if (!mayBeDamaged) return
+    const bytes = this.db
+      .select({
+        bytes: sql<Uint8Array>`CAST(${conversations.messages} AS BLOB)`,
+      })
+      .from(conversations)
+      .where(eq(conversations.id, row.id))
+      .get()?.bytes
+    if (!bytes || (!isBroken && isUtf8(bytes))) return
+    const dbPath = this.db.$client.filename
+    const kept = keepChatText(dbPath, bytes)
+    if (!kept || !isBroken) return
+    try {
+      tellAboutChat(dirname(dbPath), kept)
+    } catch (error) {
+      logger.warn('Could not leave a message about a damaged chat', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
+  /** For when nothing is about to be written over the text. */
+  private tryToKeepDamagedText(stored: StoredConversation): void {
+    try {
+      this.keepDamagedText(stored)
+    } catch (error) {
+      logger.warn('Could not keep the text of a damaged chat', {
+        conversationId: stored.row.id,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  }
+
   private upsert(input: SaveConversationInput): ConversationSummary {
     const now = Date.now()
-    const existing =
-      this.db
-        .select()
-        .from(conversations)
-        .where(eq(conversations.id, input.id))
-        .get() ?? null
+    const stored = this.read(input.id)
+    if (stored) this.keepDamagedText(stored)
+    const existing = stored?.row
     const messages = existing
       ? withUnnamedMessages(existing, input)
       : input.messages
@@ -482,6 +538,14 @@ export class DbConversationStore implements ConversationStore {
     )
     return result
   }
+}
+
+interface StoredConversation {
+  row: ConversationRow
+  /** Some messages are missing in `row`, because the stored text is broken. */
+  isBroken: boolean
+  /** The text may not be what Roo once wrote; only its bytes can tell. */
+  mayBeDamaged: boolean
 }
 
 type SummaryFields = Omit<ConversationRow, 'messages'>

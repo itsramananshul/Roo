@@ -12,10 +12,10 @@ import {
   rmSync,
   statSync,
 } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { logger } from '../../logger'
 import { USUAL_LAYOUT } from './damage-check'
-import { realFile } from './swap-files'
+import { databaseName, realFile } from './swap-files'
 import { readWal } from './wal-file'
 
 /** SQLite keeps its log around 4 MB; a huge one is not worth a slow start. */
@@ -63,5 +63,5 @@ export function hasLostLog(dbPath: string): boolean {
 }
 
 function lostLogStart(dbPath: string): string {
-  return `${basename(dbPath, extname(dbPath))}-lost-log-`
+  return `${databaseName(dbPath)}-lost-log-`
 }

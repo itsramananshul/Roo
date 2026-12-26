@@ -31,6 +31,7 @@ import {
   pinServerConversation,
   SERVER_CONVERSATIONS_QUERY_KEY,
 } from '@/modules/conversations/conversations.hooks'
+import { DATABASE_NOTICE_QUERY_KEYS } from '@/modules/database-notice/database-notice'
 import {
   type AcpModelPreferences,
   persistAcpModelChoice,
@@ -1145,6 +1146,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       fetchConversation: async (id) => {
         await detachView()
         const saved = await fetchServerConversation(id)
+        // Reading a damaged chat leaves a message for the user.
+        void queryClient.invalidateQueries({
+          queryKey: DATABASE_NOTICE_QUERY_KEYS.all,
+        })
         if (saved) return saved
         // Never saved (incognito, a scheduled task) or not saved yet: show the
         // run while it is live.

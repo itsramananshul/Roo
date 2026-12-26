@@ -58,8 +58,10 @@ const { QueryClient, QueryClientProvider } = await import(
 const { toast } = await import('sonner')
 const { Toaster } = await import('@/components/ui/sonner')
 const { DatabaseNoticeToast } = await import('./DatabaseNoticeToast')
+const { DATABASE_NOTICE_QUERY_KEYS } = await import('./database-notice')
 
 const notice: DatabaseNotice = {
+  kind: 'replaced',
   id: 'a',
   keptFile: '/data/roo-damaged-2026-12-26-014530.sqlite',
   chats: 12,
@@ -187,6 +189,25 @@ describe('DatabaseNoticeToast', () => {
     await answer()
     for (let i = 0; i < 4; i++) await frame()
     expect(isShown()).toBe(false)
+  })
+
+  it('tells about a damaged chat as soon as it was opened', async () => {
+    stored = null
+    await open()
+    await answer()
+    // The server noticed it while it read the chat.
+    stored = { kind: 'chat', id: 'b', keptFile: '/data/roo-damaged-chat.txt' }
+    await act(
+      async () =>
+        void client.invalidateQueries({
+          queryKey: DATABASE_NOTICE_QUERY_KEYS.all,
+        }),
+    )
+    await answer()
+    await frame()
+    const text = message()?.textContent ?? ''
+    expect(text).toContain('Part of a chat was damaged')
+    expect(text).toContain('The old text is kept here:/data/roo-damaged-chat')
   })
 
   it('is told once: closing it tells the server and the other pages', async () => {

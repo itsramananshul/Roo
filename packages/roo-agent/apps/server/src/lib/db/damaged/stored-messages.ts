@@ -18,11 +18,28 @@ export function onUnreadableMessages(listener: () => void): void {
   report = listener
 }
 
-export function readStoredMessages(stored: string): UIMessage[] {
+/** The messages Roo can show, and whether some are missing among them. */
+export function parseStoredMessages(stored: string): {
+  messages: UIMessage[]
+  isBroken: boolean
+} {
   try {
-    return JSON.parse(stored) as UIMessage[]
+    const messages: unknown = JSON.parse(stored)
+    if (Array.isArray(messages) && messages.every(isMessage)) {
+      return { messages, isBroken: false }
+    }
   } catch {
-    report()
-    return wholeMessages(new TextEncoder().encode(stored)) as UIMessage[]
+    // The same as a text of another shape.
   }
+  report()
+  const whole = wholeMessages(new TextEncoder().encode(stored))
+  return { messages: whole as UIMessage[], isBroken: true }
+}
+
+export function readStoredMessages(stored: string): UIMessage[] {
+  return parseStoredMessages(stored).messages
+}
+
+function isMessage(value: unknown): value is UIMessage {
+  return Array.isArray((value as Partial<UIMessage> | null)?.parts)
 }
