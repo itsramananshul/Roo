@@ -92,7 +92,7 @@ export function formatFieldReadback(
 }
 
 function mismatchNote(field: FieldText, intended: string): string {
-  if (field.picker) {
+  if (field.picker && field.text) {
     return `This is what the field made of ${JSON.stringify(intended)}, for instance because a slider only stops at its own steps.`
   }
   if (onlyFormatted(field.text, intended)) {
