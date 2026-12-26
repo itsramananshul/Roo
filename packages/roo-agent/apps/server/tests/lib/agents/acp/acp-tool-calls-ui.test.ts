@@ -137,4 +137,66 @@ describe('ACP tool calls in the UI stream', () => {
       toolParts.map((part) => [part.type, part.toolCallId, part.state]),
     ).toEqual([['dynamic-tool', 'c3', 'output-available']])
   })
+
+  it('saves what a step returned, not its input', async () => {
+    const translator = new EventTranslator({ generateId: () => 'id' })
+    const update = (toolCallId: string, fields: Record<string, unknown>) => ({
+      type: 'tool_call',
+      tag: 'tool_call_update',
+      toolCallId,
+      title: 'tool call',
+      text: fields.status ? `tool call (${fields.status})` : 'tool call',
+      ...fields,
+    })
+    const command = { command: 'npm test', cwd: '/proj' }
+    const start = (toolCallId: string) => ({
+      type: 'tool_call',
+      tag: 'tool_call',
+      toolCallId,
+      title: 'npm test',
+      status: 'in_progress',
+      text: 'npm test (in_progress): npm test',
+      rawInput: command,
+    })
+    const events = [
+      start('early'),
+      update('early', {
+        content: [{ type: 'content', content: { type: 'text', text: 'ok' } }],
+      }),
+      update('early', { status: 'completed' }),
+      start('silent'),
+      update('silent', { status: 'completed' }),
+      start('failed'),
+      update('failed', { status: 'failed' }),
+    ]
+    const parts: unknown[] = [{ type: 'stream-start', warnings: [] }]
+    for (const event of events)
+      parts.push(...translator.translate(event as never))
+    parts.push({
+      type: 'finish',
+      finishReason: 'stop',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    })
+    const result = streamText({
+      model: v2ModelEmitting(parts) as never,
+      prompt: 'go',
+    })
+    let last: UIMessage | undefined
+    for await (const message of readUIMessageStream({
+      stream: result.toUIMessageStream(),
+    }))
+      last = message
+    const steps = (last?.parts ?? []).filter(
+      (part) => part.type === 'dynamic-tool',
+    )
+    expect(steps).toMatchObject([
+      { state: 'output-available', input: command, output: 'ok' },
+      { state: 'output-available', input: command, output: '' },
+      {
+        state: 'output-error',
+        input: command,
+        errorText: 'No error details were received.',
+      },
+    ])
+  })
 })
