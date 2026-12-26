@@ -21,6 +21,7 @@ import { CommanderError } from 'commander'
 import { loadServerConfig } from './config'
 import { installAiSdkWarningLogger } from './lib/ai-sdk-warnings'
 import { addLoopbackToNoProxy } from './lib/loopback-no-proxy'
+import { printError } from './lib/output-guard'
 import { isPortInUseError } from './lib/port-binding'
 import { logUnhandledRejection } from './lib/unhandled-rejection'
 import { Application } from './main'
@@ -33,7 +34,7 @@ addLoopbackToNoProxy()
 const configResult = loadServerConfig()
 
 if (!configResult.ok) {
-  console.error(configResult.error)
+  printError(configResult.error)
   process.exit(EXIT_CODES.GENERAL_ERROR)
 }
 
@@ -48,7 +49,7 @@ try {
   if (isPortInUseError(error)) {
     process.exit(EXIT_CODES.PORT_CONFLICT)
   }
-  console.error('Failed to start server:', error)
+  printError('Failed to start server:', error)
   process.exit(EXIT_CODES.GENERAL_ERROR)
 }
 

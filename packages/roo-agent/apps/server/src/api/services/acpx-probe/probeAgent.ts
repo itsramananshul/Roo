@@ -23,6 +23,7 @@ import {
 import { getDataDir } from '../../../lib/data-dir'
 import { expandHome } from '../../../lib/expand-home'
 import { logger } from '../../../lib/logger'
+import { guardOutput } from '../../../lib/output-guard'
 
 export interface ServerAcpxProbeInput {
   type: AcpAgentType
@@ -97,6 +98,7 @@ function resolveTimeout(requested?: number): number {
 export async function probeAcpAgent(
   input: ServerAcpxProbeInput,
 ): Promise<ServerAcpxProbeResult> {
+  guardOutput()
   const timeoutMs = resolveTimeout(input.timeoutMs)
 
   await prepareAcpSpawnCommand({
