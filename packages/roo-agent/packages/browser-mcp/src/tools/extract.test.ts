@@ -563,6 +563,78 @@ describe('extractInPage', () => {
     })
   })
 
+  describe('auto mode on items whose classes differ', () => {
+    const bounds = { maxRows: 100, maxCellChars: 100 }
+    const firstColumn = (html: string) => {
+      const page = `<html><body>${html}</body></html>`
+      const [records] = runExtract({ mode: 'auto', ...bounds }, page).datasets
+      const [again] = runExtract(
+        {
+          mode: 'records',
+          itemSelector: records.source,
+          fields: records.fields ?? {},
+          ...bounds,
+        },
+        page,
+      ).datasets
+      expect(again.rows).toEqual(records.rows)
+      return records.rows.map((row) => row[0])
+    }
+    const eight = [1, 2, 3, 4, 5, 6, 7, 8]
+    const items = eight.map((n) => `Item ${n}`)
+
+    it('keeps every row of a striped table and leaves its header out', () => {
+      const head = '<tr class="head"><th>Name</th><th>Price</th></tr>'
+      const rows = eight.map(
+        (n) =>
+          `<tr class="${n % 2 ? 'odd' : 'even'}"><td>Item ${n}</td><td>$${n}</td></tr>`,
+      )
+      expect(firstColumn(`<table>${head}${rows.join('')}</table>`)).toEqual(
+        items,
+      )
+    })
+
+    it('keeps the first, last and on-sale cards, but not another box', () => {
+      const extra = new Map([
+        [1, ' first'],
+        [4, ' sale'],
+        [8, ' last'],
+      ])
+      const cards = eight.map(
+        (n) =>
+          `<div class="card${extra.get(n) ?? ''}"><h3>Item ${n}</h3><span class="price">$${n}</span>${n === 4 ? '<s>$9</s>' : ''}</div>`,
+      )
+      const box =
+        '<div class="card signup"><p>Join us</p><button>Go</button></div>'
+      expect(firstColumn(`<main>${cards.join('')}${box}</main>`)).toEqual(items)
+    })
+
+    it('finds posts that each have a class of their own', () => {
+      const menu = ['Home', 'Blog', 'About', 'Contact']
+        .map((name) => `<a href="/${name}">${name}</a>`)
+        .join('')
+      const posts = eight.map(
+        (n) =>
+          `<article class="post-${n} post type-post"><h2>Item ${n}</h2><p>Text ${n}</p></article>`,
+      )
+      expect(
+        firstColumn(`<nav>${menu}</nav><main>${posts.join('')}</main>`),
+      ).toEqual(items)
+    })
+
+    it('keeps rows of different kinds apart', () => {
+      const stories = eight.map(
+        (n) =>
+          `<tr class="story"><td>${n}.</td><td></td><td class="title"><a href="/${n}">Item ${n}, a long title</a></td></tr>` +
+          `<tr><td colspan="2"></td><td class="info"><span class="score">${n} points</span></td></tr>` +
+          '<tr class="spacer"></tr>',
+      )
+      expect(firstColumn(`<table>${stories.join('')}</table>`)).toEqual(
+        eight.map((n) => `${n}.`),
+      )
+    })
+  })
+
   it('is deterministic', () => {
     const spec: ExtractSpec = { mode: 'auto', maxRows: 100, maxCellChars: 100 }
     expect(runExtract(spec)).toEqual(runExtract(spec))
