@@ -24,6 +24,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
 import { type DbHandle, openRooDatabase } from '../../../src/lib/db/client'
 import { readNotice } from '../../../src/lib/db/damaged/notice'
@@ -187,7 +188,8 @@ describe('a damaged database', () => {
     expect(readNotice(dir)).toMatchObject({
       chats: CHATS + 1,
       cutShort: 1,
-      complete: true,
+      // The rest of its pages belongs to nothing now.
+      complete: false,
     })
   })
 
@@ -315,6 +317,143 @@ describe('a damaged database', () => {
     damage(dbPath, (file) => randomise(file, (page - 1) * PAGE, PAGE))
 
     expect(chatIds(open({ dbPath }))).toEqual(['chat-3'])
+  })
+
+  it('an old version of a table page: the chats behind it come over', () => {
+    let old = Buffer.alloc(0)
+    const { dbPath, dir } = makeDatabase({
+      change: (sqlite) => {
+        old = onDisk(sqlite)
+        addChats(sqlite, CHATS, CHATS + 30)
+      },
+    })
+    // As after a power cut: this page is from before the new chats.
+    restorePage(dbPath, old, pageOf(dbPath, 'conversations'))
+    suspect(dbPath)
+
+    const db = open({ dbPath })
+    expect(chatIds(db)).toEqual(allChats(CHATS + 30))
+    expect(readNotice(dir)).toMatchObject({
+      chats: CHATS + 30,
+      complete: false,
+    })
+  })
+
+  it('the same on pages the file wrongly calls free', () => {
+    let old = Buffer.alloc(0)
+    const { dbPath } = makeDatabase({
+      change: (sqlite) => {
+        addChats(sqlite, 100, 140)
+        sqlite.exec("DELETE FROM conversations WHERE id LIKE 'chat-1__'")
+        old = onDisk(sqlite)
+        addChats(sqlite, CHATS, CHATS + 30)
+      },
+    })
+    // The list of free pages begins in the first page and goes on in another.
+    restorePage(dbPath, old, 1)
+    restorePage(dbPath, old, old.readUInt32BE(32))
+    restorePage(dbPath, old, pageOf(dbPath, 'conversations'))
+    suspect(dbPath)
+
+    expect(chatIds(open({ dbPath }))).toEqual(allChats(CHATS + 30))
+  })
+
+  it('says so when a chat is nowhere in the file any more', () => {
+    let old = Buffer.alloc(0)
+    const { dbPath, dir } = makeDatabase({
+      change: (sqlite) => {
+        old = onDisk(sqlite)
+        sqlite.exec(
+          `INSERT INTO conversations (id, messages, target_type, last_messaged_at, created_at, updated_at)
+           VALUES ('gone', '[]', 'browseros', 9999, 1, 1)`,
+        )
+      },
+    })
+    const page = pageWith(dbPath, 'gone[]')
+    restorePage(dbPath, old, page)
+    suspect(dbPath)
+
+    expect(chatIds(open({ dbPath }))).toEqual(allChats())
+    expect(readNotice(dir)).toMatchObject({ chats: CHATS, complete: false })
+  })
+
+  it('deleted chats and tasks stay deleted when the list of free pages is old', () => {
+    let old = Buffer.alloc(0)
+    const { dbPath } = makeDatabase({
+      change: (sqlite) => {
+        for (let job = 0; job < 200; job += 1) {
+          sqlite.exec(
+            `INSERT INTO scheduled_jobs (id, name, query, schedule_type, created_at, updated_at) VALUES ('old-${job}', 'Old', '${'do it '.repeat(20)}', 'daily', 1, 1)`,
+          )
+        }
+        old = onDisk(sqlite)
+        sqlite.exec("DELETE FROM scheduled_jobs WHERE id LIKE 'old-%'")
+        sqlite.exec(
+          'DELETE FROM conversations WHERE last_messaged_at BETWEEN 1005 AND 1030',
+        )
+      },
+    })
+    restorePage(dbPath, old, 1)
+    suspect(dbPath)
+
+    const db = open({ dbPath })
+    expect(chatIds(db)).toEqual(
+      allChats().filter((id) => {
+        const index = Number(id.slice('chat-'.length))
+        return index < 5 || index > 30
+      }),
+    )
+    expect(count(db, 'scheduled_jobs')).toBe(1)
+  })
+
+  it('is seen although a broken search index stops the check', () => {
+    const { dbPath } = makeDatabase()
+    const chats = pageOf(dbPath, 'conversations')
+    const index = pageOf(dbPath, 'memory_notes_fts_config')
+    damage(dbPath, (file) => {
+      randomise(file, (chats - 1) * PAGE, PAGE)
+      // No rows: the index has lost the number of its version.
+      file.fill(0, (index - 1) * PAGE + 3, (index - 1) * PAGE + 5)
+    })
+    suspect(dbPath)
+    expect(chatIds(open({ dbPath }))).toEqual(allChats())
+  })
+
+  it('a wrong letter in the list of tables: nothing is lost', () => {
+    const { dbPath } = makeDatabase()
+    // SQLite then misses the table that others belong to.
+    damage(dbPath, (file) => {
+      const at = file.indexOf('CREATE TABLE `memory_notes`')
+      expect(at).toBeGreaterThan(0)
+      file.write('CREATE TABLE `memory_nodes`', at)
+    })
+    const db = open({ dbPath })
+    expect(chatIds(db)).toEqual(allChats())
+    expect(count(db, 'memory_notes')).toBe(5)
+  })
+
+  it('is a broken search index alone: the new one can be searched', () => {
+    const { dbPath, dir } = makeDatabase()
+    const index = pageOf(dbPath, 'memory_notes_fts_config')
+    damage(dbPath, (file) =>
+      file.fill(0, (index - 1) * PAGE + 3, (index - 1) * PAGE + 5),
+    )
+    suspect(dbPath)
+    const db = open({ dbPath })
+    expect(keptFiles(dir)).toHaveLength(1)
+    expect(chatIds(db)).toEqual(allChats())
+    expect(searchNotes(db, 'note')).toBe(5)
+  })
+
+  it('leaves the new file to the same people as the old one', () => {
+    for (const mode of [0o600, 0o640]) {
+      const { dbPath } = makeDatabase()
+      damage(dbPath, (file) => file.fill(0x5a, 0, 100))
+      chmodSync(dbPath, mode)
+      open({ dbPath })
+      expect(lstatSync(dbPath).mode & 0o777).toBe(mode)
+      expect(lstatSync(`${dbPath}-wal`).mode & 0o777).toBe(mode)
+    }
   })
 
   it('does not start an interrupted run again', () => {
@@ -755,8 +894,33 @@ function open(options: { dbPath: string; usedBefore?: boolean }): DbHandle {
   return handle
 }
 
-function allChats(): string[] {
-  return Array.from({ length: CHATS }, (_, index) => `chat-${index}`).sort()
+function allChats(total = CHATS): string[] {
+  return Array.from({ length: total }, (_, index) => `chat-${index}`).sort()
+}
+
+function addChats(sqlite: Database, from: number, to: number): void {
+  const db = drizzle(sqlite)
+  for (let index = from; index < to; index += 1) {
+    db.insert(conversations).values(chatRow(index)).run()
+  }
+}
+
+/** The file as it is now. */
+function onDisk(sqlite: Database): Buffer {
+  sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  return readFileSync(sqlite.filename)
+}
+
+/** Puts one page back to an older version. */
+function restorePage(dbPath: string, old: Buffer, page: number): void {
+  damage(dbPath, (file) => {
+    old.copy(file, (page - 1) * PAGE, (page - 1) * PAGE, page * PAGE)
+  })
+}
+
+/** Makes the next start check the whole file, as after a failed query. */
+function suspect(dbPath: string): void {
+  writeFileSync(`${dbPath}.check-at-start`, '')
 }
 
 function chatIds({ db }: DbHandle): string[] {
