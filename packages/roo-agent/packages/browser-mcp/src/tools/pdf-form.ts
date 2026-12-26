@@ -102,10 +102,15 @@ function describeField(field: PDFField): PdfFieldInfo {
   return { ...base, type: 'unknown', value: null }
 }
 
-function truthy(value: PdfFieldValue): boolean {
+const CHECKED = ['true', 'yes', 'on', '1', 'x', 'checked']
+const UNCHECKED = ['false', 'no', 'off', '0', '', 'unchecked']
+
+/** Whether a value ticks a checkbox; undefined when it says neither. */
+function tickOf(value: PdfFieldValue): boolean | undefined {
   if (typeof value === 'boolean') return value
   const text = (Array.isArray(value) ? value[0] : value)?.trim().toLowerCase()
-  return ['true', 'yes', 'on', '1', 'x', 'checked'].includes(text ?? '')
+  if (CHECKED.includes(text ?? '')) return true
+  return UNCHECKED.includes(text ?? '') ? false : undefined
 }
 
 /** Sets one field; returns an error message instead of throwing so all problems are reported together. */
@@ -116,7 +121,11 @@ function setField(field: PDFField, value: PdfFieldValue): string | undefined {
     if (field instanceof PDFTextField) {
       field.setText(Array.isArray(value) ? value.join(', ') : String(value))
     } else if (field instanceof PDFCheckBox) {
-      if (truthy(value)) field.check()
+      const tick = tickOf(value)
+      if (tick === undefined) {
+        return `"${name}" is a checkbox: use true or false, not ${JSON.stringify(value)}.`
+      }
+      if (tick) field.check()
       else field.uncheck()
     } else if (field instanceof PDFRadioGroup) {
       const option = Array.isArray(value) ? value[0] : String(value)
