@@ -90,6 +90,14 @@ describe('the text of tables', () => {
     expect(withLineBreaks(text)).toBe('Ada\t555\na@example.com\nBob\t666')
   })
 
+  it('keeps cells apart that have lost their table', async () => {
+    const { text } = await extractDocument({
+      name: 'piece.html',
+      bytes: new TextEncoder().encode('<tr><td>Name</td><td>Ada</td></tr>'),
+    })
+    expect(text).toBe('Name\tAda')
+  })
+
   it('writes the columns of a page below each other', async () => {
     expect(
       await page(
