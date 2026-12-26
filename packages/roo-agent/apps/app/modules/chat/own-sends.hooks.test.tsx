@@ -54,6 +54,16 @@ afterEach(async () => {
   await chat.unmount()
 })
 
+/** What presses Retry in the notice about a message that was not sent. */
+function offeredRetry() {
+  const [failed] = toast.getToasts()
+  const action = failed && 'action' in failed ? failed.action : undefined
+  if (!action || typeof action !== 'object' || !('onClick' in action)) {
+    throw new Error('Nothing offers to retry')
+  }
+  return () => action.onClick({} as never)
+}
+
 /** Sends a message to an agent that keeps working on it. */
 async function startWork() {
   server.answer = holdReply
@@ -69,18 +79,29 @@ describe('the sends that are the user’s own', () => {
     await chat.run(() => session.steerMessage({ text: 'and this' }))
     expect(session.ownSends).toBe(2)
 
-    const [failed] = toast.getToasts()
-    const action = failed && 'action' in failed ? failed.action : undefined
-    if (!action || typeof action !== 'object' || !('onClick' in action)) {
-      throw new Error('Nothing offers to retry')
-    }
+    const retry = offeredRetry()
     server.refuseSteer = false
     server.requests.length = 0
-    await chat.run(() => action.onClick({} as never))
+    await chat.run(retry)
     expect(server.requests).toContain(
       `POST /chat/${session.conversationId}/steer`,
     )
     expect(session.ownSends).toBe(3)
+  })
+
+  it('leave out Retry on a message for a chat that is not open', async () => {
+    await startWork()
+    const written = session.conversationId
+    server.refuseSteer = true
+    await chat.run(() => session.steerMessage({ text: 'and this' }))
+    const retry = offeredRetry()
+    await chat.run(() => session.resetConversation())
+    expect(session.conversationId).not.toBe(written)
+    server.refuseSteer = false
+    server.requests.length = 0
+    await chat.run(retry)
+    expect(server.requests).toContain(`POST /chat/${written}/steer`)
+    expect(session.ownSends).toBe(2)
   })
 
   it.each(['card', 'bubbles'] as const)(
