@@ -27,6 +27,7 @@ import type { CreateAcpAgentInput } from '../../../../src/lib/agents/storage/acp
 let root: string
 let shellBin: string
 let installerBin: string
+let prefixedBin: string
 
 function fakeCli(dir: string, name: string, script: string) {
   const path = join(dir, name)
@@ -69,6 +70,21 @@ beforeAll(() => {
       'case "$1" in',
       '  --version) echo "\u001b[1mopencode v2.0\u001b[0m" ;;',
       '  --help) echo "Commands:"; echo "  acp   Start an ACP server" ;;',
+      'esac',
+    ].join('\n'),
+  )
+  // OpenCode 1.x lists its commands with the program name in front.
+  prefixedBin = join(root, 'prefixed-bin')
+  mkdirSync(prefixedBin)
+  fakeCli(
+    prefixedBin,
+    'opencode',
+    [
+      'case "$1" in',
+      '  --version) echo "1.19.6" ;;',
+      '  --help) echo "Commands:"',
+      '    echo "  opencode acp                 start ACP (Agent Client Protocol) server"',
+      '    echo "  opencode mcp                 manage MCP servers" ;;',
       'esac',
     ].join('\n'),
   )
@@ -174,22 +190,41 @@ describe.skipIf(process.platform === 'win32')('runProbeCommand', () => {
 describe('helpAdvertises', () => {
   it('matches flags exactly and subcommands at line start', () => {
     const help = 'Options:\n  --experimental-acp  ACP\n  --acp-port N\n'
-    expect(helpAdvertises(help, { kind: 'flag', flag: '--acp' })).toBe(false)
+    const acp = { kind: 'subcommand', name: 'acp' } as const
     expect(
-      helpAdvertises(help, { kind: 'flag', flag: '--experimental-acp' }),
-    ).toBe(true)
-    expect(
-      helpAdvertises('Commands:\n  acp  Start ACP\n', {
-        kind: 'subcommand',
-        name: 'acp',
-      }),
-    ).toBe(true)
-    expect(
-      helpAdvertises('Use acp for editors', {
-        kind: 'subcommand',
-        name: 'acp',
-      }),
+      helpAdvertises(help, { kind: 'flag', flag: '--acp' }, 'gemini'),
     ).toBe(false)
+    expect(
+      helpAdvertises(
+        help,
+        { kind: 'flag', flag: '--experimental-acp' },
+        'gemini',
+      ),
+    ).toBe(true)
+    expect(helpAdvertises('Commands:\n  acp  Start ACP\n', acp, 'goose')).toBe(
+      true,
+    )
+    expect(helpAdvertises('Use acp for editors', acp, 'goose')).toBe(false)
+  })
+
+  it('matches a subcommand listed after the program name', () => {
+    const acp = { kind: 'subcommand', name: 'acp' } as const
+    const help = (line: string) => `Commands:\n${line}\n`
+    expect(
+      helpAdvertises(
+        help('  opencode acp   start ACP server'),
+        acp,
+        'opencode',
+      ),
+    ).toBe(true)
+    // Another program's subcommand, a longer name and a nested one don't count.
+    for (const line of [
+      '  other acp      start ACP server',
+      '  opencode acp-debug   debug ACP',
+      '  opencode mcp acp     manage MCP servers',
+    ]) {
+      expect(helpAdvertises(help(line), acp, 'opencode')).toBe(false)
+    }
   })
 })
 
@@ -237,6 +272,30 @@ describe('detectInstalledClis', () => {
         command: `"${join(installerBin, 'opencode')}" acp`,
       },
     })
+  })
+
+  it('adds a CLI whose help puts the program name before each command', async () => {
+    const store = new MemoryStore()
+    const result = await scanAndAddAgents({
+      store,
+      detect: () =>
+        detectInstalledClis({
+          environment: {
+            ...environment(),
+            searchPath: prefixedBin,
+            launchPath: prefixedBin,
+          },
+        }),
+    })
+    expect(result.found).toEqual([
+      expect.objectContaining({
+        kind: 'opencode',
+        version: '1.19.6',
+        acpCommand: 'opencode acp',
+      }),
+    ])
+    expect(result.added.map((item) => item.name)).toEqual(['OpenCode'])
+    expect(store.agents[0]?.customConfig?.command).toBe('opencode acp')
   })
 })
 
