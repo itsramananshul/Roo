@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test'
+import { beforeEach, describe, expect, it } from 'bun:test'
 import { AGENT_LIMITS } from '@roo/shared/constants/limits'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { type ModelMessage, pruneMessages, type ToolResultPart } from 'ai'
@@ -260,6 +260,14 @@ describe('computeBudget: measured overhead of a fitted request', () => {
     })
   })
 
+  it('a full request is budgeted with its real size too', () => {
+    expect(computeBudget(128_000, undefined, 31_000)).toEqual({
+      contextWindow: 128_000,
+      threshold: 128_000 - COMPACTION_RESERVE_TOKENS,
+      overhead: 31_000,
+    })
+  })
+
   it('ignores a non-finite measurement', () => {
     expect(computeBudget(8_000, Number.NaN)).toEqual(computeBudget(8_000))
   })
@@ -314,6 +322,20 @@ describe('trimToolResultsToFit', () => {
       userMsg('总结网页'),
       assistantToolCall('read', {}),
       toolResult('read', repeat('页', 6_000)),
+    ]
+    const trimmed = trimToolResultsToFit(messages, 4_000, 0)
+    expect(estimateTotalTokens(trimmed, 0)).toBeLessThanOrEqual(4_000)
+    expect(estimateTotalTokens(trimmed, 0)).toBeGreaterThan(3_900)
+  })
+
+  it('cuts no more of a page snapshot than needed', () => {
+    const messages: ModelMessage[] = [
+      userMsg('compare the mice'),
+      assistantToolCall('snapshot', {}),
+      toolResult(
+        'snapshot',
+        repeat('- link "Mouse, USB-C" [ref=e12]\n', 1_000),
+      ),
     ]
     const trimmed = trimToolResultsToFit(messages, 4_000, 0)
     expect(estimateTotalTokens(trimmed, 0)).toBeLessThanOrEqual(4_000)
@@ -520,7 +542,37 @@ function pruneOnly(messages: ModelMessage[]): ModelMessage[] {
 describe('createCompactionPrepareStep: context retention', () => {
   const contextWindow = 200_000
   const { threshold, overhead } = computeBudget(contextWindow)
-  const prepareStep = createCompactionPrepareStep({ contextWindow })
+  // Every test is a chat of its own.
+  let prepareStep = createCompactionPrepareStep({ contextWindow })
+  beforeEach(() => {
+    prepareStep = createCompactionPrepareStep({ contextWindow })
+  })
+
+  it('starts a turn from how the provider counted the turn before', async () => {
+    const tools = { contextWindow: 128_000, fullRequestTokens: 30_000 }
+    const chat = createCompactionPrepareStep(tools)
+    const messages = buildBrowserConversation(12_000, 17)
+    const estimate = estimateTotalTokens(messages, 30_000)
+    expect(estimate).toBeLessThan(108_000)
+    expect((await chat({ messages, steps: NO_STEPS })).messages).toBe(messages)
+
+    // This provider counts a third more than the estimate.
+    const steps = [{ usage: { inputTokens: Math.ceil(estimate * 1.33) } }]
+    await chat({ messages, steps })
+    // However long the whole chat is, the latest part that fits is kept.
+    for (const earlier of [0, 200]) {
+      const next = [
+        ...buildBrowserConversation(12_000, earlier),
+        ...messages,
+        userMsg('Which was cheapest?'),
+      ]
+      const { messages: sent } = await chat({ messages: next, steps: NO_STEPS })
+      const tokens = estimateTotalTokens(sent, 30_000) * 1.33
+      expect(tokens).toBeLessThanOrEqual(108_000)
+      expect(tokens).toBeGreaterThan(90_000)
+      expect(sent.at(-1)).toEqual(next.at(-1) as ModelMessage)
+    }
+  })
 
   it('returns the pruned transcript when pruning alone fits, with no usage reported', async () => {
     const messages = buildLongRun()
@@ -814,10 +866,20 @@ describe('estimateTokens', () => {
 
   it('handles tool call input', () => {
     const msgs = [assistantToolCall('navigate', { url: 'https://example.com' })]
-    const expected = Math.ceil(
-      JSON.stringify({ url: 'https://example.com' }).length / 3,
-    )
-    expect(estimateTokens(msgs)).toBe(expected)
+    // A link is mostly punctuation: 29 characters, but more than 10 tokens.
+    expect(estimateTokens(msgs)).toBe(13)
+  })
+
+  // Counted with the o200k tokenizer of current OpenAI models.
+  it.each([
+    ['page snapshot', '- link "Mouse M185, USB-C" [ref=e12]\n', 15],
+    ['table', '| 2026-12-26 | $13.37 | 7 | OK |\n', 19],
+    ['Japanese', 'ワイヤレスマウス 送料無料 翌日配達', 12],
+    ['Chinese', '这个城市的历史可以追溯到两千多年前。', 14],
+  ])('never counts a %s far too low', (_kind, line, tokens) => {
+    const estimate = estimateTokens([userMsg(line.repeat(100))])
+    expect(estimate).toBeGreaterThan(tokens * 100 * 0.9)
+    expect(estimate).toBeLessThan(tokens * 100 * 1.5)
   })
 
   it('handles empty messages', () => {
