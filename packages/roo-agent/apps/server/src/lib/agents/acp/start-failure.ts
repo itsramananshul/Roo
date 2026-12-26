@@ -5,6 +5,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs'
+import { basename } from 'node:path'
 import { expandHome } from '../../expand-home'
 import { RooAgentError } from './roo-agent-error'
 
@@ -117,12 +118,45 @@ export function agentErrorLog(
   starting = isStartFailure(error),
 ): Record<string, unknown> {
   if (isOwnError(error)) return { error: error.message }
+  return withoutWords(
+    error,
+    starting
+      ? describeStartFailure(error, context)
+      : `${context.agentName} failed. Its own words are left out of the log.`,
+  )
+}
+
+/**
+ * The log fields where errors of an agent and of anything else arrive.
+ *
+ * An agent's error can get here as a plain error with nothing but its text,
+ * and a syntax error quotes what it could not read. So only an error of
+ * another kind, a bug of Roo's, keeps its words and its stack.
+ */
+export function anyErrorLog(error: unknown): Record<string, unknown> {
+  if (isOwnError(error) || comesFromAgent(error)) return agentErrorLog(error)
+  if (
+    !(error instanceof Error) ||
+    error instanceof SyntaxError ||
+    Object.getPrototypeOf(error) === Error.prototype
+  ) {
+    return withoutWords(
+      error,
+      'An error of no known kind. Its words are left out of the log.',
+    )
+  }
+  return { error: error.message, stack: error.stack }
+}
+
+/** The log fields that say what an error was without its message. */
+function withoutWords(
+  error: unknown,
+  sentence: string,
+): Record<string, unknown> {
   const chain = errorChain(error)
   const kind = chain.find((e) => e instanceof Error) as Error | undefined
   return {
-    error: starting
-      ? describeStartFailure(error, context)
-      : `${context.agentName} failed. Its own words are left out of the log.`,
+    error: sentence,
     kind: safeWord(kind?.name),
     code:
       safeWord(chain.find((e) => e.detailCode)?.detailCode) ??
@@ -130,6 +164,7 @@ export function agentErrorLog(
       // Why the system refused to start it, such as EACCES.
       safeWord(chain.findLast((e) => typeof e.code === 'string')?.code),
     exitCode: chain.find((e) => typeof e.exitCode === 'number')?.exitCode,
+    at: stackPlaces(kind),
   }
 }
 
@@ -148,14 +183,34 @@ export function signedOutMessage(
   return `${agentName} is signed out. Sign in to it in a terminal, then ${retry}.`
 }
 
-/** The log fields where errors of an agent and of anything else arrive. */
-export function anyErrorLog(error: unknown): Record<string, unknown> {
-  if (comesFromAgent(error)) return agentErrorLog(error)
-  return { error: error instanceof Error ? error.message : String(error) }
+/** A script, or Roo's own program once it is built into one file. */
+const SOURCE_FILE = /\.[cm]?[jt]sx?$|^(\/\$bunfs|[A-Z]:[\\/]~BUN)[\\/]/
+
+/**
+ * The file, line and column of each step of an error's stack. The message
+ * comes first in a stack and can look like a step, so it is cut off; a stack
+ * that does not start with the message is left out.
+ */
+function stackPlaces(error: Error | undefined): string[] | undefined {
+  const { message, stack } = error ?? {}
+  if (typeof message !== 'string' || typeof stack !== 'string') return undefined
+  const head = /^\w*(: )?/.exec(stack)?.[0] ?? ''
+  const steps = stack.slice(head.length + message.length)
+  if (
+    !stack.startsWith(message, head.length) ||
+    !/^(\n {4}at |$)/.test(steps)
+  ) {
+    return undefined
+  }
+  return steps.split('\n').flatMap((step) => {
+    const place = /^ {4}at (?:.*\()?(.+?)(:\d+:\d+)\)?$/.exec(step)
+    if (!place || !SOURCE_FILE.test(place[1])) return []
+    return [basename(place[1].replaceAll('\\', '/')) + place[2]]
+  })
 }
 
 /** Whether an error came out of a call to an agent. */
-export function comesFromAgent(error: unknown): boolean {
+function comesFromAgent(error: unknown): boolean {
   return (
     isStartFailure(error) ||
     errorChain(error).some(

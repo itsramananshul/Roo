@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { anyErrorLog, comesFromAgent } from './agents/acp/start-failure'
+import { anyErrorLog } from './agents/acp/start-failure'
 import { logger } from './logger'
 
 /**
@@ -13,12 +13,5 @@ import { logger } from './logger'
  * keep serving.
  */
 export function logUnhandledRejection(reason: unknown): void {
-  logger.error('Unhandled promise rejection', {
-    ...anyErrorLog(reason),
-    // A stack repeats the message.
-    stack:
-      reason instanceof Error && !comesFromAgent(reason)
-        ? reason.stack
-        : undefined,
-  })
+  logger.error('Unhandled promise rejection', anyErrorLog(reason))
 }
