@@ -25,7 +25,10 @@ import {
 } from './lib/data-dir'
 import { initializeDb } from './lib/db'
 import { identity } from './lib/identity'
-import { loadOrCreateInstallationId } from './lib/installation-id'
+import {
+  hasInstallationId,
+  loadOrCreateInstallationId,
+} from './lib/installation-id'
 import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
 import { isPortInUseError } from './lib/port-binding'
@@ -156,6 +159,8 @@ export class Application {
     initializeDb({
       dbPath: getDbPath(),
       resourcesDir: this.config.resourcesDir,
+      // The ID is written after the first successful start.
+      usedBefore: hasInstallationId(getDataDir()),
     })
 
     try {

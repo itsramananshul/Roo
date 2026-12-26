@@ -64,6 +64,7 @@ describe('Application.start', () => {
       expect(initializeDb).toHaveBeenCalledWith({
         dbPath: '/tmp/roo-test-state/db/roo.sqlite',
         resourcesDir: config.resourcesDir,
+        usedBefore: false,
       })
     } finally {
       if (originalRooDir === undefined) {

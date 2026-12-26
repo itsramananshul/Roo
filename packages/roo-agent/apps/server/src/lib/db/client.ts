@@ -12,6 +12,15 @@ import { type BunSQLiteDatabase, drizzle } from 'drizzle-orm/bun-sqlite'
 import { readMigrationFiles } from 'drizzle-orm/migrator'
 import { sql } from 'drizzle-orm/sql'
 import { logger } from '../logger'
+import { keepLostLog } from './damaged/lost-log'
+import {
+  finishReplacement,
+  noteDamage,
+  noteForNextStart,
+  type ReplaceOptions,
+  replaceIfDamaged,
+} from './damaged/replace-damaged-database'
+import { onUnreadableMessages } from './damaged/stored-messages'
 import * as schema from './schema'
 
 export type RooDatabase = BunSQLiteDatabase<typeof schema>
@@ -32,6 +41,8 @@ export interface OpenDbOptions {
   resourcesDir?: string
   migrationsDir?: string
   runMigrations?: boolean
+  /** Roo stored data here before, so an empty database file is a loss. */
+  usedBefore?: boolean
 }
 
 /** How long a write waits for another process's write to finish. */
@@ -40,6 +51,15 @@ const BUSY_TIMEOUT_MS = 5_000
 /** How long opening waits: another Roo may be updating the whole database. */
 const OPEN_TIMEOUT_MS = 30_000
 const OPEN_RETRY_MS = 20
+
+/** The list of applied migrations, as Drizzle's own migrator creates it. */
+const CREATE_MIGRATION_LIST = `
+        CREATE TABLE IF NOT EXISTS __drizzle_migrations (
+          id SERIAL PRIMARY KEY,
+          hash text NOT NULL,
+          created_at numeric
+        )
+      `
 
 const sourceMigrationsDir = fileURLToPath(
   new URL('./migrations', import.meta.url),
@@ -50,34 +70,102 @@ export function openRooDatabase(options: OpenDbOptions): DbHandle {
   const migrationsDir = resolveMigrationsDir(options)
   mkdirSync(dirname(options.dbPath), { recursive: true })
 
-  const sqlite = new BunDatabase(options.dbPath)
-  // Two Roos can share this file (a second install, or one still closing).
-  // SQLite's default is not to wait at all, so one write would fail the other.
-  sqlite.exec(`PRAGMA busy_timeout = ${OPEN_TIMEOUT_MS}`)
-  useWriteAheadLog(sqlite)
-  sqlite.exec('PRAGMA foreign_keys = ON')
-
-  const db = drizzle(sqlite, { schema })
-  if (options.runMigrations !== false) {
-    if (migrationsDir) {
-      applyMigrations(db, migrationsDir)
-    } else {
-      logger.warn(
-        'Drizzle migrations unavailable; bootstrapping current schema',
-        {
-          dbPath: options.dbPath,
-        },
-      )
-      bootstrapCurrentSchema(sqlite)
-    }
+  const { dbPath } = options
+  const replacing: ReplaceOptions = {
+    dbPath,
+    usedBefore: options.usedBefore,
+    migrationTimes: migrationsDir
+      ? readMigrationFiles({ migrationsFolder: migrationsDir }).map(
+          (migration) => migration.folderMillis,
+        )
+      : currentMigrationHistory.map((migration) => migration.createdAt),
+    createTables: (target, upTo) =>
+      createEmptySchema(target, migrationsDir, upTo),
+    createTablesOtherWay: bootstrapCurrentSchema,
   }
-  sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+  // Before anything opens the file for writing: SQLite changes a damaged
+  // database, and can delete its log, by opening and closing it.
+  const isNew = replaceIfDamaged(replacing)
+  if (!isNew) keepLostLog(dbPath)
+  let sqlite: BunDatabase
+  try {
+    sqlite = openAndUpdate(options, migrationsDir)
+  } catch (error) {
+    // Once per start: a new database that fails as well is not replaced again.
+    if (isNew || !replaceIfDamaged(replacing, error)) throw error
+    sqlite = openAndUpdate(options, migrationsDir)
+  }
+  finishReplacement({ dbPath, sqlite })
+  watchForDamage(sqlite, dbPath)
+  onUnreadableMessages(() =>
+    noteForNextStart(dbPath, 'The text of a chat is broken'),
+  )
 
   return {
-    path: options.dbPath,
+    path: dbPath,
     migrationsDir,
     sqlite,
-    db,
+    db: drizzle(sqlite, { schema }),
+  }
+}
+
+/** Opens the file for use and applies the migrations it lacks. */
+function openAndUpdate(
+  options: OpenDbOptions,
+  migrationsDir: string | null,
+): BunDatabase {
+  const sqlite = new BunDatabase(options.dbPath)
+  const tracked = trackStatements(sqlite)
+  try {
+    // Two Roos can share this file (a second install, or one still closing).
+    // SQLite's default is not to wait at all, so one write would fail the other.
+    sqlite.exec(`PRAGMA busy_timeout = ${OPEN_TIMEOUT_MS}`)
+    useWriteAheadLog(sqlite)
+    sqlite.exec('PRAGMA foreign_keys = ON')
+
+    if (options.runMigrations !== false) {
+      if (migrationsDir) {
+        applyMigrations(drizzle(sqlite, { schema }), migrationsDir)
+      } else {
+        logger.warn(
+          'Drizzle migrations unavailable; bootstrapping current schema',
+          {
+            dbPath: options.dbPath,
+          },
+        )
+        bootstrapCurrentSchema(sqlite)
+      }
+    }
+    sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
+    return sqlite
+  } catch (error) {
+    tracked.finalizeAll()
+    sqlite.close()
+    throw error
+  } finally {
+    tracked.stop()
+  }
+}
+
+/**
+ * Notes the statements made until `stop`. One that is not finalized keeps the
+ * file open after close(), and Windows can't move an open file.
+ */
+function trackStatements(sqlite: BunDatabase) {
+  const statements: Array<{ finalize: () => void }> = []
+  const { prepare } = sqlite
+  sqlite.prepare = ((...args: Parameters<typeof prepare>) => {
+    const statement = prepare.apply(sqlite, args)
+    statements.push(statement)
+    return statement
+  }) as typeof prepare
+  return {
+    finalizeAll: () => {
+      for (const statement of statements) statement.finalize()
+    },
+    stop: () => {
+      sqlite.prepare = prepare
+    },
   }
 }
 
@@ -120,13 +208,7 @@ function applyMigrations(db: RooDatabase, migrationsDir: string): void {
 
   db.transaction(
     (tx) => {
-      tx.run(sql`
-        CREATE TABLE IF NOT EXISTS __drizzle_migrations (
-          id SERIAL PRIMARY KEY,
-          hash text NOT NULL,
-          created_at numeric
-        )
-      `)
+      tx.run(sql.raw(CREATE_MIGRATION_LIST))
       for (const migration of pending()) {
         for (const statement of migration.sql) tx.run(sql.raw(statement))
         tx.run(
@@ -148,6 +230,62 @@ function lastMigrationTime(db: RooDatabase): number | null {
     sql`SELECT max(created_at) FROM __drizzle_migrations`,
   )
   return last?.[0] == null ? null : Number(last[0])
+}
+
+/**
+ * Creates Roo's tables as they were after migration `upTo` (all when null),
+ * with those migrations marked as applied. A later normal open runs the rest.
+ */
+function createEmptySchema(
+  sqlite: BunDatabase,
+  migrationsDir: string | null,
+  upTo: number | null,
+): void {
+  if (!migrationsDir) {
+    bootstrapCurrentSchema(sqlite)
+    return
+  }
+  sqlite.exec(CREATE_MIGRATION_LIST)
+  for (const migration of readMigrationFiles({
+    migrationsFolder: migrationsDir,
+  })) {
+    if (upTo !== null && migration.folderMillis > upTo) continue
+    for (const statement of migration.sql) sqlite.exec(statement)
+    sqlite
+      .query(
+        'INSERT INTO __drizzle_migrations ("hash", "created_at") VALUES (?, ?)',
+      )
+      .run(migration.hash, migration.folderMillis)
+  }
+}
+
+/**
+ * Damage in a page that startup does not read shows up in a later query. That
+ * query still fails, and the next start then checks and repairs the file.
+ */
+function watchForDamage(sqlite: BunDatabase, dbPath: string): void {
+  const watched = <Args extends unknown[], Result>(
+    call: (...args: Args) => Result,
+  ) => {
+    return (...args: Args): Result => {
+      try {
+        return call(...args)
+      } catch (error) {
+        noteDamage(dbPath, error)
+        throw error
+      }
+    }
+  }
+  const prepare = watched(sqlite.prepare.bind(sqlite))
+  // Drizzle runs every query through prepare().
+  sqlite.prepare = ((...args: Parameters<typeof prepare>) => {
+    const statement = prepare(...args)
+    statement.run = watched(statement.run.bind(statement))
+    statement.all = watched(statement.all.bind(statement))
+    statement.get = watched(statement.get.bind(statement))
+    statement.values = watched(statement.values.bind(statement))
+    return statement
+  }) as typeof sqlite.prepare
 }
 
 /** Resolves migrations from explicit test paths, packaged resources, or the source tree. */
