@@ -50,6 +50,30 @@ class P { static void Main() {
         if ($Ok) { Write-Host "PASS $Name" } else { Write-Host "FAIL $Name`n     $Line"; $script:failed++ }
     }
 
+    # The first start clears the logs of earlier versions, and only those.
+    $old = 'logs\launcher.log', 'logs\server.log', 'data\execution\roo-server.log', 'data\execution\roo-server.log.old',
+        'data\execution\browseros-server.log', 'data\execution\browseros-server.log.old'
+    $kept = 'logs\mine.log', 'data\execution\notes.log', 'data\db\roo.sqlite', 'updates\install.log', 'server.log'
+    function Set-Old([string[]]$Names) {
+        foreach ($name in $Names) {
+            New-Item -ItemType Directory -Force (Split-Path "$root\data\$name") | Out-Null
+            [IO.File]::WriteAllText("$root\data\$name", 'OLD')
+        }
+    }
+    function Get-Old([string[]]$Names) {
+        @($Names | Where-Object { (Test-Path "$root\data\$_") -and [IO.File]::ReadAllText("$root\data\$_").Contains('OLD') })
+    }
+    Set-Old ($old + $kept)
+    $held = [IO.File]::Open("$root\data\logs\server.log", 'Open', 'Read', 'ReadWrite')
+    try { [void](Start-Roo '') } finally { $held.Dispose() }
+    Check 'a log in use is tried again on the next start' ((Get-Old $old) -contains 'logs\server.log') ((Get-Old $old) -join ', ')
+    [void](Start-Roo '')
+    Check 'old logs are cleared' ((Get-Old $old).Count -eq 0) ((Get-Old $old) -join ', ')
+    Check 'other files are kept' ((Get-Old $kept).Count -eq $kept.Count) ((Get-Old $kept) -join ', ')
+    Set-Old $old
+    [void](Start-Roo '')
+    Check 'old logs are cleared only once' ((Get-Old $old).Count -eq $old.Count) ((Get-Old $old) -join ', ')
+
     $common = "--user-data-dir=`"$root\data\profile`" --profile-directory=`"Profile 2`""
     foreach ($running in $false, $true) {
         $state = if ($running) { 'Roo open' } else { 'Roo closed' }

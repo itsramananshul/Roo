@@ -908,6 +908,68 @@ const cases = {
     await roo.started()
     assert.deepEqual(roo.restores(), [false])
   },
+  async 'the first start after the update clears the old logs, once'(roo) {
+    const old = [
+      'logs/launcher.log', 'logs/server.log',
+      'data/execution/roo-server.log', 'data/execution/roo-server.log.old',
+      'data/execution/browseros-server.log', 'data/execution/browseros-server.log.old',
+    ]
+    const kept = [
+      'logs/mine.log', 'logs/server.log.txt', 'data/execution/notes.log', 'data/db/roo.sqlite',
+      'data/agents/acp-sessions/s1.log', 'profile/Default/Preferences', 'updates/install.log', 'server.log',
+    ]
+    const file = name => path.join(roo.data, name)
+    const holdsOld = name => existsSync(file(name)) && readFileSync(file(name), 'utf8').includes('OLD')
+    const fill = names => {
+      for (const name of names) {
+        mkdirSync(path.dirname(file(name)), { recursive: true })
+        writeFileSync(file(name), 'OLD')
+      }
+    }
+    fill([...old, ...kept])
+    // A log that cannot be cleared must not stop Roo, and is tried again.
+    chmodSync(file('data/execution'), 0o500)
+    roo.open()
+    await roo.started()
+    chmodSync(file('data/execution'), 0o700)
+    assert.deepEqual(old.filter(holdsOld), old.slice(2))
+    await roo.quitBrowser()
+    await until('the server to stop', () => roo.alive('server').length === 0, 8000)
+    await until('the launcher to finish', () => !roo.launchers.some(child => isAlive(child.pid)))
+
+    roo.open()
+    await roo.started()
+    assert.deepEqual(old.filter(holdsOld), [])
+    assert.deepEqual(kept.filter(holdsOld), kept)
+    assert.match(readFileSync(file('logs/launcher.log'), 'utf8'), /cleared the logs/)
+    await roo.quitBrowser()
+    await until('the server to stop', () => roo.alive('server').length === 0, 8000)
+    await until('the launcher to finish', () => !roo.launchers.some(child => isAlive(child.pid)))
+
+    fill(old)
+    roo.open()
+    await roo.started()
+    assert.deepEqual(old.filter(holdsOld), old)
+  },
+  async 'the old logs wait while another profile uses them'(roo) {
+    const marker = path.join(roo.data, 'old-logs-cleared')
+    const log = path.join(roo.data, 'logs/server.log')
+    writeFileSync(marker, '')
+    roo.open({ ROO_PROFILE_DIR: path.join(roo.data, 'profile2') })
+    await roo.started()
+    rmSync(marker)
+    writeFileSync(log, 'OLD')
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    assert.match(readFileSync(log, 'utf8'), /OLD/)
+    assert.ok(!existsSync(marker))
+    for (const pid of roo.alive('browser')) await roo.quitBrowser(pid)
+    await until('the launchers to finish', () => !roo.launchers.some(child => isAlive(child.pid)))
+    roo.open()
+    await until('the third server', () => roo.servedPorts().length === 3)
+    assert.doesNotMatch(readFileSync(log, 'utf8'), /OLD/)
+    assert.ok(existsSync(marker))
+  },
 }
 // From before the first launch has started its browser until after its server is up.
 for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
