@@ -867,9 +867,14 @@ export class AcpAgentRuntime {
     options: { discardPersistentState?: boolean } = {},
   ): Promise<boolean> {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
-    const session = this.sessions.get(sessionKey)
     try {
-      if (!session) return false
+      const warming = this.warming.get(sessionKey)
+      if (warming) {
+        this.abandonSetup(sessionKey, warming)
+        await boundedBy(warming.done, this.cancelGraceMs)
+      }
+      const session = this.sessions.get(sessionKey)
+      if (!session) return warming !== undefined
       this.sessions.delete(sessionKey)
       clearIdleTimer(session)
       await session.provider.close('close', options)
@@ -1161,6 +1166,7 @@ export class AcpAgentRuntime {
       if (outcome.kind === 'stopped' || setup?.abandoned) {
         // The turn that asked for it was stopped while the CLI started, and a
         // newer message may already be starting its own process.
+        givenUp.abort(new Error('Roo stopped starting this ACP agent'))
         await this.stopProvider(provider, pids, 'abandoned')
         throw new DOMException('ACP setup was stopped', 'AbortError')
       }
