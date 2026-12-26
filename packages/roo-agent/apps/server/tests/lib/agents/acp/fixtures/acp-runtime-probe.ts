@@ -27,9 +27,18 @@
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
+ * `PROBE_WINDOWS` makes the runtime believe it is on Windows from the moment a
+ * turn is stopped, with a stand-in `taskkill` first on PATH: `taskkills` lists
+ * what it was called with, and it ends only the pid it was given.
  */
 
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
@@ -43,6 +52,15 @@ const env = (name: string, fallback: number) =>
   Number(process.env[name] ?? fallback)
 const dir = mkdtempSync(join(tmpdir(), 'roo-acp-probe-'))
 const log = join(dir, 'agent.log')
+const taskkillLog = join(dir, 'taskkill.log')
+if (process.env.PROBE_WINDOWS) {
+  writeFileSync(
+    join(dir, 'taskkill'),
+    `#!/bin/sh\necho "$@" >> '${taskkillLog}'\nkill -9 "$4"\n`,
+    { mode: 0o755 },
+  )
+  process.env.PATH = `${dir}:${process.env.PATH}`
+}
 const runtime = new AcpAgentRuntime({
   serverPort: 1,
   rooDir: dir,
@@ -108,6 +126,9 @@ async function turn(
   let stopped: Promise<unknown> | undefined
   if (options.abortAfterMs !== undefined) {
     setTimeout(() => {
+      if (process.env.PROBE_WINDOWS) {
+        Object.defineProperty(process, 'platform', { value: 'win32' })
+      }
       controller.abort()
       if (options.stop) stopped = reader?.cancel('stop')
     }, options.abortAfterMs)
@@ -219,8 +240,17 @@ for (const pid of [...pids, ...orphanPids]) {
     // Already gone.
   }
 }
+const taskkills = (
+  existsSync(taskkillLog) ? readFileSync(taskkillLog, 'utf8') : ''
+)
+  .split('\n')
+  .filter(Boolean)
+  .map((call) => {
+    const pid = Number(call.split(' ').at(-1))
+    return call.replace(String(pid), pids.includes(pid) ? '<agent>' : '<other>')
+  })
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)
