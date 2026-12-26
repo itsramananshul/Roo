@@ -1,7 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { frameContent } from '../snapshot/content'
-import type { RefEntry } from '../snapshot/refs'
-import { fetchAxTree } from './ax-tree'
+import { nodeAtPlace } from '../snapshot/content'
+import type { RefEntry, RefPlace } from '../snapshot/refs'
+import { fetchAxTree, fetchMarkup } from './ax-tree'
 
 export interface ResolvedElement {
   session: ProtocolApi
@@ -12,8 +12,8 @@ export interface ResolvedElement {
  * Resolves a ref to a live element via two tiers: trust the cached backendNodeId, and when the
  * page took that node out, look for the one that replaced it. A page may have redrawn a list with
  * a row more or less, and then the "Delete" at the old position belongs to someone else. So the
- * replacement is only taken when the frame still shows exactly what the snapshot showed; anything
- * else needs a new snapshot. Mutates `entry.backendNodeId` to refresh the cache on a re-query.
+ * replacement is only taken when it is certain (see content.ts); anything else needs a new
+ * snapshot. Mutates `entry.backendNodeId` to refresh the cache on a re-query.
  */
 export async function resolveRefEntry(
   session: ProtocolApi,
@@ -24,11 +24,8 @@ export async function resolveRefEntry(
     return { session, backendNodeId: entry.backendNodeId }
   }
 
-  const content = frameContent(await fetchAxTree(session, axParams))
   const fresh =
-    entry.place && content.digest === entry.place.content
-      ? content.nodes[entry.place.index]?.backendDOMNodeId
-      : undefined
+    entry.place && (await findReplacement(session, entry.place, axParams))
   if (fresh === undefined) {
     throw new Error(
       `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
@@ -36,6 +33,17 @@ export async function resolveRefEntry(
   }
   entry.backendNodeId = fresh
   return { session, backendNodeId: fresh }
+}
+
+async function findReplacement(
+  session: ProtocolApi,
+  place: RefPlace,
+  axParams: { frameId?: string },
+): Promise<number | undefined> {
+  // The markup last: if it is the old one, so was the tree just before it.
+  const tree = await fetchAxTree(session, axParams)
+  const markup = await fetchMarkup(session, axParams)
+  return nodeAtPlace({ tree, markup }, place)?.backendDOMNodeId
 }
 
 /**
