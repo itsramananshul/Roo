@@ -765,7 +765,9 @@ function actFailure(
   if (value.error === 'stale') return staleText(ref, value)
   if (value.refused === 'secure') return SECURE_FIELD_MESSAGE
   if (value.error === 'ax') {
-    return `Could not ${args.action} ${what}: ${axErrorText(value.code)}. Nothing was done.`
+    // -25200 and -25204 do not say whether the app acted on it.
+    const unsure = value.code === -25200 || value.code === -25204
+    return `Could not ${args.action} ${what}: ${axErrorText(value.code)}. ${unsure ? 'Call tree to check whether it had an effect.' : 'Nothing was done.'}`
   }
   if (value.error === 'no-frame') {
     return `${what} has no on-screen frame to ${args.action}. Nothing was done.`
@@ -813,7 +815,11 @@ async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
   if (!out.ok) return fail(failureText(out))
   const failure = actFailure(kit, args.ref, target, out.value)
   if (failure) return fail(failure)
-  return ok(describeAct(args, args.ref, target, out.value) + allowed.note)
+  return ok(
+    describeAct(args, args.ref, target, out.value) +
+      allowed.note +
+      unansweredNote(out.value),
+  )
 }
 
 type KeySpec = { code?: number; char?: string; modifiers: string[] }
@@ -964,7 +970,9 @@ async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
     )
   if (typeof value.error === 'string')
     return fail(`mac_apps menu failed: ${value.error}.`)
-  return ok(`Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}.`)
+  return ok(
+    `Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}${unansweredNote(value)}.`,
+  )
 }
 
 /** Longest a single wait_for call watches before handing back to the agent. */
@@ -1045,6 +1053,13 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
       )
     }
   }
+}
+
+/** For a press the app received but did not answer in time. */
+function unansweredNote(value: Record<string, unknown>): string {
+  return value.unanswered === true
+    ? ' (the app has not answered yet, often because this opened a dialog; call tree to check before doing it again)'
+    : ''
 }
 
 function describeAct(

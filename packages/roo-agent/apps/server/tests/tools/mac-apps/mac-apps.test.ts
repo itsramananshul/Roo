@@ -805,6 +805,22 @@ describe('runMacApps refusals', () => {
     expect(result.text).toContain('Nothing was clicked')
   })
 
+  it('tells the agent to look before repeating an unanswered press', async () => {
+    const { ctx, refOf } = await withTree()
+    const unanswered = { ...ctx }
+    unanswered.run = async () => ({
+      ok: true,
+      value: { did: 'AXPress', unanswered: true },
+    })
+    const result = await runMacApps(
+      input({ action: 'press', ref: refOf('Button "Cancel"') }),
+      unanswered,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.text).toContain('Pressed Button "Cancel"')
+    expect(result.text).toContain('call tree to check before doing it again')
+  })
+
   it('returns the exact permission steps', async () => {
     const denied = fakeRunner(
       () => ({ ok: false, kind: 'accessibility' }) as ScriptOutcome,

@@ -106,3 +106,57 @@ describe('clicking a listed element', () => {
     },
   )
 })
+
+describe('pressing something that opens a dialog', () => {
+  // The app is still inside the press, so macOS gives up waiting (-25204).
+  const UNANSWERED = -25204
+
+  it('does not click a button it already pressed', () => {
+    const mac = fakeMac([
+      { pid: 1, name: 'Mail', windows: [archive(UNANSWERED)] },
+    ])
+    expect(
+      mac.run(act('press', 'Mail', [0], 'AXButton', 'Archive')),
+    ).toMatchObject({ did: 'AXPress', unanswered: true })
+    expect(mac.log).toEqual(['AXPress Archive'])
+  })
+
+  it('still clicks an element that has no press action', () => {
+    const mac = fakeMac([{ pid: 1, name: 'Mail', windows: [archive(-25206)] }])
+    expect(
+      mac.run(act('press', 'Mail', [0], 'AXButton', 'Archive')),
+    ).toMatchObject({ did: 'click' })
+    expect(mac.log).toEqual(['AXPress Archive', 'mouse down 120,110'])
+  })
+
+  it('does not report a chosen tab or menu item as failed', () => {
+    const tab = element('AXRadioButton', 'All', [0, 0, 9, 9], [], UNANSWERED)
+    const item = element('AXMenuItem', 'Print…', [0, 0, 0, 0], [], UNANSWERED)
+    const mac = fakeMac([
+      {
+        pid: 1,
+        name: 'Mail',
+        windows: [element('AXWindow', 'Mail', [0, 0, 500, 400], [tab])],
+        menubar: element(
+          'AXMenuBar',
+          '',
+          [0, 0, 0, 0],
+          [
+            element(
+              'AXMenuBarItem',
+              'File',
+              [0, 0, 0, 0],
+              [element('AXMenu', '', [0, 0, 0, 0], [item])],
+            ),
+          ],
+        ),
+      },
+    ])
+    expect(
+      mac.run(act('select', 'Mail', [0], 'AXRadioButton', 'All')),
+    ).toMatchObject({ did: 'AXPress', unanswered: true })
+    expect(
+      mac.run({ mode: 'menu', pid: 1, path: ['File', 'Print…'] }),
+    ).toMatchObject({ did: 'menu', unanswered: true })
+  })
+})
