@@ -275,6 +275,69 @@ describe('executeTool returns when the page main thread stays busy', () => {
   })
 })
 
+describe('a hold after the work is done never asks for the same call again', () => {
+  const saved = { ...pageHoldGuard }
+  afterEach(() => {
+    Object.assign(pageHoldGuard, saved)
+  })
+
+  /** Clicks once per call; the look at the page after it never answers. */
+  function clickedPage() {
+    pageHoldGuard.busyProbeAfterMs = 10
+    pageHoldGuard.busyGraceMs = 60
+    pageHoldGuard.dialogGraceMs = 60
+    pageHoldGuard.navigationGraceMs = 60
+    const browser = sessionWithDialogs()
+    Object.assign(browser.session, {
+      observe: () => ({ diff: () => new Promise(() => {}) }),
+    })
+    const click = (during?: () => void) =>
+      executeTool(
+        defineTool({
+          name: 'click',
+          description: 'test',
+          input: z.object({ page: z.number().int() }).strict(),
+          handler: async (_args, _ctx, response) => {
+            during?.()
+            response.includeDiff(4)
+            return textResult('ok (click)')
+          },
+        }),
+        { page: 4 },
+        { session: browser.session },
+      )
+    return { browser, click }
+  }
+
+  function expectNoRepeat(shown: string) {
+    expect(shown).toContain('ok (click)')
+    expect(shown).toContain('Do not send this call again')
+    expect(shown).toContain('snapshot')
+    expect(shown).not.toMatch(/repeat the (same )?call/i)
+  }
+
+  it('on a busy page', async () => {
+    const { browser, click } = clickedPage()
+    Object.assign(browser.session.pages, {
+      getAttachedSession: () => ({
+        Runtime: { evaluate: () => new Promise(() => {}) },
+      }),
+    })
+    const shown = text(await click())
+    expect(shown).toContain('has not responded')
+    expectNoRepeat(shown)
+  })
+
+  it('on a silent server', async () => {
+    const { browser, click } = clickedPage()
+    const shown = text(
+      await click(() => browser.navigate(4, 'https://slow.test/add')),
+    )
+    expect(shown).toContain('server has not answered')
+    expectNoRepeat(shown)
+  })
+})
+
 describe('a busy-page check-in keeps the work for the repeat call', () => {
   const saved = { ...pageHoldGuard }
   const savedParking = { ...parkedWork }

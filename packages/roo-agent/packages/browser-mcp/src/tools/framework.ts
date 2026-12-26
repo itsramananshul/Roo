@@ -369,15 +369,29 @@ function watchPageHold(
   }
 }
 
+/**
+ * What a page hold interrupted: the call's own work, or only the readback
+ * (snapshot, diff) that follows work already done.
+ */
+type HeldStage = 'work' | 'readback'
+
+/** Advice for a call whose work is done, so that nobody does it twice. */
+const READBACK_HELD =
+  'The result above is final; only the look at the page after it is missing. Do not send this call again, that would do it a second time'
+
 function pageHoldResult(
   toolName: string,
   pageId: number,
   hold: PageHold,
+  stage: HeldStage,
 ): ToolResult {
   if (hold.kind === 'dialog') {
     const { dialog } = hold
+    const paused = `${toolName}: page ${pageId} opened a dialog and is paused until it is answered`
     return textResult(
-      `${toolName}: page ${pageId} opened a dialog and is paused until it is answered, so this call returned without finishing. ${formatDialogNote(dialog)} Then check the page and repeat the call if it still needs doing.`,
+      stage === 'readback'
+        ? `${paused}. ${READBACK_HELD}. ${formatDialogNote(dialog)} Then check the page with snapshot.`
+        : `${paused}, so this call returned without finishing. ${formatDialogNote(dialog)} Then check the page and repeat the call if it still needs doing.`,
       {
         page: pageId,
         dialogOpen: true,
@@ -387,15 +401,21 @@ function pageHoldResult(
   }
   if (hold.kind === 'busy') {
     const silentS = Math.round(hold.silentMs / 1000)
+    const silent = `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up.`
     return textResult(
-      `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up. This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or reload the page (navigate action="reload") if it stays stuck.`,
+      stage === 'readback'
+        ? `${silent} ${READBACK_HELD}: check the page with snapshot, or reload it (navigate action="reload") if it stays stuck.`
+        : `${silent} This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or reload the page (navigate action="reload") if it stays stuck.`,
       { page: pageId, unresponsive: true, silentMs: hold.silentMs },
     )
   }
   const { navigation } = hold
   const waitedS = Math.round((Date.now() - navigation.startedAt) / 1000)
+  const waiting = `${toolName}: page ${pageId} is navigating to ${quotePageText(navigation.url)} and that server has not answered for ${waitedS} s; the browser holds every read of the page until it does`
   return textResult(
-    `${toolName}: page ${pageId} is navigating to ${quotePageText(navigation.url)} and that server has not answered for ${waitedS} s; the browser holds every read of the page until it does, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
+    stage === 'readback'
+      ? `${waiting}. ${READBACK_HELD}: check the page with snapshot, which waits for the server, or navigate to another url if the site is down.`
+      : `${waiting}, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
     {
       page: pageId,
       awaitingServer: true,
@@ -442,6 +462,7 @@ async function raceHold<T>(
   ctx: ToolContext,
   work: (signal: AbortSignal) => Promise<T>,
   parking?: Parking<T>,
+  stage: HeldStage = 'work',
 ): Promise<{ value: T } | { held: ToolResult }> {
   const page =
     typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
@@ -490,7 +511,11 @@ async function raceHold<T>(
       running.catch(() => {})
     }
     return {
-      held: withTabId(ctx, page, pageHoldResult(def.name, page, outcome.hold)),
+      held: withTabId(
+        ctx,
+        page,
+        pageHoldResult(def.name, page, outcome.hold, stage),
+      ),
     }
   } finally {
     hold?.dispose()
@@ -646,8 +671,13 @@ async function runTool(
 
   throwIfAborted(ctx.signal)
   // The auto-included snapshot or diff reads the page too.
-  const built = await raceHold(def, args, ctx, () =>
-    response.buildForSession(ctx.session),
+  const built = await raceHold(
+    def,
+    args,
+    ctx,
+    () => response.buildForSession(ctx.session),
+    undefined,
+    'readback',
   )
   throwIfAborted(ctx.signal)
   if ('held' in built) {
