@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -117,6 +118,14 @@ describe('keychainKeyProvider', () => {
 })
 
 describe('writePrivateFile', () => {
+  it('leaves no copy behind when the file cannot be replaced', async () => {
+    const dir = tempDir()
+    const target = join(dir, 'taken')
+    mkdirSync(target)
+    await expect(writePrivateFile(target, 'secret')).rejects.toThrow()
+    expect(readdirSync(dir)).toEqual(['taken'])
+  })
+
   it('creates the parent folder and nothing else beside the file', async () => {
     const dir = tempDir()
     const target = join(dir, 'vault', 'vault.key')

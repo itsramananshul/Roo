@@ -9,13 +9,13 @@
  * Settings lives in a private file in the data directory.
  */
 
-import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
+import { writePrivateFile } from '../../../lib/vault/secret-vault'
 
 export const KLAVIS_API_KEY_ENV = 'ROO_KLAVIS_API_KEY'
 const KEY_FILE_NAME = 'klavis-api-key'
-const KEY_FILE_MODE = 0o600
 const MAX_KEY_LENGTH = 512
 
 export type KlavisApiKeySource = 'env' | 'settings'
@@ -64,9 +64,7 @@ export class KlavisApiKeyStore {
 
   async save(input: string): Promise<KlavisApiKey> {
     const key = normalizeKlavisApiKey(input)
-    await mkdir(dirname(this.filePath), { recursive: true })
-    await writeFile(this.filePath, `${key}\n`, { mode: KEY_FILE_MODE })
-    await chmod(this.filePath, KEY_FILE_MODE)
+    await writePrivateFile(this.filePath, `${key}\n`)
     return { key, source: 'settings' }
   }
 
