@@ -1,5 +1,15 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, mock } from 'bun:test'
 import { filterSettingsSections } from './settings-nav'
+
+// Both read extension storage as they load; only the page list is needed here.
+mock.module('@/components/elements/theme-toggle', () => ({
+  ThemeToggle: () => null,
+}))
+mock.module('@/modules/browser/capabilities.hooks', () => ({
+  useCapabilities: () => ({ supports: () => true }),
+}))
+
+const { settingsSections } = await import('./SettingsSidebar')
 
 const sections = [
   {
@@ -41,5 +51,28 @@ describe('filterSettingsSections', () => {
     expect(filterSettingsSections(sections, 'mic').map((s) => s.label)).toEqual(
       ['AI'],
     )
+  })
+})
+
+// "dark mode" found nothing, though Appearance has a heading with those words.
+describe('the settings pages', () => {
+  const pages = (query: string) =>
+    filterSettingsSections(settingsSections, query).flatMap((section) =>
+      section.items.map((item) => item.name),
+    )
+
+  it.each([
+    ['dark mode', 'Appearance'],
+    ['vertical tabs', 'Appearance'],
+    ['toolbar button', 'Appearance'],
+    ['hold-to-talk shortcut', 'Voice'],
+    ['browsing memory', 'Memory'],
+    ['two-factor codes', 'Memory'],
+    ['pairing code', 'Phone control'],
+    ['server port', 'Roo as MCP server'],
+    ['record', 'Playbooks'],
+    ['safari', 'Import'],
+  ])('finds “%s” by the words on the page', (query, page) => {
+    expect(pages(query)).toContain(page)
   })
 })
