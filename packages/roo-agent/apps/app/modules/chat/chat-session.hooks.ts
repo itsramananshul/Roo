@@ -73,6 +73,7 @@ import {
   takeSendAfterOpen,
 } from './conversation-branch'
 import {
+  type ConversationRunState,
   conversationReconnectUrl,
   fetchConversationRunState,
   HandedOffSends,
@@ -216,6 +217,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     enabledCustomServersRef,
     personalizationRef,
     chatTargets,
+    defaultChatTarget,
     selectedChatTarget,
     selectChatTarget,
     showConversationTarget,
@@ -345,6 +347,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     pendingSteersRef.current = update(pendingSteersRef.current)
     setPendingSteersState(pendingSteersRef.current)
   }
+  // The agent of a run this panel joined through its tab, until the agents
+  // have loaded and it can be shown (see the effect that takes it).
+  const [joinedRun, setJoinedRun] = useState<{
+    conversationId: string
+    target: NonNullable<ConversationRunState['target']>
+  }>()
   const conversationIdRef = useRef(conversationId)
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
@@ -819,6 +827,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = state.messages
         setConversationId(id)
         setMessages(state.messages)
+        setJoinedRun(
+          state.target && { conversationId: id, target: state.target },
+        )
         // The server transcript already holds whatever this panel steered.
         pendingSteersRef.current = []
         setPendingSteersState([])
@@ -846,6 +857,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           messagesRef.current = []
           setMessages([])
           setConversationId(nextId)
+          // The next chat is a new one: it runs on the agent for new chats.
+          clearConversationTarget()
+          setAcpModelId(undefined)
         })
       },
       stillExists: async (id, signal) => {
@@ -891,7 +905,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       unwatch()
       void detachView()
     }
-  }, [clearError, detachView, resumeStream, setMessages])
+  }, [
+    clearConversationTarget,
+    clearError,
+    detachView,
+    resumeStream,
+    setMessages,
+  ])
 
   // Two cleanups once a turn is no longer streaming: drop messages with
   // empty parts (interrupted responses trip AI SDK validation on the next
@@ -972,6 +992,35 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     )
   }, [runningConversations, conversationId, isIdle, isRestoringConversation])
 
+  // A panel that comes back to its tab's conversation keeps talking to the
+  // agent that conversation runs on, whatever new chats use by now.
+  useEffect(() => {
+    if (!joinedRun || isLoadingProviders) return
+    setJoinedRun(undefined)
+    // The user may have left that conversation while the agents loaded.
+    if (joinedRun.conversationId !== conversationIdRef.current) return
+    const target = resolveRestoredChatTarget(
+      {
+        id: joinedRun.conversationId,
+        messages: [],
+        targetType: joinedRun.target.type,
+        agentId: joinedRun.target.agentId,
+        providerId: joinedRun.target.providerId,
+      },
+      chatTargets,
+      defaultChatTarget,
+    )
+    if (target) showConversationTarget(target)
+    else clearConversationTarget()
+  }, [
+    joinedRun,
+    isLoadingProviders,
+    chatTargets,
+    defaultChatTarget,
+    showConversationTarget,
+    clearConversationTarget,
+  ])
+
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
   // biome-ignore lint/correctness/useExhaustiveDependencies: target selection changes during restore; only restart for route/load/retry changes
@@ -1000,27 +1049,18 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         const target = resolveRestoredChatTarget(
           conversation,
           chatTargets,
-          selectedChatTargetRef.current,
+          defaultChatTarget,
         )
-        if (
-          options?.origin === 'newtab' &&
-          target &&
-          (target.id !== selectedChatTargetRef.current?.id ||
-            target.kind !== selectedChatTargetRef.current?.kind)
-        ) {
-          showConversationTarget(target)
-        }
+        // Without its own agent the chat goes to the one for new chats, never
+        // to the agent of the chat shown before it.
+        if (target) showConversationTarget(target)
+        else clearConversationTarget()
         if (cancelled) return
         // ACP conversations resume on the model they were last pinned to, so a
         // reopened chat does not silently switch models. Only apply it when the
         // agent that will actually run is the one the conversation belongs to.
-        const effectiveTarget =
-          options?.origin === 'newtab'
-            ? (target ?? selectedChatTargetRef.current)
-            : selectedChatTargetRef.current
         setAcpModelId(
-          effectiveTarget?.kind === 'acp' &&
-            effectiveTarget.agentId === conversation.agentId
+          target?.kind === 'acp' && target.agentId === conversation.agentId
             ? conversation.modelId
             : undefined,
         )

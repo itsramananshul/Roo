@@ -5,6 +5,12 @@ export interface ConversationRunState {
   runId: string
   status: 'running' | 'completed' | 'aborted' | 'failed'
   messages: UIMessage[]
+  /** What the run went to. Absent from an older server. */
+  target?: {
+    type: 'browseros' | 'claude' | 'codex' | 'custom'
+    agentId?: string
+    providerId?: string
+  }
 }
 
 export async function fetchConversationRunState(
