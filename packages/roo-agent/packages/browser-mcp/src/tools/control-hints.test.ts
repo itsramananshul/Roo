@@ -89,6 +89,7 @@ describe('collectControlHints', () => {
     expect(hints.get('e3')).toEqual({
       hint: 'icon:heart; in:Red kettle Remove',
       icon: 'heart',
+      container: 'Red kettle Remove',
     })
     expect(hints.get('e4')?.hint).toBe('in:Blue mug')
     expect(hints.has('e6')).toBe(false)
@@ -124,6 +125,7 @@ describe('collectControlHints', () => {
     expect(hints.get('e7')).toEqual({
       hint: 'icon:trash; in:Green pot',
       icon: 'trash',
+      container: 'Green pot',
     })
     expect(hints.has('e8')).toBe(false)
     expect(hints.has('e9')).toBe(false)

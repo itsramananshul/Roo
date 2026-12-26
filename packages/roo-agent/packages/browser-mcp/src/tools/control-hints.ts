@@ -33,6 +33,8 @@ export interface ControlHint {
   hint: string
   /** The icon's name on its own, for `find` scoring. */
   icon?: string
+  /** Text of the row or card around the control, for `find` scoring. */
+  container?: string
 }
 
 type Collected = Omit<ControlHintInput, 'role' | 'name' | 'duplicateName'>
@@ -87,7 +89,12 @@ export async function collectControlHints(
       const hint = iconHints(input)
       if (!hint) return
       const icon = hint.startsWith('icon:') ? iconName(input) : undefined
-      hints.set(entry.ref, { hint, ...(icon && { icon }) })
+      const container = input.containerText
+      hints.set(entry.ref, {
+        hint,
+        ...(icon && { icon }),
+        ...(container && { container }),
+      })
     })
   }
   return hints
