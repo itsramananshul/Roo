@@ -13,9 +13,12 @@ import {
 } from 'ai'
 import { logger } from '../lib/logger'
 import { stripBinaryContent } from './compaction/content'
-import { cutForWeight, textWeight } from './compaction/text-weight'
 import {
   CHARS_PER_TOKEN,
+  cutForWeight,
+  textWeight,
+} from './compaction/text-weight'
+import {
   estimateTokens,
   estimateTotalTokens,
   getCurrentTokenCount,
@@ -35,6 +38,11 @@ export interface CompactionConfig {
    * the fixed allowance guessed far too low.
    */
   overheadTokens?: number
+  /**
+   * The same for a full request, whose tools can take 30,000 tokens and more.
+   * Without it the fixed allowance is used.
+   */
+  fullRequestTokens?: number
   /**
    * How many user messages at the end of a turn's first prompt it works on:
    * its own and those it goes on from (after a provider error, a "steer now").
@@ -67,6 +75,7 @@ export interface CompactionBudget {
 export function computeBudget(
   contextWindow: number,
   measuredOverhead?: number,
+  fullRequestTokens?: number,
 ): CompactionBudget {
   const window =
     Number.isFinite(contextWindow) && contextWindow >= 1
@@ -88,10 +97,9 @@ export function computeBudget(
     AGENT_LIMITS.COMPACTION_RESERVE_TOKENS,
     Math.floor(window * 0.5),
   )
-  const overhead = Math.min(
-    AGENT_LIMITS.COMPACTION_FIXED_OVERHEAD,
-    Math.floor(window * 0.4),
-  )
+  const overhead =
+    fullRequestTokens ??
+    Math.min(AGENT_LIMITS.COMPACTION_FIXED_OVERHEAD, Math.floor(window * 0.4))
   return { contextWindow: window, threshold: window - reserve, overhead }
 }
 
@@ -345,6 +353,7 @@ export function createCompactionPrepareStep(
   const { contextWindow, threshold, overhead } = computeBudget(
     userConfig?.contextWindow ?? AGENT_LIMITS.DEFAULT_CONTEXT_WINDOW,
     userConfig?.overheadTokens,
+    userConfig?.fullRequestTokens,
   )
   const keepRecent = AGENT_LIMITS.COMPACTION_PRUNE_KEEP_RECENT_MESSAGES
 
@@ -361,6 +370,12 @@ export function createCompactionPrepareStep(
   const turnOf = (messages: ModelMessage[], index: number) =>
     userTurnStarts(messages).filter((start) => start <= index).length - 1
 
+  // The estimate of the prompt sent last, and how far the provider's count ran
+  // above it. A turn starts without a count of its own, so it uses the ratio of
+  // the turn before.
+  let sentTokens = 0
+  let undercount = 1
+
   return async ({
     messages,
     steps,
@@ -368,6 +383,14 @@ export function createCompactionPrepareStep(
     messages: ModelMessage[]
     steps: ReadonlyArray<StepWithUsage>
   }): Promise<{ messages: ModelMessage[] }> => {
+    const send = (prompt: ModelMessage[]) => {
+      sentTokens = estimateTotalTokens(prompt, overhead)
+      return { messages: prompt }
+    }
+    const lastInput = steps.at(-1)?.usage?.inputTokens
+    if (lastInput && sentTokens > 0)
+      undercount = Math.max(1, lastInput / sentTokens)
+
     if (steps.length === 0) {
       const requests = messages.flatMap((message, index) =>
         message.role === 'user' && !isToolResultMediaMessage(message)
@@ -387,10 +410,13 @@ export function createCompactionPrepareStep(
     // true: a usage reading taken from an earlier, already-compacted prompt
     // cannot hide an uncompacted transcript, because the estimate still sees it.
     const estimatedTokens = estimateTotalTokens(messages, overhead)
-    const reportedTokens = getCurrentTokenCount(steps, messages, overhead)
+    const reportedTokens =
+      steps.length === 0
+        ? Math.ceil(estimatedTokens * undercount)
+        : getCurrentTokenCount(steps, messages, overhead)
     const currentTokens = Math.max(estimatedTokens, reportedTokens)
     if (currentTokens <= threshold) {
-      return { messages }
+      return send(messages)
     }
 
     // How far the provider's count runs above the estimate for this same,
@@ -400,7 +426,12 @@ export function createCompactionPrepareStep(
     // under the threshold. It is measured against `messages`, never against
     // the compacted list: that difference is what pruning saved, and treating
     // savings as excess is what once collapsed every compaction to a floor.
-    const excess = Math.max(0, reportedTokens - estimatedTokens)
+    // At the start of a turn `messages` is the whole chat, of which a part is
+    // sent, so there the gap is taken from what fits.
+    const excess =
+      steps.length === 0
+        ? threshold - Math.floor(threshold / undercount)
+        : Math.max(0, reportedTokens - estimatedTokens)
     const budget = threshold - excess
 
     // One path: drop binary payloads, then let the SDK prune reasoning and the
@@ -431,7 +462,7 @@ export function createCompactionPrepareStep(
         after: compacted.length,
       })
       currentTurn = turnOf(compacted, opener)
-      return { messages: compacted }
+      return send(compacted)
     }
 
     // One fallback, in one move: drop the oldest whole turns while keeping the
@@ -465,6 +496,6 @@ export function createCompactionPrepareStep(
       stillOverBudget: floorTokens > budget,
     })
 
-    return { messages: floor }
+    return send(floor)
   }
 }

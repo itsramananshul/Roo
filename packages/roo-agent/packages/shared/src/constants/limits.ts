@@ -13,8 +13,9 @@ export const AGENT_LIMITS = {
   // capped at half the context window, so small models keep a usable budget.
   COMPACTION_RESERVE_TOKENS: 20_000,
 
-  // Compaction estimation. `prepareStep` cannot see the system prompt (~2.5K)
-  // or the tool schemas (~8-9K), so they are added as a flat overhead.
+  // Compaction estimation. `prepareStep` cannot see the system prompt or the
+  // tool schemas. The agent passes their measured size; this stands in for it
+  // where none is given.
   COMPACTION_FIXED_OVERHEAD: 12_000,
   // Images are counted at a flat render cost, never by their encoded length.
   COMPACTION_IMAGE_TOKEN_ESTIMATE: 1_000,

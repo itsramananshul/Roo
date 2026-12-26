@@ -86,13 +86,11 @@ const TOOL_OUTPUT_SHARE = 0.3
 const TOOL_DESCRIPTION_MAX_CHARS = 320
 const PROPERTY_DESCRIPTION_MAX_CHARS = 140
 
-/** Whether `requestChars` of prompt and tools leave too little of the window. */
-function needsFitting(contextWindow: number, requestChars: number): boolean {
+/** Whether `requestTokens` of prompt and tools leave too little of the window. */
+function needsFitting(contextWindow: number, requestTokens: number): boolean {
   if (!Number.isFinite(contextWindow) || contextWindow <= 0) return false
   if (contextWindow < SMALL_CONTEXT_WINDOW) return true
-  const room =
-    computeBudget(contextWindow).threshold -
-    requestChars / REQUEST_CHARS_PER_TOKEN
+  const room = computeBudget(contextWindow).threshold - requestTokens
   return room < MIN_WORK_TOKENS
 }
 
@@ -381,6 +379,8 @@ export interface FittedTools {
   tools: ToolSet
   kept: string[]
   dropped: string[]
+  /** Tokens of the full request: `promptChars` and all of the given tools. */
+  fullRequestTokens: number
 }
 
 /**
@@ -394,9 +394,17 @@ export async function fitToolsToContextWindow(
   contextWindow: number,
   promptChars = 0,
 ): Promise<FittedTools> {
-  const requestChars = promptChars + (await toolRequestSize(tools))
-  if (!needsFitting(contextWindow, requestChars)) {
-    return { fitted: false, tools, kept: Object.keys(tools), dropped: [] }
+  const fullRequestTokens = Math.ceil(
+    (promptChars + (await toolRequestSize(tools))) / REQUEST_CHARS_PER_TOKEN,
+  )
+  if (!needsFitting(contextWindow, fullRequestTokens)) {
+    return {
+      fitted: false,
+      tools,
+      kept: Object.keys(tools),
+      dropped: [],
+      fullRequestTokens,
+    }
   }
   const budgetChars = Math.floor(
     contextWindow * TOOL_BUDGET_SHARE * CHARS_PER_TOKEN,
@@ -447,5 +455,11 @@ export async function fitToolsToContextWindow(
       await buildGatewayTools(hidden, maxOutputChars, inOrder),
     )
   }
-  return { fitted: true, tools: fitted, kept: Object.keys(fitted), dropped }
+  return {
+    fitted: true,
+    tools: fitted,
+    kept: Object.keys(fitted),
+    dropped,
+    fullRequestTokens,
+  }
 }

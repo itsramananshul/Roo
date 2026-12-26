@@ -12,7 +12,7 @@ import type {
   UserContent,
 } from 'ai'
 import { estimateToolResultOutput } from './content'
-import { textWeight } from './text-weight'
+import { CHARS_PER_TOKEN, textWeight } from './text-weight'
 
 export interface StepWithUsage {
   usage?: {
@@ -20,13 +20,6 @@ export interface StepWithUsage {
     outputTokens?: number | undefined
   }
 }
-
-/**
- * Characters per token. The AI SDK compaction guide suggests 4, but browser
- * transcripts are dense with markup and JSON tool arguments, which tokenize
- * closer to 3 characters per token. Other scripts are denser: textWeight.
- */
-export const CHARS_PER_TOKEN = 3
 
 function safeJsonStringify(value: unknown): string {
   try {
