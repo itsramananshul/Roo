@@ -1,6 +1,10 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
-import { captureLocator, type LocatorBundle } from '../action-cache/locator'
+import {
+  captureLocator,
+  type LocatorBundle,
+  refIdentity,
+} from '../action-cache/locator'
 import type { ToolResponse } from '../response'
 import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
 import {
@@ -328,7 +332,7 @@ async function captureActLocators(
         target.session,
         target.backendNodeId,
         url,
-        entry ? { role: entry.role, name: entry.name } : undefined,
+        entry && refIdentity(entry),
       )
     } catch {
       // Recording is an optimisation; the action itself still runs.
