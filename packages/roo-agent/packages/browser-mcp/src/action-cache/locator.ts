@@ -203,6 +203,12 @@ export const LOCATOR_FN = `function(maxText){
     bbox:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)}};
 }`
 
+/**
+ * Key of the bundle of the element that got typed text or a key, among the
+ * bundles by ref. It says whether that was a password; replay does not use it.
+ */
+export const FOCUSED_LOCATOR = 'focused'
+
 /** Live accessibility role and name of one element. */
 export async function axIdentity(
   session: ProtocolApi,

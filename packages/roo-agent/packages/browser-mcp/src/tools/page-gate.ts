@@ -163,6 +163,7 @@ const LOOKS_AROUND: ReadonlySet<unknown> = new Set([
 
 /** The same for a script's `browser.input(page)`. */
 const INPUT_LOOKS_AROUND: ReadonlySet<string> = new Set([
+  'focusedNode',
   'hover',
   'hoverAt',
   'hoverBackendNode',
@@ -881,7 +882,19 @@ export class GatedCall {
             return await send(method, args)
           })
         }
-        return checkedMethods(methodsOnly(input), async (method, args) => {
+        const methods = methodsOnly(input, {
+          // Hands out the connection of the page or of a frame in it.
+          focusedNode: async () => {
+            const node = await input.focusedNode()
+            return (
+              node && {
+                ...node,
+                session: this.gatedApi(node.session, { pageId }),
+              }
+            )
+          },
+        })
+        return checkedMethods(methods, async (method, args) => {
           await this.admitPage(
             pageId,
             INPUT_LOOKS_AROUND.has(method) ? 'open' : 'change',

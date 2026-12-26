@@ -7,7 +7,6 @@ import {
   type FieldText,
   isEmptyInput,
   readFieldText,
-  readFocusedFieldText,
   selectFieldContents,
 } from './field'
 import {
@@ -18,6 +17,7 @@ import {
 } from './fill-target'
 import { typeFillText } from './fill-text'
 import { ensureInputFocus } from './focus'
+import { type FocusedNode, focusedNode } from './focused-node'
 import {
   callOnElement,
   focusElement,
@@ -336,7 +336,15 @@ export class Input {
 
   /** What the focused text field holds now; null when focus is in no text field. */
   async readFocusedField(): Promise<FieldText | null> {
-    return readFocusedFieldText(await this.pageSession())
+    const node = await this.focusedNode()
+    return node && readFieldText(node.session, node.backendNodeId)
+  }
+
+  /** The element that gets typed text; see focused-node.ts. */
+  async focusedNode(): Promise<FocusedNode | null> {
+    return focusedNode(await this.pageSession(), (frameId) =>
+      this.observer.frameSession(frameId),
+    )
   }
 
   async focus(ref: string): Promise<void> {
