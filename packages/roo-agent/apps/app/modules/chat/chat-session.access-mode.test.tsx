@@ -272,7 +272,7 @@ describe('the access mode of a chat', () => {
     await panel.run((s) => s.setAccessMode('manual'))
     await panel.run((s) => s.sendMessage({ text: 'hello' }))
     expect(sentModes()).toEqual(['manual'])
-    expect(await chrome.storage.local.get()).toEqual({})
+    expect(JSON.stringify(await chrome.storage.local.get())).toBe('{}')
     await panel.unmount()
   })
 })
