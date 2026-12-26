@@ -468,6 +468,7 @@ async function recordAudio(input: {
       speed,
       sampleRate,
     }),
+    { userGesture: true },
   )
   if (!started.ok) {
     throw new Error(`cannot record the audio: ${started.error}`)
@@ -505,6 +506,7 @@ async function recordAudio(input: {
     stopped = await evalPage<RecordStopResult>(
       session,
       stopRecordingExpression(),
+      { userGesture: true },
     ).catch(() => ({ samples: 0, marks: [], peak: 0, restored: false }))
   }
   if (!stopped.restored) {

@@ -259,6 +259,8 @@ function fakePage(input: {
   decoded?: Int16Array
 }) {
   const evaluated: string[] = []
+  /** Scripts that ran as if the user had clicked the page. */
+  const asClick: string[] = []
   const value = (expression: string): unknown => {
     if (expression.includes('items.push({')) return input.media
     if (expression.includes('const usable =')) {
@@ -306,8 +308,15 @@ function fakePage(input: {
   }
   const pageSession = {
     Runtime: {
-      evaluate: async ({ expression }: { expression: string }) => {
+      evaluate: async ({
+        expression,
+        userGesture,
+      }: {
+        expression: string
+        userGesture?: boolean
+      }) => {
         evaluated.push(expression)
+        if (userGesture) asClick.push(expression)
         return { result: { value: value(expression) } }
       },
     },
@@ -321,7 +330,7 @@ function fakePage(input: {
       getTabId: () => undefined,
     },
   } as unknown as BrowserSession
-  return { session, evaluated }
+  return { session, evaluated, asClick }
 }
 
 function textOf(result: {
@@ -382,6 +391,17 @@ describe('video tool', () => {
     expect(text).toContain(
       '[2] player.vimeo.com "Demo": https://player.vimeo.com/video/1',
     )
+  })
+
+  it('reads a page without counting as a click, which would allow autoplay', async () => {
+    const { session, evaluated, asClick } = fakePage({
+      media: pageMedia({ media: [mediaItem({ readyState: 0 })] }),
+      textTrack: { cues: [{ start: 1, end: 3, text: 'First words.' }] },
+    })
+    await executeTool(video, { page: 1 }, { session })
+    await executeTool(video, { action: 'transcript', page: 1 }, { session })
+    expect(evaluated.length).toBeGreaterThan(2)
+    expect(asClick).toEqual([])
   })
 
   it('returns a caption track as a timestamped, fenced transcript', async () => {

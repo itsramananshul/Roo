@@ -130,6 +130,7 @@ export async function recordClip(input: {
       audioOnly: input.audioOnly,
       videoBitsPerSecond: 2_500_000,
     }),
+    { userGesture: true },
   )
   if (!started.ok) throw new Error(`cannot record a clip: ${started.error}`)
   let reached = from
@@ -161,10 +162,9 @@ export async function recordClip(input: {
       }
     }
   } finally {
-    stopped = await evalPage<ClipStopResult>(
-      session,
-      stopClipExpression(),
-    ).catch(() => ({ bytes: 0, mimeType: '', restored: false }))
+    stopped = await evalPage<ClipStopResult>(session, stopClipExpression(), {
+      userGesture: true,
+    }).catch(() => ({ bytes: 0, mimeType: '', restored: false }))
   }
   if (stopped.bytes === 0) {
     throw new Error(
