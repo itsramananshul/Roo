@@ -43,6 +43,7 @@ import {
   leadingName,
   otherPeopleParts,
 } from './fill-text-people'
+import { hasUnclearAmounts, hasUnclearAmountsInText } from './fill-thousands'
 import {
   adaptTextValue,
   type ChoiceOption,
@@ -67,6 +68,8 @@ export interface Fact {
   written?: string
   /** The next line of the text, when a number may go on there. */
   next?: string
+  /** Its text has amounts that may have three decimals: "€12.500". */
+  unclearAmounts?: true
 }
 
 export interface FormOption extends ChoiceOption {
@@ -435,7 +438,10 @@ export function factsFromText(text: string): Fact[] {
   labelledFacts(lines, parts, add)
   patternFacts(lines, parts, add)
   invoiceFacts(text, add)
-  return facts
+  // The lines of a table are no facts, but show what its total may mean.
+  return hasUnclearAmountsInText(lines)
+    ? facts.map((fact) => ({ ...fact, unclearAmounts: true as const }))
+    : facts
 }
 
 /** Concept of a fact: its leaf key first ("address.city" -> city), then the whole path. */
@@ -685,6 +691,8 @@ export interface FillPlanOptions {
   includeHidden?: boolean
   /** Internal: how the source writes decimals, when its values show it. */
   numberStyle?: NumberStyle
+  /** Internal: some of its amounts may have three decimals. */
+  unclearAmounts?: boolean
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
 }
@@ -985,6 +993,7 @@ function entryFor(
     {
       plain,
       source: options.numberStyle,
+      unclear: options.unclearAmounts,
       labels: [field.label, fact.key],
     },
   )
@@ -1024,19 +1033,21 @@ export function buildFillPlan(
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
   // Numbers that a program wrote show its style, not that of the source.
-  const numberStyle = numberStyleOf(
-    facts.flatMap(({ key, value, written, plainNumber, origin }) =>
-      written
-        ? { key, value: written }
-        : plainNumber || origin === INVOICE_ORIGIN
-          ? []
-          : { key, value },
-    ),
+  const written = facts.flatMap((fact) =>
+    fact.written
+      ? { key: fact.key, value: fact.written }
+      : fact.plainNumber || fact.origin === INVOICE_ORIGIN
+        ? []
+        : { key: fact.key, value: fact.value },
   )
+  const numberStyle = numberStyleOf(written)
+  const unclearAmounts =
+    facts.some((fact) => fact.unclearAmounts) || hasUnclearAmounts(written)
   const entries = considered.map((field) =>
     entryFor(field, aboutField(field.id), facts, derived, {
       ...options,
       numberStyle,
+      unclearAmounts,
       splitAddress,
     }),
   )
