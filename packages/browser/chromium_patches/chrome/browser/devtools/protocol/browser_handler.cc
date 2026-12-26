@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/devtools/protocol/browser_handler.cc b/chrome/browser/devtools/protocol/browser_handler.cc
-index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf11f312098 100644
+index 6af060d287872bf2ae881ff013c124eb7508c839..25a036074d8419a3af10b5651f0f2b17138153d2 100644
 --- a/chrome/browser/devtools/protocol/browser_handler.cc
 +++ b/chrome/browser/devtools/protocol/browser_handler.cc
 @@ -4,24 +4,41 @@
@@ -44,13 +44,36 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
  #include "content/public/browser/browser_task_traits.h"
  #include "content/public/browser/browser_thread.h"
  #include "content/public/browser/devtools_agent_host.h"
-@@ -35,6 +52,49 @@ using protocol::Response;
+@@ -35,6 +52,72 @@ using protocol::Response;
  
  namespace {
  
 +constexpr char kHiddenWindowsRetired[] =
 +    "Hidden windows are no longer supported.";
 +constexpr char kHiddenTabsRetired[] = "Hidden tabs are no longer supported.";
++
++// Returns `index`, or the first position after the tab group it falls inside:
++// one group cannot be placed inside another. `index` counts the tabs that are
++// not in `moving_group`, as TabStripModel::MoveGroupTo() does.
++// MoveGroupTo() crashes on an index outside the strip, so that is clamped too.
++int SkipSurroundingGroup(const TabStripModel* tab_strip,
++                         const tab_groups::TabGroupId& moving_group,
++                         int index) {
++  std::vector<std::optional<tab_groups::TabGroupId>> groups;
++  for (int i = 0; i < tab_strip->count(); ++i) {
++    std::optional<tab_groups::TabGroupId> group =
++        tab_strip->GetTabGroupForTab(i);
++    if (group != moving_group) {
++      groups.push_back(group);
++    }
++  }
++  index = std::clamp(index, 0, static_cast<int>(groups.size()));
++  while (index > 0 && index < static_cast<int>(groups.size()) &&
++         groups[index].has_value() && groups[index - 1] == groups[index]) {
++    ++index;
++  }
++  return index;
++}
 +
 +// BrowserOS: true when the profile behind |bwi| forbids automation from
 +// pulling the user's attention (browseros::prefs::kAutomationNeverStealsFocus).
@@ -94,7 +117,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
  BrowserWindow* GetBrowserWindow(int window_id) {
    BrowserWindow* result = nullptr;
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
-@@ -76,6 +136,418 @@ std::unique_ptr<protocol::Browser::Bounds> GetBrowserWindowBounds(
+@@ -76,6 +159,418 @@ std::unique_ptr<protocol::Browser::Bounds> GetBrowserWindowBounds(
        .Build();
  }
  
@@ -513,7 +536,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
  }  // namespace
  
  BrowserHandler::BrowserHandler(protocol::UberDispatcher* dispatcher,
-@@ -126,6 +598,67 @@ Response BrowserHandler::GetWindowForTarget(
+@@ -126,6 +621,67 @@ Response BrowserHandler::GetWindowForTarget(
    return Response::Success();
  }
  
@@ -581,7 +604,7 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
  Response BrowserHandler::GetWindowBounds(
      int window_id,
      std::unique_ptr<protocol::Browser::Bounds>* out_bounds) {
-@@ -305,3 +838,781 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
+@@ -305,3 +861,793 @@ protocol::Response BrowserHandler::AddPrivacySandboxEnrollmentOverride(
        net::SchemefulSite(url_to_add));
    return Response::Success();
  }
@@ -674,6 +697,9 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
 +        GetLastActiveBrowserWindowInterfaceWithAnyProfile();
 +    if (last_active) {
 +      profile = last_active->GetProfile();
++    } else {
++      // On macOS the browser keeps running after its last window is closed.
++      profile = ProfileManager::GetLastUsedProfile();
 +    }
 +  }
 +  if (!profile) {
@@ -986,14 +1012,20 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
 +      }
 +      // Cross-window move.
 +      TabStripModel* source_strip = lookup.bwi->GetTabStripModel();
++      const bool pinned = source_strip->IsTabPinned(lookup.tab_index);
 +      std::unique_ptr<content::WebContents> detached_wc =
 +          source_strip->DetachWebContentsAtForInsertion(lookup.tab_index);
 +
 +      TabStripModel* target_strip = new_bwi->GetTabStripModel();
 +      int insert_index =
 +          index.has_value() ? index.value() : target_strip->count();
-+      target_strip->InsertWebContentsAt(insert_index, std::move(detached_wc),
-+                                        AddTabTypes::ADD_NONE);
++      // Between two tabs of a group the tab has to join that group, as it does
++      // for a move within one window.
++      target_strip->InsertWebContentsAt(
++          insert_index, std::move(detached_wc),
++          pinned ? AddTabTypes::ADD_PINNED : AddTabTypes::ADD_NONE,
++          pinned ? std::nullopt
++                 : target_strip->GetSurroundingTabGroup(insert_index));
 +
 +      int final_index =
 +          target_strip->GetIndexOfWebContents(lookup.web_contents);
@@ -1301,8 +1333,10 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
 +  if (target_bwi == lookup.bwi) {
 +    // Same-window move.
 +    if (index.has_value()) {
-+      lookup.bwi->GetTabStripModel()->MoveGroupTo(lookup.group_id,
-+                                                  index.value());
++      TabStripModel* tab_strip = lookup.bwi->GetTabStripModel();
++      tab_strip->MoveGroupTo(
++          lookup.group_id,
++          SkipSurroundingGroup(tab_strip, lookup.group_id, index.value()));
 +    }
 +    *out_group = BuildTabGroupInfo(lookup.bwi, lookup.group_id);
 +    return Response::Success();
@@ -1346,7 +1380,8 @@ index 6af060d287872bf2ae881ff013c124eb7508c839..806ee663d73ba70b61153fbf053e3bf1
 +
 +  // Insert into target window.
 +  TabStripModel* target_strip = target_bwi->GetTabStripModel();
-+  int insert_at = index.value_or(target_strip->count());
++  int insert_at = SkipSurroundingGroup(target_strip, lookup.group_id,
++                                       index.value_or(target_strip->count()));
 +  std::vector<int> new_indices;
 +  for (auto& wc : detached) {
 +    // The strip can adjust the index (e.g. to keep pinned tabs first).
