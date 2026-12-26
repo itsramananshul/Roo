@@ -1,9 +1,44 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  changeProxyPort,
   PROXY_PORT_MAX,
   PROXY_PORT_MIN,
   parseProxyPort,
 } from './server-port-editor.helpers'
+
+describe('changeProxyPort', () => {
+  const steps = (healthy: boolean, current: number | null = 9100) => {
+    const written: number[] = []
+    return {
+      written,
+      readPort: async () => current,
+      writePort: async (port: number) => {
+        written.push(port)
+        return true
+      },
+      waitUntilHealthy: async () => healthy,
+    }
+  }
+
+  it('keeps the new port once the server answers on it', async () => {
+    const s = steps(true)
+    expect(await changeProxyPort(9555, s)).toBe(true)
+    expect(s.written).toEqual([9555])
+  })
+
+  // Every page and every app connected from it would get the dead address.
+  it('puts the old port back when nothing answers on the new one', async () => {
+    const s = steps(false)
+    expect(await changeProxyPort(9555, s)).toBe(false)
+    expect(s.written).toEqual([9555, 9100])
+  })
+
+  it('writes no made-up port back when the old one is unknown', async () => {
+    const s = steps(false, null)
+    expect(await changeProxyPort(9555, s)).toBe(false)
+    expect(s.written).toEqual([9555])
+  })
+})
 
 describe('parseProxyPort', () => {
   it('accepts a valid in-range port', () => {

@@ -13,7 +13,11 @@ import { getRooAdapter } from '@/lib/browser/adapter'
 import { getProxyPort } from '@/lib/browser/helpers'
 import { BROWSER_PREFS } from '@/lib/browser/prefs'
 import { waitForServerHealth } from './server-health'
-import { PROXY_PORT_MIN, parseProxyPort } from './server-port-editor.helpers'
+import {
+  changeProxyPort,
+  PROXY_PORT_MIN,
+  parseProxyPort,
+} from './server-port-editor.helpers'
 
 export interface ServerPortEditorProps {
   onPortChanged?: () => void
@@ -70,14 +74,12 @@ export const ServerPortEditor: FC<ServerPortEditorProps> = ({
     setIsSaving(true)
     setError(null)
     try {
-      const success = await getRooAdapter().setPref(
-        BROWSER_PREFS.PROXY_PORT,
-        result.port,
-      )
-      if (!success) {
-        throw new Error('Failed to update port')
-      }
-      const healthy = await waitForServerHealth()
+      const healthy = await changeProxyPort(result.port, {
+        readPort: () => getProxyPort().catch(() => null),
+        writePort: (port) =>
+          getRooAdapter().setPref(BROWSER_PREFS.PROXY_PORT, port),
+        waitUntilHealthy: waitForServerHealth,
+      })
       // Bail if the settings page unmounted mid-poll — don't poke a stale tree.
       if (!isMountedRef.current) return
       if (healthy) {
@@ -89,7 +91,7 @@ export const ServerPortEditor: FC<ServerPortEditorProps> = ({
         setOpen(false)
       } else {
         setError(
-          "Port saved, but the server didn't restart in time. Quit and relaunch the browser to apply it.",
+          `Roo’s server didn’t move to port ${result.port}, so the port was not changed.`,
         )
       }
     } catch (err) {

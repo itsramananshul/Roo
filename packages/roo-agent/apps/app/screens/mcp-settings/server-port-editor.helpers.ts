@@ -27,3 +27,26 @@ export function parseProxyPort(raw: string): ParseResult {
   }
   return { ok: true, port }
 }
+
+export interface PortChangeSteps {
+  /** The port in use now, or null when it can't be read. */
+  readPort: () => Promise<number | null>
+  writePort: (port: number) => Promise<boolean>
+  waitUntilHealthy: () => Promise<boolean>
+}
+
+/**
+ * Moves the server to `port`; false, with the old port put back, when nothing
+ * answers there. The saved port is the address every page shows and every
+ * connected app is given, so it must not stay on one where nothing listens.
+ */
+export async function changeProxyPort(
+  port: number,
+  steps: PortChangeSteps,
+): Promise<boolean> {
+  const previous = await steps.readPort()
+  if (!(await steps.writePort(port))) throw new Error('Failed to update port')
+  if (await steps.waitUntilHealthy()) return true
+  if (previous !== null) await steps.writePort(previous)
+  return false
+}
