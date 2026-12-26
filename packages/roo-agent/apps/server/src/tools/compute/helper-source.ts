@@ -308,18 +308,50 @@ def _always_true(rel):
     return not _differs(rel) and sympy.simplify(_difference(rel)) == 0
 
 
-def _holds(rel, values):
+# Every number as the fraction it is written as. Next to t = 1, a step of 2e-15 is
+# lost in rounding.
+def _exact(expr):
     sympy = _sympy()[0]
-    difference = _difference(rel).subs(values)
+    return expr.xreplace({n: sympy.Rational(str(n)) for n in expr.atoms(sympy.Float)})
+
+
+# Whether an equation that holds for a solution still does with var moved on by
+# one period. Only the change counts, next to the size of what changes: in SI
+# units everything can be tiny or huge.
+def _still_holds(rel, solution, var, moved):
+    sympy = _sympy()[0]
+    wave = sympy.functions.elementary.trigonometric.TrigonometricFunction
+    letters = rel.free_symbols.union(*(value.free_symbols for value in solution.values())) - set(solution)
     # Letters without a value may be anything; a number each will do here.
-    point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(difference.free_symbols, key=str))}
-    return bool(abs(sympy.N(difference.subs(point), 30)) < 1e-9)
+    point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(letters, key=str))}
+
+    def at(term, values):
+        return sympy.N(term.subs(values).subs(point), 60)
+
+    plain = plain_size = waving = waving_size = 0
+    for term in sympy.Add.make_args(_difference(rel)):
+        if not term.has(var):
+            continue
+        here = at(term, solution)
+        change = at(term, {**solution, var: moved}) - here
+        waves = term.atoms(wave)
+        if any(w.has(var) for w in waves):
+            # A sine counts as about 1, also where it is 0. Not exactly 1, or
+            # 1 - sin(x) would count as nothing.
+            waving_size += abs(here) + abs(at(term.xreplace({w: sympy.Rational(6, 5) for w in waves}), solution))
+            waving += change
+        else:
+            plain_size += abs(here)
+            plain += change
+    return bool(abs(plain) <= 1e-50 * plain_size and abs(waving) <= 1e-9 * waving_size)
 
 
 # Whether a sine, cosine or tangent makes the equations hold again one period
 # further on. sympy lists the solutions of one period only.
 def _repeats(relations, syms, solutions):
     sympy = _sympy()[0]
+    relations = [_exact(rel) for rel in relations]
+    solutions = [{s: _exact(v) for s, v in solution.items()} for solution in solutions]
     waves = set().union(*(rel.atoms(sympy.functions.elementary.trigonometric.TrigonometricFunction) for rel in relations))
     tried, solved = set(), 0
     for solution in solutions:
@@ -332,10 +364,10 @@ def _repeats(relations, syms, solutions):
                         if (var, moved) in tried or any(moved == other.get(var) for other in solutions):
                             continue
                         tried.add((var, moved))
-                        if not all(_holds(rel, {var: moved}) for rel in relations if rel.free_symbols & set(syms) == {var}):
+                        if not all(_still_holds(rel, solution, var, moved) for rel in relations if rel.free_symbols & set(syms) == {var}):
                             continue
                         # Often the other values still fit, which needs no solving.
-                        if all(rel is sympy.true or _holds(rel, {**solution, var: moved}) for rel in relations):
+                        if all(_still_holds(rel, solution, var, moved) for rel in relations):
                             return True
                         rest = [rel.subs(var, moved) for rel in relations
                                 if rel is not sympy.true and rel.free_symbols & set(syms) != {var}]
