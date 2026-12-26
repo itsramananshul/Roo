@@ -103,7 +103,6 @@ features:
       - chrome/app/chrome_exe.rc
       - chrome/browser/web_applications/chrome_pwa_launcher/chrome_pwa_launcher_exe.rc
       - chrome/installer/setup/setup.rc
-      - components/download/internal/common/download_item_impl.cc
 
 
   # ── LAYER 3: INFRASTRUCTURE SERVICES ──────────────────────
