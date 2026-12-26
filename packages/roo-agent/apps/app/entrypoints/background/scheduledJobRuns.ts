@@ -85,6 +85,8 @@ interface RunStart {
   dueAt?: Date
 }
 
+const ALREADY_RUNNING_MESSAGE = 'This task is already running'
+
 /** Alarms can go off a little late. */
 const WATCH_MARGIN_MS = 15_000
 
@@ -238,8 +240,9 @@ export const scheduledJobRuns = async () => {
 
   /**
    * Asks the server whether this profile does the run. Null when it does not:
-   * either the occurrence is done, or another open profile has it and this one
-   * asks again in a minute.
+   * the occurrence is done, the task's last run is still going, or another open
+   * profile has it and this one asks again in a minute. Throws instead for a
+   * run the user started, so that the page can say so.
    */
   const claimRun = async (
     job: ScheduledJob,
@@ -269,11 +272,17 @@ export const scheduledJobRuns = async () => {
       })
       return { ...answer, profileId: worker.profileId }
     }
+    const refused = () => {
+      if (!trigger && attempt === 1) throw new Error(ALREADY_RUNNING_MESSAGE)
+      return null
+    }
     const answer = await ask().catch((error) => logError(error))
     // If the server cannot answer, run: a double is better than a silent miss.
+    // Not beside a run of this very profile, though.
+    if (!answer && [...runJobIds.values()].includes(job.id)) return refused()
     if (!answer) return { identity, resume: false, report: async () => {} }
     if (answer.state === 'busy' && slot) await watchOccurrence(job.id, slot)
-    if (answer.state !== 'granted') return null
+    if (answer.state !== 'granted') return refused()
 
     const { run, resumed, profileId } = answer
     return {
