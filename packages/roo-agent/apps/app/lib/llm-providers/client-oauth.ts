@@ -20,7 +20,8 @@ export interface DeviceCodeData {
   verification_uri: string
   verification_uri_complete?: string
   expires_in: number
-  interval: number
+  /** Seconds between polls. Qwen leaves it out. */
+  interval?: number
 }
 
 export interface TokenResult {
@@ -71,7 +72,8 @@ export function startTokenPolling(
   codeVerifier: string | undefined,
   onToken: (token: TokenResult) => void,
 ): void {
-  let interval = deviceData.interval
+  // 5 seconds is what the device code standard (RFC 8628) asks for by default.
+  let interval = deviceData.interval ?? 5
   const deadline = Date.now() + deviceData.expires_in * 1000
   const safetyMargin = 3
 
