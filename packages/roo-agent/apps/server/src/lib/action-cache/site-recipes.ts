@@ -329,7 +329,14 @@ export function isSubmitLikeStep(action: CachedAction): boolean {
   const role = locator.role.toLowerCase()
   const tag = locator.tag?.toLowerCase() ?? ''
   if (!SUBMIT_ROLES.has(role) && !SUBMIT_TAGS.has(tag)) return false
-  const name = `${locator.name} ${locator.text ?? ''}`
+  return saysSubmit(locator)
+}
+
+/** The target's name or text says that it sends, buys, deletes or signs up. */
+export function saysSubmit(
+  locator: Pick<LocatorBundle, 'name' | 'text'> | undefined,
+): boolean {
+  const name = `${locator?.name ?? ''} ${locator?.text ?? ''}`
   return SUBMIT_NAME.test(name.normalize('NFKC').replace(/’/g, "'"))
 }
 

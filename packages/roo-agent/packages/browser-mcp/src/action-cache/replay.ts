@@ -4,6 +4,7 @@ import {
   TARGETED_KINDS,
 } from './cached-action'
 import { type LocatorBundle, matchesIdentity, urlMatches } from './locator'
+import { type LiveRow, MAX_ROW_TARGETS, rowLabel } from './row'
 
 /**
  * Deterministic replay of cached actions with self-healing.
@@ -12,6 +13,8 @@ import { type LocatorBundle, matchesIdentity, urlMatches } from './locator'
  *     locate: CSS -> XPath -> text candidates, each validated against the
  *             live accessibility role/name           -> "hit"
  *             (a hit through XPath or text rewrites the entry's selectors)
+ *     row:    in a list, the row must say what it said when recorded; if not,
+ *             the one row that does is used, else this counts as a miss
  *     miss:   ask `heal` once for the target           -> "healed"
  *             (the entry is rewritten with the healed locator)
  *     no heal available: stop at this step             -> the model takes over
@@ -25,12 +28,15 @@ export type ReplayStepStatus = 'hit' | 'healed' | 'model'
 
 export type LocateStrategy = 'css' | 'xpath' | 'text'
 
+/** How a target was found: by a strategy, or by the text of its row. */
+export type LocatedVia = LocateStrategy | 'row'
+
 export interface ReplayStepReport {
   index: number
   label: string
   status: ReplayStepStatus
   /** Which locator found the target on a hit. */
-  via?: LocateStrategy
+  via?: LocatedVia
 }
 
 export type ReplayStopReason = 'needs_model' | 'needs_value' | 'failed'
@@ -55,6 +61,14 @@ export interface ReplayDriver {
   identity(
     backendNodeId: number,
   ): Promise<{ role: string; name: string } | undefined>
+  /** The row an element is in now; `css` is the selector that found it, if any. */
+  row(
+    backendNodeId: number,
+    css: string | undefined,
+    wanted: string | undefined,
+  ): Promise<LiveRow>
+  /** Elements like the recorded one in rows that say the recorded text. */
+  rowTargets(bundle: LocatorBundle): Promise<{ id: number; row: number }[]>
   /** Performs the action, on `backendNodeId` for targeted kinds. */
   perform(action: CachedAction, backendNodeId?: number): Promise<void>
   /** A fresh bundle for an element found by a fallback strategy. */
@@ -79,6 +93,12 @@ export interface ReplayOptions {
   locateAttempts?: number
   pauseMs?: number
   /**
+   * Whether a step deletes, sends, pays or submits. A step recorded without the
+   * text of its row is not replayed in a list when it, or what it leads to,
+   * does. Without this every click counts.
+   */
+  commits?: (action: CachedAction) => boolean
+  /**
    * Called once for a step whose target the cache cannot find. Return the
    * element the model picked, or undefined to stop and hand the step back.
    */
@@ -99,11 +119,13 @@ const STRATEGIES: readonly LocateStrategy[] = ['css', 'xpath', 'text']
 const DEFAULT_LOCATE_ATTEMPTS = 8
 const DEFAULT_PAUSE_MS = 250
 
+type Identity = { role: string; name: string }
+
 type Located =
   | {
       ok: true
       backendNodeId: number
-      via: LocateStrategy
+      via: LocatedVia
       identity: { role: string; name: string }
     }
   | { ok: false; reason: string }
@@ -114,10 +136,92 @@ function hasStrategy(bundle: LocatorBundle, strategy: LocateStrategy): boolean {
   return Boolean(bundle.text)
 }
 
+type Found = Extract<Located, { ok: true }> & {
+  /** The selector found this element only. */
+  alone: boolean
+}
+
+const quoted = (row: string) => (row ? `the row "${row}"` : 'another row')
+
+/**
+ * Whether the element at the recorded place is in the recorded row. Returns
+ * what is wrong, or undefined when the step may go on.
+ */
+async function wrongRow(
+  driver: ReplayDriver,
+  bundle: LocatorBundle,
+  found: Found,
+  risky: boolean,
+): Promise<string | undefined> {
+  let live: LiveRow
+  try {
+    live = await driver.row(
+      found.backendNodeId,
+      found.via === 'css' ? bundle.css : undefined,
+      bundle.row,
+    )
+  } catch {
+    return bundle.row || risky
+      ? 'the row this element is in could not be read'
+      : undefined
+  }
+  if (live.pinned === 'id') return undefined
+  const control = bundle.name || bundle.text || ''
+  const now = quoted(rowLabel(live.text, control))
+  if (!bundle.row) {
+    if (!live.text || !risky) return undefined
+    return `this step was recorded without noting which row it is for, and ${now} is at that place now; use the row the task means`
+  }
+  if (live.same && found.alone && found.via !== 'text') return undefined
+  if (live.pinned === 'attribute' && found.alone && !risky) return undefined
+  return live.same || !live.text
+    ? 'its place on the page has changed'
+    : `${now} is at that place now`
+}
+
+/** The target in the one row that says the recorded text, wherever it is. */
+async function locateRow(
+  driver: ReplayDriver,
+  bundle: LocatorBundle,
+  problem: string,
+): Promise<Located> {
+  const label = rowLabel(bundle.row, bundle.name || bundle.text || '')
+  const meant = `this step is meant for ${quoted(label)}, but ${problem}`
+  const targets = await driver.rowTargets(bundle)
+  const matching: { id: number; row: number; identity: Identity }[] = []
+  for (const target of targets) {
+    const identity = await driver.identity(target.id)
+    if (identity && matchesIdentity(bundle, identity)) {
+      matching.push({ ...target, identity })
+    }
+  }
+  const [only] = matching
+  if (!only) {
+    return { ok: false, reason: `${meant}, and no row has that text` }
+  }
+  const rows = new Set(matching.map((target) => target.row)).size
+  if (rows > 1 || targets.length >= MAX_ROW_TARGETS) {
+    return { ok: false, reason: `${meant}, and several rows have that text` }
+  }
+  if (matching.length > 1) {
+    return {
+      ok: false,
+      reason: `${meant}, and the row with that text has several such elements`,
+    }
+  }
+  return {
+    ok: true,
+    backendNodeId: only.id,
+    via: 'row',
+    identity: only.identity,
+  }
+}
+
 /** One pass over the strategies; the first validated candidate wins. */
 async function locateOnce(
   driver: ReplayDriver,
   bundle: LocatorBundle,
+  risky: boolean,
 ): Promise<Located> {
   const url = await driver.currentUrl()
   if (!urlMatches(bundle.urlPattern, url)) {
@@ -127,15 +231,30 @@ async function locateOnce(
     }
   }
   let seen = 0
+  let found: Found | undefined
   for (const strategy of STRATEGIES) {
+    if (found) break
     if (!hasStrategy(bundle, strategy)) continue
-    for (const backendNodeId of await driver.candidates(bundle, strategy)) {
+    const candidates = await driver.candidates(bundle, strategy)
+    for (const backendNodeId of candidates) {
       seen++
       const identity = await driver.identity(backendNodeId)
       if (identity && matchesIdentity(bundle, identity)) {
-        return { ok: true, backendNodeId, via: strategy, identity }
+        const alone = candidates.length === 1
+        found = { ok: true, backendNodeId, via: strategy, identity, alone }
+        break
       }
     }
+  }
+  if (found) {
+    const problem = await wrongRow(driver, bundle, found, risky)
+    if (!problem) return found
+    return bundle.row
+      ? locateRow(driver, bundle, problem)
+      : { ok: false, reason: problem }
+  }
+  if (bundle.row) {
+    return locateRow(driver, bundle, 'its place on the page has changed')
   }
   return {
     ok: false,
@@ -152,10 +271,11 @@ export async function locate(
   bundle: LocatorBundle,
   attempts = DEFAULT_LOCATE_ATTEMPTS,
   pauseMs = DEFAULT_PAUSE_MS,
+  risky = true,
 ): Promise<Located> {
   let last: Located = { ok: false, reason: 'not located' }
   for (let attempt = 0; attempt < Math.max(1, attempts); attempt++) {
-    last = await locateOnce(driver, bundle)
+    last = await locateOnce(driver, bundle, risky)
     if (last.ok) return last
     if (attempt < attempts - 1) await driver.pause(pauseMs)
   }
@@ -187,6 +307,36 @@ function lacksValue(action: CachedAction): boolean {
     action.kind === 'fill' || action.kind === 'type' || action.kind === 'select'
   return (
     Boolean(action.secret) || (needsValue && typeof action.value !== 'string')
+  )
+}
+
+const SUBMIT_KEY = /(^|\+)(enter|return|numpadenter|space| |delete|backspace)$/i
+
+/**
+ * Whether the wrong row at step `index` could delete, send, pay or submit
+ * something: the step does so itself, the next key press does, or it picks (a
+ * tick, a click that opens) what a later step does it to.
+ */
+function isRisky(
+  actions: readonly CachedAction[],
+  index: number,
+  commits: (action: CachedAction) => boolean,
+): boolean {
+  const action = actions[index] as CachedAction
+  const does = (step: CachedAction) => {
+    if (step.kind !== 'click') return false
+    // A button that says nothing (a bin icon) could do anything.
+    const says = `${step.locator?.name ?? ''}${step.locator?.text ?? ''}`
+    return !/\p{L}/u.test(says) || commits(step)
+  }
+  if (does(action)) return true
+  const next = actions
+    .slice(index + 1)
+    .find((step) => step.kind !== 'type' && step.kind !== 'fill')
+  if (next?.kind === 'press' && SUBMIT_KEY.test(next.key ?? '')) return true
+  return (
+    ['click', 'check', 'uncheck'].includes(action.kind) &&
+    actions.slice(index + 1).some(does)
   )
 }
 
@@ -239,6 +389,7 @@ export async function replayActions(
       action.locator,
       options.locateAttempts,
       options.pauseMs,
+      isRisky(actions, index, options.commits ?? (() => true)),
     )
     if (found.ok) {
       // Found through a fallback: rewrite the selectors so the next run hits
@@ -249,6 +400,9 @@ export async function replayActions(
           ? undefined
           : await driver
               .capture(found.backendNodeId, found.identity)
+              // The recorded row stays the one that is meant. Without one,
+              // nothing says that this row is.
+              .then((fresh) => ({ ...fresh, row: action.locator?.row }))
               .catch(() => undefined)
       const failed = await performStep(driver, action, found.backendNodeId)
       if (failed) return stop(index, 'failed', failed)

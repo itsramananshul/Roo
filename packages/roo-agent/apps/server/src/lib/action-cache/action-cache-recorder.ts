@@ -113,6 +113,7 @@ function cleanLocator(locator: LocatorBundle): LocatorBundle {
     ...locator,
     name: redactSecrets(locator.name),
     ...(locator.text !== undefined && { text: redactSecrets(locator.text) }),
+    ...(locator.row !== undefined && { row: redactSecrets(locator.row) }),
   }
 }
 

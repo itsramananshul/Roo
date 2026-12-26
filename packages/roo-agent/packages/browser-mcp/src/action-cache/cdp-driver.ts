@@ -5,6 +5,7 @@ import { selectInControl } from '../tools/select-widget'
 import type { CachedAction } from './cached-action'
 import { axIdentity, captureLocator, type LocatorBundle } from './locator'
 import type { LocateStrategy, ReplayDriver } from './replay'
+import { LIVE_ROW_FN, type LiveRow, rowTargetsExpression } from './row'
 
 /**
  * ReplayDriver over a live page through CDP. Targets are looked up in the
@@ -45,6 +46,14 @@ async function elementsFrom(
   session: ProtocolApi,
   expression: string,
 ): Promise<number[]> {
+  return (await elementsAndRows(session, expression)).map(({ id }) => id)
+}
+
+/** The elements of an array in the page, each with its number in `rows`. */
+async function elementsAndRows(
+  session: ProtocolApi,
+  expression: string,
+): Promise<{ id: number; row: number }[]> {
   const evaluated = await session.Runtime.evaluate({
     expression,
     objectGroup: OBJECT_GROUP,
@@ -56,16 +65,21 @@ async function elementsFrom(
       objectId: arrayId,
       ownProperties: true,
     })
-    const ids: number[] = []
+    const rows = String(
+      props.result?.find((prop) => prop.name === 'rows')?.value?.value ?? '',
+    ).split(',')
+    const found: { id: number; row: number }[] = []
     for (const prop of props.result ?? []) {
       if (!/^\d+$/.test(prop.name)) continue
       const objectId = prop.value?.objectId
       if (!objectId) continue
       const described = await session.DOM.describeNode({ objectId })
       const id = described.node?.backendNodeId
-      if (typeof id === 'number') ids.push(id)
+      if (typeof id === 'number') {
+        found.push({ id, row: Number(rows[Number(prop.name)] ?? 0) })
+      }
     }
-    return ids
+    return found
   } finally {
     await session.Runtime.releaseObjectGroup({
       objectGroup: OBJECT_GROUP,
@@ -101,6 +115,31 @@ export function createCdpReplayDriver(
     async identity(backendNodeId) {
       return axIdentity(await pageSession(), backendNodeId).catch(
         () => undefined,
+      )
+    },
+    async row(backendNodeId, css, wanted) {
+      const page = await pageSession()
+      const resolved = await page.DOM.resolveNode({ backendNodeId })
+      const objectId = resolved.object?.objectId
+      if (!objectId) throw new Error('Element is no longer in the page.')
+      try {
+        const result = await page.Runtime.callFunctionOn({
+          functionDeclaration: LIVE_ROW_FN,
+          objectId,
+          returnByValue: true,
+          arguments: [{ value: css ?? '' }, { value: wanted ?? '' }],
+        })
+        if (result.exceptionDetails)
+          throw new Error('The row was not readable.')
+        return (result.result?.value ?? { same: false }) as LiveRow
+      } finally {
+        await page.Runtime.releaseObject({ objectId }).catch(() => {})
+      }
+    },
+    async rowTargets(bundle) {
+      return elementsAndRows(
+        await pageSession(),
+        rowTargetsExpression(bundle.row ?? '', bundle.tag, bundle.text),
       )
     },
     async capture(backendNodeId, identity) {

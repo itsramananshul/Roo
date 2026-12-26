@@ -18,11 +18,15 @@
 
 import { zValidator } from '@hono/zod-validator'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { CACHED_ACTION_KINDS } from '@roo/browser-mcp/action-cache/cached-action'
+import {
+  CACHED_ACTION_KINDS,
+  describeAction,
+} from '@roo/browser-mcp/action-cache/cached-action'
 import {
   DemoRecording,
   type DemoStep,
 } from '@roo/browser-mcp/action-cache/demo-recorder'
+import { MAX_ROW_CHARS } from '@roo/browser-mcp/action-cache/row'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { redactCachedAction } from '../../lib/action-cache/action-cache-recorder'
@@ -59,6 +63,10 @@ const LocatorSchema = z.object({
   xpath: z.string().max(1000).optional(),
   text: z.string().max(200).optional(),
   tag: z.string().max(64).optional(),
+  row: z
+    .string()
+    .max(MAX_ROW_CHARS * 2)
+    .optional(),
   bbox: BBoxSchema.optional(),
   urlPattern: z.string().max(2000),
   sensitive: z.boolean().optional(),
@@ -96,10 +104,10 @@ interface ActiveRecording {
 
 /** Steps as the review screen sees them, redacted the same way the save is. */
 function publicSteps(steps: readonly DemoStep[]) {
-  return steps.map((step) => ({
-    label: step.label,
-    action: redactCachedAction(step.action),
-  }))
+  return steps.map((step) => {
+    const action = redactCachedAction(step.action)
+    return { label: describeAction(action), action }
+  })
 }
 
 export function createDemoRecordingRoutes(options: {
