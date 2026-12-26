@@ -22,12 +22,12 @@ import {
 import { onServerMessage } from '@/lib/messaging/server/serverMessages'
 import { onOpenSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
-import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { askUserNotifications } from './askUserNotifications'
 import { browsingMemoryCapture } from './browsingMemoryCapture'
 import { pageWatchNotifications } from './pageWatchNotifications'
 import { scheduledJobRuns } from './scheduledJobRuns'
+import { selectedText } from './selectedText'
 import { updateChecks } from './updateChecks'
 import { voicePushToTalk } from './voicePushToTalk'
 
@@ -83,6 +83,7 @@ export default defineBackground(() => {
   askUserNotifications()
   browsingMemoryCapture()
   voicePushToTalk()
+  selectedText()
 
   chrome.action.onClicked.addListener(async (tab) => {
     if (typeof tab.id === 'number' && typeof tab.windowId === 'number') {
@@ -124,10 +125,6 @@ export default defineBackground(() => {
     }
   })
 
-  onRuntimeMessage(RuntimeMessageType.getTabId, ({ sender }) => {
-    return { tabId: sender.tab?.id }
-  })
-
   // The glow content script asks on every page start: a page that commits
   // after its tab became working missed the push and would stay dark.
   onRuntimeMessage(
@@ -151,13 +148,6 @@ export default defineBackground(() => {
 
   chrome.tabs.onRemoved.addListener((tabId) => {
     void conversationPanelBroker.removeTab(tabId).catch(() => undefined)
-    const key = String(tabId)
-    selectedTextStorage.getValue().then((map) => {
-      if (map[key]) {
-        const { [key]: _, ...rest } = map
-        selectedTextStorage.setValue(rest)
-      }
-    })
   })
 
   onServerMessage('checkHealth', async () => {
