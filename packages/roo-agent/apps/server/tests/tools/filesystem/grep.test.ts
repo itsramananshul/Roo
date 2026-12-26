@@ -3,6 +3,7 @@ import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createGrepTool } from '../../../src/tools/filesystem/grep'
+import { LongLineSearch } from '../../../src/tools/filesystem/long-line-search'
 import {
   type FilesystemToolResult,
   MAX_GREP_FILE_SIZE,
@@ -31,6 +32,10 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true })
 })
+
+/** One long line on which `SLOW_PATTERN` needs minutes. */
+const MINIFIED = 'const a=1;'.repeat(20_000)
+const SLOW_PATTERN = 'const.*=.*require'
 
 async function createTestFiles() {
   await mkdir(join(tmpDir, 'src'), { recursive: true })
@@ -345,4 +350,35 @@ describe('filesystem_grep', () => {
       await rm(outsideDir, { recursive: true, force: true })
     }
   })
+
+  it('finds matches in very long lines', async () => {
+    await writeFile(join(tmpDir, 'app.js'), `short\r\n${MINIFIED}end\r\nend`)
+    const result = await exec({ pattern: 'end$' })
+    expect(result.text).toStartWith('app.js:2:const a=1;')
+    expect(result.text).toEndWith('[truncated]\napp.js:3:end')
+  })
+
+  it('leaves the server free during a slow search and stops with the run', async () => {
+    await writeFile(join(tmpDir, 'app.min.js'), MINIFIED)
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const tool = createGrepTool(tmpDir) as any
+    const stop = new AbortController()
+    // Runs only if the search leaves this thread free.
+    setTimeout(() => stop.abort(), 300)
+    const result = await tool.execute(
+      { pattern: SLOW_PATTERN },
+      { abortSignal: stop.signal },
+    )
+    expect(result.text).toContain('app.min.js')
+  }, 20_000)
+
+  it('gives up on a line that takes too long and goes on with the next', async () => {
+    using search = new LongLineSearch(
+      new RegExp(SLOW_PATTERN),
+      undefined,
+      1_000,
+    )
+    expect(await search.test([MINIFIED])).toBeNull()
+    expect(await search.test(['const a = require', 'b'])).toEqual([true, false])
+  }, 20_000)
 })
