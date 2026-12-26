@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, readdir, readFile, rm, stat, symlink } from 'node:fs/promises'
+import {
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  symlink,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { FilesystemToolResult } from '../../../src/tools/filesystem/utils'
@@ -39,7 +47,16 @@ describe('filesystem_write', () => {
     await symlink(outside, join(tmpDir, 'link.txt'))
     const result = await exec({ path: 'link.txt', content: 'escaped' })
     expect(result.isError).toBe(true)
+    expect(result.text).toContain('outside the selected workspace')
     expect(await Bun.file(outside).exists()).toBe(false)
+  })
+
+  it('creates the missing file a link in the workspace leads to', async () => {
+    await symlink('AGENTS.md', join(tmpDir, 'CLAUDE.md'))
+    const result = await exec({ path: 'CLAUDE.md', content: 'rules' })
+    expect(result.isError).toBeUndefined()
+    expect(await readFile(join(tmpDir, 'AGENTS.md'), 'utf-8')).toBe('rules')
+    expect((await lstat(join(tmpDir, 'CLAUDE.md'))).isSymbolicLink()).toBe(true)
   })
 
   it('overwrites an existing file', async () => {

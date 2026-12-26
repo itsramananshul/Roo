@@ -1,5 +1,13 @@
-import { lstat, realpath } from 'node:fs/promises'
-import { dirname, isAbsolute, relative, resolve, win32 } from 'node:path'
+import { lstat, readlink, realpath } from 'node:fs/promises'
+import {
+  dirname,
+  isAbsolute,
+  join,
+  parse,
+  relative,
+  resolve,
+  win32,
+} from 'node:path'
 import { stateDirs } from '@roo/shared/data-dir'
 import { getToolOutputDir } from '../../lib/data-dir'
 
@@ -46,9 +54,12 @@ function assertAbsoluteRooOutputInput(inputPath: string): void {
   }
 }
 
+/** The path is well-formed but leads out of the workspace. */
+export class OutsideWorkspaceError extends Error {}
+
 function assertInsideWorkspace(root: string, candidate: string): void {
   if (!isPathInside(root, candidate)) {
-    throw new Error('Path is outside the selected workspace.')
+    throw new OutsideWorkspaceError('Path is outside the selected workspace.')
   }
 }
 
@@ -56,27 +67,73 @@ export async function resolveWorkspaceRoot(cwd: string): Promise<string> {
   return await realpath(cwd)
 }
 
-async function findExistingParent(
+/** After this many links macOS gives up on a path, too. */
+const MAX_LINKS = 32
+
+/**
+ * Where writing to `candidate`, which does not exist yet, would create the
+ * file. A link to a missing file counts as missing too, so such links are
+ * followed here one by one, the way the system would.
+ */
+async function resolveMissingPath(
   root: string,
-  targetPath: string,
+  candidate: string,
 ): Promise<string> {
-  let parent = dirname(targetPath)
-
-  while (isPathInside(root, parent)) {
-    try {
-      await lstat(parent)
-      return parent
-    } catch (error) {
-      if (!(error instanceof Error) || !('code' in error)) throw error
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  const pending = splitPath(relative(root, candidate))
+  const missing: string[] = []
+  let folder = root
+  let links = 0
+  for (let name = pending.shift(); name !== undefined; name = pending.shift()) {
+    if (name === '' || name === '.') continue
+    if (name === '..') {
+      if (missing.length > 0) {
+        throw new Error('Path is a link through a folder that does not exist.')
+      }
+      folder = dirname(folder)
+      continue
     }
-
-    const next = dirname(parent)
-    if (next === parent) break
-    parent = next
+    const next = join(folder, name)
+    const info = missing.length > 0 ? null : await ifPresent(lstat(next))
+    if (!info) {
+      missing.push(name)
+    } else if (info.isSymbolicLink()) {
+      links++
+      if (links > MAX_LINKS) throw new Error('Path has too many links.')
+      const end = await ifPresent(realpath(next))
+      if (end !== null) {
+        folder = end
+        continue
+      }
+      const target = await readlink(next)
+      const start = isAbsolute(target) ? parse(target).root : ''
+      if (start) folder = start
+      pending.unshift(...splitPath(target.slice(start.length)))
+    } else {
+      folder = next
+    }
   }
 
-  throw new Error('Path is outside the selected workspace.')
+  const resolved = join(await realpath(folder), ...missing)
+  if (links > 0 && !isPathInside(root, resolved)) {
+    throw new OutsideWorkspaceError(
+      `Path is a link to ${resolved}, which is outside the selected workspace.`,
+    )
+  }
+  assertInsideWorkspace(root, resolved)
+  return resolved
+}
+
+function splitPath(path: string): string[] {
+  return path.split(process.platform === 'win32' ? /[\\/]/ : '/')
+}
+
+async function ifPresent<T>(lookup: Promise<T>): Promise<T | null> {
+  try {
+    return await lookup
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
 }
 
 /** Resolves an existing workspace path and rejects traversal or symlink escapes. */
@@ -119,13 +176,26 @@ export function assertStorableName(root: string, candidate: string): void {
   }
 }
 
-/** Resolves a workspace write target, validating the existing parent chain first. */
+/**
+ * Resolves a workspace write target. The result holds no links; write to it
+ * with no-links.ts, which refuses one that was put there since.
+ */
 export async function resolveWorkspaceWritePath(
   cwd: string,
   inputPath: string,
 ): Promise<string> {
+  return await resolveWorkspaceWritePathFromRoot(
+    await resolveWorkspaceRoot(cwd),
+    inputPath,
+  )
+}
+
+/** Resolves a write target when the canonical workspace root is already known. */
+export async function resolveWorkspaceWritePathFromRoot(
+  root: string,
+  inputPath: string,
+): Promise<string> {
   assertRelativeWorkspaceInput(inputPath)
-  const root = await resolveWorkspaceRoot(cwd)
   const candidate = resolve(root, inputPath)
   assertInsideWorkspace(root, candidate)
   assertStorableName(root, candidate)
@@ -138,20 +208,7 @@ export async function resolveWorkspaceWritePath(
     if (!(error instanceof Error) || !('code' in error)) throw error
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
   }
-
-  // Also "not found": a link whose target does not exist yet. Writing would
-  // follow it and create that file, wherever it is.
-  const link = await lstat(candidate).catch(() => null)
-  if (link?.isSymbolicLink()) {
-    throw new Error('Path is a link to a file that does not exist.')
-  }
-
-  const parent = await findExistingParent(root, candidate)
-  const canonicalParent = await realpath(parent)
-  assertInsideWorkspace(root, canonicalParent)
-  const resolved = resolve(canonicalParent, relative(parent, candidate))
-  assertInsideWorkspace(root, resolved)
-  return resolved
+  return await resolveMissingPath(root, candidate)
 }
 
 /** Resolves a Roo-generated output file without exposing sibling app state. */

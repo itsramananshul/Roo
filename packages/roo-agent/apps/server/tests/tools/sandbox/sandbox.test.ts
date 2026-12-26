@@ -96,6 +96,52 @@ describe('sandbox workspace', () => {
     expect(existsSync(join(stateDir, 'owned.txt'))).toBe(false)
   })
 
+  it.each([false, true])(
+    'follows a link to a missing file only inside (append: %p)',
+    async (append) => {
+      const id = `conv-${randomUUID()}`
+      const root = await ensureSandboxWorkspace(id)
+      const escaped = join(stateDir, `escaped-${append}.txt`)
+      symlinkSync(escaped, join(root, 'out'))
+      symlinkSync('out', join(root, 'chain'))
+      symlinkSync('new/note.txt', join(root, 'in'))
+      for (const path of ['out', 'chain']) {
+        const refused = await runSandboxWrite(id, {
+          path,
+          content: 'x',
+          append,
+        })
+        expect(refused.isError).toBe(true)
+        expect(refused.text).toContain('outside the selected workspace')
+      }
+      expect(existsSync(escaped)).toBe(false)
+
+      const result = await runSandboxWrite(id, {
+        path: 'in',
+        content: 'x',
+        append,
+      })
+      expect(result.isError).toBeFalsy()
+      expect(readFileSync(join(root, 'new/note.txt'), 'utf-8')).toBe('x')
+    },
+  )
+
+  it('still follows links anywhere in full access', async () => {
+    const id = `conv-${randomUUID()}`
+    const root = await ensureSandboxWorkspace(id)
+    const target = join(stateDir, 'full-access.txt')
+    symlinkSync(target, join(root, 'out'))
+    symlinkSync(stateDir, join(root, 'folder'))
+    for (const path of ['out', 'folder/full-access.txt']) {
+      await runSandboxWrite(
+        id,
+        { path, content: 'x', append: true },
+        { fullAccess: true },
+      )
+    }
+    expect(readFileSync(target, 'utf-8')).toBe('xx')
+  })
+
   it('needs a conversation', async () => {
     const result = await runSandboxList(undefined, {})
     expect(result.isError).toBe(true)

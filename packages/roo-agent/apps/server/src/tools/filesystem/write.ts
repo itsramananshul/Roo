@@ -1,8 +1,9 @@
-import { mkdir, stat, writeFile } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import { encodeForFile } from './file-encoding'
+import { makeFolderWithoutLinks, writeWithoutLinks } from './no-links'
 import {
   resolveWorkspaceWritePath,
   runFilesystemWrite,
@@ -30,7 +31,7 @@ export function createWriteTool(
     execute: (params, options) =>
       runFilesystemWrite(TOOL_NAME, cwd, options?.abortSignal, async () => {
         const resolved = await resolveWorkspaceWritePath(cwd, params.path)
-        await mkdir(dirname(resolved), { recursive: true })
+        await makeFolderWithoutLinks(dirname(resolved))
         const { bytes, note } = await encodeForFile(resolved, params.content, {
           shownPath: params.path,
         })
@@ -38,7 +39,7 @@ export function createWriteTool(
           () => false,
           (error) => error?.code === 'ENOENT',
         )
-        await writeFile(resolved, bytes)
+        await writeWithoutLinks(resolved, bytes)
         if (isNew) options.onFileCreated?.(resolved)
         return {
           text: `Wrote ${bytes.byteLength} bytes to ${params.path}${note}`,
