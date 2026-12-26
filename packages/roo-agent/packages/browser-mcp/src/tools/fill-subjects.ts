@@ -468,6 +468,13 @@ const ROLES = ['parent', 'emergency', 'kin', 'relative', 'dependant']
 const EXPERT =
   '(?:agents?|doctors?|physicians?|dentists?|teachers?|lawyers?|attorneys?|solicitors?|accountants?)'
 const CONTACTED = `(?:${EXPERT}|landlords?|landlady|managers?|sponsors?)`
+const DETAIL_WORD =
+  '(?:details?|information|info|data|names?|phones?|emails?|address|numbers?|persons?|contacts?)'
+/** "real estate" in "a real estate agent", but not "name of a". */
+const ADJECTIVES = `(?:(?!(?:your|my|his|her|their|of|for|from|at|to|with|and|or|${DETAIL_WORD})\\b)[a-z]+ ){0,3}?`
+const NO_DETAILS = `(?!.*\\b${DETAIL_WORD}\\b)`
+const MEETING =
+  '(?:appointment|meeting|call|call back|callback|visit|viewing|tour|consultation|session|chat|demo|lesson|interview)'
 /**
  * Headings that mention a role but ask the person filling the form: "Become
  * a partner", "Find an agent", "Pet insurance", "Your manager will see this".
@@ -477,9 +484,12 @@ const MENTIONS_ROLE = new RegExp(
     `^(?:become|be|(?:join|register|apply|sign up|work|volunteer|serve|train)(?: us)? as) (?:[a-z]+ ){0,3}?${ROLE.source}`,
     `^(?:find|ask|hire|meet|message|(?:talk|speak) (?:to|with)) (?:(?:an?|the|our|one of our) )?(?:(?!your|my)[a-z]+ )?${EXPERT}\\b`,
     // "Contact a doctor" is a request, "Contact the doctor's details" is not.
-    `^(?:contact|book|call|email|see|get|request|chat with|get in touch with) (?:an?|the|our|one of our) (?:(?!your|my)[a-z]+ )?${CONTACTED}(?! (?:details|information|info|data|name|phone|email|address)\\b)(?![a-z])`,
-    `^(?:contact (?:agents?|landlords?|landlady)|(?:book|request) ${EXPERT})$`,
-    '^(?:pets?|dogs?|kids?) (?:insurance|clubs?)\\b',
+    `^(?:contact|book|call|email|see|get|request|(?:chat|connect|consult) with|get in touch with) (?:an?|the|our|one of our) ${ADJECTIVES}${CONTACTED}(?![a-z])${NO_DETAILS}`,
+    `^(?:(?:contact|message) (?:agents?|landlords?|landlady)|(?:book|request) ${EXPERT})$`,
+    // Whoever fills this in wants to meet the doctor.
+    `^(?:schedule|book|arrange|make|request|set up) (?:an?|the|your) ${ADJECTIVES}${MEETING} (?:with|from) (?:(?:an?|the|our|your|one of our) )?${ADJECTIVES}${CONTACTED}(?![a-z])${NO_DETAILS}`,
+    `^${EXPERT} (?:appointments?|consultations?|visits?)$`,
+    '^(?:pets?|dogs?|kids?) (?:insurance|clubs?)\\b|^(?:pets?|dogs?) adoption\\b',
     `${ROLE.source} (?:will|can|may) (?:see|read|review|check) (?:this|it|your|the)\\b`,
   ].join('|'),
 )
