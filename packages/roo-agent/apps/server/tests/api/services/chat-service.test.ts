@@ -296,13 +296,12 @@ describe('ChatService access mode', () => {
       browserMcp: browserMcp as never,
       serverPort: 32123,
     })
-    const conversationId = crypto.randomUUID()
     for (const accessMode of ['manual', 'full', 'auto'] as const) {
       const response = await service.processMessage(
         {
           target: ROO_TARGET,
           persist: false,
-          conversationId,
+          conversationId: crypto.randomUUID(),
           message: 'hello',
           isScheduledTask: false,
           accessMode,
