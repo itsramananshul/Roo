@@ -14,6 +14,10 @@
  *          ├─► run the action
  *          └─► settle(done | unknown), or discard when it provably never ran
  *
+ * Writing a note can take seconds (another Roo is saving), so the last look
+ * right before the input decides: after Stop the action does not run and its
+ * note is taken back.
+ *
  * A retry can come after a failure, a crash or a server restart (runs resume),
  * so the server passes a ledger that persists to disk (apps/server
  * action-ledger-store.ts). Tools only see this interface; with no ledger in the
@@ -72,6 +76,8 @@ export interface ActionLedgerStartOptions {
    * written although an earlier one may have been lost.
    */
   onNotesLost?: () => void
+  /** Stop: ends a wait to write the note, which is then not written. */
+  signal?: AbortSignal
 }
 
 /**

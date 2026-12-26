@@ -131,6 +131,7 @@ export class FileActionLedger implements ActionLedger {
   private async whileLocked<T>(
     askedAt: number,
     work: () => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
     // One failed while this one waited its turn: it need not wait again.
     if (this.failed && this.failed.at >= askedAt) throw this.failed.error
@@ -139,8 +140,11 @@ export class FileActionLedger implements ActionLedger {
         this.path,
         work,
         this.failed ? FAILING_WAIT_MS : LOCK_WAIT_MS,
+        signal,
       )
     } catch (error) {
+      // Stop ended the wait: that says nothing about saving.
+      if (signal?.aborted && error === signal.reason) throw error
       if (!(error instanceof ActionNotesLostError)) this.saveFailed(error)
       throw error
     }
@@ -163,22 +167,32 @@ export class FileActionLedger implements ActionLedger {
 
   private async startNext(
     entry: ActionLedgerStart,
-    { once = false, orInMemory = false, onNotesLost }: ActionLedgerStartOptions,
+    {
+      once = false,
+      orInMemory = false,
+      onNotesLost,
+      signal,
+    }: ActionLedgerStartOptions,
     askedAt: number,
   ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
     let checked = !once
     try {
-      return await this.whileLocked(askedAt, async () => {
-        const ledger = await this.read()
-        const prior = await ledger.memory.start(entry, { once, onNotesLost })
-        if (prior) return prior
-        checked = true
-        await this.save(ledger)
-        // The action follows at once: a power cut must not lose its note.
-        await syncToDisk(this.path)
-        return undefined
-      })
+      return await this.whileLocked(
+        askedAt,
+        async () => {
+          const ledger = await this.read()
+          const prior = await ledger.memory.start(entry, { once, onNotesLost })
+          if (prior) return prior
+          checked = true
+          await this.save(ledger)
+          // The action follows at once: a power cut must not lose its note.
+          await syncToDisk(this.path)
+          return undefined
+        },
+        signal,
+      )
     } catch (error) {
+      if (signal?.aborted) throw error
       if (error instanceof ActionNotesLostError) throw error
       if (!orInMemory) {
         const kept = checked
