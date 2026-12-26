@@ -18,9 +18,21 @@ export const ROO_GLOW_OVERLAY_ID = 'roo-glow-overlay'
  * Returns null when the click would reach the target (the hit is the target,
  * inside it, an ancestor of it or one of its labels), otherwise a short
  * description of the outermost element covering it.
+ *
+ * Parents are those the page is drawn with: an element placed in a slot sits
+ * inside the web component's own button or link. A closed shadow root hides
+ * that slot (assignedSlot is null), so the slots of the roots around the
+ * target and the hit are asked instead.
  */
 const COVER_FN = `function (hit) {
-  const parent = (n) => n.parentNode || n.host || null;
+  const roots = new Set();
+  for (const start of [this, hit]) for (let r = start && start.getRootNode(); r && r.host; r = r.host.getRootNode()) roots.add(r);
+  const slotOf = (n) => {
+    if (n.assignedSlot) return n.assignedSlot;
+    for (const r of roots) if (r.host === n.parentNode) for (const s of r.querySelectorAll('slot')) if (s.assignedNodes().includes(n)) return s;
+    return null;
+  };
+  const parent = (n) => slotOf(n) || n.parentNode || n.host || null;
   const contains = (a, b) => { for (let n = b; n; n = parent(n)) if (n === a) return true; return false; };
   if (hit && hit.nodeType !== 1) hit = hit.parentElement || parent(hit);
   if (!hit || hit.nodeType !== 1) return null;
