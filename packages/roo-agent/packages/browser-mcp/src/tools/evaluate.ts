@@ -1,6 +1,11 @@
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
-import { defineTool, errorResult, textResult } from './framework'
+import {
+  defineTool,
+  errorResult,
+  textResult,
+  throwIfAborted,
+} from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { formatDialogNote, pageUiOf, raceDialog } from './page-ui-notes'
 import { wrapUntrusted } from './trust-boundary'
@@ -10,8 +15,9 @@ import { wrapUntrusted } from './trust-boundary'
 // the CDP request timeout either (see backends/cdp.ts). The user's Stop is
 // what ends a script: it aborts the call's signal, and the handler then calls
 // Runtime.terminateExecution so a runaway synchronous loop stops freezing the
-// tab. The agent may still pass its own `timeout` for a script it expects to
-// misbehave; that is the agent's choice, not a ceiling.
+// tab, and tells a script that is waiting not to go on (wrapScript). The agent
+// may still pass its own `timeout` for a script it expects to misbehave; that
+// is the agent's choice, not a ceiling.
 
 // Ceiling for the opt-in `maxChars`: a caller may pull up to this much of a large
 // result inline instead of having it spilled to a local file. The default inline
@@ -53,7 +59,10 @@ export const evaluate = defineTool({
   },
   handler: async (args, ctx) => {
     const { session } = await ctx.session.pages.getSession(args.page)
+    // Stop may have come while the page was being attached.
+    throwIfAborted(ctx.signal)
     const timeout = agentTimeout(args.timeout)
+    const script = wrapScript(args.code)
     const startedAt = performance.now()
     // Stop must reach a script that is still running: the call's abort alone
     // only stops waiting for it, while a synchronous loop would keep the
@@ -62,9 +71,12 @@ export const evaluate = defineTool({
     let stopped = false
     const onStop = () => {
       stopped = true
-      void Promise.resolve()
-        .then(() => session.Runtime.terminateExecution())
-        .catch(() => undefined)
+      // Answers only once some script has ended, so it is not waited for.
+      void Promise.try(() => session.Runtime.terminateExecution()).catch(
+        () => undefined,
+      )
+      // It ends only JavaScript that is running right now.
+      void stopWaitingScript(session.Runtime, script.stop)
     }
     ctx.signal?.addEventListener('abort', onStop, { once: true })
     let result: Awaited<ReturnType<typeof session.Runtime.evaluate>>
@@ -75,7 +87,7 @@ export const evaluate = defineTool({
       // cannot move until it does.
       const race = await raceDialog(pageUiOf(ctx.session), args.page, () =>
         session.Runtime.evaluate({
-          expression: wrapAsAsyncIife(args.code),
+          expression: script.expression,
           returnByValue: true,
           awaitPromise: true,
           ...(timeout !== undefined && { timeout }),
@@ -105,6 +117,11 @@ export const evaluate = defineTool({
     }
 
     if (result.exceptionDetails) {
+      if (stopped) {
+        return errorResult(
+          `evaluate: script stopped after ${formatSeconds(performance.now() - startedAt)}: it was still running`,
+        )
+      }
       return errorResult(
         `evaluate: ${
           result.exceptionDetails.exception?.description ??
@@ -206,8 +223,67 @@ function formatSeconds(ms: number): string {
   return `${Number((ms / 1000).toFixed(2))} s`
 }
 
-function wrapAsAsyncIife(code: string): string {
-  return `(async () => {\n${code}\n})()`
+/**
+ * Wraps the agent's code so that Stop also ends it while it waits. The code
+ * gets its own setTimeout, setInterval, requestAnimationFrame,
+ * requestIdleCallback and fetch: the page's, except that after `stop` ran in
+ * the page nothing that waited on them goes on. The wrapped call then rejects.
+ * The page's own globals stay as they are. The code starts on line 2, as line
+ * numbers in its errors count from there.
+ */
+function wrapScript(code: string): { expression: string; stop: string } {
+  const key = `Symbol.for('roo.evaluate.${crypto.randomUUID()}')`
+  return {
+    expression: `(${RUN_STOPPABLE})(${key}, (setTimeout, setInterval, requestAnimationFrame, requestIdleCallback, fetch) => (async () => {\n${code}\n})())`,
+    stop: `(globalThis[${key}]?.(), true)`,
+  }
+}
+
+// `Promise` is taken from an async function, as a page may replace its own.
+const RUN_STOPPABLE = `async (key, script) => {
+  const Promise = (async () => {})().constructor;
+  let stopped = false, stop;
+  const halted = new Promise((_, reject) => { stop = () => { stopped = true; reject(new Error('Stopped')) } });
+  const never = new Promise(() => {});
+  const waits = (promise) => promise.then((value) => stopped ? never : value, (error) => { if (stopped) return never; throw error });
+  const callsBack = (native) => native && ((callback, ...rest) => native.call(globalThis, typeof callback === 'function' ? (...args) => { if (!stopped) callback(...args) } : callback, ...rest));
+  const fetches = (native) => native && ((...args) => stopped ? never : waits(native.apply(globalThis, args).then((response) => {
+    for (const name of ['arrayBuffer', 'blob', 'bytes', 'formData', 'json', 'text']) {
+      const read = response[name];
+      if (read) Object.defineProperty(response, name, { value: () => waits(read.call(response)), configurable: true, writable: true });
+    }
+    return response;
+  })));
+  try { Object.defineProperty(globalThis, key, { value: stop, configurable: true }) } catch {}
+  try {
+    return await Promise.race([halted, script(callsBack(globalThis.setTimeout), callsBack(globalThis.setInterval), callsBack(globalThis.requestAnimationFrame), callsBack(globalThis.requestIdleCallback), fetches(globalThis.fetch))]);
+  } finally { delete globalThis[key] }
+}`.replaceAll(/\n\s*/g, ' ')
+
+/**
+ * Tells a waiting script to stay stopped. The termination sent before may hit
+ * this call instead of the script, so it is sent again then.
+ */
+async function stopWaitingScript(
+  runtime: {
+    evaluate: (params: {
+      expression: string
+      returnByValue: boolean
+    }) => Promise<{ exceptionDetails?: unknown }>
+  },
+  stop: string,
+): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const reply = await runtime.evaluate({
+        expression: stop,
+        returnByValue: true,
+      })
+      if (!reply?.exceptionDetails) return
+    } catch {
+      // Terminated, or the page is gone; the next attempt tells.
+    }
+  }
 }
 
 function safeStringify(value: unknown): string {
