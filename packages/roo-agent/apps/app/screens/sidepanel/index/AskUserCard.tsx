@@ -5,7 +5,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react'
-import { type FC, useEffect, useRef, useState } from 'react'
+import { type FC, Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { logError } from '@/lib/log-error'
@@ -16,6 +16,7 @@ import {
   buildAnswer,
   questionsForConversation,
   runMayAsk,
+  wrappablePieces,
 } from '@/modules/ask-user/ask-user.helpers'
 import {
   useAnswerQuestion,
@@ -80,6 +81,7 @@ const QuestionText: FC<{ text: string; incomplete?: boolean }> = ({
 }) => {
   const box = useRef<HTMLParagraphElement>(null)
   const [scrolls, setScrolls] = useState(false)
+  const pieces = useMemo(() => wrappablePieces(text), [text])
   useEffect(() => {
     const element = box.current
     if (!element) return
@@ -95,7 +97,13 @@ const QuestionText: FC<{ text: string; incomplete?: boolean }> = ({
         ref={box}
         className="max-h-[max(3.5rem,min(28vh,60vh_-_11.5rem))] overflow-y-auto whitespace-pre-wrap text-foreground text-sm [overflow-wrap:anywhere]"
       >
-        {text}
+        {pieces.map((piece, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the pieces never move
+          <Fragment key={index}>
+            {index > 0 && <wbr />}
+            {piece}
+          </Fragment>
+        ))}
       </p>
       {(scrolls || incomplete) && (
         <p className="mt-1 text-muted-foreground">

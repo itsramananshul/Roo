@@ -109,6 +109,15 @@ export function newQuestions(
     .sort((a, b) => a.createdAt - b.createdAt)
 }
 
+/**
+ * The same text in pieces, cut only where 500 characters follow each other
+ * without a space. A browser needs seconds to wrap 100,000 of those in one go;
+ * with a place to break (`<wbr>`) between the pieces it takes a moment.
+ */
+export function wrappablePieces(text: string): string[] {
+  return text.split(/(\S{500})/u).filter(Boolean)
+}
+
 const NOTIFICATION_MESSAGE_CHARS = 180
 /** What a notification shows for certain, on a Mac and on Windows. */
 const NOTIFICATION_VISIBLE_CHARS = 80
