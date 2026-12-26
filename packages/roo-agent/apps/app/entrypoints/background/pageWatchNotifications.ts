@@ -4,7 +4,7 @@ import {
   INITIAL_WATCH_POLL_STATE,
   planWatchNotifications,
   type WatchPollState,
-  watchChangesSince,
+  watchChangesQuery,
 } from '@/modules/schedules/watch-notifications'
 import { listPageWatchChanges } from '@/modules/schedules/watches.api'
 import { summarizeDiff } from '@/modules/schedules/watches.helpers'
@@ -19,14 +19,12 @@ import {
  *
  * The server checks watches on its own (lib/watches/watch-runner.ts); this
  * side only asks it, once a minute on a chrome.alarm, which checks changed
- * since the last poll. The cursor is the server's clock, re-read with a short
- * overlap and de-duplicated by check id (a check can be saved just after the
- * query that should have seen it), and persisted so a suspended or restarted
- * worker neither re-announces old changes nor skips new ones. On the very
- * first poll there is no cursor yet, so it starts from now instead of
- * replaying history. Which changes notify (one per watch per 15 minutes, one
- * grouped notification when several watches changed) is decided in
- * modules/schedules/watch-notifications.ts.
+ * since the last poll. The last check handled of each watch is persisted, so a
+ * suspended or restarted worker neither re-announces old changes nor skips new
+ * ones. The very first poll starts from now instead of replaying history.
+ * Which changes are new, and which of them notify (one per watch per 15
+ * minutes, one grouped notification when several watches changed), is decided
+ * in modules/schedules/watch-notifications.ts.
  *
  * Chrome runs alarms by the computer clock. After the clock is set back, no
  * alarm of this extension goes off until it reaches the old time again or the
@@ -66,16 +64,14 @@ async function pollChanges(): Promise<void> {
   polling = true
   try {
     const state = await loadPollState()
-    const { changes, now, lastRow } = await listPageWatchChanges(
-      watchChangesSince(state, Date.now()),
-      state.lastRow,
+    const answer = await listPageWatchChanges(
+      watchChangesQuery(state, Date.now()),
     )
+    const now = Date.now()
     const { notification, next } = planWatchNotifications({
       state,
-      changes,
-      serverNow: now,
-      lastRow,
-      localNow: Date.now(),
+      answer,
+      localNow: now,
       pageSize: CHANGES_PAGE_SIZE,
     })
     // Saved first: a notification that fails to show is not worth a repeat.
@@ -96,7 +92,7 @@ async function pollChanges(): Promise<void> {
     }
   } catch (error) {
     // The server is often not up yet right after browser start; the next
-    // minute's poll retries with the same cursor.
+    // minute's poll asks for the same changes again.
     if (!(error instanceof TypeError)) logError(error)
   } finally {
     polling = false

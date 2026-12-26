@@ -8,9 +8,9 @@
  * Page watches: "watch this page and tell me what changed".
  *
  * CRUD over the watch store, the per-watch change history, an on-demand check,
- * and GET /changes?since=<ms>&after=<row>, which the extension background polls
- * each minute to raise system notifications. Periodic checks themselves run in
- * the server (lib/watches/watch-runner.ts), not in response to these requests.
+ * and POST /changes, which the extension background polls each minute to raise
+ * system notifications. Periodic checks themselves run in the server
+ * (lib/watches/watch-runner.ts), not in response to these requests.
  */
 
 import { zValidator } from '@hono/zod-validator'
@@ -81,11 +81,12 @@ const UpdateWatchSchema = z.object({
   notify: z.boolean().optional(),
 })
 
-const ChangesQuerySchema = z.object({
-  since: z.coerce.number().int().min(0).default(0),
-  /** `lastRow` of the previous answer; finds changes the clock would hide. */
-  after: z.coerce.number().int().min(0).optional(),
-})
+const ChangesQuerySchema = z.union([
+  /** Per watch, the row of the last check the caller has handled. */
+  z.object({ after: z.record(z.string(), z.number().int().min(0)) }),
+  /** For a caller without such rows yet: changes dated after this time. */
+  z.object({ since: z.number().int().min(0) }),
+])
 
 export interface WatchRoutesOptions {
   store?: PageWatchStore
@@ -113,16 +114,17 @@ export function createWatchRoutes(options: WatchRoutesOptions = {}) {
         })
         return c.json({ watch: toPublicWatch(watch) }, 201)
       })
-      // Registered before '/:watchId' so "changes" is not read as an id.
-      .get('/changes', zValidator('query', ChangesQuerySchema), async (c) => {
-        // Read the clock and the last row before the query: the caller passes
-        // both back next time, and a check recorded while this runs is then
-        // still newer than they are.
-        const { since, after } = c.req.valid('query')
-        const now = Date.now()
-        const lastRow = await store.lastCheckRow()
-        const changes = await store.listChangesSince(since, after)
-        return c.json({ changes, now, lastRow })
+      // Only reads; a POST because the caller sends a row for every watch.
+      .post('/changes', zValidator('json', ChangesQuerySchema), async (c) => {
+        const query = c.req.valid('json')
+        // Read before the changes: a check recorded while this runs is then
+        // newer than its watch's row here, so the caller still gets it.
+        const newestRows = await store.newestCheckRows()
+        const changes =
+          'after' in query
+            ? await store.listChangesAfter(query.after)
+            : await store.listChangesSince(query.since)
+        return c.json({ changes, newestRows })
       })
       .get('/:watchId', zValidator('param', IdParamSchema), async (c) => {
         const watch = await store.get(c.req.valid('param').watchId)
