@@ -351,16 +351,22 @@ const lastWrites = new Map<string, Promise<unknown>>()
  * Like `runFilesystemTool`, for tools that change files: one at a time per
  * workspace, in the order they were called. A model sends several edits of one
  * file together, and each one reads the file before it writes it, so without a
- * turn the last to finish undoes the others.
+ * turn the last to finish undoes the others. Calls whose turn comes after the
+ * user pressed Stop change nothing.
  */
 export function runFilesystemWrite(
   toolName: string,
   cwd: string,
+  signal: AbortSignal | undefined,
   fn: () => Promise<FilesystemToolResult>,
 ): Promise<FilesystemToolResult> {
   const workspace = resolve(cwd)
   const previous = lastWrites.get(workspace) ?? Promise.resolve()
-  const result = previous.then(() => runFilesystemTool(toolName, fn))
+  const result = previous.then(() =>
+    signal?.aborted
+      ? { text: 'Not done: stopped by the user.', isError: true }
+      : runFilesystemTool(toolName, fn),
+  )
   lastWrites.set(workspace, result)
   void result.finally(() => {
     if (lastWrites.get(workspace) === result) lastWrites.delete(workspace)

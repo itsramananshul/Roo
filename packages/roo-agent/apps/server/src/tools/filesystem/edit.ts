@@ -114,8 +114,8 @@ export function createEditTool(cwd: string): Tool {
       old_string: z.string().describe('Exact text to find in the file'),
       new_string: z.string().describe('Replacement text'),
     }),
-    execute: (params) =>
-      runFilesystemWrite(TOOL_NAME, cwd, async () => {
+    execute: (params, options) =>
+      runFilesystemWrite(TOOL_NAME, cwd, options?.abortSignal, async () => {
         // An empty text matches everywhere, so the search below never ends and
         // takes the whole server with it.
         if (params.old_string === '') {
