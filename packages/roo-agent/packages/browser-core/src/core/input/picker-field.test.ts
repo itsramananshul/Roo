@@ -76,20 +76,20 @@ const isoDate = (v: string) => (/^\d{4}-\d\d-\d\d$/.test(v) ? v : '')
 describe('setPickerValue', () => {
   it('puts a slider on the value asked for and tells the page', async () => {
     const slider = fakeInput('range', '20')
-    expect(await slider.fill('55')).toBe(true)
+    expect(await slider.fill('55')).toBe(1)
     expect(slider.input.value).toBe('55')
     expect(slider.events).toEqual(['input', 'change'])
   })
 
   it('sets the whole date when a segment is given a complete one', async () => {
     const date = fakeInput('date', '', isoDate)
-    expect(await date.fillSegment('2026-03-04')).toBe(true)
+    expect(await date.fillSegment('2026-03-04')).toBe(1)
     expect(date.input.value).toBe('2026-03-04')
   })
 
   it('leaves a segment given its own part to the keyboard', async () => {
     const date = fakeInput('date', '2025-01-02', isoDate)
-    expect(await date.fillSegment('2026')).toBe(false)
+    expect(await date.fillSegment('2026')).toBeUndefined()
     expect(date.input.value).toBe('2025-01-02')
   })
 
@@ -117,11 +117,11 @@ describe('setPickerValue', () => {
       readOnly: true,
       liftsOnFocus: true,
     })
-    expect(await freed.fill('2026-03-04')).toBe(true)
+    expect(await freed.fill('2026-03-04')).toBe(1)
     expect(freed.input.value).toBe('2026-03-04')
   })
 
   it('is not for ordinary text fields', async () => {
-    expect(await fakeInput('text', 'a').fill('b')).toBe(false)
+    expect(await fakeInput('text', 'a').fill('b')).toBeUndefined()
   })
 })

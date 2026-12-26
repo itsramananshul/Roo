@@ -11,6 +11,8 @@ interface FakePage {
   keepsFocus?: 'body' | 'modal'
   /** What the page does when the field is clicked or gets the keyboard. */
   onUse?: (el: Record<string, unknown>) => void
+  /** The page takes the field out when used and focuses this instead (node 9). */
+  swapsFor?: Record<string, unknown> | null
 }
 
 /** A text field (or `field.localName`) behind a fake CDP session. */
@@ -27,10 +29,16 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
   }
   // <body> contains every field; a modal does not.
   const body = { contains: () => true }
+  const next = page.swapsFor && { ...el, ...page.swapsFor }
+  Object.assign(root, { body })
+  Object.assign(el, { ownerDocument: root, isConnected: true })
   const modal = { contains: () => false }
   root.activeElement = page.keepsFocus === 'modal' ? modal : body
   const focus = () => {
-    if (!page.keepsFocus) root.activeElement = el
+    if (page.swapsFor !== undefined) {
+      el.isConnected = false
+      root.activeElement = next ?? body
+    } else if (!page.keepsFocus) root.activeElement = el
     page.onUse?.(el)
   }
   const session = {
@@ -38,12 +46,17 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
       scrollIntoViewIfNeeded: async () => ({}),
       getContentQuads: async () => ({ quads: [[0, 0, 9, 0, 9, 9, 0, 9]] }),
       getNodeForLocation: async () => ({ backendNodeId: page.cover ? 8 : 7 }),
-      resolveNode: async () => ({ object: { objectId: 'f' } }),
+      resolveNode: async (p: { backendNodeId: number }) => ({
+        object: { objectId: String(p.backendNodeId) },
+      }),
+      describeNode: async () => ({ node: { backendNodeId: 9 } }),
       focus: async () => focus(),
     },
     Runtime: {
       callFunctionOn: async ({
         functionDeclaration: fn,
+        objectId,
+        returnByValue,
       }: Record<string, string>) => {
         if (fn.startsWith('function (hit)')) {
           return { result: { value: page.cover ?? null } }
@@ -52,7 +65,11 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
         if (fn.includes('fieldOf') || fn.includes('textContent')) {
           return { result: { value: null } }
         }
-        return { result: { value: new Function(`return (${fn})`)().call(el) } }
+        const value = new Function(`return (${fn})`)().call(
+          objectId === '9' ? next : el,
+        )
+        if (returnByValue) return { result: { value } }
+        return { result: { ...(value && { objectId: '9' }) } }
       },
     },
     Input: {
@@ -67,13 +84,15 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
       },
     },
   } as unknown as ProtocolApi
+  const entry = { backendNodeId: 7 }
   const observer = {
+    lastRefs: new Map([['e1', entry]]),
     resolveRef: async () => ({ session, backendNodeId: 7 }),
   } as unknown as Observer
   const pages = {
     getSession: async () => ({ session }),
   } as unknown as PageManager
-  return { log, input: new Input(observer, pages, 1) }
+  return { log, entry, input: new Input(observer, pages, 1) }
 }
 
 describe('fill on a covered field', () => {
@@ -135,5 +154,27 @@ describe('fill on a field that takes no text', () => {
       await input.fill('e1', 'hello')
       expect(log.typed).toBe('hello')
     }
+  })
+
+  it('fills the field the page put in its place when it was clicked', async () => {
+    for (const old of [{ readOnly: true }, { matches: () => true }, {}]) {
+      const { log, entry, input } = fakeField(old, {
+        swapsFor: { readOnly: false, matches: () => false },
+      })
+      await input.fill('e1', 'hello')
+      expect(log.typed).toBe('hello')
+      // The answer quotes what that field holds, not the one that is gone.
+      expect(entry.backendNodeId).toBe(9)
+    }
+  })
+
+  it('types nothing when the new field takes no text or has no focus', async () => {
+    const locked = fakeField({}, { swapsFor: { readOnly: true } })
+    await expect(locked.input.fill('e1', 'x')).rejects.toThrow('read-only')
+    const nowhere = fakeField({ readOnly: true }, { swapsFor: null })
+    await expect(nowhere.input.fill('e1', 'x')).rejects.toThrow(
+      'took this field away',
+    )
+    expect([locked.log.typed, nowhere.log.typed]).toEqual(['', ''])
   })
 })
