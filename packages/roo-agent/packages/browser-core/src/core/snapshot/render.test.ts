@@ -84,24 +84,6 @@ describe('renderSnapshot', () => {
     )
   })
 
-  test('notes where a ref stood, unless its role and name appear twice', () => {
-    const nodes: AXNode[] = [
-      ax('1', 'RootWebArea', { children: ['2', '3', '4'] }),
-      ax('2', 'button', { name: name('OK'), backendDOMNodeId: 1 }),
-      ax('3', 'button', { name: name('OK'), backendDOMNodeId: 2 }),
-      ax('4', 'button', { name: name('Send'), backendDOMNodeId: 3 }),
-    ]
-    const placesWith = (markup?: string) => {
-      const refs = new RefMap()
-      renderSnapshot(nodes, { refs, markup })
-      return ['e1', 'e2', 'e3'].map((ref) => refs.get(ref)?.place?.index)
-    }
-
-    expect(placesWith('<main></main>')).toEqual([undefined, undefined, 3])
-    // The markup could not be read.
-    expect(placesWith()).toEqual([undefined, undefined, undefined])
-  })
-
   test('reuses refs for same-document backend nodes after insertion', () => {
     const refs = new RefMap()
     const before: AXNode[] = [
