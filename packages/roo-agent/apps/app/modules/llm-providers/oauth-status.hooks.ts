@@ -5,12 +5,25 @@ export interface OAuthStatus {
   authenticated: boolean
   email?: string
   provider: string
+  /** When the saved sign-in last changed. Older servers don't send it. */
+  updatedAt?: number
+}
+
+/** Whether `status` is a sign-in made after `before` was read. */
+export function isNewSignIn(
+  status: OAuthStatus | null,
+  before: OAuthStatus | null,
+): boolean {
+  if (!status?.authenticated) return false
+  if (!before?.authenticated || status.updatedAt === undefined) return true
+  return status.updatedAt !== before.updatedAt
 }
 
 export interface UseOAuthStatusReturn {
   status: OAuthStatus | null
   isPolling: boolean
-  startPolling: () => void
+  /** Polls until a sign-in other than the one in `before` is saved. */
+  startPolling: (before: OAuthStatus | null) => void
   stopPolling: () => void
   refresh: () => Promise<OAuthStatus | null>
   disconnect: () => Promise<void>
@@ -43,13 +56,13 @@ export function useOAuthStatus(provider: string): UseOAuthStatusReturn {
     setIsPolling(false)
   }
 
-  function startPolling() {
+  function startPolling(before: OAuthStatus | null) {
     stopPolling()
     setIsPolling(true)
 
     pollIntervalRef.current = setInterval(async () => {
       const result = await fetchStatus()
-      if (result?.authenticated) {
+      if (isNewSignIn(result, before)) {
         stopPolling()
       }
     }, 2_000)

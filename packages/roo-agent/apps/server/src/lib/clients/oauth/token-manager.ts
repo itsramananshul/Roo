@@ -22,6 +22,8 @@ export interface OAuthStatus {
   authenticated: boolean
   email?: string
   provider: string
+  /** When the saved sign-in last changed, so a client can spot a new one. */
+  updatedAt?: number
 }
 
 export interface OAuthTokenStore {

@@ -44,6 +44,7 @@ describe('OAuthTokenStore', () => {
       authenticated: true,
       email: 'user@example.com',
       provider: 'github-copilot',
+      updatedAt: expect.any(Number),
     })
 
     store.upsertTokens('roo-1', 'github-copilot', {
