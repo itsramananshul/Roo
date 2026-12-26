@@ -1,16 +1,35 @@
 import { useEffect, useState } from 'react'
 import {
+  changeProviders,
   type LlmHubProvider,
   loadProviders,
-  saveProviders,
 } from '@/lib/llm-hub/storage'
 
 /** @public */
 export interface UseLlmHubProvidersReturn {
   providers: LlmHubProvider[]
   isLoading: boolean
-  saveProvider: (provider: LlmHubProvider, editIndex?: number) => Promise<void>
-  deleteProvider: (index: number) => Promise<void>
+  /** Adds a provider, or replaces `editing` with it. Rejects when not saved. */
+  saveProvider: (
+    provider: LlmHubProvider,
+    editing?: LlmHubProvider,
+  ) => Promise<void>
+  /** Rejects when the change could not be saved. */
+  deleteProvider: (provider: LlmHubProvider) => Promise<void>
+}
+
+/**
+ * Where a provider is in the stored list now, or -1. Providers have no id, and
+ * another settings tab may have changed the list since this one drew its rows,
+ * so a row's position could point at a different provider.
+ */
+function indexOfProvider(
+  providers: LlmHubProvider[],
+  target: LlmHubProvider,
+): number {
+  return providers.findIndex(
+    (provider) => provider.name === target.name && provider.url === target.url,
+  )
 }
 
 /** @public */
@@ -33,33 +52,31 @@ export function useLlmHubProviders(): UseLlmHubProvidersReturn {
     load()
   }, [])
 
-  const saveProvider = async (provider: LlmHubProvider, editIndex?: number) => {
-    const currentProviders = await loadProviders()
-    const isEdit = editIndex !== undefined && editIndex >= 0
-    const updatedProviders = isEdit
-      ? currentProviders.map((p, i) => (i === editIndex ? provider : p))
-      : [...currentProviders, provider]
-
-    setProviders(updatedProviders)
-    const success = await saveProviders(updatedProviders)
-    if (!success) {
-      const reloaded = await loadProviders()
-      setProviders(reloaded)
-    }
+  const saveProvider = async (
+    provider: LlmHubProvider,
+    editing?: LlmHubProvider,
+  ) => {
+    setProviders(
+      await changeProviders((current) => {
+        const index = editing ? indexOfProvider(current, editing) : -1
+        // One removed elsewhere while it was being edited is added back rather
+        // than dropping what was typed.
+        return index === -1
+          ? [...current, provider]
+          : current.with(index, provider)
+      }),
+    )
   }
 
-  const deleteProvider = async (index: number) => {
-    const currentProviders = await loadProviders()
-    if (currentProviders.length <= 1) return
-
-    const updatedProviders = currentProviders.filter((_, i) => i !== index)
-
-    setProviders(updatedProviders)
-    const success = await saveProviders(updatedProviders)
-    if (!success) {
-      const reloaded = await loadProviders()
-      setProviders(reloaded)
-    }
+  const deleteProvider = async (provider: LlmHubProvider) => {
+    setProviders(
+      await changeProviders((current) => {
+        const index = indexOfProvider(current, provider)
+        return index === -1 || current.length <= 1
+          ? current
+          : current.toSpliced(index, 1)
+      }),
+    )
   }
 
   return {
