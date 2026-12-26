@@ -70,6 +70,35 @@ describe('findTextPreviewTargets', () => {
     ])
   })
 
+  it('finds Windows paths the same way', () => {
+    const targets = findTextPreviewTargets(
+      [
+        'Saved the chart to `C:\\Users\\Jo Smith\\sales.png`.',
+        'Data: C:\\Users\\me\\report.csv and D:/out/deck.pptx.',
+        'The PDF is at file:///C:/Users/me/a%20b.pdf',
+        '![plot](C:\\Users\\me\\plot.png)',
+        'The table is at file:///C:\\Users\\me\\t.csv',
+        'Not C:\\Users\\..\\x.png or https://example.com/a.png',
+      ].join('\n'),
+    )
+    expect(targets.map((t) => [t.kind, t.name, t.source])).toEqual([
+      [
+        'image',
+        'sales.png',
+        { type: 'path', path: 'C:\\Users\\Jo Smith\\sales.png' },
+      ],
+      [
+        'csv',
+        'report.csv',
+        { type: 'path', path: 'C:\\Users\\me\\report.csv' },
+      ],
+      ['office', 'deck.pptx', { type: 'path', path: 'D:/out/deck.pptx' }],
+      ['pdf', 'a b.pdf', { type: 'path', path: 'C:/Users/me/a b.pdf' }],
+      ['image', 'plot.png', { type: 'path', path: 'C:\\Users\\me\\plot.png' }],
+      ['csv', 't.csv', { type: 'path', path: 'C:/Users/me/t.csv' }],
+    ])
+  })
+
   it('previews inline data URLs once', () => {
     const url = 'data:image/png;base64,iVBORw0KGgo='
     const targets = findTextPreviewTargets(`${url} and again ${url}`)
