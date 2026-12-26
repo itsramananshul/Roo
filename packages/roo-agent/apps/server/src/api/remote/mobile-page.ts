@@ -1821,11 +1821,11 @@ ${REMOTE_STREAM_SCRIPT}
     updateHeader();
     if (!opts.quiet) { S.stick = true; toBottom(false); updateJump(); }
     if (snapshot && snapshot.status === 'running' && snapshot.runId) {
-      followStream(id, snapshot.runId);
+      followStream(id, snapshot.runId, snapshot.replayFrom);
     }
   }
 
-  async function followStream(id, runId){
+  async function followStream(id, runId, from){
     var controller = new AbortController();
     S.abort = controller;
     var live = startLive();
@@ -1833,7 +1833,7 @@ ${REMOTE_STREAM_SCRIPT}
     pollSteers();
     var ended = false;
     try {
-      var response = await fetch('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(runId), {
+      var response = await fetch('/remote/api/chat/' + id + '/stream?runId=' + encodeURIComponent(runId) + (from ? '&from=' + from : ''), {
         headers: { authorization: 'Bearer ' + token },
         signal: controller.signal,
         cache: 'no-store'

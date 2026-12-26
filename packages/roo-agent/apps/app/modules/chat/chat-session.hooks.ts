@@ -586,6 +586,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
               ? body.conversationId
               : conversationIdRef.current,
             typeof body?.runId === 'string' ? body.runId : undefined,
+            typeof body?.replayFrom === 'number' ? body.replayFrom : undefined,
           ),
         }
       },
@@ -889,6 +890,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
             body: {
               conversationId: state.conversationId,
               runId: state.runId,
+              replayFrom: state.replayFrom,
             },
           })
         }
@@ -1014,7 +1016,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     messagesRef.current = state.messages
     setMessages(state.messages)
     streamRequestRef.current = resumeStream({
-      body: { conversationId: id, runId: state.runId },
+      body: {
+        conversationId: id,
+        runId: state.runId,
+        replayFrom: state.replayFrom,
+      },
     })
   }
   attachLiveRunRef.current = attachLiveRun

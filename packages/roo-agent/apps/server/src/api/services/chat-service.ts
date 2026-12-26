@@ -130,6 +130,7 @@ import {
   type ConversationRunSnapshot,
   ConversationRuns,
   type ConversationTabGroupPresentation,
+  type StartConversationRunInput,
   type SteerChannel,
 } from './conversation-runs'
 import { deliverLeftoverMessages } from './follow-up-delivery'
@@ -183,6 +184,9 @@ export interface ChatServiceDeps {
   /** Durable run records for resume after a restart (run-recovery.ts). */
   runStates?: RunStateStore
 }
+
+/** Publishes a run's transcript; see StartConversationRunInput. */
+type UpdateMessages = Parameters<StartConversationRunInput['createStream']>[2]
 
 /** Carries a resumed run's history across the restart. */
 interface RunResumption {
@@ -364,8 +368,11 @@ export class ChatService {
       // right away when the user asks to "steer now", which cuts the current
       // turn short (createTurnStream registers that interrupter).
       createStream: async (abortSignal, runId, updateMessages, steer) => {
-        const publishTranscript = (messages: UIMessage[]) =>
-          updateMessages(this.fullTranscript(request.conversationId, messages))
+        const publishTranscript: UpdateMessages = (messages, opensTurn) =>
+          updateMessages(
+            this.fullTranscript(request.conversationId, messages),
+            opensTurn,
+          )
         publish = publishTranscript
         this.runTargets.set(request.conversationId, request.target)
         admittedRunId = runId
@@ -563,7 +570,7 @@ export class ChatService {
     request: HydratedChatRequest,
     isAcp: boolean,
     abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    updateMessages: UpdateMessages,
     steer?: SteerChannel,
   ): Promise<ReadableStream<UIMessageChunk>> {
     // The turn that is streaming now, interruptible; unset while a turn is
@@ -887,7 +894,7 @@ export class ChatService {
     request: HydratedChatRequest,
     isAcp: boolean,
     abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    updateMessages: UpdateMessages,
   ): Promise<ReadableStream<UIMessageChunk>> {
     if (shouldPersist(request)) {
       await this.readSharedHistory(
@@ -986,9 +993,10 @@ export class ChatService {
   subscribe(
     conversationId: string,
     runId?: string,
+    from?: number,
   ): ReadableStream<UIMessageChunk> | undefined {
     if (!this.conversationRuns.getSnapshot(conversationId)) return undefined
-    return this.conversationRuns.subscribe(conversationId, runId)
+    return this.conversationRuns.subscribe(conversationId, runId, from)
   }
 
   /**
@@ -1055,7 +1063,7 @@ export class ChatService {
   private async processRooMessage(
     request: HydratedRooChatRequest,
     abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    updateMessages: UpdateMessages,
   ): Promise<ReadableStream<UIMessageChunk>> {
     const { sessionStore } = this.deps
     noteLegacyChatMode(request, 'browseros')
@@ -1441,7 +1449,7 @@ export class ChatService {
 
     // Publish canonical display history before model work can call loopback MCP
     // or a second panel hydrates this server-owned run.
-    updateMessages(session.agent.messages)
+    updateMessages(session.agent.messages, true)
     // What a mid-turn checkpoint saves before the reply built so far.
     const checkpointBase = [...session.agent.messages]
     let turnSettled = false
@@ -1651,7 +1659,7 @@ export class ChatService {
   private async processAcpMessage(
     request: AcpChatRequest,
     abortSignal: AbortSignal,
-    updateMessages: (messages: UIMessage[]) => boolean,
+    updateMessages: UpdateMessages,
   ): Promise<ReadableStream<UIMessageChunk>> {
     const agent = await this.getAcpAgentStore().get(request.target.agentId)
     if (!agent) {
@@ -1841,7 +1849,7 @@ export class ChatService {
     }
     // The run already authorizes this conversation before ACP stream setup;
     // publish display history before the persistent process can call MCP.
-    updateMessages(history)
+    updateMessages(history, true)
     let stream: ReadableStream<UIMessageChunk>
     try {
       stream = this.withStepCheckpoints(
