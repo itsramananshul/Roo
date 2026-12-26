@@ -18,6 +18,7 @@ import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import {
   type AcpProcessLifecycle,
   type AcpSessionRecord,
+  type AcpSessionStore,
   createFileSessionStore,
 } from 'acpx/runtime'
 import {
@@ -55,6 +56,7 @@ import {
   signedOutMessage,
 } from './start-failure'
 import { describeTurnFailure } from './turn-failure'
+import { UnsavedSessionStore } from './unsaved-session-store'
 
 export interface AcpAgentRuntimeOptions {
   serverPort: number
@@ -80,6 +82,8 @@ export interface AcpAgentStreamInput {
   readOnly: boolean
   /** Autonomy for this turn. Defaults to `full`. */
   accessMode?: ChatAccessMode
+  /** False keeps the session's record, which holds the chat, off the disk. */
+  persist?: boolean
   messages: UIMessage[]
   browserContext?: BrowserContext
   abortSignal?: AbortSignal
@@ -106,6 +110,8 @@ export type AcpAgentWarmInput = Omit<
 interface ActiveAcpSession {
   provider: AcpxProvider
   policyFingerprint: string
+  /** Where acpx keeps this session's record: on disk, or only in memory. */
+  store: AcpSessionStore
   hasHistory: boolean
   /** Sent with the next message; cleared once a turn has carried it. */
   promptInstructions?: string
@@ -313,6 +319,10 @@ export class AcpAgentRuntime {
    * meanwhile. Kept here because the session may be closed before that.
    */
   private readonly refusedAccounts = new Set<string>()
+  /** Records of the chats that must not be written to `stateDir`. */
+  private readonly unsaved = new UnsavedSessionStore()
+  /** Records of all other chats. */
+  private readonly saved: AcpSessionStore
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
@@ -328,6 +338,7 @@ export class AcpAgentRuntime {
     this.rooDir = options.rooDir ?? getDataDir()
     this.stateDir =
       options.stateDir ?? join(this.rooDir, 'agents', 'acp-sessions')
+    this.saved = createFileSessionStore({ stateDir: this.stateDir })
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS
     this.maxIdleSessions = options.maxIdleSessions ?? MAX_IDLE_ACP_SESSIONS
     this.stallTimeoutMs = options.stallTimeoutMs ?? ACP_STALL_TIMEOUT_MS
@@ -377,7 +388,8 @@ export class AcpAgentRuntime {
         createdSession ||= begun.created
         input.abortSignal?.throwIfAborted()
       }
-      const startOver = () => this.resetSession(sessionKey)
+      const startOver = () =>
+        this.resetSession(sessionKey, this.storeFor(input))
       const canRecover = (error: unknown) =>
         !input.abortSignal?.aborted &&
         (isResumeFailure(error)
@@ -601,7 +613,12 @@ export class AcpAgentRuntime {
       (session.hasHistory ? latestUserTurn(input.messages) : turn.chat)
     const modelMessages = await convertHistory(
       withInstructions(
-        await this.withReadableImages(sessionKey, messages, input.abortSignal),
+        await this.withReadableImages(
+          sessionKey,
+          session.store,
+          messages,
+          input.abortSignal,
+        ),
         session.promptInstructions,
       ),
     )
@@ -661,15 +678,14 @@ export class AcpAgentRuntime {
    */
   private async withReadableImages(
     sessionKey: string,
+    store: AcpSessionStore,
     messages: UIMessage[],
     signal: AbortSignal | undefined,
   ): Promise<UIMessage[]> {
     if (!messages.some((message) => partsOf(message).some(isImagePart))) {
       return messages
     }
-    const record = await createFileSessionStore({
-      stateDir: this.stateDir,
-    }).load(sessionKey)
+    const record = await store.load(sessionKey)
     if (!record || record.agentCapabilities?.promptCapabilities?.image) {
       return messages
     }
@@ -762,7 +778,12 @@ export class AcpAgentRuntime {
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
     })
-    const acquired = await this.acquireSession(policy, input.agent, setup)
+    const acquired = await this.acquireSession(
+      policy,
+      input.agent,
+      this.storeFor(input),
+      setup,
+    )
     // Full access is the product default; the narrower modes deliberately
     // leave the CLI in its own guarded mode instead of granting it.
     if (policy.fullAccess) {
@@ -773,6 +794,10 @@ export class AcpAgentRuntime {
     return acquired
   }
 
+  private storeFor(input: AcpAgentWarmInput): AcpSessionStore {
+    return input.persist === false ? this.unsaved : this.saved
+  }
+
   async close(
     agentId: string,
     conversationId: string,
@@ -780,11 +805,15 @@ export class AcpAgentRuntime {
   ): Promise<boolean> {
     const sessionKey = deriveAcpSessionKey(agentId, conversationId)
     const session = this.sessions.get(sessionKey)
-    if (!session) return false
-    this.sessions.delete(sessionKey)
-    clearIdleTimer(session)
-    await session.provider.close('close', options)
-    return true
+    try {
+      if (!session) return false
+      this.sessions.delete(sessionKey)
+      clearIdleTimer(session)
+      await session.provider.close('close', options)
+      return true
+    } finally {
+      if (options.discardPersistentState) this.unsaved.delete(sessionKey)
+    }
   }
 
   /**
@@ -842,6 +871,7 @@ export class AcpAgentRuntime {
   private async acquireSession(
     policy: AcpAgentPolicy,
     agent: AcpAgentDefinition,
+    store: AcpSessionStore,
     setup?: PendingSetup,
   ): Promise<{ session: ActiveAcpSession; created: boolean }> {
     const fingerprint = policyFingerprint(policy)
@@ -850,7 +880,12 @@ export class AcpAgentRuntime {
     await this.sessions.get(policy.sessionKey)?.unwinding
     const existing = this.sessions.get(policy.sessionKey)
     const refused = this.refusedAccounts.delete(policy.sessionKey)
-    if (existing && !refused && existing.policyFingerprint === fingerprint) {
+    if (
+      existing &&
+      !refused &&
+      existing.policyFingerprint === fingerprint &&
+      existing.store === store
+    ) {
       clearIdleTimer(existing)
       // Map order is the LRU order for eviction: re-inserting marks this
       // session as the most recently used.
@@ -867,11 +902,12 @@ export class AcpAgentRuntime {
     // An evicted process still saves its session while it closes.
     await this.evicting.get(policy.sessionKey)
     if (!policy.fullAccess || policy.fullAccessModeCandidates.length === 0) {
-      await this.leaveUnattendedMode(policy)
+      await this.leaveUnattendedMode(policy, store)
     }
-    await this.leaveDroppedChoices(policy.sessionKey, agent)
+    await this.leaveDroppedChoices(policy.sessionKey, agent, store)
     const { provider, pids, hasHistory } = await this.startProvider(
       policy,
+      store,
       setup,
     )
 
@@ -880,6 +916,7 @@ export class AcpAgentRuntime {
       pids,
       promptInstructions: policy.promptInstructions,
       policyFingerprint: fingerprint,
+      store,
       hasHistory,
       idleTimer: null,
     }
@@ -897,8 +934,10 @@ export class AcpAgentRuntime {
    * not know the CLI's default mode, a new session starts in it, with the
    * saved chat.
    */
-  private async leaveUnattendedMode(policy: AcpAgentPolicy): Promise<void> {
-    const store = createFileSessionStore({ stateDir: this.stateDir })
+  private async leaveUnattendedMode(
+    policy: AcpAgentPolicy,
+    store: AcpSessionStore,
+  ): Promise<void> {
     const record = await store.load(policy.sessionKey)
     if (!record || !isUnattended(record, policy)) return
     await store.save({
@@ -922,8 +961,8 @@ export class AcpAgentRuntime {
   private async leaveDroppedChoices(
     sessionKey: string,
     agent: AcpAgentDefinition,
+    store: AcpSessionStore,
   ): Promise<void> {
-    const store = createFileSessionStore({ stateDir: this.stateDir })
     const record = await store.load(sessionKey)
     const saved = record?.acpx
     if (!record || !saved) return
@@ -948,13 +987,14 @@ export class AcpAgentRuntime {
    */
   private async startProvider(
     policy: AcpAgentPolicy,
+    store: AcpSessionStore,
     setup?: PendingSetup,
   ): Promise<{
     provider: AcpxProvider
     pids: Set<number>
     hasHistory: boolean
   }> {
-    await this.refreshSavedInstructions(policy)
+    await this.refreshSavedInstructions(policy, store)
     for (let restarts = 0; ; restarts++) {
       const pids = new Set<number>()
       const provider = this.createProvider({
@@ -963,6 +1003,7 @@ export class AcpAgentRuntime {
         sessionKey: policy.sessionKey,
         sessionMode: 'persistent',
         stateDir: this.stateDir,
+        sessionStore: store,
         agentRegistryOverrides: policy.agentRegistryOverrides,
         agentProcessEnv: policy.agentProcessEnv,
         permissionMode: 'approve-all',
@@ -1000,9 +1041,7 @@ export class AcpAgentRuntime {
         continue
       }
       try {
-        const persistedRecord = await createFileSessionStore({
-          stateDir: this.stateDir,
-        }).load(policy.sessionKey)
+        const persistedRecord = await store.load(policy.sessionKey)
         // An agent may emit startup notices during prepare(). Only user turns
         // prove it has conversation context; otherwise seed it from SQLite.
         const hasHistory =
@@ -1024,8 +1063,8 @@ export class AcpAgentRuntime {
    */
   private async refreshSavedInstructions(
     policy: AcpAgentPolicy,
+    store: AcpSessionStore,
   ): Promise<void> {
-    const store = createFileSessionStore({ stateDir: this.stateDir })
     const record = await store.load(policy.sessionKey)
     const saved = record?.acpx?.session_options
     const systemPrompt = policy.sessionOptions.systemPrompt
@@ -1110,14 +1149,16 @@ export class AcpAgentRuntime {
     if (session) session.hasHistory &&= hadHistory
   }
 
-  private async resetSession(sessionKey: string): Promise<void> {
+  private async resetSession(
+    sessionKey: string,
+    store: AcpSessionStore,
+  ): Promise<void> {
     const session = this.sessions.get(sessionKey)
     this.sessions.delete(sessionKey)
     if (session) {
       clearIdleTimer(session)
       await session.provider.close('resume-failed')
     }
-    const store = createFileSessionStore({ stateDir: this.stateDir })
     const record = await store.load(sessionKey)
     if (record) {
       // ACP session/close is optional and may itself fail for a stale session.
@@ -1149,11 +1190,7 @@ export class AcpAgentRuntime {
     const pids = new Set(session.pids)
     if (pids.size === 0) {
       try {
-        const pid = (
-          await createFileSessionStore({ stateDir: this.stateDir }).load(
-            sessionKey,
-          )
-        )?.pid
+        const pid = (await session.store.load(sessionKey))?.pid
         if (pid !== undefined) pids.add(pid)
       } catch {
         // No record: nothing to kill; the turn still ends on Roo's side.

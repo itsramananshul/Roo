@@ -366,7 +366,8 @@ export class AcpxProvider {
     const stateDir = this.settings.stateDir ?? path.join(os.homedir(), '.acpx')
     return {
       cwd: this.settings.cwd ?? process.cwd(),
-      sessionStore: createFileSessionStore({ stateDir }),
+      sessionStore:
+        this.settings.sessionStore ?? createFileSessionStore({ stateDir }),
       agentRegistry: createAgentRegistry({
         overrides: this.settings.agentRegistryOverrides,
       }),
