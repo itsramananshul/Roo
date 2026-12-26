@@ -154,6 +154,12 @@ describe('sanitizeRunRequest', () => {
 })
 
 describe('resumeAfterRestartMessage', () => {
+  it('lets the agent say that its last reply had finished the task', () => {
+    expect(resumeAfterRestartMessage('ship it')).toContain(
+      'If your last reply already finished it, just say so.',
+    )
+  })
+
   it('says to continue in its own tabs and names custom servers it lost', () => {
     const note = resumeAfterRestartMessage('ship it', {
       droppedCustomMcpServers: ['Linear', 'Jira'],
