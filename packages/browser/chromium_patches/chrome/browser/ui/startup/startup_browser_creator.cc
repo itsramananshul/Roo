@@ -1,8 +1,44 @@
 diff --git a/chrome/browser/ui/startup/startup_browser_creator.cc b/chrome/browser/ui/startup/startup_browser_creator.cc
-index 661831f8e98d65b9e2b4767f3424b49701be4665..9def4cca74e3d98175a1818254e24408b921303f 100644
+index 661831f8e98d65b9e2b4767f3424b49701be4665..cb59f4ea684a7c4d9b569d6b4fb78ae64e3a497b 100644
 --- a/chrome/browser/ui/startup/startup_browser_creator.cc
 +++ b/chrome/browser/ui/startup/startup_browser_creator.cc
-@@ -733,6 +733,9 @@ void StartupBrowserCreator::LaunchBrowser(
+@@ -57,6 +57,7 @@
+ #include "chrome/browser/profiles/profile_observer.h"
+ #include "chrome/browser/profiles/profile_window.h"
+ #include "chrome/browser/profiles/profiles_state.h"
++#include "chrome/browser/roo/core/roo_switches.h"
+ #include "chrome/browser/search_engines/template_url_service_factory.h"
+ #include "chrome/browser/sessions/exit_type_service.h"
+ #include "chrome/browser/signin/signin_util.h"
+@@ -217,7 +218,8 @@ StartupProfileMode GetStartupProfileMode(
+     const base::CommandLine& command_line) {
+   // Skip the profile picker when Chrome is restarted (e.g. after an update) so
+   // that the session can be restored.
+-  if (StartupBrowserCreator::WasRestarted()) {
++  if (StartupBrowserCreator::WasRestarted() ||
++      command_line.HasSwitch(browseros::kRestoreTabsOnce)) {
+     return StartupProfileMode::kBrowserWindow;
+   }
+ 
+@@ -700,9 +702,14 @@ bool StartupBrowserCreator::Start(const base::CommandLine& cmd_line,
+                                   StartupProfileInfo profile_info,
+                                   const Profiles& last_opened_profiles) {
+   TRACE_EVENT0("startup", "StartupBrowserCreator::Start");
+-  return ProcessCmdLineImpl(cmd_line, cur_dir,
+-                            chrome::startup::IsProcessStartup::kYes,
+-                            profile_info, last_opened_profiles);
++  const bool launched = ProcessCmdLineImpl(
++      cmd_line, cur_dir, chrome::startup::IsProcessStartup::kYes, profile_info,
++      last_opened_profiles);
++  // Only this start restores: windows opened later and a browser that restarts
++  // itself, which reuses this command line, follow the startup setting again.
++  base::CommandLine::ForCurrentProcess()->RemoveSwitch(
++      browseros::kRestoreTabsOnce);
++  return launched;
+ }
+ 
+ // static
+@@ -733,6 +740,9 @@ void StartupBrowserCreator::LaunchBrowser(
  
    if (!IsSilentLaunchEnabled(command_line, profile)) {
  #if BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -12,7 +48,7 @@ index 661831f8e98d65b9e2b4767f3424b49701be4665..9def4cca74e3d98175a1818254e24408
      auto* fre_service = FirstRunServiceFactory::GetForBrowserContext(profile);
      if (fre_service && fre_service->ShouldOpenFirstRun()) {
        // Show the FRE and let `OpenNewWindowForFirstRun()` handle the browser
-@@ -929,25 +932,29 @@ SessionStartupPref StartupBrowserCreator::GetSessionStartupPref(
+@@ -929,27 +939,36 @@ SessionStartupPref StartupBrowserCreator::GetSessionStartupPref(
      pref.type = SessionStartupPref::DEFAULT;
    }
  
@@ -58,8 +94,15 @@ index 661831f8e98d65b9e2b4767f3424b49701be4665..9def4cca74e3d98175a1818254e24408
 +      }
      }
    }
++  // The exception is the first start after an update closed Roo.
++  if (command_line.HasSwitch(browseros::kRestoreTabsOnce) &&
++      !profile->IsNewProfile()) {
++    pref.type = SessionStartupPref::LAST;
++  }
    if ((pref.ShouldRestoreLastSession() && !pref.ShouldOpenUrls()) &&
-@@ -1438,9 +1445,7 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
+       (profile->IsGuestSession() || profile->IsOffTheRecord())) {
+     // We don't store session information when incognito. If the user has
+@@ -1438,9 +1457,7 @@ void StartupBrowserCreator::ProcessLastOpenedProfiles(
      }
  #endif
  
@@ -70,3 +113,15 @@ index 661831f8e98d65b9e2b4767f3424b49701be4665..9def4cca74e3d98175a1818254e24408
      SessionStartupPref startup_pref =
          GetSessionStartupPref(command_line, profile);
      if (profile != last_used_profile &&
+@@ -1601,7 +1618,10 @@ bool HasPendingUncleanExit(Profile* profile) {
+              ExitType::kCrashed &&
+          !ProfileLaunchObserver::HasBeenLaunchedAndBrowserOpen(profile) &&
+          !base::CommandLine::ForCurrentProcess()->HasSwitch(
+-             switches::kHideCrashRestoreBubble);
++             switches::kHideCrashRestoreBubble) &&
++         // The update stopped the browser, so this was no crash.
++         !base::CommandLine::ForCurrentProcess()->HasSwitch(
++             browseros::kRestoreTabsOnce);
+ }
+ 
+ StartupProfilePathInfo GetStartupProfilePath(

@@ -140,6 +140,7 @@ features:
     description: "feat: win winsparkle updater"
     files:
       - chrome/browser/chrome_browser_main_win.cc
+      - chrome/browser/chrome_browser_main_win_unittest.cc
       - chrome/browser/ui/webui/help/version_updater_basic.cc
       - chrome/browser/ui/webui/help/winsparkle_version_updater_win.cc
       - chrome/browser/ui/webui/help/winsparkle_version_updater_win.h
@@ -279,6 +280,7 @@ features:
     description: "feat: browseros onboarding import support"
     files:
       - chrome/browser/sessions/session_restore_browsertest.cc
+      - chrome/browser/ui/startup/BUILD.gn
       - chrome/browser/ui/startup/startup_browser_creator.cc
       - chrome/browser/ui/startup/startup_browser_creator_browsertest.cc
 
