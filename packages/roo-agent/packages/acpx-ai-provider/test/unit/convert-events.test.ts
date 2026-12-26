@@ -361,6 +361,65 @@ describe('tool_call — acpx display summaries', () => {
     }
     expect(result.result).toBe('{"output":"ok (click)"}')
   })
+
+  // Claude Code reports a screenshot in its own format in rawOutput, and as
+  // ACP blocks in content.
+  const screenshotEvent = (status: string) =>
+    acpx({
+      toolCallId: 't1',
+      title: 'mcp__roo__screenshot',
+      status,
+      tag: 'tool_call_update',
+      text: `mcp__roo__screenshot (${status}): Saved`,
+      rawOutput: [
+        { type: 'text', text: 'Saved' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+        },
+      ],
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Saved' } },
+        {
+          type: 'content',
+          content: { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        },
+      ],
+    })
+
+  test('a result with a picture keeps its content blocks', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('completed')])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: {
+        content: [
+          { type: 'text', text: 'Saved' },
+          { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        ],
+      },
+    })
+  })
+
+  test('a picture sent before the call completes is kept', () => {
+    const parts = feed(newTranslator(), [
+      screenshotEvent('in_progress'),
+      acpx({ toolCallId: 't1', status: 'completed', tag: 'tool_call_update' }),
+    ])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: { content: [{ type: 'text' }, { type: 'image', data: 'AAAA' }] },
+    })
+  })
+
+  test('a failed result with a picture stays text, as errors are', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('failed')])
+    const result = parts.find((p) => p.type === 'tool-result') as {
+      result: unknown
+      isError?: boolean
+    }
+    expect(result.isError).toBe(true)
+    expect(typeof result.result).toBe('string')
+  })
 })
 
 describe('tool_call — completed and failed', () => {

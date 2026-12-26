@@ -1636,6 +1636,7 @@ export class ChatService {
           agentConfig.provider,
           agentConfig.model,
         ),
+        toolNames,
       }),
       toolNames,
     )
