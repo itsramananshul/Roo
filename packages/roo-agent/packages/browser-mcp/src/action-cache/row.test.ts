@@ -200,6 +200,112 @@ describe('a step recorded in a row', () => {
   })
 })
 
+describe('a deleting step whose place looks certain', () => {
+  const rows = (names: string[], row: (name: string, at: number) => string) =>
+    `<ul>${names.map((name, at) => `<li>${row(name, at)}</li>`).join('')}</ul>`
+
+  async function deleted(
+    then: string,
+    now: string,
+    selector: string,
+    nth: number,
+  ) {
+    const step = click(page(then).pick(selector, nth))
+    return (await replay(now, [step])).done
+  }
+
+  it.each(['?row=', '/delete/', '/2026/list/item-', '/remove/row'])(
+    'checks the row of a link whose address "%s2" may only count the rows',
+    async (address) => {
+      const html = (names: string[]) =>
+        rows(
+          names,
+          (name, at) => `${name} <a href="${address}${at}">Delete</a>`,
+        )
+      const done = await deleted(html(THEN), html(LATER), 'a', 2)
+      expect(done).toEqual(['click: Newsletter Delete'])
+    },
+  )
+
+  it('goes by an address that names the thing, whatever its row says', async () => {
+    const html = (time: string) =>
+      rows(
+        ['881234', '5f0c9a7be1d24c33'],
+        (id) => `${time} <a href="/mail/${id}/delete">Delete</a>`,
+      )
+    const done = await deleted(html('now'), html('2 minutes ago'), 'a', 1)
+    expect(done).toEqual(['click: 2 minutes ago Delete'])
+  })
+
+  it('touches nothing when several rows have the recorded id', async () => {
+    const html = (names: string[]) =>
+      rows(names, (name) => `${name} <button id="delete">Delete</button>`)
+    const done = await deleted(
+      html(['Newsletter']),
+      html(['Bob', 'Newsletter']),
+      'button',
+      0,
+    )
+    expect(done).toEqual([])
+  })
+
+  it('touches nothing when another row says the same', async () => {
+    const then = list(['Alice', 'Report', 'Bob'])
+    const now = list(['Report', 'Report', 'Bob'])
+    expect(await deleted(then, now, 'button', 1)).toEqual([])
+  })
+
+  it.each([
+    ['a field', (name: string) => `<input value="${name}">`],
+    ['a labelled field', (name: string) => `Name <input value="${name}">`],
+    ['a picture', (name: string) => `<img src="${name}.png">`],
+  ])(
+    'touches nothing when only %s tells the rows apart',
+    async (_what, shows) => {
+      const html = (names: string[]) =>
+        rows(names, (name) => `${shows(name)} <button>Delete</button>`)
+      expect(await deleted(html(THEN), html(LATER), 'button', 2)).toEqual([])
+    },
+  )
+
+  it('sees rows whose classes only count them', async () => {
+    const html = (names: string[]) =>
+      `<main>${names.map((name, at) => `<div class="row${at}"><b>${name}</b> <button>Delete</button></div>`).join('')}</main>`
+    const step = click(page(html(THEN)).pick('button', 2))
+    expect(step.locator?.row).toBe('Newsletter Delete')
+    const { outcome } = await replay(html(LATER), [step])
+    expect(outcome.steps[0]).toMatchObject({ status: 'hit', via: 'row' })
+  })
+
+  it('touches nothing when the list is redrawn after the check', async () => {
+    const step = click(page(list(THEN)).pick('button', 2))
+    const now = page(list(THEN))
+    let looks = 0
+    const row = now.driver.row
+    now.driver.row = async (...args) =>
+      looks++ === 0 ? row(...args) : { same: false, text: 'Bob Delete' }
+    const outcome = await replayActions([step], now.driver, { commits })
+    expect(now.done).toEqual([])
+    expect(outcome.stoppedAt?.reason).toBe('needs_model')
+  })
+
+  it('opens a row by its own text, picture or not, before a delete', async () => {
+    const html = (names: string[]) =>
+      `${rows(names, (name) => `<img src="${name}.png"><span>${name}</span>`)}<button>Delete</button>`
+    const then = page(html(THEN))
+    const steps = [click(then.pick('span', 2)), click(then.pick('button'))]
+    const { outcome, done } = await replay(html(LATER), steps)
+    expect(outcome.completed).toBe(true)
+    expect(done[0]).toBe('click: Newsletter')
+  })
+
+  it('goes on with one of two equal buttons around a form', async () => {
+    const bar = '<div class="bar"><button>Send</button></div>'
+    const html = `<main>${bar}<p>Text <input></p>${bar}</main>`
+    expect(await deleted(html, html, 'button', 1)).toHaveLength(1)
+  })
+})
+
 describe('an old step without the text of its row', () => {
   const open = (names: string[]) =>
     `<ul>${names.map((name) => `<li><b>${name}</b> <button>Open</button></li>`).join('')}</ul><button id="del">Delete</button>`
@@ -255,7 +361,7 @@ describe('an old step without the text of its row', () => {
 describe('what is stored of a row', () => {
   it('leaves out what is typed into fields', () => {
     const { row } = page(
-      `<ul><li>Card <input type="password" value="s3cret"><textarea>4111 1111</textarea><div contenteditable="true">typed</div><button>Pay</button></li><li>Other <button>Pay</button></li></ul>`,
+      `<ul><li>Card <input type="password" value="s3cret"><textarea>4111 1111</textarea><div contenteditable="true">typed</div><div role="textbox">typed</div><button>Pay</button></li><li>Other <button>Pay</button></li></ul>`,
     ).pick('button')
     expect(row).toBe('Card Pay')
   })
