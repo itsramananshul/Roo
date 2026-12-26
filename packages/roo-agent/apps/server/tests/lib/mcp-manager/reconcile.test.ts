@@ -3,10 +3,18 @@
  * Copyright 2025 BrowserOS
  */
 
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { logger } from '../../../src/lib/logger'
 import {
   installInto,
   reconcileUrl,
@@ -242,6 +250,42 @@ describe('selfHealMcpLinks', () => {
     expect(result.affectedAgents).toEqual(['claude-code'])
     expect(linkUrls(stub).agents).toEqual(['claude-code'])
   })
+
+  it.each(['damaged', 'locked'])(
+    'repairs the other agents when one config is %s',
+    async (problem) => {
+      if (problem === 'locked' && process.platform === 'win32') return
+      await withTempMcpEnv(async ({ claudeConfigPath }) => {
+        const codexDir = join(process.env.HOME as string, '.codex')
+        const codexConfig = join(codexDir, 'config.toml')
+        await mkdir(codexDir)
+        await writeFile(codexConfig, 'model = "fake"\n')
+        await writeFile(claudeConfigPath, '{}')
+        await installInto('codex', 'http://127.0.0.1:9100/mcp')
+        await installInto('claude-code', 'http://127.0.0.1:9100/mcp')
+        const damaged = `${await readFile(codexConfig, 'utf8')}K = "FAKEKEY\n`
+        if (problem === 'damaged') await writeFile(codexConfig, damaged)
+        else await chmod(codexConfig, 0)
+
+        const warn = spyOn(logger, 'warn').mockImplementation(() => {})
+        const result = await selfHealMcpLinks({
+          currentUrl: 'http://127.0.0.1:9105/mcp',
+        })
+        const logged = warn.mock.calls.map((call) => JSON.stringify(call))
+        warn.mockRestore()
+
+        expect(result.affectedAgents).toEqual(['claude-code'])
+        expect(await readFile(claudeConfigPath, 'utf8')).toContain('9105')
+        expect(logged).toHaveLength(1)
+        expect(logged[0]).toContain('codex')
+        expect(logged[0]).toContain(codexConfig)
+        expect(logged[0]).not.toContain('FAKEKEY')
+        if (problem === 'damaged') {
+          expect(await readFile(codexConfig, 'utf8')).toBe(damaged)
+        }
+      })
+    },
+  )
 
   it('still cleans up when no url is provided, skipping the reconcile', async () => {
     const stub = createStubMcpManager()

@@ -195,4 +195,6 @@ export interface RescanReport {
   }>
   drifted: ReadonlyArray<RescanEntryDrift>
   missing: ReadonlyArray<RescanEntryDrift>
+  /** Agents whose config could not be read; the others are still reported. */
+  failed: ReadonlyArray<{ agent: AgentId; reason: string }>
 }
