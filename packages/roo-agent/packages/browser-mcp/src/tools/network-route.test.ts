@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from './framework'
 import {
   fetchPatterns,
   globToRegExp,
   matchRoute,
   mergeRequestHeaders,
   type NetworkRoute,
+  network_route,
   stubHeaders,
 } from './network-route'
 import { replayableHeaders } from './page-request'
@@ -97,4 +100,84 @@ describe('network routes', () => {
       }),
     ).toEqual({ 'Content-Type': 'application/json', 'X-CSRF-Token': 'abc' })
   })
+})
+
+type Params = Record<string, unknown>
+
+/** Fake page whose Fetch domain records calls and can refuse some of them. */
+function fakePage(refuse: (method: string) => boolean = () => false) {
+  const calls: { method: string; params: Params }[] = []
+  const handlers = new Map<string, (params: unknown, id: string) => void>()
+  const api = new Proxy(
+    {},
+    {
+      get: (_, domain: string) =>
+        new Proxy(
+          {},
+          {
+            get: (_, name: string) => async (params: Params) => {
+              calls.push({ method: `${domain}.${name}`, params })
+              if (refuse(`${domain}.${name}`)) throw new Error('Refused')
+              return {}
+            },
+          },
+        ),
+    },
+  )
+  const session = {
+    protocol: {
+      session: () => api,
+      onSessionEvent(event: string, handler: () => void) {
+        handlers.set(event, handler)
+        return () => handlers.delete(event)
+      },
+      Target: {
+        attachToTarget: async () => ({ sessionId: 'monitor' }),
+        on: () => () => {},
+      },
+    },
+    connectionEpoch: () => 1,
+    pages: { getSession: async () => ({ targetId: 'target' }) },
+  } as unknown as BrowserSession
+  return {
+    calls,
+    run: (args: Params) =>
+      executeTool(network_route, { page: 1, ...args }, { session }),
+    /** Pauses one request and returns the calls that answered it. */
+    async request(url: string) {
+      const before = calls.length
+      handlers.get('Fetch.requestPaused')?.(
+        {
+          requestId: 'paused',
+          resourceType: 'Fetch',
+          request: { url, method: 'POST', headers: { Accept: '*/*' } },
+        },
+        'monitor',
+      )
+      await Bun.sleep(5)
+      return calls.slice(before)
+    },
+  }
+}
+
+describe('answering paused requests', () => {
+  it.each([
+    ['block', 'Fetch.failRequest'],
+    ['fulfill', 'Fetch.fulfillRequest'],
+    ['headers', 'Fetch.continueRequest'],
+  ])(
+    'answers the last allowed %s before it stops intercepting',
+    async (effect, answer) => {
+      const page = fakePage()
+      await page.run({
+        action: 'add',
+        urlPattern: '*/order',
+        effect,
+        times: 1,
+        requestHeaders: { 'X-Test': '1' },
+      })
+      const calls = await page.request('https://shop.example/order')
+      expect(calls.map((c) => c.method)).toEqual([answer, 'Fetch.disable'])
+    },
+  )
 })
