@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'bun:test'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
 import { selectRefusal } from './act'
+import { type ShownChoice, shownNote } from './select-match'
 import {
   checkSelectValue,
   matchOption,
   resolveChoice,
   type SelectChoice,
+  selectInControl,
 } from './select-widget'
 
 const COUNTRIES: SelectChoice[] = [
@@ -97,5 +101,212 @@ describe('typed refusals', () => {
       code: 'option_not_found',
       options: expect.arrayContaining(['Canada']),
     })
+  })
+})
+
+const NOT_TAKEN = 'the page did not take it'
+
+/**
+ * A page whose control sits at `#c`. `choose` is what the page does with the
+ * option that gets clicked; `hold` keeps every later read waiting, like a
+ * choice that opens a page on a slow server.
+ */
+function fakePage(
+  html: string,
+  choose: (document: Document) => void = () => {},
+  hold = false,
+) {
+  const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  const control = document.getElementById('c') as HTMLElement
+  const options = ['Alpha', 'Beta', 'Gamma']
+  let chosen = false
+  // linkedom has no innerText.
+  for (const element of document.querySelectorAll('*')) {
+    Object.defineProperty(element, 'innerText', {
+      get: () => element.textContent,
+    })
+  }
+  const nodes = [
+    { nodeId: '1', role: { value: 'combobox' }, backendDOMNodeId: 1 },
+    ...options.map((name, i) => ({
+      nodeId: String(i + 2),
+      role: { value: 'option' },
+      name: { value: name },
+      backendDOMNodeId: i + 2,
+    })),
+  ]
+  const session = {
+    DOM: {
+      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+        object: { objectId: String(backendNodeId) },
+      }),
+      scrollIntoViewIfNeeded: async () => {},
+      getContentQuads: async () => ({ quads: [] }),
+      getBoxModel: async () => {
+        throw new Error('no box')
+      },
+    },
+    Accessibility: {
+      getPartialAXTree: async () => ({ nodes: nodes.slice(0, 1) }),
+      getFullAXTree: async () => ({
+        nodes: [
+          { nodeId: '0', childIds: nodes.map((node) => node.nodeId) },
+          ...nodes,
+        ],
+      }),
+    },
+    Runtime: {
+      evaluate: async () => ({ result: {} }),
+      callFunctionOn: async (call: {
+        functionDeclaration: string
+        objectId: string
+        arguments?: { value: unknown }[]
+      }) => {
+        if (call.objectId !== '1') {
+          chosen = true
+          choose(document)
+          return { result: {} }
+        }
+        if (hold && chosen) return new Promise(() => {})
+        const fn = new Function(`return (${call.functionDeclaration})`)()
+        const args = (call.arguments ?? []).map((a) => a.value)
+        return { result: { value: fn.apply(control, args) } }
+      },
+    },
+  } as unknown as ProtocolApi
+  const select = async (value: string) => {
+    const outcome = await selectInControl(
+      session,
+      { press: async () => {} },
+      1,
+      value,
+    )
+    if (!outcome.ok) throw new Error(outcome.message)
+    return outcome.note
+  }
+  return { select }
+}
+
+/** The shape of react-select and MUI Autocomplete: the choice is beside the input. */
+const beside = (inner: string, value = '') =>
+  `<div><p>Pick one</p><div class="control"><div class="value"><div>${inner}</div><div><input id="c" role="combobox" aria-expanded="true" value="${value}"></div></div></div></div>`
+
+describe('what the control shows after a choice', () => {
+  it('counts the choice shown beside an empty input', async () => {
+    const page = fakePage(beside('Select...'), (document) => {
+      const shown = document.querySelector('.value > div') as Element
+      shown.textContent = 'Beta'
+    })
+    expect(await page.select('Beta')).toBe(
+      'Chose "Beta"; beside its input the control now shows "Beta".',
+    )
+  })
+
+  it('counts a chip beside an input that keeps the search text', async () => {
+    const page = fakePage(beside('<i>Alpha</i> ', 'be'), (document) => {
+      const chips = document.querySelector('.value > div') as Element
+      chips.innerHTML = '<i>Alpha</i> <i>Beta</i>'
+    })
+    expect(await page.select('Beta')).toContain('now shows "Alpha Beta"')
+  })
+
+  it('says nothing about an empty input without the choice beside it', async () => {
+    expect(await fakePage(beside('Select...')).select('Beta')).toBeUndefined()
+    const labelled = `<div><label for="c">Beta plan</label><input id="c" role="combobox" aria-expanded="true"></div>`
+    expect(await fakePage(labelled).select('Beta')).toBeUndefined()
+  })
+
+  it('quotes a control that shows the choice, and flags one that kept the old', async () => {
+    const button = '<button id="c" aria-expanded="true">Alpha</button>'
+    const show = (text: string) => (document: Document) => {
+      const control = document.getElementById('c') as Element
+      control.textContent = text
+    }
+    const taken = await fakePage(button, show('Beta')).select('Beta')
+    expect(taken).toBe('Chose "Beta"; the control now shows "Beta".')
+    const count = await fakePage(button, show('2 selected')).select('Beta')
+    expect(count).toBe('Chose "Beta"; the control now shows "2 selected".')
+    const ignored = await fakePage(button).select('Beta')
+    expect(ignored).toContain('now shows "Alpha"')
+    expect(ignored).toContain(NOT_TAKEN)
+  })
+
+  it('does not wait for the server when the choice opens another page', async () => {
+    const button = '<button id="c" aria-expanded="true">Go to</button>'
+    const started = performance.now()
+    const page = fakePage(button, () => {}, true)
+    expect(await page.select('Beta')).toBeUndefined()
+    expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})
+
+describe('a native select read back', () => {
+  const native = (...labels: string[]): ShownChoice => ({ labels })
+
+  it('compares the whole label', () => {
+    expect(shownNote('Male', undefined, native('Male'))).not.toContain(
+      NOT_TAKEN,
+    )
+    for (const [chosen, shows] of [
+      ['Male', 'Female'],
+      ['1', '10'],
+      ['York', 'New York'],
+      ['Beta', ''],
+    ]) {
+      const note = shownNote(chosen, undefined, native(shows))
+      expect(note).toContain(`now shows "${shows}"`)
+      expect(note).toContain(NOT_TAKEN)
+    }
+  })
+
+  it('reads the page after its change event', async () => {
+    const options = ['Female', 'Male'].map((label) => ({ label, value: label }))
+    const run = async (reverts: boolean) => {
+      const element = {
+        localName: 'select',
+        isConnected: true,
+        getAttribute: () => null,
+        options,
+        selectedIndex: 0,
+        get selectedOptions() {
+          return [options[this.selectedIndex]]
+        },
+        dispatchEvent() {
+          if (reverts) this.selectedIndex = 0
+        },
+      }
+      const session = {
+        DOM: { resolveNode: async () => ({ object: { objectId: 's' } }) },
+        Runtime: {
+          callFunctionOn: async (call: {
+            functionDeclaration: string
+            arguments: { value: unknown }[]
+          }) => {
+            const fn = new Function(`return (${call.functionDeclaration})`)()
+            const args = call.arguments.map((a) => a.value)
+            return { result: { value: fn.apply(element, args) } }
+          },
+        },
+      } as unknown as ProtocolApi
+      const press = async () => {}
+      const outcome = await selectInControl(session, { press }, 1, 'Male')
+      return outcome.ok ? outcome.note : outcome.message
+    }
+    expect(await run(false)).toBe('Chose "Male"; the control now shows "Male".')
+    expect(await run(true)).toContain(NOT_TAKEN)
+  })
+})
+
+describe('a custom control read back', () => {
+  const text = (value: string): ShownChoice => ({ text: value, near: '' })
+
+  it('matches whole words, in either direction', () => {
+    const kept = (chosen: string, shows: string) =>
+      shownNote(chosen, text(shows), text(shows))?.includes(NOT_TAKEN)
+    expect(kept('Male', 'Female')).toBe(true)
+    expect(kept('1', '10')).toBe(true)
+    expect(kept('Beta', 'Status: Beta')).toBe(false)
+    expect(kept('Pro Best for teams', 'Pro')).toBe(false)
+    expect(kept('C++ (GCC)', 'C++ (GCC)')).toBe(false)
   })
 })

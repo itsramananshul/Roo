@@ -33,6 +33,8 @@ interface ActEnv {
   page: number
   /** The call's stop signal: typing ends with the call instead of running on unseen. */
   signal?: AbortSignal
+  /** Lines a kind adds to its "ok" result. */
+  notes: string[]
 }
 
 // Flat (not discriminated-union) schema: some providers reject nested anyOf JSON Schema. The kind
@@ -169,6 +171,7 @@ async function actOnPage(
 
   // Dialogs, file choosers, popups and downloads the action opens are
   // browser UI the diff cannot show; see act-browser-ui.ts.
+  const kindNotes: string[] = []
   const perform = (lastLook?: () => Promise<void>) =>
     runWithBrowserUi(ctx.session, args.page, args.kind, async () => {
       await lastLook?.()
@@ -176,6 +179,7 @@ async function actOnPage(
         session: ctx.session,
         page: args.page,
         signal: ctx.signal,
+        notes: kindNotes,
       })
     })
   let outcome: ActUiOutcome<ToolResult | undefined>
@@ -227,6 +231,7 @@ async function actOnPage(
     outcome.status === 'done' ? await fieldReadback(resolved, input) : []
   const allNotes = [
     ...outcome.notes,
+    ...kindNotes,
     ...readback,
     ...(ledgerNotice ? [ledgerNotice] : []),
   ]
@@ -602,7 +607,9 @@ async function select(
     backendNodeId,
     args.value,
   )
-  return outcome.ok ? undefined : selectRefusal(outcome)
+  if (!outcome.ok) return selectRefusal(outcome)
+  if (outcome.note) env.notes.push(outcome.note)
+  return undefined
 }
 
 /** A typed select refusal: the code leads the text and is in structuredContent. */

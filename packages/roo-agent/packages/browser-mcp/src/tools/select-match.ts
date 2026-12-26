@@ -10,7 +10,13 @@ export type SelectRefusalCode =
   | 'malformed_value'
 
 export type SelectOutcome =
-  | { ok: true; selected: string; via: 'native' | 'widget' }
+  | {
+      ok: true
+      selected: string
+      via: 'native' | 'widget'
+      /** What the control shows afterwards, when that says something. */
+      note?: string
+    }
   | {
       ok: false
       code: SelectRefusalCode
@@ -109,6 +115,62 @@ export function resolveChoice(
     )
   }
   return { index: match.index }
+}
+
+/** What a control shows, as read from the page. */
+export type ShownChoice =
+  /** A native select: the labels of its selected options. */
+  | { labels: string[] }
+  /** Anything else: its own text, and the text beside its input. */
+  | { text: string; near: string }
+
+/**
+ * Tells the agent what the control shows after a choice, and says so when the
+ * page seems to have ignored it or put the old one back. Many comboboxes keep
+ * their input empty (or keep the search text) and show the choice beside it,
+ * so an input alone never counts as proof that nothing was chosen.
+ */
+export function shownNote(
+  selected: string,
+  before: ShownChoice | undefined,
+  after: ShownChoice | undefined,
+): string | undefined {
+  if (!after) return undefined
+  if ('labels' in after) {
+    const shows = after.labels.join(', ')
+    return noteLine(selected, shows, after.labels.includes(selected))
+  }
+  const old = before && 'text' in before ? before : undefined
+  if (after.text && sameWords(after.text, selected)) {
+    return noteLine(selected, after.text, true)
+  }
+  if (after.near !== old?.near && sameWords(after.near, selected)) {
+    return `Chose "${selected}"; beside its input the control now shows "${after.near}".`
+  }
+  if (!after.text) return undefined
+  // Other text can be right too ("2 selected"), but not if nothing changed.
+  return noteLine(selected, after.text, after.text !== old?.text)
+}
+
+function noteLine(selected: string, shows: string, fits: boolean): string {
+  const line = `Chose "${selected}"; the control now shows "${shows}".`
+  return fits
+    ? line
+    : `${line} If that is not the choice, the page did not take it: look at the page before going on.`
+}
+
+/** Whether one text holds the other as whole words ("Male" is not in "Female"). */
+function sameWords(a: string, b: string): boolean {
+  return (
+    hasWords(normalize(a), normalize(b)) || hasWords(normalize(b), normalize(a))
+  )
+}
+
+function hasWords(text: string, words: string): boolean {
+  if (!words) return false
+  const literal = words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const edge = '[\\p{L}\\p{N}]'
+  return new RegExp(`(?<!${edge})${literal}(?!${edge})`, 'u').test(text)
 }
 
 function listLabels(options: readonly SelectChoice[]): string[] {

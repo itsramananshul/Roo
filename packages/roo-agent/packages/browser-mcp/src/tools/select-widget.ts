@@ -13,6 +13,8 @@ import {
   resolveChoice,
   type SelectChoice,
   type SelectOutcome,
+  type ShownChoice,
+  shownNote,
 } from './select-match'
 
 /**
@@ -68,6 +70,28 @@ const SELECT_INDEX_FN = `function(i){
   this.dispatchEvent(new Event('input',{bubbles:true}));
   this.dispatchEvent(new Event('change',{bubbles:true}));
   var o=this.options[i];return o?(o.label||o.textContent||'').trim():null;
+}`
+
+/**
+ * What the control shows: a native select's chosen labels, else its own text
+ * plus the nearest text around its input, where comboboxes put the choice or
+ * its chips. The search for that text stops at a label, an open option list or
+ * another field. Null for a listbox, whose text is every option.
+ */
+const SHOWN_FN = `function(){
+  var fields='input:not([type=hidden]),select,textarea';
+  var clean=function(text){return String(text||'').replace(/\\s+/g,' ').trim()};
+  if(!this.isConnected||this.getAttribute('role')==='listbox') return null;
+  if(this.localName==='select') return {labels:Array.from(this.selectedOptions).map(function(o){return (o.label||o.textContent||'').trim()})};
+  var own=this.localName==='input'||this.localName==='textarea';
+  var input=own?this:this.querySelector(fields);
+  var text=clean(own?this.value:this.innerText)||clean(input&&input.value);
+  var near='';
+  for(var box=input&&input.parentElement;box&&!near;box=box.parentElement){
+    if(box.localName==='label'||box.querySelector('label,[role=listbox],[role=option]')||box.querySelectorAll(fields).length>1) break;
+    near=clean(box.innerText);
+  }
+  return {text:text.slice(0,200),near:near.slice(0,200)};
 }`
 
 interface ControlInfo {
@@ -226,9 +250,38 @@ export async function selectInControl(
     )
   }
 
-  return info.tag === 'select'
-    ? selectNative(session, backendNodeId, info, value)
-    : selectWidget(session, input, backendNodeId, info, value)
+  const native = info.tag === 'select'
+  const before = native ? undefined : await readShown(session, backendNodeId)
+  const outcome = native
+    ? await selectNative(session, backendNodeId, info, value)
+    : await selectWidget(session, input, backendNodeId, info, value)
+  if (!outcome.ok) return outcome
+  // Clicking an option does not mean the page took it: a control may ignore
+  // the choice or put its old value back.
+  await pause(SHOWN_DELAY_MS)
+  const after = await readShown(session, backendNodeId)
+  const note = shownNote(outcome.selected, before, after)
+  return note ? { ...outcome, note } : outcome
+}
+
+/** Pages often apply a choice a render later. */
+const SHOWN_DELAY_MS = 100
+/**
+ * How long reading the control may take. A choice that opens another page
+ * holds the read until that page's server answers.
+ */
+const SHOWN_LIMIT_MS = 1_000
+
+/** What the control shows, or undefined when the page does not say in time. */
+async function readShown(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<ShownChoice | undefined> {
+  const shown = callOn(session, backendNodeId, SHOWN_FN).catch(() => undefined)
+  const late = pause(SHOWN_LIMIT_MS).then(() => undefined)
+  return ((await Promise.race([shown, late])) ?? undefined) as
+    | ShownChoice
+    | undefined
 }
 
 async function selectNative(
