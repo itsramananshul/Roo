@@ -134,6 +134,25 @@ describe('filesystem_edit', () => {
     expect(content).toContain('modified line 2')
   })
 
+  it('leaves the line endings outside the edit alone', async () => {
+    const edit = async (before: string, old_string: string, text: string) => {
+      const path = join(tmpDir, 'ends.txt')
+      await writeFile(path, before)
+      await exec({ path: 'ends.txt', old_string, new_string: text })
+      return await readFile(path, 'utf-8')
+    }
+    // One stray carriage return, as in a saved terminal log.
+    expect(await edit('a\n10%\r20%\nb\n', 'b', 'c\nd')).toBe(
+      'a\n10%\r20%\nc\nd\n',
+    )
+    expect(await edit('a\r\nb\nc\n', 'c', 'd')).toBe('a\r\nb\nd\n')
+    expect(await edit('a\r\nb\r\nc', 'a\nb', 'x\ny\nz')).toBe(
+      'x\r\ny\r\nz\r\nc',
+    )
+    // The whitespace-tolerant match replaces whole lines.
+    expect(await edit('a\n  b\r\nc\n', 'b ', '  B')).toBe('a\n  B\r\nc\n')
+  })
+
   it('preserves UTF-8 BOM', async () => {
     await writeFile(join(tmpDir, 'bom.ts'), '\uFEFFconst x = 1')
     await exec({

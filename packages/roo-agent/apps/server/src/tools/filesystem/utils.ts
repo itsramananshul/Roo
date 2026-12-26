@@ -303,8 +303,9 @@ export function stripBom(content: string): {
 export function detectLineEnding(content: string): '\r\n' | '\r' | '\n' {
   const crlfIdx = content.indexOf('\r\n')
   if (crlfIdx !== -1) return '\r\n'
-  const crIdx = content.indexOf('\r')
-  if (crIdx !== -1) return '\r'
+  // A carriage return on its own ends lines only in very old Mac files; next to
+  // "\n" it is a character in the text, as in a saved progress bar.
+  if (content.includes('\r') && !content.includes('\n')) return '\r'
   return '\n'
 }
 
