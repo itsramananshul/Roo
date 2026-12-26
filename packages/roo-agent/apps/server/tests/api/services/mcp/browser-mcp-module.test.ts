@@ -7,7 +7,10 @@ import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import type { ActiveConversationRun } from '../../../../src/api/services/conversation-runs'
 import { KlavisService } from '../../../../src/api/services/klavis/service'
-import { BrowserMcpModule } from '../../../../src/api/services/mcp/browser-mcp-module'
+import {
+  BrowserMcpModule,
+  type BrowserToolLease,
+} from '../../../../src/api/services/mcp/browser-mcp-module'
 import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
 import { createReadTool } from '../../../../src/tools/filesystem/read'
 
@@ -663,6 +666,7 @@ describe('BrowserMcpModule', () => {
     function openTab(
       turn: Partial<Parameters<BrowserMcpModule['createLease']>[0]>,
       url: string,
+      changed?: Parameters<NonNullable<BrowserToolLease['updateTurn']>>[0],
     ) {
       const session = browserSession()
       const { browserMcp, runs } = moduleFixture({ session })
@@ -673,13 +677,12 @@ describe('BrowserMcpModule', () => {
         outputFileAccess: createBrowserOutputFileAccess(),
         ...turn,
       })
+      if (changed) lease.updateTurn?.(changed)
       runs.start(conversationId, 'run-1')
       const { tabs } = inspect(
         browserMcp.createMcpServer({ leaseToken: lease.token }),
       )._registeredTools
       return {
-        browserMcp,
-        conversationId,
         lease,
         result: tabs.handler({ action: 'new', url }),
         opened: async () =>
@@ -731,19 +734,25 @@ describe('BrowserMcpModule', () => {
     })
 
     it('goes on at once when the mode changes to Full access', async () => {
-      for (const change of [
-        (call: ReturnType<typeof openTab>) =>
-          call.browserMcp.setAccessMode(call.conversationId, 'full'),
-        (call: ReturnType<typeof openTab>) =>
-          call.lease.updateTurn?.({ accessMode: 'full' }),
-      ]) {
-        const call = openTab({ accessMode: 'auto' }, FILE)
-        expect(await call.question()).toBeDefined()
-        change(call)
-        expect((await call.result).isError).toBeUndefined()
-        expect(await call.question()).toBeUndefined()
-        expect(await call.opened()).toBe(true)
-      }
+      const call = openTab({ accessMode: 'auto' }, FILE)
+      expect(await call.question()).toBeDefined()
+      call.lease.updateTurn?.({ accessMode: 'full' })
+      expect((await call.result).isError).toBeUndefined()
+      expect(await call.question()).toBeUndefined()
+      expect(await call.opened()).toBe(true)
+    })
+
+    it('knows the workspace after a change of the mode alone', async () => {
+      const chat = { accessMode: 'full' as const, workspaceDir: '/etc' }
+      const kept = openTab(chat, FILE, { accessMode: 'auto' })
+      expect(await kept.question()).toBeUndefined()
+      expect(await kept.opened()).toBe(true)
+
+      const taken = { accessMode: 'auto' as const, workspaceDir: undefined }
+      const call = openTab(chat, FILE, taken)
+      expect(await call.question()).toBeDefined()
+      call.lease.updateTurn?.({ accessMode: 'full' })
+      await call.result
     })
 
     it('asks before a script reaches the server in Auto and Manual', async () => {
