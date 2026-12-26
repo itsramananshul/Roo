@@ -1,8 +1,16 @@
 diff --git a/dist/runtime.js b/dist/runtime.js
-index bdaa60e..c455e51 100644
+index bdaa60e..3d06a2e 100644
 --- a/dist/runtime.js
 +++ b/dist/runtime.js
-@@ -1973,7 +1973,8 @@ var AcpRuntimeManager = class {
+@@ -399,6 +399,7 @@ function assignForwardedToolPayload(event, payload) {
+ 	if (Object.prototype.hasOwnProperty.call(payload, "rawInput")) event.rawInput = payload.rawInput;
+ 	if (Object.prototype.hasOwnProperty.call(payload, "rawOutput")) event.rawOutput = payload.rawOutput;
+ 	if (shouldForwardArray(payload.content)) event.content = payload.content;
++	if (isRecord(payload._meta)) event._meta = payload._meta;
+ }
+ function parsePromptEventLine(line) {
+ 	const trimmed = line.trim();
+@@ -1973,7 +1974,8 @@ var AcpRuntimeManager = class {
  				message: normalized.message,
  				...normalized.code ? { code: normalized.code } : {},
  				...normalized.detailCode ? { detailCode: normalized.detailCode } : {},

@@ -9,6 +9,11 @@ import type {
   AcpRuntimeEvent,
   AcpRuntimeTurnResult,
 } from 'acpx/runtime'
+import {
+  type CommandOutput,
+  commandOutputText,
+  readCommandOutput,
+} from './command-output'
 import { fromRuntimeError } from './errors'
 
 type TextStream = 'output' | 'thought'
@@ -32,6 +37,8 @@ interface ToolCallState {
   inputClosed: boolean
   /** The latest content, when it holds a picture. */
   pictureResult?: PictureResult
+  /** What the command printed, from agents that report it separately. */
+  commandOutput?: CommandOutput
 }
 
 export type UsageUpdateEvent = Extract<AcpRuntimeEvent, { type: 'status' }> & {
@@ -327,6 +334,8 @@ export class EventTranslator {
     }
 
     if (event.content) state.pictureResult = toPictureResult(event.content)
+    state.commandOutput = readCommandOutput(event, state.commandOutput)
+
     const input = toolInputText(event)
     if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
@@ -400,6 +409,9 @@ export class EventTranslator {
     state: ToolCallState,
     failed: boolean,
   ): LanguageModelV2StreamPart[] {
+    if (state.commandOutput) {
+      state.result = commandOutputText(state.commandOutput)
+    }
     const parts = this.callTool(callId, state)
     parts.push({
       type: 'tool-result',
