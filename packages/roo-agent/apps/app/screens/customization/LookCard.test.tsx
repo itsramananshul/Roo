@@ -34,6 +34,7 @@ const replaced = [
   'localStorage',
   'chrome',
   'browser',
+  'defineUnlistedScript',
   'IS_REACT_ACT_ENVIRONMENT',
 ]
 const before = new Map(replaced.map((name) => [name, scope[name]]))
@@ -43,6 +44,8 @@ let remembered = new Map<string, string>()
 let storageListeners: StorageListener[] = []
 let writes: Record<string, unknown>[] = []
 let failWrites = false
+// Set: the next read answers only after this, with what was saved before it.
+let holdNextRead: Promise<void> | undefined
 // The browser's own Mode, which starts as Light and is all a tab can see.
 let browserIsDark = false
 let browserListeners: (() => void)[] = []
@@ -79,7 +82,9 @@ const local = {
     const answer = Object.fromEntries(
       wanted.filter((key) => key in saved).map((key) => [key, saved[key]]),
     )
-    await later()
+    const held = holdNextRead
+    holdNextRead = undefined
+    await (held ?? later())
     return answer
   },
   set: async (values: Record<string, unknown>) => {
@@ -136,6 +141,7 @@ function setUpPage() {
     removeItem: (key: string) => remembered.delete(key),
   }
   scope.chrome = scope.browser = extensionApi
+  scope.defineUnlistedScript = (main: () => void) => main
   scope.IS_REACT_ACT_ENVIRONMENT = true
 }
 
@@ -145,6 +151,7 @@ let createAppearanceStore: typeof import('@/lib/theme/appearance-store').createA
 let AppearanceProvider: typeof import('@/components/theme-provider').AppearanceProvider
 let useTheme: typeof import('@/components/theme-provider').useTheme
 let LookCard: FC
+let themeBoot: () => void
 let unmount: (() => Promise<void>) | undefined
 
 beforeAll(async () => {
@@ -156,6 +163,8 @@ beforeAll(async () => {
     '@/components/theme-provider'
   ))
   ;({ LookCard } = await import('./LookCard'))
+  themeBoot = (await import('@/entrypoints/theme-boot'))
+    .default as unknown as () => void
 })
 
 beforeEach(() => {
@@ -163,6 +172,7 @@ beforeEach(() => {
   remembered = new Map()
   writes = []
   failWrites = false
+  holdNextRead = undefined
   browserIsDark = false
   computerIsDark = false
   hiddenPages = 0
@@ -192,8 +202,9 @@ const settle = () =>
 let menuSetTheme: (theme: 'light' | 'dark' | 'system') => void
 
 /** Opens the Appearance page as a freshly loaded page. */
-async function openPage({ wait = true } = {}) {
+async function openPage({ wait = true, boot = false } = {}) {
   setUpPage()
+  if (boot) themeBoot()
   const container = document.getElementById('root') as HTMLElement
   const Menu: FC = () => {
     menuSetTheme = useTheme().setTheme
@@ -439,6 +450,32 @@ describe('4. it stays right', () => {
     }
     expect([...seen]).toEqual(['dark roo-dark-black roo-light-glow'])
   })
+
+  for (const when of ['before', 'after'] as const) {
+    it(`keeps a click made ${when} the early script’s late answer`, async () => {
+      saved = { theme: 'light' }
+      let answer = () => {}
+      holdNextRead = new Promise((resolve) => {
+        answer = resolve
+      })
+      await openPage({ boot: true })
+      if (when === 'after') {
+        answer()
+        await settle()
+      }
+      await click('Pure black, Dark mode')
+      await settle()
+      answer()
+      await settle()
+      expect(highlighted()).toEqual(['Dark', 'Pure black, Dark mode'])
+      expect(pageClasses()).toEqual([
+        'dark',
+        'roo-dark-black',
+        'roo-light-glow',
+      ])
+      expect(document.documentElement.style.colorScheme).toBe('dark')
+    })
+  }
 
   it('never goes back to an earlier look during fast clicks', async () => {
     saved = { theme: 'light' }

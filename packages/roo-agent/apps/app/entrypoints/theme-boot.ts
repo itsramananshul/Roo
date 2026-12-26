@@ -2,6 +2,7 @@ import {
   type Appearance,
   applyAppearance,
   DARK_QUERY,
+  hasAppearance,
   parseAppearance,
   recallAppearance,
   recallComputerIsDark,
@@ -14,10 +15,11 @@ import {
  * scripts run too late, and extension pages may not run inline ones.
  */
 export default defineUnlistedScript(() => {
+  const root = document.documentElement
   const browserIsDark = window.matchMedia(DARK_QUERY).matches
   const apply = (appearance: Appearance) =>
     applyAppearance(
-      document.documentElement,
+      root,
       appearance,
       resolveMode(appearance.theme, browserIsDark, recallComputerIsDark()) ??
         (browserIsDark ? 'dark' : 'light'),
@@ -28,7 +30,16 @@ export default defineUnlistedScript(() => {
     return
   }
   // Nothing remembered yet (first page after installing or updating).
-  void chrome.storage.local
-    .get(['theme', 'darkLook', 'lightLook'])
-    .then((saved) => apply(parseAppearance(saved)))
+  const showSaved = async () => {
+    const saved = await chrome.storage.local.get([
+      'theme',
+      'darkLook',
+      'lightLook',
+    ])
+    // By now the user may have chosen, here or in another window. Anything
+    // already on this page or remembered is newer than this answer.
+    if (hasAppearance(root)) return
+    apply(recallAppearance() ?? parseAppearance(saved))
+  }
+  void showSaved()
 })
