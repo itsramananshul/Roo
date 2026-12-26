@@ -12,6 +12,7 @@
     "apps/app/entrypoints/glow.content/index.ts",
     "apps/app/entrypoints/selection.content.ts",
     "apps/app/entrypoints/theme-boot.ts",
+    "apps/app/entrypoints/computer-mode/main.ts",
     "scripts/run-bun-test.ts",
     "scripts/dev/inspect-ui.ts",
     "scripts/patch-windows-exe.ts"

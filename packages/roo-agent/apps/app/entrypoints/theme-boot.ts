@@ -1,8 +1,11 @@
 import {
+  type Appearance,
   applyAppearance,
+  DARK_QUERY,
   parseAppearance,
   recallAppearance,
-  SYSTEM_DARK_QUERY,
+  recallComputerIsDark,
+  resolveMode,
 } from '@/lib/theme/appearance'
 
 /**
@@ -11,17 +14,21 @@ import {
  * scripts run too late, and extension pages may not run inline ones.
  */
 export default defineUnlistedScript(() => {
-  const root = document.documentElement
-  const systemIsDark = window.matchMedia(SYSTEM_DARK_QUERY).matches
+  const browserIsDark = window.matchMedia(DARK_QUERY).matches
+  const apply = (appearance: Appearance) =>
+    applyAppearance(
+      document.documentElement,
+      appearance,
+      resolveMode(appearance.theme, browserIsDark, recallComputerIsDark()) ??
+        (browserIsDark ? 'dark' : 'light'),
+    )
   const remembered = recallAppearance()
   if (remembered) {
-    applyAppearance(root, remembered, systemIsDark)
+    apply(remembered)
     return
   }
   // Nothing remembered yet (first page after installing or updating).
   void chrome.storage.local
     .get(['theme', 'darkLook', 'lightLook'])
-    .then((saved) =>
-      applyAppearance(root, parseAppearance(saved), systemIsDark),
-    )
+    .then((saved) => apply(parseAppearance(saved)))
 })

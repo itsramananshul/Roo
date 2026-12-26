@@ -21,6 +21,12 @@ mock.module('@/lib/log-error', () => ({ logError: () => {} }))
 type Changes = Record<string, { oldValue?: unknown; newValue?: unknown }>
 type StorageListener = (changes: Changes) => void
 
+declare global {
+  interface Window {
+    Event: typeof Event
+  }
+}
+
 const scope = globalThis as unknown as Record<string, unknown>
 const replaced = [
   'window',
@@ -37,8 +43,20 @@ let remembered = new Map<string, string>()
 let storageListeners: StorageListener[] = []
 let writes: Record<string, unknown>[] = []
 let failWrites = false
-let systemIsDark = false
-let systemListeners: (() => void)[] = []
+// The browser's own Mode, which starts as Light and is all a tab can see.
+let browserIsDark = false
+let browserListeners: (() => void)[] = []
+// The computer's mode, which only the hidden page can see.
+let computerIsDark = false
+let hiddenPages = 0
+
+const reportComputer = () => {
+  if (hiddenPages === 0) return
+  remembered.set('roo-computer-is-dark', String(computerIsDark))
+  window.dispatchEvent(
+    Object.assign(new window.Event('storage'), { key: 'roo-computer-is-dark' }),
+  )
+}
 
 const later = () => new Promise((resolve) => setTimeout(resolve, 1))
 
@@ -76,21 +94,37 @@ const local = {
   },
 }
 // The storage library keeps the first browser it sees, so there is only one.
-const extensionApi = { runtime: { id: 'roo' }, storage: { local } }
+const extensionApi = {
+  runtime: { id: 'roo' },
+  storage: { local },
+  offscreen: {
+    Reason: { MATCH_MEDIA: 'MATCH_MEDIA' },
+    hasDocument: async () => hiddenPages > 0,
+    createDocument: async () => {
+      if (hiddenPages > 0) throw new Error('Only a single offscreen document')
+      hiddenPages += 1
+      setTimeout(reportComputer, 1)
+    },
+    closeDocument: async () => {
+      if (hiddenPages === 0) throw new Error('No current offscreen document.')
+      hiddenPages -= 1
+    },
+  },
+}
 
 function setUpPage() {
   const { window, document } = parseHTML(
     '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
   )
-  systemListeners = []
+  browserListeners = []
   storageListeners = []
   Object.assign(window, {
     matchMedia: () => ({
       get matches() {
-        return systemIsDark
+        return browserIsDark
       },
       addEventListener: (_type: string, listener: () => void) =>
-        systemListeners.push(listener),
+        browserListeners.push(listener),
       removeEventListener: () => {},
     }),
   })
@@ -99,6 +133,7 @@ function setUpPage() {
   scope.localStorage = {
     getItem: (key: string) => remembered.get(key) ?? null,
     setItem: (key: string, value: string) => remembered.set(key, value),
+    removeItem: (key: string) => remembered.delete(key),
   }
   scope.chrome = scope.browser = extensionApi
   scope.IS_REACT_ACT_ENVIRONMENT = true
@@ -128,7 +163,9 @@ beforeEach(() => {
   remembered = new Map()
   writes = []
   failWrites = false
-  systemIsDark = false
+  browserIsDark = false
+  computerIsDark = false
+  hiddenPages = 0
 })
 
 afterEach(async () => {
@@ -200,17 +237,24 @@ const pageClasses = () => [...document.documentElement.classList].sort()
 const click = async (label: string) => {
   await React.act(async () => {
     radio(label).dispatchEvent(
-      new (window as unknown as { Event: typeof Event }).Event('click', {
+      new window.Event('click', {
         bubbles: true,
       }),
     )
   })
 }
 
-const changeSystem = async (dark: boolean) => {
-  systemIsDark = dark
+const switchComputer = async (dark: boolean) => {
+  computerIsDark = dark
   await React.act(async () => {
-    for (const listener of systemListeners) listener()
+    if (hiddenPages > 0) reportComputer()
+  })
+}
+
+const switchBrowser = async (dark: boolean) => {
+  browserIsDark = dark
+  await React.act(async () => {
+    for (const listener of browserListeners) listener()
   })
 }
 
@@ -227,9 +271,21 @@ describe('1. the Mode choice', () => {
     expect(checkedIn('roo-mode')).toEqual(['Dark'])
   })
 
-  it('shows System for someone who never chose', async () => {
+  it('starts a new Roo in Light, also on a dark computer', async () => {
+    computerIsDark = true
     await openPage()
-    expect(checkedIn('roo-mode')).toEqual(['System'])
+    expect(checkedIn('roo-mode')).toEqual(['Light'])
+    expect(pageClasses()).toContain('light')
+    expect(writes).toEqual([])
+    expect(hiddenPages).toBe(0)
+  })
+
+  it('keeps following the browser for someone who never chose', async () => {
+    browserIsDark = true
+    await openPage()
+    expect(checkedIn('roo-mode')).toEqual(['Dark'])
+    await switchBrowser(false)
+    expect(checkedIn('roo-mode')).toEqual(['Light'])
     expect(writes).toEqual([])
   })
 
@@ -295,12 +351,13 @@ describe('3. only the look on screen is selected', () => {
     expect(checkedIn('roo-look')).toEqual(['Plain white, Light mode'])
   })
 
-  it('follows the system in System mode', async () => {
+  it('follows the computer, not the browser, in System mode', async () => {
     saved = { theme: 'system', darkLook: 'neutral', lightLook: 'white' }
-    systemIsDark = true
+    computerIsDark = true
     await openPage()
     expect(highlighted()).toEqual(['System', 'Neutral glass, Dark mode'])
-    await changeSystem(false)
+    await switchBrowser(true)
+    await switchComputer(false)
     expect(highlighted()).toEqual(['System', 'Plain white, Light mode'])
     expect(pageClasses()).toContain('light')
     expect(pageClasses()).not.toContain('dark')
@@ -324,10 +381,48 @@ describe('4. it stays right', () => {
     expect(pageClasses()).toEqual(['dark', 'roo-dark-black', 'roo-light-glow'])
   })
 
-  it('ignores the system while a mode is chosen', async () => {
-    saved = { theme: 'light' }
+  it('goes straight from Dark to a dark System, never through light', async () => {
+    saved = { theme: 'dark' }
+    computerIsDark = true
     await openPage()
-    await changeSystem(true)
+    await click('System')
+    expect(pageClasses()).toContain('dark')
+    await settle()
+    expect(pageClasses()).toContain('dark')
+  })
+
+  it('keeps the hidden page open only while System is chosen', async () => {
+    saved = { theme: 'system' }
+    computerIsDark = true
+    await openPage()
+    expect(hiddenPages).toBe(1)
+    await click('Light')
+    await settle()
+    expect(hiddenPages).toBe(0)
+    computerIsDark = false
+    await click('System')
+    await settle()
+    expect(hiddenPages).toBe(1)
+    expect(pageClasses()).toContain('light')
+  })
+
+  it('ends with the hidden page the last of several fast choices needs', async () => {
+    await openPage()
+    for (const mode of ['System', 'Light', 'System', 'Dark', 'System']) {
+      await click(mode)
+    }
+    await settle()
+    expect(hiddenPages).toBe(1)
+    for (const mode of ['Light', 'System', 'Dark']) await click(mode)
+    await settle()
+    expect(hiddenPages).toBe(0)
+  })
+
+  it('ignores the computer while a mode is chosen', async () => {
+    saved = { theme: 'system' }
+    await openPage()
+    await click('Light')
+    await switchComputer(true)
     expect(pageClasses()).toContain('light')
   })
 
