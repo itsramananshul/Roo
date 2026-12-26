@@ -523,6 +523,31 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(solved.text).toStartWith('z = ')
   }, 20_000)
 
+  it('says that a periodic equation has more solutions than it lists', async () => {
+    const more = async (expr: string, variable?: string) =>
+      (
+        await runMath({ action: 'solve', expr, var: variable }, ctx)
+      ).text.includes('there are more')
+    for (const expr of [
+      'sin(x) = 1/2',
+      'sin(pi*x) = 1/2',
+      'sin(x) = 1/2; y = 2x',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, true])
+    }
+    for (const expr of [
+      'x^2 = 4',
+      'y = sin(x)',
+      'x = pi/6; y = 2sin(x)',
+      'sin(x)^2 + cos(x)^2 = x',
+      'a = g*sin(theta); g = 9.8; theta = pi/6',
+    ]) {
+      expect([expr, await more(expr)]).toEqual([expr, false])
+    }
+    expect(await more('F = m*g*sin(theta)', 'theta')).toBe(true)
+    expect(await more('y*sin(2) = 1', 'y')).toBe(false)
+  }, 60_000)
+
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
       (await runMath({ action: 'constant', expr }, ctx)).text
