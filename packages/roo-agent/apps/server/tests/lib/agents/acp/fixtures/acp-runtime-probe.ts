@@ -35,6 +35,9 @@
  * - `drop-effort`: a turn with a high effort, then one without after the agent
  *   process went away. For both, `ranOn` lists the model and effort of each
  *   prompt.
+ * - `resume`: a Full access turn with a model and an effort, then the same again
+ *   after the agent process went away. `resume-changed` picks all three only
+ *   for the second turn; `resume-stop` stops the second turn after 300 ms.
  * - `modes:<step>,<step>…`: one turn per access mode named. A step `restart`
  *   closes the runtime and goes on with a new one, as a restarted Roo does;
  *   `forget-saved-mode` removes the CLI mode from the saved session, as
@@ -102,6 +105,7 @@ const options: AcpAgentRuntimeOptions = {
   stallTimeoutMs: env('PROBE_STALL_MS', 60_000),
   cancelGraceMs: env('PROBE_GRACE_MS', 1_000),
   setupStallMs: env('PROBE_SETUP_MS', 60_000),
+  idleTimeoutMs: env('PROBE_IDLE_MS', 60_000),
   maxIdleSessions: plan === 'incognito' ? 0 : undefined,
   createProvider: (settings) =>
     createAcpxProvider({
@@ -115,7 +119,7 @@ const options: AcpAgentRuntimeOptions = {
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
           `FAKE_ACP_IMAGES=${process.env.PROBE_IMAGES ?? ''}`,
-          `FAKE_ACP_OPTIONS=${plan.startsWith('drop-') ? '1' : ''}`,
+          `FAKE_ACP_OPTIONS=${/^(drop-|resume)/.test(plan) ? '1' : ''}`,
           `FAKE_ACP_MODES=${process.env.PROBE_MODES ?? ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
@@ -130,7 +134,9 @@ const agent: AcpAgentDefinition = {
   type: process.env.PROBE_AGENT ?? 'custom',
   customConfig: {
     command: 'fake',
-    ...(process.env.PROBE_MODES ? { fullAccessModes: ['unattended'] } : {}),
+    ...(process.env.PROBE_MODES || plan.startsWith('resume')
+      ? { fullAccessModes: ['unattended'] }
+      : {}),
   },
   createdAt: 1,
   updatedAt: 1,
@@ -334,6 +340,21 @@ try {
     await runtime.closeAllForAgent(agent.id)
     turns.push(
       await turn('two', { earlier: ['one'].map((said) => userMessage(said)) }),
+    )
+  } else if (plan.startsWith('resume')) {
+    const picked = { modelId: 'big-model', reasoningEffort: 'high' }
+    turns.push(
+      plan === 'resume-changed'
+        ? await turn('one', { accessMode: 'manual' })
+        : await turn('one', picked),
+    )
+    await runtime.closeAllForAgent(agent.id)
+    turns.push(
+      await turn('two', {
+        ...picked,
+        earlier: [userMessage('one')],
+        abortAfterMs: plan === 'resume-stop' ? 300 : undefined,
+      }),
     )
   } else if (plan === 'incognito') {
     await runtime.warm({
