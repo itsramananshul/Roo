@@ -1,4 +1,8 @@
-import type { TabInfo as ProtocolTabInfo } from '@roo/cdp-protocol/domains/browser'
+import type {
+  CreateTabParams,
+  TabInfo as ProtocolTabInfo,
+  WindowInfo,
+} from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { logger } from '../logger'
 import {
@@ -136,6 +140,8 @@ export class PageManager {
    * re-runs the enables on it instead of attaching yet another session.
    */
   private readonly crashedAttach = new Map<string, SessionId>()
+  /** Whose tabs each window seen so far holds; see `replacementWindow`. */
+  private readonly windowOwners = new Map<number, string>()
   private connectionEpoch: number
   private nextPageId = 1
 
@@ -150,6 +156,7 @@ export class PageManager {
   async list(): Promise<PageInfo[]> {
     await this.ensureConnected()
     const result = await this.cdp.Browser.getTabs()
+    for (const tab of result.tabs as ProtocolTabInfo[]) this.noteWindow(tab)
     const tabs = (result.tabs as ProtocolTabInfo[]).filter(
       (tab) =>
         !EXCLUDED_URL_PREFIXES.some((prefix) => tab.url.startsWith(prefix)),
@@ -313,13 +320,14 @@ export class PageManager {
     },
   ): Promise<number> {
     await this.ensureConnected()
-    const created = await this.cdp.Browser.createTab({
+    const created = await this.createTab({
       url,
       // Background unless a caller asks otherwise: agent work never changes
       // the user's view by itself (tabs action="show" does that on purpose).
       background: opts?.background ?? true,
       ...(opts?.windowId !== undefined && { windowId: opts.windowId }),
     })
+    this.noteWindow(created.tab as ProtocolTabInfo)
     const tabId = (created.tab as ProtocolTabInfo).tabId
     opts?.onCreated?.(tabId)
 
@@ -358,6 +366,53 @@ export class PageManager {
     const pageId = registered?.pageId ?? this.nextPageId++
     this.pages.set(pageId, pageInfoFromProtocol(pageId, tab, { url }))
     return pageId
+  }
+
+  /**
+   * A chat keeps the window it started in for its whole run. When the user
+   * closes that window, its new tabs go to another one of the same kind.
+   */
+  private async createTab(params: CreateTabParams) {
+    try {
+      return await this.cdp.Browser.createTab(params)
+    } catch (error) {
+      if (
+        params.windowId === undefined ||
+        !(error instanceof Error) ||
+        !error.message.includes('Browser window not found')
+      ) {
+        throw error
+      }
+      const windowId = await this.replacementWindow(params.windowId)
+      return this.cdp.Browser.createTab({ ...params, windowId })
+    }
+  }
+
+  /**
+   * The window used last among those with the closed window's profile, so a
+   * private chat never lands in a normal window or the other way round.
+   */
+  private async replacementWindow(closedWindowId: number): Promise<number> {
+    const owner = this.windowOwners.get(closedWindowId)
+    const { windows } = await this.cdp.Browser.getWindows()
+    const replacement = (windows as WindowInfo[]).find(
+      (window) =>
+        window.windowType === 'normal' &&
+        owner !== undefined &&
+        windowOwner(window) === owner,
+    )
+    if (!replacement) {
+      throw new Error(
+        'The window this chat was using is closed, and no other window of the same profile (or private session) is open.',
+      )
+    }
+    return replacement.windowId
+  }
+
+  private noteWindow(tab: ProtocolTabInfo): void {
+    if (tab.windowId !== undefined) {
+      this.windowOwners.set(tab.windowId, windowOwner(tab))
+    }
   }
 
   /** Throws PageStillOpenError, keeping the page, when the tab does not close. */
@@ -637,6 +692,19 @@ export class PageManager {
     this.pages.set(pageId, updated)
     return updated
   }
+}
+
+/**
+ * The browser gives a profile id only to regular profiles; private windows
+ * share just the context name with the profile they belong to.
+ */
+function windowOwner(
+  of: Pick<ProtocolTabInfo, 'browserProfileId' | 'browserContextId'>,
+): string {
+  return JSON.stringify([
+    of.browserProfileId ?? null,
+    of.browserContextId ?? null,
+  ])
 }
 
 function samePageInfo(left: PageInfo, right: PageInfo): boolean {
