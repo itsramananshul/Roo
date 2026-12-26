@@ -12,10 +12,9 @@
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getDataDir } from '../data-dir'
-import { writePrivateFile } from '../vault/secret-vault'
+import { removePrivateFile, writePrivateFile } from '../vault/secret-vault'
 import { SITE_API_LIMITS, type SiteApiAdapter, sanitizeName } from './adapters'
 
 interface SiteFile {
@@ -77,7 +76,7 @@ export class SiteApiStore {
 
   private async write(site: string, adapters: SiteApiAdapter[]): Promise<void> {
     if (adapters.length === 0) {
-      await rm(this.file(site), { force: true })
+      await removePrivateFile(this.file(site))
       return
     }
     await writePrivateFile(

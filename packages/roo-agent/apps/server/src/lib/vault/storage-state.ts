@@ -18,7 +18,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { readdir, readFile, rm } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Cookie, CookieParam } from '@roo/cdp-protocol/domains/network'
@@ -26,6 +26,7 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import {
   getSecretVault,
+  removePrivateFile,
   type SecretVault,
   vaultDir,
   writePrivateFile,
@@ -220,7 +221,7 @@ export class StorageStateStore {
     } catch {
       return false
     }
-    await rm(this.path(id), { force: true })
+    await removePrivateFile(this.path(id))
     return true
   }
 }

@@ -9,9 +9,12 @@
  * Only catalog app names are kept; never tokens or account details.
  */
 
-import { readFile, rm } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { writePrivateFile } from '../../../lib/vault/secret-vault'
+import {
+  removePrivateFile,
+  writePrivateFile,
+} from '../../../lib/vault/secret-vault'
 import { isSupportedConnector } from './catalog'
 
 const FILE_NAME = 'klavis-connected-apps.json'
@@ -71,7 +74,7 @@ export class FileConnectedAppsStore implements ConnectedAppsStore {
   async write(serverNames: readonly string[]): Promise<void> {
     const servers = normalize(serverNames)
     if (servers.length === 0) {
-      await rm(this.filePath, { force: true })
+      await removePrivateFile(this.filePath)
       return
     }
     await writePrivateFile(this.filePath, `${JSON.stringify({ servers })}\n`)
