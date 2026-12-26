@@ -5,8 +5,10 @@
  */
 
 import { eq } from 'drizzle-orm'
-import { scheduleScope } from '../action-cache/action-cache-recorder'
-import { dbActionCacheStore } from '../action-cache/action-cache-store'
+import {
+  actionCacheRecorder,
+  scheduleScope,
+} from '../action-cache/action-cache-recorder'
 import { getDb } from '../db'
 import {
   type NewScheduledJobRow,
@@ -55,7 +57,7 @@ async function forgetRecordedSteps(query: string): Promise<void> {
   const { scope } = scheduleScope(query)
   const jobs = await list()
   if (jobs.some((job) => scheduleScope(job.query).scope === scope)) return
-  await dbActionCacheStore.deleteScope(scope)
+  await actionCacheRecorder.deleteScope(scope)
 }
 
 async function upsert(row: ScheduledJobUpsert): Promise<ScheduledJobRow> {

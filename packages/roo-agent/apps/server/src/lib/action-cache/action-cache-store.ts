@@ -6,8 +6,8 @@
  * Persistence for the deterministic action cache (schema/action-cache.ts).
  *
  * A scope's entries are an ordered list of CachedActions. They are written
- * while a playbook or scheduled run is recorded (action-cache-recorder.ts),
- * by a saved human demonstration, and rewritten in place when replay heals or
+ * when a recorded playbook or scheduled run is complete
+ * (action-cache-recorder.ts), by a saved human demonstration, and rewritten in place when replay heals or
  * refreshes a step. Entries stamped with an older scope version (the playbook
  * was edited since) are dropped the first time they are read.
  */
@@ -17,7 +17,7 @@ import {
   cacheKey,
   describeAction,
 } from '@roo/browser-mcp/action-cache/cached-action'
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, gte, lt, sql } from 'drizzle-orm'
 import { getDb } from '../db'
 import { actionCacheEntries } from '../db/schema'
 
@@ -42,7 +42,19 @@ export interface ActionCacheStore {
     version: string,
     actions: readonly CachedAction[],
   ): Promise<void>
-  /** Writes one step (a recorded, refreshed or healed action). */
+  /**
+   * Writes recorded steps from `from` on and, unless `keepRest`, drops the
+   * ones after them. Does nothing when the steps before `from` are no longer
+   * the ones the recording continued (deleted, or an edited playbook).
+   */
+  writeSteps(
+    scope: string,
+    version: string,
+    from: number,
+    actions: readonly CachedAction[],
+    options?: { keepRest?: boolean },
+  ): Promise<void>
+  /** Writes one step (a refreshed or healed action). */
   putStep(
     scope: string,
     version: string,
@@ -87,6 +99,15 @@ function rowValues(
     lastStatus: status,
     updatedAt: now,
   }
+}
+
+/** Whether steps from `from` on still belong after the stored `rows`. */
+function continues(
+  rows: ReadonlyArray<{ version: string }>,
+  version: string,
+  from: number,
+): boolean {
+  return rows.length >= from && rows.every((row) => row.version === version)
 }
 
 export const dbActionCacheStore: ActionCacheStore = {
@@ -140,6 +161,35 @@ export const dbActionCacheStore: ActionCacheStore = {
             id: crypto.randomUUID(),
             createdAt: now,
             ...rowValues(scope, version, index, action, 'model', now),
+          })
+          .run()
+      })
+    })
+  },
+
+  async writeSteps(scope, version, from, actions, options = {}) {
+    const now = Date.now()
+    const inScope = eq(actionCacheEntries.scope, scope)
+    getDb().transaction((tx) => {
+      const rows = tx
+        .select({ version: actionCacheEntries.scopeVersion })
+        .from(actionCacheEntries)
+        .where(inScope)
+        .all()
+      if (!continues(rows, version, from)) return
+      const replaced = [inScope, gte(actionCacheEntries.stepIndex, from)]
+      if (options.keepRest) {
+        replaced.push(lt(actionCacheEntries.stepIndex, from + actions.length))
+      }
+      tx.delete(actionCacheEntries)
+        .where(and(...replaced))
+        .run()
+      actions.forEach((action, offset) => {
+        tx.insert(actionCacheEntries)
+          .values({
+            id: crypto.randomUUID(),
+            createdAt: now,
+            ...rowValues(scope, version, from + offset, action, 'model', now),
           })
           .run()
       })
@@ -237,6 +287,17 @@ export function createMemoryActionCacheStore(): ActionCacheStore & {
           entry(scope, version, index, action, 'model'),
         ),
       )
+    },
+    async writeSteps(scope, version, from, actions, options = {}) {
+      const list = rows.get(scope) ?? []
+      if (!continues(list, version, from)) return
+      const end = options.keepRest ? from + actions.length : Infinity
+      rows.set(scope, [
+        ...list.filter((row) => row.stepIndex < from || row.stepIndex >= end),
+        ...actions.map((action, offset) =>
+          entry(scope, version, from + offset, action, 'model'),
+        ),
+      ])
     },
     async putStep(scope, version, stepIndex, action, status) {
       const list = rows.get(scope) ?? []

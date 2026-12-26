@@ -5,16 +5,18 @@
  *
  * Records a playbook or scheduled run into the action cache.
  *
- *   playbook_run / scheduled turn -> begin(conversation, scope, version)
+ *   a run starts                  -> start(conversation): RequestRecording
+ *   playbook_run / scheduled turn -> recording.begin(scope)
  *   dispatch sets ctx.captureLocators -> act reports locator bundles
- *   action-cache effect -> observe(call) -> CachedActions -> store.putStep
+ *   action-cache effect -> recording.observe(call) -> steps kept in memory
+ *   the request is finished       -> finish(recording, complete) -> store
  *
- * Recording state is in memory and keyed by conversation: it describes the
- * run in progress, not anything that must survive a restart (a restarted run
- * simply records again). A step the cache cannot express (a coordinate click,
- * a drag, work in a second tab) abandons the recording and drops the scope,
- * because a replay that silently skipped it would leave the page in the
- * wrong state. Every value passes the credential guard before it is stored.
+ * Steps reach the store only when the request they belong to is complete. A
+ * replay reports success after the last stored step, so half a task (a Stop,
+ * a failure) must never be stored, nor take the place of a whole one.
+ * A step the cache cannot express (a coordinate click, a drag, work in a
+ * second tab) abandons the recording for the same reason. Every value passes
+ * the credential guard before it is kept.
  */
 
 import {
@@ -37,12 +39,18 @@ export interface RecordingScope {
   version: string
 }
 
-interface Recording extends RecordingScope {
-  nextIndex: number
+interface Draft extends RecordingScope {
+  /** Step index of `steps[0]`; the stored steps before it stay. */
+  from: number
+  steps: CachedAction[]
   /** The page the run acts on; acting on another page abandons the recording. */
   page?: number
-  /** Old entries are replaced on the first recorded step, not before. */
-  cleared: boolean
+  /** Replay asked the model for one step only and would go on after it. */
+  oneStep?: boolean
+  /** Stored steps after these stay: a replay went on with them. */
+  keepRest?: boolean
+  /** The new way cannot be replayed, so the stored steps are out of date. */
+  obsolete?: boolean
 }
 
 /** One finished browser-tool call as the dispatcher saw it. */
@@ -204,40 +212,223 @@ function targetedAction(
   }
 }
 
-export class ActionCacheRecorder {
-  private readonly recordings = new Map<string, Recording>()
-  /** Scheduled conversations and the scope their task maps to. */
-  private readonly scheduled = new Map<string, RecordingScope>()
+/**
+ * What is recorded for one request of the user. Tool calls hold on to the
+ * object they started under: once it is closed, a call that is still
+ * unwinding (after Stop, for one) can no longer record into a later request.
+ */
+export class RequestRecording {
+  /** Set when the agent's last turn ended with the task still open. */
+  unfinished = false
+  private active: Draft | undefined
+  private held: Draft[] = []
+  /** Scopes this request may not record from the start (again). */
+  private readonly refused = new Set<string>()
+  private closed = false
 
-  constructor(private readonly store: ActionCacheStore = dbActionCacheStore) {}
+  constructor(
+    readonly conversationId: string,
+    /** Takes the mark of a recording an earlier request left half done. */
+    private readonly takeCutOff: (scope: string) => boolean,
+  ) {}
 
-  /** Starts recording a conversation's browser actions into `scope`. */
-  begin(conversationId: string, scope: RecordingScope): void {
-    setBounded(this.recordings, conversationId, {
-      ...scope,
-      nextIndex: 0,
-      cleared: false,
-    })
+  get isRecording(): boolean {
+    return this.active !== undefined
   }
 
   /**
-   * Continues a recording from a step a replay stopped at: the model does
-   * that step (and any after it) itself, and they are written in place.
+   * Records the request's browser actions into `scope` from its first step.
+   * False when that would not give the whole task: it is already under way.
    */
-  resumeAt(conversationId: string, scope: RecordingScope, index: number): void {
-    setBounded(this.recordings, conversationId, {
-      ...scope,
-      nextIndex: index,
-      cleared: true,
-    })
+  begin({ scope, version }: RecordingScope): boolean {
+    if (this.closed || this.refused.has(scope)) return false
+    const known = [...this.held, ...(this.active ? [this.active] : [])].some(
+      (draft) => draft.scope === scope && draft.steps.length > 0,
+    )
+    if (known || this.takeCutOff(scope)) {
+      // Asked for again halfway or for a second go: the two look the same.
+      this.drop(scope)
+      return false
+    }
+    this.hold()
+    this.active = { scope, version, from: 0, steps: [] }
+    return true
   }
 
-  stop(conversationId: string): void {
-    this.recordings.delete(conversationId)
+  /** A replay of `scope` from `startAt` takes over from the model. */
+  replay(scope: string, startAt: number): void {
+    const draft = this.active
+    if (draft?.scope === scope) {
+      this.active = undefined
+      const done = draft.steps.length
+      // The model's steps fill the gap exactly: they replace those only.
+      if (done > 0 && draft.from + done === startAt) {
+        this.held.push({ ...draft, keepRest: true })
+      }
+    }
+    this.hold()
+    // Its stored steps are still in use, so they are not out of date.
+    this.held = this.held.filter(
+      (each) => each.scope !== scope || !each.obsolete,
+    )
+  }
+
+  /**
+   * Records from a step a replay stopped at: the model does that step (and
+   * any after it) itself, and they replace the stored ones. `oneStep` is for
+   * a step after which the replay itself is to continue.
+   */
+  resumeAt(
+    { scope, version }: RecordingScope,
+    index: number,
+    options: { oneStep?: boolean } = {},
+  ): void {
+    if (this.closed || this.refused.has(scope)) return
+    this.active = { scope, version, from: index, steps: [], ...options }
+  }
+
+  /** Keeps one finished call. Returns the step indexes, or null for none. */
+  observe(call: ObservedCall): number[] | null {
+    const draft = this.active
+    if (!draft || call.isError) return null
+    const page = typeof call.args.page === 'number' ? call.args.page : undefined
+    const actions = actionsFromCall(call)
+    const otherPage =
+      page !== undefined &&
+      draft.page !== undefined &&
+      page !== draft.page &&
+      normalizeToolName(call.toolName) !== 'tabs'
+    if (actions === null || otherPage) {
+      this.abandon(draft, call.toolName)
+      return null
+    }
+    if (actions.length === 0) return null
+    draft.page ??= page
+    return actions.map(
+      (action) => draft.from + draft.steps.push(redactCachedAction(action)) - 1,
+    )
+  }
+
+  /**
+   * Another message of the user joined the running turn. Its steps cannot be
+   * told from the task's, so nothing more is recorded.
+   */
+  mixIn(): string[] {
+    const cutOff = this.active?.steps.length ? [this.active.scope] : []
+    this.active = undefined
+    this.closed = true
+    return cutOff
+  }
+
+  /** Forgets what was recorded for `scope`; its owner may be gone. */
+  drop(scope: string): void {
+    if (this.active?.scope === scope) this.active = undefined
+    this.held = this.held.filter((draft) => draft.scope !== scope)
+    this.refused.add(scope)
+  }
+
+  /** Ends the recording and hands over what it holds, in order. */
+  close(): Draft[] {
+    this.hold()
+    this.closed = true
+    return this.held.splice(0)
+  }
+
+  private hold(): void {
+    if (this.active?.steps.length) this.held.push(this.active)
+    this.active = undefined
+  }
+
+  private abandon(draft: Draft, toolName: string): void {
+    this.drop(draft.scope)
+    // A partial sequence would replay into the wrong state; keep none.
+    this.held.push({ ...draft, steps: [], obsolete: true })
+    logger.info('Action cache recording abandoned', {
+      scope: draft.scope,
+      tool: toolName,
+    })
+  }
+}
+
+export class ActionCacheRecorder {
+  /** The recording of each conversation's request in progress. */
+  private readonly live = new Map<string, RequestRecording>()
+  /** Scheduled conversations and the scope their task maps to. */
+  private readonly scheduled = new Map<string, RecordingScope>()
+  /**
+   * Scopes whose first recording was cut off, by conversation. "Go on" makes
+   * the agent do the rest, which must not be recorded as the whole task.
+   */
+  private readonly cutOff = new Map<string, Set<string>>()
+
+  constructor(private readonly store: ActionCacheStore = dbActionCacheStore) {}
+
+  /** Opens the recording of a new request in a conversation. */
+  start(conversationId: string): RequestRecording {
+    this.live.get(conversationId)?.close()
+    const recording = new RequestRecording(
+      conversationId,
+      (scope) => this.cutOff.get(conversationId)?.delete(scope) ?? false,
+    )
+    this.live.set(conversationId, recording)
+    return recording
+  }
+
+  current(conversationId: string | undefined): RequestRecording | undefined {
+    return conversationId === undefined
+      ? undefined
+      : this.live.get(conversationId)
   }
 
   isRecording(conversationId: string | undefined): boolean {
-    return conversationId !== undefined && this.recordings.has(conversationId)
+    return this.current(conversationId)?.isRecording ?? false
+  }
+
+  /** Another message joined the turn; see RequestRecording.mixIn. */
+  mixIn(conversationId: string): void {
+    const cutOff = this.live.get(conversationId)?.mixIn() ?? []
+    this.markCutOff(conversationId, cutOff)
+  }
+
+  /**
+   * Ends a request's recording. Only a complete one changes the store;
+   * otherwise the steps of an earlier run stay as they were.
+   */
+  async finish(recording: RequestRecording, complete: boolean): Promise<void> {
+    const { conversationId } = recording
+    if (this.live.get(conversationId) === recording) {
+      this.live.delete(conversationId)
+    }
+    const drafts = recording.close()
+    if (!complete) {
+      this.markCutOff(
+        conversationId,
+        drafts.filter((draft) => draft.from === 0).map((draft) => draft.scope),
+      )
+      return
+    }
+    for (const draft of drafts) {
+      if (draft.obsolete) {
+        await this.store.deleteScope(draft.scope)
+        continue
+      }
+      await this.store.writeSteps(
+        draft.scope,
+        draft.version,
+        draft.from,
+        draft.steps,
+        {
+          keepRest:
+            draft.keepRest || (draft.oneStep && draft.steps.length === 1),
+        },
+      )
+    }
+  }
+
+  /** Deletes the steps of a playbook or task that no longer exists. */
+  async deleteScope(scope: string): Promise<void> {
+    for (const recording of this.live.values()) recording.drop(scope)
+    await this.store.deleteScope(scope)
   }
 
   markScheduled(conversationId: string, scope: RecordingScope): void {
@@ -252,67 +443,10 @@ export class ActionCacheRecorder {
       : this.scheduled.get(conversationId)
   }
 
-  forget(conversationId: string): void {
-    this.recordings.delete(conversationId)
-    this.scheduled.delete(conversationId)
-  }
-
-  /**
-   * Records one finished call. Returns the step indexes written, or null
-   * when nothing was recorded.
-   */
-  async observe(
-    conversationId: string,
-    call: ObservedCall,
-  ): Promise<number[] | null> {
-    const recording = this.recordings.get(conversationId)
-    if (!recording || call.isError) return null
-    const page = typeof call.args.page === 'number' ? call.args.page : undefined
-    const actions = actionsFromCall(call)
-    const otherPage =
-      page !== undefined &&
-      recording.page !== undefined &&
-      page !== recording.page &&
-      normalizeToolName(call.toolName) !== 'tabs'
-    if (actions === null || otherPage) {
-      await this.abandon(conversationId, recording, call.toolName)
-      return null
-    }
-    if (actions.length === 0) return null
-    if (page !== undefined && recording.page === undefined) {
-      recording.page = page
-    }
-    if (!recording.cleared) {
-      await this.store.deleteScope(recording.scope)
-      recording.cleared = true
-    }
-    const written: number[] = []
-    for (const action of actions) {
-      const index = recording.nextIndex++
-      await this.store.putStep(
-        recording.scope,
-        recording.version,
-        index,
-        redactCachedAction(action),
-        'model',
-      )
-      written.push(index)
-    }
-    return written
-  }
-
-  private async abandon(
-    conversationId: string,
-    recording: Recording,
-    toolName: string,
-  ): Promise<void> {
-    this.recordings.delete(conversationId)
-    // A partial sequence would replay into the wrong state; keep none.
-    if (recording.cleared) await this.store.deleteScope(recording.scope)
-    logger.info('Action cache recording abandoned', {
-      scope: recording.scope,
-      tool: toolName,
-    })
+  private markCutOff(conversationId: string, scopes: string[]): void {
+    if (scopes.length === 0) return
+    const known = this.cutOff.get(conversationId) ?? []
+    setBounded(this.cutOff, conversationId, new Set([...known, ...scopes]))
   }
 }
 
@@ -331,11 +465,12 @@ export async function beginScheduledActionCache(
 ): Promise<string | undefined> {
   const store = deps.store ?? dbActionCacheStore
   const recorder = deps.recorder ?? actionCacheRecorder
+  const recording = recorder.current(conversationId)
   const scope = scheduleScope(taskText)
   recorder.markScheduled(conversationId, scope)
   const cached = (await store.entries(scope.scope, scope.version)).length
   if (cached === 0) {
-    recorder.begin(conversationId, scope)
+    recording?.begin(scope)
     return undefined
   }
   return `This scheduled task has ${cached} cached browser actions from an earlier run. Call playbook_replay with no name and the run's page first; it repeats them without re-planning and stops if a step needs you.`

@@ -5,7 +5,6 @@
  */
 
 import type { ToolResult } from '@roo/browser-mcp/tools/framework'
-import { actionCacheRecorder } from '../../../../lib/action-cache/action-cache-recorder'
 import type { BrowserToolEffect } from '../browser-tool-dispatch'
 
 /**
@@ -16,11 +15,7 @@ import type { BrowserToolEffect } from '../browser-tool-dispatch'
  * text and `actionCache` in structured content.
  */
 export const applyActionCache: BrowserToolEffect = async ({ call, result }) => {
-  const conversationId = call.lease?.conversationId
-  if (!conversationId || !actionCacheRecorder.isRecording(conversationId)) {
-    return
-  }
-  const written = await actionCacheRecorder.observe(conversationId, {
+  const written = call.recording?.observe({
     toolName: call.tool.name,
     args: call.args,
     structured: result.structuredContent,

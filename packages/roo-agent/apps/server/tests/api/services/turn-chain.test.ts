@@ -9,6 +9,7 @@ import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import {
   chainTurnStreams,
+  endsWithQuestion,
   followUpRequest,
   isTransientTurnError,
   refreshBrowserContext,
@@ -35,6 +36,32 @@ async function collect(stream: ReadableStream<UIMessageChunk>) {
   for await (const chunk of stream) chunks.push(chunk)
   return chunks
 }
+
+describe('endsWithQuestion', () => {
+  it('finds a reply that waits for the user', () => {
+    for (const reply of [
+      'Found two reports. Which one?',
+      'Which one? Reply with a number.',
+      '**Which one?**',
+      'Which one?\n\n1. May\n2. June\n',
+      'どの月ですか？番号で答えてください。',
+    ]) {
+      expect([reply, endsWithQuestion(reply)]).toEqual([reply, true])
+    }
+  })
+
+  it('is not misled by addresses, titles or an earlier question', () => {
+    for (const reply of [
+      '',
+      'Done.',
+      'Opened https://site.test/?month=5',
+      'Archived the mail "Are you coming?"',
+      'What was wrong? The filter.\nIt is fixed now.',
+    ]) {
+      expect([reply, endsWithQuestion(reply)]).toEqual([reply, false])
+    }
+  })
+})
 
 describe('chainTurnStreams', () => {
   it('streams several turns as one message: first start, last finish', async () => {
