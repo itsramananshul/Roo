@@ -3,6 +3,13 @@ import { ensureInputFocus } from './focus'
 
 export type MouseButton = 'left' | 'middle' | 'right'
 
+/** The `buttons` bit of each button while it is held (MouseEvent.buttons). */
+export const BUTTON_MASK: Record<MouseButton, number> = {
+  left: 1,
+  right: 2,
+  middle: 4,
+}
+
 export async function dispatchClick(
   session: ProtocolApi,
   x: number,
@@ -35,9 +42,15 @@ export async function dispatchHover(
   session: ProtocolApi,
   x: number,
   y: number,
+  held?: MouseButton,
 ): Promise<void> {
   await ensureInputFocus(session)
-  await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
+  await session.Input.dispatchMouseEvent({
+    type: 'mouseMoved',
+    x,
+    y,
+    ...(held && { button: held, buttons: BUTTON_MASK[held] }),
+  })
 }
 
 export async function dispatchScroll(
@@ -68,7 +81,11 @@ export async function dispatchDrag(
   session: ProtocolApi,
   from: { x: number; y: number },
   to: { x: number; y: number },
+  /** Points to pass through on the way, in order. */
+  via: readonly { x: number; y: number }[] = [],
 ): Promise<void> {
+  const stops = [from, ...via, to]
+  const stepsPerLeg = Math.ceil(DRAG_STEPS / (stops.length - 1))
   await dispatchHover(session, from.x, from.y)
   try {
     // `buttons: 1` is what makes a move a drag. Without it Blink treats every
@@ -82,15 +99,18 @@ export async function dispatchDrag(
       buttons: 1,
       clickCount: 1,
     })
-    for (let step = 1; step <= DRAG_STEPS; step++) {
-      const fraction = step / DRAG_STEPS
-      await session.Input.dispatchMouseEvent({
-        type: 'mouseMoved',
-        x: from.x + (to.x - from.x) * fraction,
-        y: from.y + (to.y - from.y) * fraction,
-        button: 'left',
-        buttons: 1,
-      })
+    for (const [leg, end] of stops.slice(1).entries()) {
+      const start = stops[leg] ?? from
+      for (let step = 1; step <= stepsPerLeg; step++) {
+        const fraction = step / stepsPerLeg
+        await session.Input.dispatchMouseEvent({
+          type: 'mouseMoved',
+          x: start.x + (end.x - start.x) * fraction,
+          y: start.y + (end.y - start.y) * fraction,
+          button: 'left',
+          buttons: 1,
+        })
+      }
     }
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',

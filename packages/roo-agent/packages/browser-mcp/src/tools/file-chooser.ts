@@ -11,7 +11,11 @@ import {
   pageUiOf,
   raceDialog,
 } from './page-ui-notes'
-import { requestedUploadFiles } from './upload'
+import {
+  misplacedFolder,
+  missingUploadFiles,
+  requestedUploadFiles,
+} from './upload'
 
 /**
  * `file_chooser`: answers file pickers that custom upload buttons open.
@@ -72,6 +76,8 @@ export const file_chooser = defineTool({
         `file_chooser ${args.action}: file/files only apply to open and choose.`,
       )
     }
+    const missing = await missingUploadFiles(files)
+    if (missing) return errorResult(`file_chooser ${args.action}: ${missing}`)
 
     switch (args.action) {
       case 'status': {
@@ -176,13 +182,16 @@ async function answer(
       'file_chooser: this picker was not opened by a file input (likely the File System Access API), which the browser cannot fill in for the agent. Ask the user to pick the file themselves.',
     )
   }
+  const { backendNodeId } = request
   const { session: pageSession } = await session.pages.getSession(
     request.pageId,
   )
-  await pageSession.DOM.setFileInputFiles({
-    files,
-    backendNodeId: request.backendNodeId,
-  })
+  const misplaced = await misplacedFolder(files, async () => ({
+    session: pageSession,
+    backendNodeId,
+  }))
+  if (misplaced) return errorResult(`file_chooser: ${misplaced}`)
+  await pageSession.DOM.setFileInputFiles({ files, backendNodeId })
   tracker.takeFileChooser(request.pageId)
   await setIntercept(session, tracker, request.pageId, false)
   return textResult(
