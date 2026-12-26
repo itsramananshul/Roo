@@ -169,7 +169,7 @@ function actActions(call: ObservedCall): CachedAction[] | null {
     string,
     LocatorBundle
   >
-  if (kind === 'fill' && Array.isArray(args.fields)) {
+  if (kind === 'fill' && Array.isArray(args.fields) && args.fields.length) {
     const out: CachedAction[] = []
     for (const field of args.fields as Array<{ ref: string; value: string }>) {
       const locator = locators[field.ref]

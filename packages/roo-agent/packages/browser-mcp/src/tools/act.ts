@@ -146,7 +146,9 @@ export const act = defineTool({
     title: 'Interact with page',
     destructiveHint: true,
   },
-  handler: async (args, ctx, response) => {
+  handler: async (input, ctx, response) => {
+    // Some models send every optional parameter: an empty list names no field.
+    const args = input.fields?.length ? input : { ...input, fields: undefined }
     // Acts sent together on one page take turns; see act-queue.ts. Marks are
     // looked up in turn too: the act before may have left the page they are of.
     return takeActTurn(
