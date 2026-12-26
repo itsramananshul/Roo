@@ -503,7 +503,7 @@ describe('settings on disk', () => {
       const bytes = Buffer.from('\uFEFFkey: 1\n', 'utf16le')
       await writeFile(file, bytes)
       await expect(connect(agent, file)).rejects.toThrow(
-        /settings file of .+ was not changed: it is not UTF-8 text\. Save it as UTF-8 and try again\./,
+        `${file} is not UTF-8 text, so it was not changed. Save it as UTF-8 and try again.`,
       )
       expect((await readFile(file)).equals(bytes)).toBe(true)
     })
@@ -513,7 +513,7 @@ describe('settings on disk', () => {
     const file = join(dir, 'config.toml')
     await writeFile(file, 'key = "SECRET\n')
     const error = await connect('codex', file).catch((err: Error) => err)
-    expect(String(error)).toContain('Codex was not changed')
+    expect(String(error)).toContain('Nothing was changed')
     expect(String(error)).not.toContain('SECRET')
     expect(await readFile(file, 'utf8')).toBe('key = "SECRET\n')
   })

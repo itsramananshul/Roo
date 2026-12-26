@@ -61,7 +61,7 @@ export async function readState(
     const configPath =
       override ??
       (await resolveAgentMcpConfigPath(agent, scope, opts.projectRoot))
-    const { content, exists } = await readFileWithExistence(configPath)
+    const { content, exists, notUtf8 } = await readFileWithExistence(configPath)
     // When the file exists, the parent must too. Only stat the parent
     // in the miss case so the common path stays one stat.
     const parentExists = exists
@@ -88,6 +88,7 @@ export async function readState(
       scope,
       configPath,
       rawContent: content,
+      notUtf8,
       exists,
       parentExists,
       installCheckHit,

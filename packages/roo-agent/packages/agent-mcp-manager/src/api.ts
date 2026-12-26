@@ -59,8 +59,9 @@ function nowIso(): string {
 async function applyAndTidy(state: State, plan: Plan): Promise<void> {
   await applyPlan(plan)
   for (const file of state.agents) {
+    if (file.notUtf8 || !file.rawContent.trim()) continue
     const emitter = getEmitter(getCatalogEntry(file.agent), file.scope)
-    if (!file.rawContent.trim() || emitter.damage(file.rawContent)) continue
+    if (emitter.damage(file.rawContent)) continue
     await removeStaleCopies(file.configPath)
   }
 }

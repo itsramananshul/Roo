@@ -35,6 +35,8 @@ export interface AgentFileState {
   configPath: string
   /** Raw file contents read at boundary time. Empty string when the file does not exist yet. */
   rawContent: string
+  /** The file is not UTF-8, so `rawContent` has lost some of its letters. */
+  notUtf8?: true
   /** True when the file existed on disk when State was read. */
   exists: boolean
   /**

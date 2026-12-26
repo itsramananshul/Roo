@@ -48,6 +48,7 @@ export {
   BrokenConfigLinkError,
   ConfigDamagedError,
   ConfigNotReadableError,
+  ConfigNotUtf8Error,
   ConfigNotWritableError,
   ForeignEntryError,
   InvalidServerSpecError,

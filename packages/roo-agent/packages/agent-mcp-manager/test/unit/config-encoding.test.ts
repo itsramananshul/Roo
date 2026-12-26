@@ -22,6 +22,8 @@ describe('the encoding of a config', () => {
     for (const bytes of [
       Buffer.from(config, 'latin1'),
       Buffer.from(config.replace('\u00e9', '\x8e'), 'latin1'),
+      // Cut off as well: the encoding is what to say first.
+      Buffer.from(config.slice(0, -4), 'latin1'),
       Buffer.from(config, 'utf16le'),
       Buffer.from(`\ufeff${config}`, 'utf16le'),
       Buffer.from(`\ufeff${config}`, 'utf16le').swap16(),

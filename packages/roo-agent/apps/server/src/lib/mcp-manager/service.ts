@@ -22,6 +22,7 @@ import {
   BrokenConfigLinkError,
   ConfigDamagedError,
   ConfigNotReadableError,
+  ConfigNotUtf8Error,
   detectInstalledAgents,
   ForeignEntryError,
   isAgentSupported,
@@ -294,7 +295,8 @@ export function humaniseInstallError(err: unknown): {
   if (
     err instanceof BrokenConfigLinkError ||
     err instanceof ConfigDamagedError ||
-    err instanceof ConfigNotReadableError
+    err instanceof ConfigNotReadableError ||
+    err instanceof ConfigNotUtf8Error
   ) {
     return { message: err.message, status: 409 }
   }

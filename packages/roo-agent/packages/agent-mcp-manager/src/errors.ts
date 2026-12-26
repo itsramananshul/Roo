@@ -228,3 +228,18 @@ export class ConfigNotReadableError extends McpManagerError {
     this.line = line
   }
 }
+
+/**
+ * Raised when an agent's config file is not UTF-8. Read as if it were, the
+ * user's own entries have lost letters, so nothing was written.
+ */
+export class ConfigNotUtf8Error extends McpManagerError {
+  readonly configPath: string
+  constructor(configPath: string) {
+    super(
+      `${configPath} is not UTF-8 text, so it was not changed. Save it as UTF-8 and try again.`,
+    )
+    this.name = 'ConfigNotUtf8Error'
+    this.configPath = configPath
+  }
+}
