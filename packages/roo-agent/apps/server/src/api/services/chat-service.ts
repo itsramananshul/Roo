@@ -112,6 +112,7 @@ import type {
   WarmChatRequest,
 } from '../types'
 import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-page-ids'
+import { accessModeChangedMessage, StepBoundary } from './access-mode-change'
 import { shouldPersist } from './chat-persistence-mode'
 import {
   describeMcpChange,
@@ -128,6 +129,7 @@ import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
   type AbandonReason,
+  type AccessModeChangedMetadata,
   browserContextForResume,
   checkpointSteps,
   type InternalNoteMetadata,
@@ -156,6 +158,11 @@ import {
 } from './turn-chain'
 import { noteLegacyChatMode } from './unified-mode'
 
+type ChatConversationStore = Pick<
+  ConversationStore,
+  'get' | 'save' | 'getAccessMode' | 'setAccessMode'
+>
+
 export interface ChatServiceDeps {
   sessionStore: SessionStore
   klavis?: KlavisService
@@ -168,7 +175,7 @@ export interface ChatServiceDeps {
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
   acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
-  conversationStore?: Pick<ConversationStore, 'get' | 'save'>
+  conversationStore?: ChatConversationStore
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
   memory?: Pick<MemoryService, 'retrieve' | 'learn'>
@@ -228,7 +235,7 @@ export class ChatService {
       outputFileAccess: BrowserOutputFileAccess
     }
   >()
-  private conversationStore: Pick<ConversationStore, 'get' | 'save'> | undefined
+  private conversationStore: ChatConversationStore | undefined
   private readonly conversationRuns: ConversationRuns
   private memoryService: Pick<MemoryService, 'retrieve' | 'learn'> | undefined
   private runStates: RunStateStore | undefined
@@ -271,6 +278,15 @@ export class ChatService {
   private readonly undeliveredSteers = new Map<string, UIMessage[]>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
+  /**
+   * The access mode of each conversation this process has worked in: the one
+   * its last message was sent with, or a later pick. Every turn reads it here,
+   * so queued messages, goals and retries never run in an outdated mode. It
+   * is the only copy for an incognito conversation.
+   */
+  private readonly accessModes = new Map<string, ChatAccessMode>()
+  /** Moves a live run into a changed access mode (createTurnStream). */
+  private readonly accessModeChanges = new Map<string, () => void>()
 
   async processMessage(
     request: HydratedChatRequest,
@@ -283,7 +299,13 @@ export class ChatService {
     try {
       // The goal change rides on this turn, so it applies only once the run
       // is admitted: a request refused with 409 must leave the goal alone.
-      await this.startRun(request, () => applyRequestGoal(request))
+      await this.startRun(request, () => {
+        applyRequestGoal(request)
+        this.accessModes.set(
+          request.conversationId,
+          request.accessMode ?? 'full',
+        )
+      })
     } catch (error) {
       if (error instanceof ConversationRunAlreadyActiveError) {
         return Response.json(
@@ -311,6 +333,43 @@ export class ChatService {
    */
   async steer(conversationId: string, message: string): Promise<boolean> {
     return this.conversationRuns.steer(conversationId, message)
+  }
+
+  /**
+   * The mode a conversation's next step runs in: null when it has none saved
+   * (a chat from an older version), undefined when it is unknown here.
+   */
+  async getAccessMode(
+    conversationId: string,
+  ): Promise<ChatAccessMode | null | undefined> {
+    return (
+      this.accessModes.get(conversationId) ??
+      (await this.getConversationStore().getAccessMode(conversationId))
+    )
+  }
+
+  /**
+   * Changes a conversation's access mode, also under a live run, which goes on
+   * in the new mode from its next step. False when the conversation is unknown
+   * (nothing was sent yet); its first message then brings the mode.
+   */
+  async setAccessMode(
+    conversationId: string,
+    accessMode: ChatAccessMode,
+  ): Promise<boolean> {
+    const current = this.accessModes.get(conversationId)
+    if (current) {
+      // Before any write, so a slow or failing disk cannot delay the change.
+      this.accessModes.set(conversationId, accessMode)
+      if (current !== accessMode) this.accessModeChanges.get(conversationId)?.()
+    }
+    // For a run that a restart interrupts, or already has.
+    await this.getRunStates().setAccessMode(conversationId, accessMode)
+    const saved = await this.getConversationStore().setAccessMode(
+      conversationId,
+      accessMode,
+    )
+    return saved || current !== undefined
   }
 
   private async startRun(
@@ -377,6 +436,7 @@ export class ChatService {
           this.finishRunState(request.conversationId, admittedRunId)
         }
         this.finishRecording(request.conversationId, status === 'completed')
+        this.accessModeChanges.delete(request.conversationId)
         // Only a run that completed saves what it learned about a site.
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
@@ -552,10 +612,31 @@ export class ChatService {
     // earlier instruction before the CLI ever saw it.
     let liveTurn: AbortController | undefined
     let interrupted = false
+    // Set when the interrupt is an access mode change, not a new instruction.
+    let accessModeChanged = false
+    let boundary = new StepBoundary(isAcp)
+    const interrupt = (reason: string): boolean => {
+      const turn = liveTurn
+      if (!turn || abortSignal.aborted) return false
+      liveTurn = undefined
+      interrupted = true
+      turn.abort(new DOMException(reason, 'AbortError'))
+      return true
+    }
+    const applyAccessMode = () =>
+      boundary.whenReached(() => {
+        // No live turn: the next one starts in the new mode anyway.
+        if (interrupt('Access mode changed')) accessModeChanged = true
+      })
+    this.accessModeChanges.set(request.conversationId, applyAccessMode)
     const startTurn = async (
       turnRequest: HydratedChatRequest,
     ): Promise<ReadableStream<UIMessageChunk>> => {
       const turn = new AbortController()
+      boundary = new StepBoundary(isAcp)
+      const mode = this.accessModes.get(request.conversationId)
+      // In place, because internal notes are found by the request object.
+      if (mode) turnRequest.accessMode = mode
       const stream = await this.runTurn(
         turnRequest,
         isAcp,
@@ -563,18 +644,13 @@ export class ChatService {
         updateMessages,
       )
       liveTurn = turn
+      // Changed while this turn was being prepared in the old mode.
+      if (this.accessModes.get(request.conversationId) !== mode) {
+        applyAccessMode()
+      }
       return stream
     }
-    steer?.onInterrupt(() => {
-      const turn = liveTurn
-      if (!turn || abortSignal.aborted) return false
-      liveTurn = undefined
-      interrupted = true
-      turn.abort(
-        new DOMException('Interrupted by a new instruction', 'AbortError'),
-      )
-      return true
-    })
+    steer?.onInterrupt(() => interrupt('Interrupted by a new instruction'))
 
     // The first turn is prepared before the stream is returned, so setup
     // errors (unknown agent, busy session) still answer the HTTP request.
@@ -595,6 +671,10 @@ export class ChatService {
           ? { produced: ended.produced, errored: false, openEnded: true }
           : ended
         interrupted = false
+        const changedMode = accessModeChanged
+          ? this.accessModes.get(request.conversationId)
+          : undefined
+        accessModeChanged = false
         if (outcome.heldError) {
           const delayMs = turnRetryDelayMs(
             retries,
@@ -632,6 +712,7 @@ export class ChatService {
           abortSignal,
           outcome,
           iterations,
+          changedMode,
         )
         const recording = actionCacheRecorder.current(request.conversationId)
         const goal = getGoal(request.conversationId)
@@ -654,6 +735,21 @@ export class ChatService {
           startTurn,
           (next) => {
             current = next
+            if (following.metadata) {
+              this.internalNotes.set(next, {
+                metadata: following.metadata,
+                userText: this.userTextOf(request),
+              })
+            } else if (isAcp && changedMode) {
+              // The user's queued message goes first; the CLI still has to hear
+              // about the new rules, outside the message shown in the chat.
+              next.userSystemPrompt = [
+                next.userSystemPrompt,
+                accessModeChangedMessage(changedMode),
+              ]
+                .filter(Boolean)
+                .join('\n\n')
+            }
           },
         )
       },
@@ -664,6 +760,7 @@ export class ChatService {
         holdError: isAcp ? undefined : isTransientTurnError,
         // A Stop aborts the run too; that ending is forwarded as before.
         interrupted: () => interrupted && !abortSignal.aborted,
+        onChunk: (chunk) => boundary.observe(chunk),
       },
     )
   }
@@ -754,14 +851,20 @@ export class ChatService {
     return await startTurn(next)
   }
 
-  /** The next turn's message, or undefined when the run is done. */
+  /**
+   * The next turn's message, or undefined when the run is done.
+   * `changedMode` is set when the turn was ended to change the access mode.
+   */
   private nextTurnMessage(
     request: HydratedChatRequest,
     isAcp: boolean,
     abortSignal: AbortSignal,
     outcome: TurnOutcome,
     iterations: number,
-  ): { message: string; fromUser: boolean } | undefined {
+    changedMode?: ChatAccessMode,
+  ):
+    | { message: string; fromUser: boolean; metadata?: InternalNoteMetadata }
+    | undefined {
     if (abortSignal.aborted) return undefined
     if (isAcp) this.settleAcpGoalFromText(request)
     // A failed turn is not retried on its own. Anything still queued stays on
@@ -770,6 +873,17 @@ export class ChatService {
     // At a turn boundary; this also completes a pending "steer now".
     const steers = this.conversationRuns.takeTurnSteers(request.conversationId)
     const goal = activeGoal(request.conversationId)
+    if (steers.length === 0 && changedMode) {
+      return {
+        message: [
+          accessModeChangedMessage(changedMode),
+          ...(goal ? [GOAL_CONTINUE_MESSAGE] : []),
+        ].join('\n\n'),
+        // Still the same task.
+        fromUser: false,
+        metadata: ACCESS_MODE_CHANGED_METADATA,
+      }
+    }
     if (steers.length === 0) {
       if (!goal) return undefined
       // Nothing was produced and no tools ran: re-entering would repeat an
@@ -1480,6 +1594,7 @@ export class ChatService {
     clearGoal(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
+    this.accessModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
     await this.getRunStates()
@@ -2073,6 +2188,10 @@ export class ChatService {
       })
       try {
         await hydrateGoal(record.conversationId)
+        this.accessModes.set(
+          record.conversationId,
+          request.accessMode ?? 'full',
+        )
         await this.startRun(request, undefined, {
           resumeCount: resumesInARow(record),
           startedAt: record.startedAt,
@@ -2161,7 +2280,7 @@ export class ChatService {
     return this.acpRuntime
   }
 
-  private getConversationStore(): Pick<ConversationStore, 'get' | 'save'> {
+  private getConversationStore(): ChatConversationStore {
     this.conversationStore ??= new DbConversationStore()
     return this.conversationStore
   }
@@ -2245,7 +2364,10 @@ export class ChatService {
     input: SaveConversationInput,
   ): Promise<void> {
     try {
-      await this.getConversationStore().save(input)
+      await this.getConversationStore().save({
+        ...input,
+        accessMode: this.accessModes.get(input.id),
+      })
     } catch (error) {
       logger.warn('Failed to persist conversation history', {
         conversationId: input.id,
@@ -2415,6 +2537,9 @@ export class ChatService {
 
 const RUN_RESUMED_METADATA: RunResumedMetadata = { runResumed: true }
 const TURN_CONTINUED_METADATA: TurnContinuedMetadata = { turnContinued: true }
+const ACCESS_MODE_CHANGED_METADATA: AccessModeChangedMetadata = {
+  accessModeChanged: true,
+}
 
 /** Carries an intentional HTTP result through the run's stream factory. */
 class ChatRequestError extends Error {

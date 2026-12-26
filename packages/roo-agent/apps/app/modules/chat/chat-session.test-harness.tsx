@@ -1,0 +1,351 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Runs the real useChatSession hook over a scripted agent server, for tests of
+ * what a chat surface sends and shows. Import it before anything that reaches
+ * the hook: it installs the DOM, the extension APIs and the module mocks.
+ * mock.module is process wide, so a file using this must run on its own (the
+ * test runner gives every file its own process).
+ */
+
+import { mock } from 'bun:test'
+import type { UIMessage } from 'ai'
+import { parseHTML } from 'linkedom'
+import type { ReactNode } from 'react'
+
+const SERVER = 'http://127.0.0.1:1'
+
+const dom = parseHTML('<!doctype html><html><body></body></html>')
+Object.assign(globalThis, {
+  window: Object.assign(dom.window, { event: undefined }),
+  document: dom.document,
+  HTMLElement: dom.HTMLElement,
+  HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
+  Node: dom.Node,
+  location: new URL('chrome-extension://roo/sidepanel.html?tabId=7'),
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+
+type StorageListener = (
+  changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
+) => void
+
+function storageArea() {
+  const values = new Map<string, unknown>()
+  const listeners = new Set<StorageListener>()
+  const change = (key: string, newValue: unknown) => {
+    const oldValue = values.get(key)
+    if (newValue === undefined) values.delete(key)
+    else values.set(key, structuredClone(newValue))
+    for (const listener of listeners)
+      listener({ [key]: { newValue, oldValue } })
+  }
+  return {
+    get: async (keys?: string | string[] | null) => {
+      const wanted =
+        keys == null ? [...values.keys()] : Array.isArray(keys) ? keys : [keys]
+      return Object.fromEntries(
+        wanted
+          .filter((key) => values.has(key))
+          .map((key) => [key, structuredClone(values.get(key))]),
+      )
+    },
+    set: async (items: Record<string, unknown>) => {
+      for (const [key, value] of Object.entries(items)) change(key, value)
+    },
+    remove: async (keys: string | string[]) => {
+      for (const key of [keys].flat()) change(key, undefined)
+    },
+    onChanged: {
+      addListener: (listener: StorageListener) => listeners.add(listener),
+      removeListener: (listener: StorageListener) => listeners.delete(listener),
+    },
+  }
+}
+
+/** The tab the panel belongs to, and whether its window is incognito. */
+export const browserState = { incognito: false }
+
+const chromeFake = {
+  runtime: { id: 'roo' },
+  storage: { local: storageArea(), session: storageArea() },
+  windows: {
+    getCurrent: async () => ({ incognito: browserState.incognito }),
+  },
+  tabs: {
+    get: async (id: number) => ({ id, windowId: 1, url: 'https://a.test/' }),
+    query: async () => [{ id: 7, windowId: 1, url: 'https://a.test/' }],
+  },
+}
+Object.assign(globalThis, { chrome: chromeFake, browser: chromeFake })
+
+export const OPENAI = { id: 'openai-1', type: 'openai', name: 'OpenAI' }
+export const CLAUDE = { id: 'claude-1', type: 'claude', name: 'Claude Code' }
+/** What Settings has connected, and which one new chats use. */
+export const connected = {
+  providers: [OPENAI],
+  agents: [CLAUDE],
+  defaultId: OPENAI.id,
+}
+
+mock.module('@/modules/browser/agent-server-url.helpers', () => ({
+  resolveAgentServerUrl: async () => SERVER,
+}))
+mock.module('@/modules/browser/agent-server-url.hooks', () => ({
+  useAgentServerUrl: () => ({ baseUrl: SERVER, isLoading: false, error: null }),
+}))
+mock.module('@/modules/llm-providers/llm-providers.hooks', () => ({
+  useLlmProviders: () => ({
+    providers: connected.providers,
+    selectedProvider: connected.providers[0] ?? null,
+    storedDefaultTargetId: connected.defaultId,
+    setDefaultProvider: async (id: string) => {
+      connected.defaultId = id
+    },
+    isLoading: false,
+  }),
+}))
+mock.module('@/modules/agents/agents.hooks', () => ({
+  useAcpAgents: () => ({
+    agents: connected.agents,
+    loading: false,
+    settled: true,
+  }),
+}))
+mock.module('@/lib/mcp/mcpServerStorage', () => ({
+  useMcpServers: () => ({ servers: [] }),
+}))
+mock.module('@/modules/mcp/sync-remote-integrations.hooks', () => ({
+  useSyncRemoteIntegrations: () => ({ isSyncing: false, hasSynced: true }),
+}))
+mock.module('@/lib/personalization/personalizationStorage', () => ({
+  usePersonalization: () => ({ personalization: '' }),
+}))
+mock.module('@/lib/messaging/runtime/read-page-context', () => ({
+  readPageContexts: async () => new Map(),
+}))
+mock.module('@/lib/log-error', () => ({ logError: () => {} }))
+
+export interface SentTurn {
+  conversationId: string
+  message: string
+  target: { type: string; agentId?: string; providerId?: string }
+  persist?: boolean
+  retry?: boolean
+  browserContext?: { selectedTabs?: { id: number }[] }
+}
+
+/** The scripted agent server. */
+export const server = {
+  /** Every POST /chat body, in order. */
+  turns: [] as SentTurn[],
+  /** Every other request, as `METHOD /path`. */
+  requests: [] as string[],
+  /** Saved conversations by id. */
+  saved: new Map<string, Record<string, unknown>>(),
+  /** Finished or live runs by conversation id, as `/state` reports them. */
+  runs: new Map<string, Record<string, unknown>>(),
+  /** Makes deleting a saved conversation fail. */
+  refuseDelete: false,
+  /** Answers a turn: text to stream, or an HTTP error. */
+  answer: (
+    _turn: SentTurn,
+  ): string | Response | { status: number; error: string } => 'ok',
+}
+
+/** Back to a fresh profile and an empty server, before each test. */
+export async function resetServer() {
+  server.turns.length = 0
+  server.requests.length = 0
+  server.saved.clear()
+  server.runs.clear()
+  server.answer = () => 'ok'
+  server.refuseDelete = false
+  browserState.incognito = false
+  connected.defaultId = OPENAI.id
+  for (const area of [chromeFake.storage.local, chromeFake.storage.session]) {
+    await area.remove(Object.keys(await area.get()))
+  }
+}
+
+/** An answer that starts and keeps going, like an agent at work. */
+export function holdReply(): Response {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        const chunk = { type: 'start', messageId: crypto.randomUUID() }
+        controller.enqueue(
+          new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`),
+        )
+        controller.enqueue(
+          new TextEncoder().encode(
+            `data: {"type":"text-start","id":"t"}\n\ndata: {"type":"text-delta","id":"t","delta":"working"}\n\n`,
+          ),
+        )
+      },
+    }),
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  )
+}
+
+function reply(text: string): Response {
+  const chunks = [
+    { type: 'start', messageId: crypto.randomUUID() },
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: text },
+    { type: 'text-end', id: 't' },
+    { type: 'finish' },
+  ]
+  return new Response(
+    `${chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join('')}data: [DONE]\n\n`,
+    { headers: { 'Content-Type': 'text/event-stream' } },
+  )
+}
+
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const request = new Request(input as string, init)
+  const path = new URL(request.url).pathname
+  if (request.method === 'POST' && path === '/chat') {
+    const turn = (await request.json()) as SentTurn
+    server.turns.push(turn)
+    const answer = server.answer(turn)
+    if (answer instanceof Response) return answer
+    return typeof answer === 'string'
+      ? reply(answer)
+      : Response.json({ error: answer.error }, { status: answer.status })
+  }
+  server.requests.push(`${request.method} ${path}`)
+  if (path === '/conversations') {
+    return Response.json({ conversations: [...server.saved.values()] })
+  }
+  const saved = path.match(/^\/conversations\/([^/]+)$/)
+  if (saved && request.method === 'DELETE') {
+    if (server.refuseDelete) return new Response(null, { status: 500 })
+    server.saved.delete(saved[1] ?? '')
+    return Response.json({ deleted: true })
+  }
+  if (saved) {
+    const conversation = server.saved.get(saved[1] ?? '')
+    return conversation
+      ? Response.json({ conversation })
+      : Response.json({ error: 'not found' }, { status: 404 })
+  }
+  const run = path.match(/^\/chat\/([^/]+)\/state$/)
+  const state = run && server.runs.get(run[1] ?? '')
+  if (state) return Response.json(state)
+  if (path.endsWith('/steer')) return Response.json({ steer: null })
+  if (path.endsWith('/goal')) return Response.json({ goal: null })
+  return Response.json({ error: 'not found' }, { status: 404 })
+}) as typeof fetch
+
+const { act, createElement } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const { MemoryRouter } = await import('react-router')
+const { QueryClient, QueryClientProvider } = await import(
+  '@tanstack/react-query'
+)
+const { useChatSession } = await import('./chat-session.hooks')
+
+type Session = ReturnType<typeof useChatSession>
+
+/** Mounts a view with everything a chat surface expects around it. */
+export async function mountTree(tree: ReactNode, url = '/') {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  const root = createRoot(container)
+  await act(async () => {
+    root.render(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MemoryRouter, { initialEntries: [url] }, tree),
+      ),
+    )
+  })
+  const settle = async (ms = 30) => {
+    await act(async () => {
+      await Bun.sleep(ms)
+    })
+  }
+  await settle()
+  return {
+    settle,
+    /** Runs one user action and lets everything it started finish. */
+    async run(action: () => unknown) {
+      await act(async () => {
+        await action()
+      })
+      await settle()
+    },
+    async unmount() {
+      await act(async () => root.unmount())
+    },
+  }
+}
+
+/** Mounts a side panel's (or the new tab's) chat session. */
+export async function mountSession(
+  options?: Parameters<typeof useChatSession>[0],
+  url = '/',
+) {
+  let current: Session | undefined
+  function Probe() {
+    current = useChatSession(options)
+    return null
+  }
+  const mounted = await mountTree(createElement(Probe), url)
+  const session = () => {
+    if (!current) throw new Error('The session did not mount')
+    return current
+  }
+  return {
+    ...mounted,
+    session,
+    run: (action: (session: Session) => unknown) =>
+      mounted.run(() => action(session())),
+  }
+}
+
+/** Routes a run to the panel's tab, as the background does from the server. */
+export async function routeRunToPanel(run: {
+  conversationId: string
+  runId: string
+  status: string
+  messages: UIMessage[]
+  target?: SentTurn['target']
+}) {
+  server.runs.set(run.conversationId, run)
+  await chromeFake.storage.session.set({
+    'roo.side_panel.conversation_views': {
+      7: { conversationId: run.conversationId, runId: run.runId, tabId: 7 },
+    },
+  })
+}
+
+export function savedConversation(
+  fields: {
+    id: string
+    targetType: string
+    agentId?: string
+    providerId?: string
+  },
+  ...texts: string[]
+) {
+  const messages: UIMessage[] = texts.map((text, index) => ({
+    id: `${fields.id}-${index}`,
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    parts: [{ type: 'text', text }],
+  }))
+  server.saved.set(fields.id, { ...fields, messages })
+}
+
+export function shownTexts(messages: UIMessage[]): string[] {
+  return messages.map(
+    (message) =>
+      `${message.role}: ${message.parts
+        .map((part) => (part.type === 'text' ? part.text : ''))
+        .join('')}`,
+  )
+}
