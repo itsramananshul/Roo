@@ -15,7 +15,7 @@
  * the same plan, so a dry run and the later `apply` agree.
  */
 
-import { parseInvoiceText } from '../documents/invoice'
+import { parseAmount, parseInvoiceText } from '../documents/invoice'
 import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
@@ -26,7 +26,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
-import { isMoneyLabel, numberStyleOf, type SourceStyle } from './fill-numbers'
+import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
   type About,
   aboutOf,
@@ -62,6 +62,8 @@ export interface Fact {
   origin: string
   /** A JSON number: "." can only be its decimal point. */
   plainNumber?: true
+  /** How the source wrote a number that `value` holds as a plain one. */
+  written?: string
 }
 
 export interface FormOption extends ChoiceOption {
@@ -238,6 +240,7 @@ type AddFact = (
   value: string,
   confidence: number,
   origin?: string,
+  written?: string,
 ) => void
 
 /** Unlabelled lines after `from`, up to the next blank or labelled line. */
@@ -349,6 +352,19 @@ function patternFacts(
   }
 }
 
+const DECIMAL_AMOUNT =
+  /(?<![\w.,-])\d(?:[\d.,'’]|\s(?=\d{3}(?!\d)))*[.,]\d{1,2}(?![\w-])/g
+
+/** How an amount with decimals is written in a text, if only in one way. */
+function writtenAmount(text: string, amount: number): string | undefined {
+  const found = new Set(
+    (text.match(DECIMAL_AMOUNT) ?? []).filter(
+      (token) => parseAmount(token) === amount,
+    ),
+  )
+  return found.size === 1 ? [...found][0] : undefined
+}
+
 /** Invoice fields through the same parser as document_parse_invoice. */
 function invoiceFacts(text: string, add: AddFact): void {
   if (!/\binvoice\b/i.test(text)) return
@@ -359,12 +375,9 @@ function invoiceFacts(text: string, add: AddFact): void {
   add('invoice number', invoice.invoiceNumber ?? '', 0.85, origin)
   add('invoice date', date(invoice.issueDate), 0.85, origin)
   add('due date', date(invoice.dueDate), 0.85, origin)
-  add(
-    'total',
-    invoice.total === undefined ? '' : String(invoice.total),
-    0.85,
-    origin,
-  )
+  const { total } = invoice
+  if (total !== undefined)
+    add('total', String(total), 0.85, origin, writtenAmount(text, total))
   add('currency', invoice.currency?.code ?? '', 0.85, origin)
   add('vendor', invoice.vendor ?? '', 0.7, origin)
 }
@@ -382,12 +395,18 @@ export function factsFromText(text: string): Fact[] {
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.replace(/\u00a0/g, ' ').trim())
-  const add: AddFact = (key, value, confidence, origin = 'text') => {
+  const add: AddFact = (key, value, confidence, origin = 'text', written) => {
     const clean = value.trim()
     if (!clean) return
     const label = normalizeLabel(key)
     if (facts.some((fact) => normalizeLabel(fact.key) === label)) return
-    facts.push({ key, value: clean, confidence, origin })
+    facts.push({
+      key,
+      value: clean,
+      confidence,
+      origin,
+      ...(written && { written }),
+    })
   }
   const parts = otherPeopleParts(lines)
   labelledFacts(lines, parts, add)
@@ -642,7 +661,7 @@ export interface FillPlanOptions {
   /** Fields the plan includes even when hidden (default: visible only). */
   includeHidden?: boolean
   /** Internal: how the source writes decimals, when its values show it. */
-  numberStyle?: SourceStyle
+  numberStyle?: NumberStyle
   /** Internal: set by buildFillPlan when the form has separate city/postcode fields. */
   splitAddress?: boolean
 }
@@ -935,7 +954,7 @@ function entryFor(
     {
       plain,
       source: options.numberStyle,
-      money: isMoneyLabel(field.label) || isMoneyLabel(fact.key),
+      labels: [field.label, fact.key],
     },
   )
   if (adapted.error) return skipEntry(base, adapted.error, common)
@@ -973,7 +992,16 @@ export function buildFillPlan(
   )
   const splitAddress =
     concepts.has('address-level2') || concepts.has('postal-code')
-  const numberStyle = numberStyleOf(facts.filter((fact) => !fact.plainNumber))
+  // Numbers that a program wrote show its style, not that of the source.
+  const numberStyle = numberStyleOf(
+    facts.flatMap(({ key, value, written, plainNumber, origin }) =>
+      written
+        ? { key, value: written }
+        : plainNumber || origin === INVOICE_ORIGIN
+          ? []
+          : { key, value },
+    ),
+  )
   const entries = considered.map((field) =>
     entryFor(field, aboutField(field.id), facts, derived, {
       ...options,
