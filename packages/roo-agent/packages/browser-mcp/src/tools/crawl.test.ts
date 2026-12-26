@@ -610,6 +610,40 @@ describe('crawl tool', () => {
     expect(data.fillRate.date).toBe(1)
   })
 
+  it('loads all of an infinite-scroll page, whose tab must count as shown', async () => {
+    const url = 'https://scroll.test/'
+    const cards = (from: number) =>
+      [0, 1, 2]
+        .map((i) => product(from + i, `Item ${from + i}`, `$${from + i}`, '4'))
+        .join('')
+    const browser = createFakeBrowser(
+      { [url]: `<main id="results">${cards(1)}</main>` },
+      {
+        [url]: (page: FakePage) => {
+          const list = page.document.querySelector('#results') as Element
+          // Chromium sends no scroll events in a hidden tab.
+          Object.defineProperty(page.document.documentElement, 'scrollTop', {
+            set: () => {
+              if (page.shown && list.children.length < 9)
+                list.insertAdjacentHTML(
+                  'beforeend',
+                  cards(list.children.length + 1),
+                )
+            },
+          })
+        },
+      },
+    )
+    const result = await executeTool(
+      crawl,
+      { url, target: 'products: name, price' },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.items).toBe(9)
+    expect(data.pagination).toContain('infinite scroll')
+  })
+
   it('list+detail reads each item page and merges detail fields', async () => {
     const browser = createFakeBrowser(BOOKS)
     const result = await executeTool(

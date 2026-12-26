@@ -1,3 +1,4 @@
+import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import {
@@ -306,6 +307,8 @@ async function scrollToLoad(
       session,
       `(${scrollPassInPage.toString()})(${scroll})`,
     )
+  // A hidden tab gets no scroll events, so the page would never load more.
+  await ensureInputFocus(session)
   const requests = await watchRequests(ctx, pageId)
   try {
     let made = 0
