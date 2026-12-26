@@ -143,6 +143,50 @@ describe("a tab from a chat's earlier turn", () => {
     ).toBeFalsy()
   })
 
+  for (const [how, tool, args] of [
+    [
+      'clicks in it from a script',
+      'run',
+      (page: number) => ({ code: `await browser.input(${page}).click('e1')` }),
+    ],
+    [
+      'navigates it from a script',
+      'run',
+      (page: number) => ({
+        code: `await browser.nav(${page}).goto('https://a.example/2')`,
+      }),
+    ],
+    [
+      'reads it together with other tabs',
+      'tabs_read',
+      (page: number) => ({ pages: [page] }),
+    ],
+    [
+      'puts it in a tab group',
+      'tab_groups',
+      (page: number) => ({ action: 'create', title: 'Trip', pages: [page] }),
+    ],
+  ] as const) {
+    it(`stays with its chat once that ${how}`, async () => {
+      const { a, page, listedForB, takeAsB } = await leftoverTab()
+      expect((await a.call(tool, args(page))).isError).toBeFalsy()
+      expect(await listedForB()).toContain('in use by another agent')
+      setSystemTime(START + 240 * MINUTE)
+      expect(await listedForB()).toContain('in use by another agent')
+      expect(textOf(await takeAsB())).toContain('in use by another agent')
+      expect(
+        (await a.call('navigate', { page, url: 'https://a.example/3' }))
+          .isError,
+      ).toBeFalsy()
+    })
+  }
+
+  it('stays free when a script of its chat only lists the tabs', async () => {
+    const { a, listedForB } = await leftoverTab()
+    await a.call('run', { code: 'return await browser.pages.list()' })
+    expect(await listedForB()).toContain('[owner: user]')
+  })
+
   it('stays with its chat while that waits for an answer', async () => {
     const { a, listedForB, takeAsB } = await leftoverTab()
     const asking = a.call('ask_user', { question: 'Which one?' })
