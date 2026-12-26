@@ -77,6 +77,8 @@ export interface ChatRequestBodyParams {
   persist?: boolean
   /** The last message again, after its turn failed (Try again). */
   retry?: boolean
+  /** The id the panel shows the message under. The server keeps it. */
+  messageId?: string
   declinedApps?: string[]
   selectedText?: string
   selectedTextSource?: {
@@ -101,6 +103,7 @@ export const buildChatRequestBody = ({
   previousConversation,
   persist,
   retry,
+  messageId,
   declinedApps,
   selectedText,
   selectedTextSource,
@@ -131,6 +134,7 @@ export const buildChatRequestBody = ({
   previousConversation,
   persist,
   retry,
+  messageId,
   declinedApps: declinedApps?.length ? declinedApps : undefined,
   selectedText,
   selectedTextSource,

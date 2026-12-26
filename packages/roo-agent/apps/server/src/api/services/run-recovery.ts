@@ -55,6 +55,8 @@ export interface RunResumedMetadata {
    * it from here.
    */
   request?: string
+  /** The id that request had in the panel that sent it. */
+  requestId?: string
 }
 
 /**
