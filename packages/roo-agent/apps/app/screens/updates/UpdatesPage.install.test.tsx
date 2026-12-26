@@ -137,7 +137,7 @@ describe('installing from the updates page', () => {
   })
 
   it('says that a running download would stop before it installs', async () => {
-    downloads = 'A download is still running and would stop.'
+    downloads = "A download isn't finished and would stop."
     await press('Install and restart')
     await until('warning', () => text().includes(downloads as string))
     expect(text()).not.toContain('Installing…')
@@ -147,7 +147,7 @@ describe('installing from the updates page', () => {
   })
 
   it('still asks about a busy agent after the downloads were accepted', async () => {
-    downloads = 'A download is still running and would stop.'
+    downloads = "A download isn't finished and would stop."
     busy = true
     await press('Install and restart')
     await until('warning', () => text().includes(downloads as string))
@@ -162,7 +162,7 @@ describe('installing from the updates page', () => {
     busy = true
     await press('Install and restart')
     await until('busy', () => text().includes('Roo is busy with a task.'))
-    downloads = 'A download is still running and would stop.'
+    downloads = "A download isn't finished and would stop."
     await press('Install anyway')
     await until('warning', () => text().includes(downloads as string))
     await press('Install anyway')

@@ -7,9 +7,15 @@ import {
 import type { DownloadsBrowser } from '../../../src/lib/updates/open-downloads'
 import type { UpdateService } from '../../../src/lib/updates/update-service'
 
+/** Downloads as Chrome's extension API describes them. */
+const running = { state: 'in_progress', paused: false, canResume: false }
+const paused = { state: 'in_progress', paused: true, canResume: true }
+const interrupted = { state: 'interrupted', paused: false, canResume: true }
+const failed = { state: 'interrupted', paused: false, canResume: false }
+const complete = { state: 'complete', paused: false, canResume: false }
+
 interface Profile {
-  /** One entry per unfinished download: whether it is paused. */
-  downloads: boolean[]
+  downloads: (typeof running)[]
   /** No answer comes, as from a stuck extension. */
   fails?: boolean
   extension?: string | null
@@ -68,10 +74,13 @@ function setup(profiles: Profile[], options: { busy?: boolean } = {}) {
     },
     session: (id: string) => ({
       Runtime: {
-        evaluate: async () => {
+        evaluate: async ({ expression }: { expression: string }) => {
           const { downloads, fails } = profiles[Number(id)]
           if (fails) throw new Error('Target closed')
-          return { result: { value: downloads } }
+          const search = async (query: { state?: string }) =>
+            downloads.filter(({ state }) => state === (query.state ?? state))
+          const run = new Function('chrome', `return ${expression}`)
+          return { result: { value: await run({ downloads: { search } }) } }
         },
       },
     }),
@@ -101,7 +110,7 @@ function setup(profiles: Profile[], options: { busy?: boolean } = {}) {
 
 const idle: Profile = { downloads: [] }
 
-describe('installing while downloads run', () => {
+describe('installing while downloads are unfinished', () => {
   it('installs when no profile has a download', async () => {
     const { post, done } = setup([
       idle,
@@ -112,28 +121,37 @@ describe('installing while downloads run', () => {
   })
 
   it('names the downloads of every open profile', async () => {
-    const one = setup([idle, { downloads: [false] }])
-    expect(await one.post('/install')).toEqual({
-      status: 409,
-      body: {
-        downloads: true,
-        error:
-          'A download is still running and would stop. Let it finish, then install.',
-      },
-    })
-    const three = setup([
-      { downloads: [false, true] },
-      { downloads: [false, false] },
+    for (const download of [running, paused]) {
+      const { post, done } = setup([idle, { downloads: [failed, download] }])
+      expect(await post('/install')).toEqual({
+        status: 409,
+        body: {
+          downloads: true,
+          error:
+            "A download isn't finished and would stop. Let it finish, then install.",
+        },
+      })
+      expect(done).toEqual([])
+    }
+    const { post, done } = setup([
+      { downloads: [running, paused, complete] },
+      { downloads: [running, interrupted] },
     ])
-    expect((await three.post('/install')).body.error).toStartWith(
-      '3 downloads are still running',
+    expect((await post('/install')).body.error).toBe(
+      "3 downloads aren't finished and would stop. Let them finish, then install.",
     )
-    expect([...one.done, ...three.done]).toEqual([])
+    expect(done).toEqual([])
   })
 
-  it('does not hold the update for paused downloads', async () => {
-    const { post } = setup([{ downloads: [true] }])
+  // Closing changes nothing for them: they have already stopped.
+  it('does not hold the update for interrupted, failed or finished downloads', async () => {
+    const { post, done } = setup([
+      { downloads: [interrupted] },
+      { downloads: [failed, complete] },
+    ])
     expect((await post('/install')).status).toBe(202)
+    expect((await post('/quit')).status).toBe(200)
+    expect(done).toEqual(['install', 'quit'])
   })
 
   it('says so when it cannot see the downloads of a window', async () => {
@@ -155,7 +173,7 @@ describe('installing while downloads run', () => {
   })
 
   it('goes on once the downloads may stop, but still asks about a busy agent', async () => {
-    const { post, done } = setup([{ downloads: [false] }], { busy: true })
+    const { post, done } = setup([{ downloads: [running] }], { busy: true })
     const busy = await post('/install?downloads=stop')
     expect(busy.status).toBe(409)
     expect(busy.body.downloads).toBeUndefined()
@@ -174,8 +192,8 @@ describe('quitting for the install helper', () => {
   // The browser would ask about them, paused ones included, and stand still.
   it('never quits while a download is unfinished or may be', async () => {
     for (const profile of [
-      { downloads: [false] },
-      { downloads: [true] },
+      { downloads: [running] },
+      { downloads: [paused] },
       { downloads: [], fails: true },
       { downloads: [], extension: null, listed: false },
     ]) {

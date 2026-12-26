@@ -34,12 +34,15 @@ interface UpdatesRouteDeps {
 }
 
 /** What closing Roo now would stop, or null when that is nothing. */
-function downloadsWarning({ running, unseen }: OpenDownloads): string | null {
-  if (running === 1) {
-    return 'A download is still running and would stop. Let it finish, then install.'
+function downloadsWarning({
+  unfinished,
+  unseen,
+}: OpenDownloads): string | null {
+  if (unfinished === 1) {
+    return "A download isn't finished and would stop. Let it finish, then install."
   }
-  if (running > 1) {
-    return `${running} downloads are still running and would stop. Let them finish, then install.`
+  if (unfinished > 1) {
+    return `${unfinished} downloads aren't finished and would stop. Let them finish, then install.`
   }
   return unseen
     ? "Roo can't see the downloads of every open window. If one is still running, for example in an Incognito window, it would stop."
@@ -112,9 +115,9 @@ export function createUpdatesRoutes(deps: UpdatesRouteDeps): Hono<Env> {
         return c.json({ error: 'Forbidden' }, 403)
       }
       const browser = deps.browserSession?.protocol
-      const { running, paused, unseen } = await findOpenDownloads(browser)
-      if (!browser || running + paused > 0 || unseen) {
-        return c.json({ error: 'A download may be running.' }, 409)
+      const { unfinished, unseen } = await findOpenDownloads(browser)
+      if (!browser || unfinished > 0 || unseen) {
+        return c.json({ error: 'A download may be unfinished.' }, 409)
       }
       await browser.Browser.close()
       return c.json({ quitting: true })
