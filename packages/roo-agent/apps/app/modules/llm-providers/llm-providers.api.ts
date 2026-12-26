@@ -2,6 +2,7 @@ import type { ProviderRoutes } from '@roo/server'
 import { hc } from 'hono/client'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
+import { bumpScheduleRevision } from '@/modules/schedules/schedules.revision'
 import { toProviderConfigs, toProviderPayload } from './llm-providers.helpers'
 import { bumpProviderRevision } from './llm-providers.revision'
 
@@ -31,6 +32,8 @@ export async function deleteProvider(providerId: string): Promise<void> {
     throw new Error(`Failed to delete provider (${response.status})`)
   }
   await bumpProviderRevision()
+  // Scheduled tasks that ran on it now say they need another one.
+  await bumpScheduleRevision()
 }
 
 /**

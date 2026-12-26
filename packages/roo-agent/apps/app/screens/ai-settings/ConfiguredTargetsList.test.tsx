@@ -16,6 +16,14 @@ mock.module('@/lib/llm-providers/providerIcons', () => ({
   ProviderIcon: () => createElement('span', { 'data-icon': 'provider' }),
 }))
 
+// The delete question reads these; it stays closed here.
+mock.module('@/modules/agents/agents.hooks', () => ({
+  useWorkingAgentIds: () => [],
+}))
+mock.module('@/modules/schedules/schedules.hooks', () => ({
+  useScheduledJobsQuery: () => ({ data: [] }),
+}))
+
 let ConfiguredTargetsList: FC<
   import('./ConfiguredTargetsList').ConfiguredTargetsListProps
 >
@@ -52,8 +60,6 @@ const agent: AcpAgent = {
 
 const coding = {
   agents: [agent],
-  pageError: null,
-  dismissPageError: () => {},
   deletingAgentId: null,
   handleDelete: () => {},
 } as unknown as import('./coding-agents.hooks').CodingAgentsController
@@ -137,12 +143,5 @@ describe('ConfiguredTargetsList', () => {
     const html = render()
     expect(html).toContain('hidden w-[72px] shrink-0 justify-start sm:flex')
     expect(html).toContain('flex shrink-0 justify-end sm:w-[116px]')
-  })
-
-  it('surfaces a list-level error when the agent controller reports one', () => {
-    const html = render({
-      coding: { ...coding, pageError: 'agent server unreachable' } as never,
-    })
-    expect(html).toContain('agent server unreachable')
   })
 })
