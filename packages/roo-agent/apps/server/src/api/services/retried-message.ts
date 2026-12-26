@@ -256,8 +256,10 @@ export function planRetry(
     const opener = messages[index]
     if (!opener || !opensTurn(opener)) continue
     const earlier = takenOverBy(opener)
+    // A later try stands for this one too, not only for the message.
+    const isReplaced = earlier !== undefined && settled.has(earlier)
     if (earlier !== undefined) settled.add(earlier)
-    if (settled.has(requestIn(opener).id)) continue
+    if (isReplaced || settled.has(requestIn(opener).id)) continue
     const since = restOfTurn(messages, index)
     if (asksSomething(opener) && !since.some(isReply)) {
       const mayBeDone = messages.slice(index).some(isReply)
@@ -416,9 +418,10 @@ function shortened(entries: string[]): string {
 }
 
 function withoutMiddle(text: string, limit: number): string {
-  return text.length > limit
-    ? `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
-    : text
+  if (text.length <= limit) return text
+  const kept = `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
+  // The cut may have gone through an emoji.
+  return kept.replace(/\p{Surrogate}/gu, '\uFFFD')
 }
 
 function describePart(part: UIMessage['parts'][number]): string[] {
