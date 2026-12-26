@@ -54,6 +54,8 @@ export interface PermissionPlan {
   }[]
   /** A message the agent answers with an error. */
   refuses?: 'session/set_mode' | 'session/load'
+  /** Why the agent does not come back once it was closed. */
+  failsAgain?: 'signed-out' | 'crash'
   /**
    * Whether the agent loads the plugin Roo gives OpenCode, as the real one
    * does; a list says so for each start.
@@ -125,6 +127,7 @@ const startRoo = () =>
           ASKING_LOG: log,
           ASKING_LOADS_PLUGIN: JSON.stringify([plan.loadsPlugin ?? []].flat()),
           ...(plan.refuses && { ASKING_REFUSES: plan.refuses }),
+          ...(plan.failsAgain && { ASKING_FAILS_AGAIN: plan.failsAgain }),
           ...(plan.agentName && { ASKING_NAME: plan.agentName }),
         },
       }),

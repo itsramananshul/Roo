@@ -66,6 +66,10 @@ log({
   },
 })
 
+/** `ASKING_FAILS_AGAIN` says how every start after the first one fails. */
+const failure = starts > 0 ? process.env.ASKING_FAILS_AGAIN : undefined
+if (failure === 'crash') process.exit(1)
+
 /**
  * OpenCode loads its plugins when a session is opened, not before.
  * `ASKING_LOADS_PLUGIN` says for each start whether this one does; the last
@@ -211,6 +215,12 @@ process.stdin.on('data', async (chunk: string) => {
       void prompt(message.id, message.params.sessionId)
     } else if (message.method === 'session/cancel') {
       stop()
+    } else if (failure && message.method.startsWith('session/')) {
+      send({
+        jsonrpc: '2.0',
+        id: message.id,
+        error: { code: -32000, message: 'Authentication required' },
+      })
     } else if (process.env.ASKING_REFUSES === message.method) {
       send({
         jsonrpc: '2.0',

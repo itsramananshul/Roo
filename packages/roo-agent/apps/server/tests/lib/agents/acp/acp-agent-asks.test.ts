@@ -246,6 +246,27 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     expect(answersOf(result)).toEqual([])
   }, 60_000)
 
+  // A saved chat's agent is only started for this setting.
+  it.each([
+    ['signed-out', 'Asking is signed out.'],
+    ['crash', 'Asking closed while it was starting.'],
+  ] as const)(
+    'says why a saved chat has no agent: %s',
+    async (failsAgain, said) => {
+      const result = await probe({
+        agent: 'claude',
+        failsAgain,
+        turns: [
+          { accessMode: 'auto', steps: [] },
+          { accessMode: 'auto', steps: [], after: 'restart' },
+        ],
+      })
+      expect(result.turns[1]?.reply).toContain(said)
+      expect(answersOf(result)).toEqual([])
+    },
+    60_000,
+  )
+
   it('does not offer to write files or run commands in its place', async () => {
     const offered = async (accessMode: 'full' | 'auto') =>
       (await probe({ turns: [{ accessMode, steps: [] }] })).agent.find(

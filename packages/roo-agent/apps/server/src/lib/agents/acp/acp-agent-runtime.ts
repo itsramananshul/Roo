@@ -2189,6 +2189,9 @@ async function applyAskingMode(
       mode: policy.askingMode,
       ...agentErrorLog(error),
     })
+    // A saved session's agent is only started for this setting. Why it could
+    // not start is told to the user where every failed start is.
+    if (isStartFailure(error) || isSignedOut(error)) throw error
     throw new AcpAgentPreparationError(ACP_CANNOT_ASK_MESSAGE, { cause: error })
   }
 }
