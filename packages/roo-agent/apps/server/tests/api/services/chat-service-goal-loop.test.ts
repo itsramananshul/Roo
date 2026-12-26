@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { clearGoal, finishGoal, setGoal } from '../../../src/agent/goals'
+import { SessionStore } from '../../../src/agent/session-store'
 import { ChatService } from '../../../src/api/services/chat-service'
 import type { HydratedChatRequest } from '../../../src/api/types'
 
@@ -54,7 +55,7 @@ function textOf(chunks: UIMessageChunk[]): string {
 
 /** Builds a service whose turns are stubbed; only the loop logic is under test. */
 function serviceWithTurns(turns: string[], onTurn?: (index: number) => void) {
-  const service = new ChatService({} as never)
+  const service = new ChatService({ sessionStore: new SessionStore() } as never)
   const seen: string[] = []
   let index = 0
   ;(service as unknown as { runTurn: unknown }).runTurn = async (
@@ -162,7 +163,9 @@ describe('goal run loop', () => {
 
   it('stops instead of spinning when a turn produces nothing', async () => {
     setGoal(CONVERSATION, 'impossible')
-    const service = new ChatService({} as never)
+    const service = new ChatService({
+      sessionStore: new SessionStore(),
+    } as never)
     const seen: string[] = []
     ;(service as unknown as { runTurn: unknown }).runTurn = async (
       turnRequest: HydratedChatRequest,

@@ -138,9 +138,12 @@ import {
   continueMessage,
   holdsRequest,
   isReply,
+  lastTurnOpener,
   planRetry,
   type ReplyCutOffMetadata,
   requestIn,
+  restOfTurn,
+  type TakesOverMetadata,
   typedText,
 } from './retried-message'
 import {
@@ -262,6 +265,8 @@ export class ChatService {
     HydratedChatRequest,
     InternalNote
   >()
+  /** Id of the message a request goes on from (TakesOverMetadata). */
+  private readonly takesOver = new WeakMap<HydratedChatRequest, string>()
   /**
    * Requests of turns the server started itself. Their message is a queued
    * instruction or a goal reminder, not the text of a scheduled task.
@@ -461,7 +466,7 @@ export class ChatService {
         if (leftovers.length === 0) return
         void deliverLeftoverMessages({
           completed: status === 'completed',
-          startFollowUp: () => this.startFollowUp(request, leftovers),
+          startFollowUp: () => this.startFollowUp(request, isAcp, leftovers),
           queueOnLiveRun: () =>
             leftovers.every(
               (message) =>
@@ -484,6 +489,7 @@ export class ChatService {
 
   private async startFollowUp(
     request: HydratedChatRequest,
+    isAcp: boolean,
     messages: readonly string[],
   ): Promise<void> {
     if (
@@ -505,6 +511,7 @@ export class ChatService {
       await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
     this.followUps.add(next)
+    this.goOnFromLastTurn(next, isAcp)
     await this.startRun(next)
   }
 
@@ -729,6 +736,7 @@ export class ChatService {
         return this.startNextTurn(
           request,
           following.message,
+          isAcp,
           startTurn,
           (next) => {
             current = next
@@ -791,6 +799,7 @@ export class ChatService {
         metadata: TURN_CONTINUED_METADATA,
         userText: this.userTextOf(failed),
       })
+      this.goOnFromLastTurn(request, false)
     }
     const stream = await startTurn(request)
     return { request, stream }
@@ -849,17 +858,13 @@ export class ChatService {
       request.attachments = attachmentsOf(plan.request)
     }
     if (plan.kind === 'again') {
+      const { takesOver } = (plan.request.metadata ?? {}) as TakesOverMetadata
+      if (takesOver !== undefined) this.takesOver.set(request, takesOver)
       request.message = asked.text
       request.messageId = asked.id
       return asked
     }
-    // Taken up again at the end of the conversation, whose state counts now.
-    if (plan.kind === 'continue' && plan.reply && !plan.isLast) {
-      plan.reply.metadata = {
-        ...(plan.reply.metadata as object),
-        replyCutOff: undefined,
-      }
-    }
+    this.takesOver.set(request, asked.id)
     this.internalNotes.set(request, {
       metadata: TURN_CONTINUED_METADATA,
       userText: asked.text,
@@ -969,7 +974,7 @@ export class ChatService {
       messageId === undefined
         ? -1
         : all.findLastIndex((message) => holdsRequest(message, messageId))
-    const after = all.slice(index + 1)
+    const after = restOfTurn(all, index)
     if (index < 0 || after.some(isReply)) return unchanged
     const dropped = new Set(
       [all[index], ...after.filter((message) => message.role === 'assistant')]
@@ -991,6 +996,7 @@ export class ChatService {
   private async startNextTurn(
     request: HydratedChatRequest,
     message: string,
+    isAcp: boolean,
     startTurn: (
       request: HydratedChatRequest,
     ) => Promise<ReadableStream<UIMessageChunk>>,
@@ -1002,8 +1008,32 @@ export class ChatService {
       await refreshBrowserContext(this.deps.browser, request.browserContext),
     )
     this.followUps.add(next)
+    this.goOnFromLastTurn(next, isAcp)
     onRequest?.(next)
     return await startTurn(next)
+  }
+
+  /** Records that a request goes on from the turn that just ended. */
+  private goOnFromLastTurn(request: HydratedChatRequest, isAcp: boolean): void {
+    const opener = lastTurnOpener(this.liveHistory(request, isAcp) ?? [])
+    if (opener) this.takesOver.set(request, requestIn(opener).id)
+  }
+
+  /** Metadata for the message a request adds to the history, if it has any. */
+  private messageMetadata(
+    request: HydratedChatRequest,
+  ):
+    | { metadata: Partial<InternalNoteMetadata> & TakesOverMetadata }
+    | undefined {
+    const note = this.internalNotes.get(request)
+    const takesOver = this.takesOver.get(request)
+    if (!note && takesOver === undefined) return undefined
+    return {
+      metadata: {
+        ...note?.metadata,
+        ...(takesOver !== undefined && { takesOver }),
+      },
+    }
   }
 
   /** The next turn's message, or undefined when the run is done. */
@@ -1596,14 +1626,14 @@ export class ChatService {
     const wrappedUserMessageId = this.newMessageId(request, messagesBeforeTurn)
     // A note the server wrote is marked, so it is shown as a notice, kept
     // out of the conversation preview, and never taken for the user's words.
-    const internalNote = this.internalNotes.get(request)
+    const metadata = this.messageMetadata(request)
     session.agent.messages = session.agent.messages.map(
       (message, index, all) =>
         index === all.length - 1
           ? {
               ...message,
               id: wrappedUserMessageId,
-              ...(internalNote && { metadata: internalNote.metadata }),
+              ...metadata,
             }
           : message,
     )
@@ -1721,6 +1751,10 @@ export class ChatService {
                 (text) => ({
                   id: crypto.randomUUID(),
                   role: 'user' as const,
+                  // One reply answers both.
+                  metadata: {
+                    takesOver: wrappedUserMessageId,
+                  } satisfies TakesOverMetadata,
                   parts: [{ type: 'text' as const, text }],
                 }),
                 wrappedUserMessageId,
@@ -1939,11 +1973,10 @@ export class ChatService {
       mediaType: image.mediaType,
       url: image.dataUrl,
     }))
-    const internalNote = this.internalNotes.get(request)
     const visibleUserMessage: UIMessage = {
       id: messageId,
       role: 'user',
-      ...(internalNote && { metadata: internalNote.metadata }),
+      ...this.messageMetadata(request),
       parts: [
         ...(request.message
           ? [{ type: 'text' as const, text: request.message }]
@@ -2442,6 +2475,7 @@ export class ChatService {
             },
         userText: record.userRequest,
       })
+      if (requestSaved && requestId) this.takesOver.set(request, requestId)
       try {
         await hydrateGoal(record.conversationId)
         await this.startRun(request, undefined, {

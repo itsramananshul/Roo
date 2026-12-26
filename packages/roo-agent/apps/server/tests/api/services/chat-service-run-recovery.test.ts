@@ -769,7 +769,7 @@ describe('ChatService resume after restart', () => {
         stepsSinceResume: 1,
       },
     })
-    expect(third.metadata).toEqual({ runResumed: true })
+    expect(third.metadata).toEqual({ runResumed: true, takesOver: 'panel-1' })
   })
 
   it('abandons runs past the bounds and says so in the conversation', async () => {
@@ -1313,7 +1313,10 @@ describe('ChatService internal notes', () => {
 
     await waitLong(() => agentStreamCalls.length === 2, 'the retry')
     const continued = userMessages(agent.messages).at(-1)
-    expect(continued?.metadata).toEqual({ turnContinued: true })
+    expect(continued?.metadata).toEqual({
+      turnContinued: true,
+      takesOver: userMessages(agent.messages)[0]?.id,
+    })
     expect(agent.appended.at(-1)).toContain('cut off')
     expect(retrieve.mock.calls.map((args) => args[0])).toEqual([
       'compare prices',
