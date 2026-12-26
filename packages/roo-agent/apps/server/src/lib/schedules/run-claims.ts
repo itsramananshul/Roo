@@ -7,6 +7,7 @@
 import type { ConversationRunSnapshot } from '../../api/services/conversation-runs'
 import type { DayRun, ScheduledJobRunRow } from '../db/schema'
 import { logger } from '../logger'
+import { DaysRun } from './days-run'
 import type { RunAnswer } from './run-answer'
 import type { ScheduledJobRunStore } from './run-store'
 import type { ScheduledJobStore } from './schedule-store'
@@ -20,10 +21,6 @@ const STARTUP_MS = 45_000
 /** How long a granted run may take to start its chat. A chat has no limit. */
 const CHAT_START_MS = 2 * 60_000
 const MAX_SLOTS_PER_JOB = 100
-/** Days a daily job remembers; a flight can go back to the day before. */
-const MAX_DAYS_PER_JOB = 7
-/** A run this far in the future was before the clock was set back. */
-const CLOCK_SET_BACK_MS = 12 * 60 * 60_000
 
 const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
@@ -180,10 +177,12 @@ export class RunClaims {
   private readonly interruptions = new Map<string, Promise<void>>()
   private readonly now: () => number
   private readonly startedAt: number
+  private readonly days: DaysRun
 
   constructor(private readonly deps: RunClaimsDeps) {
     this.now = deps.now ?? Date.now
     this.startedAt = this.now()
+    this.days = new DaysRun(deps.jobs, this.now)
   }
 
   /** Records a worker's connection. The returned function ends it, once. */
@@ -203,16 +202,16 @@ export class RunClaims {
   async claim(claim: RunClaim): Promise<ClaimAnswer> {
     const home = await this.homeOf(claim)
     await this.closeEndedRuns(claim.jobId)
-    const daysRun = claim.day ? await this.daysRun(claim.jobId) : []
+    const daysRun = claim.day ? await this.days.of(claim.jobId) : []
     // No await from here to the end of the decision, or two could be granted.
     const answer = this.decide(claim, home, daysRun)
     if (answer.state === 'skipped') {
       await this.recordSkip(claim.jobId)
       // Left out for good, so the day must not come again in another zone.
-      await this.recordDay(claim, daysRun)
+      await this.days.record(claim, daysRun)
     }
     if (claim.noteOnly) {
-      await this.recordDay(claim, daysRun)
+      await this.days.record(claim, daysRun)
       return answer
     }
     if (answer.state !== 'granted') return answer
@@ -235,7 +234,7 @@ export class RunClaims {
       // The older run takes the place of this occurrence.
       if (claim.slot) await this.recordSkip(claim.jobId)
     }
-    await this.recordDay(claim, daysRun)
+    await this.days.record(claim, daysRun)
     return answer
   }
 
@@ -245,12 +244,7 @@ export class RunClaims {
    */
   async forgetFutureRuns(): Promise<void> {
     for (const slots of this.occurrences.values()) this.dropFuture(slots)
-    for (const { id, daysRun } of await this.deps.jobs.list()) {
-      const past = daysRun?.filter(({ at, day }) => !this.isFuture(at, day))
-      if (past && past.length < (daysRun?.length ?? 0)) {
-        await this.deps.jobs.setDaysRun(id, past)
-      }
-    }
+    await this.days.forgetFuture()
   }
 
   /**
@@ -399,39 +393,10 @@ export class RunClaims {
     }
   }
 
-  /** `day` can also be the name of an occurrence, which ends with its day. */
-  private isFuture(at: number, day: string): boolean {
-    if (at <= this.now() + CLOCK_SET_BACK_MS) return false
-    // Set back within today, which must not come twice.
-    const today = new Date(this.now()).toLocaleDateString('sv')
-    return !day.endsWith(today)
-  }
-
   private dropFuture(slots: Map<string, Occurrence>): void {
     for (const [slot, { state, run }] of slots) {
-      if (state === 'done' && this.isFuture(run.startedAt, slot))
+      if (state === 'done' && this.days.isFuture(run.startedAt, slot))
         slots.delete(slot)
-    }
-  }
-
-  private async daysRun(jobId: string): Promise<DayRun[]> {
-    const job = await this.deps.jobs.get(jobId)
-    return (job?.daysRun ?? []).filter(({ at, day }) => !this.isFuture(at, day))
-  }
-
-  private async recordDay(
-    { jobId, day }: RunClaim,
-    daysRun: DayRun[],
-  ): Promise<void> {
-    if (!day || daysRun.some((run) => run.day === day)) return
-    const days = [...daysRun, { day, at: this.now() }].slice(-MAX_DAYS_PER_JOB)
-    try {
-      await this.deps.jobs.setDaysRun(jobId, days)
-    } catch (error) {
-      logger.warn('Could not record the day of a scheduled run', {
-        jobId,
-        error: error instanceof Error ? error.message : String(error),
-      })
     }
   }
 

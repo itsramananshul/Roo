@@ -1,25 +1,17 @@
 import { logError } from '@/lib/log-error'
 import { onScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
-import {
-  armedRun,
-  forgetArmedRun,
-  isOutOfPlace,
-} from '@/lib/schedules/armedRun'
+import { armedRun } from '@/lib/schedules/armedRun'
 import {
   clearJobAlarm,
   createAlarmFromJob,
-  getNextScheduledTime,
   isDailyAlarmMisaligned,
-  isTooFarAhead,
 } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
-import { localDay } from '@/lib/schedules/localDay'
 import { missedRunDue } from '@/lib/schedules/missedRun'
 import {
   clearRetryAlarms,
   DEFAULT_MAX_RETRIES,
   DEFAULT_NOTIFY_ON_FAILURE,
-  LONGEST_RETRY_MINUTES,
   nextRetryAttempt,
   parseRetryAlarm,
   parseWatchAlarm,
@@ -39,7 +31,6 @@ import type {
 } from '@/lib/schedules/scheduleTypes'
 import {
   createSlotClaims,
-  dailySlot,
   scheduledSlot,
   slotDay,
   slotStart,
@@ -59,6 +50,12 @@ import {
   TaskGoneError,
 } from '@/modules/schedules/schedules.api'
 import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
+import {
+  CLOCK_CHECK_MS,
+  createScheduleClock,
+  isDueSoon,
+  JOB_ALARM_PREFIX,
+} from './scheduledJobClock'
 import {
   notifyRunFailed,
   registerScheduleNotificationClicks,
@@ -122,16 +119,6 @@ interface RunStart {
   patient?: boolean
 }
 
-const JOB_ALARM_PREFIX = 'scheduled-job-'
-
-/** How often alarms are compared with the computer's clock and time zone. */
-const CLOCK_CHECK_MS = 30_000
-
-/** An alarm this late was missed: Roo was closed or the computer asleep. */
-const MISSED_MS = 2 * 60_000
-/** A missed run is left out when the next one comes this soon. */
-const SOON_MS = 30 * 60_000
-
 /** Alarms can go off a little late. */
 const WATCH_MARGIN_MS = 15_000
 
@@ -139,16 +126,6 @@ const WATCH_MARGIN_MS = 15_000
 function canWait(job: ScheduledJob, slot: string): boolean {
   const next = Date.now() + WATCH_DELAY_MINUTES * 60_000 + WATCH_MARGIN_MS
   return scheduledSlot(job, new Date(next)) === slot
-}
-
-/**
- * Whether the next daily run is minutes away. One missed earlier is not made up
- * for then: the task would run twice in a row, and the next one is on time.
- */
-function isDueSoon(job: ScheduledJob, now: Date): boolean {
-  if (job.scheduleType !== 'daily' || !job.scheduleTime) return false
-  const next = getNextScheduledTime(job.scheduleTime, now)
-  return next - now.getTime() <= SOON_MS
 }
 
 /** The server could not be reached, so no run row could be written. */
@@ -641,151 +618,11 @@ export const scheduledJobRuns = async () => {
     await executeScheduledJob(jobId, { trigger: 'watch', dueAt: now })
   }
 
-  /** Says that a day had no run, once for all open profiles. */
-  const reportSkippedDay = async (
-    job: ScheduledJob,
-    slot: string,
-    dueAt: number,
-  ) => {
-    const claim = await claimRun(job, {
-      trigger: 'missed',
-      slot,
-      slotStart: dueAt,
-      patient: false,
-      noteOnly: true,
-    })
-    if (!claim) return
-    const day = new Date(slotStart(slot)).toLocaleDateString('en', {
-      month: 'long',
-      day: 'numeric',
-    })
-    const message = `Did not run on ${day}: the time zone of this computer changed, and ${job.scheduleTime} was skipped that day.`
-    const now = new Date().toISOString()
-    const { runId } = claim.identity
-    await putScheduledJobRun({
-      id: runId,
-      jobId: job.id,
-      startedAt: now,
-      completedAt: now,
-      status: 'failed',
-      result: message,
-      error: message,
-      attempt: 1,
-    }).catch((error) => logError(error))
-    await claim.report(false).catch((error) => logError(error))
-    if (!(job.notifyOnFailure ?? DEFAULT_NOTIFY_ON_FAILURE)) return
-    await notifyRunFailed({
-      runId,
-      jobName: job.name,
-      error: message,
-      attempts: 1,
-    })
-  }
-
-  /**
-   * The time zone changed while a daily task's alarm was waiting. Sets it for
-   * the local time here. Runs the task now if today's time was jumped over, or
-   * if a run was missed, and says so if a whole day was jumped over.
-   */
-  const moveToLocalTime = async (job: ScheduledJob, now: Date) => {
-    const time = job.scheduleTime
-    const armed = await armedRun(job.id)
-    if (!time || !armed) return
-    await createAlarmFromJob(job)
-    const today = localDay(now)
-    // The latest time that has come here, today or yesterday.
-    const slot = scheduledSlot(job, now)
-    const day = slot && slotDay(slot)
-    if (!slot || !day) return
-    // Its moment came, but nobody was there: not because of the time zone.
-    const missed = armed.at < now.getTime() - MISSED_MS
-    if (armed.day < today && !missed) {
-      await reportSkippedDay(job, dailySlot(armed.day, time), armed.at)
-    }
-    if (armed.day > day) return
-    if (day !== today && (!missed || isDueSoon(job, now))) return
-    if (!slotClaims.claim(job, now)) return
-    // Not awaited: it can take hours.
-    executeScheduledJob(job.id, {
-      trigger: 'missed',
-      dueAt: now,
-      slot,
-      slotStart: armed.at,
-    }).catch((error) => logError(error))
-  }
-
-  /** Shortens a wait that got longer because the clock was set back. */
-  const capWait = async (alarm: chrome.alarms.Alarm, now: Date) => {
-    const { name, scheduledTime, periodInMinutes } = alarm
-    let longest: number | undefined
-    if (parseWatchAlarm(name)) longest = WATCH_DELAY_MINUTES
-    else if (name === REPORT_ALARM) longest = REPORT_DELAY_MINUTES
-    else if (parseRetryAlarm(name)) longest = LONGEST_RETRY_MINUTES
-    else if (name.startsWith(JOB_ALARM_PREFIX)) longest = periodInMinutes
-    if (!longest) return
-    if (scheduledTime <= now.getTime() + (longest + 1) * 60_000) return
-    await chrome.alarms.create(name, {
-      delayInMinutes: longest,
-      periodInMinutes,
-    })
-  }
-
-  /** The daily tasks whose alarm no longer is for their local time. */
-  const jobsToAlign = async (now: Date) => {
-    const daily: string[] = []
-    for (const alarm of await chrome.alarms.getAll()) {
-      const jobId = alarm.name.startsWith(JOB_ALARM_PREFIX)
-        ? alarm.name.slice(JOB_ALARM_PREFIX.length)
-        : null
-      const armed = jobId ? await armedRun(jobId) : null
-      if (!jobId || !armed) await capWait(alarm, now)
-      else if (isOutOfPlace(armed) || isTooFarAhead(armed, now)) {
-        daily.push(jobId)
-      }
-    }
-    return daily
-  }
-
-  /**
-   * Chrome's alarms are moments: they do not move when the time zone changes,
-   * and wait far too long after the clock was set back.
-   */
-  const alignAlarms = async () => {
-    const now = new Date()
-    const daily = await jobsToAlign(now)
-    if (daily.length === 0) return
-    const jobs = await listScheduledJobsOrNull()
-    // Not reachable: the alarms stay out of place, so the next look finds them.
-    if (jobs === null) return
-    for (const jobId of daily) {
-      const job = jobs.find((each) => each.id === jobId)
-      // Changed or deleted from another profile meanwhile.
-      if (!job) await clearJobAlarm(jobId)
-      else if (job.scheduleType !== 'daily') await forgetArmedRun(jobId)
-      else if (!job.enabled) await createAlarmFromJob(job)
-      else await moveToLocalTime(job, now).catch((error) => logError(error))
-    }
-  }
-
-  let aligning: Promise<void> | undefined
-  const followClock = () => {
-    aligning ??= alignAlarms()
-      .catch((error) => logError(error))
-      .finally(() => {
-        aligning = undefined
-      })
-    return aligning
-  }
-
-  /**
-   * Whether a daily alarm was set for another time since it went off, or will
-   * be once the server can be reached: that alarm does the run.
-   */
-  const isReplaced = async (jobId: string, alarm: chrome.alarms.Alarm) => {
-    const armed = await armedRun(jobId).catch((error) => logError(error))
-    if (!armed) return false
-    return armed.at > alarm.scheduledTime || isOutOfPlace(armed)
-  }
+  const { followClock, isReplaced } = createScheduleClock({
+    claimRun,
+    claimSlot: (job, now) => slotClaims.claim(job, now),
+    runJob: executeScheduledJob,
+  })
 
   chrome.alarms.onAlarm.addListener(async (alarm) => {
     if (alarm.name === REPORT_ALARM) {
