@@ -17,6 +17,7 @@ import { type FormReadResult, readFormInPage } from './fill-form-page'
 import { fill_from_document } from './fill-from-document'
 import {
   buildFillPlan,
+  compareReadBack,
   type FormField,
   factsFromCsvRow,
   factsFromData,
@@ -105,6 +106,11 @@ Total: €1,200.00
 
 function readFixture(html: string): FormReadResult & { elements: Element[] } {
   const { document, window } = parseHTML(html)
+  // As in a browser: a radio without a value attribute has the value "on".
+  for (const radio of document.querySelectorAll('input[type="radio"]')) {
+    if (!radio.hasAttribute('value'))
+      Object.defineProperty(radio, 'value', { value: 'on' })
+  }
   const run = new Function(
     'document',
     'window',
@@ -707,5 +713,25 @@ describe('fill_from_document tool', () => {
       { session: browser.session },
     )
     expect(unknown.isError).toBe(true)
+  })
+})
+
+describe('radio buttons without a value attribute', () => {
+  const GENDER = `<html><body><form><fieldset><legend>Gender</legend>
+    <label><input type="radio" name="g">Male</label>
+    <label><input type="radio" name="g">Female</label>
+  </fieldset></form></body></html>`
+
+  it('tells them apart by their label, not all by "on"', () => {
+    const [gender] = fieldsOf(GENDER)
+    expect(gender.options?.map((option) => option.value)).toEqual([
+      'Male',
+      'Female',
+    ])
+    const plan = buildFillPlan([gender], factsFromData({ gender: 'Female' }))
+    expect(plan.entries[0]).toMatchObject({ action: 'select', value: 'Female' })
+    // The first one ticked instead is no longer read back as right.
+    const [back] = compareReadBack(plan.entries, [{ ...gender, value: 'Male' }])
+    expect(back.status).toBe('mismatch')
   })
 })
