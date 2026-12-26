@@ -131,9 +131,13 @@ const MONTHS: Record<string, number> = {
   dec: 12,
 }
 
-/** An amount as written: optional sign/parens, digits with , . or space grouping. */
+/**
+ * An amount as written: optional sign/parens, digits with , . or space
+ * grouping, or Indian grouping (1,23,456.00). The latter may not follow a
+ * comma, so the cells of a CSV row ("Total,2,10,500") stay apart.
+ */
 const AMOUNT_PATTERN =
-  /\(?-?(?:[A-Z]{3}\s?|US\$|[A-Z]{1,2}\$|[$€£₹¥₩₺₽₪₦₱฿])?\s?-?\d{1,3}(?:[,.\s '’]\d{3})*(?:[.,]\d{1,2})?\)?(?!\d)|\(?-?(?:[A-Z]{3}\s?|[$€£₹¥])?\s?-?\d+(?:[.,]\d{1,2})?\)?(?!\d)/g
+  /\(?-?(?:[A-Z]{3}\s?|US\$|[A-Z]{1,2}\$|[$€£₹¥₩₺₽₪₦₱฿])?\s?-?(?:(?<![\d,])\d{1,2}(?:,\d{2})+,\d{3}(?!,?\d)|\d{1,3}(?:[,.\s '’]\d{3})*)(?:[.,]\d{1,2})?\)?(?!\d)|\(?-?(?:[A-Z]{3}\s?|[$€£₹¥])?\s?-?\d+(?:[.,]\d{1,2})?\)?(?!\d)/g
 
 export function parseInvoiceText(text: string): ParsedInvoice {
   const lines = withLineBreaks(text)
