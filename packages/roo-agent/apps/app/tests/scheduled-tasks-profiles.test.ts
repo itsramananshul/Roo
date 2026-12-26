@@ -104,9 +104,12 @@ class Profile {
   resume = () => this.ask<null>('resume', JOB_ID)
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
-  stop = (runId: string) => this.ask<{ success: boolean }>('stop', runId)
   profileId = () => this.ask<string>('profileId')
   advance = (minutes: number) => this.ask<null>('advance', String(minutes))
+  /** Answers when the run ends, or at once when it was not started. */
+  runNow = () =>
+    this.ask<{ success: boolean; error?: string }>('runNow', JOB_ID)
+  stop = (runId: string) => this.ask<{ success: boolean }>('stop', runId)
 
   /** The pending alarm of that kind, fired as soon as it is there. */
   async fireNext(kind: 'watch' | 'retry'): Promise<void> {
@@ -540,5 +543,129 @@ describe('a scheduled run that asks the user something', () => {
     expect(await questions()).toEqual([])
     await until(async () => (await profile.notifications()).length === 1)
     expect((await profile.alarms()).join()).not.toContain('retry')
+  })
+})
+
+describe('a run that comes due while the last one is still going', () => {
+  const hourly = { scheduleType: 'hourly', scheduleInterval: 1 }
+
+  it('is skipped in every profile and not made up for', async () => {
+    await saveJob(hourly)
+    await saveJob(hourly, 'job-2')
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    // Nothing ends this chat yet: it works, or waits for the user's answer.
+    await a.fireDue()
+    await chatCount(1)
+    await advance(60, a, b)
+    await a.fireDue()
+    await b.fireDue()
+    await settle()
+    expect(await statuses()).toEqual(['running'])
+    // Another task is not held up.
+    await b.fireDue('job-2')
+    await chatCount(2)
+
+    await endChat(0)
+    await runsBecome('completed', 'running')
+    // Alarms of one interval go off at another minute in another profile.
+    await b.fireDue()
+    await a.startup()
+    await b.startup()
+    await settle()
+    expect(await chats()).toHaveLength(2)
+    expect((await a.alarms()).join()).not.toMatch(/watch|retry/)
+    expect((await b.alarms()).join()).not.toMatch(/watch|retry/)
+    expect(await a.notifications()).toEqual([])
+
+    await advance(60, a, b)
+    await a.fireDue()
+    await chatCount(3)
+  })
+
+  it('is not made up for after Roo was closed either', async () => {
+    await saveJob()
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await advance(24 * 60 + 1, a)
+    await a.fireDue()
+    await settle()
+    expect(await chats()).toHaveLength(1)
+    await a.close()
+    await runsBecome('failed')
+    await a.reopen()
+    await a.advance(24 * 60 + 1)
+    await a.startup()
+    await settle()
+    expect(await chats()).toHaveLength(1)
+  })
+
+  it('does not start beside it by hand', async () => {
+    await saveJob(hourly)
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    const first = a.runNow()
+    await chatCount(1)
+    for (const profile of [a, b]) {
+      // An answer has to come now, not when the first run ends.
+      const answer = await Promise.race([profile.runNow(), Bun.sleep(2_000)])
+      expect(answer).toEqual({
+        success: false,
+        error: 'This task is already running',
+      })
+    }
+    await a.fireDue()
+    await settle()
+    expect(await chats()).toHaveLength(1)
+    await endChat(0)
+    expect(await first).toMatchObject({ success: true })
+    void b.runNow()
+    await chatCount(2)
+  })
+
+  it('runs again after Stop', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await runsBecome('running')
+    await chatCount(1)
+    await a.stop((await runs())[0]?.id ?? '')
+    await runsBecome('failed')
+    await advance(60, a)
+    await a.fireDue()
+    await chatCount(2)
+  })
+
+  it('carries on with a run whose profile closed while the agent works', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await a.close()
+    await runsBecome('failed')
+    await a.reopen()
+    await advance(60, a)
+    await a.fireDue()
+    await runsBecome('running')
+    expect(await chats()).toHaveLength(1)
+    await endChat(0)
+    await runsBecome('completed')
+
+    await advance(60, a)
+    await a.fireDue()
+    await chatCount(2)
+  })
+
+  it('runs when the last one ended after its profile closed', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await a.close()
+    await runsBecome('failed')
+    await endChat(0)
+    await a.reopen()
+    await advance(60, a)
+    await a.fireDue()
+    await chatCount(2)
   })
 })

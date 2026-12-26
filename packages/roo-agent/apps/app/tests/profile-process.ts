@@ -174,6 +174,9 @@ process.on(
       result = await fromPage('cancelScheduledJobRun', { runId: message.name })
     }
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
+    if (message.op === 'runNow') {
+      result = await fromPage('runScheduledJob', { jobId: message.name })
+    }
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications
     if (message.op === 'profileId') {
