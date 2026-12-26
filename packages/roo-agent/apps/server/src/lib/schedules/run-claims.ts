@@ -51,6 +51,8 @@ export interface RunIdentity {
 
 export interface RunClaim extends WorkerIdentity, RunIdentity {
   jobId: string
+  /** The run that failed, when this is a retry. */
+  retryOf?: string
   /** The scheduled occurrence; absent for a run the user started. */
   slot?: string
   /** When that occurrence began. */
@@ -290,11 +292,8 @@ export class RunClaims {
     if (!claim.slot) {
       if (this.runOf(claim.jobId)) return { state: 'busy' }
       // A run the user starts replaces a retry that is still waiting.
-      if (attempt === 1) {
-        this.finishIdle(slots, 'retrying', 'running')
-        this.dropAnswered(slots)
-      }
-      const orphan = this.takeOrphan(slots, attempt > 1)
+      if (attempt === 1) this.finishIdle(slots, 'retrying', 'running')
+      const orphan = this.takeOrphan(slots, claim.retryOf)
       return { state: 'granted', run: orphan ?? run, resumed: !!orphan }
     }
 
@@ -391,27 +390,21 @@ export class RunClaims {
   /**
    * A run that lost its worker while the agent keeps working on it. The next
    * run of the task carries on with it instead of starting a second agent. A
-   * retry also takes the answer of one that is done by now.
+   * retry also takes the answer of the run it retries, if that is done by now.
    */
   private takeOrphan(
     slots: Map<string, Occurrence>,
-    isRetry = false,
+    retryOf?: string,
   ): RunIdentity | undefined {
     for (const occurrence of slots.values()) {
       if (occurrence.state !== 'lost') continue
       const { run } = occurrence
-      if (!this.isWorking(run) && !(isRetry && this.hasAnswer(run))) continue
+      const answered = run.runId === retryOf && this.hasAnswer(run)
+      if (!this.isWorking(run) && !answered) continue
       occurrence.state = 'done'
       return run
     }
     return undefined
-  }
-
-  /** The user starts the task anew, so an earlier answer is not for a retry. */
-  private dropAnswered(slots: Map<string, Occurrence>): void {
-    for (const [key, { run }] of slots) {
-      if (key === run.runId && !this.isWorking(run)) slots.delete(key)
-    }
   }
 
   /** Remembers a run started by the user, which has no occurrence of its own. */
