@@ -56,9 +56,8 @@ import {
 import { buildAgentReasoningConfig } from './reasoning-config'
 import {
   fitToolsToContextWindow,
-  isSmallContextWindow,
   SMALL_CONTEXT_PROMPT_EXCLUDES,
-  toolSetSize,
+  toolRequestSize,
 } from './small-context'
 import { appendSteerModelMessages } from './steering'
 import type { ResolvedAgentConfig } from './types'
@@ -139,9 +138,6 @@ function summarizeToolResultError(
     lineCount: text.length ? text.split('\n').length : 0,
   }
 }
-
-/** The `{"type":"function",...}` wrapper a chat template puts around each tool. */
-const TOOL_WRAPPER_CHARS = 60
 
 /** Builds filesystem tools for model-backed sessions, with scoped readback outside full workspace mode. */
 /**
@@ -406,27 +402,10 @@ export class AiSdkAgent {
         delete tools.suggest_app_connection
       }
 
-      // A small window (a local model at 8K) cannot hold the full catalogue:
-      // the server would silently cut the start of the prompt. It gets the
-      // core browser tools that fit, with clipped output.
-      const fitted = await fitToolsToContextWindow(tools, contextWindow)
-      const agentTools = fitted.tools
-      if (fitted.dropped.length > 0) {
-        logger.info('Fitted tools to a small context window', {
-          conversationId: config.resolvedConfig.conversationId,
-          contextWindow,
-          kept: fitted.kept,
-          droppedCount: fitted.dropped.length,
-        })
-      }
-
       // Build system prompt with optional section exclusions
       const excludeSections: string[] = []
       if (config.resolvedConfig.isScheduledTask) {
         excludeSections.push('nudges')
-      }
-      if (isSmallContextWindow(contextWindow)) {
-        excludeSections.push(...SMALL_CONTEXT_PROMPT_EXCLUDES)
       }
       const promptOptions: BuildSystemPromptOptions = {
         userSystemPrompt: config.resolvedConfig.userSystemPrompt,
@@ -439,24 +418,44 @@ export class AiSdkAgent {
         declinedApps: config.resolvedConfig.declinedApps,
         origin: config.resolvedConfig.origin,
         generatedOutputReadAvailable: 'filesystem_read' in filesystemTools,
-        smallModel: isSmallContextWindow(contextWindow),
       }
+
+      // A small window (a local model at 8K) cannot hold the full catalogue:
+      // the server would silently cut the start of the prompt. It gets the
+      // core browser tools that fit, with clipped output.
+      const fitted = await fitToolsToContextWindow(
+        tools,
+        contextWindow,
+        buildSystemPrompt(promptOptions).length,
+      )
+      const agentTools = fitted.tools
+      if (fitted.dropped.length > 0) {
+        logger.info('Fitted tools to a small context window', {
+          conversationId: config.resolvedConfig.conversationId,
+          contextWindow,
+          kept: fitted.kept,
+          droppedCount: fitted.dropped.length,
+        })
+      }
+      if (fitted.fitted) {
+        excludeSections.push(...SMALL_CONTEXT_PROMPT_EXCLUDES)
+        promptOptions.smallModel = true
+      }
+
       // The goal is not part of these cached instructions: the session outlives
       // a goal being set, replaced, paused, or finished. prepareStep adds the
       // current one to every step instead.
       const instructions = buildSystemPrompt(promptOptions)
 
       // Configure compaction for context window management
-      // A small window is budgeted from what is really sent: the system
+      // A fitted request is budgeted from what is really sent: the system
       // prompt and the fitted tool schemas take most of an 8K window.
       const compactionPrepareStep = createCompactionPrepareStep({
         contextWindow,
-        ...(isSmallContextWindow(contextWindow)
+        ...(fitted.fitted
           ? {
               overheadTokens: Math.ceil(
-                (instructions.length +
-                  (await toolSetSize(agentTools)) +
-                  Object.keys(agentTools).length * TOOL_WRAPPER_CHARS) /
+                (instructions.length + (await toolRequestSize(agentTools))) /
                   CHARS_PER_TOKEN,
               ),
             }

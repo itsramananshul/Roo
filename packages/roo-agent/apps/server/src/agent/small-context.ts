@@ -9,10 +9,11 @@
  * The full catalogue (about 90 tools, ~40K tokens of schemas) plus the system
  * prompt does not fit such a window. A server like Ollama then silently drops
  * the start of the prompt, so the model never sees its instructions or most of
- * its tools. Below SMALL_CONTEXT_WINDOW the agent instead gets the core browser
- * tools, with long descriptions shortened (validation unchanged), chosen in
- * priority order until the tool budget is spent, and each tool's output is
- * clipped so one large page cannot fill the window on its own.
+ * its tools. In a window somewhat larger it fits, but leaves no room for the
+ * work, so every step but the last is dropped again. For both the agent instead
+ * gets the core browser tools, with long descriptions shortened (validation
+ * unchanged), chosen in priority order until the tool budget is spent, and each
+ * tool's output is clipped so one large page cannot fill the window on its own.
  *
  * Every other tool stays reachable: two small gateway tools, tool_search and
  * tool_run, let the model look up any left-out tool's input and run it, so a
@@ -21,9 +22,14 @@
 
 import { asSchema, jsonSchema, type ToolSet, tool } from 'ai'
 import { z } from 'zod'
+import { computeBudget } from './compaction'
 
-/** Windows below this many tokens get the fitted request. */
+/** Windows below this many tokens always get the fitted request. */
 export const SMALL_CONTEXT_WINDOW = 32_768
+/** Tokens the full request must leave for the work, or it is fitted too. */
+const MIN_WORK_TOKENS = 8_192
+/** Measured on the full request: 138K characters are 30.8K tokens. */
+const REQUEST_CHARS_PER_TOKEN = 4.5
 
 /**
  * The browser core a small model needs, most important first: open pages,
@@ -80,12 +86,14 @@ const TOOL_OUTPUT_SHARE = 0.3
 const TOOL_DESCRIPTION_MAX_CHARS = 320
 const PROPERTY_DESCRIPTION_MAX_CHARS = 140
 
-export function isSmallContextWindow(contextWindow: number): boolean {
-  return (
-    Number.isFinite(contextWindow) &&
-    contextWindow > 0 &&
-    contextWindow < SMALL_CONTEXT_WINDOW
-  )
+/** Whether `requestChars` of prompt and tools leave too little of the window. */
+function needsFitting(contextWindow: number, requestChars: number): boolean {
+  if (!Number.isFinite(contextWindow) || contextWindow <= 0) return false
+  if (contextWindow < SMALL_CONTEXT_WINDOW) return true
+  const room =
+    computeBudget(contextWindow).threshold -
+    requestChars / REQUEST_CHARS_PER_TOKEN
+  return room < MIN_WORK_TOKENS
 }
 
 /** The longest run of whole sentences within `max`, or a hard cut. */
@@ -346,6 +354,14 @@ async function buildGatewayTools(
   return { [TOOL_SEARCH_NAME]: toolSearch, [TOOL_RUN_NAME]: toolRun } as ToolSet
 }
 
+/** The `{"type":"function",...}` wrapper a chat template puts around each tool. */
+const TOOL_WRAPPER_CHARS = 60
+
+/** Characters the tools in `set` take in a request, wrappers included. */
+export async function toolRequestSize(set: ToolSet): Promise<number> {
+  return (await toolSetSize(set)) + Object.keys(set).length * TOOL_WRAPPER_CHARS
+}
+
 /** Characters of each tool's description and input schema in `set`. */
 export async function toolSetSize(set: ToolSet): Promise<number> {
   let size = 0
@@ -360,22 +376,27 @@ export async function toolSetSize(set: ToolSet): Promise<number> {
 }
 
 export interface FittedTools {
+  /** False when the window holds the full request and `tools` is unchanged. */
+  fitted: boolean
   tools: ToolSet
   kept: string[]
   dropped: string[]
 }
 
 /**
- * The tool set to send for `contextWindow`. A large window gets `tools`
- * unchanged; a small one gets the core tools that fit its budget, slimmed and
- * with clipped output, plus tool_search and tool_run to reach all the rest.
+ * The tool set to send for `contextWindow`. A window with room for all of them
+ * next to a system prompt of `promptChars` gets `tools` unchanged; a smaller one
+ * gets the core tools that fit its budget, slimmed and with clipped output, plus
+ * tool_search and tool_run to reach all the rest.
  */
 export async function fitToolsToContextWindow(
   tools: ToolSet,
   contextWindow: number,
+  promptChars = 0,
 ): Promise<FittedTools> {
-  if (!isSmallContextWindow(contextWindow)) {
-    return { tools, kept: Object.keys(tools), dropped: [] }
+  const requestChars = promptChars + (await toolRequestSize(tools))
+  if (!needsFitting(contextWindow, requestChars)) {
+    return { fitted: false, tools, kept: Object.keys(tools), dropped: [] }
   }
   const budgetChars = Math.floor(
     contextWindow * TOOL_BUDGET_SHARE * CHARS_PER_TOKEN,
@@ -426,5 +447,5 @@ export async function fitToolsToContextWindow(
       await buildGatewayTools(hidden, maxOutputChars, inOrder),
     )
   }
-  return { tools: fitted, kept: Object.keys(fitted), dropped }
+  return { fitted: true, tools: fitted, kept: Object.keys(fitted), dropped }
 }
