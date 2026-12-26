@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -149,11 +150,11 @@ describe('starting OpenCode so that it asks', () => {
 })
 
 /** The command OpenCode 1 gets to see and to run. */
-async function sent(command: string): Promise<string> {
+async function sent(command: string, shell?: string): Promise<string> {
   const { env } = await asking()
   const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
   const hooks = await plugin.server({}, options)
-  await hooks.config({})
+  await hooks.config({ shell })
   const args = { command }
   await hooks['tool.execute.before']({ tool: 'bash' }, { args })
   return args.command
@@ -240,10 +241,12 @@ describe('the plugin in OpenCode 1', () => {
     expect(decide1(now, 'skill')).toBe('ask')
   })
 
-  it.each<[string, { gone?: boolean }]>([
+  it.each<[string, { gone?: boolean; unclear?: 'throws' | 'fails' }]>([
     ['with the reason', {}],
     ['also when that way is gone', { gone: true }],
-  ])('refuses what a sub-agent asks, %s', async (_name, { gone }) => {
+    ['also when OpenCode cannot say what it is', { unclear: 'fails' }],
+    ['also when asking OpenCode that throws', { unclear: 'throws' }],
+  ])('refuses what a sub-agent asks, %s', async (_name, { gone, unclear }) => {
     const { env } = await asking()
     const { plugin, options } = await pluginOf(env.OPENCODE_CONFIG_CONTENT)
     const refused: unknown[] = []
@@ -253,6 +256,8 @@ describe('the plugin in OpenCode 1', () => {
           session: {
             get: async ({ path }: { path: { id: string } }) => {
               if (path.id === 'main') return { data: {} }
+              if (unclear === 'throws') throw new Error('gone')
+              if (unclear) return { error: 'not found' }
               return { data: { parentID: 'main' } }
             },
           },
@@ -283,7 +288,9 @@ describe('the plugin in OpenCode 1', () => {
             path: { requestID: 'p2' },
             body: {
               reply: 'reject',
-              message: expect.stringContaining('from a sub-agent'),
+              message: expect.stringContaining(
+                unclear ? 'not clear' : 'from a sub-agent',
+              ),
             },
           },
     ])
@@ -297,6 +304,32 @@ describe('the plugin in OpenCode 1', () => {
     expect(decide1(now, 'calendar_add')).toBe('ask')
     expect(decide1(now, 'roo_x_send')).toBe('ask')
     expect(decide1(now, 'roo_click')).toBe('allow')
+  })
+
+  it.each<[OpenCodeSettings['permission'], string]>([
+    [{ 'roo_*': 'allow', 'roo_x_*': { 'a *': 'allow' } }, 'ask'],
+    [{ 'roo_*': 'allow', roo_x_send: 'allow' }, 'ask'],
+    [{ '*': 'allow', '*_send': 'allow' }, 'ask'],
+    [{ '*': 'allow', 'roo*send': 'allow' }, 'ask'],
+    [{ '*': 'allow', roo_x_send: 'deny' }, 'deny'],
+    [{ '*': 'allow', '*_send': 'deny' }, 'deny'],
+    [{ '*': 'allow', 'r?o*send': 'deny' }, 'deny'],
+  ])(
+    "reads every rule for a server named like Roo's: %j",
+    async (permission, expected) => {
+      const now = await settled({ permission }, ['roo x'])
+      expect(decide1(now, 'roo_x_send')).toBe(expected)
+      expect(decide1(now, 'roo_click')).toBe('allow')
+    },
+  )
+
+  it('keeps a "deny" for Roo\'s own tools in any spelling', async () => {
+    const now = await settled({
+      permission: { '*': 'allow', 'r*click': 'deny', '*_send': 'deny' },
+    })
+    expect(decide1(now, 'roo_click')).toBe('deny')
+    expect(decide1(now, 'roo_send')).toBe('deny')
+    expect(decide1(now, 'roo_navigate')).toBe('allow')
   })
 
   it.each([
@@ -314,6 +347,43 @@ describe('the plugin in OpenCode 1', () => {
   ])('makes OpenCode see a program in %p', async (command, changed) => {
     expect(await sent(command)).toBe(changed ? `true; ${command}` : command)
   })
+
+  it.each([
+    'param($x) Remove-Item $x',
+    '[CmdletBinding()] Param ($x) Remove-Item $x',
+    'using namespace System.IO\n[File]::Delete("a")',
+  ])('refuses %p, which has to come first', async (command) => {
+    await expect(sent(command)).rejects.toThrow('Not run')
+  })
+
+  describe('on Windows', () => {
+    const { platform } = process
+    const { SHELL, PATH } = process.env
+    beforeEach(() => {
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      delete process.env.SHELL
+      process.env.PATH = join(rooDir, 'bin')
+      mkdirSync(process.env.PATH, { recursive: true })
+    })
+    afterEach(() => {
+      Object.defineProperty(process, 'platform', { value: platform })
+      Object.assign(process.env, { SHELL, PATH })
+    })
+
+    it('refuses in cmd.exe what it cannot make OpenCode see', async () => {
+      const cmd = 'C:\\Windows\\System32\\cmd.exe'
+      await expect(sent('> notes.txt', cmd)).rejects.toThrow('Not run')
+      expect(await sent('del notes.txt', cmd)).toBe('del notes.txt')
+      // Without PowerShell, OpenCode takes cmd.exe by itself.
+      await expect(sent('> notes.txt')).rejects.toThrow('Not run')
+    })
+
+    it('puts a program in front in the other shells', async () => {
+      const seen = 'echo ""; > notes.txt'
+      expect(await sent('> notes.txt', 'pwsh')).toBe(seen)
+      expect(await sent('> notes.txt', 'C:\\Git\\bin\\bash.exe')).toBe(seen)
+    })
+  })
 })
 
 describe('the plugin in OpenCode 2', () => {
@@ -327,6 +397,31 @@ describe('the plugin in OpenCode 2', () => {
     for (const action of ['read', 'grep', 'subagent', 'roo_click']) {
       expect(decide(action, 'allow')).toBe('allow')
       expect(decide(action, 'ask')).toBe('ask')
+    }
+  })
+  it('asks before a script sends something to a website', async () => {
+    const { env } = await asking()
+    const decide = await start2(env.OPENCODE_CONFIG_CONTENT)
+    const fetching = (metadata?: Record<string, unknown>) =>
+      decide('webfetch', 'allow', metadata)
+    for (const method of ['POST', 'PUT', 'DELETE', 'delete', 'ODD', '', 1]) {
+      expect(fetching({ method, url: 'https://a.example' })).toBe('ask')
+    }
+    for (const method of ['GET', 'HEAD', 'get']) {
+      expect(fetching({ method, url: 'https://a.example' })).toBe('allow')
+    }
+    // Its own tool for reading a page names none.
+    expect(fetching({ url: 'https://a.example' })).toBe('allow')
+    expect(decide('webfetch', 'deny', { method: 'POST' })).toBe('deny')
+  })
+
+  it('asks before a program is kept to run later by itself', async () => {
+    const { env } = await asking()
+    const decide = await start2(env.OPENCODE_CONFIG_CONTENT)
+    for (const action of ['execute', 'webfetch', 'read', 'roo_click']) {
+      const later = { automation: 'nightly', unattended: true }
+      expect(decide(action, 'allow', later)).toBe('ask')
+      expect(decide(action, 'allow', {})).toBe('allow')
     }
   })
 })

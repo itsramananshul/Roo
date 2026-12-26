@@ -15,8 +15,8 @@
  * OpenCode 2 calls `setup` and lets it change each decision.
  */
 
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, win32 } from 'node:path'
 
 export interface OpenCodePluginOptions {
   /** File this writes once the rules are in place; Roo waits for it. */
@@ -40,6 +40,7 @@ interface AgentSettings {
 }
 
 interface Settings {
+  shell?: string
   permission?: unknown
   mcp?: Record<string, unknown>
   agent?: Record<string, AgentSettings | undefined>
@@ -48,6 +49,7 @@ interface Settings {
 interface PermissionDecision {
   action: string
   effect: string
+  metadata?: Record<string, unknown>
 }
 
 /** The parts of OpenCode 1's own client that are used here. */
@@ -121,13 +123,21 @@ const QUIET_2 = [
 
 const SUB_AGENT_MESSAGE =
   'The user cannot be asked from a sub-agent. Leave this step to the main agent, which can ask.'
+const UNKNOWN_SESSION_MESSAGE =
+  'It is not clear whether the user can be asked from here, so this step was refused. Try it again, or leave it to the main agent.'
+const NO_PROGRAM_MESSAGE =
+  'Not run: the user could not be asked about this command, because it does not begin with a program. Begin it with one, or use PowerShell or bash.'
+const SCRIPT_HEAD_MESSAGE =
+  'Not run: the user could not be asked about this command. Write it without "param" or "using" at the beginning.'
 
 export default {
   id: 'roo-asks-first',
   async server({ client }: { client: OpenCode1Client }, given: unknown) {
     const options = given as OpenCodePluginOptions
+    let shell: string | undefined
     return {
       async config(settings: Settings) {
+        shell = settings.shell
         askInSettings(settings, options)
         reportReady(options)
       },
@@ -136,7 +146,7 @@ export default {
         { args }: { args?: { command?: unknown } },
       ) {
         if (tool !== 'bash' || typeof args?.command !== 'string') return
-        args.command = askableCommand(args.command)
+        args.command = askableCommand(args.command, shell)
       },
       async event({ event }: { event: OpenCode1Event }) {
         const { id, sessionID } = event.properties
@@ -150,15 +160,27 @@ export default {
     const own = toolPrefix(options.own)
     const alike = prefixesLike(own, options.servers.map(toolPrefix))
     await context.permission.hook('evaluate', (decision) => {
-      const { action, effect } = decision
+      const { action, effect, metadata } = decision
       const isOwn =
         action.startsWith(own) && !alike.some((name) => action.startsWith(name))
-      if (effect === 'allow' && !isOwn && !QUIET_2.includes(action)) {
+      // Approves a program with all it uses, for runs with nobody there.
+      const isForLater = metadata?.unattended === true
+      const isQuiet = isOwn || onlyLooks(decision)
+      if (effect === 'allow' && (isForLater || !isQuiet)) {
         decision.effect = 'ask'
       }
     })
     reportReady(options)
   },
+}
+
+/** Whether OpenCode 2 may do this unasked where the user's rules allow it. */
+function onlyLooks({ action, metadata }: PermissionDecision): boolean {
+  if (action !== 'webfetch') return QUIET_2.includes(action)
+  // A script can also send and delete with it. Only scripts name a method;
+  // whatever else asks for "webfetch" in OpenCode can only get.
+  const { method = 'GET' } = metadata ?? {}
+  return typeof method === 'string' && /^(?:get|head)$/i.test(method)
 }
 
 function reportReady({ ready }: OpenCodePluginOptions): void {
@@ -175,14 +197,17 @@ async function refuseInSubAgent(
   id: string,
   sessionID: string,
 ): Promise<void> {
-  const { data } = await client.session.get({ path: { id: sessionID } })
-  if (!data?.parentID) return
+  const { data } = await client.session
+    .get({ path: { id: sessionID } })
+    .catch(() => ({ data: undefined }))
+  if (data && !data.parentID) return
+  const message = data ? SUB_AGENT_MESSAGE : UNKNOWN_SESSION_MESSAGE
   const answer = await client._client
     ?.post({
       url: '/permission/{requestID}/reply',
       path: { requestID: id },
       headers: { 'Content-Type': 'application/json' },
-      body: { reply: 'reject', message: SUB_AGENT_MESSAGE },
+      body: { reply: 'reject', message },
     })
     .catch((error: unknown) => ({ error }))
   if (answer && !answer.error) return
@@ -247,7 +272,8 @@ function askInSettings(
  *
  * A rule such as `"*": "allow"` also speaks for tools that need no question.
  * So what the original rules say about those is added again at the end, where
- * it wins: first the quiet tools, then Roo's own.
+ * it wins: first the quiet tools, then Roo's own. Last come servers whose
+ * tools look like Roo's own, such as one called "roo x".
  */
 function asking(original: Rule[], own: string, alike: string[]): Rule[] {
   const ask = original.map((one) =>
@@ -263,39 +289,52 @@ function asking(original: Rule[], own: string, alike: string[]): Rule[] {
       .filter((one) => matches(name, one.tool))
       .map((one) => ({ ...one, tool }))
   })
-  let stars = ''
-  const ownRules = original.flatMap((one) => {
-    if (matches(own, one.tool)) {
-      // A different number of stars each time, since a name can be used once.
-      stars += '*'
-      return [{ ...one, tool: `${own}${stars}` }]
-    }
-    if (one.tool.startsWith(own)) return [one]
-    if (!one.tool.startsWith('*')) return []
-    return [one.tool, one.tool.replace(/^\*+_?/, '')].map((rest) => ({
-      ...one,
-      tool: `${own}${rest}`,
-    }))
-  })
-  // A server called "roo x" has tools that look like Roo's own.
-  const alikeRules = alike.flatMap((name) => {
-    const last = ask.findLast((one) => matches(name, one.tool))
-    return last ? [{ ...last, tool: `${name}***` }] : []
-  })
   return [
     ...ask.filter(({ tool }) => !QUIET.includes(tool) && !tool.startsWith(own)),
     ...quiet,
-    ...ownRules,
-    ...alikeRules,
+    ...rulesWithin(own, original),
+    ...alike.flatMap((name) => rulesWithin(name, ask)),
   ]
+}
+
+/** What the rules say about the tools whose name starts with `prefix`. */
+function rulesWithin(prefix: string, rules: Rule[]): Rule[] {
+  return rules.flatMap((one, index) =>
+    restsAfter(prefix, one.tool).map((rest) => ({
+      ...one,
+      // A different number of stars each time, since a name can be used once.
+      tool: `${prefix}${rest.replace(/\*+/, `*${'*'.repeat(index)}`)}`,
+    })),
+  )
+}
+
+/** What can be left of a pattern once `prefix` was matched by its start. */
+function restsAfter(prefix: string, pattern: string): string[] {
+  let rests = [pattern.replace(/\*+/g, '*')]
+  for (const letter of prefix) {
+    rests = rests.flatMap((rest) => {
+      const after = rest.startsWith('*') ? rest.slice(1) : rest
+      const isNext = after !== '' && matches(letter, after.slice(0, 1))
+      return [
+        ...(rest.startsWith('*') ? [rest] : []),
+        ...(isNext ? [after.slice(1)] : []),
+      ]
+    })
+  }
+  return [...new Set(rests)]
 }
 
 /**
  * OpenCode asks about each program a command line starts, but not about a
  * line that starts none, such as `> notes.txt`, which empties that file.
  * Unless a program is plain to see, one that does nothing is put in front.
+ * Where that is not possible the command is refused; the agent reads why.
  */
-function askableCommand(command: string): string {
+function askableCommand(command: string, shell?: string): string {
+  // PowerShell takes these only at the very beginning.
+  if (/^\s*(?:\[[^\]]*\]\s*)*(?:param\s*\(|using\s+[a-z])/i.test(command)) {
+    throw new Error(SCRIPT_HEAD_MESSAGE)
+  }
   const folder = String.raw`(?:'[^'\n]*'|"[^"$\x60\\\n]*"|[^\s;&|<>\x60$()'"]+)`
   const onlyMoves = new RegExp(
     `^\\s*(?:cd|pushd|popd)(?:[ \\t]+${folder})?\\s*$`,
@@ -308,7 +347,24 @@ function askableCommand(command: string): string {
   if (first && /[a-z]/i.test(first) && !NO_PROGRAM.has(first.toLowerCase())) {
     return command
   }
-  return `${process.platform === 'win32' ? 'echo "";' : 'true;'} ${command}`
+  if (process.platform !== 'win32') return `true; ${command}`
+  // It would only print the rest: a ";" ends nothing there.
+  if (isCmd(shell)) throw new Error(NO_PROGRAM_MESSAGE)
+  return `echo ""; ${command}`
+}
+
+/** Whether OpenCode 1 runs commands with Windows' cmd.exe. */
+function isCmd(shell = process.env.SHELL): boolean {
+  const name = win32.parse(shell ?? '').name.toLowerCase()
+  if (name === 'cmd') return true
+  if (/^(?:bash|dash|ksh|sh|zsh|pwsh|powershell)$/.test(name)) return false
+  // Otherwise it takes PowerShell, and cmd.exe only without one.
+  const folders = (process.env.PATH ?? '').split(';')
+  return !folders.some((folder) =>
+    ['pwsh.exe', 'powershell.exe'].some((file) =>
+      existsSync(win32.join(folder, file)),
+    ),
+  )
 }
 
 /** Words of the shell itself, which OpenCode does not count as a program. */
