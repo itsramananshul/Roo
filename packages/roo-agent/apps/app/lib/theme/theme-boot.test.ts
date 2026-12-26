@@ -1,5 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
+import { applyAppearance } from './appearance'
 
 const scope = globalThis as unknown as Record<string, unknown>
 const replaced = [
@@ -13,6 +14,7 @@ const before = new Map(replaced.map((name) => [name, scope[name]]))
 
 let remembered: string | null = null
 let saved: Record<string, unknown> = {}
+let read: () => Promise<Record<string, unknown>>
 let browserIsDark = false
 let computerIsDark: string | null = null
 
@@ -25,7 +27,8 @@ beforeEach(() => {
     getItem: (key: string) =>
       key === 'roo-computer-is-dark' ? computerIsDark : remembered,
   }
-  scope.chrome = { storage: { local: { get: async () => saved } } }
+  read = async () => saved
+  scope.chrome = { storage: { local: { get: () => read() } } }
   scope.defineUnlistedScript = (main: () => void) => main
   remembered = null
   saved = {}
@@ -46,6 +49,20 @@ async function boot() {
   ;(script as unknown as () => void)()
 }
 const pageClasses = () => [...document.documentElement.classList].sort()
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/** Extension storage that answers only when told to. */
+function holdRead() {
+  let answer = () => {}
+  read = () =>
+    new Promise((resolve) => {
+      answer = () => resolve(saved)
+    })
+  return async () => {
+    answer()
+    await settle()
+  }
+}
 
 describe('theme-boot', () => {
   it('shows the remembered mode and look without waiting', async () => {
@@ -88,6 +105,36 @@ describe('theme-boot', () => {
     saved = { theme: 'purple' }
     await boot()
     await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(pageClasses()).toEqual(['light', 'roo-dark-glow', 'roo-light-glow'])
+  })
+
+  it('leaves a page alone that got its look before the late answer', async () => {
+    // No copy either: it can't be written when localStorage is broken or full.
+    saved = { theme: 'light' }
+    const answer = holdRead()
+    await boot()
+    applyAppearance(
+      document.documentElement,
+      { theme: 'dark', darkLook: 'black', lightLook: 'glow' },
+      'dark',
+    )
+    await answer()
+    expect(pageClasses()).toEqual(['dark', 'roo-dark-black', 'roo-light-glow'])
+    expect(document.documentElement.style.colorScheme).toBe('dark')
+  })
+
+  it('prefers a choice another window made before the late answer', async () => {
+    saved = { theme: 'light' }
+    const answer = holdRead()
+    await boot()
+    remembered = '{"theme":"dark","darkLook":"black","lightLook":"glow"}'
+    await answer()
+    expect(pageClasses()).toEqual(['dark', 'roo-dark-black', 'roo-light-glow'])
+  })
+
+  it('opens in the default look when nothing is saved', async () => {
+    await boot()
+    await settle()
     expect(pageClasses()).toEqual(['light', 'roo-dark-glow', 'roo-light-glow'])
   })
 })
