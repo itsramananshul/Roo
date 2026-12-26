@@ -94,7 +94,8 @@ export async function writeTempToolOutputBinaryFile(args: {
   return filePath
 }
 
-const MAX_NAMED_ATTEMPTS = 50
+/** Same-named files numbered -2, -3, ... before a unique ending is used. */
+const MAX_NUMBERED_NAMES = 50
 
 /**
  * Writes a user-named deliverable (a document, not a tool dump) into the
@@ -112,10 +113,16 @@ export async function writeNamedToolOutputFile(args: {
   const base =
     sanitizeSegment(args.filename.replace(/\.[a-z0-9]{1,5}$/i, '')) ||
     'document'
-  for (let attempt = 1; attempt <= MAX_NAMED_ATTEMPTS; attempt++) {
-    const name =
-      attempt === 1 ? `${base}.${extension}` : `${base}-${attempt}.${extension}`
-    const filePath = join(outputDir, name)
+  for (let attempt = 1; ; attempt++) {
+    // Nothing clears this folder, so a name used every day runs out of
+    // numbers one day; the document is still saved then.
+    const suffix =
+      attempt === 1
+        ? ''
+        : attempt <= MAX_NUMBERED_NAMES
+          ? `-${attempt}`
+          : `-${Date.now()}-${randomUUID().slice(0, 8)}`
+    const filePath = join(outputDir, `${base}${suffix}.${extension}`)
     try {
       // 'wx' makes the write itself the collision check, so two tools racing
       // for "report.pdf" cannot both win the same name.
@@ -131,5 +138,4 @@ export async function writeNamedToolOutputFile(args: {
     recordBrowserOutputFile(filePath)
     return filePath
   }
-  throw new Error(`Could not allocate an output file for "${base}".`)
 }
