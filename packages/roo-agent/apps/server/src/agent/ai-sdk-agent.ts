@@ -562,9 +562,7 @@ export class AiSdkAgent {
   }
 
   async dispose(): Promise<void> {
-    for (const client of this._mcpClients) {
-      await client.close().catch(() => {})
-    }
+    await Promise.allSettled(this._mcpClients.map((client) => client.close()))
     logger.info('Agent disposed', { conversationId: this.conversationId })
   }
 }
