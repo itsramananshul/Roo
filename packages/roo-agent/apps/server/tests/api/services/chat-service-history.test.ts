@@ -10,6 +10,9 @@
  */
 
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { LanguageModelV3StreamPart } from '@ai-sdk/provider'
 import { createUIMessageStream, ToolLoopAgent, type UIMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -23,6 +26,8 @@ type Script = () => LanguageModelV3StreamPart[]
 let script: Script = () => reply('ok')
 /** Makes a model provider's turn fail while it is being set up. */
 let cannotStart = false
+/** Keeps a model provider's session from being built until this settles. */
+let slowSetup: Promise<void> | undefined
 /** What the model was sent for each reply, in order. */
 const prompts: string[] = []
 /** Keeps a model provider's reply going until its turn is aborted. */
@@ -39,6 +44,7 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
       resolvedConfig: (typeof builtWith)[number]
       drainSteers: () => string[]
     }) => {
+      await slowSetup
       nextStep = input.drainSteers
       builtWith.push(input.resolvedConfig)
       const toolLoopAgent = new ToolLoopAgent({
@@ -93,9 +99,10 @@ const { INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT } = await import(
   '../../../src/agent/message-validation'
 )
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
-const { resolveForkAnchor } = await import(
+const { DbConversationStore, resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
 )
+const { closeDb, initializeDb } = await import('../../../src/lib/db')
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 
@@ -134,6 +141,8 @@ function fixture(
   rows = new Map<string, any>(),
   // biome-ignore lint/suspicious/noExplicitAny: records are inspected loosely
   records = new Map<string, any>(),
+  /** The real store, for what the chat list shows. */
+  store?: InstanceType<typeof DbConversationStore>,
 ) {
   const runs = new ConversationRuns()
   const sessions = new SessionStore()
@@ -169,6 +178,15 @@ function fixture(
         const outcome = acpOutcome
         acpPrompts.push(input.messages)
         if (outcome.busy) throw new AcpAgentSessionBusyError()
+        if (outcome.starting) {
+          await new Promise((_, reject) => {
+            if (outcome.starting === 'until aborted') {
+              input.abortSignal?.addEventListener('abort', () =>
+                reject(input.abortSignal?.reason),
+              )
+            }
+          })
+        }
         const id = crypto.randomUUID()
         return createUIMessageStream<UIMessage>({
           originalMessages: input.messages,
@@ -203,16 +221,18 @@ function fixture(
       warm: async () => {},
       close: async () => true,
     } as never,
-    conversationStore: {
+    conversationStore: (store ?? {
       get: async (id: string) => {
-        if (readFails) throw new Error('database is locked')
+        if (readFails || readsToFail-- > 0) {
+          throw new Error('database is locked')
+        }
         return structuredClone(rows.get(id)) ?? null
       },
       save: async (input: { id: string }) => {
         rows.set(input.id, structuredClone(input))
         return input
       },
-    } as never,
+    }) as never,
     memory: {
       retrieve: async () => undefined,
       learn: async () => {},
@@ -292,12 +312,16 @@ const acpPrompts: UIMessage[][] = []
 
 /** Makes reading a saved conversation fail. */
 let readFails = false
+/** The same, for the next few times only. */
+let readsToFail = 0
 let acpOutcome: {
   text?: string
   error?: string
   hold?: boolean
   /** Keeps the turn going until this settles. */
   until?: Promise<void>
+  /** The CLI hangs while it starts, some even after a Stop. */
+  starting?: 'until aborted' | 'forever'
   /** The CLI is still winding down and refuses the turn. */
   busy?: boolean
 } = {}
@@ -319,7 +343,9 @@ beforeEach(() => {
   prompts.length = 0
   acpPrompts.length = 0
   readFails = false
+  readsToFail = 0
   cannotStart = false
+  slowSetup = undefined
   nativeHold = false
 })
 
@@ -557,6 +583,7 @@ describe('a saved conversation that cannot be read', () => {
     expect(transcript(f.rows.get(id))).toEqual([
       'user: plan my trip',
       'assistant: Plan',
+      'user: and the hotel?',
       'user: thanks',
       'assistant: ok',
     ])
@@ -827,6 +854,7 @@ describe('a CLI agent turn cut short by "steer now"', () => {
     expect(transcript(f.rows.get(id))).toEqual([
       'user: write an essay',
       'assistant: Here is half',
+      'user: make it short',
     ])
     await f.service.stop(id)
     await response.text().catch(() => '')
@@ -1871,54 +1899,56 @@ describe('Try again with a different agent', () => {
     }
   })
 
-  for (const end of ['cut off by an error', 'stopped by the user']) {
-    for (const who of ['another agent', 'the agent it began with']) {
-      it(`tells ${who} what followed a half reply that was ${end}`, async () => {
-        for (const restart of [false, true]) {
-          let f = fixture()
-          const id = crypto.randomUUID()
-          const starts = who === 'another agent' ? f.acp : f.native
-          const isStopped = end === 'stopped by the user'
-          acpOutcome = isStopped
-            ? { text: 'half', hold: true }
-            : { text: 'half', error: 'boom' }
-          nativeHold = isStopped
-          script = isStopped ? () => reply('half').slice(0, 2) : half
-          const first = starts(id, 'SEND-MAIL', { messageId: 'm1' }).then(
-            (sent) => (typeof sent === 'string' ? sent : sent.text()),
-          )
-          await Bun.sleep(30)
-          if (isStopped) await f.service.stop(id)
-          await first.catch(() => undefined)
-          await Bun.sleep(30)
-          nativeHold = false
+  const followed = ['cut off by an error', 'stopped by the user'].flatMap(
+    (end) =>
+      ['another agent', 'the agent it began with'].flatMap((who) =>
+        [false, true].map((restart) => ({ end, who, restart })),
+      ),
+  )
+  for (const { end, who, restart } of followed) {
+    it(`tells ${who} what followed a half reply that was ${end}, restart ${restart}`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      const starts = who === 'another agent' ? f.acp : f.native
+      const isStopped = end === 'stopped by the user'
+      acpOutcome = isStopped
+        ? { text: 'half', hold: true }
+        : { text: 'half', error: 'boom' }
+      nativeHold = isStopped
+      script = isStopped ? () => reply('half').slice(0, 2) : half
+      const first = starts(id, 'SEND-MAIL', { messageId: 'm1' }).then((sent) =>
+        typeof sent === 'string' ? sent : sent.text(),
+      )
+      await Bun.sleep(30)
+      if (isStopped) await f.service.stop(id)
+      await first.catch(() => undefined)
+      await Bun.sleep(30)
+      nativeHold = false
 
-          acpOutcome = { text: 'mail is sent' }
-          await (await f.acp(id, 'go on')).text()
-          if (restart) f = fixture(structuredClone(f.rows))
-          script = () => reply('it was sent')
-          const turns = prompts.length
-          const shown = await f.native(id, 'SEND-MAIL', again)
-          if (prompts.length === turns) {
-            // Nothing is open here, so the panel gets the reply it missed.
-            expect(isStopped && !restart).toBe(true)
-            expect(shown).toContain('mail is sent')
-            continue
-          }
-          const told = JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
-          expect(told).toMatch(
-            /SEND-MAIL.*go on.*It said: mail is sent.*do none of it again/,
-          )
-          expect(told).toContain(
-            who === 'another agent'
-              ? 'The user asked another agent this'
-              : 'The user asked you this before',
-          )
-          expect(told).not.toContain('Nothing is known')
-          expect(told).not.toContain('no reply of its own')
-        }
-      })
-    }
+      acpOutcome = { text: 'mail is sent' }
+      await (await f.acp(id, 'go on')).text()
+      if (restart) f = fixture(structuredClone(f.rows))
+      script = () => reply('it was sent')
+      const turns = prompts.length
+      const shown = await f.native(id, 'SEND-MAIL', again)
+      if (prompts.length === turns) {
+        // Nothing is open here, so the panel gets the reply it missed.
+        expect(isStopped && !restart).toBe(true)
+        expect(shown).toContain('mail is sent')
+        return
+      }
+      const told = JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
+      expect(told).toMatch(
+        /SEND-MAIL.*go on.*It said: mail is sent.*do none of it again/,
+      )
+      expect(told).toContain(
+        who === 'another agent'
+          ? 'The user asked another agent this'
+          : 'The user asked you this before',
+      )
+      expect(told).not.toContain('Nothing is known')
+      expect(told).not.toContain('no reply of its own')
+    })
   }
 
   it('passes on every reply of a long chat, shortened', async () => {
@@ -1985,6 +2015,394 @@ describe('the state of a run whose first turn is being prepared', () => {
       expect(new Set(await Promise.all(seen))).toEqual(new Set([true]))
       const sent = await going
       if (typeof sent !== 'string') await sent.text()
+    })
+  }
+})
+
+describe('a message whose agent never answers', () => {
+  type Fixture = ReturnType<typeof fixture>
+  const PICTURE = 'data:image/png;base64,iVBORw0KGgo='
+  const attachments = [{ mediaType: 'image/png', data: PICTURE }]
+  const again = { messageId: 'm1', retry: true }
+
+  /** Each way a turn ends without a reply. `ends` runs once it is under way. */
+  const cases: {
+    name: string
+    kind: 'acp' | 'native'
+    begin: () => void
+    ends?: (f: Fixture, id: string) => Promise<unknown>
+  }[] = [
+    {
+      name: 'a model provider that fails before any reply',
+      kind: 'native',
+      begin: () => {
+        script = () => [{ type: 'error', error: new Error('invalid api key') }]
+      },
+    },
+    {
+      name: 'a model provider whose turn cannot start',
+      kind: 'native',
+      begin: () => {
+        cannotStart = true
+      },
+    },
+    {
+      name: 'a model provider stopped before any reply',
+      kind: 'native',
+      begin: () => {
+        nativeHold = true
+        script = () => []
+      },
+      ends: (f, id) => f.service.stop(id),
+    },
+    {
+      name: 'a model provider stopped while it is being set up',
+      kind: 'native',
+      begin: () => {
+        slowSetup = new Promise(() => {})
+      },
+      ends: (f, id) => f.service.stop(id),
+    },
+    {
+      name: 'a CLI agent that refuses the turn',
+      kind: 'acp',
+      begin: () => {
+        acpOutcome = { busy: true }
+      },
+    },
+    ...(['until aborted', 'forever'] as const).map((starting) => ({
+      name: `a CLI agent stopped while it starts, hanging ${starting}`,
+      kind: 'acp' as const,
+      begin: () => {
+        acpOutcome = { starting }
+      },
+      ends: (f: Fixture, id: string) => f.service.stop(id),
+    })),
+  ]
+
+  function works() {
+    cannotStart = false
+    slowSetup = undefined
+    nativeHold = false
+    script = () => reply('done')
+    acpOutcome = { text: 'done' }
+  }
+
+  const send = (
+    f: Fixture,
+    kind: 'acp' | 'native',
+    id: string,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    kind === 'native'
+      ? f.native(id, text, extra)
+      : f.acp(id, text, extra).then((sent) => sent.text())
+
+  async function unanswered(
+    each: (typeof cases)[number],
+    f: Fixture,
+    extra: Record<string, unknown> = {},
+  ) {
+    const id = crypto.randomUUID()
+    works()
+    each.begin()
+    void send(f, each.kind, id, 'BOOK-IT', {
+      messageId: 'm1',
+      attachments,
+      ...extra,
+    }).catch(() => undefined)
+    await Bun.sleep(20)
+    await each.ends?.(f, id)
+    await Bun.sleep(20)
+    works()
+    return id
+  }
+
+  const pictures = (messages: UIMessage[]) =>
+    messages
+      .flatMap((each) => each.parts)
+      .filter((part) => part.type === 'file' && part.url === PICTURE)
+
+  for (const each of cases) {
+    it(`stays in the chat with ${each.name}`, async () => {
+      for (const restart of [false, true]) {
+        let f = fixture()
+        const id = await unanswered(each, f)
+        expect(transcript(f.rows.get(id))).toEqual(['user: BOOK-IT'])
+        expect(f.rows.get(id).messages[0].id).toBe('m1')
+        expect(pictures(f.rows.get(id).messages)).toHaveLength(1)
+        const shown = await f.service.getRunSnapshot(id)
+        expect(shown?.status).not.toBe('running')
+        expect(transcript(shown)).toEqual(['user: BOOK-IT'])
+
+        // Try again sends that message, with its picture.
+        if (restart) f = fixture(structuredClone(f.rows))
+        await send(f, each.kind, id, 'BOOK-IT', { ...again, attachments })
+        const done = ['user: BOOK-IT', 'assistant: done']
+        expect(transcript(f.rows.get(id))).toEqual(done)
+        expect(f.rows.get(id).messages[0].id).toBe('m1')
+        expect(pictures(f.rows.get(id).messages)).toHaveLength(1)
+        const sent =
+          each.kind === 'native'
+            ? prompts.at(-1)
+            : JSON.stringify(acpPrompts.at(-1))
+        expect(sent?.split('BOOK-IT')).toHaveLength(2)
+      }
+    })
+
+    it(`stays there when the user goes on after ${each.name}`, async () => {
+      for (const restart of [false, true]) {
+        let f = fixture()
+        const id = await unanswered(each, f)
+        if (restart) f = fixture(structuredClone(f.rows))
+        await send(f, each.kind, id, 'weather?')
+        await send(f, each.kind, id, 'thanks')
+        expect(transcript(f.rows.get(id))).toEqual([
+          'user: BOOK-IT',
+          'user: weather?',
+          'assistant: done',
+          'user: thanks',
+          'assistant: done',
+        ])
+      }
+    })
+
+    it(`stays out of the saved chats in incognito with ${each.name}`, async () => {
+      const f = fixture()
+      await unanswered(each, f, { persist: false })
+      expect(f.rows.size).toBe(0)
+      expect(f.records.size).toBe(0)
+    })
+  }
+
+  it('makes one chat in the list, newest first, however the turn ends', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'chat-list-'))
+    try {
+      const { db } = initializeDb({ dbPath: join(dir, 'test.sqlite') })
+      const store = new DbConversationStore({ db })
+      const start = () => fixture(undefined, undefined, store)
+      const listed = async () =>
+        (await store.list()).map((row) => [row.id, row.lastUserMessage])
+      const shown: [string, string][] = []
+      for (const each of cases) {
+        const id = await unanswered(each, start())
+        shown.unshift([id, 'BOOK-IT'])
+        expect(await listed()).toEqual(shown)
+        expect(transcript((await store.get(id)) ?? undefined)).toEqual([
+          'user: BOOK-IT',
+        ])
+      }
+      // After a restart, Try again moves its chat up and adds none.
+      for (const [index, each] of cases.entries()) {
+        const own = shown[cases.length - 1 - index][0]
+        await send(start(), each.kind, own, 'BOOK-IT', {
+          ...again,
+          attachments,
+        })
+        const rows = await listed()
+        expect(rows).toHaveLength(cases.length)
+        expect(rows[0]).toEqual([own, 'BOOK-IT'])
+        expect(transcript((await store.get(own)) ?? undefined)).toEqual([
+          'user: BOOK-IT',
+          'assistant: done',
+        ])
+      }
+      await unanswered(cases[0], start(), { persist: false })
+      expect(await listed()).toHaveLength(cases.length)
+    } finally {
+      closeDb()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is in the saved chat before the agent is ready', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      f.rows.set(id, {
+        id,
+        targetType: kind === 'native' ? 'browseros' : 'claude',
+        ...(kind === 'acp' && { agentId: AGENT_ID }),
+        messages: [message('user', 'hello'), message('assistant', 'hi')],
+      })
+      slowSetup = new Promise(() => {})
+      acpOutcome = { starting: 'forever' }
+      void send(f, kind, id, 'BOOK-IT', { messageId: 'm1' })
+      await Bun.sleep(20)
+      const all = ['user: hello', 'assistant: hi', 'user: BOOK-IT']
+      expect(transcript(f.rows.get(id))).toEqual(all)
+      await f.service.stop(id)
+      works()
+    }
+  })
+
+  it('goes on after a restart while the agent was starting', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const before = fixture()
+      const id = crypto.randomUUID()
+      const long = `BOOK-IT ${'x'.repeat(5000)} at noon`
+      slowSetup = new Promise(() => {})
+      acpOutcome = { starting: 'forever' }
+      void send(before, kind, id, long, { messageId: 'm1' })
+      await Bun.sleep(20)
+      const f = fixture(
+        structuredClone(before.rows),
+        structuredClone(before.records),
+      )
+      works()
+      const recovery = await f.service.resumeInterruptedRuns(
+        async (stored) => ({ ok: true, request: stored as never }),
+      )
+      await Bun.sleep(30)
+      expect(recovery.resumed).toEqual([id])
+      const typed = f.rows
+        .get(id)
+        .messages.filter((each: UIMessage) => each.role === 'user')
+        .filter((each: UIMessage) => !isServerNote(each))
+      expect(transcript({ messages: typed })).toEqual([`user: ${long}`])
+      // A CLI agent may be sent nothing but the note.
+      if (kind === 'acp') {
+        const sent = JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)
+        expect(sent).toContain('at noon')
+      }
+      await before.service.stop(id)
+    }
+  })
+
+  it('never replaces a chat that cannot be read just then', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const earlier = {
+        id,
+        targetType: kind === 'native' ? 'browseros' : 'claude',
+        ...(kind === 'acp' && { agentId: AGENT_ID }),
+        messages: [message('user', 'hello'), message('assistant', 'hi')],
+      }
+      f.rows.set(id, earlier)
+      slowSetup = new Promise(() => {})
+      acpOutcome = { starting: 'forever' }
+      for (let failing = 1; failing <= 4; failing++) {
+        readsToFail = failing
+        void send(f, kind, id, 'BOOK-IT').catch(() => undefined)
+        await Bun.sleep(5)
+        await f.service.stop(id)
+        await Bun.sleep(5)
+        expect(transcript(f.rows.get(id)).slice(0, 2)).toEqual([
+          'user: hello',
+          'assistant: hi',
+        ])
+      }
+      works()
+    }
+  })
+
+  it('makes no empty chat of a document that nobody read', async () => {
+    const document = [{ mediaType: 'text/plain', data: 'aGVsbG8=' }]
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      slowSetup = new Promise(() => {})
+      acpOutcome = { starting: 'forever' }
+      void send(f, kind, id, '', { attachments: document })
+      await Bun.sleep(20)
+      await f.service.stop(id)
+      await Bun.sleep(20)
+      expect(f.rows.size).toBe(0)
+      works()
+    }
+  })
+
+  it('does not bring back a chat that was deleted while it started', async () => {
+    let ready = () => {}
+    slowSetup = new Promise((resolve) => {
+      ready = resolve
+    })
+    const f = fixture()
+    const id = crypto.randomUUID()
+    void f.native(id, 'BOOK-IT').catch(() => undefined)
+    await Bun.sleep(20)
+    expect(f.rows.size).toBe(1)
+    await f.service.deleteConversation(id)
+    f.rows.delete(id)
+    ready()
+    await Bun.sleep(20)
+    expect(f.rows.size).toBe(0)
+  })
+
+  it('keeps what was queued while the agent was starting', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      slowSetup = new Promise(() => {})
+      acpOutcome = { starting: 'until aborted' }
+      void send(f, kind, id, 'BOOK-IT').catch(() => undefined)
+      await Bun.sleep(20)
+      f.runs.enqueueSteer(id, 'for two')
+      await f.service.stop(id)
+      await Bun.sleep(20)
+      const both = ['user: BOOK-IT', 'user: for two']
+      expect(transcript(f.rows.get(id))).toEqual(both)
+      expect(transcript(await f.service.getRunSnapshot(id))).toEqual(both)
+      works()
+    }
+  })
+})
+
+describe('a restart after another agent took over', () => {
+  for (const kind of ['native', 'acp'] as const) {
+    it(`tells it again what the first one did (${kind})`, async () => {
+      const before = fixture()
+      const id = crypto.randomUUID()
+      const again = { messageId: 'm1', retry: true }
+      const cut: LanguageModelV3StreamPart[] = [
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'found table 7' },
+        { type: 'error', error: new Error('invalid api key') },
+      ]
+      script = () => cut
+      acpOutcome = { text: 'found table 7', error: 'boom' }
+      if (kind === 'native') {
+        await (await before.acp(id, 'BOOK-IT', { messageId: 'm1' })).text()
+      } else {
+        await before.native(id, 'BOOK-IT', { messageId: 'm1' })
+      }
+      script = () => []
+      nativeHold = true
+      acpOutcome = { hold: true }
+      void (
+        kind === 'native'
+          ? before.native(id, 'BOOK-IT', again)
+          : before.acp(id, 'BOOK-IT', again)
+      ).catch(() => undefined)
+      await Bun.sleep(20)
+
+      let rows = before.rows
+      let records = before.records
+      // Told each time, however often Roo restarts.
+      for (const last of [false, true]) {
+        const f = fixture(structuredClone(rows), structuredClone(records))
+        if (last) {
+          nativeHold = false
+          script = () => reply('booked')
+          acpOutcome = { text: 'booked' }
+        }
+        await f.service.resumeInterruptedRuns(async (stored) => ({
+          ok: true,
+          request: stored as never,
+        }))
+        await Bun.sleep(30)
+        const sent =
+          kind === 'native'
+            ? JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
+            : JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)
+        expect(sent).toMatch(/restarted.*It said: found table 7/)
+        rows = f.rows
+        records = f.records
+      }
+      expect(records.size).toBe(0)
+      await before.service.stop(id)
     })
   }
 })

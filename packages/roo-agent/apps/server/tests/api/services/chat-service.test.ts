@@ -1127,15 +1127,19 @@ describe('ChatService history persistence', () => {
 
     expect(conversationStore.get).toHaveBeenCalledWith(conversationId)
     expect(agent.messages[0]?.parts[0]?.text).toBe('earlier')
-    expect(conversationStore.save).toHaveBeenCalledTimes(1)
     const saved = conversationStore.save.mock.calls.at(-1)?.[0] as
-      | { id: string; targetType: string }
+      | { id: string; targetType: string; messages: { role: string }[] }
       | undefined
     expect(saved?.id).toBe(conversationId)
     expect(saved?.targetType).toBe('browseros')
+    expect(saved?.messages.map(({ role }) => role)).toEqual([
+      'user',
+      'user',
+      'assistant',
+    ])
   })
 
-  it('does not persist and drops the dangling user message when a turn errors', async () => {
+  it('keeps the user message when a turn errors', async () => {
     const agent = createFakeAgent()
     agentToReturn = agent
     // The stream errored before any output: onFinish reports the history
@@ -1168,10 +1172,11 @@ describe('ChatService history persistence', () => {
       new AbortController().signal,
     )
 
-    // The errored turn produced no assistant reply, so nothing is persisted:
-    // a cold reload from SQLite stays clean. The in-memory session still holds
-    // the unanswered user message; the guard is persistence, not a session trim.
-    expect(conversationStore.save).not.toHaveBeenCalled()
+    // Nothing answered it, but a reload still shows what the user wrote.
+    const saved = conversationStore.save.mock.calls.at(-1) as unknown as
+      | [{ messages: { role: string }[] }]
+      | undefined
+    expect(saved?.[0].messages.map(({ role }) => role)).toEqual(['user'])
     expect(sessionStore.get(conversationId)).toBeDefined()
   })
 

@@ -251,6 +251,38 @@ export function normalizeMessagesForModel(
   return changed ? normalized : messages
 }
 
+/**
+ * Joins user messages that follow each other. A message that got no reply stays
+ * in the chat, and strict providers (Mistral, chat templates of local models)
+ * refuse two in a row.
+ */
+export function joinUserMessages(messages: ModelMessage[]): ModelMessage[] {
+  const joined: ModelMessage[] = []
+  for (const message of messages) {
+    const last = joined.at(-1)
+    if (
+      last?.role === 'user' &&
+      message.role === 'user' &&
+      !last.providerOptions &&
+      !message.providerOptions
+    ) {
+      joined[joined.length - 1] = {
+        role: 'user',
+        content: [...userParts(last), ...userParts(message)],
+      }
+    } else {
+      joined.push(message)
+    }
+  }
+  return joined.length < messages.length ? joined : messages
+}
+
+function userParts({ content }: UserModelMessage): UserMessagePart[] {
+  return typeof content === 'string'
+    ? [{ type: 'text', text: content }]
+    : content
+}
+
 // The @ai-sdk/openai-compatible serializer re-emits an assistant reasoning part
 // as a top-level `reasoning_content` field on the request. `reasoning_content`
 // is response-only in the chat-completions schema, so strict gateways (Mistral,

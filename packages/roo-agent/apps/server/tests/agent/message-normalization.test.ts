@@ -3,6 +3,7 @@ import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { ModelMessage, ToolResultPart } from 'ai'
 import {
   getMessageNormalizationOptions,
+  joinUserMessages,
   normalizeMessagesForModel,
   stripReasoningFromModelMessages,
 } from '../../src/agent/message-normalization'
@@ -261,6 +262,45 @@ function assistantReasoningPartCount(message: ModelMessage): number {
   }
   return message.content.filter((part) => part.type === 'reasoning').length
 }
+
+describe('joinUserMessages', () => {
+  const image = {
+    type: 'image' as const,
+    image: BASE64,
+    mediaType: 'image/png',
+  }
+
+  test('joins what the user wrote after a message without a reply', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: [{ type: 'text', text: 'one' }, image] },
+      { role: 'user', content: 'two' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'three' },
+    ]
+    expect(joinUserMessages(messages)).toEqual([
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'one' },
+          image,
+          { type: 'text', text: 'two' },
+        ],
+      },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'three' },
+    ])
+    expect(messages).toHaveLength(4)
+  })
+
+  test('leaves a chat alone in which every message got a reply', () => {
+    const messages: ModelMessage[] = [
+      { role: 'user', content: 'one' },
+      { role: 'assistant', content: 'done' },
+      { role: 'user', content: 'two' },
+    ]
+    expect(joinUserMessages(messages)).toBe(messages)
+  })
+})
 
 describe('stripReasoningFromModelMessages', () => {
   // The exact #2921 shape: a mid-run assistant turn carrying GLM reasoning plus

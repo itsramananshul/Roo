@@ -28,6 +28,7 @@ import {
 import { AiSdkAgent, type AiSdkAgentConfig } from '../../agent/ai-sdk-agent'
 import {
   formatAttachmentsForPrompt,
+  isVisionImage,
   prepareAttachments,
   scopeDocumentReads,
 } from '../../agent/attachments'
@@ -174,8 +175,10 @@ import {
   resumesInARow,
   runAbandonedMessage,
   STORED_CUSTOM_MCP_NAMES_KEY,
+  STORED_HAND_OVER_KEY,
   sanitizeRunRequest,
   storedCustomMcpServerNames,
+  storedHandOver,
   type TurnContinuedMetadata,
 } from './run-recovery'
 import {
@@ -230,6 +233,8 @@ interface RunResumption {
   progress: RunProgress
   /** Custom MCP servers the run had, by name; their URLs are not stored. */
   customMcpServerNames: string[]
+  /** What the run was told about another agent's work. */
+  handOver?: string
 }
 
 /**
@@ -330,6 +335,14 @@ export class ChatService {
    * kept until the next turn has picked them up.
    */
   private readonly undeliveredSteers = new Map<string, UIMessage[]>()
+  /** Requests whose message was new, so what has its id is that message. */
+  private readonly newRequests = new WeakSet<HydratedChatRequest>()
+  /** Turns that go on with a goal: nobody typed their message. */
+  private readonly goalTurns = new WeakSet<HydratedChatRequest>()
+  /** What an agent that took over from another one was told, for a restart. */
+  private readonly handOvers = new WeakMap<HydratedChatRequest, string>()
+  /** Chats the user deleted; a late save must not bring them back. */
+  private readonly deletedConversations = new Set<string>()
   /** The agent each conversation was last read or saved for. */
   private readonly historyOwners = new Map<string, string>()
   /**
@@ -566,6 +579,7 @@ export class ChatService {
     let admittedRunId: string | undefined
     // Id of the message that opened the turn in flight.
     let openedBy: string | undefined
+    let isAccepted = false
     // A resumed run is named after what the user asked, not the resume note.
     const userRequest = resumption?.userRequest ?? request.message
 
@@ -599,6 +613,7 @@ export class ChatService {
         this.runTargets.set(request.conversationId, request.target)
         admittedRunId = runId
         onAdmitted?.()
+        this.deletedConversations.delete(request.conversationId)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
         // from; what is recorded for a restart is the mode it runs in.
@@ -606,6 +621,8 @@ export class ChatService {
           this.accessModes.get(request.conversationId) ?? request.accessMode
         // Recorded before any model work, so a restart from here on finds it.
         this.beginRunState(request, isAcp, runId, asked, resumption)
+        isAccepted = true
+        await this.saveSentMessage(request, isAcp, publishTranscript)
         // What a playbook or scheduled task does is recorded per request. A
         // resumed run saw only the end of its task, so it records nothing.
         if (!resumption) actionCacheRecorder.start(request.conversationId)
@@ -649,6 +666,16 @@ export class ChatService {
           .catch(() => undefined)
         if (status === 'failed' && openedBy) {
           this.markReplyCutOff(request, isAcp, openedBy, publish)
+        }
+        // Failed or stopped while the agent was starting.
+        if (
+          status !== 'completed' &&
+          isAccepted &&
+          openedBy === undefined &&
+          publish &&
+          this.isTyped(request)
+        ) {
+          void this.keepUnstartedMessage(request, isAcp, publish)
         }
         if (leftovers.length === 0) return
         void deliverLeftoverMessages({
@@ -778,16 +805,119 @@ export class ChatService {
         }
       }
     }
-    if (!messages || !persistInput) return
+    if (!messages || !persistInput) {
+      // The agent was still starting. The next turn adds them to its history.
+      void this.saveWithoutAgent(request, isAcp, notes, publish)
+      return
+    }
     publish?.(messages)
-    // Same durability rule as a turn: a model provider's history is saved only
-    // when it ends on a reply.
-    if (shouldPersist(request) && (isAcp || endsWithAssistantReply(messages))) {
+    if (shouldPersist(request)) {
       void this.persistConversation({
         ...persistInput,
         messages: [...messages],
       })
     }
+  }
+
+  /** Whether the user wrote the request's message, not the server. */
+  private isTyped(request: HydratedChatRequest): boolean {
+    return !this.internalNotes.has(request) && !this.goalTurns.has(request)
+  }
+
+  /** The request's message as the chat shows it, with its pictures. */
+  private async sentMessage(request: HydratedChatRequest): Promise<UIMessage> {
+    const { images } = await prepareAttachments(
+      (request.attachments ?? []).filter(isVisionImage),
+      { imagesSupported: request.supportsImages !== false },
+    )
+    return {
+      id: request.messageId ?? crypto.randomUUID(),
+      role: 'user',
+      ...this.messageMetadata(request),
+      parts: [
+        { type: 'text', text: request.message },
+        ...images.map((image) => ({
+          type: 'file' as const,
+          mediaType: image.mediaType,
+          url: image.dataUrl,
+          filename: image.name,
+        })),
+      ],
+    }
+  }
+
+  /**
+   * Saves a message as soon as it is accepted. The agent may take long to
+   * start, or never do, and what the user wrote must not depend on that. The
+   * turn saves it again the way the agent got it.
+   */
+  private async saveSentMessage(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    updateMessages: UpdateMessages,
+  ): Promise<void> {
+    if (!this.isTyped(request)) return
+    const own = await this.readOwnHistory(request, isAcp)
+    if (!own) return
+    const isKnown = this.fullTranscript(request.conversationId, own).some(
+      ({ id }) => id === request.messageId,
+    )
+    if (isKnown) {
+      updateMessages(own)
+      return
+    }
+    this.newRequests.add(request)
+    await this.saveWithoutAgent(
+      request,
+      isAcp,
+      [await this.sentMessage(request)],
+      updateMessages,
+    )
+  }
+
+  /** Saves the message of a turn that begins, before the agent gets it. */
+  private async saveTurnStart(
+    request: HydratedChatRequest,
+    savedAs: Omit<SaveConversationInput, 'messages'>,
+    history: readonly UIMessage[],
+  ): Promise<void> {
+    if (!shouldPersist(request)) return
+    const messages = filterValidMessages([...history])
+    if (messages.at(-1) !== history.at(-1)) return
+    await this.persistConversation({ ...savedAs, messages })
+  }
+
+  /** Adds messages to a chat whose agent is not there to take them. */
+  private async saveWithoutAgent(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    added: readonly UIMessage[],
+    publish: ((messages: UIMessage[]) => boolean) | undefined,
+  ): Promise<void> {
+    const own = await this.readOwnHistory(request, isAcp)
+    // Saving without knowing what is there could erase it.
+    if (!own) return
+    // A message with only a document has nothing the chat can show.
+    const visible = filterValidMessages([...added])
+    const messages = mergeUndeliveredSteers(own, visible)
+    publish?.(messages)
+    if (!shouldPersist(request) || visible.length === 0) return
+    const { conversationId: id, origin, target } = request
+    await this.persistConversation({
+      id,
+      messages: [...messages],
+      targetType: target.type,
+      origin,
+      ...(target.type === 'browseros'
+        ? {
+            providerId: (request as HydratedRooChatRequest).providerId,
+            modelId: (request as HydratedRooChatRequest).model,
+          }
+        : {
+            agentId: target.agentId,
+            modelId: (request as AcpChatRequest).modelId,
+          }),
+    })
   }
 
   /**
@@ -801,12 +931,7 @@ export class ChatService {
     updateMessages: UpdateMessages,
   ): Promise<void> {
     const { conversationId } = request
-    const message: UIMessage = {
-      id: request.messageId ?? crypto.randomUUID(),
-      role: 'user',
-      ...this.messageMetadata(request),
-      parts: [{ type: 'text', text: request.message }],
-    }
+    const message = await this.sentMessage(request)
     const history = this.liveHistory(request, isAcp)
     if (!history) {
       // No agent holds the chat now; the next turn adds it.
@@ -988,6 +1113,7 @@ export class ChatService {
           (next) => {
             current = next
             next.messageId = following.messageId
+            if (!following.fromUser) this.goalTurns.add(next)
             if (following.metadata) {
               this.internalNotes.set(next, {
                 metadata: following.metadata,
@@ -1146,6 +1272,7 @@ export class ChatService {
       // Another agent worked on it, whose part this one is never sent. It
       // needs the pictures and documents too.
       request.message = handOverMessage(all, plan, others)
+      this.handOvers.set(request, request.message)
       return asked
     }
     request.message = continueMessage(plan)
@@ -1163,6 +1290,14 @@ export class ChatService {
     request: HydratedChatRequest,
     isAcp: boolean,
   ): Promise<UIMessage[]> {
+    return (await this.readOwnHistory(request, isAcp)) ?? []
+  }
+
+  /** The same, or undefined when the saved chat cannot be read. */
+  private async readOwnHistory(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+  ): Promise<UIMessage[] | undefined> {
     const { conversationId, target } = request
     const agentId = target.type === 'browseros' ? undefined : target.agentId
     const owner = historyOwner(target.type, agentId)
@@ -1172,10 +1307,12 @@ export class ChatService {
     const live = this.liveHistory(request, isAcp)
     if (live) return live
     if (!shouldPersist(request)) return this.clientHistory(request)
-    const stored = await this.getConversationStore()
-      .get(conversationId)
-      .catch(() => null)
-    return stored ? ownMessages(stored, owner) : []
+    try {
+      const stored = await this.getConversationStore().get(conversationId)
+      return stored ? ownMessages(stored, owner) : []
+    } catch {
+      return undefined
+    }
   }
 
   /**
@@ -1271,7 +1408,13 @@ export class ChatService {
     request: HydratedChatRequest,
     history: UIMessage[],
   ): { history: UIMessage[]; undo: () => void } {
-    const unchanged = { history, undo: () => {} }
+    // It was saved, or kept after a Stop, while its agent was starting.
+    const unchanged = {
+      history: this.newRequests.has(request)
+        ? history.filter((message) => message.id !== request.messageId)
+        : history,
+      undo: () => {},
+    }
     if (!request.retry) return unchanged
     // Once only: a transient error runs this same request again by itself.
     request.retry = undefined
@@ -2012,6 +2155,14 @@ export class ChatService {
     // Publish canonical display history before model work can call loopback MCP
     // or a second panel hydrates this server-owned run.
     updateMessages(session.agent.messages, true)
+    const savedAs = {
+      id: request.conversationId,
+      targetType: 'browseros' as const,
+      origin: request.origin,
+      providerId: agentConfig.providerId,
+      modelId: agentConfig.model,
+    }
+    await this.saveTurnStart(request, savedAs, session.agent.messages)
     // What a mid-turn checkpoint saves before the reply built so far.
     const checkpointBase = [...session.agent.messages]
     let turnSettled = false
@@ -2063,6 +2214,9 @@ export class ChatService {
           const settled = closeUnfinishedToolParts(
             cutOff ? dropEmptyTextParts(turnMessages) : turnMessages,
             cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
+          ).filter(
+            // A turn that failed before any reply still reports one.
+            (message) => message.role === 'user' || !isBlankReply(message),
           )
           const restored = settled.map((message) =>
             message.id === wrappedUserMessageId && message.role === 'user'
@@ -2112,11 +2266,6 @@ export class ChatService {
           }
           updateMessages(session.agent.messages)
 
-          // Only persist a turn that produced an assistant reply. A stream that
-          // errored before any output leaves the history ending on the user
-          // message; persisting that corrupts durable history, because the next
-          // turn reloads it and appends another user message, and the provider
-          // rejects back-to-back user messages.
           const turnCompleted = endsWithAssistantReply(session.agent.messages)
 
           logger.info('Agent execution complete', {
@@ -2125,20 +2274,17 @@ export class ChatService {
             turnCompleted,
           })
 
-          if (shouldPersist(request) && turnCompleted) {
+          if (shouldPersist(request)) {
+            // Without a reply too: what the user wrote must not get lost.
             await this.persistConversation({
-              id: request.conversationId,
+              ...savedAs,
               messages: session.agent.messages,
-              targetType: 'browseros',
-              origin: request.origin,
-              providerId: agentConfig.providerId,
-              modelId: agentConfig.model,
             })
 
             // Durable history now holds this turn, so it is safe to learn from
             // it. Deliberately not awaited: extraction is a model call, and the
             // user's stream is already complete.
-            if (memory) {
+            if (memory && turnCompleted) {
               const assistantMessage = lastAssistantText(session.agent.messages)
               if (assistantMessage) {
                 void this.getMemory().learn({
@@ -2164,20 +2310,23 @@ export class ChatService {
         stream,
         checkpointBase,
         () => turnSettled || abortSignal.aborted,
-        {
-          id: request.conversationId,
-          targetType: 'browseros',
-          origin: request.origin,
-          providerId: agentConfig.providerId,
-          modelId: agentConfig.model,
-        },
+        savedAs,
       )
     } catch (error) {
-      retried.undo()
-      session.agent.messages = historyBeforeTurn
-      updateMessages(historyBeforeTurn)
+      // What the user wrote stays, for Try again.
+      if (!this.isTyped(request)) {
+        retried.undo()
+        session.agent.messages = historyBeforeTurn
+        updateMessages(historyBeforeTurn)
+      }
       throw error
     }
+  }
+
+  /** Ends all work in a chat that the user deletes, and what it saves. */
+  async deleteConversation(conversationId: string): Promise<void> {
+    this.deletedConversations.add(conversationId)
+    await this.deleteSession(conversationId)
   }
 
   async deleteSession(
@@ -2390,10 +2539,9 @@ export class ChatService {
         }
         updateMessages(history)
 
-        // An incognito turn never reaches SQLite. Unlike on the LLM path above,
-        // a turn that failed before any reply is saved too: a CLI agent takes
-        // two user messages in a row, and what the user typed is not lost. So
-        // is a turn cut short by "steer now", before the next one ends.
+        // An incognito turn never reaches SQLite. A turn that failed before any
+        // reply is saved too, so what the user typed is not lost. So is a turn
+        // cut short by "steer now", before the next one ends.
         if (shouldPersist(request)) {
           await this.persistConversation({
             id: request.conversationId,
@@ -2421,6 +2569,14 @@ export class ChatService {
     // The run already authorizes this conversation before ACP stream setup;
     // publish display history before the persistent process can call MCP.
     updateMessages(history, true)
+    const savedAs = {
+      id: request.conversationId,
+      targetType: agent.type,
+      origin: request.origin,
+      agentId: agent.id,
+      modelId: streamInput.agent.modelId,
+    }
+    await this.saveTurnStart(request, savedAs, history)
     let stream: ReadableStream<UIMessageChunk>
     try {
       stream = this.withStepCheckpoints(
@@ -2428,18 +2584,15 @@ export class ChatService {
         await this.getAcpRuntime().stream(streamInput),
         checkpointBase,
         () => turnSettled || abortSignal.aborted,
-        {
-          id: request.conversationId,
-          targetType: agent.type,
-          origin: request.origin,
-          agentId: agent.id,
-          modelId: streamInput.agent.modelId,
-        },
+        savedAs,
       )
     } catch (error) {
-      retried.undo()
-      history.splice(0, history.length, ...historyBeforeTurn)
-      updateMessages(history)
+      // What the user wrote stays, for Try again.
+      if (!this.isTyped(request)) {
+        retried.undo()
+        history.splice(0, history.length, ...historyBeforeTurn)
+        updateMessages(history)
+      }
       if (error instanceof AcpAgentSessionBusyError) {
         throw new ChatRequestError(
           Response.json(
@@ -2509,6 +2662,7 @@ export class ChatService {
     // Something may have been queued while the run was being prepared.
     recorded.progress = this.withRunMessages(request.conversationId, progress)
     const names = resumption?.customMcpServerNames ?? []
+    const handOver = resumption?.handOver ?? this.handOvers.get(request)
     void this.getRunStates()
       .begin({
         conversationId: request.conversationId,
@@ -2520,6 +2674,7 @@ export class ChatService {
           // What a resume looks for in the saved history is the user's message.
           messageId: resumption?.requestId ?? asked.id,
           ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
+          ...(handOver && { [STORED_HAND_OVER_KEY]: handOver }),
         },
         progress: recorded.progress,
         resumeCount: resumption?.resumeCount ?? 0,
@@ -2836,6 +2991,7 @@ export class ChatService {
       })
       const added = record.progress.messages ?? []
       const current = requestInProgress(record)
+      const handOver = storedHandOver(record.request)
       const requestSaved =
         (await this.saveRunMessages(record)) ||
         (await this.isRequestSaved(record))
@@ -2843,8 +2999,10 @@ export class ChatService {
         hydrated.request,
         resumeAfterRestartMessage(current.text, {
           droppedCustomMcpServers: customMcpServerNames,
-          requestUnsaved: !requestSaved || current.isLater,
+          // Saved with the chat, but the agent may never have been given it.
+          fullRequest: current.isLater || !requestInHistory(record.progress),
           added: current.added,
+          handOver: current.isLater ? undefined : handOver,
         }),
         browserContextForResume(hydrated.request.browserContext, pages),
       )
@@ -2880,6 +3038,7 @@ export class ChatService {
             lastStepAt: Date.now(),
           },
           customMcpServerNames,
+          handOver,
         })
         result.resumed.push(record.conversationId)
         logger.info('Resumed a run interrupted by a restart', {
@@ -3125,6 +3284,7 @@ export class ChatService {
       // Saving now could erase what is there; the next save has this turn too.
       return
     }
+    if (this.deletedConversations.has(input.id)) return
     const { messages: _messages, ...savedAs } = input
     this.savedAs.set(input.id, savedAs)
     try {
@@ -3155,7 +3315,11 @@ export class ChatService {
       // Only reuse what this agent saved; the in-memory key is agent-scoped, so
       // a shared conversationId must not cross agents.
       const own = stored ? ownMessages(stored, agentId) : []
-      if (own.length > 0) return closeUnfinishedToolParts(own)
+      // The message sent now does not make it a chat the client knows better.
+      const isOnlyNew =
+        this.newRequests.has(request) &&
+        own.every((message) => message.id === request.messageId)
+      if (!isOnlyNew) return closeUnfinishedToolParts(own)
     } catch (error) {
       logger.warn('Failed to load ACP display history', {
         conversationId: request.conversationId,
