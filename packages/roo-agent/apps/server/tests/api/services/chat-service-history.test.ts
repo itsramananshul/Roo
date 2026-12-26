@@ -3342,6 +3342,41 @@ describe('a message that got no answer, told to its agent later', () => {
     })
   }
 
+  for (const restart of [false, true]) {
+    for (const which of ['1', '2']) {
+      const when = restart ? ' after a restart' : ''
+      it(`is passed on to a model provider that Try again of message ${which} goes to${when}`, async () => {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        await sendTo(f, 'acp', id, 'hello')
+        await refused(f, id, 'FIRST', { messageId: 'm1' })
+        await refused(f, id, 'SECOND', { messageId: 'm2' })
+        if (restart) f = again(f)
+        await sendTo(f, 'native', id, which === '1' ? 'FIRST' : 'SECOND', {
+          messageId: `m${which}`,
+          retry: true,
+        })
+        expect(heard('native')).toMatch(/FIRST.*SECOND/)
+        expect(count(heard('native'), 'FIRST')).toBe(1)
+        expect(count(heard('native'), 'SECOND')).toBe(1)
+        const all = transcript(f.rows.get(id))
+        expect(all.slice(-3)).toEqual([
+          'user: FIRST',
+          'user: SECOND',
+          expect.stringContaining('assistant: '),
+        ])
+        expect(all).toHaveLength(5)
+
+        // Neither of them has the work done again.
+        await sendTo(f, 'native', id, 'weather?')
+        expect(heard('native')).not.toContain(REFUSED)
+        await sendTo(f, 'acp', id, 'thanks')
+        expect(heard('acp')).not.toMatch(/FIRST|SECOND/)
+        expect(transcript(f.rows.get(id)).slice(0, 5)).toEqual(all)
+      })
+    }
+  }
+
   it('says of a refused message that was then stopped that it was', async () => {
     const f = fixture()
     const id = crypto.randomUUID()

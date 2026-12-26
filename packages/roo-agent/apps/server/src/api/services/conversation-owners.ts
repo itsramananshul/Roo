@@ -45,6 +45,14 @@ export function withSavedBy(stored: SavedConversation): UIMessage[] {
   )
 }
 
+/** A message that another agent takes over as its own. */
+export function withoutSavedBy(message: UIMessage): UIMessage {
+  const { savedBy: _owner, ...metadata } = (message.metadata ?? {}) as {
+    savedBy?: string
+  }
+  return { ...message, metadata }
+}
+
 /** The saved messages of one agent. */
 export function ownMessages(
   stored: SavedConversation,

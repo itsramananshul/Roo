@@ -143,6 +143,7 @@ import {
   historyOwner,
   ownMessages,
   savedBy,
+  withoutSavedBy,
   withSavedBy,
 } from './conversation-owners'
 import {
@@ -1140,10 +1141,55 @@ export class ChatService {
   }
 
   /** Hands pending undelivered notes to the turn that is starting. */
-  private takeUndeliveredSteers(conversationId: string): UIMessage[] {
+  private takeUndeliveredSteers(
+    request: HydratedChatRequest,
+    own: UIMessage[],
+  ): UIMessage[] {
+    const { conversationId } = request
     const pending = this.undeliveredSteers.get(conversationId) ?? []
     this.undeliveredSteers.delete(conversationId)
-    return pending
+    if (!request.retry) return pending
+    const known = new Set([...own, ...pending].map((message) => message.id))
+    return [
+      ...this.refusedByOthers(conversationId, own).filter(
+        (message) => !known.has(message.id),
+      ),
+      ...pending,
+    ]
+  }
+
+  /**
+   * Messages at the end of a chat that another agent refused. Nobody was given
+   * them, so the agent that Try again goes to gets them all, not only the last.
+   */
+  private refusedByOthers(
+    conversationId: string,
+    own: UIMessage[],
+  ): UIMessage[] {
+    const all = this.fullTranscript(conversationId, own)
+    return all
+      .slice(all.findLastIndex(isAnswer) + 1)
+      .filter(isRefused)
+      .map(withoutSavedBy)
+  }
+
+  /**
+   * An agent's history without the messages it refused and another agent has
+   * answered since, or it would do them a second time.
+   */
+  private withoutPassedOn(
+    conversationId: string,
+    own: UIMessage[],
+  ): UIMessage[] {
+    const all = this.fullTranscript(conversationId, own)
+    const answered = new Set(
+      all.slice(0, all.findLastIndex(isAnswer) + 1).map(({ id }) => id),
+    )
+    const lastAnswer = own.findLastIndex(isAnswer)
+    return own.filter(
+      (message, index) =>
+        index < lastAnswer || !isRefused(message) || !answered.has(message.id),
+    )
   }
 
   /**
@@ -2326,8 +2372,8 @@ export class ChatService {
     // so one is closed here before the turn starts.
     session.agent.messages = closeUnfinishedToolParts(
       mergeUndeliveredSteers(
-        session.agent.messages,
-        this.takeUndeliveredSteers(request.conversationId),
+        this.withoutPassedOn(request.conversationId, session.agent.messages),
+        this.takeUndeliveredSteers(request, session.agent.messages),
       ),
     )
     const historyBeforeTurn = session.agent.messages
@@ -2719,8 +2765,8 @@ export class ChatService {
     // Instructions an earlier stopped run never delivered join the history
     // before this turn's message. In place: other closures hold this array.
     const withNotes = mergeUndeliveredSteers(
-      history,
-      this.takeUndeliveredSteers(request.conversationId),
+      this.withoutPassedOn(request.conversationId, history),
+      this.takeUndeliveredSteers(request, history),
     )
     history.splice(0, history.length, ...withNotes)
     const historyBeforeTurn = [...history]
@@ -3983,6 +4029,10 @@ async function insist<T>(attempt: () => Promise<T>): Promise<T> {
     }
   }
   return await attempt()
+}
+
+function isRefused(message: UIMessage): boolean {
+  return unansweredReason(message) === 'refusedBeforeStart'
 }
 
 /** The names of the files a request brings, for a note about it. */
