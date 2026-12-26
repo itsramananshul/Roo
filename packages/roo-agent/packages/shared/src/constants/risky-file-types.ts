@@ -5,36 +5,51 @@
  */
 
 /**
- * File types that may be harmful: programs, installers, scripts, and files
- * that start one when opened.
- *
- * This is Chromium's own list, components/safe_browsing/content/resources/
- * download_file_types.asciipb at 155.0.8059.26 (BSD, The Chromium Authors):
- * every type it does not call NOT_DANGEROUS on Windows or on macOS. Both
- * platforms count on both, because a file is often passed on. Update it from
- * there rather than by hand.
+ * The endings of files that can run or install something when they are opened,
+ * on Windows or on macOS; files that only hold data or settings are not here.
  */
 const RISKY_EXTENSIONS: ReadonlySet<string> = new Set(
-  `
-  accda accdb accde accdr action ad ade adp app applescript application
-  appref-ms appx appxbundle as asp asx atloc bas bash bat bgi caction cdr
-  cer cfg chi chm class cmd com command configprofile cpgz cpi cpl crt crx
-  csh dart dc42 definition der diagcab diagcfg diagpkg diskcopy42 dll dmg
-  dmgpart drv dvdr dylib efi eml exe fileloc fon ftploc fxp gadget grp hlp
-  hta htt img imgpart inetloc inf ini ins internetconnect inx iqy isp isu
-  jar jnlp job js jse ksh library-ms lnk local mad maf mag mam manifest maq
-  mar mas mat mau mav maw mda mdb mde mdt mdw mdz mht mhtml mmc mobileconfig
-  mof mpkg msc msg msh msh1 msh1xml msh2 msh2xml mshxml msi msix msixbundle
-  msp mst ndif networkconnect ocx ops osas osax oxt paf partial pax pcd pif
-  pkg pl plg prf prg ps1 ps1xml ps2 ps2xml psc1 psc2 psm1 pst py pyc pyd pyo
-  pyw pyz pyzw rb reg rels rgs scf scpt scptd scr sct search-ms seplugin
-  service settingcontent-ms sh shar shb shs slk smi sparsebundle sparseimage
-  spl swf sys tcsh toast u3p udif url vb vbe vbs vbscript vdx vsd vsdm vsdx
-  vsmacros vss vssm vssx vst vstm vstx vsw vsx vtx webloc website wflow
-  workflow ws wsc wsf wsh xbap xip xll xml xnk xrm-ms xsd xsl
-  `
-    .trim()
-    .split(/\s+/),
+  [
+    // Programs and parts of them
+    `
+    app application class com cpl dll drv dylib efi exe fxp gadget jar jnlp
+    ocx osax paf pif prg scr swf sys u3p xbap
+    `,
+    // Installers, updates and add-ons
+    `
+    appinstaller appx appxbundle crx inf inx isu mpkg msi msix msixbundle msp
+    mst msu oxt pkg ppkg rgs seplugin xll
+    `,
+    // Scripts and automations
+    `
+    action applescript bas bash bat bgi caction cdxml chm cjs cmd command csh
+    definition diagcab diagcfg diagpkg hlp hta htt job js jse ksh mjs mof msh
+    msh1 msh1xml msh2 msh2xml mshxml osas pl ps1 ps1xml ps2 ps2xml psc1 psc2
+    psm1 py pyc pyd pyo pyw pyz pyzw rb reg scpt scptd sct service sh shar
+    shortcut tcsh terminal tool vb vbe vbs vbscript wflow workflow ws wsb wsc
+    wsf wsh zsh
+    `,
+    // Shortcuts, which open something else
+    `
+    appref-ms atloc fileloc ftploc inetloc library-ms lnk mad maf mag mam maq
+    mar mas mau mav maw mmc msc rdp scf search-ms settingcontent-ms shb shs
+    url webloc website xnk
+    `,
+    // Certificates and system profiles
+    `
+    cer configprofile crt der mobileconfig p12 p7b pfx spc
+    `,
+    // Office files that carry macros or commands
+    `
+    accda accdb accde accdr ade adp docm dotm iqy mda mdb mde potm ppam ppsm
+    pptm sldm slk vsmacros xla xlam xlsb xlsm xltm
+    `,
+    // Disk images
+    `
+    dc42 diskcopy42 dmg dmgpart dvdr img imgpart iso ndif smi
+    sparsebundle sparseimage toast udif vhd vhdx
+    `,
+  ].flatMap((group) => group.trim().split(/\s+/)),
 )
 
 /** Invisible and direction-changing characters that can disguise a name. */
