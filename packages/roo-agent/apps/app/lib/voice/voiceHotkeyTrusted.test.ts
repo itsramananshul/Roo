@@ -25,7 +25,11 @@ scope.window = {
     listeners.set(type, listener),
   removeEventListener: () => {},
 }
-scope.document = { addEventListener: () => {} }
+scope.document = {
+  visibilityState: 'hidden',
+  addEventListener: (type: string, listener: Listener) =>
+    listeners.set(type, listener),
+}
 scope.defineContentScript = (definition: unknown) => definition
 afterAll(() => {
   Object.assign(scope, before)
@@ -56,4 +60,17 @@ it('listens to the keyboard, not to keys the page makes up', async () => {
   expect(sent).toEqual(['down'])
   key('keyup', true)
   expect(sent).toEqual(['down', 'up'])
+})
+
+it('goes on when the page makes up a loss of focus during a real press', () => {
+  sent.length = 0
+  key('keydown', true)
+  listeners.get('blur')?.({ isTrusted: false })
+  listeners.get('visibilitychange')?.({ isTrusted: false })
+  expect(sent).toEqual(['down'])
+
+  listeners.get('blur')?.({ isTrusted: true })
+  key('keydown', true)
+  listeners.get('visibilitychange')?.({ isTrusted: true })
+  expect(sent).toEqual(['down', 'blur', 'down', 'blur'])
 })

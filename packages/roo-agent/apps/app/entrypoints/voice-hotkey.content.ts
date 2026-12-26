@@ -56,8 +56,8 @@ export default defineContentScript({
       if (tracker.setShortcut(settings.shortcut) === 'release') send('cancel')
     })
 
-    // Only real key presses count. The page can dispatch made-up ones, and
-    // must not be able to turn the microphone on with them.
+    // Only real events count. The page can dispatch made-up ones, and must not
+    // be able to turn the microphone on or off with them.
     const onKeyDown = (event: KeyboardEvent) => {
       if (!event.isTrusted) return
       if (!settings.shortcutEnabled) return
@@ -95,7 +95,8 @@ export default defineContentScript({
       send('cancel')
     }
 
-    const onBlur = () => {
+    const onBlur = (event: Event) => {
+      if (!event.isTrusted) return
       // The panel this press opened may be what took focus; it decides.
       if (tracker.reset() !== 'release') return
       send('blur')
@@ -105,8 +106,8 @@ export default defineContentScript({
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
     window.addEventListener('blur', onBlur)
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') onBlur()
+    document.addEventListener('visibilitychange', (event) => {
+      if (document.visibilityState === 'hidden') onBlur(event)
     })
   },
 })
