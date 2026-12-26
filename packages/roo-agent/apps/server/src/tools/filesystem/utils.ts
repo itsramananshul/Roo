@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs'
 import { lstat, readdir, realpath } from 'node:fs/promises'
-import { join, relative } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
 import { isPathInside } from './path-boundary'
@@ -331,6 +331,30 @@ export function runFilesystemTool(
     })
     return { text: errorText, isError: true }
   })
+}
+
+/** The last write of each workspace that is still running or waiting. */
+const lastWrites = new Map<string, Promise<unknown>>()
+
+/**
+ * Like `runFilesystemTool`, for tools that change files: one at a time per
+ * workspace, in the order they were called. A model sends several edits of one
+ * file together, and each one reads the file before it writes it, so without a
+ * turn the last to finish undoes the others.
+ */
+export function runFilesystemWrite(
+  toolName: string,
+  cwd: string,
+  fn: () => Promise<FilesystemToolResult>,
+): Promise<FilesystemToolResult> {
+  const workspace = resolve(cwd)
+  const previous = lastWrites.get(workspace) ?? Promise.resolve()
+  const result = previous.then(() => runFilesystemTool(toolName, fn))
+  lastWrites.set(workspace, result)
+  void result.finally(() => {
+    if (lastWrites.get(workspace) === result) lastWrites.delete(workspace)
+  })
+  return result
 }
 
 export function stripBom(content: string): {
