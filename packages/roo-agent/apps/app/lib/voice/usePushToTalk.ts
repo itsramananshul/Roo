@@ -318,6 +318,9 @@ export function usePushToTalk({
     let tabId: number | undefined
     let lastSeq = -1
     let disposed = false
+    // Nothing follows a `blur` from the page, so it would stay pending and
+    // start another recording when this panel or its message box reopens.
+    const markBlurHandled = () => void pushToTalkSignalStorage.setValue(null)
     const apply = (signal: PushToTalkSignal | null) => {
       if (!signal || signal.tabId !== tabId || signal.seq === lastSeq) return
       lastSeq = signal.seq
@@ -329,10 +332,11 @@ export function usePushToTalk({
       if (signal.phase === 'cancel') {
         dispatchRef.current({ type: 'hotkeyInterrupt' })
       }
-      // Focus here means this panel took it mid-hold; the key's release
-      // arrives as a keyup in this document instead.
-      if (signal.phase === 'blur' && !document.hasFocus()) {
-        dispatchRef.current({ type: 'blur' })
+      if (signal.phase === 'blur') {
+        markBlurHandled()
+        // Focus here means this panel took it mid-hold; the key's release
+        // arrives as a keyup in this document instead.
+        if (!document.hasFocus()) dispatchRef.current({ type: 'blur' })
       }
     }
     const unwatch = pushToTalkSignalStorage.watch(apply)
@@ -340,16 +344,20 @@ export function usePushToTalk({
       if (disposed) return
       tabId = resolved
       const pending = await pushToTalkSignalStorage.getValue()
-      const fresh =
-        pending && Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
+      if (disposed || !pending || pending.tabId !== tabId) return
+      // A newer signal came in meanwhile and has been applied.
+      if (pending.seq <= lastSeq) return
+      const fresh = Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
       if (fresh && pending.phase === 'down') {
         apply(pending)
-      } else if (fresh && pending.phase === 'blur' && document.hasFocus()) {
+        return
+      }
+      lastSeq = pending.seq
+      if (pending.phase !== 'blur') return
+      markBlurHandled()
+      if (fresh && document.hasFocus()) {
         // Opened by the press and took focus from the page, key still held.
-        lastSeq = pending.seq
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
-      } else if (pending) {
-        lastSeq = pending.seq
       }
     })
     return () => {
