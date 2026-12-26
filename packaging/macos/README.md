@@ -168,6 +168,12 @@ extension catalog URL blanked, and the upstream telemetry hosts mapped to
 the setup page while nothing is configured, and stops the server when the
 browser closes.
 
+After an update, the updater leaves an empty `restore-tabs-once` file in
+`profile/`. The next start deletes it and passes `--roo-restore-tabs-once`, so
+the open windows and tabs come back whatever **On startup** says. The switch is
+part of the browser: with `ROO_PREBUILT_BROWSER_APP` or the upstream DMG, use a
+browser built with it, because an older one ignores it.
+
 ## Updating the browser build
 
 The browser version is pinned at the top of `build-macos.sh` (`BROWSER_VERSION`)

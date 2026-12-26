@@ -5,8 +5,8 @@
 // are replaced by scripts that only write down the call, so nothing appears on
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -19,6 +19,7 @@ import { appendFileSync, existsSync, readFileSync, readlinkSync, rmSync, symlink
 import { createServer } from 'node:http'
 const [role, , ...args] = process.argv.slice(2)
 const note = text => appendFileSync(process.env.FAKE_LOG, role + ' ' + process.pid + ' ' + text + '\n')
+if (role === 'browser') note('args ' + JSON.stringify(args))
 const option = name => args.find(arg => arg.startsWith(name + '='))?.slice(name.length + 1)
 if (role === 'server' && process.env.SERVER_FAILS_UNTIL && !existsSync(process.env.SERVER_FAILS_UNTIL)) {
   note('failed')
@@ -199,6 +200,52 @@ class Roo {
     return readFileSync(path.join(this.data, 'logs/launcher.log'), 'utf8')
   }
 
+  /** The arguments of every browser started so far. */
+  starts() {
+    return this.events('browser').filter(event => event.text.startsWith('args '))
+      .map(event => JSON.parse(event.text.slice(5)))
+  }
+
+  /** Whether each browser started so far was told to bring the tabs back. */
+  restores() {
+    return this.starts().map(args => args.includes('--roo-restore-tabs-once'))
+  }
+
+  async quitAndWait() {
+    await this.quitBrowser()
+    await until('the launcher to finish', () => this.launchers.every(child => !isAlive(child.pid)))
+  }
+
+  get marker() { return path.join(this.data, 'profile/restore-tabs-once') }
+
+  /** What the updater leaves behind once Roo has stopped. */
+  leaveMarker() {
+    mkdirSync(path.dirname(this.marker), { recursive: true })
+    writeFileSync(this.marker, '')
+  }
+
+  /** Something that looks like the running update helper; ends after `seconds`. */
+  startHelper(seconds) {
+    const helper = path.join(this.data, 'updates/roo-install-helper.sh')
+    mkdirSync(path.dirname(helper), { recursive: true })
+    this.script(helper, `/bin/sleep ${seconds}\n:`)
+    const child = spawn('/bin/bash', [helper], { stdio: 'ignore', detached: true })
+    this.launchers.push(child)
+    return child
+  }
+
+  /** The updater's word that Roo may be started while it still runs. */
+  allowOpen() { writeFileSync(path.join(this.data, 'updates/open-allowed'), '') }
+
+  /** The result file of the updater in 0.0.200, which leaves no marker. */
+  leaveResult(result, age = 0) {
+    const file = path.join(this.data, 'updates/last-install.json')
+    mkdirSync(path.dirname(file), { recursive: true })
+    writeFileSync(file, `{"result":"${result}","reason":"installed","at":"2026-12-26T00:00:00Z","target":"/x"}\n`)
+    const time = Date.now() / 1000 - age
+    utimesSync(file, time, time)
+  }
+
   dialogs() {
     return readFileSync(this.calls, 'utf8').split('\n').filter(line => line.startsWith('osascript'))
   }
@@ -229,6 +276,7 @@ class Roo {
   clean() {
     for (const child of this.launchers) if (isAlive(child.pid)) { try { process.kill(-child.pid, 'SIGKILL') } catch {} }
     for (const pid of [...this.alive('browser'), ...this.alive('server')]) { try { process.kill(pid, 'SIGKILL') } catch {} }
+    spawnSync('/usr/bin/chflags', ['-R', 'nouchg', this.data])
     rmSync(this.root, { recursive: true, force: true })
   }
 }
@@ -298,6 +346,8 @@ const cases = {
   },
   async 'the server learns the address of the port Roo moved to'(roo) {
     const other = createServer().listen(roo.ports.server, '127.0.0.1')
+    // Only then is the port taken: a busy test process can get there late.
+    await new Promise((resolve, reject) => other.once('listening', resolve).once('error', reject))
     try {
       roo.open()
       await until('Roo to start', () => roo.healthy(roo.ports.server + 1))
@@ -534,6 +584,156 @@ const cases = {
     await roo.started()
     assert.deepEqual(roo.dialogs(), [])
   },
+  async 'after an update the tabs come back once'(roo) {
+    roo.leaveMarker()
+    roo.open()
+    await roo.started()
+    assert.equal(existsSync(roo.marker), false)
+    await roo.quitAndWait()
+    roo.open()
+    await until('the second browser', () => roo.starts().length === 2)
+    assert.deepEqual(roo.restores(), [true, false])
+  },
+  async 'a normal start does not ask for the tabs'(roo) {
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [false])
+  },
+  async 'a link clicked while the update marker is there opens with the tabs'(roo) {
+    roo.leaveMarker()
+    writeFileSync(path.join(roo.data, '.pending-urls'), 'https://example.com/clicked\n')
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [true])
+    assert.ok(roo.starts()[0].includes('https://example.com/clicked'))
+  },
+  async 'a web app opened first after an update brings the tabs back in a window'(roo) {
+    roo.leaveMarker()
+    roo.openWebApp()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [true])
+    assert.ok(!roo.starts()[0].includes('--no-startup-window'), 'the tabs had no window')
+  },
+  async 'an update marker that cannot be deleted does not restore at every start'(roo) {
+    roo.leaveMarker()
+    assert.equal(spawnSync('/usr/bin/chflags', ['uchg', roo.marker]).status, 0)
+    roo.open()
+    await roo.started()
+    await roo.quitAndWait()
+    roo.open()
+    await until('the second browser', () => roo.starts().length === 2)
+    assert.deepEqual(roo.restores(), [false, false])
+  },
+  async 'a launcher stopped before its browser starts leaves the update marker for the next one'(roo) {
+    // A server left behind keeps the launcher busy before the browser starts.
+    const first = roo.open()
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    roo.leaveMarker()
+    const halfway = roo.open()
+    await until('the launcher to stop the old server', () => roo.events('server').some(event => event.text === 'stopped'))
+    process.kill(halfway.pid, 'SIGKILL')
+    await delay(500)
+    if (roo.starts().length === 1) assert.ok(existsSync(roo.marker))
+    else await roo.quitBrowser()
+    roo.open()
+    await until('Roo to start again', () => roo.starts().length >= 2)
+    assert.equal(roo.restores().filter(Boolean).length, 1)
+  },
+  async 'two launchers started at once after an update open one browser with the tabs'(roo) {
+    roo.leaveMarker()
+    for (let i = 0; i < 4; i++) roo.open()
+    await roo.started()
+    await delay(3000)
+    assert.deepEqual(roo.restores(), [true])
+    assert.equal(roo.alive('server').length, 1)
+  },
+  async 'a launcher that was killed does not keep Roo from starting'(roo) {
+    const first = roo.open()
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    roo.open()
+    await until('Roo to start again', () => roo.alive('browser').length === 1, 5000)
+  },
+  async 'opened while the update runs it waits for the updater to open it'(roo) {
+    writeFileSync(path.join(roo.data, '.pending-urls'), 'https://example.com/clicked\n')
+    const helper = roo.startHelper(60)
+    const early = roo.open()
+    await until('the early launcher to finish', () => !isAlive(early.pid))
+    assert.equal(roo.starts().length, 0)
+    process.kill(-helper.pid, 'SIGKILL')
+    roo.leaveMarker()
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [true])
+    assert.ok(roo.starts()[0].includes('https://example.com/clicked'), 'the clicked link was lost')
+  },
+  async 'opened while the update is still being prepared it starts'(roo) {
+    roo.startHelper(60)
+    roo.allowOpen()
+    roo.open()
+    await until('Roo to start', () => roo.healthy(), 5000)
+  },
+  async 'opened by an update that takes long to end it starts'(roo) {
+    roo.startHelper(60)
+    roo.leaveMarker()
+    roo.open()
+    await delay(1000)
+    assert.equal(roo.starts().length, 0)
+    roo.allowOpen()
+    await until('Roo to start', () => roo.healthy(), 5000)
+    assert.deepEqual(roo.restores(), [true])
+  },
+  async 'after waiting for an update the new launcher is used'(roo) {
+    roo.startHelper(60)
+    roo.open()
+    await delay(1000)
+    const launcher = path.join(roo.resources, 'launch.sh')
+    writeFileSync(launcher + '.new', `#!/bin/bash\necho "new launcher $*" >> "${roo.calls}"\n`)
+    renameSync(launcher + '.new', launcher)
+    roo.allowOpen()
+    await until('the new launcher', () => readFileSync(roo.calls, 'utf8').includes('new launcher --profile-locked'))
+    assert.equal(roo.starts().length, 0)
+  },
+  async 'opened by the update that is just ending it starts'(roo) {
+    // The updater opens Roo as its last step, so it can still be running.
+    roo.startHelper(1)
+    roo.leaveMarker()
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [true])
+  },
+  async 'opened again while an update is being checked it only focuses Roo'(roo) {
+    roo.open()
+    await roo.started()
+    roo.startHelper(60)
+    const second = roo.open()
+    await until('the second launcher to finish', () => !isAlive(second.pid), 3000)
+    assert.match(readFileSync(roo.calls, 'utf8'), /^open .*Browser\.app$/m)
+  },
+  async 'the first start after the 0.0.200 updater brings the tabs back once'(roo) {
+    roo.leaveResult('ok')
+    roo.open()
+    await roo.started()
+    await roo.quitAndWait()
+    roo.open()
+    await until('the second browser', () => roo.starts().length === 2)
+    assert.deepEqual(roo.restores(), [true, false])
+  },
+  async 'an old update result does not bring tabs back in a copy installed by hand'(roo) {
+    roo.leaveResult('ok', 86400)
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [false])
+  },
+  async 'a failed 0.0.200 update result does not bring tabs back'(roo) {
+    roo.leaveResult('failed')
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.restores(), [false])
+  },
 }
 // From before the first launch has started its browser until after its server is up.
 for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
@@ -554,7 +754,15 @@ for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
 assert.equal(process.platform, 'darwin')
 const chosen = Object.entries(cases).filter(([name]) => name.includes(process.argv[2] ?? ''))
 let failed = 0
-await Promise.all(chosen.map(async ([name, run]) => {
+// More at once would make a busy Mac miss the cases' time limits.
+const waiting = [...chosen]
+await Promise.all(Array.from({ length: 8 }, async () => {
+  while (waiting.length > 0) await runCase(...waiting.shift())
+}))
+console.log(`${chosen.length - failed} of ${chosen.length} passed`)
+process.exitCode = failed ? 1 : 0
+
+async function runCase(name, run) {
   const roo = new Roo(await freePorts(), {
     firstRun: name.includes('setup page'),
     updated: name.includes('updated from'),
@@ -569,6 +777,4 @@ await Promise.all(chosen.map(async ([name, run]) => {
   } finally {
     roo.clean()
   }
-}))
-console.log(`${chosen.length - failed} of ${chosen.length} passed`)
-process.exitCode = failed ? 1 : 0
+}
