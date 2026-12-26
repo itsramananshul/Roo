@@ -91,6 +91,8 @@ function fromMessage(message: string): ChatErrorView {
   try {
     const parsed = JSON.parse(message)
     if (parsed?.error?.message) text = parsed.error.message
+    // The agent server's own refusals: {"error": "Unknown agent"}.
+    else if (typeof parsed?.error === 'string') text = parsed.error
   } catch {}
 
   // Extract URL if present
