@@ -17,6 +17,7 @@ import {
   isStaleTargetFailure,
   recoverySnapshotText,
 } from './failure-recovery'
+import { GatedCall, type PageGate, PageGateRefusal } from './page-gate'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
 import {
   type ParkedWorkStore,
@@ -80,6 +81,11 @@ export interface ToolContext {
    * began: a commit action that has not run yet then asks first.
    */
   stricterAccessMode?: () => string | undefined
+  /**
+   * Set by the server in Auto and Manual mode: asks the user before a call
+   * opens or reads Roo's own pages or a local file (page-gate.ts).
+   */
+  pageGate?: PageGate
   /**
    * Where `act` writes down commit actions (place order, pay, send...) before
    * running them, so a retried step cannot do one twice; see action-ledger.ts.
@@ -681,7 +687,7 @@ export async function executeTool(
 
   const args = parsed.data as Record<string, unknown>
   const { session, caller } = ctx
-  if (!caller) return await runTool(def, args, ctx)
+  if (!caller) return await runGated(def, args, ctx)
   if (typeof args.page === 'number' && drivesPage(def, args)) {
     const refusal = await checkTabDrive(session, caller, args.page)
     if (refusal) return errorResult(`${def.name}: ${refusal}`)
@@ -689,7 +695,7 @@ export async function executeTool(
   noteTabUse(session, caller, args)
   const claimPopups = await watchOwnPopups(session, caller, def.name, args)
   try {
-    return await runTool(def, args, {
+    return await runGated(def, args, {
       ...ctx,
       session: claimingSession(session, caller),
     })
@@ -700,15 +706,35 @@ export async function executeTool(
   }
 }
 
-/** Runs an admitted call and builds its reply. */
-async function runTool(
+/** Runs a call the tab rules let through, asking the user first if need be. */
+async function runGated(
   def: ToolDefinition,
   args: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolResult> {
   const midSolve = handoffBlocksCall(ctx.session, def.name, args)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
+  if (!ctx.pageGate) return await runTool(def, args, ctx)
 
+  const gated = new GatedCall(ctx.pageGate, def, args, ctx)
+  try {
+    await gated.begin()
+    return await runTool(def, args, { ...ctx, session: gated.session }, gated)
+  } catch (error) {
+    if (!(error instanceof PageGateRefusal)) throw error
+    return errorResult(`${def.name}: ${error.message}`)
+  } finally {
+    await gated.dispose()
+  }
+}
+
+/** Runs an admitted call and builds its reply. */
+async function runTool(
+  def: ToolDefinition,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+  gated?: GatedCall,
+): Promise<ToolResult> {
   // A repeat of a parked call carries on with that call's response.
   const responseRef = { current: new ToolResponse() }
   let response = responseRef.current
@@ -716,6 +742,8 @@ async function runTool(
   let failure: string | undefined
   try {
     const outcome = await runHandler(def, args, ctx, responseRef)
+    const refusal = await gated?.settle()
+    if (refusal) throw new PageGateRefusal(refusal)
     if ('held' in outcome) return outcome.held
     response = responseRef.current
     const { result } = outcome
@@ -727,6 +755,10 @@ async function runTool(
     throwIfAborted(ctx.signal)
   } catch (err) {
     if (ctx.signal?.aborted || isAbortError(err)) throw err
+    if (err instanceof PageGateRefusal) throw err
+    // A failed call may have left its page there too.
+    const refusal = await gated?.settle()
+    if (refusal) throw new PageGateRefusal(refusal)
     response = responseRef.current
     failure = `${def.name} failed: ${err instanceof Error ? err.message : String(err)}`
     response.error(failure)
@@ -749,6 +781,9 @@ async function runTool(
   }
 
   throwIfAborted(ctx.signal)
+  for (const note of gated?.notes ?? []) {
+    response.text(`The user allowed it and added a note: ${note}`)
+  }
   // The auto-included snapshot or diff reads the page too.
   const built = await raceHold(
     def,

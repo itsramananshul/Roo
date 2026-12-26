@@ -23,6 +23,7 @@ import {
   askUserBroker,
 } from '../../../lib/ask-user/ask-user-broker'
 import { logger } from '../../../lib/logger'
+import { PageAccess } from '../../../lib/page-access/page-access'
 import { shouldLogToolRegistration } from '../../../tools/registration-log-sampling'
 import type {
   ActiveConversationRun,
@@ -60,16 +61,23 @@ export interface BrowserToolLeaseInput {
   outputFileAccess: BrowserOutputFileAccess
   browserContext?: BrowserContext
   source?: string
-  /** The chat's mode; an ACP lease gets a changed one through `updateTurn`. */
+  /**
+   * The chat's mode; an ACP lease gets a changed one through `updateTurn`.
+   * Outside Full access, Roo's own pages and local files need the user's yes
+   * (lib/page-access). Unset means Full access.
+   */
   accessMode?: ChatAccessMode
   /** ACP leases only: the user's latest message, for destructive consent. */
   userRequest?: string
+  /** The folder the user chose for the agent; its files need no yes. */
+  workspaceDir?: string
 }
 
 /** Per-turn facts an ACP lease carries for the server tools. */
 export interface BrowserToolLeaseTurn {
   accessMode?: ChatAccessMode
   userRequest?: string
+  workspaceDir?: string
 }
 
 /**
@@ -148,6 +156,14 @@ export class BrowserMcpModule {
   private readonly tabGroups: Pick<ConversationTabGroups, 'addCreatedPages'>
   /** Leased calls running now, per conversation. */
   private readonly openCalls = new Map<string, number>()
+  /**
+   * What each conversation's user has allowed or attached. Keyed by its
+   * output grants, which outlive a lease rebuilt mid-conversation.
+   */
+  private readonly pageAccess = new WeakMap<
+    BrowserOutputFileAccess,
+    PageAccess
+  >()
 
   constructor(private readonly deps: BrowserMcpModuleDeps) {
     this.tabGroups =
@@ -185,6 +201,7 @@ export class BrowserMcpModule {
       updateTurn: (turn) => {
         if (this.leases.get(record.token) !== record) return
         record.accessMode = turn.accessMode
+        record.workspaceDir = turn.workspaceDir
         if (turn.userRequest !== undefined) {
           record.userRequest = turn.userRequest
         }
@@ -309,6 +326,7 @@ export class BrowserMcpModule {
                 : undefined
             },
           }),
+          ...(run && { pageGate: this.pageGate(lease, run) }),
         }
       : context
     const done = lease && this.countCall(lease.conversationId)
@@ -358,5 +376,24 @@ export class BrowserMcpModule {
       if (left > 0) openCalls.set(conversationId, left)
       else openCalls.delete(conversationId)
     }
+  }
+
+  /** Asks before Roo's own pages and local files, except in Full access. */
+  private pageGate(lease: LeaseRecord, run: ActiveConversationRun) {
+    if ((lease.accessMode ?? 'full') === 'full') return undefined
+    let access = this.pageAccess.get(lease.outputFileAccess)
+    if (!access) {
+      access = new PageAccess()
+      this.pageAccess.set(lease.outputFileAccess, access)
+    }
+    return access.gate({
+      conversationId: lease.conversationId,
+      runId: run.runId,
+      workspaceDir: lease.workspaceDir,
+      attachedUrls: (lease.browserContext?.selectedTabs ?? []).flatMap((tab) =>
+        tab.url ? [tab.url] : [],
+      ),
+      signal: run.signal,
+    })
   }
 }

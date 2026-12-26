@@ -2369,7 +2369,11 @@ export class ChatService {
     )
     // Deleted meanwhile: nothing would end an agent started now.
     if (this.acpConversationAgents.get(conversationId) !== agentIds) return
-    const acpToolLease = this.getOrCreateAcpToolLease(request, browserContext)
+    const acpToolLease = this.getOrCreateAcpToolLease(
+      request,
+      browserContext,
+      request.userWorkingDir ?? agent.workingDirectory,
+    )
 
     await this.getAcpRuntime().warm({
       agent: {
@@ -3110,7 +3114,11 @@ export class ChatService {
           this.deps.browser,
           request.browserContext,
         )
-    const acpToolLease = this.getOrCreateAcpToolLease(request, browserContext)
+    const acpToolLease = this.getOrCreateAcpToolLease(
+      request,
+      browserContext,
+      request.userWorkingDir ?? agent.workingDirectory,
+    )
     const historyKey = `${agent.id}:${request.conversationId}`
     const history: UIMessage[] =
       this.acpMessages.get(historyKey) ??
@@ -4103,6 +4111,7 @@ export class ChatService {
       message?: string
     },
     browserContext: BrowserContext | undefined,
+    workspaceDir: string | undefined,
   ): BrowserToolLease {
     // A conversation keeps one token until it is deleted, whichever agent is
     // picked. The runtime keeps the process of an agent the user switched away
@@ -4119,6 +4128,7 @@ export class ChatService {
         request.accessMode ??
         'full',
       userRequest: request.message,
+      workspaceDir,
     }
     const existing = this.acpToolLeases.get(request.conversationId)
     if (existing) {
@@ -4136,6 +4146,7 @@ export class ChatService {
       source: 'acp',
       accessMode: turn.accessMode,
       userRequest: turn.userRequest,
+      workspaceDir,
     })
     this.acpToolLeases.set(request.conversationId, { lease, outputFileAccess })
     return lease
@@ -4416,7 +4427,9 @@ export class ChatService {
       outputFileAccess,
       browserContext,
       source: 'chat',
+      // A mode or folder change rebuilds the session, and this lease with it.
       accessMode: agentConfig.accessMode ?? 'full',
+      workspaceDir: agentConfig.workingDir,
     })
     try {
       const agent = await AiSdkAgent.create({
