@@ -127,6 +127,37 @@ async function phoneChatBody(request: Request): Promise<string | null> {
   )
 }
 
+/**
+ * What a phone is told about each agent and provider: enough to list and pick
+ * one. The local replies also carry an agent's command and environment and a
+ * provider's request headers, which often hold keys, and the phone's
+ * connection is plain HTTP.
+ */
+const PHONE_LISTS: Record<string, { list: string; fields: string[] }> = {
+  '/agents': { list: 'agents', fields: ['id', 'name', 'type', 'modelId'] },
+  '/providers': {
+    list: 'providers',
+    fields: ['id', 'name', 'kind', 'modelId'],
+  },
+}
+
+/** Reduces a list reply to the phone's fields; other replies pass unchanged. */
+async function phoneReply(path: string, response: Response): Promise<Response> {
+  const shape = PHONE_LISTS[path]
+  if (!shape || !response.ok) return response
+  const body = (await response.json()) as Record<
+    string,
+    Array<Record<string, unknown>> | undefined
+  >
+  const rows = (body[shape.list] ?? []).map((row) =>
+    Object.fromEntries(shape.fields.map((field) => [field, row[field]])),
+  )
+  return Response.json(
+    { [shape.list]: rows },
+    { headers: { 'X-Content-Type-Options': 'nosniff' } },
+  )
+}
+
 function isAllowedApiCall(method: string, path: string): boolean {
   return ALLOWED_API_CALLS.some(
     (call) => call.method === method && call.pattern.test(path),
@@ -276,7 +307,7 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
           })
         }
         try {
-          return await forwardToLocalApi(request)
+          return await phoneReply(path, await forwardToLocalApi(request))
         } catch {
           return c.json({ error: 'Local assistant unavailable' }, 502)
         }
