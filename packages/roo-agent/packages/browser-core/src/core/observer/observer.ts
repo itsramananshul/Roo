@@ -151,14 +151,20 @@ export class Observer {
       this.pageId,
       frameId,
     )
+    // The page's frame tree leaves out frames with their own process, so such a
+    // frame's document comes from its own session.
+    const documentSession = frameSession ? session : rootSession
+    const documents = frameSession
+      ? await this.readFrameDocuments(session).catch(() => new Map())
+      : frameDocuments
     const nodes = await fetchAxTree(session, axParams)
     const cursorHits = await findCursorHits(session).catch(
       () => new Map<number, string[]>(),
     )
     const documentId = await this.stableDocumentIdForFrame(
-      rootSession,
+      documentSession,
       frameId,
-      frameDocuments,
+      documents,
     )
     const { text, iframes } = renderSnapshot(nodes, {
       refs,
@@ -231,7 +237,7 @@ export class Observer {
   }
 
   private async stableDocumentIdForFrame(
-    rootSession: ProtocolApi,
+    session: ProtocolApi,
     frameId: FrameId | undefined,
     frameDocuments: Map<FrameId | undefined, DocumentId>,
   ): Promise<DocumentId | undefined> {
@@ -240,9 +246,7 @@ export class Observer {
       return beforeDocumentId
     }
 
-    const latest = await this.readFrameDocuments(rootSession).catch(
-      () => undefined,
-    )
+    const latest = await this.readFrameDocuments(session).catch(() => undefined)
     const afterDocumentId = latest?.get(frameId)
     return afterDocumentId === beforeDocumentId ? beforeDocumentId : undefined
   }
