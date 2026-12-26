@@ -137,4 +137,13 @@ describe('autoconsent runner', () => {
     expect(script).toContain('__rooAutoconsent')
     expect(script).not.toMatch(/^\s*import\s/m)
   })
+
+  it('only lets the heuristics press a refusal, never OK or Accept', () => {
+    const modes = [
+      ...autoconsentInpageScript().matchAll(/heuristicMode:\s*["'`](\w+)/g),
+    ].map((match) => match[1])
+    expect(modes).toContain('reject')
+    expect(modes).not.toContain('tier1')
+    expect(modes).not.toContain('tier2')
+  })
 })
