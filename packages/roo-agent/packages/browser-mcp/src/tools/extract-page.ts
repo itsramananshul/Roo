@@ -225,7 +225,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   interface GridRow {
     row: Element
-    values: string[]
+    cells: Element[]
   }
 
   /** A 1-based ARIA position (aria-rowindex, aria-colindex), if it is valid. */
@@ -262,6 +262,70 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return ordered
   }
 
+  const columnsOf = (cells: Element[]) =>
+    cells.map((cell) => ariaIndex(cell, 'aria-colindex'))
+
+  /**
+   * A grid with pinned columns renders one row element per pinned area, all
+   * with the same aria-rowindex. Joins those parts into the row on screen.
+   * Rows that share a column are different rows (a pinned total, say).
+   */
+  const joinParts = (rows: GridRow[]): GridRow[] => {
+    const joined: GridRow[] = []
+    const latest = new Map<number, GridRow>()
+    for (const part of rows) {
+      const index = ariaIndex(part.row, 'aria-rowindex')
+      const other = index === undefined ? undefined : latest.get(index)
+      const taken = columnsOf(other?.cells ?? [])
+      const columns = columnsOf(part.cells)
+      if (
+        other &&
+        other.row.parentElement !== part.row.parentElement &&
+        ![...taken, ...columns].includes(undefined) &&
+        !columns.some((column) => taken.includes(column))
+      ) {
+        other.cells.push(...part.cells)
+        continue
+      }
+      const row = { row: part.row, cells: [...part.cells] }
+      joined.push(row)
+      if (index !== undefined) latest.set(index, row)
+    }
+    return joined
+  }
+
+  /**
+   * How to read a row's cells into columns: by aria-colindex when every cell
+   * of the grid has one, else by count.
+   */
+  const cellReader = (rows: GridRow[]): ((row: GridRow) => string[]) => {
+    const byRow = rows.map(({ cells }) => columnsOf(cells))
+    const byCount = byRow.some(
+      (columns) =>
+        columns.includes(undefined) || new Set(columns).size < columns.length,
+    )
+    if (byCount) return ({ cells }) => cells.map(textOf)
+    const columns = [...new Set(byRow.flat())]
+      .filter((column) => column !== undefined)
+      .sort((a, b) => a - b)
+    return ({ cells }) => {
+      const values: string[] = columns.map(() => '')
+      const starts = columnsOf(cells)
+      cells.forEach((cell, index) => {
+        const start = starts[index] ?? 0
+        const end = start + (ariaIndex(cell, 'aria-colspan') ?? 1)
+        const value = textOf(cell)
+        columns.forEach((column, place) => {
+          const isOwn = column === start
+          const isSpanned =
+            column > start && column < end && !starts.includes(column)
+          if (isOwn || isSpanned) values[place] = value
+        })
+      })
+      return values
+    }
+  }
+
   const extractAriaGrid = (
     grid: Element,
     index: number,
@@ -273,28 +337,30 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     )
     const cellSelector =
       '[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]'
-    const headerRows: string[][] = []
+    const headerRows: GridRow[] = []
     const bodyRows: GridRow[] = []
     for (const row of rows) {
       const cells = Array.from(row.querySelectorAll(cellSelector)).filter(
         (cell) => cell.closest('[role="row"]') === row,
       )
       if (cells.length === 0) continue
-      const values = cells.map(textOf)
       const isHeader = cells.every(
         (cell) => cell.getAttribute('role') === 'columnheader',
       )
-      if (isHeader && bodyRows.length === 0) headerRows.push(values)
-      else bodyRows.push({ row, values })
+      if (isHeader && bodyRows.length === 0) headerRows.push({ row, cells })
+      else bodyRows.push({ row, cells })
     }
+    const header = joinParts(headerRows)
+    const body = inScreenOrder(joinParts(bodyRows))
+    const read = cellReader([...header, ...body])
     const name =
       squash(grid.getAttribute('aria-label')) ||
       `${grid.getAttribute('role')} ${index + 1}`
     return finishTable(
       name,
       `[role=${grid.getAttribute('role')}] #${index + 1}`,
-      headerRows,
-      inScreenOrder(bodyRows).map(({ values }) => values),
+      header.map(read),
+      body.map(read),
     )
   }
 
