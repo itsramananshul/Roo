@@ -6,7 +6,12 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { Jimp } from 'jimp'
 import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
 import type { CallBudget } from '../call-budget'
-import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import {
+  abortable,
+  abortableDelay,
+  type ToolContext,
+  throwIfAborted,
+} from '../framework'
 import {
   recordBrowserOutputFile,
   writeTempToolOutputBinaryFile,
@@ -121,21 +126,26 @@ export async function recordClip(input: {
     )
   }
   const { session, item } = await input.drive()
-  const started = await evalPage<ClipStartResult>(
-    session,
-    startClipExpression({
-      index: item.index,
-      from,
-      to,
-      audioOnly: input.audioOnly,
-      videoBitsPerSecond: 2_500_000,
-    }),
-    { userGesture: true },
-  )
-  if (!started.ok) throw new Error(`cannot record a clip: ${started.error}`)
+  throwIfAborted(ctx.signal)
+  let started: ClipStartResult | undefined
   let reached = from
-  let stopped: ClipStopResult
+  let stopped: ClipStopResult = { bytes: 0, mimeType: '', restored: false }
   try {
+    started = await abortable(
+      evalPage<ClipStartResult>(
+        session,
+        startClipExpression({
+          index: item.index,
+          from,
+          to,
+          audioOnly: input.audioOnly,
+          videoBitsPerSecond: 2_500_000,
+        }),
+        { userGesture: true },
+      ),
+      ctx.signal,
+    )
+    if (!started.ok) throw new Error(`cannot record a clip: ${started.error}`)
     let lastTime = -1
     let lastMove = Date.now()
     for (;;) {
@@ -162,9 +172,13 @@ export async function recordClip(input: {
       }
     }
   } finally {
-    stopped = await evalPage<ClipStopResult>(session, stopClipExpression(), {
-      userGesture: true,
-    }).catch(() => ({ bytes: 0, mimeType: '', restored: false }))
+    // As in recordAudio: a failed start and a Stop leave the rest to the page.
+    if (started?.ok !== false) {
+      const stopping = evalPage<ClipStopResult>(session, stopClipExpression(), {
+        userGesture: true,
+      }).catch(() => stopped)
+      if (!ctx.signal?.aborted) stopped = await stopping
+    }
   }
   if (stopped.bytes === 0) {
     throw new Error(
