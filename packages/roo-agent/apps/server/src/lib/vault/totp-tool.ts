@@ -12,9 +12,11 @@
  * "Two-factor codes" on in Settings > Memory and saves a site's key there. A
  * code goes only to a page whose host is the saved site (or a subdomain of
  * it) over HTTPS, so a look-alike or plain-HTTP page gets nothing, and neither
- * does another site's frame inside the saved site's page. After filling, snapshots show the field as "[hidden one-time code]".
+ * does another site's frame inside the saved site's page, also when it takes the
+ * keyboard. After filling, snapshots show the field as "[hidden one-time code]".
  */
 
+import type { EnterOutcome } from '@roo/browser-core/core/input/enter-text'
 import { hideValueInSnapshots } from '@roo/browser-core/core/snapshot/hidden-values'
 import {
   defineTool,
@@ -95,9 +97,23 @@ function fieldRefusal(
   return `this field is in a part of the page that belongs to ${field ? origin : 'an unknown site'}, not to ${entry.site} over HTTPS, so no code was filled.`
 }
 
+/** What the browser answers when a page left while something was done in it. */
+const PAGE_LEFT =
+  /no node with given id|does not belong to the document|cannot find context|context was destroyed|target navigated or closed|session (closed|with given id)|not attached to an active page/i
+const PAGE_MOVED =
+  'the page moved on or took the field away before the whole code was in, so the code was not filled. Take a new snapshot to see where it is now.'
+
+const NOT_HELD = {
+  changed:
+    'the code was not filled: the page changed or emptied the field while the code was entered. Take a new snapshot before you try again, as the page may have sent the code by itself.',
+  'no focus':
+    'the code was not filled: the page, or a frame in it, keeps the keyboard away from this field. Take a new snapshot and look at what is in the way.',
+}
+
 function notFilled(ref: string, error: unknown) {
+  const message = error instanceof Error ? error.message : String(error)
   return errorResult(
-    `totp_fill: could not fill ${ref}: ${error instanceof Error ? error.message : String(error)}`,
+    `totp_fill: could not fill ${ref}: ${PAGE_LEFT.test(message) ? PAGE_MOVED : message}`,
   )
 }
 
@@ -149,13 +165,12 @@ export function createTotpToolFactory(
         const entry = chooseEntry(totpStore, url, args.label)
         if (typeof entry === 'string') return errorResult(`totp_fill: ${entry}`)
         const input = ctx.session.input(args.page)
-        const checkField = async () => {
-          const origin = await input.originOf(args.ref)
+        const checkSite = (origin: string) => {
           const refusal = fieldRefusal(totpStore, entry, origin)
           if (refusal) throw new Error(refusal)
         }
         try {
-          await checkField()
+          checkSite(await input.originOf(args.ref))
         } catch (error) {
           return notFilled(args.ref, error)
         }
@@ -168,19 +183,18 @@ export function createTotpToolFactory(
           )
         }
         hideValueInSnapshots(fresh.code, HIDE_CODE_MS)
+        let outcome: EnterOutcome
         try {
-          // The page may have gone to another site during the wait for the code,
-          // or go there while the field is clicked and cleared.
-          await checkField()
-          await input.fill(args.ref, fresh.code, {
-            clear: true,
-            beforeTyping: checkField,
-          })
+          // The page may have gone to another site during the wait for the code.
+          outcome = await input.fillCode(args.ref, fresh.code, checkSite)
         } catch (error) {
           return notFilled(args.ref, error)
         }
+        if (outcome === 'changed' || outcome === 'no focus') {
+          return notFilled(args.ref, NOT_HELD[outcome])
+        }
         return textResult(
-          `Filled the current ${entry.digits}-digit code for ${entry.site}${entry.label ? ` (${entry.label})` : ''} into ${args.ref}; it is valid for about ${fresh.secondsLeft} more seconds. The code is not shown. Submit the form now.`,
+          `Filled the current ${entry.digits}-digit code for ${entry.site}${entry.label ? ` (${entry.label})` : ''} into ${args.ref}; it is valid for about ${fresh.secondsLeft} more seconds. The code is not shown. ${outcome === 'filled' ? 'Submit the form now.' : 'The page took the field away right after the last digit, so it may have sent the code by itself. Take a new snapshot to see.'}`,
           {
             page: args.page,
             ref: args.ref,

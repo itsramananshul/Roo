@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { FillOptions } from '@roo/browser-core/core/input/input'
+import { pageWithFrame } from '@roo/browser-core/core/input/focus-fight.test-support'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { isHiddenValue } from '@roo/browser-core/core/snapshot/hidden-values'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
@@ -35,10 +35,15 @@ function setup(url: string, frameOrigin?: string, now = () => NOW) {
     pages: { refresh: async () => ({ url }) },
     input: () => ({
       originOf: async () => place.origin,
-      fill: async (ref: string, value: string, opts: FillOptions) => {
+      fillCode: async (
+        ref: string,
+        value: string,
+        checkSite: (origin: string) => void,
+      ) => {
         if (place.onClick) place.origin = place.onClick
-        await opts.beforeTyping?.()
+        checkSite(place.origin)
         fills.push({ ref, value })
+        return 'filled'
       },
     }),
   } as unknown as BrowserSession
@@ -143,6 +148,57 @@ describe('totp_fill', () => {
       expect(text(result)).toContain('https://evil.test')
       expect(fills).toHaveLength(0)
     }
+  })
+
+  describe('in a page that does not hold still', () => {
+    async function fillIn(shown: ReturnType<typeof pageWithFrame>) {
+      const { store, factory } = setup('https://example.com/2fa')
+      await store.setEnabled(true)
+      await store.add({ site: 'example.com', key: KEY })
+      const tool = factory({ getBrowserContext: () => undefined })
+      if (!tool) throw new Error('tool missing')
+      const session = {
+        pages: { refresh: async () => ({ url: 'https://example.com/2fa' }) },
+        input: () => shown.input,
+      } as unknown as BrowserSession
+      const result = await executeTool(
+        tool,
+        { page: 1, ref: 'e5' },
+        { session },
+      )
+      const [entry] = store.entriesFor('example.com')
+      const { code } = await store.currentCode(entry?.id ?? '')
+      expect(text(result)).not.toContain(code)
+      return { result, code }
+    }
+
+    it('gives no digit to a frame that takes the keyboard', async () => {
+      const shown = pageWithFrame({ steals: true })
+      const { result, code } = await fillIn(shown)
+      expect(shown.frame.got).toBe('')
+      expect(shown.fields[0]?.value).toBe(code)
+      expect(result.isError).toBeFalsy()
+    })
+
+    it('says so when the field does not hold the code', async () => {
+      const shown = pageWithFrame()
+      const [field] = shown.fields
+      if (field) field.onInput = () => (field.value = '')
+      const { result } = await fillIn(shown)
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('the code was not filled')
+    })
+
+    it('says so when the page moves away in the middle', async () => {
+      const shown = pageWithFrame()
+      const [field] = shown.fields
+      if (field)
+        field.onInput = () => (shown.page.gone = field.value.length > 1)
+      const { result } = await fillIn(shown)
+      expect(result.isError).toBe(true)
+      expect(text(result)).toContain('the page moved on')
+      expect(text(result)).not.toContain('node')
+    })
   })
 
   it('asks for a label when a site has several keys', async () => {

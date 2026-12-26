@@ -4,7 +4,8 @@ import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { type CheckOutcome, readChecked, setChecked } from './checked'
 import { type ClickOutcome, clickOutcome } from './disabled-click'
-import { elementOrigin } from './element-origin'
+import { elementOrigin, withElementOrigin } from './element-origin'
+import { type EnterOutcome, enterText } from './enter-text'
 import {
   type FieldText,
   isEmptyInput,
@@ -60,8 +61,6 @@ export interface FillOptions {
   clear?: boolean
   /** Stops the typing between characters once the calling tool call is stopped. */
   signal?: AbortSignal
-  /** Runs once the field has the keyboard; a throw stops the fill before anything is typed. */
-  beforeTyping?: () => Promise<void>
 }
 
 const SELECT_OPTION_FN = `function(val){
@@ -220,6 +219,26 @@ export class Input {
     })
   }
 
+  /**
+   * Fills a two-factor code. `checkSite` gets the origin of the field's document
+   * and throws to refuse it; the code can then only go into that document.
+   */
+  async fillCode(
+    ref: string,
+    code: string,
+    checkSite: (origin: string) => void,
+  ): Promise<EnterOutcome> {
+    const { session, backendNodeId } = await this.observer.resolveRef(ref)
+    const frameId = this.observer.lastRefs.get(ref)?.frameId
+    await scrollIntoView(session, backendNodeId)
+    await this.focusForFill(session, backendNodeId)
+    const field = await fieldTakingText(session, backendNodeId)
+    return withElementOrigin(session, field, frameId, (origin, handle) => {
+      checkSite(origin)
+      return enterText(session, handle, code, { boxes: true })
+    })
+  }
+
   async fillBackendNode(
     backendNodeId: number,
     value: string,
@@ -289,7 +308,6 @@ export class Input {
         await dispatchClick(session, coords.x, coords.y, 'left', 3, 0)
       }
     }
-    await opts.beforeTyping?.()
     await typeFillText(keys, session, backendNodeId, value, opts.signal)
     // Some turn into one a moment later, and then lose or scramble the keys. A
     // page may also be done with the field by now, which is no error.

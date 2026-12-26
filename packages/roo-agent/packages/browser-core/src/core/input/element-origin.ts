@@ -6,14 +6,27 @@ const WORLD = 'rooElementOrigin'
 /**
  * The origin ("https://example.com") of the document an element is in, "null"
  * for a sandboxed one. An embedded frame may belong to another site than the
- * page. It is read in a script world of Roo's own, where the page cannot
- * change the answer, and which the browser gives only elements of that frame.
+ * page.
  */
-export async function elementOrigin(
+export function elementOrigin(
   session: ProtocolApi,
   backendNodeId: number,
   frameId: FrameId | undefined,
 ): Promise<string> {
+  return withElementOrigin(session, backendNodeId, frameId, (origin) => origin)
+}
+
+/**
+ * Hands `use` the element's origin and a handle that stays with that very
+ * document. Both come from a script world of Roo's own, where the page cannot
+ * change the answer, and which the browser gives only elements of that frame.
+ */
+export async function withElementOrigin<T>(
+  session: ProtocolApi,
+  backendNodeId: number,
+  frameId: FrameId | undefined,
+  use: (origin: string, objectId: string) => T | Promise<T>,
+): Promise<T> {
   const world = await session.Page.createIsolatedWorld({
     frameId: frameId ?? (await session.Page.getFrameTree()).frameTree.frame.id,
     worldName: WORLD,
@@ -34,7 +47,7 @@ export async function elementOrigin(
     if (typeof read.result.value !== 'string') {
       throw new Error('the site of the element could not be read.')
     }
-    return read.result.value
+    return await use(read.result.value, objectId)
   } finally {
     await session.Runtime.releaseObject({ objectId }).catch(() => {})
   }
