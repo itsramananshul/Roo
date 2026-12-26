@@ -991,7 +991,35 @@ To uninstall, quit Roo and delete Roo.app and that folder.
 README_END
 
 OUT_DMG="$DIST/Roo-${ROO_VERSION}-arm64.dmg"
-hdiutil create -volname "Roo" -srcfolder "$DMG_ROOT" -ov -format UDZO "$OUT_DMG" >/dev/null
+# "hdiutil create -srcfolder" would open a disk named Roo on the desktop while it
+# copies. So fill an empty image at a mount point of its own that Finder doesn't
+# show, and compress that.
+DMG_DRAFT="$WORK/dmg-draft.dmg"
+DMG_MNT="$WORK/dmg-mnt"
+close_draft() {
+  for _ in 1 2 3 4 5; do
+    hdiutil detach "$DMG_MNT" -quiet >/dev/null 2>&1 && return 0
+    mount | grep -qF " on $DMG_MNT (" || return 0
+    sleep 1
+  done
+  return 1
+}
+close_all() {
+  close_draft || true
+  if declare -F detach >/dev/null; then detach; fi
+}
+close_draft || fail "$DMG_MNT is still in use"
+rm -rf "$DMG_DRAFT" "$DMG_MNT"
+mkdir -p "$DMG_MNT"
+trap close_all EXIT
+DMG_MB=$(($(du -sk "$DMG_ROOT" | cut -f1) * 112 / 102400 + 16))
+hdiutil create -volname "Roo" -size "${DMG_MB}m" -fs APFS "$DMG_DRAFT" >/dev/null
+hdiutil attach "$DMG_DRAFT" -nobrowse -noautoopen -mountpoint "$DMG_MNT" >/dev/null
+ditto "$DMG_ROOT" "$DMG_MNT"
+rm -rf "$DMG_MNT/.fseventsd" "$DMG_MNT/.Trashes" "$DMG_MNT/.Spotlight-V100"
+close_draft || fail "$DMG_MNT is still in use"
+hdiutil convert "$DMG_DRAFT" -format UDZO -ov -o "$OUT_DMG" >/dev/null
+rm -rf "$DMG_DRAFT" "$DMG_MNT"
 
 if declare -F detach >/dev/null; then detach; fi
 trap - EXIT
