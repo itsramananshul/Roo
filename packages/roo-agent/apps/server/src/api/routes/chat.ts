@@ -74,6 +74,8 @@ interface ChatRouteDeps {
   registerConversationCleanup?: (
     cleanup: (conversationId: string) => Promise<void>,
   ) => void
+  /** Receives what POST /chat/:conversationId/end does, for a deleted task. */
+  registerRunEnd?: (end: (conversationId: string) => Promise<boolean>) => void
 }
 
 /**
@@ -122,6 +124,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   deps.registerConversationCleanup?.(async (conversationId) => {
     await service.deleteSession(conversationId)
   })
+  deps.registerRunEnd?.((conversationId) => service.endRun(conversationId))
 
   const app = new Hono<Env>()
   app.post('/', zValidator('json', ChatRequestSchema), async (c) => {
@@ -294,6 +297,17 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
       const { conversationId } = c.req.valid('param')
       return c.json({ stopped: await service.stop(conversationId) })
+    },
+  )
+  // Stop for a run that is not continued later, such as a scheduled one: what
+  // it worked in is closed too.
+  app.post(
+    '/:conversationId/end',
+    zValidator('param', ConversationIdParamSchema),
+    async (c) => {
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { conversationId } = c.req.valid('param')
+      return c.json({ stopped: await service.endRun(conversationId) })
     },
   )
   /**

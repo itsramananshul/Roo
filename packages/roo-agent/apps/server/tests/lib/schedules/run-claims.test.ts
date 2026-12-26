@@ -12,6 +12,7 @@ let home: string | null = null
 let homeSince: number | null = null
 let skippedAt: number | undefined
 const workingChats = new Set<string>()
+const endedChats: string[] = []
 const rows = new Map<string, ScheduledJobRunRow>()
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
@@ -36,6 +37,10 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
       },
     },
     isChatRunning: (conversationId) => workingChats.has(conversationId),
+    endChat: async (conversationId) => {
+      endedChats.push(conversationId)
+      return workingChats.delete(conversationId)
+    },
     now: () => now,
     reconnectGraceMs: GRACE_MS,
   })
@@ -72,6 +77,7 @@ beforeEach(() => {
   homeSince = null
   skippedAt = undefined
   workingChats.clear()
+  endedChats.length = 0
   rows.clear()
 })
 
@@ -434,4 +440,34 @@ describe('an occurrence that comes due while the last run is going', () => {
       )
     },
   )
+})
+
+describe('deleting a task', () => {
+  it('ends its live run and leaves other tasks alone', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    const mine = claim('a')
+    const other = claim('a', { jobId: 'job-2' })
+    for (const each of [mine, other]) {
+      await claims.claim(each)
+      workingChats.add(each.conversationId)
+    }
+    claims.endJob(JOB)
+    await Bun.sleep(1)
+    expect(endedChats).toEqual([mine.conversationId])
+  })
+
+  it('ends a run no profile has picked up since its own one closed', async () => {
+    const claims = setUp()
+    const close = open(claims, 'a')
+    const run = claim('a')
+    await claims.claim(run)
+    workingChats.add(run.conversationId)
+    close()
+    await Bun.sleep(GRACE_MS * 3)
+    expect(endedChats).toEqual([])
+    claims.endJob(JOB)
+    await Bun.sleep(1)
+    expect(endedChats).toEqual([run.conversationId])
+  })
 })

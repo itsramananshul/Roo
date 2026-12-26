@@ -142,6 +142,24 @@ export async function getChatServerResponse(
   return readChatResponse(response, conversationId)
 }
 
+/**
+ * Ends the agent's work in a chat. Leaving the stream is not enough: the server
+ * keeps a run going without a reader, so that another profile can pick it up.
+ * False when no agent was at work.
+ */
+export async function endChatOnServer(
+  conversationId: string,
+): Promise<boolean> {
+  const agentServerUrl = await getAgentServerUrl()
+  const response = await fetch(`${agentServerUrl}/chat/${conversationId}/end`, {
+    method: 'POST',
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to stop the run (${response.status})`)
+  }
+  return (await response.json()).stopped
+}
+
 async function readChatResponse(
   response: Response,
   conversationId: string,

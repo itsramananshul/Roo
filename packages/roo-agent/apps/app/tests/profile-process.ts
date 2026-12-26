@@ -107,6 +107,14 @@ const fakeChrome = {
 }
 Object.assign(globalThis, { chrome: fakeChrome, browser: fakeChrome })
 
+// The server only lets Roo's own pages end a run; a browser says who asks.
+const plainFetch = globalThis.fetch
+globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+  const headers = new Headers(init?.headers)
+  headers.set('Origin', 'chrome-extension://roo')
+  return plainFetch(input, { ...init, headers })
+}) as typeof fetch
+
 const { createConversationPanelBroker } = await import(
   '@/lib/browser/conversationPanelBroker.browser'
 )

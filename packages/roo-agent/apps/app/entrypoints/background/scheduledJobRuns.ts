@@ -4,7 +4,10 @@ import {
   createAlarmFromJob,
   isDailyAlarmMisaligned,
 } from '@/lib/schedules/createAlarmFromJob'
-import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
+import {
+  endChatOnServer,
+  getChatServerResponse,
+} from '@/lib/schedules/getChatServerResponse'
 import { missedRunDue } from '@/lib/schedules/missedRun'
 import {
   clearRetryAlarms,
@@ -69,6 +72,12 @@ const runsStartedHere = new Set<string>()
 
 /** The job of each live run, so a cancel can drop that job's pending retries. */
 const runJobIds = new Map<string, string>()
+
+/** The chat of each live run, so a cancel can end the agent working in it. */
+const runConversationIds = new Map<string, string>()
+
+/** Live runs the user is stopping: their stream ends before the abort. */
+const runsBeingStopped = new Set<string>()
 
 /** One automatic run per job and scheduled occurrence (alarm vs catch-up). */
 const slotClaims = createSlotClaims()
@@ -205,9 +214,10 @@ export const scheduledJobRuns = async () => {
     cancelled: boolean,
     dueAt: Date | undefined,
   ): Promise<number | undefined> => {
-    const latest =
-      (await listScheduledJobsOrNull())?.find((each) => each.id === job.id) ??
-      job
+    const jobs = await listScheduledJobsOrNull()
+    const latest = jobs ? jobs.find((each) => each.id === job.id) : job
+    // Deleted during the run: nothing to retry or to report.
+    if (!latest) return
     const attempt = run.attempt ?? 1
     const next = nextRetryAttempt({
       failedAttempt: attempt,
@@ -345,6 +355,7 @@ export const scheduledJobRuns = async () => {
     runsStartedHere.add(jobRun.id)
     runAbortControllers.set(jobRun.id, abortController)
     runJobIds.set(jobRun.id, jobId)
+    runConversationIds.set(jobRun.id, identity.conversationId)
 
     let failure: { message: string; cancelled: boolean } | null = null
     try {
@@ -375,7 +386,8 @@ export const scheduledJobRuns = async () => {
         .catch(() => updateJobRun(jobRun, completed))
         .catch((error) => logError(error))
     } catch (e) {
-      const cancelled = abortController.signal.aborted
+      const cancelled =
+        abortController.signal.aborted || runsBeingStopped.has(jobRun.id)
       const message = cancelled
         ? 'Cancelled by user'
         : e instanceof Error
@@ -391,6 +403,7 @@ export const scheduledJobRuns = async () => {
     } finally {
       runAbortControllers.delete(jobRun.id)
       runJobIds.delete(jobRun.id)
+      runConversationIds.delete(jobRun.id)
       await updateJobLastRunAt(jobId).catch((error) => logError(error))
     }
 
@@ -584,6 +597,18 @@ export const scheduledJobRuns = async () => {
     }
   })
 
+  /**
+   * Ends the agent of a run. A run can be stopped while its chat is still on
+   * its way to the server, so this asks until there was one to end.
+   */
+  const endAgent = async (runId: string) => {
+    let conversationId = runConversationIds.get(runId)
+    while (conversationId && !(await endChatOnServer(conversationId))) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      conversationId = runConversationIds.get(runId)
+    }
+  }
+
   onScheduleMessage('cancelScheduledJobRun', async ({ data }) => {
     const controller = runAbortControllers.get(data.runId)
     if (!controller) {
@@ -593,6 +618,18 @@ export const scheduledJobRuns = async () => {
     const jobId = runJobIds.get(data.runId)
     if (jobId) {
       await clearRetryAlarms(jobId).catch((error) => logError(error))
+    }
+    runsBeingStopped.add(data.runId)
+    try {
+      await endAgent(data.runId)
+    } catch (e) {
+      // Not shown as stopped: the agent may still be at work.
+      return {
+        success: false,
+        error: e instanceof Error ? e.message : String(e),
+      }
+    } finally {
+      runsBeingStopped.delete(data.runId)
     }
     controller.abort()
     return { success: true }

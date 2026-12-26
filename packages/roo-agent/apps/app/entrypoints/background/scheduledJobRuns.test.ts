@@ -39,6 +39,7 @@ mock.module('@/modules/schedules/schedules.api', () => ({
   },
 }))
 mock.module('@/lib/schedules/getChatServerResponse', () => ({
+  endChatOnServer: async () => true,
   getChatServerResponse: async () => {
     chats++
     return { text: 'ok', finalResult: 'ok', executionLog: '', toolCalls: [] }
