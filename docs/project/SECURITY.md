@@ -18,6 +18,20 @@ summary is in [docs/privacy-and-security.mdx](../privacy-and-security.mdx).
   trusted-origin middleware, and the private prefixes (agents, conversations,
   memory, browsing memory, ask-user, providers, files, schedules, watches,
   updates and others) accept only the extension's origin.
+- **App key.** Chrome sends no Origin on an extension page's GET, so an Origin
+  check alone cannot tell Roo's pages from another extension's. Roo's pages
+  fetch a per-process key with a POST, which does name its origin, and send it
+  on their GETs; a browser GET without it is refused. The key goes only to Roo's
+  server: a read that carries it fails on a redirect instead of following it.
+  Files and the pairing QR can still be embedded or opened by someone who knows
+  the path or the code.
+- **What the origin check and app key do not stop.** Both rely on headers Chrome
+  fills in. An extension the user gave access to `127.0.0.1` and the
+  `declarativeNetRequestWithHostAccess` permission can rewrite those headers,
+  pose as Roo's extension or as a local tool, and use this API. No check on a
+  request can tell the two apart; that takes a secret passed outside HTTP, for
+  example through the browser's own extension API. Programs running as the user
+  can reach the API as well.
 - **Phone gateway is a separate, allowlisted surface.** `/remote` is mounted
   before the blanket trusted-origin middleware because a phone's Origin is its
   LAN address. Only the page, manifest, one-bit public status, `/pair`,

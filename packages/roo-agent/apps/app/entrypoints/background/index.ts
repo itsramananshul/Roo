@@ -1,5 +1,6 @@
 import { registerDiagnostics } from '@roo/diagnostics/extension'
 import { storage } from '@wxt-dev/storage'
+import { installAppKey } from '@/lib/browser/appKey'
 import { Capabilities } from '@/lib/browser/capabilities'
 import { createConversationPanelBroker } from '@/lib/browser/conversationPanelBroker.browser'
 import {
@@ -48,6 +49,7 @@ const cleanupRetiredStorage = async () => {
 }
 
 export default defineBackground(() => {
+  installAppKey()
   registerDiagnostics('browseros', getAgentServerUrl)
   // One background broker owns the long-lived server subscription and all
   // panel-routing effects; individual React panels can come and go freely.

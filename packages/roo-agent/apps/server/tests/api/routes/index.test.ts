@@ -7,9 +7,11 @@ import { describe, expect, it, mock } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { APP_KEY_HEADER } from '@roo/shared/constants/app-key'
 import { Hono } from 'hono'
 import { KlavisService } from '../../../src/api/services/klavis'
 import type { Env } from '../../../src/api/types'
+import { NATIVE_EXTENSION_ORIGIN } from '../../../src/api/utils/cors'
 
 mock.module('../../../src/lib/mcp-manager', () => ({
   humaniseInstallError: (err: unknown) => ({
@@ -401,5 +403,113 @@ describe('createApiRoutes', () => {
     } finally {
       server.stop(true)
     }
+  })
+
+  // Chrome leaves Origin out of an extension page's GET, whichever extension
+  // it is. Only Roo's can fetch the key, because a POST always names its origin.
+  describe('a browser GET that does not say who sent it', () => {
+    const base = 'http://127.0.0.1:32123'
+    const fromPage = {
+      Host: '127.0.0.1:32123',
+      'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-Mode': 'cors',
+      'Sec-Fetch-Dest': 'empty',
+    }
+    const get = (path: string, headers: Record<string, string>) =>
+      createTestApp().request(`${base}${path}`, { headers }, localServer)
+    const fetchKey = (origin?: string) =>
+      createTestApp().request(
+        `${base}/app-key`,
+        { method: 'POST', headers: origin ? { Origin: origin } : {} },
+        localServer,
+      )
+    const PRIVATE = [
+      '/remote/settings',
+      '/remote/devices',
+      '/remote/pairing/qr.svg?code=1',
+      '/chat/runs',
+      '/files',
+      '/files/raw?path=/x.pdf',
+      '/providers',
+      '/agents',
+      '/conversations',
+      '/memory/notes',
+      '/browsing-memory/settings',
+      '/ask-user/pending',
+      '/secrets',
+      '/browser-import/sources',
+      '/klavis/api-key',
+      '/mcp-manager/agents',
+      '/system/diagnostics',
+    ]
+
+    it('is refused on private routes, however it is sent', async () => {
+      for (const path of PRIVATE) {
+        const response = await get(path, fromPage)
+        expect(`${path} ${response.status}`).toBe(`${path} 403`)
+        const wrong = await get(path, { ...fromPage, [APP_KEY_HEADER]: 'x' })
+        expect(`${path} ${wrong.status}`).toBe(`${path} 403`)
+      }
+      const tab = {
+        ...fromPage,
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      }
+      expect((await get('/chat/runs', tab)).status).toBe(403)
+    })
+
+    it('is answered with the key, which only Roo’s extension gets', async () => {
+      for (const origin of [
+        undefined,
+        'chrome-extension://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        'http://localhost:3000',
+      ]) {
+        expect((await fetchKey(origin)).status).toBe(403)
+      }
+      const granted = await fetchKey(NATIVE_EXTENSION_ORIGIN)
+      const { key } = (await granted.json()) as { key: string }
+      const response = await get('/chat/runs', {
+        ...fromPage,
+        [APP_KEY_HEADER]: key,
+      })
+      expect(response.status).toBe(200)
+    })
+
+    it('leaves health checks, local tools and embedded files working', async () => {
+      expect((await get('/system/health', fromPage)).status).toBe(200)
+      // A launcher or curl sends no Sec-Fetch headers.
+      expect((await get('/chat/runs', { Host: fromPage.Host })).status).toBe(
+        200,
+      )
+      for (const embed of [
+        { 'Sec-Fetch-Mode': 'no-cors', 'Sec-Fetch-Dest': 'image' },
+        { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'iframe' },
+        { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
+        // The player in a tab that shows a sound or a video.
+        ...['audio', 'video'].map((dest) => ({
+          'Sec-Fetch-Site': 'same-origin',
+          'Sec-Fetch-Mode': 'no-cors',
+          'Sec-Fetch-Dest': dest,
+        })),
+      ]) {
+        const file = await get('/files/raw?path=relative.png', {
+          ...fromPage,
+          ...embed,
+        })
+        // Past the check: the route itself refuses the path.
+        expect(file.status).toBe(400)
+      }
+      // A fetch() in such a tab, or a player in another page, is not that.
+      for (const other of [
+        { 'Sec-Fetch-Site': 'same-origin' },
+        { 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Dest': 'video' },
+      ]) {
+        const file = await get('/files/raw?path=relative.png', {
+          ...fromPage,
+          ...other,
+        })
+        expect(file.status).toBe(403)
+      }
+    })
   })
 })

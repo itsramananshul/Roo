@@ -20,6 +20,7 @@ import {
 } from '../../lib/transcription/screen-text'
 import { installVideoSpeechTranscriber } from '../../lib/transcription/video-speech'
 import { UpdateService } from '../../lib/updates/update-service'
+import { requireAppKey } from '../middleware/require-app-key'
 import { requireLoopbackHost } from '../middleware/require-loopback-host'
 import { requireLoopbackPeer } from '../middleware/require-loopback-peer'
 import { requireTrustedOrigin } from '../middleware/require-trusted-origin'
@@ -31,6 +32,7 @@ import { defaultCorsConfig } from '../utils/cors'
 import { requireTrustedAppOrigin } from '../utils/request-auth'
 import { createAcpxProbeRoutes } from './acpx-probe'
 import { createAgentRoutes } from './agents'
+import { createAppKeyRoute } from './app-key'
 import { createBrowserImportRoutes } from './browser-import'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
@@ -149,6 +151,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/*', requireLoopbackPeer())
   app.use('/*', requireLoopbackHost())
   app.use('/*', requireTrustedOrigin())
+  // Chrome leaves Origin out of an extension page's GET; those need the key.
+  app.use('/*', requireAppKey())
+  app.route('/app-key', createAppKeyRoute())
 
   // System and runtime routes behind the trusted-origin check.
   app.route('/system/health', createHealthRoute({ browser }))

@@ -10,7 +10,8 @@
  * loopback request, and every route here also requires one of Roo's exact
  * extension origins, so another extension or a localhost page is refused.
  * The one exception is a GET with no Origin, which is how Chrome sends an
- * extension page's GET; that only lists profiles.
+ * extension page's GET; that only lists profiles, and a browser must send the
+ * app key with it (middleware/require-app-key.ts).
  * Lists browser profiles on this Mac, returns
  * bookmarks and recent history for the extension to write, and prepares
  * password CSV files for the password manager. Passwords are never in a
