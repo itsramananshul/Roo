@@ -10,6 +10,8 @@
 
 import {
   chmodSync,
+  closeSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -35,8 +37,14 @@ export function keepChatText(path: string, text: Uint8Array): string | null {
 
   const kept = datedPath(dbPath, LABEL, EXTENSION)
   // Never over a file another Roo has just made under the same name.
-  writeFileSync(kept, text, { flag: 'wx', mode, flush: true })
+  const file = openSync(kept, 'wx', mode)
   try {
+    try {
+      writeFileSync(file, text, { flush: true })
+    } finally {
+      // Windows can't delete it while it is open.
+      closeSync(file)
+    }
     chmodSync(kept, mode)
     if (!isSame(kept, text)) throw new Error('It was not written completely.')
   } catch (error) {
