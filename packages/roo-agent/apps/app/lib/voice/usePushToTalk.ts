@@ -10,6 +10,7 @@ import {
   type VoicePhase,
   type VoiceSession,
 } from './engines/types'
+import { releasedAfter } from './keyReleases'
 import { openMicPermissionPage, openMicSiteSettings } from './micPermission'
 import {
   IDLE,
@@ -24,7 +25,7 @@ import {
   type PushToTalkSignal,
   pushToTalkSignalStorage,
 } from './pushToTalkSignal'
-import { HotkeyTracker, hasNonModifierKey } from './shortcut'
+import { HotkeyTracker, hasNonModifierKey, showsRelease } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -158,6 +159,11 @@ export function usePushToTalk({
     spokenIn: string | null
   } | null>(null)
   const nextId = useRef(0)
+  /**
+   * This hold began on the page and opened this panel. If the key was let go
+   * while the panel was loading, no document saw it.
+   */
+  const releaseMayBeLost = useRef(false)
 
   useEffect(() => {
     void readVoiceSettings().then(setSettings)
@@ -276,6 +282,16 @@ export function usePushToTalk({
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
       }
       if (edge === 'interrupt') dispatchRef.current({ type: 'hotkeyInterrupt' })
+      if (
+        machineRef.current.mode === 'hotkey' &&
+        !event.repeat &&
+        !tracker.isActive &&
+        !tracker.isComboKey(event.code)
+      ) {
+        // The press began on the page, so the tracker here doesn't know it:
+        // another key means typing all the same.
+        dispatchRef.current({ type: 'hotkeyInterrupt' })
+      }
       if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
         event.preventDefault()
       }
@@ -292,14 +308,28 @@ export function usePushToTalk({
         dispatchRef.current({ type: 'hotkeyUp', at: Date.now() })
       }
     }
+    const onPointer = (event: PointerEvent) => {
+      if (
+        releaseMayBeLost.current &&
+        machineRef.current.mode === 'hotkey' &&
+        !tracker.isActive &&
+        showsRelease(settings.shortcut, event)
+      ) {
+        dispatchRef.current({ type: 'hotkeyInterrupt' })
+      }
+    }
     // The blur itself is dispatched by the effect below, shortcut or not.
     const onBlur = () => tracker.reset()
     window.addEventListener('keydown', onKeyDown, true)
     window.addEventListener('keyup', onKeyUp, true)
+    window.addEventListener('pointermove', onPointer, true)
+    window.addEventListener('pointerdown', onPointer, true)
     window.addEventListener('blur', onBlur)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('keyup', onKeyUp, true)
+      window.removeEventListener('pointermove', onPointer, true)
+      window.removeEventListener('pointerdown', onPointer, true)
       window.removeEventListener('blur', onBlur)
     }
   }, [settings.shortcutEnabled, settings.shortcut, hotkeyEnabled])
@@ -323,6 +353,7 @@ export function usePushToTalk({
       lastSeq = signal.seq
       const at = Date.now()
       if (signal.phase === 'down') {
+        releaseMayBeLost.current = false
         dispatchRef.current({ type: 'hotkeyDown', at })
       }
       if (signal.phase === 'up') dispatchRef.current({ type: 'hotkeyUp', at })
@@ -331,22 +362,35 @@ export function usePushToTalk({
       }
       // Focus here means this panel took it mid-hold; the key's release
       // arrives as a keyup in this document instead.
-      if (signal.phase === 'blur' && !document.hasFocus()) {
-        dispatchRef.current({ type: 'blur' })
+      if (signal.phase === 'blur') {
+        if (document.hasFocus()) releaseMayBeLost.current = true
+        else dispatchRef.current({ type: 'blur' })
       }
     }
     const unwatch = pushToTalkSignalStorage.watch(apply)
     void resolvePanelTabId().then(async (resolved) => {
       if (disposed) return
       tabId = resolved
-      const pending = await pushToTalkSignalStorage.getValue()
+      const [pending, { shortcut }] = await Promise.all([
+        pushToTalkSignalStorage.getValue(),
+        readVoiceSettings(),
+      ])
+      // Something newer may have arrived meanwhile.
+      if (disposed || (pending && pending.seq <= lastSeq)) return
       const fresh =
         pending && Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
       if (fresh && pending.phase === 'down') {
         apply(pending)
-      } else if (fresh && pending.phase === 'blur' && document.hasFocus()) {
-        // Opened by the press and took focus from the page, key still held.
+      } else if (
+        fresh &&
+        pending.phase === 'blur' &&
+        document.hasFocus() &&
+        !releasedAfter(shortcut, pending.at)
+      ) {
+        // Opened by the press and took focus from the page, key still held as
+        // far as this document can tell.
         lastSeq = pending.seq
+        releaseMayBeLost.current = true
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
       } else if (pending) {
         lastSeq = pending.seq
