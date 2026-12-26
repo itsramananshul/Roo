@@ -588,3 +588,69 @@ describe.skipIf(!canRunNative)('roo-transcribe on this Mac', () => {
     }
   }, 120_000)
 })
+
+// The engine of macOS 13 to 25. Only where Speech Recognition is already
+// allowed, so the test never makes macOS ask for it.
+const canRunSpeechRecognizer =
+  canRunNative &&
+  (() => {
+    const status = Bun.spawnSync([
+      DEV_HELPER,
+      'status',
+      '--engine',
+      'sf',
+      '--locale',
+      'en-US',
+    ])
+    const out = JSON.parse(status.stdout.toString() || '{}') as HelperLine
+    return out.authorization === 'authorized' && out.modelStatus === 'installed'
+  })()
+
+describe.skipIf(!canRunSpeechRecognizer)('SFSpeechRecognizer engine', () => {
+  function transcribe(dir: string, spoken: string) {
+    const aiff = join(dir, 'test.aiff')
+    const wavPath = join(dir, 'test.wav')
+    Bun.spawnSync(['/usr/bin/say', '-v', 'Samantha', '-o', aiff, spoken])
+    Bun.spawnSync([
+      '/usr/bin/afconvert',
+      ...['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1'],
+      aiff,
+      wavPath,
+    ])
+    const run = Bun.spawnSync([
+      DEV_HELPER,
+      'transcribe',
+      ...['--engine', 'sf', '--locale', 'en-US', '--words'],
+      wavPath,
+    ])
+    return JSON.parse(run.stdout.toString()) as {
+      text: string
+      words: { text: string }[]
+    }
+  }
+
+  it('keeps what was said before every pause, once', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'roo-say-'))
+    try {
+      const pauses = transcribe(
+        dir,
+        'Please bring the blue folder. [[slnc 2500]] After lunch we visit the museum. [[slnc 3000]] Then everybody goes home by train.',
+      )
+      const text = pauses.text.toLowerCase()
+      expect(text).toContain('blue folder')
+      expect(text).toContain('visit the museum')
+      expect(text).toContain('home by train')
+      expect(pauses.words.map((word) => word.text).join(' ')).toBe(pauses.text)
+
+      // Silence at the end makes the recognizer repeat the last utterance.
+      const trailing = transcribe(
+        dir,
+        'Please bring the blue folder. [[slnc 2500]] After lunch we visit the museum. [[slnc 6000]]',
+      ).text.toLowerCase()
+      expect(trailing).toContain('blue folder')
+      expect(trailing.split('museum')).toHaveLength(2)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 120_000)
+})
