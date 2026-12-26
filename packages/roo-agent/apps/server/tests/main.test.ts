@@ -151,6 +151,10 @@ async function setupApplicationTest() {
     leftovers,
     'removePrivateFileLeftovers',
   ).mockImplementation(async () => {})
+  // It looks through the real temp folder.
+  spyOn(leftovers, 'removeTemporaryFolderLeftovers').mockImplementation(
+    async () => {},
+  )
 
   const initializeDb = spyOn(dbModule, 'initializeDb').mockImplementation(
     () =>
