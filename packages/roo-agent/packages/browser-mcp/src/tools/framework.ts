@@ -370,10 +370,11 @@ function watchPageHold(
 }
 
 /**
- * What a page hold interrupted: the call's own work, or only the readback
- * (snapshot, diff) that follows work already done.
+ * What a page hold interrupted: work that only reads the page, work that may
+ * change it (a click, a form), or only the readback (snapshot, diff) that
+ * follows work already done.
  */
-type HeldStage = 'work' | 'readback'
+type HeldStage = 'reading' | 'acting' | 'readback'
 
 /** Advice for a call whose work is done, so that nobody does it twice. */
 const READBACK_HELD =
@@ -384,6 +385,7 @@ function pageHoldResult(
   pageId: number,
   hold: PageHold,
   stage: HeldStage,
+  startedAt: number,
 ): ToolResult {
   if (hold.kind === 'dialog') {
     const { dialog } = hold
@@ -412,17 +414,24 @@ function pageHoldResult(
   const { navigation } = hold
   const waitedS = Math.round((Date.now() - navigation.startedAt) / 1000)
   const waiting = `${toolName}: page ${pageId} is navigating to ${quotePageText(navigation.url)} and that server has not answered for ${waitedS} s; the browser holds every read of the page until it does`
-  return textResult(
-    stage === 'readback'
-      ? `${waiting}. ${READBACK_HELD}: check the page with snapshot, which waits for the server, or navigate to another url if the site is down.`
-      : `${waiting}, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
-    {
-      page: pageId,
-      awaitingServer: true,
-      url: navigation.url,
-      waitedMs: Date.now() - navigation.startedAt,
-    },
-  )
+  const lookFirst =
+    'check the page with snapshot, which waits for the server, or navigate to another url if the site is down'
+  // A click on a form's button is itself what the server is answering: sent
+  // again, the form goes out twice.
+  const advice = {
+    reading: `${waiting}, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
+    acting:
+      navigation.startedAt >= startedAt
+        ? `${waiting}. The page started going there during this call, so its input was most likely sent and caused it. Do not send this call again, that could do it a second time: ${lookFirst}.`
+        : `${waiting}, so this call returned without finishing, and its input may or may not have reached the page. Before you send it again, ${lookFirst}.`,
+    readback: `${waiting}. ${READBACK_HELD}: ${lookFirst}.`,
+  }
+  return textResult(advice[stage], {
+    page: pageId,
+    awaitingServer: true,
+    url: navigation.url,
+    waitedMs: Date.now() - navigation.startedAt,
+  })
 }
 
 /** A signal that aborts with `parent`, or when the caller stops the work itself. */
@@ -462,12 +471,13 @@ async function raceHold<T>(
   ctx: ToolContext,
   work: (signal: AbortSignal) => Promise<T>,
   parking?: Parking<T>,
-  stage: HeldStage = 'work',
+  stage: HeldStage = drivesPage(def, args) ? 'acting' : 'reading',
 ): Promise<{ value: T } | { held: ToolResult }> {
   const page =
     typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
       ? args.page
       : undefined
+  const startedAt = Date.now()
   const own = parking?.resumed ? undefined : childSignal(ctx.signal)
   const watchNavigation =
     !NAVIGATION_GUARD_EXEMPT.has(def.name) &&
@@ -514,7 +524,7 @@ async function raceHold<T>(
       held: withTabId(
         ctx,
         page,
-        pageHoldResult(def.name, page, outcome.hold, stage),
+        pageHoldResult(def.name, page, outcome.hold, stage, startedAt),
       ),
     }
   } finally {

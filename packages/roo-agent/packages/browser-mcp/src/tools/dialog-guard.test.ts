@@ -169,6 +169,50 @@ describe('executeTool returns when the page waits on a silent server', () => {
     })
   })
 
+  /** A tool held by a navigation that starts before or during the call. */
+  async function heldByServer(readOnlyHint: boolean, during: boolean) {
+    pageHoldGuard.navigationGraceMs = 60
+    const browser = sessionWithDialogs()
+    const go = () => browser.navigate(4, 'https://slow.test/add')
+    if (!during) {
+      go()
+      await Bun.sleep(5)
+    }
+    const result = await executeTool(
+      defineTool({
+        name: 'page_work',
+        description: 'test',
+        input: z.object({ page: z.number().int() }).strict(),
+        annotations: { readOnlyHint },
+        handler: () => {
+          if (during) go()
+          return new Promise(() => {})
+        },
+      }),
+      { page: 4 },
+      { session: browser.session },
+    )
+    expect(text(result)).toContain('server has not answered')
+    return text(result)
+  }
+
+  it('never asks to send a form again while its server is still answering', async () => {
+    const shown = await heldByServer(false, true)
+    expect(shown).toContain('Do not send this call again')
+    expect(shown).toContain('snapshot')
+    expect(shown).not.toContain('Repeat the call')
+  })
+
+  it('asks to look first when the page was already on its way elsewhere', async () => {
+    const shown = await heldByServer(false, false)
+    expect(shown).toContain('Before you send it again, check the page')
+    expect(shown).not.toContain('Repeat the call')
+  })
+
+  it('lets a call that only reads be repeated', async () => {
+    expect(await heldByServer(true, true)).toContain('Repeat the call')
+  })
+
   it('lets the call finish when the server answers in time, and leaves navigate alone', async () => {
     pageHoldGuard.navigationGraceMs = 100
     const browser = sessionWithDialogs()
