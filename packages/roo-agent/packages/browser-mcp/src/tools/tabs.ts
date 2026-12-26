@@ -12,6 +12,7 @@ import {
   textResult,
 } from './framework'
 import {
+  CLOSE_APPROVAL_HINT,
   checkTabDrive,
   claimOwnPopups,
   openerTabId,
@@ -162,9 +163,6 @@ export const tabs = defineTool({
   },
 })
 
-const CLOSE_APPROVAL_HINT =
-  ' If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close them with tabs action="close".'
-
 /**
  * `close`: closes each page the caller may close: its own (or handed-over)
  * pages, and user tabs the user approved closing through ask_user
@@ -188,7 +186,7 @@ async function closePages(ctx: ToolContext, ids: number[]) {
         if (refusal) {
           refused.push(
             refusal.includes("user's own tab")
-              ? `${refusal}${CLOSE_APPROVAL_HINT}`
+              ? `${refusal} ${CLOSE_APPROVAL_HINT} them with tabs action="close".`
               : refusal,
           )
           continue

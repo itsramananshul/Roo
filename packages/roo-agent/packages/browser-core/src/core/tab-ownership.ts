@@ -291,6 +291,21 @@ export class TabOwnership {
     for (const tabId of tabIds) this.closeGrants.set(tabId, callerId)
   }
 
+  /**
+   * Whether `caller` may close `tabId`: its own tab, one the user handed over,
+   * or one the user approved closing. Uses up nothing, so a tool that closes
+   * several tabs at once can check them all first.
+   */
+  mayClose(tabId: number, caller: TabCaller): boolean {
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === caller.id) return true
+    if (this.heldByOther(tabId, caller)) return false
+    return (
+      this.closeGrants.get(tabId) === caller.id ||
+      (caller.grantedTabIds?.includes(tabId) ?? false)
+    )
+  }
+
   /** Uses up `caller`'s approval to close `tabId`; false when it has none. */
   takeCloseGrant(tabId: number, caller: TabCaller): boolean {
     if (this.closeGrants.get(tabId) !== caller.id) return false

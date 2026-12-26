@@ -15,6 +15,7 @@
  * way they would against a real browser.
  */
 
+import { EXCLUDED_URL_PREFIXES } from '@roo/browser-core/core/connection'
 import type { PendingDialog, PopupRecord } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 
@@ -57,7 +58,10 @@ export interface MultiAgentBrowser {
   downloadBehavior: Array<Record<string, unknown>>
   /** Downloads that finished, with the folder Chromium saved each into. */
   savedDownloads: Array<{ guid: string; pageId: number; filePath: string }>
-  /** Opens a tab as the user would (unowned). */
+  /**
+   * Opens a tab as the user would (unowned). An extension's page counts in its
+   * window and group, but `pages.list` leaves it out.
+   */
   openUserTab(url: string, windowId?: number): number
   /** A page opens a JavaScript dialog. */
   openDialog(pageId: number, message: string): void
@@ -67,6 +71,9 @@ export interface MultiAgentBrowser {
   startDownload(pageId: number, filename: string): string
   closedWindows: number[]
 }
+
+const isExcluded = (url: string) =>
+  EXCLUDED_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
@@ -279,6 +286,7 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     list: async () => {
       await tick()
       return [...tabs.values()]
+        .filter((tab) => !isExcluded(tab.url))
         .map((tab) => ({ ...tab, isActive: tab.pageId === frontPage }))
         .sort((a, b) => a.pageId - b.pageId)
     },
@@ -342,7 +350,16 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
         isActive: windowId === tabs.get(frontPage ?? -1)?.windowId,
       }))
     },
-    create: async () => ({ windowId: 99, windowType: 'normal', tabCount: 0 }),
+    // Chromium opens a new window with one tab in it, in front.
+    create: async () => {
+      const { tabId } = addTab('chrome://newtab/', 99)
+      return {
+        windowId: 99,
+        windowType: 'normal',
+        tabCount: 1,
+        activeTabId: tabId,
+      }
+    },
     close: async (windowId: number) => {
       closedWindows.push(windowId)
       for (const tab of [...tabs.values()]) {

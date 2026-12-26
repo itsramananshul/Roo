@@ -1,5 +1,6 @@
 import { forgetInputFocus } from '@roo/browser-core/core/input/focus'
 import type { PopupRecord } from '@roo/browser-core/core/page-ui'
+import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import {
   type TabCaller,
@@ -134,6 +135,42 @@ export function otherAgentRefusal(
   const claim =
     typeof tabId === 'number' ? tabOwnershipOf(session).get(tabId) : undefined
   return `${tool}: page ${pageId} is in use by another agent${claim ? ` (${claim.label})` : ''}. Agents never touch each other's tabs; work in your own pages (tabs action="new").`
+}
+
+/** What to do about a user tab the user asked to have closed. */
+export const CLOSE_APPROVAL_HINT =
+  'If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close'
+
+/**
+ * Closing a window or a tab group closes every tab in it, so it takes the same
+ * right as closing those tabs one by one (tabs close): the user's own tabs
+ * need their approval, which this uses up. `tabIds` are the tabs inside that
+ * the browser reported; `unlisted` counts those it did not name (tabs list
+ * leaves out extension and DevTools pages), which nobody could have approved.
+ * Returns a model-facing refusal, or null when the caller may close it.
+ */
+export function refuseClosingUserTabs(
+  session: BrowserSession,
+  caller: TabCaller,
+  what: string,
+  tabIds: readonly number[],
+  pages: readonly PageInfo[],
+  unlisted = 0,
+): string | null {
+  claimOwnPopups(session, caller)
+  const ownership = tabOwnershipOf(session)
+  const kept = tabIds.filter((tabId) => !ownership.mayClose(tabId, caller))
+  const keptPages = pages.filter((page) => kept.includes(page.tabId))
+  const hidden = kept.length - keptPages.length + unlisted
+  const own = 'Otherwise close only your own pages with tabs action="close".'
+  if (hidden > 0) {
+    return `${what} also holds ${hidden} tab(s) that are not in tabs list, such as an extension's page. They may be the user's, so leave it open. ${own}`
+  }
+  if (keptPages.length > 0) {
+    return `${what} holds the user's own page(s) ${keptPages.map((page) => page.pageId).join(', ')}. ${CLOSE_APPROVAL_HINT} it again. ${own}`
+  }
+  for (const tabId of tabIds) ownership.takeCloseGrant(tabId, caller)
+  return null
 }
 
 /** The tab that opened the popup `targetId`, when it was recorded as one. */

@@ -16,7 +16,10 @@ import {
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
+import {
+  type TabCaller,
+  tabOwnershipOf,
+} from '@roo/browser-core/core/tab-ownership'
 import { act } from './act'
 import { clipboard } from './clipboard'
 import { dialog } from './dialog'
@@ -270,6 +273,117 @@ describe("tools that cannot drive another agent's tab through `page`", () => {
     )
     expect(allowed.isError).toBeFalsy()
     expect(browser.closedWindows).toEqual([2])
+  })
+
+  describe('closing a window or group', () => {
+    /** Window 2 and a group, each with a tab of agent a and `url` in it. */
+    async function mixed(url: string) {
+      const browser = createMultiAgentBrowser()
+      const a = agent('a')
+      const ctx = { session: browser.session, caller: a, defaultWindowId: 2 }
+      await executeTool(tabs, { action: 'new', url: 'https://a.example' }, ctx)
+      const inWindow = browser.openUserTab(url, 2)
+      const own = await openOwn(browser, a, 'https://a.example/2')
+      const inGroup = browser.openUserTab(url)
+      const tabId = (page: number) => browser.tabs.get(page)?.tabId as number
+      const { group } = (await browser.session.cdp('Browser.createTabGroup', {
+        tabIds: [tabId(own), tabId(inGroup)],
+      })) as { group: { groupId: string } }
+      return {
+        browser,
+        inWindow,
+        inGroup,
+        approve: () =>
+          tabOwnershipOf(browser.session).grantClose(
+            [tabId(inWindow), tabId(inGroup)],
+            a.id,
+          ),
+        hasGrant: (id: number) =>
+          tabOwnershipOf(browser.session).takeCloseGrant(id, a),
+        tabId,
+        closeWindow: () =>
+          executeTool(windows, { action: 'close', windowId: 2 }, ctx),
+        closeGroup: () =>
+          executeTool(
+            tab_groups,
+            { action: 'close', groupId: group.groupId },
+            ctx,
+          ),
+      }
+    }
+
+    it("closes the user's tabs in it only once they approved", async () => {
+      const m = await mixed('https://mail.example')
+      const before = m.browser.tabs.size
+      for (const [refused, page] of [
+        [await m.closeWindow(), m.inWindow],
+        [await m.closeGroup(), m.inGroup],
+      ] as const) {
+        expect(refused.isError).toBe(true)
+        expect(text(refused)).toContain(`the user's own page(s) ${page}.`)
+        expect(text(refused)).toContain('close_pages')
+      }
+      expect(m.browser.tabs.size).toBe(before)
+      m.approve()
+      const ids = [m.tabId(m.inWindow), m.tabId(m.inGroup)]
+      expect((await m.closeWindow()).isError).toBeFalsy()
+      expect((await m.closeGroup()).isError).toBeFalsy()
+      expect(m.browser.tabs.size).toBe(0)
+      // The approval was for one close.
+      expect(ids.map(m.hasGrant)).toEqual([false, false])
+    })
+
+    it('leaves it open when it holds a tab that tabs list leaves out', async () => {
+      const m = await mixed('chrome-extension://abc/notes.html')
+      const before = m.browser.tabs.size
+      for (const refused of [await m.closeWindow(), await m.closeGroup()]) {
+        expect(refused.isError).toBe(true)
+        expect(text(refused)).toContain('1 tab(s) that are not in tabs list')
+      }
+      expect(m.browser.tabs.size).toBe(before)
+    })
+
+    it("closes the agent's own, popups its clicks opened included", async () => {
+      const browser = createMultiAgentBrowser()
+      const ctx = { session: browser.session, caller: agent('a') }
+      const created = await executeTool(windows, { action: 'create' }, ctx)
+      const { windowId } = (
+        created.structuredContent as { window: { windowId: number } }
+      ).window
+      const page = [...browser.tabs.keys()][0] as number
+      const listed = text(await executeTool(tabs, { action: 'list' }, ctx))
+      expect(listed).toContain('[owner: yours]')
+      await executeTool(
+        act,
+        { page, kind: 'click', ref: 'popup:https://a.example', diff: 'none' },
+        ctx,
+      )
+      expect(browser.tabs.size).toBe(2)
+      const closed = await executeTool(
+        windows,
+        { action: 'close', windowId },
+        ctx,
+      )
+      expect(closed.isError).toBeFalsy()
+      expect(browser.tabs.size).toBe(0)
+    })
+
+    it('takes only the new tab of a window it created', async () => {
+      const browser = createMultiAgentBrowser()
+      const ctx = { session: browser.session, caller: agent('a') }
+      // The browser brings the user's last session back into the new window.
+      const restored = browser.openUserTab('https://mail.example', 99)
+      await executeTool(windows, { action: 'create' }, ctx)
+      const listed = text(await executeTool(tabs, { action: 'list' }, ctx))
+      expect(listed).toMatch(new RegExp(`\\[${restored}\\] .*owner: user`))
+      const refused = await executeTool(
+        windows,
+        { action: 'close', windowId: 99 },
+        ctx,
+      )
+      expect(refused.isError).toBe(true)
+      expect(browser.tabs.has(restored)).toBe(true)
+    })
   })
 
   it("refuses grouping or closing another agent's tabs", async () => {
