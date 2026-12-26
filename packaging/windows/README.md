@@ -302,7 +302,7 @@ Everything Roo writes lives in `%LOCALAPPDATA%\Roo`:
 | `data\` | the agent server's database and files (`ROO_DIR`) |
 | `logs\launcher.log`, `logs\server.log` | launcher and server logs; from 10 MB on, Roo starts a new one and keeps the last as `.old.log` |
 | `server.config.json` | written by the launcher on every start |
-| `old-logs-cleared` | written once the logs of 0.0.200 and earlier were cleared |
+| `old-logs-cleared` | logs of 0.0.200 and earlier still to be cleared; empty once all are |
 | `updates\` | downloaded updates and the last install result |
 
 Uninstalling removes the program folder and shortcuts. The data folder stays.

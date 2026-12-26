@@ -631,29 +631,37 @@ fi
 SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
 CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 
-# Logs of 0.0.200 and earlier can hold text an agent printed. They are cleared
+# Logs of 0.0.200 and earlier can hold text an agent printed. Each is cleared
 # once, here, where this profile's server does not run, and only while no other
-# profile's does, as they share these files. The marker is written only when all
-# of them are gone; otherwise the next start tries again. Keep the list equal to
+# profile's does, as they share these files. The marker names those still to be
+# cleared, so the next start tries only them again. Nothing is deleted in a
+# folder that is a link: what it leads to may not be Roo's. Keep this equal to
 # ClearOldLogs in RooLauncher.cs.
 OLD_LOGS_CLEARED="$DATA_ROOT/old-logs-cleared"
-if [ ! -e "$OLD_LOGS_CLEARED" ] &&
+OLD_LOGS=(launcher.log server.log roo-server.log roo-server.log.old browseros-server.log browseros-server.log.old)
+if { [ ! -e "$OLD_LOGS_CLEARED" ] || [ -s "$OLD_LOGS_CLEARED" ]; } &&
   ! /usr/bin/pgrep -f "$(escape_pattern "$SERVER_BIN")|$(escape_pattern "$LEGACY_SERVER_BIN")" >/dev/null 2>&1; then
-  if /bin/rm -f \
-    "$LOG_DIR/launcher.log" \
-    "$LOG_DIR/server.log" \
-    "$EXECUTION_DIR/roo-server.log" \
-    "$EXECUTION_DIR/roo-server.log.old" \
-    "$EXECUTION_DIR/browseros-server.log" \
-    "$EXECUTION_DIR/browseros-server.log.old"; then
-    : > "$OLD_LOGS_CLEARED"
-  fi
-  # This script was still writing to the removed launcher.log.
-  exec >>"$LOG_DIR/launcher.log" 2>&1
-  if [ -e "$OLD_LOGS_CLEARED" ]; then
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] cleared the logs of earlier versions"
-  else
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] could not clear all logs of earlier versions"
+  [ -e "$OLD_LOGS_CLEARED" ] || printf '%s\n' "${OLD_LOGS[@]}" > "$OLD_LOGS_CLEARED"
+  if [ -w "$OLD_LOGS_CLEARED" ]; then
+    OLD_LOGS_LEFT=""
+    OLD_LOGS_REPORT="cleared the logs of earlier versions"
+    for name in "${OLD_LOGS[@]}"; do
+      /usr/bin/grep -Fxq -- "$name" "$OLD_LOGS_CLEARED" || continue
+      case "$name" in
+        launcher.log | server.log) folder="$LOG_DIR" ;;
+        *) folder="$EXECUTION_DIR" ;;
+      esac
+      if [ -L "$folder" ]; then
+        OLD_LOGS_REPORT+="; left $name alone, as $folder is a link"
+      elif ! reason="$(/bin/rm -f "$folder/$name" 2>&1)"; then
+        OLD_LOGS_LEFT+="$name"$'\n'
+        OLD_LOGS_REPORT+="; could not clear $name: $reason"
+      fi
+    done
+    printf '%s' "$OLD_LOGS_LEFT" > "$OLD_LOGS_CLEARED"
+    # This script was still writing to the removed launcher.log.
+    exec >>"$LOG_DIR/launcher.log" 2>&1
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $OLD_LOGS_REPORT"
   fi
 fi
 

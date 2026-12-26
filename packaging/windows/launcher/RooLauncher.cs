@@ -19,7 +19,7 @@
 //   data\      server state (ROO_DIR)
 //   logs\      launcher.log, server.log
 //   server.config.json
-//   old-logs-cleared   written once the logs of 0.0.200 and earlier were cleared
+//   old-logs-cleared   logs of 0.0.200 and earlier still to be cleared; empty once all are
 //
 // Other overrides, as in launch.sh: ROO_SERVER_PORT, ROO_CDP_PORT,
 // ROO_TRUSTED_ORIGINS. ROO_NO_DIALOG=1 logs errors instead of showing a dialog,
@@ -1394,37 +1394,51 @@ static class RooLauncher
         catch (Exception e) { Log("could not start a new " + name + ": " + e.Message); }
     }
 
-    // Logs of 0.0.200 and earlier can hold text an agent printed. They are
-    // cleared once, while neither Roo nor its server runs. The marker is written
-    // only when all of them are gone; otherwise the next start tries again. Keep
-    // the list equal to the one in launch.sh (build-macos.sh).
+    // Logs of 0.0.200 and earlier can hold text an agent printed. Each is cleared
+    // once, while neither Roo nor its server runs. The marker names those still to
+    // be cleared, so the next start tries only them again. Nothing is deleted in a
+    // folder that is a link: what it leads to may not be Roo's. Keep this equal to
+    // the part of launch.sh that does the same (build-macos.sh).
     static void ClearOldLogs()
     {
         string marker = Path.Combine(dataRoot, "old-logs-cleared");
-        if (File.Exists(marker)) return;
-        var files = new string[] {
-            Path.Combine(logDir, "launcher.log"),
-            Path.Combine(logDir, "server.log"),
-            Path.Combine(executionDir, "roo-server.log"),
-            Path.Combine(executionDir, "roo-server.log.old"),
-            Path.Combine(executionDir, "browseros-server.log"),
-            Path.Combine(executionDir, "browseros-server.log.old"),
+        var names = new string[] {
+            "launcher.log", "server.log",
+            "roo-server.log", "roo-server.log.old", "browseros-server.log", "browseros-server.log.old",
         };
-        string failed = null;
+        string report = "cleared the logs of earlier versions";
         lock (logLock)
         {
-            foreach (string file in files)
+            try
             {
-                try { File.Delete(file); }
-                catch (Exception e) { failed = e.Message; }
+                if (!File.Exists(marker)) File.WriteAllLines(marker, names);
+                var due = new List<string>(File.ReadAllLines(marker));
+                if (due.Count == 0) return;
+                var left = new List<string>();
+                foreach (string name in names)
+                {
+                    if (!due.Contains(name)) continue;
+                    string folder = name == "launcher.log" || name == "server.log" ? logDir : executionDir;
+                    try
+                    {
+                        if ((File.GetAttributes(folder) & FileAttributes.ReparsePoint) != 0)
+                        {
+                            report += "; left " + name + " alone, as " + folder + " is a link";
+                            continue;
+                        }
+                        File.Delete(Path.Combine(folder, name));
+                    }
+                    catch (Exception e)
+                    {
+                        left.Add(name);
+                        report += "; could not clear " + name + ": " + e.Message;
+                    }
+                }
+                File.WriteAllLines(marker, left.ToArray());
             }
-            if (failed == null)
-            {
-                try { File.WriteAllText(marker, ""); }
-                catch (Exception e) { failed = e.Message; }
-            }
+            catch (Exception e) { report = "could not clear the logs of earlier versions: " + e.Message; }
         }
-        Log(failed == null ? "cleared the logs of earlier versions" : "could not clear all logs of earlier versions: " + failed);
+        Log(report);
     }
 
     static void ShowError(string message)
