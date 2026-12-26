@@ -42,7 +42,7 @@
     "test:main": "bun run ./scripts/run-test-suite.ts main",
     "check": "bun run lint && bun run typecheck && bun run fallow",
     "typecheck": "bun run --filter '*' typecheck",
-    "lint": "bunx @biomejs/biome check",
+    "lint": "bunx @biomejs/biome check && bun ./scripts/check-old-icons.ts",
     "fallow": "fallow check",
     "lint:fix": "bunx @biomejs/biome check --write --unsafe",
     "gen:cdp": "bun --env-file=.env.development scripts/codegen/cdp-protocol.ts",
