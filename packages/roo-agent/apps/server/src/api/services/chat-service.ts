@@ -383,6 +383,8 @@ export class ChatService {
     string,
     Omit<SaveConversationInput, 'messages'>
   >()
+  /** Conversations whose latest run came from an incognito window. */
+  private readonly incognitoConversations = new Set<string>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
   /**
@@ -643,6 +645,10 @@ export class ChatService {
         }
         publish = publishTranscript
         this.runTargets.set(request.conversationId, request.target)
+        // A scheduled run is not saved as a chat either, but may become one.
+        if (!request.isScheduledTask && !shouldPersist(request))
+          this.incognitoConversations.add(request.conversationId)
+        else this.incognitoConversations.delete(request.conversationId)
         admittedRunId = runId
         onAdmitted?.()
         this.deletedConversations.delete(request.conversationId)
@@ -1917,15 +1923,23 @@ export class ChatService {
     ]
   }
 
-  async getRunSnapshot(
-    conversationId: string,
-  ): Promise<
-    (ConversationRunSnapshot & { target?: ChatRequest['target'] }) | undefined
+  async getRunSnapshot(conversationId: string): Promise<
+    | (ConversationRunSnapshot & {
+        target?: ChatRequest['target']
+        incognito?: boolean
+      })
+    | undefined
   > {
     const snapshot =
       await this.conversationRuns.getPreparedSnapshot(conversationId)
     return (
-      snapshot && { ...snapshot, target: this.runTargets.get(conversationId) }
+      snapshot && {
+        ...snapshot,
+        target: this.runTargets.get(conversationId),
+        ...(this.incognitoConversations.has(conversationId) && {
+          incognito: true,
+        }),
+      }
     )
   }
 
@@ -2602,6 +2616,7 @@ export class ChatService {
     this.sharedHistory.delete(conversationId)
     this.removedMessages.delete(conversationId)
     this.runTargets.delete(conversationId)
+    this.incognitoConversations.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.savedAs.delete(conversationId)
     this.latestSaves.delete(conversationId)
