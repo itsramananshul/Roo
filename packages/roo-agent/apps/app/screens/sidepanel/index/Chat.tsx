@@ -369,6 +369,7 @@ export const Chat = () => {
       <SteerQueueCard />
 
       <ChatFooter
+        chatId={isRestoringConversation ? null : conversationId}
         accessMode={accessMode}
         onAccessModeChange={handleAccessModeChange}
         memoryEnabled={memoryEnabled}

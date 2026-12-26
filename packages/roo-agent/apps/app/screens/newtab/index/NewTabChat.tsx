@@ -227,6 +227,7 @@ export const NewTabChat: FC = () => {
         <GoalBanner />
         <SteerQueueCard />
         <ChatFooter
+          chatId={isRestoringConversation ? null : conversationId}
           accessMode={accessMode}
           onAccessModeChange={handleAccessModeChange}
           memoryEnabled={memoryEnabled}

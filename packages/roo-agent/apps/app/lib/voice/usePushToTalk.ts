@@ -104,8 +104,16 @@ export function reportVoiceError(error: unknown): void {
 }
 
 export interface PushToTalkOptions {
-  /** Receives each finished transcript; `hold` is true for hold-to-talk. */
-  onTranscript: (text: string, info: { hold: boolean }) => void
+  /**
+   * Receives each finished transcript. `hold` is true for hold-to-talk;
+   * `spokenIn` is the chat that was open when the user began to speak.
+   */
+  onTranscript: (
+    text: string,
+    info: { hold: boolean; spokenIn: string | null },
+  ) => void
+  /** The chat open now, or null while there is none. */
+  chatId: string | null
   /**
    * Also react to the hotkey pressed on a web page (relayed by the
    * background). Only the side panel sets this; it knows its tab.
@@ -123,6 +131,7 @@ export interface PushToTalkOptions {
  */
 export function usePushToTalk({
   onTranscript,
+  chatId,
   listenToPageHotkey = false,
   hotkeyEnabled = true,
 }: PushToTalkOptions) {
@@ -140,10 +149,13 @@ export function usePushToTalk({
   settingsRef.current = settings
   const onTranscriptRef = useRef(onTranscript)
   onTranscriptRef.current = onTranscript
+  const chatIdRef = useRef(chatId)
+  chatIdRef.current = chatId
   /** The live session; a newer start replaces it. */
   const sessionRef = useRef<{
     id: number
     session: Promise<VoiceSession | null>
+    spokenIn: string | null
   } | null>(null)
   const nextId = useRef(0)
 
@@ -195,7 +207,7 @@ export function usePushToTalk({
           }
           return null
         })
-      sessionRef.current = { id, session }
+      sessionRef.current = { id, session, spokenIn: chatIdRef.current }
       return
     }
 
@@ -212,8 +224,12 @@ export function usePushToTalk({
       .then(async (session) => {
         if (!session) return
         const text = await session.stop()
-        if (text) onTranscriptRef.current(text, { hold: effect.hold })
-        else if (settingsRef.current.engine !== 'browser') {
+        if (text) {
+          onTranscriptRef.current(text, {
+            hold: effect.hold,
+            spokenIn: current.spokenIn,
+          })
+        } else if (settingsRef.current.engine !== 'browser') {
           toast.info(
             `Roo didn’t hear any words in that recording. Speak a little longer, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
             // One notice at a time that goes away on its own, so repeated

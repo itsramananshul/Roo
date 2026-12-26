@@ -24,6 +24,8 @@ import {
 import { ChatSelectedText } from './ChatSelectedText'
 
 export interface ChatFooterProps {
+  /** The chat this composer writes to, or null while one is being opened. */
+  chatId: string | null
   accessMode: ChatAccessMode
   onAccessModeChange: (mode: ChatAccessMode) => void
   memoryEnabled: boolean
@@ -48,6 +50,7 @@ const FOOTER_PILL =
   'inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full bg-[#eef1ff] px-2.5 text-[12px] text-[#3a3d55] transition-colors hover:bg-[#e2e8ff] data-[state=open]:bg-[#e2e8ff] dark:bg-white/[0.08] dark:text-[#d4d6e2] dark:hover:bg-white/[0.12] dark:data-[state=open]:bg-white/[0.12]'
 
 export const ChatFooter: FC<ChatFooterProps> = ({
+  chatId,
   accessMode,
   onAccessModeChange,
   memoryEnabled,
@@ -150,6 +153,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
 
       <div className="roo-glass rounded-[24px] px-3 pt-2 pb-2.5">
         <ChatInput
+          chatId={chatId}
           input={input}
           status={status}
           sendDisabled={sendDisabled}

@@ -40,6 +40,7 @@ function Composer({ draft }: { draft: string }) {
   const [input, setInput] = useState(draft)
   text = input
   return createElement(ChatInput, {
+    chatId: 'chat',
     input,
     status: 'ready',
     onInputChange: setInput,
