@@ -12,9 +12,10 @@
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { mkdir, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getDataDir } from '../data-dir'
+import { writePrivateFile } from '../vault/secret-vault'
 import { SITE_API_LIMITS, type SiteApiAdapter, sanitizeName } from './adapters'
 
 interface SiteFile {
@@ -79,8 +80,7 @@ export class SiteApiStore {
       await rm(this.file(site), { force: true })
       return
     }
-    await mkdir(this.dir, { recursive: true })
-    await writeFile(
+    await writePrivateFile(
       this.file(site),
       JSON.stringify({ site, adapters } satisfies SiteFile, null, 2),
     )
