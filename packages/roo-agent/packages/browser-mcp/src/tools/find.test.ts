@@ -198,6 +198,30 @@ describe('a query made only of small words or control words', () => {
   })
 })
 
+describe('names with a capital letter inside', () => {
+  it.each([
+    ['paypal', 'Pay with card', 'PayPal'],
+    ['paypal', 'Pay with card', 'Pay with PayPal'],
+    ['PayPal', 'Pay with card', 'Pay with Paypal'],
+    ['paypal button', 'Pay with card', 'Pay with PayPal'],
+    ['javascript', 'Java', 'JavaScript course'],
+    ['iphone', 'Phone cases', 'iPhone 17'],
+  ])('"%s" is not "%s"', (query, other, name) => {
+    expect(
+      namesFor(query, [
+        ['button', other],
+        ['button', name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still matches the parts', () => {
+    expect(namesFor('search', [['button', 'searchToggle']])).toEqual([
+      'searchToggle',
+    ])
+  })
+})
+
 describe('suggestAction', () => {
   it('picks fill, select, check and click by role', () => {
     expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({
