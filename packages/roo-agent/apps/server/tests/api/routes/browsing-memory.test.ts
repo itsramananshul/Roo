@@ -135,6 +135,51 @@ describe('/browsing-memory routes', () => {
     expect(await store.countPages()).toBe(0)
   })
 
+  it.each([
+    'mybank.example clinic.example',
+    'mybank.example # my bank',
+    'a.example;b.example',
+    'https://a.example/ https://b.example/',
+    '"mybank.example"',
+  ])(
+    'refuses a list with the unreadable line %s and names it',
+    async (line) => {
+      useTempDb()
+      await store.updateSettings({ excludedDomains: ['gov'] })
+      const app = createBrowsingMemoryRoutes()
+      const response = await app.request(
+        '/settings',
+        json({ excludedDomains: ['gov', 'fine.example', line] }, 'PUT'),
+      )
+      expect(response.status).toBe(400)
+      const { error } = (await response.json()) as { error: string }
+      expect(error).toContain(`Could not read: ${line}`)
+      expect(error).not.toContain('fine.example')
+      expect((await store.getSettings()).excludedDomains).toEqual(['gov'])
+    },
+  )
+
+  it('reads the site from a long pasted address', async () => {
+    useTempDb()
+    const app = createBrowsingMemoryRoutes()
+    const response = await app.request(
+      '/settings',
+      json(
+        {
+          excludedDomains: [
+            '',
+            `https://mybank.example/login?next=${'a'.repeat(400)}`,
+          ],
+        },
+        'PUT',
+      ),
+    )
+    expect(response.status).toBe(200)
+    expect((await store.getSettings()).excludedDomains).toEqual([
+      'mybank.example',
+    ])
+  })
+
   it('counts and forgets learned site steps, also with every page', async () => {
     useTempDb()
     const recipes = createMemorySiteRecipeStore()

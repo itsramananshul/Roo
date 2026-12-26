@@ -40,13 +40,18 @@ import {
   MAX_DOMAIN_CHARS,
   MAX_EXCLUDED_DOMAINS,
   normalizeDomainEntry,
+  unreadableDomainEntries,
 } from '../../lib/browsing-memory/exclusions'
 import { CdpTabReader } from '../../lib/browsing-memory/page-reader'
 import { parseSince } from '../../lib/browsing-memory/recall-tool'
 import type { Env } from '../types'
 
+const MAX_URL_CHARS = 8_192
+
+// Entries may be pasted addresses, so they get the room of a URL; the site
+// name read from each is held to MAX_DOMAIN_CHARS.
 const DomainListSchema = z
-  .array(z.string().max(MAX_DOMAIN_CHARS))
+  .array(z.string().max(MAX_URL_CHARS))
   .max(MAX_EXCLUDED_DOMAINS)
 
 const SettingsPatchSchema = z.object({
@@ -63,7 +68,7 @@ const SettingsPatchSchema = z.object({
 
 const CaptureSchema = z.object({
   tabId: z.number().int().nonnegative(),
-  url: z.string().min(1).max(8_192),
+  url: z.string().min(1).max(MAX_URL_CHARS),
   title: z.string().max(2_000).optional(),
 })
 
@@ -103,6 +108,15 @@ async function settingsView(
   }
 }
 
+/** Names the lines of a site list that hold no single site name. */
+function unreadableSitesMessage(entries: readonly string[]): string {
+  const shown = entries
+    .slice(0, 3)
+    .map((entry) => (entry.length > 60 ? `${entry.slice(0, 60)}…` : entry))
+  const more = entries.length - shown.length
+  return `Not saved. Put one site on each line, like example.com. Could not read: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+}
+
 export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
   const store = deps.store ?? dbBrowsingMemoryStore
   const siteRecipes = deps.siteRecipes ?? dbSiteRecipeStore
@@ -122,6 +136,14 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
     })
     .put('/settings', zValidator('json', SettingsPatchSchema), async (c) => {
       const patch = c.req.valid('json')
+      // Dropping a line silently would leave that site remembered.
+      const unreadable = unreadableDomainEntries([
+        ...(patch.excludedDomains ?? []),
+        ...(patch.pausedHosts ?? []),
+      ])
+      if (unreadable.length > 0) {
+        return c.json({ error: unreadableSitesMessage(unreadable) }, 400)
+      }
       const before = await store.getSettings()
       const next = await store.updateSettings(patch)
       // An excluded domain should not keep what was already indexed.

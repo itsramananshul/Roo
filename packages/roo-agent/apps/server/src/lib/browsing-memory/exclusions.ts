@@ -109,6 +109,18 @@ export function normalizeDomainEntry(raw: string): string | null {
   return value
 }
 
+/**
+ * The entries, blank ones aside, that do not name exactly one site. A space or
+ * semicolon may separate a second site, which "https://a.com/ https://b.com/"
+ * would otherwise lose as part of the first one's path.
+ */
+export function unreadableDomainEntries(entries: readonly string[]): string[] {
+  return entries.filter((entry) => {
+    const text = entry.trim()
+    return text && (/[\s;]/.test(text) || !normalizeDomainEntry(text))
+  })
+}
+
 /** De-duplicated, normalised entries in their original order. */
 export function normalizeDomainList(entries: readonly string[]): string[] {
   const out: string[] = []
