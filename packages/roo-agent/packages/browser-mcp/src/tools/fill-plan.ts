@@ -27,6 +27,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { lineParts } from './fill-line-parts'
 import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
@@ -326,16 +327,15 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    const match = KEY_VALUE_LINE.exec(line)
-    if (!match || /^https?$/i.test(match[1])) continue
-    const key = match[1].trim()
-    // "Address:" followed by more unlabelled lines is one address.
-    const more =
-      conceptFromText(key)?.concept === 'street-address'
-        ? followingLines(lines, index, 4)
-        : []
-    const next = continuation(lines, index, match[2])
-    add(key, [match[2], ...more].join(', '), 0.9, undefined, { next })
+    for (const { key, value, last } of lineParts(line)) {
+      // "Address:" followed by more unlabelled lines is one address.
+      const more =
+        last && conceptFromText(key)?.concept === 'street-address'
+          ? followingLines(lines, index, 4)
+          : []
+      const next = last ? continuation(lines, index, value) : undefined
+      add(key, [value, ...more].join(', '), 0.9, undefined, { next })
+    }
   }
 }
 
