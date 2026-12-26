@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { run } from './run'
@@ -38,5 +39,174 @@ describe('run', () => {
     const result = await executeTool(run, { code: 'return 1 + 1' }, { session })
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('return: 2')
+  })
+})
+
+describe('run keeps its script apart from the server', () => {
+  const clickLoop = `for (let i = 0; i < 40; i++) {
+    await browser.input(1).click('e1')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }`
+  const clicker = () => {
+    const page = { clicks: 0 }
+    const session = {
+      input: () => ({
+        click: async () => {
+          page.clicks++
+        },
+      }),
+    } as unknown as BrowserSession
+    return { page, session }
+  }
+
+  it('makes no more clicks after Stop', async () => {
+    const { page, session } = clicker()
+    const controller = new AbortController()
+    const call = executeTool(
+      run,
+      { code: clickLoop },
+      { session, signal: controller.signal },
+    ).catch((error: Error) => error.name)
+    while (page.clicks < 3) await Bun.sleep(5)
+    controller.abort()
+    expect(await call).toBe('AbortError')
+    const atStop = page.clicks
+    await Bun.sleep(300)
+    expect(page.clicks).toBe(atStop)
+  })
+
+  it('makes no more clicks after its own time limit', async () => {
+    const { page, session } = clicker()
+    const result = await executeTool(
+      run,
+      { code: clickLoop, timeout: 250 },
+      { session },
+    )
+    expect(textOf(result)).toContain('run exceeded 250ms')
+    const atEnd = page.clicks
+    await Bun.sleep(300)
+    expect(page.clicks).toBe(atEnd)
+  })
+
+  it('reports an error in a timer as the result', async () => {
+    const result = await executeTool(
+      run,
+      {
+        code: `console.log('before')
+setTimeout(() => { undefined.click() }, 10)
+await new Promise((resolve) => setTimeout(resolve, 5000))`,
+      },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('undefined is not an object')
+    expect(textOf(result)).toContain('before')
+  })
+
+  it('ends an endless loop at its time limit while the server goes on', async () => {
+    let beats = 0
+    const beat = setInterval(() => beats++, 10)
+    const result = await executeTool(
+      run,
+      {
+        code: `let done = false
+setTimeout(() => { done = true }, 10)
+while (!done) {}`,
+        timeout: 300,
+      },
+      { session },
+    )
+    clearInterval(beat)
+    expect(textOf(result)).toContain('run exceeded 300ms')
+    expect(beats).toBeGreaterThan(5)
+  })
+})
+
+describe('the browser a run script gets', () => {
+  class Shop {
+    readonly #name = 'Shop'
+    readonly opened: string[] = []
+    title() {
+      return this.#name
+    }
+    async open(url: string, options?: { onOpen?: (id: number) => void }) {
+      options?.onOpen?.(7)
+      this.opened.push(url)
+      return { id: 7, tab: this, refs: new Map([['e1', { role: 'button' }]]) }
+    }
+    async fail() {
+      throw Object.assign(new TypeError('no such page'), { code: 404 })
+    }
+    get data() {
+      return Buffer.from('hi')
+    }
+    *rows() {
+      yield { n: 1 }
+      yield { n: 2 }
+    }
+  }
+  const call = async (code: string, shop = new Shop()) =>
+    textOf(
+      await executeTool(
+        run,
+        { code },
+        { session: { shop } as unknown as BrowserSession },
+      ),
+    )
+
+  it('answers plain methods at once and keeps live objects live', async () => {
+    const shop = new Shop()
+    const text = await call(
+      `const got = []
+const title = browser.shop.title()
+const page = await browser.shop.open('/a', { onOpen: (id) => got.push(id) })
+await page.tab.open('/b')
+return [title, got, page.id, page.refs.get('e1').role, page.tab === browser.shop,
+  browser.shop.opened, browser.shop.data.toString(), [...browser.shop.rows()].map((r) => r.n),
+  typeof browser.shop.missing, 'title' in browser.shop].join('|')`,
+      shop,
+    )
+    expect(text).toContain(
+      'return: "Shop|7|7|button|true|/a,/b|hi|1,2|undefined|true"',
+    )
+    expect(shop.opened).toEqual(['/a', '/b'])
+  })
+
+  it('passes errors on as errors', async () => {
+    const text = await call(
+      `try { await browser.shop.fail() } catch (e) {
+  return [e instanceof Error, e.name, e.message, e.code].join('|')
+}`,
+    )
+    expect(text).toContain('return: "true|TypeError|no such page|404"')
+  })
+
+  it('finishes steps the script started without waiting for them', async () => {
+    const shop = new Shop()
+    await call(
+      `browser.shop.open('/a').then(() => browser.shop.open('/b'))
+return 'started'`,
+      shop,
+    )
+    for (let i = 0; i < 100 && shop.opened.length < 2; i++) await Bun.sleep(10)
+    expect(shop.opened).toEqual(['/a', '/b'])
+  })
+
+  it('calls the browser as part of the same tool call', async () => {
+    const caller = new AsyncLocalStorage<string>()
+    const session = {
+      who: () => caller.getStore(),
+    } as unknown as BrowserSession
+    const result = await caller.run('chat 1', () =>
+      executeTool(
+        run,
+        {
+          code: `await new Promise((resolve) => setTimeout(resolve, 20))
+return browser.who()`,
+        },
+        { session },
+      ),
+    )
+    expect(textOf(result)).toContain('return: "chat 1"')
   })
 })
