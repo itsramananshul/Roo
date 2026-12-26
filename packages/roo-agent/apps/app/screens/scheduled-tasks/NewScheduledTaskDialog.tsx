@@ -43,6 +43,7 @@ import {
   DEFAULT_MAX_RETRIES,
   DEFAULT_NOTIFY_ON_FAILURE,
 } from '@/lib/schedules/retry'
+import { failureReason } from '@/lib/server-error'
 import { useAcpAgents } from '@/modules/agents/agents.hooks'
 import { toProviderOption } from '@/modules/chat/chat-session-request'
 import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets'
@@ -204,7 +205,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     } catch (error) {
       if (requestId !== refineRequestIdRef.current) return
       toast.error('Failed to rewrite prompt. Please try again.', {
-        description: error instanceof Error ? error.message : undefined,
+        description: failureReason(error),
       })
       originalPromptRef.current = null
     } finally {
@@ -245,7 +246,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       await onSave(data)
     } catch (error) {
       toast.error('Couldn’t save the scheduled task', {
-        description: error instanceof Error ? error.message : undefined,
+        description: failureReason(error),
       })
       logError(error, { message: 'Failed to save a scheduled task' })
       return
