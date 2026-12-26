@@ -14,6 +14,7 @@ import { mock } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { parseHTML } from 'linkedom'
 import type { ReactNode } from 'react'
+import type { PendingSteer } from './steer-queue.hooks'
 
 const SERVER = 'http://127.0.0.1:1'
 
@@ -149,6 +150,10 @@ export const server = {
   saved: new Map<string, Record<string, unknown>>(),
   /** Finished or live runs by conversation id, as `/state` reports them. */
   runs: new Map<string, Record<string, unknown>>(),
+  /** Messages waiting for the working agent. */
+  waiting: [] as PendingSteer[],
+  /** Makes giving the working agent a message fail. */
+  refuseSteer: false,
   /** Makes deleting a saved conversation fail. */
   refuseDelete: false,
   /** Milliseconds before a request (`METHOD /path`) is answered. */
@@ -169,6 +174,8 @@ export async function resetServer() {
   server.runs.clear()
   server.answer = () => 'ok'
   server.follow = () => reply('ok')
+  server.waiting = []
+  server.refuseSteer = false
   server.refuseDelete = false
   server.delay = () => 0
   browserState.incognito = false
@@ -260,7 +267,15 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const run = path.match(/^\/chat\/([^/]+)\/state$/)
   const state = run && server.runs.get(run[1] ?? '')
   if (state) return Response.json(state)
-  if (path.endsWith('/steer')) return Response.json({ steer: null })
+  if (path.endsWith('/steer')) {
+    return server.refuseSteer
+      ? new Response(null, { status: 500 })
+      : Response.json({ steer: null })
+  }
+  if (path.endsWith('/steers')) return Response.json({ steers: server.waiting })
+  const now = path.match(/\/steers\/([^/]+)\/now$/)
+  const steer = now && server.waiting.find((each) => each.id === now[1])
+  if (steer) return Response.json({ steer })
   if (path.endsWith('/goal')) return Response.json({ goal: null })
   return Response.json({ error: 'not found' }, { status: 404 })
 }) as typeof fetch

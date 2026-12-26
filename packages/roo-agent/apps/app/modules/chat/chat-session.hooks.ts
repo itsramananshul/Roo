@@ -166,6 +166,8 @@ export interface ChatSessionOptions {
   isIntegrationsSynced?: boolean
   /** Access mode a new conversation starts in, e.g. as picked on /home. */
   initialAccessMode?: ChatAccessMode
+  /** Called when the user sends a message again from a failure notice. */
+  onRetriedSend?: () => void
 }
 
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
@@ -1587,7 +1589,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           action: {
             label: 'Retry',
             onClick: () => {
-              steerMessageRef.current({ text, now: params.now })
+              const sent = steerMessageRef.current({ text, now: params.now })
+              if (sent) options?.onRetriedSend?.()
             },
           },
         })
