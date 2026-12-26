@@ -88,9 +88,6 @@ describe('phone markdown renderer', () => {
     })
 
     it('renders safe images and refuses scriptable ones', () => {
-      expect(md.render('![chart](https://example.com/c.png)')).toContain(
-        '<img src="https://example.com/c.png" alt="chart" loading="lazy" decoding="async">',
-      )
       expect(md.render('![dot](data:image/png;base64,iVBORw0KGgo=)')).toContain(
         '<img src="data:image/png;base64,iVBORw0KGgo="',
       )
@@ -103,6 +100,20 @@ describe('phone markdown renderer', () => {
         expect(html).not.toContain('<img')
         expect(html).toContain('Image: x')
       }
+    })
+
+    it('never loads a picture from the internet by itself', () => {
+      const link = (href: string, label: string) =>
+        `<p><a href="${href}" target="_blank" rel="noopener noreferrer nofollow">${label}</a></p>`
+      const src = 'https://example.com/c.png?d=private'
+      expect(md.render(`![a <b>](${src})`)).toBe(link(src, 'a &lt;b&gt;'))
+      expect(md.render(`![](${src})`)).toBe(link(src, src))
+      expect(md.render(`[![chart](${src})](https://example.org/)`)).toBe(
+        link('https://example.org/', 'chart'),
+      )
+      expect(
+        md.render(`| a |\n| --- |\n| ![x](HTTPS://example.com/c.png) |`),
+      ).not.toContain('<img')
     })
 
     it('autolinks bare URLs without swallowing sentence punctuation', () => {

@@ -13,6 +13,9 @@
  * the output, markup is only ever produced by this file, and URLs pass
  * `safeUrl`, which admits http(s) and mailto links and http(s) or base64
  * raster data images, nothing else. Raw HTML in a reply is shown as text.
+ * A picture from the internet becomes a link: it would be fetched as soon as
+ * it is drawn, and a page the agent read could have it write an address with
+ * private text in it.
  *
  * Layout model: the output never widens the page. Code blocks and tables are
  * wrapped in their own horizontally scrolling boxes, and prose (including
@@ -88,6 +91,7 @@ var RooMarkdown = (function(){
 
   function inline(source){
     var held = [];
+    var pictureNames = {};
     var hold = function(html){ held.push(html); return '\u0000' + (held.length - 1) + '\u0000'; };
     var text = String(source == null ? '' : source).replace(/\u0000/g, '');
 
@@ -100,10 +104,17 @@ var RooMarkdown = (function(){
     text = text.replace(IMAGE_RE, function(m, alt, url){
       var safe = safeUrl(url, 'image');
       if (!safe) return hold('<span class="md-img-blocked">' + escapeHtml(alt ? 'Image: ' + alt : 'Image') + '</span>');
+      if (!/^data:/i.test(safe)) {
+        var name = escapeHtml(alt || safe);
+        pictureNames[held.length] = name;
+        return hold(linkHtml(safe, name));
+      }
       return hold('<img src="' + escapeHtml(safe) + '" alt="' + escapeHtml(alt) + '" loading="lazy" decoding="async">');
     });
     text = text.replace(LINK_RE, function(m, label, url){
       var safe = safeUrl(url, 'link');
+      /* A link cannot hold another one: a picture in it is only named. */
+      if (safe) label = label.replace(HOLD, function(mark, index){ return pictureNames[index] ? hold(pictureNames[index]) : mark; });
       return hold(safe ? linkHtml(safe, emphasis(label)) : emphasis(label));
     });
     text = text.replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/gi, function(m, url){
