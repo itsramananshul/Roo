@@ -324,6 +324,25 @@ describe('download', () => {
     ).toBe(PAYLOAD.byteLength)
   })
 
+  it('deletes the installers of earlier updates and nothing else', async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    const other = ['install.log', 'last-install.json', 'Roo notes.dmg', 'x.exe']
+    for (const name of [
+      'Roo-0.0.168-arm64.dmg',
+      'Roo-0.0.169-arm64.dmg.part',
+      'Roo-0.0.169-x64-setup.exe',
+      ...other,
+    ]) {
+      writeFileSync(join(updatesDir, name), 'old')
+    }
+    const { service } = makeService({ updatesDir })
+    await service.startDownload()
+    await service.waitForDownload()
+    expect(readdirSync(updatesDir).sort()).toEqual(
+      [...other, 'Roo-0.0.170-arm64.dmg'].sort(),
+    )
+  })
+
   it('refuses to download when no update is available', async () => {
     fake.release = release('v0.0.169', [dmgAsset('0.0.169')])
     const { service } = makeService()
