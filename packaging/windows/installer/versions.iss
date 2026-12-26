@@ -73,10 +73,28 @@ begin
   if not Result then Log('could not rename ' + FromName + ' to ' + ToName);
 end;
 
+// Hands the file to the disk now, so that a power cut cannot leave it empty.
+procedure FlushFile(const Name: String);
+var
+  Handle: THandle;
+begin
+  Handle := CreateFile(Name, GENERIC_WRITE, FILE_SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
+  if Handle = INVALID_HANDLE_VALUE then Exit;
+  FlushFileBuffers(Handle);
+  CloseHandle(Handle);
+end;
+
+// Without a whole Roo.exe nothing can put the previous version back.
+procedure FlushRooExe;
+begin
+  FlushFile(ExpandConstant('{app}\Roo.exe'));
+end;
+
 // Replaces Target in one step: it is never missing.
 function ReplaceWithCopy(const Source, Target: String): Boolean;
 begin
   Result := FileCopy(Source, Target + '.new', False);
+  if Result then FlushFile(Target + '.new');
   if Result then Result := MoveFileEx(Target + '.new', Target, MOVEFILE_REPLACE_EXISTING or MOVEFILE_WRITE_THROUGH);
   if not Result then begin
     Log('could not replace ' + Target);
@@ -91,18 +109,6 @@ begin
     Result := GetSHA256OfFile(A) = GetSHA256OfFile(B);
   except
   end;
-end;
-
-// Hands the file to the disk now, so that a power cut after the switch to the
-// new version cannot leave it empty.
-procedure FlushFile(const Name: String);
-var
-  Handle: THandle;
-begin
-  Handle := CreateFile(Name, GENERIC_WRITE, FILE_SHARE_ALL, 0, OPEN_EXISTING, 0, 0);
-  if Handle = INVALID_HANDLE_VALUE then Exit;
-  FlushFileBuffers(Handle);
-  CloseHandle(Handle);
 end;
 
 // Returns False for a list that is not whole.
