@@ -83,6 +83,34 @@ describe('chat provider credentials', () => {
     expect(response.status).toBe(403)
   })
 
+  // A scheduled task names a coding agent on the same path, and an agent run
+  // is always for the app only.
+  it('refuses an untrusted caller that schedules a coding agent', async () => {
+    const agent = {
+      ...storedProvider(),
+      id: '00000000-0000-4000-8000-0000000000a1',
+      kind: 'acp' as const,
+      type: 'codex',
+    }
+    const app = createChatRoutes({
+      browser: { isCdpConnected: () => false } as never,
+      browserMcp: {} as never,
+      serverPort: 32123,
+      providerStore: { get: async () => agent, getDefault: async () => agent },
+    })
+    for (const target of [
+      { type: 'browseros', providerId: agent.id },
+      { type: 'browseros' },
+    ]) {
+      const response = await app.request('/', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: chatBody({ target, isScheduledTask: true }),
+      })
+      expect(response.status).toBe(403)
+    }
+  })
+
   // The provider types the server credentials itself. An unknown id means no
   // row is read, so the provenance flag alone would wave these through, and
   // the resolver would then hand over this machine's oauth token to a caller

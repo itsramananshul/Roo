@@ -292,6 +292,18 @@ function getUserContext(
   return parts.join('\n\n')
 }
 
+/**
+ * What a coding agent is told in a scheduled run. It has its own system
+ * prompt, so this travels with the task, as the goal does.
+ */
+export function scheduledAgentInstructions(pageId?: number): string {
+  const page =
+    pageId === undefined
+      ? 'Open the pages you need with `tabs` action="new" (background=true).'
+      : `Roo opened a page for it in the background: use page ID \`${pageId}\` directly, and for extra browsing use \`tabs\` action="new" (background=true). Do NOT close your starting page or create windows.`
+  return `This is a scheduled background task, and probably nobody is at the computer. ${page} Close extra background pages when done. Complete the task end-to-end and report results. Ask the user only when you cannot go on without them.`
+}
+
 // -----------------------------------------------------------------------------
 // main prompt builder
 // -----------------------------------------------------------------------------

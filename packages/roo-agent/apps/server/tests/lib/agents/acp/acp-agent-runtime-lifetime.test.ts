@@ -344,6 +344,36 @@ describe('ACP session lifetime: LRU eviction of idle sessions', () => {
   })
 })
 
+describe('ACP session of a scheduled run', () => {
+  it('never costs a chat its warm agent, and ends with its own', async () => {
+    const { acp, agent, runtime } = await fixture({ maxIdleSessions: 2 })
+    const turn = async (conversationId: string, scheduled: boolean) =>
+      collect(
+        await runtime.stream({
+          agent,
+          conversationId,
+          browserToolLeaseToken: LEASE,
+          readOnly: false,
+          scheduled,
+          messages: [text(`${conversationId}-1`, 'user', 'hi')],
+        }),
+      )
+    await turn('chat-a', false)
+    await turn('chat-b', false)
+
+    for (const run of ['run-1', 'run-2', 'run-3']) {
+      await turn(run, true)
+      await runtime.discard(agent.id, run)
+    }
+
+    expect(acp.closed.map((entry) => entry.sessionKey)).toEqual([
+      key(agent.id, 'run-1'),
+      key(agent.id, 'run-2'),
+      key(agent.id, 'run-3'),
+    ])
+  })
+})
+
 describe('ACP model selection', () => {
   it('switches a warmed session to the chosen model through acpx setModel', async () => {
     const { acp, agent, runtime } = await fixture()
