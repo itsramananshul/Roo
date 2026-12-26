@@ -25,24 +25,35 @@ let script: Script = () => reply('ok')
 let cannotStart = false
 /** What the model was sent for each reply, in order. */
 const prompts: string[] = []
+/** Keeps a model provider's reply going until its turn is aborted. */
+let nativeHold = false
+/** Hands the live run's queue to its next step, as the real agent does. */
+let nextStep: () => string[] = () => []
 /** The config each agent session was built with, in order. */
 const builtWith: Array<{ apiKey?: string; model?: string; provider?: string }> =
   []
 
 mock.module('../../../src/agent/ai-sdk-agent', () => ({
   AiSdkAgent: {
-    create: async (input: { resolvedConfig: (typeof builtWith)[number] }) => {
+    create: async (input: {
+      resolvedConfig: (typeof builtWith)[number]
+      drainSteers: () => string[]
+    }) => {
+      nextStep = input.drainSteers
       builtWith.push(input.resolvedConfig)
       const toolLoopAgent = new ToolLoopAgent({
         model: new MockLanguageModelV3({
-          doStream: async ({ prompt }) => {
+          doStream: async ({ prompt, abortSignal }) => {
             prompts.push(JSON.stringify(prompt))
             const parts = script()
             return {
               stream: new ReadableStream<LanguageModelV3StreamPart>({
                 start(controller) {
                   for (const part of parts) controller.enqueue(part)
-                  controller.close()
+                  if (!nativeHold) return controller.close()
+                  abortSignal?.addEventListener('abort', () =>
+                    controller.error(abortSignal.reason),
+                  )
                 },
               }),
             }
@@ -306,6 +317,7 @@ beforeEach(() => {
   acpPrompts.length = 0
   readFails = false
   cannotStart = false
+  nativeHold = false
 })
 
 describe('replies of a model provider', () => {
@@ -1153,7 +1165,10 @@ describe('Try again of a message that something else followed', () => {
     const f = fixture()
     const id = crypto.randomUUID()
     script = () => {
-      sessionOf(f, id).steered = ['with olives', 'and a cola']
+      sessionOf(f, id).steered = [
+        { id: 's1', text: 'with olives' },
+        { id: 's2', text: 'and a cola' },
+      ]
       return reply('all ordered')
     }
     await f.native(id, 'ORDER-PIZZA', { messageId: 'm1' })
@@ -1381,5 +1396,156 @@ describe('a restart after "steer now" cut the first step short', () => {
     expect(asked).toHaveLength(1)
     expect(messages.at(-1)?.role).toBe('assistant')
     await before.service.stop(id)
+  })
+})
+
+describe('a restart right after the user added something', () => {
+  type Fixture = ReturnType<typeof fixture>
+  const kinds = ['a CLI agent', 'a model provider'] as const
+
+  /** Sends a message whose turn is still going when this returns. */
+  async function busy(
+    kind: (typeof kinds)[number],
+    f: Fixture,
+    text: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    const id = crypto.randomUUID()
+    acpOutcome = { hold: true }
+    nativeHold = true
+    script = () => []
+    const send = kind === 'a CLI agent' ? f.acp : f.native
+    void send(id, text, { messageId: 'm1', ...extra }).catch(() => undefined)
+    await Bun.sleep(20)
+    return id
+  }
+
+  /** The app starts again with only what is on disk, and resumes its runs. */
+  async function restart(f: Fixture, now?: number) {
+    const after = fixture(structuredClone(f.rows), structuredClone(f.records))
+    await Promise.all([...f.records.keys()].map((id) => f.service.stop(id)))
+    acpPrompts.length = 0
+    prompts.length = 0
+    acpOutcome = { text: 'sushi ordered' }
+    nativeHold = false
+    script = () => reply('sushi ordered')
+    const recovery = await after.service.resumeInterruptedRuns(
+      async (stored) => ({ ok: true, request: stored as never }),
+      now,
+    )
+    await Bun.sleep(30)
+    return { after, recovery }
+  }
+
+  const typed = (f: Fixture, id: string) =>
+    (f.rows.get(id).messages as UIMessage[])
+      .filter((each) => each.role === 'user' && !isServerNote(each))
+      .map((each) => [each.id, transcript({ messages: [each] })[0]])
+  const lastPrompt = () =>
+    prompts.at(-1) ?? JSON.stringify(acpPrompts.at(-1)?.at(-1))
+
+  for (const kind of kinds) {
+    it(`keeps what "steer now" sent to ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      f.runs.enqueueSteer(id, 'no, ORDER-SUSHI', 's1')
+      expect(f.runs.interruptTurn(id)).toBe('interrupted')
+      await Bun.sleep(20)
+      const { after, recovery } = await restart(f)
+      expect(recovery.resumed).toEqual([id])
+      expect(typed(after, id)).toEqual([
+        ['m1', 'user: ORDER-PIZZA'],
+        ['s1', 'user: no, ORDER-SUSHI'],
+      ])
+      expect(lastPrompt()).toMatch(/ORDER-PIZZA.*it counts:.*ORDER-SUSHI/)
+
+      // Try again does not go back to the pizza either.
+      const row = structuredClone(after.rows.get(id))
+      const again = { messageId: 'm1', retry: true }
+      const response = await (kind === 'a CLI agent'
+        ? after.acp(id, 'ORDER-PIZZA', again).then((sent) => sent.text())
+        : after.native(id, 'ORDER-PIZZA', again))
+      expect(response).toContain('sushi ordered')
+      expect(after.rows.get(id)).toEqual(row)
+    })
+
+    it(`keeps what was still queued for ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      f.runs.enqueueSteer(id, 'with olives', 's1')
+      f.runs.enqueueSteer(id, 'and ham', 's2')
+      f.runs.enqueueSteer(id, 'and a cola', 's3')
+      f.runs.editSteer(id, 's1', 'without olives')
+      f.runs.cancelSteer(id, 's2')
+      const { after } = await restart(f)
+      expect(typed(after, id)).toEqual([
+        ['m1', 'user: ORDER-PIZZA'],
+        ['s1', 'user: without olives'],
+        ['s3', 'user: and a cola'],
+      ])
+      expect(lastPrompt()).toMatch(/without olives.*and a cola/)
+      expect(after.records.size).toBe(0)
+    })
+
+    it(`writes nothing of an incognito chat with ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'SECRET', { persist: false })
+      f.runs.enqueueSteer(id, 'SECRET-TOO', 's1')
+      expect(f.runs.interruptTurn(id)).toBe('interrupted')
+      await Bun.sleep(20)
+      f.runs.enqueueSteer(id, 'SECRET-THREE', 's2')
+      if (kind === 'a model provider') nextStep()
+      expect(f.rows.size).toBe(0)
+      expect(f.records.size).toBe(0)
+      await f.service.stop(id)
+      await Bun.sleep(20)
+      expect(f.rows.size).toBe(0)
+      expect(f.records.size).toBe(0)
+    })
+  }
+
+  it('keeps what a step of a model provider already took', async () => {
+    const f = fixture()
+    const id = await busy('a model provider', f, 'ORDER-PIZZA')
+    f.runs.enqueueSteer(id, 'with olives', 's1')
+    expect(nextStep()).toEqual(['with olives'])
+    const { after } = await restart(f)
+    expect(typed(after, id)).toEqual([
+      ['m1', 'user: ORDER-PIZZA'],
+      ['s1', 'user: with olives'],
+    ])
+  })
+
+  it('keeps it through a second restart, once', async () => {
+    const f = fixture()
+    const id = await busy('a CLI agent', f, 'ORDER-PIZZA')
+    f.runs.enqueueSteer(id, 'with olives', 's1')
+    const again = fixture(structuredClone(f.rows), structuredClone(f.records))
+    await f.service.stop(id)
+    acpOutcome = { hold: true }
+    await again.service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    await Bun.sleep(20)
+    const { after } = await restart(again)
+    expect(typed(after, id)).toEqual([
+      ['m1', 'user: ORDER-PIZZA'],
+      ['s1', 'user: with olives'],
+    ])
+    expect(lastPrompt()).toContain('with olives')
+  })
+
+  it('keeps it when the run is too old to go on', async () => {
+    const f = fixture()
+    const id = await busy('a CLI agent', f, 'ORDER-PIZZA')
+    f.runs.enqueueSteer(id, 'with olives', 's1')
+    const { after, recovery } = await restart(f, Date.now() + 1e9)
+    expect(recovery.abandoned).toHaveLength(1)
+    expect(typed(after, id)).toEqual([
+      ['m1', 'user: ORDER-PIZZA'],
+      ['s1', 'user: with olives'],
+    ])
+    expect(after.records.size).toBe(0)
   })
 })

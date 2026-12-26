@@ -75,6 +75,8 @@ export interface StartConversationRunInput {
     updateMessages: (messages: UIMessage[], opensTurn?: boolean) => boolean,
     steer: SteerChannel,
   ) => ReadableStream<UIMessageChunk> | Promise<ReadableStream<UIMessageChunk>>
+  /** Called when an instruction is queued, changed or withdrawn. */
+  onQueueChange?: () => void
   /**
    * Called once the run is over, with any instructions that were never folded
    * into it (texts, and the same entries with their ids). The service chains a
@@ -237,6 +239,7 @@ interface ConversationRunRecord {
    * but never answered, because the next turn would then find the queue empty.
    */
   interruptPending: boolean
+  onQueueChange?: () => void
   onSettled?: StartConversationRunInput['onSettled']
 }
 
@@ -326,6 +329,7 @@ export class ConversationRuns {
       steers: (input.steers ?? []).map((text) => newSteerEntry(text)),
       deliveredSteerIds: existing?.deliveredSteerIds ?? new Set(),
       interruptPending: false,
+      onQueueChange: input.onQueueChange,
       onSettled: input.onSettled,
     }
 
@@ -491,6 +495,7 @@ export class ConversationRuns {
     }
     const entry = newSteerEntry(text, id)
     record.steers.push(entry)
+    record.onQueueChange?.()
     this.offerSteer(record, entry)
     return toPendingSteer(entry)
   }
@@ -518,6 +523,7 @@ export class ConversationRuns {
     if (!next) return this.cancelSteer(conversationId, steerId)
     found.entry.text = next
     found.entry.updatedAt = Date.now()
+    found.record.onQueueChange?.()
     return { ok: true, steer: toPendingSteer(found.entry) }
   }
 
@@ -527,6 +533,7 @@ export class ConversationRuns {
     if (!found.ok) return found
     const index = found.record.steers.indexOf(found.entry)
     if (index >= 0) found.record.steers.splice(index, 1)
+    found.record.onQueueChange?.()
     return { ok: true, steer: toPendingSteer(found.entry) }
   }
 
