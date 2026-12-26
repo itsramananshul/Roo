@@ -43,6 +43,7 @@ OCR uses Apple Vision on macOS and Windows.Media.Ocr on Windows. On Windows it r
 - Without an on-device engine, or with **My AI provider** picked, audio goes to a provider you configured: OpenAI, an OpenAI-compatible server (such as Groq or a local Whisper), or Azure. Providers other than OpenAI need a model name there.
 - The hold-to-talk hotkey doesn't work on `chrome://` pages, the New Tab page, the Web Store or PDFs. If Roo says "Reload this page to use push-to-talk here", reload the page once.
 - Recordings shorter than about 0.3 seconds are ignored.
+- If a recording can't be transcribed, it is kept while the notice is open. Fix the cause, then click **Try again**. Closing the notice deletes the recording.
 - If Roo says the microphone is blocked, allow Roo in **System Settings → Privacy & Security → Microphone** on a Mac, or **Settings → Privacy & security → Microphone** on Windows.
 
 ## The phone can't connect or pair
