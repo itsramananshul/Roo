@@ -101,8 +101,7 @@ export function defaultAfterDelete(input: {
   deletedId: string | undefined
 }): { name: string } | null | undefined {
   const { selectedId, deletedId } = input
-  const agents = input.agents.toSorted((a, b) => b.updatedAt - a.updatedAt)
-  const targets = [...input.providers, ...agents]
+  const targets = [...input.providers, ...input.agents]
   const current = targets.find(({ id }) => id === selectedId) ?? targets[0]
   if (!current || current.id !== deletedId) return undefined
   return targets.find(({ id }) => id !== deletedId) ?? null
