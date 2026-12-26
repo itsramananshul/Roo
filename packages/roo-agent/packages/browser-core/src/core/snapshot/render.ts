@@ -23,6 +23,7 @@ export interface RenderOptions {
   /** Shared across all frames of a page so refs form one global namespace. */
   refs: RefMap
   frameId?: FrameId
+  frameSession?: string
   documentId?: DocumentId
   /** backendNodeId → reasons, from the DOM cursor-augmentation pass. */
   cursorHits?: Map<number, string[]>
@@ -131,6 +132,7 @@ function formatLine(
       name,
       documentId: opts.documentId,
       frameId: opts.frameId,
+      frameSession: opts.frameSession,
     })
     line += ` [ref=${ref}]`
   }

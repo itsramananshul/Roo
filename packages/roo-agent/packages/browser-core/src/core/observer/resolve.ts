@@ -19,7 +19,11 @@ export async function resolveRefEntry(
   if (await isInPage(session, entry.backendNodeId)) {
     return { session, backendNodeId: entry.backendNodeId }
   }
-  throw new Error(
+  throw staleRefError(entry)
+}
+
+export function staleRefError(entry: RefEntry): Error {
+  return new Error(
     `Stale ref ${entry.ref} (${entry.role} "${entry.name}"); take a new snapshot.`,
   )
 }

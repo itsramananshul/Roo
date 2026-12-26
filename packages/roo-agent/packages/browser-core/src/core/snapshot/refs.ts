@@ -7,6 +7,8 @@ export interface RefEntry {
   role: string
   name: string
   frameId: FrameId | undefined
+  /** Session of a frame with its own process; its node ids are void elsewhere. */
+  frameSession?: string
 }
 
 /** Allocates public `eN` refs while preserving same-document backend-node identity. */
@@ -55,6 +57,7 @@ export class RefMap {
     name: string
     documentId?: DocumentId
     frameId?: FrameId
+    frameSession?: string
   }): string {
     const stableKey =
       node.documentId === undefined
@@ -74,6 +77,7 @@ export class RefMap {
       role: node.role,
       name: node.name,
       frameId: node.frameId,
+      ...(node.frameSession && { frameSession: node.frameSession }),
     })
     return ref
   }
