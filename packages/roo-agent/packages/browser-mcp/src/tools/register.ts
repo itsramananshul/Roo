@@ -1,5 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/server'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import {
+  type TabCaller,
+  tabOwnershipOf,
+} from '@roo/browser-core/core/tab-ownership'
 import { z } from 'zod/v4'
 import {
   executeTool,
@@ -248,24 +252,31 @@ export function registerBrowserTools(
         })
         options.onToolExecutionStart?.(lifecycleEvent)
         try {
+          const identified =
+            typeof args.session === 'string' && args.session.trim() !== ''
+          // A session handle is the identity of an external MCP client:
+          // its tabs are its own (tab-guard.ts). Clients that never pass
+          // the handle back share one anonymous identity, so they still
+          // keep the tabs they open. A policy-aware executor may replace
+          // this with a stronger identity (a conversation).
+          const caller: TabCaller | undefined =
+            sessionHandle === undefined
+              ? undefined
+              : identified
+                ? { id: `mcp:${sessionHandle}`, label: 'MCP client' }
+                : {
+                    id: 'mcp:anonymous',
+                    label: 'MCP client',
+                    newHandle: sessionHandle,
+                  }
+          if (caller && identified && sessionHandle !== undefined) {
+            tabOwnershipOf(session).adopt(sessionHandle, caller)
+          }
           const context: ToolContext = {
             session,
             ...defaults,
             signal: extra?.mcpReq?.signal,
-            // A session handle is the identity of an external MCP client:
-            // its tabs are its own (tab-guard.ts). Clients that never pass
-            // the handle back share one anonymous identity, so they still
-            // keep the tabs they open. A policy-aware executor may replace
-            // this with a stronger identity (a conversation).
-            ...(sessionHandle !== undefined && {
-              caller: {
-                id:
-                  typeof args.session === 'string' && args.session.trim()
-                    ? `mcp:${sessionHandle}`
-                    : 'mcp:anonymous',
-                label: 'MCP client',
-              },
-            }),
+            ...(caller && { caller }),
           }
           const result = options.executor
             ? await options.executor(tool, toolArgs, context)
