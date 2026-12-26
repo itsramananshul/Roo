@@ -32,6 +32,7 @@ import { createAgentRoutes } from './agents'
 import { createBrowserImportRoutes } from './browser-import'
 import { createChatRoutes } from './chat'
 import { createConversationRoutes } from './conversations'
+import { createDatabaseNoticeRoutes } from './database-notice'
 import { createDefaultBrowserRoutes } from './default-browser'
 import { createDemoRecordingRoutes } from './demo-recording'
 import { createDiagnosticsRoute } from './diagnostics'
@@ -216,6 +217,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.use('/scheduled-job-runs/*', requireTrustedAppOrigin())
   // Agent output files: what the user downloaded or had generated.
   app.use('/files/*', requireTrustedAppOrigin())
+  // The message about a replaced database names the user's folder.
+  app.use('/database-notice/*', requireTrustedAppOrigin())
   // Download and install replace the running app.
   app.use('/updates/*', requireTrustedAppOrigin())
   // Making Roo the default changes how the computer opens every link.
@@ -238,6 +241,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       },
     }),
   )
+  app.route('/database-notice', createDatabaseNoticeRoutes())
   app.route('/files', createFilesRoutes())
   app.route('/memory', createMemoryRoutes())
   app.route('/playbooks', createPlaybookRoutes())

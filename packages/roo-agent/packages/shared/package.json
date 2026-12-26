@@ -62,6 +62,10 @@
       "types": "./src/env/generate.ts",
       "default": "./src/env/generate.ts"
     },
+    "./types/database-notice": {
+      "types": "./src/types/database-notice.ts",
+      "default": "./src/types/database-notice.ts"
+    },
     "./types/logger": {
       "types": "./src/types/logger.ts",
       "default": "./src/types/logger.ts"

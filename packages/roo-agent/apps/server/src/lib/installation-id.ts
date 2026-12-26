@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { link, mkdir, open, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 
@@ -13,6 +14,11 @@ const UUID_PATTERN =
 
 interface InstallationFile {
   install_id: string
+}
+
+/** True once Roo has started here before. */
+export function hasInstallationId(productStateDirectory: string): boolean {
+  return existsSync(join(productStateDirectory, INSTALLATION_FILE_NAME))
 }
 
 /**

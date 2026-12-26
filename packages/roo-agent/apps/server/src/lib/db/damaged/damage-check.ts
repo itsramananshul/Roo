@@ -1,0 +1,185 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * Decides whether a database file is really damaged.
+ *
+ * SQLite is the judge. Replacing a healthy database would look like losing
+ * everything, so a file SQLite opens and finds nothing wrong with is never
+ * damaged, whatever its log looks like. A locked file, a full disk, missing
+ * permission, a read error, a failed migration and a file from a newer version
+ * are not damage either. Nothing here writes.
+ */
+
+import { constants, Database } from 'bun:sqlite'
+import { closeSync, openSync, readSync, statSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { PageReader } from './page-reader'
+import { isPageSize, readWal } from './wal-file'
+
+/** What Roo's databases look like when the damaged one can't say. */
+export const USUAL_LAYOUT = { pageSize: 4096, reservedBytes: 0 }
+
+/** Highest file format version this SQLite knows; a higher one is newer. */
+const NEWEST_FORMAT = 2
+
+/** SQLite errors that say nothing about the content of the file. */
+const OUTSIDE_CAUSES =
+  /^SQLITE_(BUSY|LOCKED|FULL|CANTOPEN|READONLY|IOERR|PERM|AUTH|NOMEM|INTERRUPT)/
+
+/**
+ * Lines of the full check that are about the file. Others are about a value a
+ * rule would not allow today, or about a search index that can be rebuilt.
+ */
+const FILE_IS_WRONG =
+  /\*\*\* in database|missing from index|wrong # of entries in index|non-unique entry in index/
+
+function sqliteCode(error: unknown): string | null {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    const code = (cause as { code?: unknown }).code
+    if (typeof code === 'string' && code.startsWith('SQLITE_')) return code
+  }
+  return null
+}
+
+/** True for the two SQLite errors that say the file's content is wrong. */
+export function isDamageError(error: unknown): boolean {
+  const code = sqliteCode(error)
+  // The _VTAB kind is about a search index, which is not the file itself.
+  if (code === null || code === 'SQLITE_CORRUPT_VTAB') return false
+  return /^SQLITE_(CORRUPT|NOTADB)/.test(code)
+}
+
+/** True when an error can be the result of damage SQLite did not name. */
+export function mayComeFromDamage(error: unknown): boolean {
+  const code = sqliteCode(error)
+  return code !== null && !OUTSIDE_CAUSES.test(code)
+}
+
+/**
+ * True when the file has no content although it had some. SQLite calls that a
+ * new database, and deletes its log together with the last chats.
+ */
+export function isEmptied(dbPath: string, usedBefore = false): boolean {
+  if (statSync(dbPath, { throwIfNoEntry: false })?.size !== 0) return false
+  const logged = readWal(`${dbPath}-wal`, USUAL_LAYOUT.pageSize)
+  return usedBefore || (logged?.pages.size ?? 0) > 0
+}
+
+/**
+ * A quick look at what Roo reads first: the list of tables and the list of
+ * migrations. Damage there would stop the start, or run a migration twice.
+ */
+export function looksDamaged(dbPath: string): boolean {
+  if (!statSync(dbPath, { throwIfNoEntry: false })?.size) return false
+  try {
+    return withDatabase(dbPath, (sqlite) => {
+      const names = readAll<{ name: string }>(
+        sqlite,
+        "SELECT name FROM sqlite_master WHERE type = 'table'",
+      ).map((row) => row.name)
+      const first = ['sqlite_master', '__drizzle_migrations']
+      return first
+        .filter((name) => name === 'sqlite_master' || names.includes(name))
+        .some((name) => findsDamage(sqlite, `quick_check('${name}')`))
+    })
+  } catch (error) {
+    if (isDamageError(error)) return true
+    throw error
+  }
+}
+
+/** SQLite's own full check. Reads the whole file, so only on suspicion. */
+export function isDamaged(dbPath: string): boolean {
+  try {
+    return withDatabase(dbPath, (sqlite) =>
+      findsDamage(sqlite, 'integrity_check(100)'),
+    )
+  } catch (error) {
+    if (isDamageError(error)) return !isFromNewerVersion(dbPath, error)
+    throw error
+  }
+}
+
+function findsDamage(sqlite: Database, check: string): boolean {
+  return readAll<Record<string, string>>(sqlite, `PRAGMA ${check}`)
+    .flatMap((row) => Object.values(row))
+    .some((line) => FILE_IS_WRONG.test(line))
+}
+
+/** Finished before the file is closed: Windows can't move one still in use. */
+function readAll<Row>(sqlite: Database, sql: string): Row[] {
+  const statement = sqlite.prepare<Row, []>(sql)
+  try {
+    return statement.all()
+  } finally {
+    statement.finalize()
+  }
+}
+
+function withDatabase<T>(dbPath: string, use: (sqlite: Database) => T): T {
+  const sqlite = openForReading(dbPath)
+  try {
+    return use(sqlite)
+  } finally {
+    sqlite.close()
+  }
+}
+
+/**
+ * Opens a database without ever writing to it. Without a log, SQLite would
+ * want to create one, which a read-only connection can't, so it is told that
+ * nothing changes the file. An unfinished write in a journal must be undone
+ * before the file can be judged; SQLite then refuses, which is not damage.
+ */
+export function openForReading(dbPath: string): Database {
+  const exists = (end: string) =>
+    statSync(dbPath + end, { throwIfNoEntry: false }) !== undefined
+  if (exists('-wal') || exists('-journal')) {
+    return new Database(dbPath, { readonly: true })
+  }
+  return new Database(
+    `${pathToFileURL(dbPath).href}?immutable=1`,
+    constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+  )
+}
+
+/** SQLite calls some things damage that a newer SQLite would understand. */
+function isFromNewerVersion(dbPath: string, error: unknown): boolean {
+  if (hasNewerFormat(dbPath)) return true
+  const message = error instanceof Error ? error.message : ''
+  return message.startsWith('malformed database schema') && schemaIsText(dbPath)
+}
+
+function hasNewerFormat(dbPath: string): boolean {
+  const header = Buffer.alloc(100)
+  const file = openSync(dbPath, 'r')
+  try {
+    readSync(file, header, 0, header.length, 0)
+  } finally {
+    closeSync(file)
+  }
+  const stored = header.readUInt16BE(16)
+  return (
+    header.toString('latin1', 0, 16) === 'SQLite format 3\0' &&
+    isPageSize(stored === 1 ? 65536 : stored) &&
+    Math.max(header[18], header[19]) === NEWEST_FORMAT + 1
+  )
+}
+
+/** True when every table definition is readable, ordinary text. */
+function schemaIsText(dbPath: string): boolean {
+  const reader = new PageReader(dbPath, USUAL_LAYOUT)
+  try {
+    const schema = reader.readSchema()
+    return (
+      schema.whole &&
+      schema.entries.every(({ sql }) =>
+        /^(CREATE [\t\n\r -~\u00a0-\uffff]*)?$/.test(sql),
+      )
+    )
+  } finally {
+    reader.close()
+  }
+}
