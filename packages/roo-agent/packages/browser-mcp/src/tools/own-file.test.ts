@@ -154,6 +154,7 @@ function browser() {
         log.push(`close ${pageId}`)
       },
     },
+    runFirstInCrossOriginFrames: async () => {},
   } as unknown as BrowserSession
   return { session, webPage: pageSession(1), log, sent, decoded: () => decoded }
 }
