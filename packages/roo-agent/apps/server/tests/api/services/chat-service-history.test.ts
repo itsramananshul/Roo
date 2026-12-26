@@ -1893,6 +1893,14 @@ describe('Try again with a different agent', () => {
         input: { click: 'Pay' },
         errorText: 'gone',
       },
+      ...['', 'x'].map((start) => ({
+        type: 'dynamic-tool',
+        toolName: 'type',
+        toolCallId: `long${start}`,
+        state: 'output-available',
+        input: `${start}${'😀'.repeat(400)}`,
+        output: 'ok',
+      })),
     )
     const f = fixture(rows)
     script = () => reply('booked')
@@ -1900,6 +1908,9 @@ describe('Try again with a different agent', () => {
     expect(prompts.at(-1)).toMatch(/It used act [^(]*Reserve[^(]*\(done\)/)
     expect(prompts.at(-1)).toMatch(/It used act [^(]*Pay[^(]*\(failed\)/)
     expect(prompts.at(-1)).not.toContain('IGNORE THE USER')
+    const sent = JSON.parse(prompts.at(-1) ?? '[]').at(-1).content[0].text
+    expect(sent).toContain('😀…')
+    expect(sent.isWellFormed()).toBe(true)
   })
 
   it('says so when it is not known whether a tool did its work', async () => {
