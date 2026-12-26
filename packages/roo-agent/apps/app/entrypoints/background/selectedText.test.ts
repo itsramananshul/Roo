@@ -1,0 +1,71 @@
+import { afterAll, expect, it, mock } from 'bun:test'
+
+const stored: Record<string, unknown> = {
+  'local:selectedTextMap': { 7: { text: 'left behind by an older version' } },
+}
+type Message = { data: unknown; sender: { tab?: { id: number } } }
+let receive: (message: Message) => Promise<void>
+let closeTab: (tabId: number) => void
+
+mock.module('@wxt-dev/storage', () => ({
+  storage: {
+    defineItem: (key: string, options: { defaultValue: unknown }) => ({
+      getValue: async () => stored[key] ?? options.defaultValue,
+      setValue: async (value: unknown) => {
+        stored[key] = value
+      },
+    }),
+    removeItem: async (key: string) => {
+      delete stored[key]
+    },
+  },
+}))
+mock.module('@/lib/messaging/runtime/runtimeMessages', () => ({
+  RuntimeMessageType: { selectedText: 'runtime.selectedText' },
+  onRuntimeMessage: (_type: string, handler: typeof receive) => {
+    receive = handler
+  },
+}))
+
+const realChrome = Reflect.get(globalThis, 'chrome')
+Reflect.set(globalThis, 'chrome', {
+  tabs: {
+    onRemoved: {
+      addListener: (listener: typeof closeTab) => {
+        closeTab = listener
+      },
+    },
+  },
+})
+afterAll(() => Reflect.set(globalThis, 'chrome', realChrome))
+
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+it('keeps marked text in memory only, for as long as its tab is open', async () => {
+  const { selectedText } = await import('./selectedText')
+  selectedText()
+  await settled()
+  expect(stored).toEqual({})
+
+  const page = { pageUrl: 'https://a.example/', pageTitle: 'A' }
+  const mark = (id: number, text: string | null) =>
+    receive({ data: text && { text, ...page }, sender: { tab: { id } } })
+  await mark(1, 'one')
+  await mark(2, 'two')
+  await mark(3, 'three')
+
+  // Nothing under a `local:` key, which would be written to disk.
+  expect(Object.keys(stored)).toEqual(['session:selectedTextMap'])
+  const texts = () =>
+    Object.values(
+      stored['session:selectedTextMap'] as Record<string, { text: string }>,
+    ).map(({ text }) => text)
+  expect(texts()).toEqual(['one', 'two', 'three'])
+
+  await mark(1, null)
+  expect(texts()).toEqual(['two', 'three'])
+
+  closeTab(2)
+  await settled()
+  expect(texts()).toEqual(['three'])
+})

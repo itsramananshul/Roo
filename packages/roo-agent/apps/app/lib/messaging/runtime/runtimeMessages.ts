@@ -1,16 +1,19 @@
 import type { PageSnapshot } from '@roo/shared/schemas/browser-context'
 import { defineExtensionMessaging } from '@webext-core/messaging'
+import type { SelectedTextData } from '@/lib/selected-text/selectedTextStorage'
 
 export const RuntimeMessageType = {
-  getTabId: 'runtime.getTabId',
+  selectedText: 'runtime.selectedText',
   stopAgent: 'runtime.stopAgent',
   getPageContext: 'runtime.getPageContext',
   getWorkingConversation: 'runtime.getWorkingConversation',
 } as const
 
-export interface RuntimeTabIdResponse {
-  tabId?: number
-}
+/** What is marked on the sending page now, or null when nothing is. */
+export type RuntimeSelectedTextData = Pick<
+  SelectedTextData,
+  'text' | 'pageUrl' | 'pageTitle'
+> | null
 
 /** Which conversation's run works in the asking tab, if any. */
 export interface RuntimeWorkingConversationResponse {
@@ -22,7 +25,7 @@ export interface RuntimeStopAgentData {
 }
 
 type RuntimeMessagesProtocol = {
-  [RuntimeMessageType.getTabId](): RuntimeTabIdResponse
+  [RuntimeMessageType.selectedText](data: RuntimeSelectedTextData): void
   [RuntimeMessageType.stopAgent](data: RuntimeStopAgentData): void
   [RuntimeMessageType.getPageContext](): PageSnapshot
   [RuntimeMessageType.getWorkingConversation](): RuntimeWorkingConversationResponse
