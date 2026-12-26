@@ -522,6 +522,9 @@ def _sympy_reply(req):
         if req.get('subs'):
             value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
         exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
+        if value.is_Float and abs(exact - value) > abs(value) * 1e-14:
+            # nsimplify turns very small numbers into 0.
+            exact, digits = value, min(digits, 15)
         approx = sympy.N(exact, digits)
         return {'text': '%s = %s' % (sympy.sstr(exact), sympy.sstr(approx)) if approx != exact else sympy.sstr(exact),
                 'latex': sympy.latex(exact) + (' \\approx ' + sympy.latex(approx) if approx != exact else ''),
