@@ -1,4 +1,3 @@
-import { storage } from '@wxt-dev/storage'
 import { logError } from '@/lib/log-error'
 import {
   type Appearance,
@@ -7,19 +6,13 @@ import {
   DARK_QUERY,
   type Mode,
   parseAppearance,
-  recallAppearance,
   recallComputerIsDark,
+  recallForOpening,
   rememberAppearance,
+  rememberModeIsShared,
   resolveMode,
 } from './appearance'
-import { darkLookStorage, lightLookStorage } from './look-storage'
-import { themeStorage } from './theme-storage'
-
-const ITEMS = {
-  theme: themeStorage,
-  darkLook: darkLookStorage,
-  lightLook: lightLookStorage,
-}
+import { loadAppearance, saveChoice, watchSaved } from './saved-appearance'
 
 export interface AppearanceState {
   /** Null until the saved choice is known. */
@@ -31,29 +24,8 @@ export interface AppearanceState {
 export interface AppearanceStore {
   getState: () => AppearanceState
   subscribe: (listener: () => void) => () => void
-  /** Shows the choice at once here and saves it for every other Roo page. */
+  /** Shows the choice at once here and saves it for Roo's other pages and the browser. */
   choose: (choice: Partial<Appearance>) => Promise<void>
-}
-
-async function readSaved(): Promise<Appearance> {
-  const [theme, darkLook, lightLook] = await storage.getItems([
-    ITEMS.theme,
-    ITEMS.darkLook,
-    ITEMS.lightLook,
-  ])
-  return parseAppearance({
-    theme: theme?.value,
-    darkLook: darkLook?.value,
-    lightLook: lightLook?.value,
-  })
-}
-
-/** One write, so no other page ever sees the new mode with the old look. */
-async function writeSaved(choice: Partial<Appearance>): Promise<void> {
-  const keys = Object.keys(choice) as (keyof Appearance)[]
-  await storage.setItems(
-    keys.map((key) => ({ key: ITEMS[key].key, value: choice[key] })),
-  )
 }
 
 /** Keeps the hidden computer-mode page open only while Roo needs it. */
@@ -129,14 +101,15 @@ export function createAppearanceStore(): AppearanceStore {
     if (saving > 0) return
     latest += 1
     const turn = latest
-    let saved: Appearance
     try {
-      saved = await readSaved()
+      const saved = await loadAppearance()
+      if (turn !== latest) return
+      rememberModeIsShared(saved.modeIsShared)
+      show(saved.appearance)
     } catch (error) {
       logError(error, { message: 'Failed to read the appearance' })
-      saved = state.appearance ?? parseAppearance(null)
+      if (turn === latest) show(state.appearance ?? parseAppearance(null))
     }
-    if (turn === latest) show(saved)
   }
 
   const choose = async (choice: Partial<Appearance>) => {
@@ -144,7 +117,7 @@ export function createAppearanceStore(): AppearanceStore {
     saving += 1
     show({ ...(state.appearance ?? parseAppearance(null)), ...choice })
     try {
-      await writeSaved(choice)
+      await saveChoice(choice)
     } catch (error) {
       logError(error, { message: 'Failed to save the appearance' })
     }
@@ -152,13 +125,22 @@ export function createAppearanceStore(): AppearanceStore {
     await reload()
   }
 
-  const remembered = recallAppearance()
+  const remembered = recallForOpening(browser.matches)
   if (remembered) show(remembered)
-  for (const item of Object.values(ITEMS)) item.watch(() => void reload())
+  watchSaved(() => void reload())
   const refresh = () => {
     if (state.appearance) show(state.appearance)
   }
-  browser.addEventListener('change', refresh)
+  browser.addEventListener('change', () => {
+    refresh()
+    void reload()
+  })
+  // The browser doesn't say when its Mode changes, only when the colors do.
+  // Light to System on a light computer is seen on coming back to the page.
+  window.addEventListener('focus', () => void reload())
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') void reload()
+  })
   window.addEventListener('storage', (event) => {
     if (event.key === COMPUTER_IS_DARK_KEY) refresh()
   })
