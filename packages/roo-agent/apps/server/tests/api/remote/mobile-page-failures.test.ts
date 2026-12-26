@@ -195,3 +195,55 @@ describe('a message the phone could not send', () => {
     expect(phone.thread()).toContain('book the table')
   })
 })
+
+describe('a run that failed', () => {
+  const chunks = (...events: object[]) =>
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+  const failure = { type: 'error', errorText: 'Incorrect API key provided' }
+  const count = (text: string, part: string) => text.split(part).length - 1
+
+  it('keeps its error in the thread when there is no reply', async () => {
+    const phone = await openPhone()
+    phone.server.post = (text) => {
+      phone.server.messages.push(message('u2', 'user', text))
+      return new Response(chunks({ type: 'start', messageId: 'a2' }, failure))
+    }
+    await phone.send('book the table')
+    expect(count(phone.thread(), failure.errorText)).toBe(1)
+    expect(phone.thread().indexOf(failure.errorText)).toBeGreaterThan(
+      phone.thread().indexOf('book the table'),
+    )
+  })
+
+  it('keeps its error under the part of the reply that was stored', async () => {
+    const phone = await openPhone()
+    phone.server.post = (text) => {
+      phone.server.messages.push(
+        message('u2', 'user', text),
+        message('a2', 'assistant', 'Looking'),
+      )
+      return new Response(
+        chunks({ type: 'text-delta', id: 't', delta: 'Looking' }, failure),
+      )
+    }
+    await phone.send('book the table')
+    expect(count(phone.thread(), 'Looking')).toBe(1)
+    expect(count(phone.thread(), failure.errorText)).toBe(1)
+  })
+
+  it('keeps the error of a run started on the computer until the chat goes on', async () => {
+    const phone = await openPhone()
+    phone.server.messages.push(message('u2', 'user', 'book the table'))
+    phone.server.runId = 'r1'
+    phone.server.stream = chunks(failure)
+    await phone.tick()
+    expect(count(phone.thread(), failure.errorText)).toBe(1)
+
+    phone.server.messages.push(message('u3', 'user', 'try again'))
+    phone.server.runId = 'r2'
+    phone.server.stream = chunks({ type: 'text-delta', id: 't', delta: 'Done' })
+    await phone.tick()
+    expect(phone.thread()).toContain('try again')
+    expect(phone.thread()).not.toContain(failure.errorText)
+  })
+})
