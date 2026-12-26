@@ -205,13 +205,55 @@ function addFormValues(
   )
 }
 
+/**
+ * Whichever reading has more to say; a stray page number in the text layer
+ * must not shadow a full OCR'd page.
+ */
+function longerText(layerText: string, ocrText: string): string {
+  return ocrText.trim().length > layerText.trim().length ? ocrText : layerText
+}
+
+/** A shorter line of a scan is kept even if its text is also in the stamp. */
+const STAMP_LINE_MIN_CHARS = 12
+
+/**
+ * The exact text of a stamp stays, followed by what OCR read on the page
+ * besides it.
+ */
+function addScanText(stamp: string, scan: string): string {
+  const known = lettersAndDigits(stamp)
+  const rest = scan.split('\n').filter((line) => {
+    const text = lettersAndDigits(line)
+    return text.length < STAMP_LINE_MIN_CHARS || !known.includes(text)
+  })
+  return [stamp, ...(rest.length > 0 ? [rest.join('\n')] : [])].join('\n\n')
+}
+
+/** For comparing with OCR text, which mixes up l, I and 1 or O and 0. */
+function lettersAndDigits(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '')
+    .replace(/[il]/g, '1')
+    .replace(/o/g, '0')
+}
+
 async function extractPdf(
   input: ExtractDocumentInput,
   options: ExtractDocumentOptions,
   notes: string[],
 ): Promise<Pick<ExtractedDocument, 'text' | 'pageCount' | 'ocr'>> {
-  const layer = await readPdfTextLayer(input.bytes)
-  const scanned = findScannedPages(layer.pages)
+  const layer = await readPdfTextLayer(input.bytes, {
+    // One more than OCR takes, to know whether there are too many.
+    maxStampedScans: MAX_OCR_PDF_PAGES + 1,
+    signal: options.signal,
+  })
+  // Pages without any text come first, in case there are too many for OCR.
+  const scanned = [...findScannedPages(layer.pages), ...layer.stampedScans]
+  const count =
+    layer.stampedScans.length > MAX_OCR_PDF_PAGES
+      ? `at least ${scanned.length}`
+      : `${scanned.length}`
   const pages = [...layer.pages]
   let ocr: OcrReport = { status: 'not-needed' }
 
@@ -219,24 +261,21 @@ async function extractPdf(
     if (options.ocr === false) {
       ocr = { status: 'unavailable', detail: 'OCR was not requested' }
     } else {
-      const targets = scanned.slice(0, MAX_OCR_PDF_PAGES)
+      const targets = scanned.slice(0, MAX_OCR_PDF_PAGES).sort((a, b) => a - b)
       if (scanned.length > targets.length) {
         notes.push(
-          `${scanned.length} pages have no text layer; OCR covered the first ${targets.length} (safety cap of ${MAX_OCR_PDF_PAGES} pages).`,
+          `${count} pages have no text layer or are scans with only a stamp; OCR covered ${targets.length} of them (safety cap of ${MAX_OCR_PDF_PAGES} pages).`,
         )
       }
       try {
         const result = await withFileOnDisk(input, (path) =>
           ocrPdfPages(path, targets, { signal: options.signal }),
         )
-        for (const page of result.pages) {
-          // Keep whichever reading has more to say; a stray page number in
-          // the text layer must not shadow a full OCR'd page.
-          if (
-            page.text.trim().length > (pages[page.page] ?? '').trim().length
-          ) {
-            pages[page.page] = page.text
-          }
+        for (const { page, text } of result.pages) {
+          const layerText = pages[page] ?? ''
+          pages[page] = layer.stampedScans.includes(page)
+            ? addScanText(layerText, text)
+            : longerText(layerText, text)
         }
         ocr = {
           status: 'used',
@@ -250,7 +289,7 @@ async function extractPdf(
     }
     if (ocr.status !== 'used') {
       notes.push(
-        `${scanned.length} of ${layer.pageCount} pages have no text layer and could not be OCR'd (${ocr.detail ?? ocr.status}).`,
+        `${count} of ${layer.pageCount} pages have no text layer or are scans with only a stamp, and could not be OCR'd (${ocr.detail ?? ocr.status}).`,
       )
     }
   }
