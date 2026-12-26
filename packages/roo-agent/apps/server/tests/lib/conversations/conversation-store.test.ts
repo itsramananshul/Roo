@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage } from 'ai'
+import { savedBy } from '../../../src/api/services/conversation-owners'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
 import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
 import { dbMemoryStore } from '../../../src/lib/memory/memory-store'
@@ -28,6 +29,88 @@ describe('DbConversationStore', () => {
     expect(detail?.messages).toEqual(messages)
     expect(detail?.targetType).toBe('browseros')
     expect(await store.get('00000000-0000-4000-8000-0000000000ff')).toBeNull()
+  })
+
+  describe('a save that leaves out saved messages', () => {
+    const saved = [
+      userMessage('u1', 'one'),
+      assistantMessage('a1', 'first'),
+      userMessage('u2', 'two'),
+      assistantMessage('a2', 'second'),
+    ]
+    const save = async (
+      messages: UIMessage[],
+      more: { removes?: string[]; agentId?: string } = {},
+    ) => {
+      const store = createStore()
+      const chat = { id: CONVERSATION_ID, targetType: 'browseros' as const }
+      await store.save({ ...chat, messages: saved })
+      await store.save({
+        ...chat,
+        ...(more.agentId && { targetType: 'claude' }),
+        ...more,
+        messages,
+      })
+      return (await store.get(CONVERSATION_ID))?.messages ?? []
+    }
+    const ids = (messages: UIMessage[]) => messages.map(({ id }) => id)
+
+    test('keeps the whole chat when it only has the new message', async () => {
+      const messages = await save([userMessage('u3', 'three')])
+      expect(messages).toEqual([...saved, userMessage('u3', 'three')])
+    })
+
+    test('keeps it when it has nothing at all', async () => {
+      expect(await save([])).toEqual(saved)
+    })
+
+    test('keeps each one behind the message it followed', async () => {
+      const [u1, , u2] = saved
+      const messages = await save([u1, u2, userMessage('u3', 'three')])
+      expect(ids(messages)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+    })
+
+    test('takes the new text of a message it does have', async () => {
+      const longer = assistantMessage('a2', 'second, and more')
+      expect(await save([longer])).toEqual([...saved.slice(0, 3), longer])
+    })
+
+    test('leaves out only what it names', async () => {
+      const messages = await save([userMessage('u3', 'three')], {
+        removes: ['a2', 'never-saved'],
+      })
+      expect(ids(messages)).toEqual(['u1', 'a1', 'u2', 'u3'])
+    })
+
+    test('keeps what another agent said as that agent said it', async () => {
+      const messages = await save([userMessage('u3', 'three')], {
+        agentId: 'agent-1',
+      })
+      expect(ids(messages)).toEqual(['u1', 'a1', 'u2', 'a2', 'u3'])
+      expect(messages.map((each) => savedBy(each))).toEqual([
+        'browseros',
+        'browseros',
+        'browseros',
+        'browseros',
+        undefined,
+      ])
+    })
+
+    test('knows replies that were saved without an id', async () => {
+      const store = createStore()
+      const chat = { id: CONVERSATION_ID, targetType: 'browseros' as const }
+      await store.save({
+        ...chat,
+        messages: [userMessage('u1', 'one'), assistantMessage('', 'first')],
+      })
+      const read = (await store.get(CONVERSATION_ID))?.messages ?? []
+      await store.save({
+        ...chat,
+        messages: [...read, userMessage('u2', 'two')],
+      })
+      const messages = (await store.get(CONVERSATION_ID))?.messages ?? []
+      expect(ids(messages)).toEqual(['u1', 'saved-1', 'u2'])
+    })
   })
 
   test('list returns summaries without the message blob, newest first', async () => {
