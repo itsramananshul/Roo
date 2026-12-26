@@ -99,6 +99,7 @@ const { isServerNote } = await import(
 const { INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT } = await import(
   '../../../src/agent/message-validation'
 )
+const { isStoppedBeforeStart } = await import('../../../src/agent/steering')
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
 const { DbConversationStore, resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
@@ -2347,6 +2348,11 @@ describe('an agent that is ready only after a Stop', () => {
         'user: second',
         'user: third',
       ])
+      const marks = f.rows
+        .get(id)
+        .messages.filter(isStoppedBeforeStart)
+        .map((each: UIMessage) => each.id)
+      expect(marks).toEqual([queued.id])
     })
   }
 })
@@ -2661,6 +2667,76 @@ describe('a message whose agent never answers', () => {
     ready()
     await Bun.sleep(20)
     expect(f.rows.size).toBe(0)
+  })
+
+  const NOT_STARTED = 'the user stopped this before you began'
+  const lastSent = (kind: 'acp' | 'native') =>
+    (kind === 'native' ? prompts.at(-1) : JSON.stringify(acpPrompts.at(-1))) ??
+    ''
+
+  for (const each of cases.filter(({ name }) => name.includes('while it'))) {
+    for (const restart of [false, true]) {
+      const when = restart ? 'after a restart' : 'at once'
+      it(`is not taken for an order ${when} with ${each.name}`, async () => {
+        let f = fixture()
+        const id = await unanswered(each, f)
+        if (restart) f = fixture(structuredClone(f.rows))
+        await send(f, each.kind, id, 'weather?')
+        const sent = lastSent(each.kind)
+        expect(sent.split(NOT_STARTED)).toHaveLength(2)
+        expect(sent).toMatch(/before you began.*BOOK-IT.*weather/)
+        // The chat shows what the user wrote, without the remark.
+        expect(transcript(f.rows.get(id)).slice(0, 2)).toEqual([
+          'user: BOOK-IT',
+          'user: weather?',
+        ])
+        expect(JSON.stringify(f.rows.get(id))).not.toContain(NOT_STARTED)
+      })
+
+      it(`is an order again on Try again ${when} with ${each.name}`, async () => {
+        let f = fixture()
+        const id = await unanswered(each, f)
+        if (restart) f = fixture(structuredClone(f.rows))
+        await send(f, each.kind, id, 'BOOK-IT', { ...again, attachments })
+        expect(lastSent(each.kind)).not.toContain(NOT_STARTED)
+        await send(f, each.kind, id, 'thanks')
+        expect(lastSent(each.kind)).not.toContain(NOT_STARTED)
+      })
+    }
+
+    it(`is marked in incognito too with ${each.name}`, async () => {
+      const f = fixture()
+      const id = await unanswered(each, f, { persist: false })
+      await send(f, each.kind, id, 'weather?', {
+        persist: false,
+        previousConversation: [{ id: 'm1', role: 'user', content: 'BOOK-IT' }],
+      })
+      expect(lastSent(each.kind).split('BOOK-IT')).toHaveLength(2)
+      expect(lastSent(each.kind)).toContain(NOT_STARTED)
+      expect(f.rows.size).toBe(0)
+    })
+  }
+
+  it('is no order to leave alone when only the start failed', async () => {
+    for (const each of cases.filter(({ ends }) => !ends)) {
+      const f = fixture()
+      const id = await unanswered(each, f)
+      await send(f, each.kind, id, 'go on')
+      expect(lastSent(each.kind)).not.toContain(NOT_STARTED)
+    }
+  })
+
+  it('keeps an older message that only had a document', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const row = savedRow(kind, id)
+      row.messages[0].parts = []
+      f.rows.set(id, row)
+      await send(f, kind, id, 'and now?')
+      const ids = f.rows.get(id).messages.map((each: UIMessage) => each.id)
+      expect(ids.slice(0, 4)).toEqual(row.messages.map((each) => each.id))
+    }
   })
 
   it('keeps what was queued while the agent was starting', async () => {

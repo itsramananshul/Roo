@@ -8,9 +8,12 @@ import { describe, expect, it } from 'bun:test'
 import type { ModelMessage, UIMessage } from 'ai'
 import {
   appendSteerModelMessages,
+  asStoppedBeforeStart,
   endsWithAssistantReply,
   insertSteerMessages,
+  isStoppedBeforeStart,
   isUndeliveredSteer,
+  latestUserTurn,
   mergeUndeliveredSteers,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
@@ -102,5 +105,59 @@ describe('undelivered steers', () => {
     const note = undeliveredSteerMessage('s1', 'x')
     expect(endsWithAssistantReply([user('u'), assistant('a'), note])).toBe(true)
     expect(endsWithAssistantReply([user('u'), note])).toBe(false)
+  })
+})
+
+describe('requests stopped before they began', () => {
+  const texts = (message: UIMessage | undefined) =>
+    message?.parts.map((part) => (part.type === 'text' ? part.text : part.type))
+
+  it('marks one that was saved when it was sent, where it is', () => {
+    const history = [user('u1'), user('u2')]
+    const merged = mergeUndeliveredSteers(history, [
+      asStoppedBeforeStart(user('u1')),
+    ])
+    expect(merged.map((each) => each.id)).toEqual(['u1', 'u2'])
+    expect(merged.map(isStoppedBeforeStart)).toEqual([true, false])
+    expect(isStoppedBeforeStart(history[0])).toBe(false)
+  })
+
+  it('explains it in the prompt, also when it is only a picture', () => {
+    const picture: UIMessage = {
+      id: 'p',
+      role: 'user',
+      parts: [{ type: 'file', mediaType: 'image/png', url: 'data:,' }],
+    }
+    const [sent] = withUndeliveredPromptText([asStoppedBeforeStart(picture)])
+    expect(texts(sent)).toEqual([
+      expect.stringContaining('the user stopped this before you began'),
+      'file',
+    ])
+  })
+
+  it('goes to an agent that already knows the chat, with the next one', () => {
+    const chat = [
+      user('u1'),
+      assistant('a1'),
+      undeliveredSteerMessage('s1', 'the footer too'),
+      asStoppedBeforeStart(user('u2')),
+      user('u3'),
+    ]
+    const [sent, ...rest] = latestUserTurn(withUndeliveredPromptText(chat))
+    expect(rest).toEqual([])
+    expect(sent?.id).toBe('u3')
+    expect(texts(sent)).toEqual([
+      expect.stringMatching(/^\[Not delivered.*\n.*the footer too/s),
+      expect.stringMatching(/^\[Not started/),
+      'u2',
+      'u3',
+    ])
+  })
+
+  it('leaves out what the agent was given or answered', () => {
+    const answered = [asStoppedBeforeStart(user('u1')), user('u2')]
+    const chat = [...answered, assistant('a1'), user('u3'), user('u4')]
+    expect(latestUserTurn(chat)).toEqual([user('u4')])
+    expect(latestUserTurn([assistant('a1')])).toEqual([])
   })
 })
