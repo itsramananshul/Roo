@@ -26,6 +26,7 @@ import {
   type ConversationSearchHit,
   escapeLikePattern,
   extractMessageText,
+  type SearchableConversation,
   searchConversationMessages,
   tokenizeSearchQuery,
 } from './conversation-search'
@@ -182,12 +183,6 @@ const SUMMARY_COLUMNS = {
 } as const
 
 const MAX_SNIPPET_CHARS = 200
-/**
- * How many matching rows the search scores. LIKE pre-filters in SQLite; the
- * text extraction and scoring run in JS, so this bounds that work on large
- * histories while still covering the most recent matches.
- */
-const MAX_SEARCH_CANDIDATES = 200
 
 /** The spellings of a lowercase term the LIKE pre-filter tries (see search). */
 function likeSpellings(term: string): string[] {
@@ -387,23 +382,40 @@ export class DbConversationStore implements ConversationStore {
           sql`${conversations.messages} LIKE ${`%${escapeLikePattern(spelling)}%`} ESCAPE '\\'`,
       ),
     )
-    const rows = this.db
-      .select({
-        id: conversations.id,
-        messages: conversations.messages,
-        updatedAt: conversations.updatedAt,
-        lastMessagedAt: conversations.lastMessagedAt,
-      })
+    // Every match is scored: a cut by date here would drop the best one when
+    // enough newer chats share a common word with the query.
+    const ids = this.db
+      .select({ id: conversations.id })
       .from(conversations)
       .where(filters.length === 1 ? filters[0] : or(...filters))
-      .orderBy(desc(conversations.lastMessagedAt))
-      .limit(MAX_SEARCH_CANDIDATES)
       .all()
-    return searchConversationMessages(
-      rows.map((row) => ({ ...row, messages: withMessageIds(row.messages) })),
-      query,
-      limit,
-    )
+      .map((row) => row.id)
+    return searchConversationMessages(this.readForSearch(ids), query, limit)
+  }
+
+  /** One chat at a time, so a long history is never in memory as a whole. */
+  private *readForSearch(ids: string[]): Generator<SearchableConversation> {
+    for (const id of ids) {
+      try {
+        const row = this.db
+          .select({
+            id: conversations.id,
+            messages: conversations.messages,
+            updatedAt: conversations.updatedAt,
+            lastMessagedAt: conversations.lastMessagedAt,
+          })
+          .from(conversations)
+          .where(eq(conversations.id, id))
+          .get()
+        if (!row) continue
+        yield { ...row, messages: withMessageIds(row.messages) }
+      } catch {
+        // One damaged chat must not hide the matches in all the others.
+        logger.warn('Skipped an unreadable conversation in search', {
+          conversationId: id,
+        })
+      }
+    }
   }
 
   private upsert(input: SaveConversationInput): ConversationSummary {

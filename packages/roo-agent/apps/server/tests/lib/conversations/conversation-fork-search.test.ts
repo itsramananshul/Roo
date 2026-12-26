@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage } from 'ai'
+import { sql } from 'drizzle-orm'
 import {
   extractMessageText,
   searchConversationMessages,
@@ -325,6 +326,46 @@ describe('DbConversationStore fork', () => {
     // LIKE wildcards in the query are literals, not "match everything".
     expect(await store.search('%', 10)).toEqual([])
   })
+
+  test('search finds an old chat behind many newer partial matches', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', 'Find the user guide for the lisbon hotel')],
+      targetType: 'browseros',
+      lastMessagedAt: 1,
+    })
+    for (let index = 0; index < 200; index += 1) {
+      await store.save({
+        id: `newer-${index}`,
+        messages: [user('n1', `the weather ${index}`)],
+        targetType: 'browseros',
+        lastMessagedAt: 100 + index,
+      })
+    }
+
+    // Every stored chat holds "role":"user", so 'user' alone matches them all.
+    for (const query of ['the lisbon hotel', 'user guide', 'user']) {
+      const [hit] = await store.search(query, 30)
+      expect(hit?.conversationId).toBe(SOURCE_ID)
+    }
+  })
+
+  test('search skips a damaged chat and still finds the others', async () => {
+    const { store, db } = createStoreWithDb(tempDirs)
+    for (const id of [SOURCE_ID, OTHER_ID]) {
+      await store.save({ id, messages: thread(), targetType: 'browseros' })
+    }
+    db.run(
+      sql`UPDATE conversations SET messages = '[{"text":"Lisbon' WHERE id = ${OTHER_ID}`,
+    )
+
+    const hits = await store.search('lisbon', 10)
+    expect(hits.map((hit) => hit.conversationId)).toEqual([
+      SOURCE_ID,
+      SOURCE_ID,
+    ])
+  })
 })
 
 describe('DbConversationStore search beyond ASCII', () => {
@@ -482,10 +523,17 @@ describe('conversation search scoring', () => {
 })
 
 function createStore(tempDirs: string[]): DbConversationStore {
+  return createStoreWithDb(tempDirs).store
+}
+
+function createStoreWithDb(tempDirs: string[]) {
   const dir = mkdtempSync(join(tmpdir(), 'roo-conversation-fork-'))
   tempDirs.push(dir)
   const handle = initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
-  return new DbConversationStore({ db: handle.db })
+  return {
+    store: new DbConversationStore({ db: handle.db }),
+    db: handle.db,
+  }
 }
 
 function thread(): UIMessage[] {
