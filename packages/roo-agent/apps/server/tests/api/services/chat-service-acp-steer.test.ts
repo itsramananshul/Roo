@@ -595,6 +595,38 @@ describe('ACP goal loop', () => {
     expect(getGoal(id)?.status).toBe('complete')
   })
 
+  it('does not finish a goal set mid-turn with the outcome of the old one', async () => {
+    const f = fixture()
+    const id = newConversation()
+    setGoal(id, 'A: export invoices')
+    const response = await f.service.processMessage(
+      request(id, 'A: export invoices'),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    await first.started
+    // What the panel does for "/goal B" while the agent works.
+    setGoal(id, 'B: book the flight')
+    f.runs.enqueueSteer(id, 'B: book the flight')
+    first.reply('Done.\nGOAL_COMPLETE: 12 invoices exported')
+
+    const second = await f.nextTurn(1)
+    expect(getGoal(id)).toMatchObject({
+      text: 'B: book the flight',
+      status: 'active',
+    })
+    expect(textOf(second.input.messages.at(-1))).toContain(
+      '<goal>\nB: book the flight',
+    )
+    second.reply('GOAL_COMPLETE: flight booked')
+    await done
+    expect(getGoal(id)).toMatchObject({
+      status: 'complete',
+      message: 'flight booked',
+    })
+  })
+
   it('pauses the goal on Stop so the next message does not re-enter the loop', async () => {
     const f = fixture()
     const id = newConversation()
