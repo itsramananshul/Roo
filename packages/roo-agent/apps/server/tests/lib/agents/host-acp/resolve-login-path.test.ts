@@ -1,50 +1,76 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import type { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  loadLoginShellPath,
   mergePath,
   resetLoginShellPathCache,
   resolveLoginShellPath,
 } from '../../../../src/lib/agents/host-acp/resolve-login-path'
 
-type RunFn = typeof spawnSync
-
-function stubRun(stdout: string): { run: RunFn; calls: () => number } {
-  let calls = 0
-  const run = ((_command: string, _args?: readonly string[]) => {
-    calls += 1
-    return { stdout } as ReturnType<RunFn>
-  }) as RunFn
-  return { run, calls: () => calls }
+function stubRun(stdout: string | null) {
+  const shells: string[] = []
+  const run = async (shell: string) => {
+    shells.push(shell)
+    return stdout
+      ? {
+          exitCode: 0,
+          stdout: `__ROO_PATH__${stdout}__ROO_PATH__`,
+          stderr: '',
+        }
+      : { exitCode: 1, stdout: '', stderr: '' }
+  }
+  return { run, shells }
 }
 
 afterEach(() => {
   resetLoginShellPathCache()
 })
 
-describe('resolveLoginShellPath', () => {
-  it('returns undefined on Windows without spawning a shell', () => {
-    const { run, calls } = stubRun('/should/not/run')
-    expect(resolveLoginShellPath({ platform: 'win32', run })).toBeUndefined()
-    expect(calls()).toBe(0)
+describe('loadLoginShellPath', () => {
+  it('returns undefined on Windows without spawning a shell', async () => {
+    const { run, shells } = stubRun('/should/not/run')
+    expect(await loadLoginShellPath({ platform: 'win32', run })).toBeUndefined()
+    expect(resolveLoginShellPath({ platform: 'win32' })).toBeUndefined()
+    expect(shells).toEqual([])
   })
 
-  it('returns the login-shell PATH on unix and caches it', () => {
-    const { run, calls } = stubRun('/opt/homebrew/bin:/usr/bin\n')
-    expect(resolveLoginShellPath({ platform: 'darwin', run })).toBe(
+  it('returns the login-shell PATH on unix and caches it', async () => {
+    const { run, shells } = stubRun('/opt/homebrew/bin:/usr/bin')
+    const load = () => loadLoginShellPath({ platform: 'darwin', run })
+    expect(await Promise.all([load(), load()])).toEqual([
+      '/opt/homebrew/bin:/usr/bin',
+      '/opt/homebrew/bin:/usr/bin',
+    ])
+    expect(await load()).toBe('/opt/homebrew/bin:/usr/bin')
+    expect(resolveLoginShellPath({ platform: 'darwin' })).toBe(
       '/opt/homebrew/bin:/usr/bin',
     )
-    expect(resolveLoginShellPath({ platform: 'darwin', run })).toBe(
-      '/opt/homebrew/bin:/usr/bin',
-    )
-    expect(calls()).toBe(1)
+    expect(shells).toHaveLength(1)
+  })
+
+  it('keeps the known PATH when a refresh fails', async () => {
+    await loadLoginShellPath({ platform: 'darwin', run: stubRun('/a').run })
+    expect(
+      await loadLoginShellPath({
+        platform: 'darwin',
+        refresh: true,
+        run: stubRun(null).run,
+      }),
+    ).toBe('/a')
+    expect(
+      await loadLoginShellPath({
+        platform: 'darwin',
+        refresh: true,
+        run: stubRun('/b').run,
+      }),
+    ).toBe('/b')
   })
 
   it.skipIf(process.platform === 'win32')(
     'ignores text the shell profile prints before and after the PATH',
-    () => {
+    async () => {
       const home = mkdtempSync(join(tmpdir(), 'roo-login-path-'))
       const previous = process.env.HOME
       try {
@@ -53,7 +79,7 @@ describe('resolveLoginShellPath', () => {
           'echo "Welcome back"\nPATH=/first/bin:/usr/bin:/bin\ntrap "echo bye" EXIT\n',
         )
         process.env.HOME = home
-        expect(resolveLoginShellPath({ env: { SHELL: '/bin/sh' } })).toBe(
+        expect(await loadLoginShellPath({ env: { SHELL: '/bin/sh' } })).toBe(
           '/first/bin:/usr/bin:/bin',
         )
       } finally {
@@ -63,25 +89,50 @@ describe('resolveLoginShellPath', () => {
     },
   )
 
-  it('returns undefined when the login shell fails', () => {
-    const run = (() => {
+  // The trace goes to stderr and quotes the command, marks and all.
+  const shells = ['/bin/bash', '/bin/zsh'].filter(existsSync)
+  it.each(shells.flatMap((shell) => ['x', 'v'].map((flag) => [shell, flag])))(
+    'reads the PATH, not the trace, when a %s profile does `set -%s`',
+    async (shell, flag) => {
+      const home = mkdtempSync(join(tmpdir(), 'roo-login-path-'))
+      const saved = { HOME: process.env.HOME, ZDOTDIR: process.env.ZDOTDIR }
+      try {
+        for (const profile of ['.profile', '.zprofile']) {
+          writeFileSync(
+            join(home, profile),
+            `PATH=/first/bin:/usr/bin:/bin\nset -${flag}\n`,
+          )
+        }
+        process.env.HOME = home
+        process.env.ZDOTDIR = home
+        expect(await loadLoginShellPath({ env: { SHELL: shell } })).toBe(
+          '/first/bin:/usr/bin:/bin',
+        )
+      } finally {
+        for (const [name, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[name]
+          else process.env[name] = value
+        }
+        rmSync(home, { recursive: true })
+      }
+    },
+  )
+
+  it('returns undefined when the login shell fails', async () => {
+    const run = async () => {
       throw new Error('boom')
-    }) as RunFn
-    expect(resolveLoginShellPath({ platform: 'linux', run })).toBeUndefined()
+    }
+    expect(await loadLoginShellPath({ platform: 'linux', run })).toBeUndefined()
   })
 
-  it('prefers the SHELL from the provided env', () => {
-    let seenShell = ''
-    const run = ((command: string) => {
-      seenShell = command
-      return { stdout: '/x' } as ReturnType<RunFn>
-    }) as RunFn
-    resolveLoginShellPath({
+  it('prefers the SHELL from the provided env', async () => {
+    const { run, shells } = stubRun('/x')
+    await loadLoginShellPath({
       platform: 'linux',
       env: { SHELL: '/bin/zsh' } as NodeJS.ProcessEnv,
       run,
     })
-    expect(seenShell).toBe('/bin/zsh')
+    expect(shells).toEqual(['/bin/zsh'])
   })
 })
 
