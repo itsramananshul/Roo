@@ -73,9 +73,11 @@ export async function assertBundleReplaceable(
   if (!resolved.endsWith('.app')) {
     throw new InstallError(`Not an app bundle: ${resolved}`)
   }
-  try {
-    await access(join(resolved, 'Contents'), constants.F_OK)
-  } catch {
+  // Only the backup is left when an update was cut off; the helper repairs it.
+  if (
+    !existsSync(join(resolved, 'Contents')) &&
+    !existsSync(join(`${resolved}.previous`, 'Contents'))
+  ) {
     throw new InstallError(`App bundle not found at ${resolved}`)
   }
   try {
