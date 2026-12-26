@@ -94,6 +94,10 @@
       "types": "./src/schemas/conversation-panels.ts",
       "default": "./src/schemas/conversation-panels.ts"
     },
+    "./mcp/agent-tool-call": {
+      "types": "./src/mcp/agent-tool-call.ts",
+      "default": "./src/mcp/agent-tool-call.ts"
+    },
     "./mcp/claude-code-transport-tag": {
       "types": "./src/mcp/claude-code-transport-tag.ts",
       "default": "./src/mcp/claude-code-transport-tag.ts"
