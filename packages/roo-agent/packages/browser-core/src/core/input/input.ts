@@ -1,6 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
+import { type CheckOutcome, readChecked, setChecked } from './checked'
 import {
   type FieldText,
   readFieldText,
@@ -343,26 +344,24 @@ export class Input {
     return (selected as string | null) ?? null
   }
 
-  async check(ref: string): Promise<boolean> {
-    const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    const checked = await callOnElement(
-      session,
-      backendNodeId,
-      'function(){return this.checked}',
-    )
-    if (!checked) await this.clickNode(session, backendNodeId)
-    return true
+  async check(ref: string): Promise<CheckOutcome> {
+    return this.setCheckedRef(ref, true)
   }
 
-  async uncheck(ref: string): Promise<boolean> {
+  async uncheck(ref: string): Promise<CheckOutcome> {
+    return this.setCheckedRef(ref, false)
+  }
+
+  private async setCheckedRef(
+    ref: string,
+    want: boolean,
+  ): Promise<CheckOutcome> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    const checked = await callOnElement(
-      session,
-      backendNodeId,
-      'function(){return this.checked}',
+    return setChecked(
+      () => readChecked(session, backendNodeId),
+      () => this.clickNode(session, backendNodeId),
+      want,
     )
-    if (checked) await this.clickNode(session, backendNodeId)
-    return false
   }
 
   async focusBackendNode(backendNodeId: number): Promise<void> {
@@ -372,20 +371,26 @@ export class Input {
     })
   }
 
-  async checkBackendNode(backendNodeId: number): Promise<boolean> {
-    const checked = await this.withPageSessionRetry((session) =>
-      callOnElement(session, backendNodeId, 'function(){return this.checked}'),
-    )
-    if (!checked) await this.clickBackendNode(backendNodeId)
-    return true
+  async checkBackendNode(backendNodeId: number): Promise<CheckOutcome> {
+    return this.setCheckedBackendNode(backendNodeId, true)
   }
 
-  async uncheckBackendNode(backendNodeId: number): Promise<boolean> {
-    const checked = await this.withPageSessionRetry((session) =>
-      callOnElement(session, backendNodeId, 'function(){return this.checked}'),
+  async uncheckBackendNode(backendNodeId: number): Promise<CheckOutcome> {
+    return this.setCheckedBackendNode(backendNodeId, false)
+  }
+
+  private setCheckedBackendNode(
+    backendNodeId: number,
+    want: boolean,
+  ): Promise<CheckOutcome> {
+    return setChecked(
+      () =>
+        this.withPageSessionRetry((session) =>
+          readChecked(session, backendNodeId),
+        ),
+      () => this.clickBackendNode(backendNodeId),
+      want,
     )
-    if (checked) await this.clickBackendNode(backendNodeId)
-    return false
   }
 
   async uploadFile(ref: string, files: string[]): Promise<void>
