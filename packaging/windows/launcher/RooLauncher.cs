@@ -30,6 +30,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -385,17 +386,111 @@ static class RooLauncher
         return result;
     }
 
+    // While an update runs, a file roo-previous-N.complete says that the version
+    // moved to the folder roo-previous-N is the complete one, and that the one in
+    // its place is not finished (installer\versions.iss). If the file is still
+    // there and Setup is not, the update was cut off, for example by a shutdown:
+    // put the previous version back and start it. Without that file nothing in
+    // roo-previous-N is ever used. Nothing is deleted here; the next Setup does
+    // that. Returns null when there is nothing to do, else Roo's exit code.
+    const string SetupMutexName = "Global\\RooSetup-6C1D0F5E-8A3B-4E7A-9D2F-3B7C1A5E9F42";
+
+    static int? RestorePreviousVersion()
+    {
+        string[] marks = Directory.GetFiles(here, "roo-previous-*.complete");
+        if (marks.Length == 0) return null;
+        if (SetupRunning())
+        {
+            ShowError("Roo is being updated. Try again in a moment.");
+            return 1;
+        }
+        string kept = Path.Combine(here, Path.GetFileNameWithoutExtension(marks[0]));
+        string self = Path.Combine(here, "Roo.exe"), previous = Path.Combine(kept, "Roo.exe");
+        try
+        {
+            int n = 1;
+            while (Directory.Exists(Path.Combine(here, "roo-old-" + n))) n++;
+            string old = Path.Combine(here, "roo-old-" + n);
+            Directory.CreateDirectory(old);
+            foreach (string part in new[] { "browser", "server", "extension", "app" })
+            {
+                string from = Path.Combine(kept, part), to = Path.Combine(here, part);
+                bool moved = Directory.Exists(from);
+                // What stands in the place of a moved folder is unfinished.
+                if ((moved || Directory.Exists(from + "-none")) && Directory.Exists(to)) MovePatiently(to, Path.Combine(old, part));
+                if (moved) MovePatiently(from, to);
+            }
+            if (File.Exists(previous) && !SameFile(previous, self))
+            {
+                // A running program can't be replaced, but it can be renamed.
+                File.Copy(previous, self + ".new", true);
+                File.Move(self, Path.Combine(old, "Roo.exe"));
+                try { File.Move(self + ".new", self); }
+                catch (Exception) { File.Move(Path.Combine(old, "Roo.exe"), self); throw; }
+            }
+            File.Delete(marks[0]);
+        }
+        catch (Exception e)
+        {
+            Log("could not put the previous version back: " + e.Message);
+            ShowError("The last update of Roo was interrupted. Run the Roo installer again to finish it.");
+            return 1;
+        }
+        Log("an update was cut off; put the previous version back");
+        StartProcess(self, ArgumentsAsGiven(), here, false);
+        return 0;
+    }
+
+    // A virus scanner or a search indexer can hold a file for a moment.
+    static void MovePatiently(string from, string to)
+    {
+        for (int i = 0; ; i++)
+        {
+            try { Directory.Move(from, to); return; }
+            catch (Exception) { if (i == 10) throw; }
+            Thread.Sleep(300);
+        }
+    }
+
+    static bool SameFile(string a, string b)
+    {
+        return File.Exists(b) && new FileInfo(a).Length == new FileInfo(b).Length &&
+            File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+    }
+
+    // This program's command line without the program itself.
+    static string ArgumentsAsGiven()
+    {
+        string line = Environment.CommandLine;
+        int end = line.StartsWith("\"") ? line.IndexOf('"', 1) + 1 : line.IndexOf(' ');
+        return end <= 0 ? "" : line.Substring(end).TrimStart();
+    }
+
+    static bool SetupRunning()
+    {
+        try
+        {
+            Mutex setup;
+            if (!Mutex.TryOpenExisting(SetupMutexName, out setup)) return false;
+            setup.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException) { return true; } // an elevated Setup
+    }
+
     static int Run()
     {
-        if (!File.Exists(browserExe)) throw new FileNotFoundException("The browser is missing: " + browserExe);
-        if (!File.Exists(serverExe)) throw new FileNotFoundException("The server is missing: " + serverExe);
-
         try { RouteBrowserRegistrationThroughLauncher(); }
         catch (Exception e) { Log("could not check the browser registration: " + e.Message); }
 
         // A server left behind by an earlier session still holds its port.
         KillStrayServers(serverExe);
         KillStrayServers(legacyServerExe);
+
+        int? restored = RestorePreviousVersion();
+        if (restored != null) return restored.Value;
+        if (!File.Exists(browserExe)) throw new FileNotFoundException("The browser is missing: " + browserExe);
+        if (!File.Exists(serverExe)) throw new FileNotFoundException("The server is missing: " + serverExe);
 
         serverPort = FreePort(EnvInt("ROO_SERVER_PORT", DefaultServerPort), -1);
         cdpPort = FreePort(EnvInt("ROO_CDP_PORT", DefaultCdpPort), serverPort);
