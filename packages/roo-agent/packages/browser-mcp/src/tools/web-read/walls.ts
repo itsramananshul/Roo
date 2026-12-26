@@ -19,7 +19,15 @@ interface WallRule {
   text?: RegExp
   /** Only count the rule when the page has at most this much visible text. */
   maxTextLength?: number
+  /** The rule needs both its selector and its url; otherwise either one counts. */
+  selectorAndUrl?: true
 }
+
+/**
+ * A path that sign-in pages use, but articles about signing in too
+ * (/docs/cli/login). Never in the query: ?back=/login is an ordinary page.
+ */
+const SIGN_IN_PATH = /^[^?]*\/(login|signin|sign-in|log-in)(\/|\?|#|$)/i
 
 const WALL_RULES: readonly WallRule[] = [
   {
@@ -77,7 +85,22 @@ const WALL_RULES: readonly WallRule[] = [
   {
     id: 'login-url',
     kind: 'login',
-    url: /\/(login|signin|sign-in|log-in|authwall|i\/flow\/login|accounts\/login|uas\/login|checkpoint\/lg)(\/|\?|#|$)/i,
+    url: /^https?:\/\/[^/?#]+\/(authwall|i\/flow\/login|accounts\/login|uas\/login|checkpoint\/lg)(\/|\?|#|$)/i,
+  },
+  {
+    id: 'login-path',
+    kind: 'login',
+    url: SIGN_IN_PATH,
+    maxTextLength: 400,
+  },
+  {
+    id: 'login-path-form',
+    kind: 'login',
+    url: SIGN_IN_PATH,
+    selector:
+      'input[type="password"], input[type="email"], input[type="tel"], input[autocomplete*="username"], input[name*="user" i], input[name*="login" i], input[name*="email" i]',
+    selectorAndUrl: true,
+    maxTextLength: 2_500,
   },
   {
     id: 'login-host',
@@ -133,11 +156,19 @@ export function pageSignalsExpression(): string {
       const style = getComputedStyle(el);
       return style.visibility !== 'hidden' && style.display !== 'none';
     };
+    // Choosing a new password (account settings) is not signing in.
+    const setsPassword = (el) => {
+      const form = el.closest('form');
+      if (form && [...form.querySelectorAll('input[type="password"]')].filter(visible).length > 1) return true;
+      const label = el.closest('label') || (el.id && [...document.querySelectorAll('label')].find((item) => item.getAttribute('for') === el.id));
+      const names = ['autocomplete', 'placeholder', 'aria-label', 'name', 'id'].map((name) => el.getAttribute(name) || '');
+      return /new|change|confirm|repeat/i.test([...names, label ? label.textContent : ''].join(' '));
+    };
     const matched = [];
     for (const rule of rules) {
       try {
         const nodes = document.querySelectorAll(rule.selector);
-        for (const node of nodes) { if (visible(node)) { matched.push(rule.id); break; } }
+        for (const node of nodes) { if (visible(node) && !(rule.id === 'login-form' && setsPassword(node))) { matched.push(rule.id); break; } }
       } catch {}
     }
     const body = document.body;
@@ -188,9 +219,10 @@ export function classifyWalls(signals: PageSignals): WallReport {
     ) {
       continue
     }
+    const selectorHit = signals.matchedSelectors.includes(rule.id)
+    const urlHit = rule.url?.test(signals.url) ?? false
     const hit =
-      (rule.selector && signals.matchedSelectors.includes(rule.id)) ||
-      (rule.url?.test(signals.url) ?? false) ||
+      (rule.selectorAndUrl ? selectorHit && urlHit : selectorHit || urlHit) ||
       (rule.title?.test(signals.title) ?? false) ||
       (rule.text?.test(signals.textSample) ?? false)
     if (hit) {
