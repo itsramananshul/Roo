@@ -363,6 +363,42 @@ describe('crawl planning helpers', () => {
   })
 })
 
+describe('detail pages with company details on every page', () => {
+  const company =
+    '<script type="application/ld+json">{"@type":"Organization","name":"Acme Inc","description":"We sell stuff","telephone":"555-0100"}</script>'
+  const detail = (head: string, fields: string[]) =>
+    mapDetailFields(
+      fields,
+      inPage<Parameters<typeof mapDetailFields>[1]>(
+        `<html><head>${company}${head}</head><body><h1>Heading</h1></body></html>`,
+        'https://o.test/1',
+        `(${detailPairsInPage.toString()})({ maxCellChars: 1000 })`,
+      ),
+    )
+
+  it("takes the page's own title and description from meta tags", () => {
+    expect(
+      detail(
+        '<meta property="og:title" content="Post one"><meta name="description" content="About one">',
+        ['title', 'description', 'telephone'],
+      ),
+    ).toEqual({
+      title: 'Post one',
+      description: 'About one',
+      telephone: '555-0100',
+    })
+  })
+
+  it('takes them from a later script about the page', () => {
+    expect(
+      detail(
+        '<script type="application/ld+json">{"@type":"Product","name":"Kettle","description":"A kettle"}</script>',
+        ['title', 'description'],
+      ),
+    ).toEqual({ title: 'Kettle', description: 'A kettle' })
+  })
+})
+
 describe('schema inference and pagination (in-page, serialized)', () => {
   const html = String(SHOP['https://shop.test/products?page=1'])
   const url = 'https://shop.test/products?page=1'
