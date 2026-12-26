@@ -120,7 +120,7 @@ describe('/transcribe', () => {
     expect(res.status).toBe(400)
     const body = (await res.json()) as { code: string; error: string }
     expect(body.code).toBe('no_provider')
-    expect(body.error).toContain('Settings → Voice input')
+    expect(body.error).toEndWith('Settings → Voice.')
     expect(calls).toHaveLength(0)
   })
 
@@ -169,10 +169,26 @@ describe('/transcribe', () => {
     const { routes, calls } = app([row()])
     const res = await routes.request('/', form({ providerId: 'deleted' }))
     expect(res.status).toBe(400)
-    expect(((await res.json()) as { code: string }).code).toBe(
-      'unknown_provider',
-    )
+    // Its id means nothing to the user, and its name is gone.
+    expect(await res.json()).toEqual({
+      code: 'unknown_provider',
+      error:
+        'The provider chosen for voice input isn’t available any more. Choose another one in Settings → Voice.',
+    })
     expect(calls).toHaveLength(0)
+  })
+
+  it('names the chosen provider when it is there but cannot be used', async () => {
+    const { routes } = app([
+      row(),
+      row({ id: 'nokey', name: 'Work account', apiKey: null }),
+    ])
+    const res = await routes.request('/', form({ providerId: 'nokey' }))
+    expect(await res.json()).toEqual({
+      code: 'unknown_provider',
+      error:
+        'Work account can’t be used for voice input right now. Choose another one in Settings → Voice.',
+    })
   })
 
   it('rejects a request without audio', async () => {

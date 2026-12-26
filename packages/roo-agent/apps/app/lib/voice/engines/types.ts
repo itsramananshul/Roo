@@ -1,3 +1,5 @@
+import type { RecordingTarget } from '../voiceSettings'
+
 /**
  * The contract between the push-to-talk hook and a speech engine. An engine
  * starts a session; the session is stopped (keep the words) or cancelled
@@ -33,6 +35,16 @@ export interface VoiceSessionHandlers {
 export interface VoiceSession {
   /** Stop listening and resolve with the transcript ('' when nothing). */
   stop(): Promise<string>
+  /**
+   * Transcribes the stopped recording again after that failed, sending only
+   * what has no text yet. Engines that keep no recording don't have it.
+   */
+  retry?(): Promise<string>
+  /**
+   * Sends no further part of the recording than the one on its way. If there
+   * is more, the transcription fails and can be tried again.
+   */
+  pause?(): void
   /** Stop listening and discard everything. */
   cancel(): void
 }
@@ -41,6 +53,14 @@ export interface VoiceEngine {
   /** Whether this engine streams interim text while the user speaks. */
   readonly interim: boolean
   start(handlers: VoiceSessionHandlers): Promise<VoiceSession>
+}
+
+/** How a recording is turned into text. */
+export interface RecorderOptions {
+  target: RecordingTarget
+  language: string
+  providerId: string | null
+  model: string
 }
 
 export type VoiceErrorCode =
@@ -63,6 +83,8 @@ export type VoiceErrorCode =
   | 'model-downloading'
   | 'speech-service'
   | 'no-transcript'
+  /** The chat was left before all of a recording was sent. */
+  | 'interrupted'
   | 'unsupported'
 
 /** What the UI can offer as the one-click fix. */
@@ -80,4 +102,11 @@ export class VoiceError extends Error {
     super(message)
     this.name = 'VoiceError'
   }
+}
+
+export function leftChatError(): VoiceError {
+  return new VoiceError(
+    'interrupted',
+    'You left the chat before all of your recording was written down.',
+  )
 }

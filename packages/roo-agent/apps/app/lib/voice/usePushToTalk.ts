@@ -1,17 +1,21 @@
-import { useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import { logError } from '@/lib/log-error'
+import {
+  chatDictations,
+  type Dictation,
+  type Dictations,
+  type TranscriptInfo,
+} from './dictations'
 import { takeEarlyKeys } from './earlyKeys'
 import { createBrowserSpeechEngine } from './engines/browserSpeechEngine'
 import { createRecorderEngine } from './engines/recorderEngine'
 import {
+  type RecorderOptions,
   type VoiceEngine,
   VoiceError,
   type VoicePhase,
-  type VoiceSession,
 } from './engines/types'
-import { openMicPermissionPage, openMicSiteSettings } from './micPermission'
 import {
   IDLE,
   type PushToTalkEffect,
@@ -33,10 +37,9 @@ import {
   type VoiceShortcut,
 } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
+import { reportVoiceError } from './voiceNotices'
 import {
   DEFAULT_VOICE_SETTINGS,
-  isMacPlatform,
-  localEngineLabel,
   readVoiceSettings,
   resolveVoiceEngine,
   resolveVoiceLanguage,
@@ -45,82 +48,45 @@ import {
   withVoiceDefaults,
 } from './voiceSettings'
 
-// Every voice notice uses one id, so a new one replaces the last instead of
-// stacking over the message box and the mic button, and each closes itself.
-const VOICE_TOAST_ID = 'voice-notice'
-// Voice notices show at the top so they never cover the mic button, which
-// sits at the bottom right next to the default toast corner.
-const VOICE_TOAST_POSITION = 'top-center' as const
-const VOICE_NO_TEXT_TOAST_MS = 6000
-const VOICE_ERROR_TOAST_MS = 8000
-
-export const VOICE_SETTINGS_URL = '/app.html#/settings/voice'
-
-export function openVoiceSettings(): void {
-  void chrome.tabs.create({ url: chrome.runtime.getURL(VOICE_SETTINGS_URL) })
-}
-
 export function createVoiceEngine(settings: VoiceSettings): VoiceEngine {
-  const language = resolveVoiceLanguage(settings)
-  if (settings.engine === 'browser') {
-    return createBrowserSpeechEngine({ language })
-  }
-  return createRecorderEngine({
-    target:
-      settings.engine === 'auto'
-        ? async () => {
-            const engine = resolveVoiceEngine(
-              'auto',
-              await isLocalTranscriptionAvailable(language),
-            )
-            return engine === 'local' ? 'local' : 'provider'
-          }
-        : settings.engine,
-    language,
-    providerId: settings.providerId,
-    model: settings.model,
-  })
+  return settings.engine === 'browser'
+    ? createBrowserSpeechEngine({ language: resolveVoiceLanguage(settings) })
+    : createRecorderEngine(currentRecorderOptions)
 }
 
-/** Shows an engine failure with its one-click fix, if it has one. */
-export function reportVoiceError(error: unknown): void {
-  if (error instanceof DOMException && error.name === 'AbortError') return
-  if (!(error instanceof VoiceError)) {
-    logError(error, { message: 'Voice input failed unexpectedly' })
-    toast.error('Voice input failed. Try again.', {
-      id: VOICE_TOAST_ID,
-      position: VOICE_TOAST_POSITION,
-      duration: VOICE_ERROR_TOAST_MS,
-    })
-    return
+/** How a recording is to be written down by the settings of this moment. */
+async function currentRecorderOptions(): Promise<RecorderOptions> {
+  const settings = await readVoiceSettings()
+  const { engine, providerId, model } = settings
+  if (engine === 'browser') {
+    throw new VoiceError(
+      'unsupported',
+      'The browser’s speech engine is chosen now. It can’t read recordings, so nothing was sent. Choose another engine in Settings → Voice, then try again.',
+      'open-voice-settings',
+    )
   }
-  const action =
-    error.action === 'open-permission-page'
-      ? { label: 'Allow microphone', onClick: openMicPermissionPage }
-      : error.action === 'open-site-settings'
-        ? { label: 'Open site settings', onClick: openMicSiteSettings }
-        : error.action === 'open-voice-settings'
-          ? { label: 'Voice settings', onClick: openVoiceSettings }
-          : undefined
-  toast.error(error.message, {
-    id: VOICE_TOAST_ID,
-    position: VOICE_TOAST_POSITION,
-    action,
-    duration: VOICE_ERROR_TOAST_MS,
-  })
+  const language = resolveVoiceLanguage(settings)
+  if (engine !== 'auto') return { target: engine, language, providerId, model }
+  const resolved = resolveVoiceEngine(
+    'auto',
+    await isLocalTranscriptionAvailable(language),
+  )
+  const target = resolved === 'local' ? 'local' : 'provider'
+  return { target, language, providerId, model }
 }
+
+let lastDictationId = 0
 
 export interface PushToTalkOptions {
   /**
    * Receives each finished transcript. `hold` is true for hold-to-talk;
    * `spokenIn` is the chat that was open when the user began to speak.
    */
-  onTranscript: (
-    text: string,
-    info: { hold: boolean; spokenIn: string | null },
-  ) => void
+  onTranscript: (text: string, info: TranscriptInfo) => void
   /** The chat open now, or null while there is none. */
   chatId: string | null
+  /** Where dictations wait for their words. The settings page has its own. */
+  dictations?: Dictations
   /**
    * Also react to the hotkey pressed on a web page (relayed by the
    * background). Only the side panel sets this; it knows its tab.
@@ -139,6 +105,7 @@ export interface PushToTalkOptions {
 export function usePushToTalk({
   onTranscript,
   chatId,
+  dictations = chatDictations,
   listenToPageHotkey = false,
   hotkeyEnabled = true,
 }: PushToTalkOptions) {
@@ -149,7 +116,10 @@ export function usePushToTalk({
   const [phase, setPhase] = useState<VoicePhase | null>(null)
   const [interim, setInterim] = useState('')
   const [startedAt, setStartedAt] = useState<number | null>(null)
-  const [transcribing, setTranscribing] = useState(0)
+  const transcribing = useSyncExternalStore(
+    dictations.subscribe,
+    dictations.isTranscribing,
+  )
 
   const machineRef = useRef<PushToTalkState>(IDLE)
   const settingsRef = useRef(settings)
@@ -161,12 +131,7 @@ export function usePushToTalk({
   const chatIdRef = useRef(chatId)
   chatIdRef.current = chatId
   /** The live session; a newer start replaces it. */
-  const sessionRef = useRef<{
-    id: number
-    session: Promise<VoiceSession | null>
-    spokenIn: string | null
-  } | null>(null)
-  const nextId = useRef(0)
+  const sessionRef = useRef<Dictation | null>(null)
 
   useEffect(() => {
     const load = (next: VoiceSettings) => {
@@ -190,7 +155,7 @@ export function usePushToTalk({
   const perform = (effect: PushToTalkEffect) => {
     if (!effect) return
     if (effect.kind === 'start') {
-      const id = ++nextId.current
+      const id = ++lastDictationId
       const isCurrent = () => sessionRef.current?.id === id
       setInterim('')
       setStartedAt(Date.now())
@@ -243,41 +208,7 @@ export function usePushToTalk({
       void current.session.then((session) => session?.cancel())
       return
     }
-    setTranscribing((count) => count + 1)
-    void current.session
-      .then(async (session) => {
-        if (!session) return
-        const text = await session.stop()
-        if (text) {
-          onTranscriptRef.current(text, {
-            hold: effect.hold,
-            spokenIn: current.spokenIn,
-          })
-        } else if (settingsRef.current.engine !== 'browser') {
-          toast.info(
-            `Roo didn’t hear any words in that recording. Speak a little longer, or check the input device in ${isMacPlatform() ? 'System Settings → Sound' : 'Settings → System → Sound'}.`,
-            // One notice at a time that goes away on its own, so repeated
-            // empty recordings don't stack notices over the composer.
-            {
-              id: VOICE_TOAST_ID,
-              position: VOICE_TOAST_POSITION,
-              duration: VOICE_NO_TEXT_TOAST_MS,
-            },
-          )
-        } else {
-          toast.info(
-            `The browser’s speech engine returned no text. If that keeps happening, switch to “${localEngineLabel(isMacPlatform())}” or your AI provider in Settings → Voice input.`,
-            {
-              id: VOICE_TOAST_ID,
-              position: VOICE_TOAST_POSITION,
-              duration: VOICE_NO_TEXT_TOAST_MS,
-              action: { label: 'Voice settings', onClick: openVoiceSettings },
-            },
-          )
-        }
-      })
-      .catch(reportVoiceError)
-      .finally(() => setTranscribing((count) => count - 1))
+    void dictations.finish(current, effect.hold)
   }
 
   /** The tab whose panel the hold going on has opened, if it opened one. */
@@ -462,15 +393,18 @@ export function usePushToTalk({
     }
   }, [listenToPageHotkey])
 
-  // Unmount (panel closed) drops whatever is still recording.
-  useEffect(
-    () => () => {
+  // The composer is shown: finished words go there, also those from before.
+  useEffect(() => {
+    const detach = dictations.attach((text, info) =>
+      onTranscriptRef.current(text, info),
+    )
+    return () => {
+      detach()
       const current = sessionRef.current
       sessionRef.current = null
-      void current?.session.then((session) => session?.cancel())
-    },
-    [],
-  )
+      if (current) void dictations.composerClosed(current, chatIdRef.current)
+    }
+  }, [dictations])
 
   return {
     settings,
@@ -480,7 +414,7 @@ export function usePushToTalk({
     interim,
     startedAt,
     /** Clips still waiting for their transcript. */
-    transcribing: transcribing > 0,
+    transcribing,
     pointerDown: () => dispatch({ type: 'pointerDown', at: Date.now() }),
     pointerUp: () => dispatch({ type: 'pointerUp', at: Date.now() }),
     blur: () => dispatch({ type: 'blur' }),
