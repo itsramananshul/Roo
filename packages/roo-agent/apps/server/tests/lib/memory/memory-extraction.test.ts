@@ -278,3 +278,29 @@ describe('learning with an OpenAI-compatible server', () => {
     })
   }
 })
+
+test('a later turn is given the summary of the chat so far', async () => {
+  await selectProvider('openai-compatible')
+  const answers = [
+    'Planned a trip to Kyoto in April.',
+    'Planned a trip to Kyoto in April and converted 20 USD to EUR.',
+  ]
+  const sent = fakeProvider(() =>
+    chatCompletion({ notes: [], summary: answers.shift() }),
+  )
+
+  await learn('Plan my trip')
+  await learn('What is 20 USD in EUR?')
+
+  expect(JSON.stringify(sent[0].messages)).not.toContain('Kyoto')
+  expect(JSON.stringify(sent[1].messages)).toContain(
+    'Planned a trip to Kyoto in April.',
+  )
+  expect((await dbMemoryStore.getSummary('c1'))?.summary).toContain('Kyoto')
+
+  // With chat history switched off, the old summary is not sent anywhere.
+  await dbMemoryStore.updateSettings({ historyEnabled: false })
+  answers.push('unused')
+  await learn('And in yen?')
+  expect(JSON.stringify(sent[2].messages)).not.toContain('Kyoto')
+})
