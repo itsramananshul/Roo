@@ -205,6 +205,16 @@ function listLabels(options: readonly SelectChoice[]): string[] {
   return options.slice(0, MAX_LISTED_OPTIONS).map((option) => option.label)
 }
 
+/** The option asked for is chosen already, so the page was left as it was. */
+export function alreadyChosen(label: string): SelectOutcome {
+  return {
+    ok: true,
+    selected: label,
+    via: 'widget',
+    note: `"${label}" was already chosen, so nothing was changed.`,
+  }
+}
+
 export function refusal(
   code: SelectRefusalCode,
   message: string,

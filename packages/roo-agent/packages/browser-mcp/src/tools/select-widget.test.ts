@@ -574,6 +574,84 @@ describe('a native select that takes several choices', () => {
   })
 })
 
+describe('a custom list that takes several choices', () => {
+  function listPage(multi: boolean) {
+    const clicked: number[] = []
+    const flag = (name: string, value: boolean) => ({ name, value: { value } })
+    const nodes = [
+      {
+        nodeId: '1',
+        backendDOMNodeId: 1,
+        role: { value: 'listbox' },
+        properties: [flag('multiselectable', multi)],
+        childIds: ['2', '3'],
+      },
+      ...['Red', 'Green'].map((name, i) => ({
+        nodeId: String(i + 2),
+        backendDOMNodeId: i + 2,
+        role: { value: 'option' },
+        name: { value: name },
+        properties: [flag('selected', name === 'Red')],
+      })),
+    ]
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+        scrollIntoViewIfNeeded: async () => {},
+        getContentQuads: async (node: { backendNodeId: number }) => {
+          const y = node.backendNodeId * 10
+          return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { type: string; y: number }) => {
+          if (event.type === 'mouseReleased') {
+            clicked.push(Math.floor(event.y / 10))
+          }
+        },
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: nodes.slice(0, 1) }),
+        getFullAXTree: async () => ({ nodes }),
+      },
+      Runtime: {
+        callFunctionOn: async (call: { functionDeclaration: string }) => ({
+          result: {
+            value: call.functionDeclaration.includes('expanded')
+              ? { tag: 'div', role: 'listbox', expanded: null, controls: '' }
+              : null,
+          },
+        }),
+      },
+    } as unknown as ProtocolApi
+    const press = async () => {}
+    return {
+      clicked,
+      select: (value: string) => selectInControl(session, { press }, 1, value),
+    }
+  }
+
+  it('leaves an option alone that is chosen already', async () => {
+    const page = listPage(true)
+    expect(await page.select('Red')).toMatchObject({
+      ok: true,
+      selected: 'Red',
+      note: '"Red" was already chosen, so nothing was changed.',
+    })
+    expect(page.clicked).toEqual([])
+    expect(await page.select('Green')).toMatchObject({ ok: true })
+    expect(page.clicked).toEqual([3])
+  })
+
+  it('clicks in a list that takes one, where the mark can mean the pointer', async () => {
+    const page = listPage(false)
+    expect(await page.select('Red')).toMatchObject({ ok: true })
+    expect(page.clicked).toEqual([2])
+  })
+})
+
 describe('a custom control read back', () => {
   const text = (value: string): ShownChoice => ({ text: value, near: '' })
 

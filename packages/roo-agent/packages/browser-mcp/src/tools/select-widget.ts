@@ -8,6 +8,7 @@ import { fetchAxTree } from '@roo/browser-core/core/observer/ax-tree'
 import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import {
+  alreadyChosen,
   checkSelectValue,
   refusal,
   resolveChoice,
@@ -115,6 +116,8 @@ interface AxOption extends SelectChoice {
   backendNodeId: number
   /** The list or native select it sits in, when it sits in one. */
   list?: number
+  /** Chosen already, in a list that takes several choices. */
+  chosen?: boolean
 }
 
 async function callOn(
@@ -169,11 +172,16 @@ async function readAxOptions(
       : nodes.filter((node) => node.backendDOMNodeId === scope)
   const options: AxOption[] = []
   const seen = new Set<string>()
-  const visit = (node: AXNode | undefined, parentList?: number) => {
+  const visit = (
+    node: AXNode | undefined,
+    parentList?: number,
+    inMulti = false,
+  ) => {
     if (!node || seen.has(node.nodeId)) return
     seen.add(node.nodeId)
     const holdsOptions = /^(?:listbox|combobox)$/.test(axString(node, 'role'))
     const list = (holdsOptions && node.backendDOMNodeId) || parentList
+    const multi = holdsOptions ? axFlag(node, 'multiselectable') : inMulti
     if (
       !node.ignored &&
       node.backendDOMNodeId !== undefined &&
@@ -184,9 +192,12 @@ async function readAxOptions(
         disabled: axFlag(node, 'disabled'),
         backendNodeId: node.backendDOMNodeId,
         ...(list !== undefined && { list }),
+        ...(multi && axFlag(node, 'selected') && { chosen: true }),
       })
     }
-    for (const childId of node.childIds ?? []) visit(byId.get(childId), list)
+    for (const childId of node.childIds ?? []) {
+      visit(byId.get(childId), list, multi)
+    }
   }
   for (const root of roots) visit(root)
   return options
@@ -324,7 +335,7 @@ export async function selectInControl(
   const outcome = native
     ? await selectNative(session, backendNodeId, info, value)
     : await selectWidget(session, input, backendNodeId, info, value)
-  if (!outcome.ok) return outcome
+  if (!outcome.ok || outcome.note) return outcome
   // Clicking an option does not mean the page took it: a control may ignore
   // the choice or put its old value back.
   const giveUpAt = Date.now() + SHOWN_WAIT_MS
@@ -472,6 +483,11 @@ async function selectWidget(
     return choice
   }
   const chosen = options[choice.index] as AxOption
+  // Here a click on a chosen option would take it away.
+  if (chosen.chosen) {
+    await closePopup()
+    return alreadyChosen(chosen.label)
+  }
   // A listbox was on the page before; a popup may still be opening.
   if (role !== 'listbox') {
     await scrollIntoView(session, chosen.backendNodeId)
