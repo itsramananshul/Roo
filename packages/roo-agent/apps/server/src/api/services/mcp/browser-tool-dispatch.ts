@@ -379,7 +379,19 @@ function trackBrowserSessionPages(
     } else if (method === 'Target.createTarget') {
       await noteCreated(result)
     }
-    return asRecord(result)
+  }
+  /** Sends a raw `method`, noting an address that turns out to be a download. */
+  const send = async (method: unknown, work: () => unknown) => {
+    const isDownload = caller && downloads?.noteSending(caller.id)
+    const result = await work()
+    if (method !== 'Page.navigate') return result
+    const answer = asRecord(
+      typeof result === 'string' ? safeJson(result) : result,
+    )
+    if (answer?.isDownload === true && typeof answer.frameId === 'string') {
+      isDownload?.(answer.frameId)
+    }
+    return result
   }
   const rawSender =
     (value: (...args: unknown[]) => unknown, target: object) =>
@@ -387,13 +399,11 @@ function trackBrowserSessionPages(
       if (RAW_ACTIONS.test(String(args[0]))) {
         startAction(pageOfSession(args[2]))()
       }
-      const isDownload = caller && downloads?.noteSending(caller.id)
-      const result = await Reflect.apply(value, target, args)
+      const result = await send(args[0], () =>
+        Reflect.apply(value, target, args),
+      )
       markWorking(pageOfSession(args[2]))
-      const answer = await noteAnswer(args[0], args[1], result)
-      if (args[0] === 'Page.navigate' && answer?.isDownload === true) {
-        if (typeof answer.frameId === 'string') isDownload?.(answer.frameId)
-      }
+      await noteAnswer(args[0], args[1], result)
       return result
     }
   /** Driving one's own tab, or one the user handed over, is using it. */
@@ -514,7 +524,10 @@ function trackBrowserSessionPages(
           ) {
             startAction(args[0])()
           }
-          const scoped = Reflect.apply(value, target, args)
+          const scoped =
+            property === 'cdpJsonForPage'
+              ? send(args[1], () => Reflect.apply(value, target, args))
+              : Reflect.apply(value, target, args)
           markWorking(args[0])
           if (property === 'input' || property === 'nav') drive(args[0])
           const noted =

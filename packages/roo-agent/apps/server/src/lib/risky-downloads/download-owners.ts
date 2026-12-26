@@ -53,6 +53,8 @@ interface SentDownload {
   frameId: string
   /** Tracker cursor from before the frame was sent there. */
   since: number
+  /** The one download it stands for, once that is known. */
+  guid?: string
 }
 
 /** Overridable in tests only. */
@@ -153,13 +155,20 @@ export class DownloadOwners {
   }
 
   private senderOf(record: DownloadRecord): string | undefined {
+    const known = [...this.sent].find((sent) => sent.guid === record.guid)
+    if (known) return known.ownerId
+    const taken = new Set([...this.sent].map((sent) => sent.guid))
     for (const sent of this.sent) {
-      if (sent.frameId !== record.frameId || record.seq < sent.since) continue
-      // With two from that frame, nothing says which one the agent asked for.
+      if (sent.guid || sent.frameId !== record.frameId) continue
       const candidates = this.deps.tracker
         .since(sent.since)
-        .filter((other) => other.frameId === sent.frameId)
-      return candidates.length === 1 ? sent.ownerId : undefined
+        .filter(({ guid, frameId }) => {
+          return frameId === sent.frameId && !taken.has(guid)
+        })
+      // With two from that frame, nothing says which one the agent asked for.
+      if (candidates.length !== 1 || candidates[0] !== record) continue
+      sent.guid = record.guid
+      return sent.ownerId
     }
     return undefined
   }

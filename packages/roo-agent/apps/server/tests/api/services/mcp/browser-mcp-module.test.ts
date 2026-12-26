@@ -1061,6 +1061,10 @@ describe('BrowserMcpModule', () => {
           }
           return await cdp.call(session, method)
         },
+        cdpJsonForPage: async () => {
+          download('page.exe', 'target-1')
+          return { frameId: 'target-1', isDownload: true }
+        },
       })
       // Meanwhile, and right after, the user downloads something in their tab.
       const idle = chat.script('await new Promise((r) => setTimeout(r, 30))')
@@ -1079,8 +1083,13 @@ describe('BrowserMcpModule', () => {
       )
       expect(chat.told).toHaveLength(2)
       expect(chat.told[1]).toContain('`sent.exe`')
+      await chat.script(
+        `await browser.cdpJsonForPage(1, 'Page.navigate', '{"url":"https://a.example/page.exe"}')`,
+      )
+      expect(chat.told).toHaveLength(3)
+      expect(chat.told[2]).toContain('`page.exe`')
       await Bun.sleep(900)
-      expect(chat.told).toHaveLength(2)
+      expect(chat.told).toHaveLength(3)
       expect(chat.cancelled).toEqual([])
     })
 
