@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { ConfigNotWritableError } from '../../src/errors'
 import { applyPlan, readState } from '../../src/io/index'
 
 let workspaceDir: string
@@ -201,6 +202,25 @@ describe.skipIf(process.platform === 'win32')(
       await applyPlan(planFor(link))
       expect((await lstat(link)).isSymbolicLink()).toBe(true)
       expect(await readFile(target, 'utf8')).toBe('{"a":1}')
+    })
+
+    test('names the file when its symlink leads to a read-only folder', async () => {
+      const store = join(workspaceDir, 'store')
+      const target = join(store, 'config.json')
+      const link = join(workspaceDir, 'config.json')
+      await Bun.write(target, '{}')
+      await symlink(target, link)
+      await chmod(store, 0o555)
+      try {
+        const failure = await applyPlan(planFor(link)).catch((err) => err)
+        expect(failure).toBeInstanceOf(ConfigNotWritableError)
+        expect(failure.message).toContain(link)
+        expect(failure.message).toContain('read-only')
+        expect((await lstat(link)).isSymbolicLink()).toBe(true)
+        expect(await readFile(link, 'utf8')).toBe('{}')
+      } finally {
+        await chmod(store, 0o755)
+      }
     })
   },
 )

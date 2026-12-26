@@ -1,5 +1,11 @@
 import * as fsp from 'node:fs/promises'
 import * as path from 'node:path'
+import { ConfigNotWritableError } from '../errors'
+
+/** On Windows these also mean another program has the file open. */
+const READ_ONLY_CODES = new Set(
+  process.platform === 'win32' ? ['EROFS'] : ['EACCES', 'EPERM', 'EROFS'],
+)
 
 /**
  * Write `data` to `file` via a sibling temp file + rename. Creates the
@@ -8,6 +14,7 @@ import * as path from 'node:path'
  *
  * An existing file keeps its permissions (agent configs can hold keys and
  * are often private to the user), and a symlinked one is written through.
+ * A read-only one fails with an error that names it.
  */
 export async function atomicWriteFile(
   file: string,
@@ -31,6 +38,9 @@ export async function atomicWriteFile(
       await fsp.unlink(tmp)
     } catch {
       // ignore
+    }
+    if (READ_ONLY_CODES.has((err as NodeJS.ErrnoException).code ?? '')) {
+      throw new ConfigNotWritableError(file, target, { cause: err })
     }
     throw err
   }
