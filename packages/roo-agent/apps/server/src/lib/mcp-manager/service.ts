@@ -19,6 +19,7 @@ import {
   type AgentInfo,
   AgentNotInstalledError,
   AgentNotSupportedError,
+  BrokenConfigLinkError,
   ConfigDamagedError,
   ConfigNotReadableError,
   detectInstalledAgents,
@@ -291,6 +292,7 @@ export function humaniseInstallError(err: unknown): {
     }
   }
   if (
+    err instanceof BrokenConfigLinkError ||
     err instanceof ConfigDamagedError ||
     err instanceof ConfigNotReadableError
   ) {
