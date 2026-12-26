@@ -104,6 +104,9 @@ def _no_unknown_functions(*exprs):
     sympy = _sympy()
     from sympy.core.function import AppliedUndef
     for expr in exprs:
+        if isinstance(expr, (list, tuple)):
+            _no_unknown_functions(*expr)
+            continue
         for unknown in sympy.sympify(expr).atoms(AppliedUndef):
             raise UserError('unknown function %s' % unknown.func)
 
