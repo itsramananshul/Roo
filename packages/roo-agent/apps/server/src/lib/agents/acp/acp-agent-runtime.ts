@@ -30,6 +30,7 @@ import {
   type UIMessageChunk,
   type UIMessageStreamWriter,
 } from 'ai'
+import { latestUserTurn } from '../../../agent/steering'
 import { getDataDir } from '../../data-dir'
 import { logger } from '../../logger'
 import type { AcpAgentDefinition } from '../agent-types'
@@ -1633,14 +1634,6 @@ function withInstructions(
     ...target,
     parts: [{ type: 'text', text }, ...target.parts],
   })
-}
-
-function latestUserTurn(messages: UIMessage[]): UIMessage[] {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (message?.role === 'user') return [message]
-  }
-  return []
 }
 
 function startFailureContext(agent: AcpAgentDefinition): StartFailureContext {

@@ -66,6 +66,7 @@ import {
   sessionModelConfig,
 } from '../../agent/session-store'
 import {
+  asStoppedBeforeStart,
   endsWithAssistantReply,
   insertSteerMessages,
   mergeUndeliveredSteers,
@@ -582,6 +583,8 @@ export class ChatService {
     // Id of the message that opened the turn in flight.
     let openedBy: string | undefined
     let isAccepted = false
+    // The agent has the message of the run's first turn.
+    let isStarted = false
     // A resumed run is named after what the user asked, not the resume note.
     const userRequest = resumption?.userRequest ?? request.message
 
@@ -637,13 +640,15 @@ export class ChatService {
             resumption?.userRequest ?? asked.text,
           )
         }
-        return await this.createTurnStream(
+        const stream = await this.createTurnStream(
           request,
           isAcp,
           abortSignal,
           publishTranscript,
           steer,
         )
+        isStarted = true
+        return stream
       },
       // On disk before the sender is told that it was accepted.
       onQueueChange: () => this.recordRunMessages(request.conversationId),
@@ -670,14 +675,15 @@ export class ChatService {
           this.markReplyCutOff(request, isAcp, openedBy, publish)
         }
         // Failed or stopped while the agent was starting.
+        const isStopped = status === 'aborted' && !isStarted
+        let kept: Promise<void> | undefined
         if (
-          status !== 'completed' &&
+          (isStopped || (status === 'failed' && openedBy === undefined)) &&
           isAccepted &&
-          openedBy === undefined &&
           publish &&
           this.isTyped(request)
         ) {
-          void this.keepUnstartedMessage(request, isAcp, publish)
+          kept = this.keepUnstartedMessage(request, isAcp, publish, isStopped)
         }
         if (leftovers.length === 0) return
         void deliverLeftoverMessages({
@@ -692,8 +698,11 @@ export class ChatService {
                   message,
                 ) !== undefined,
             ),
-          keepUndelivered: () =>
-            this.keepUndeliveredSteers(request, isAcp, entries, publish),
+          keepUndelivered: async () => {
+            // One after the other: each save starts from what is saved.
+            await kept
+            this.keepUndeliveredSteers(request, isAcp, entries, publish)
+          },
           warn: (error) =>
             logger.warn('Follow-up turn failed to start', {
               conversationId: request.conversationId,
@@ -938,15 +947,18 @@ export class ChatService {
   /**
    * Keeps a message in the chat that left the queue for a turn that could not
    * start, for example because the CLI is still winding down the last one.
-   * Try again then sends it, and not what it replaced.
+   * Try again then sends it, and not what it replaced. One that the user
+   * stopped is marked: the agent must not act on it by itself later.
    */
   private async keepUnstartedMessage(
     request: HydratedChatRequest,
     isAcp: boolean,
     updateMessages: UpdateMessages,
+    isStopped: boolean,
   ): Promise<void> {
     const { conversationId } = request
-    const message = await this.sentMessage(request)
+    const sent = await this.sentMessage(request)
+    const message = isStopped ? asStoppedBeforeStart(sent) : sent
     const history = this.liveHistory(request, isAcp)
     if (!history) {
       // No agent holds the chat now; the next turn adds it.
@@ -954,9 +966,14 @@ export class ChatService {
         ...(this.undeliveredSteers.get(conversationId) ?? []),
         message,
       ])
+      if (isStopped) {
+        await this.saveWithoutAgent(request, isAcp, [message], updateMessages)
+      }
       return
     }
-    if (!history.some(({ id }) => id === message.id)) history.push(message)
+    // In place: a stopped turn may still hold this array.
+    const kept = mergeUndeliveredSteers(history, [message])
+    history.splice(0, history.length, ...kept)
     updateMessages(history, true)
     const saved = this.savedAs.get(conversationId)
     if (saved && shouldPersist(request)) {
@@ -1135,7 +1152,12 @@ export class ChatService {
             } as HydratedChatRequest
             this.goOnFromLastTurn(unstarted, isAcp)
           }
-          kept = this.keepUnstartedMessage(unstarted, isAcp, updateMessages)
+          kept = this.keepUnstartedMessage(
+            unstarted,
+            isAcp,
+            updateMessages,
+            abortSignal.aborted,
+          )
         }
         abortSignal.addEventListener('abort', keep, { once: true })
         return this.startNextTurn(
@@ -2210,6 +2232,7 @@ export class ChatService {
       modelId: agentConfig.model,
     }
     await this.saveTurnStart(request, savedAs, session.agent.messages)
+    abortSignal.throwIfAborted()
     // What a mid-turn checkpoint saves before the reply built so far.
     const checkpointBase = [...session.agent.messages]
     let turnSettled = false
@@ -2505,9 +2528,11 @@ export class ChatService {
     abortSignal.throwIfAborted()
     // Instructions an earlier stopped run never delivered join the history
     // before this turn's message. In place: other closures hold this array.
-    for (const note of this.takeUndeliveredSteers(request.conversationId)) {
-      if (!history.some((message) => message.id === note.id)) history.push(note)
-    }
+    const withNotes = mergeUndeliveredSteers(
+      history,
+      this.takeUndeliveredSteers(request.conversationId),
+    )
+    history.splice(0, history.length, ...withNotes)
     const historyBeforeTurn = [...history]
     const retried = this.withoutRetriedMessage(request, historyBeforeTurn)
     history.splice(0, history.length, ...retried.history)
@@ -2632,6 +2657,7 @@ export class ChatService {
       modelId: streamInput.agent.modelId,
     }
     await this.saveTurnStart(request, savedAs, history)
+    abortSignal.throwIfAborted()
     let stream: ReadableStream<UIMessageChunk>
     try {
       stream = this.withStepCheckpoints(
