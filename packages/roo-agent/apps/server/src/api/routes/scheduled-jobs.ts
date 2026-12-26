@@ -43,6 +43,7 @@ const UpsertJobSchema = z.object({
   notifyOnFailure: z.boolean().optional(),
   /** The browser profile the job was made in; see lib/schedules/run-claims.ts. */
   homeProfileId: z.string().min(1).optional(),
+  homeSince: z.number().optional(),
   createdAt: z.number().optional(),
 })
 
@@ -70,6 +71,7 @@ const ClaimSchema = RunRefSchema.extend({
   ...WorkerSchema.shape,
   conversationId: z.string().uuid(),
   startedAt: z.number(),
+  slotStart: z.number().optional(),
   patient: z.boolean().optional(),
 })
 

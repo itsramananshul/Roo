@@ -22,6 +22,7 @@ function row(overrides: Partial<ScheduledJobRow> = {}): ScheduledJobRow {
     maxRetries: 2,
     notifyOnFailure: true,
     homeProfileId: null,
+    homeSince: null,
     createdAt: 1,
     updatedAt: 1,
     ...overrides,

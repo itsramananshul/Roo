@@ -66,6 +66,7 @@ const report: ScheduledJob = {
   scheduleInterval: 24,
   enabled: true,
   homeProfileId: 'other-profile',
+  homeSince: new Date(0).toISOString(),
   createdAt: new Date(0).toISOString(),
   updatedAt: new Date(0).toISOString(),
 }
@@ -101,12 +102,18 @@ it('rejects when a run could not be started or cancelled', async () => {
   )
 })
 
+/** Saved just now, so the wait for the next run starts here. */
+const expectSetUpNow = () =>
+  expect(Date.now() - Date.parse(saved?.homeSince ?? '')).toBeLessThan(5_000)
+
 it('makes the profile a task is added or edited in its home', async () => {
   await read(useScheduledJobs).addJob({ ...report, homeProfileId: undefined })
   expect(saved?.homeProfileId).toBe('this-profile')
+  expectSetUpNow()
   saved = undefined
   await read(useScheduledJobs).editJob('1', { ...report, name: 'New name' })
   expect(saved).toMatchObject({ id: '1', homeProfileId: 'this-profile' })
+  expectSetUpNow()
 })
 
 // Pausing cleared the alarm of the profile it was paused in. If that one
@@ -115,6 +122,7 @@ it('makes the profile a task is switched on in its home', async () => {
   jobs = [{ ...report, enabled: false }]
   await read(useScheduledJobs).toggleJob('1', true)
   expect(saved).toMatchObject({ enabled: true, homeProfileId: 'this-profile' })
+  expectSetUpNow()
 })
 
 it('leaves the home of a task alone when it is paused', async () => {
@@ -122,5 +130,6 @@ it('leaves the home of a task alone when it is paused', async () => {
   expect(saved).toMatchObject({
     enabled: false,
     homeProfileId: 'other-profile',
+    homeSince: report.homeSince,
   })
 })

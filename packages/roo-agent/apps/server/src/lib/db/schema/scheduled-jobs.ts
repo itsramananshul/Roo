@@ -45,11 +45,17 @@ export const scheduledJobs = sqliteTable(
       .notNull()
       .default(true),
     /**
-     * The browser profile the job was last added, edited or switched on in. Its connected apps and
-     * personalization are what the job was made with, so it runs there when
-     * that profile is open. Null on jobs from before this was recorded.
+     * The browser profile the job was last added, edited or switched on in. Its
+     * connected apps and personalization are what the job was made with, so it
+     * runs there when that profile is open. Null on jobs from before this was
+     * recorded.
      */
     homeProfileId: text('home_profile_id'),
+    /**
+     * When that was: the wait for its next run began then. Null when only a
+     * run made that profile the home, or the job is from before this.
+     */
+    homeSince: integer('home_since'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

@@ -325,7 +325,7 @@ const currentMigrationHistory = [
   },
   {
     tag: '0024_scheduled_job_home_profile',
-    hash: '0199097dfb2d8bb119bd7d2097451086baad3748cbd265a279ffe2f7bf59ef9e',
+    hash: 'abd7139be784bcd179e1b79a98771ad8dd020fd56fee852ad4dc390c984297cb',
     createdAt: 1798266141353,
   },
 ]
@@ -382,6 +382,7 @@ const currentSchemaStatements = [
       max_retries integer DEFAULT 2 NOT NULL,
       notify_on_failure integer DEFAULT true NOT NULL,
       home_profile_id text,
+      home_since integer,
       created_at integer NOT NULL,
       updated_at integer NOT NULL,
       FOREIGN KEY (provider_id) REFERENCES providers(id) ON UPDATE no action ON DELETE set null
@@ -770,6 +771,7 @@ const currentColumnBackfills: ReadonlyArray<{
   },
   // 0024
   { table: 'scheduled_jobs', column: 'home_profile_id', definition: 'text' },
+  { table: 'scheduled_jobs', column: 'home_since', definition: 'integer' },
 ]
 
 /**
