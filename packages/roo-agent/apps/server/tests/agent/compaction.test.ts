@@ -825,6 +825,31 @@ describe('estimateTokens', () => {
   })
 })
 
+describe('OpenAI computer screenshots', () => {
+  const screenshot = (step: number) =>
+    toolResultJson(`computer_${step}`, {
+      output: {
+        type: 'computer_screenshot',
+        imageUrl: `data:image/png;base64,${repeat('A', 200_000)}`,
+      },
+    })
+
+  it('count as pictures, not as text', () => {
+    expect(estimateTokens([screenshot(1)])).toBe(1_000)
+  })
+
+  it('do not push the request and earlier steps out of a wide window', async () => {
+    const messages = [userMsg('fill in the form')]
+    for (let step = 0; step < 12; step++) {
+      messages.push(assistantToolCall(`computer_${step}`, {}))
+      messages.push(screenshot(step))
+    }
+    const prepareStep = createCompactionPrepareStep({ contextWindow: 400_000 })
+    const result = await prepareStep({ messages, steps: NO_STEPS })
+    expect(result.messages).toEqual(messages)
+  })
+})
+
 describe('stripBinaryContent', () => {
   it('replaces content outputs with placeholder text and counts media parts', () => {
     const msgs = [
