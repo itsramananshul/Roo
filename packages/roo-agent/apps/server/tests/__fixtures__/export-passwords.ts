@@ -1,6 +1,6 @@
 /**
- * Exports fake passwords and waits to be killed, like a Roo that crashes.
- * Usage: bun export-passwords.ts <baseDir>
+ * Exports fake passwords and waits to be killed, like another open Roo or one
+ * that crashes. Usage: bun export-passwords.ts <baseDir>
  */
 
 import { PasswordExportFiles } from '../../src/lib/browser-import/password-csv'

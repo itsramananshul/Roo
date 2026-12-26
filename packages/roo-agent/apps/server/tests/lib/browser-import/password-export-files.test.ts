@@ -6,6 +6,7 @@ import {
   readdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import { unlink } from 'node:fs/promises'
@@ -48,8 +49,8 @@ function holder() {
   }
 }
 
-/** Exports in a process of its own and kills it. Returns the file it left. */
-async function crashedExport(): Promise<string> {
+/** Exports in a process of its own, which keeps running. */
+async function otherRooExport() {
   const child = Bun.spawn([process.execPath, EXPORT, base], {
     stdout: 'pipe',
     stderr: 'inherit',
@@ -57,9 +58,15 @@ async function crashedExport(): Promise<string> {
   })
   children.push(child)
   const { value } = await child.stdout.getReader().read()
+  return { child, file: new TextDecoder().decode(value).trim() }
+}
+
+/** The file an export left behind when its Roo was killed. */
+async function crashedExport(): Promise<string> {
+  const { child, file } = await otherRooExport()
   child.kill('SIGKILL')
   await child.exited
-  return new TextDecoder().decode(value).trim()
+  return file
 }
 
 describe('exported password files', () => {
@@ -113,6 +120,43 @@ describe('exported password files', () => {
     await expect(exports.clear()).rejects.toThrow('EBUSY')
     held.open.clear()
     await Bun.sleep(200)
+    expect(readdirSync(base)).toEqual([])
+  })
+
+  it('of another open Roo stay when this one starts, finishes or sweeps', async () => {
+    const { file, child } = await otherRooExport()
+    const second = new PasswordExportFiles(base, 60_000)
+    await second.sweepLeftovers()
+    await second.write('Brave', LOGINS)
+    expect(await second.clear()).toBe(1)
+    await second.sweepLeftovers()
+    expect(existsSync(file)).toBe(true)
+    // Once that Roo is gone, the next start removes them at once.
+    child.kill('SIGKILL')
+    await child.exited
+    await new PasswordExportFiles(base, 60_000).sweepLeftovers()
+    expect(readdirSync(base)).toEqual([])
+  })
+
+  it('go when they are too old, whoever has the process number now', async () => {
+    // The Roo that wrote them crashed and another program got its number.
+    const { file } = await otherRooExport()
+    await new PasswordExportFiles(base, 300).sweepLeftovers()
+    expect(existsSync(file)).toBe(true)
+    await Bun.sleep(900)
+    expect(readdirSync(base)).toEqual([])
+  })
+
+  it('of an older version, which name no process, go when they are old', async () => {
+    const folder = join(base, 'roo-password-import-a1B2c3')
+    mkdirSync(folder)
+    const file = join(folder, 'Passwords from Google Chrome.csv')
+    writeFileSync(file, 'fake')
+    await new PasswordExportFiles(base, 60_000).sweepLeftovers()
+    expect(existsSync(file)).toBe(true)
+    const old = new Date(Date.now() - 120_000)
+    utimesSync(file, old, old)
+    await new PasswordExportFiles(base, 60_000).sweepLeftovers()
     expect(readdirSync(base)).toEqual([])
   })
 
