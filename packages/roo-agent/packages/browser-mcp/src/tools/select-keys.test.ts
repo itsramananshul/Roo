@@ -187,3 +187,98 @@ describe('select in a control whose options have no size', () => {
     expect(mice).toEqual([])
   })
 })
+
+describe('select in a popup under a box without a size', () => {
+  /**
+   * An option of normal size at the point of the click, or cut off there so
+   * that `behind` is hit. `.flat` hides its overflow and has no height.
+   */
+  async function choose(html: string, hit: 'option' | 'behind') {
+    const { document } = parseHTML(html)
+    const find = (id: string) => document.getElementById(id) as HTMLElement
+    for (const element of document.querySelectorAll('*')) {
+      const height = element.classList.contains('flat') ? 0 : 20
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        value: () => ({ left: 0, top: 0, width: 90, height }),
+      })
+    }
+    Object.defineProperty(document, 'elementFromPoint', {
+      value: () => find(hit),
+    })
+    const nodes = [
+      { nodeId: '1', backendDOMNodeId: 1, role: { value: 'combobox' } },
+      {
+        nodeId: '2',
+        backendDOMNodeId: 2,
+        role: { value: 'option' },
+        name: { value: 'Kansas' },
+      },
+    ]
+    let clicks = 0
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+        scrollIntoViewIfNeeded: async () => {},
+        getContentQuads: async () => ({
+          quads: [[0, 0, 90, 0, 90, 20, 0, 20]],
+        }),
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { type: string }) => {
+          if (event.type === 'mousePressed') clicks++
+        },
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: nodes.slice(0, 1) }),
+        getFullAXTree: async () => ({
+          nodes: [{ nodeId: '0', childIds: ['1', '2'] }, ...nodes],
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          objectId: string
+        }) => {
+          if (call.functionDeclaration.includes('requestAnimationFrame')) {
+            return { result: {} }
+          }
+          const fn = new Function(
+            'getComputedStyle',
+            `return (${call.functionDeclaration})`,
+          )((element: Element) => ({
+            overflow: element.classList.contains('flat') ? 'hidden' : 'visible',
+          }))
+          const element = find(call.objectId === '1' ? 'c' : 'option')
+          return { result: { value: fn.apply(element) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const outcome = await selectInControl(
+      session,
+      { press: async () => {} },
+      1,
+      'Kansas',
+    )
+    return { ok: outcome.ok, clicks }
+  }
+  const control =
+    '<button id="c" aria-expanded="true">State</button><p id="behind"></p>'
+  const list = '<ul><li id="option"><b>Kansas</b></li></ul>'
+
+  it('clicks an option when only the page itself has no height', async () => {
+    for (const html of [
+      `<html><body class="flat">${control}${list}</body></html>`,
+      `<html class="flat"><body class="flat">${control}${list}</body></html>`,
+    ]) {
+      expect(await choose(html, 'option')).toEqual({ ok: true, clicks: 1 })
+    }
+  })
+
+  it('goes by what lies at the click point under another such box', async () => {
+    const html = `<html><body>${control}<div class="flat">${list}</div></body></html>`
+    expect(await choose(html, 'option')).toEqual({ ok: true, clicks: 1 })
+    expect(await choose(html, 'behind')).toEqual({ ok: false, clicks: 0 })
+  })
+})
