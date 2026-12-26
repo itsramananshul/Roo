@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { parseHTML } from 'linkedom'
 import {
   type ChallengeSignals,
   detectChallenge,
@@ -13,6 +14,48 @@ const page = (extra: Partial<ChallengeSignals>): ChallengeSignals => ({
   frames: [],
   markers: [],
   ...extra,
+})
+
+/** Runs the real page probe on a small document in which every frame shows. */
+function probeHtml(html: string, url = 'https://shop.test/login') {
+  const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  for (const frame of document.querySelectorAll('iframe')) {
+    frame.getBoundingClientRect = () => ({ width: 304, height: 78 }) as DOMRect
+  }
+  const style = { visibility: 'visible', display: 'block', opacity: '1' }
+  const session = {
+    Runtime: {
+      evaluate: async ({ expression }: { expression: string }) => ({
+        result: {
+          value: new Function(
+            'document',
+            'getComputedStyle',
+            `return ${expression}`,
+          )(document, () => style),
+        },
+      }),
+    },
+  }
+  return probeChallenge(session as never, url)
+}
+
+describe('tick-box widgets that stay visible after they are solved', () => {
+  const recaptcha = (answer: string) =>
+    `<div class="g-recaptcha"><div><div><iframe src="https://www.google.com/recaptcha/api2/anchor?k=x&size=normal"></iframe></div><textarea name="g-recaptcha-response">${answer}</textarea></div></div>`
+  const hcaptcha = (answer: string) =>
+    `<div class="h-captcha"><iframe src="https://newassets.hcaptcha.com/captcha/v1/x"></iframe><textarea name="g-recaptcha-response">${answer}</textarea><textarea name="h-captcha-response">${answer}</textarea></div>`
+
+  it('counts only while the answer field is empty', async () => {
+    expect((await probeHtml(recaptcha('')))?.provider).toBe('reCAPTCHA')
+    expect(await probeHtml(recaptcha('token'))).toBeNull()
+    expect((await probeHtml(hcaptcha('')))?.provider).toBe('hCaptcha')
+    expect(await probeHtml(hcaptcha('token'))).toBeNull()
+  })
+
+  it('still reports a second widget that is not solved', async () => {
+    const both = recaptcha('token') + recaptcha('')
+    expect((await probeHtml(both))?.provider).toBe('reCAPTCHA')
+  })
 })
 
 describe('detectChallenge', () => {
