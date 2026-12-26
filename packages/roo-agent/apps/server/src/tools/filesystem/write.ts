@@ -19,8 +19,8 @@ export function createWriteTool(cwd: string): Tool {
       path: z.string().describe('File path relative to the selected workspace'),
       content: z.string().describe('Complete file content to write'),
     }),
-    execute: (params) =>
-      runFilesystemWrite(TOOL_NAME, cwd, async () => {
+    execute: (params, options) =>
+      runFilesystemWrite(TOOL_NAME, cwd, options?.abortSignal, async () => {
         const resolved = await resolveWorkspaceWritePath(cwd, params.path)
         await mkdir(dirname(resolved), { recursive: true })
         const { bytes, note } = await encodeForFile(resolved, params.content, {
