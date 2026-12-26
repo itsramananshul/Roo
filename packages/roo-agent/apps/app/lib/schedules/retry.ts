@@ -12,6 +12,10 @@
 export const DEFAULT_MAX_RETRIES = 2
 export const DEFAULT_NOTIFY_ON_FAILURE = true
 
+/** Goes off while the server has not heard yet how some run ended. */
+export const REPORT_ALARM = 'scheduled-report'
+export const REPORT_DELAY_MINUTES = 1
+
 const RETRY_ALARM_PREFIX = 'scheduled-retry:'
 
 /** Minutes to wait before attempt n+1 after attempt n failed: 1, 5, 15, 30, 60… */

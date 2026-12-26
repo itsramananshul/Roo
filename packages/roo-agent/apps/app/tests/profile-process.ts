@@ -107,6 +107,30 @@ const fakeChrome = {
 }
 Object.assign(globalThis, { chrome: fakeChrome, browser: fakeChrome })
 
+/**
+ * As on a sleeping computer: new requests are refused while the connection
+ * that shows the profile as open stays up.
+ */
+let offline = false
+const openChats = new Set<AbortController>()
+const plainFetch = globalThis.fetch
+globalThis.fetch = (async (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => {
+  if (offline) throw new TypeError('Failed to fetch')
+  const url = String(input instanceof Request ? input.url : input)
+  if (!/\/chat(\/[^/]+\/stream)?$/.test(url)) return plainFetch(input, init)
+  const connection = new AbortController()
+  openChats.add(connection)
+  const signals = [connection.signal, init?.signal].filter((each) => !!each)
+  return plainFetch(input, { ...init, signal: AbortSignal.any(signals) })
+}) as typeof fetch
+const breakChats = () => {
+  for (const chat of openChats) chat.abort(new TypeError('network error'))
+  openChats.clear()
+}
+
 const { createConversationPanelBroker } = await import(
   '@/lib/browser/conversationPanelBroker.browser'
 )
@@ -163,6 +187,8 @@ process.on(
     if (message.op === 'pause') await toggleJob(message.name ?? '', false)
     if (message.op === 'resume') await toggleJob(message.name ?? '', true)
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
+    if (message.op === 'offline') offline = message.name === 'yes'
+    if (message.op === 'breakChats') breakChats()
     if (message.op === 'runNow') {
       result = await fromPage('runScheduledJob', { jobId: message.name })
     }

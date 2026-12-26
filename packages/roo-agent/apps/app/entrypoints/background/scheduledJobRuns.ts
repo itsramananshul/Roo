@@ -14,12 +14,15 @@ import {
   parseRetryAlarm,
   parseWatchAlarm,
   planUnreachableRetry,
+  REPORT_ALARM,
+  REPORT_DELAY_MINUTES,
   type RetryAlarm,
   retryAlarmName,
   retryDelayMinutes,
   WATCH_DELAY_MINUTES,
   watchAlarmName,
 } from '@/lib/schedules/retry'
+import { ALREADY_RUNNING_MESSAGE } from '@/lib/schedules/runError'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -70,8 +73,17 @@ const runsStartedHere = new Set<string>()
 /** The job of each live run, so a cancel can drop that job's pending retries. */
 const runJobIds = new Map<string, string>()
 
+/**
+ * Ends of runs the server has not heard of yet, by run id. A request can be
+ * refused, as on a computer going to sleep, and until the server hears of the
+ * end it shows the run as going.
+ */
+const unsentReports = new Map<string, () => Promise<void>>()
+
 /** One automatic run per job and scheduled occurrence (alarm vs catch-up). */
 const slotClaims = createSlotClaims()
+
+type RunUpdates = Partial<Omit<ScheduledJobRun, 'id' | 'jobId' | 'startedAt'>>
 
 interface RunStart {
   attempt?: number
@@ -84,8 +96,6 @@ interface RunStart {
   /** When the firing this run belongs to was; absent when the user started it. */
   dueAt?: Date
 }
-
-const ALREADY_RUNNING_MESSAGE = 'This task is already running'
 
 /** Alarms can go off a little late. */
 const WATCH_MARGIN_MS = 15_000
@@ -174,11 +184,49 @@ export const scheduledJobRuns = async () => {
 
   // Takes the run rather than its id: the caller already holds it, and merging
   // locally avoids re-reading a list to update one row.
-  const updateJobRun = async (
-    run: ScheduledJobRun,
-    updates: Partial<Omit<ScheduledJobRun, 'id' | 'jobId' | 'startedAt'>>,
+  const updateJobRun = async (run: ScheduledJobRun, updates: RunUpdates) => {
+    const { toolCalls, ...rest } = updates
+    // Saved without the tool details rather than not at all.
+    await putScheduledJobRun({ ...run, ...updates }).catch((error) => {
+      if (!toolCalls) throw error
+      return putScheduledJobRun({ ...run, ...rest })
+    })
+  }
+
+  /**
+   * Tells the server what it has not heard yet, and comes back in a minute for
+   * what still does not arrive. The alarm is set first: a request can also hang.
+   * Sending something twice does no harm.
+   */
+  const sendReports = async () => {
+    if (unsentReports.size === 0) return
+    await chrome.alarms.create(REPORT_ALARM, {
+      delayInMinutes: REPORT_DELAY_MINUTES,
+    })
+    await Promise.all(
+      [...unsentReports].map(([runId, send]) =>
+        send()
+          .then(() => unsentReports.delete(runId))
+          .catch((error) => logError(error)),
+      ),
+    )
+    if (unsentReports.size === 0) await chrome.alarms.clear(REPORT_ALARM)
+  }
+
+  /** Each part is sent until it arrived, whatever becomes of the other. */
+  const reportEnd = async (
+    runId: string,
+    ...parts: Array<() => Promise<void>>
   ) => {
-    await putScheduledJobRun({ ...run, ...updates })
+    const unsent = new Set(parts)
+    unsentReports.set(runId, async () => {
+      const sent = await Promise.allSettled(
+        [...unsent].map((part) => part().then(() => unsent.delete(part))),
+      )
+      const failed = sent.find((each) => each.status === 'rejected')
+      if (failed) throw failed.reason
+    })
+    await sendReports()
   }
 
   // Takes an id, not the job: a snapshot captured before the run would be
@@ -289,13 +337,15 @@ export const scheduledJobRuns = async () => {
     return {
       identity: run,
       resume: resumed,
-      report: (retryInMinutes?: number) =>
+      report: (failed: boolean, retryAt?: number) =>
         reportScheduledRunOutcome(job.id, {
           slot,
           profileId,
           runId: run.runId,
           attempt: run.attempt,
-          retryInMinutes,
+          failed,
+          retryInMinutes:
+            retryAt && Math.max(0, (retryAt - Date.now()) / 60_000),
         }),
     }
   }
@@ -330,6 +380,8 @@ export const scheduledJobRuns = async () => {
     }
     if (!claimed) return
 
+    // Until the server hears of its end, the last run holds up this one.
+    await sendReports()
     const claim = await claimRun(job, { attempt, trigger, dueAt })
     if (!claim) return
     const { identity, resume } = claim
@@ -346,6 +398,7 @@ export const scheduledJobRuns = async () => {
     runAbortControllers.set(jobRun.id, abortController)
     runJobIds.set(jobRun.id, jobId)
 
+    let end: RunUpdates
     let failure: { message: string; cancelled: boolean } | null = null
     try {
       // Trimming to the per-job cap happens on the server, so creating a run
@@ -359,21 +412,14 @@ export const scheduledJobRuns = async () => {
         providerId: job.providerId,
       })
 
-      const completed = {
-        status: 'completed' as const,
+      end = {
+        status: 'completed',
         completedAt: new Date().toISOString(),
         result: response.text,
         finalResult: response.finalResult,
         executionLog: response.executionLog,
-      }
-      // The work is done: a result that cannot be saved must not count as a
-      // failed run, or the retries would do the task again.
-      await updateJobRun(jobRun, {
-        ...completed,
         toolCalls: response.toolCalls,
-      })
-        .catch(() => updateJobRun(jobRun, completed))
-        .catch((error) => logError(error))
+      }
     } catch (e) {
       const cancelled = abortController.signal.aborted
       const message = cancelled
@@ -382,16 +428,15 @@ export const scheduledJobRuns = async () => {
           ? e.message
           : String(e)
       failure = { message, cancelled }
-      await updateJobRun(jobRun, {
+      end = {
         status: 'failed',
         completedAt: new Date().toISOString(),
         result: message,
         error: message,
-      }).catch((error) => logError(error))
+      }
     } finally {
       runAbortControllers.delete(jobRun.id)
       runJobIds.delete(jobRun.id)
-      await updateJobLastRunAt(jobId).catch((error) => logError(error))
     }
 
     const retryInMinutes =
@@ -406,9 +451,17 @@ export const scheduledJobRuns = async () => {
         logError(error)
         return undefined
       }))
-    await claim
-      .report(retryInMinutes ?? undefined)
-      .catch((error) => logError(error))
+    const retryAt = retryInMinutes
+      ? Date.now() + retryInMinutes * 60_000
+      : undefined
+    // The work is done: a result that cannot be saved must not count as a
+    // failed run, or the retries would do the task again.
+    await reportEnd(
+      jobRun.id,
+      () => updateJobRun(jobRun, end),
+      () => claim.report(failure !== null && !failure.cancelled, retryAt),
+    )
+    await updateJobLastRunAt(jobId).catch((error) => logError(error))
   }
 
   /**
@@ -509,6 +562,10 @@ export const scheduledJobRuns = async () => {
   }
 
   chrome.alarms.onAlarm.addListener(async (alarm) => {
+    if (alarm.name === REPORT_ALARM) {
+      await sendReports()
+      return
+    }
     const retry = parseRetryAlarm(alarm.name)
     if (retry) {
       const jobs = await listScheduledJobsOrNull()

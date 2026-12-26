@@ -26,8 +26,8 @@ let clock = 0
 const claims = new RunClaims({
   jobs: dbScheduledJobStore,
   runs: dbScheduledJobRunStore,
-  isChatRunning: (conversationId) =>
-    conversationRuns.getSnapshot(conversationId)?.status === 'running',
+  chatStatus: (conversationId) =>
+    conversationRuns.getSnapshot(conversationId)?.status,
   now: () => Date.now() + clock,
   reconnectGraceMs: 300,
 })

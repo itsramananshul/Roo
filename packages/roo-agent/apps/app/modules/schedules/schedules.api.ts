@@ -100,6 +100,7 @@ export async function reportScheduledRunOutcome(
     runId: string
     attempt: number
     retryInMinutes?: number
+    failed?: boolean
   },
 ): Promise<void> {
   const client = await jobsClient()

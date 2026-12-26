@@ -67,25 +67,74 @@ interface StreamParseState {
   receivedFinish: boolean
 }
 
+/** The connection to a chat broke. Its agent may well be working on. */
+class ChatConnectionError extends Error {}
+
+const REJOIN_TRIES = 3
+const REJOIN_DELAY_MS = 500
+
+/**
+ * Runs one chat turn and collects its answer. When only the connection breaks,
+ * it joins the chat again, which streams from its beginning: failing instead
+ * would start a second agent for the retry, beside the one still at work.
+ */
 export async function getChatServerResponse(
   request: ChatServerRequest,
 ): Promise<ChatServerResponse> {
-  const agentServerUrl = await getAgentServerUrl()
-  if (request.resume) {
-    const running = await fetch(
-      `${agentServerUrl}/chat/${request.conversationId}/stream`,
-      { signal: request.signal },
+  const conversationId = request.conversationId ?? crypto.randomUUID()
+  let response = await settled(requestChat({ ...request, conversationId }))
+  let triesLeft = REJOIN_TRIES
+  while (response.error instanceof ChatConnectionError) {
+    if (request.signal?.aborted || triesLeft === 0) break
+    await new Promise((resolve) => setTimeout(resolve, REJOIN_DELAY_MS))
+    const joined = await joinChat(conversationId, request.signal).catch(
+      () => null,
     )
-    if (running.status === 200) {
-      return readChatResponse(running, request.conversationId ?? '')
+    if (!joined) {
+      triesLeft--
+      continue
     }
+    // The server does not have it, so there is nothing to go on with.
+    if (joined.status !== 200) break
+    triesLeft = REJOIN_TRIES
+    response = await settled(readChatResponse(joined, conversationId))
   }
+  if (response.error) throw response.error
+  return response.value as ChatServerResponse
+}
+
+async function settled<T>(
+  promise: Promise<T>,
+): Promise<{ value?: T; error?: Error }> {
+  try {
+    return { value: await promise }
+  } catch (error) {
+    return { error: error instanceof Error ? error : new Error(String(error)) }
+  }
+}
+
+async function joinChat(
+  conversationId: string,
+  signal: AbortSignal | undefined,
+): Promise<Response> {
+  const agentServerUrl = await getAgentServerUrl()
+  return fetch(`${agentServerUrl}/chat/${conversationId}/stream`, { signal })
+}
+
+async function requestChat(
+  request: ChatServerRequest & { conversationId: string },
+): Promise<ChatServerResponse> {
+  const { conversationId } = request
+  if (request.resume) {
+    const running = await joinChat(conversationId, request.signal)
+    if (running.status === 200) return readChatResponse(running, conversationId)
+  }
+  const agentServerUrl = await getAgentServerUrl()
   // No provider lookup here any more. The server holds the list and the
   // selection, so a job names an id or names nothing and the server resolves
   // it. That also removes the guard this path needed when it did the lookup
   // itself: an unreachable list could not be told apart from an empty one, so
   // a job risked running on the built-in provider with the wrong credentials.
-  const conversationId = request.conversationId ?? crypto.randomUUID()
   const personalization = await personalizationStorage.getValue()
 
   const mcpServers = (await mcpServerStorage.getValue()) ?? []
@@ -128,6 +177,9 @@ export async function getChatServerResponse(
         isScheduledTask: true,
       }),
     }),
+  }).catch((error) => {
+    // The request can have arrived all the same.
+    throw new ChatConnectionError(errorText(error))
   })
 
   if (!response.ok) {
@@ -140,6 +192,12 @@ export async function getChatServerResponse(
   }
 
   return readChatResponse(response, conversationId)
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error
+    ? error.message
+    : String(error || 'Unknown error')
 }
 
 async function readChatResponse(
@@ -263,15 +321,6 @@ async function parseUIMessageStream(
       error: state.error,
     }
   } catch (error) {
-    return {
-      fullText: state.fullText,
-      finalResult: '',
-      executionLog: state.executionSteps.join('\n\n'),
-      toolCalls: Array.from(state.toolCallsMap.values()),
-      error:
-        error instanceof Error
-          ? error.message
-          : String(error || 'Unknown error'),
-    }
+    throw new ChatConnectionError(errorText(error))
   }
 }
