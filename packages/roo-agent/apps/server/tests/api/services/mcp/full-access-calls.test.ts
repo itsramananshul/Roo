@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test'
+import { afterAll, afterEach, describe, expect, it, spyOn } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { act } from '@roo/browser-mcp/tools/act'
@@ -12,6 +12,8 @@ import {
 const handler = spyOn(act, 'handler')
 
 afterEach(() => handler.mockReset())
+// Later test files need the real click.
+afterAll(() => handler.mockRestore())
 
 const module = new BrowserMcpModule({
   version: 'test',
