@@ -397,6 +397,21 @@ func sfRequestAuthorization() async -> SFSpeechRecognizerAuthorizationStatus {
   }
 }
 
+/// Adds a finished utterance. After a trailing pause the final result repeats
+/// the last utterance, and it may hold the whole transcript: a result replaces
+/// everything collected from its own start onwards, so no text is doubled.
+func addUtterance(_ utterance: SFTranscription, to spoken: inout [SFTranscription]) {
+  guard let start = utterance.segments.first?.timestamp else { return }
+  spoken.removeAll { ($0.segments.first?.timestamp ?? 0) >= start - 0.01 }
+  spoken.append(utterance)
+}
+
+/// The recognizer's "No speech detected".
+func isNoSpeechError(_ error: Error) -> Bool {
+  let error = error as NSError
+  return error.domain == "kAFAssistantErrorDomain" && error.code == 1110
+}
+
 func sfTranscribe(url: URL, requested: Locale, words wantWords: Bool) async {
   guard let recognizer = SFSpeechRecognizer(locale: requested) else {
     fail("locale_unsupported", "Speech recognition doesn't support \(bcp47(requested)).")
@@ -417,28 +432,43 @@ func sfTranscribe(url: URL, requested: Locale, words wantWords: Bool) async {
   let request = SFSpeechURLRecognitionRequest(url: url)
   request.requiresOnDeviceRecognition = true
   request.shouldReportPartialResults = false
-  let transcription: SFTranscription = await withCheckedContinuation { continuation in
+  let parts: [SFTranscription] = await withCheckedContinuation { continuation in
     var resumed = false
+    var spoken: [SFTranscription] = []
     recognizer.recognitionTask(with: request) { result, error in
       if resumed { return }
       if let error {
         resumed = true
+        // The rest of the clip was silent: what was said before still counts.
+        if !spoken.isEmpty, isNoSpeechError(error) {
+          continuation.resume(returning: spoken)
+          return
+        }
         fail("transcription_failed", "On-device recognition failed: \(error.localizedDescription)")
       }
-      if let result, result.isFinal {
+      guard let result else { return }
+      // The recognizer starts a new transcription after every pause and marks
+      // each finished one with metadata; only the last is `isFinal`.
+      if result.isFinal || result.speechRecognitionMetadata != nil {
+        addUtterance(result.bestTranscription, to: &spoken)
+      }
+      if result.isFinal {
         resumed = true
-        continuation.resume(returning: result.bestTranscription)
+        continuation.resume(returning: spoken)
       }
     }
   }
+  let language = recognizer.locale.language.languageCode?.identifier ?? ""
+  let separator = ["zh", "yue", "ja", "th"].contains(language) ? "" : " "
   var result: [String: Any] = [
-    "text": transcription.formattedString, "locale": bcp47(recognizer.locale),
+    "text": parts.map(\.formattedString).joined(separator: separator),
+    "locale": bcp47(recognizer.locale),
     "engine": "sf-speech", "authorization": authorizationName(status),
   ]
   if wantWords {
     // Each segment is a word with its own timestamp and duration.
     var words: [WordTiming] = []
-    for segment in transcription.segments {
+    for segment in parts.flatMap(\.segments) {
       appendPiece(
         " " + segment.substring, start: segment.timestamp,
         end: segment.timestamp + segment.duration,
