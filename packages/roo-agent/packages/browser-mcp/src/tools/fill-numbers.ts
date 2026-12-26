@@ -8,6 +8,14 @@
  */
 
 import { normalizeLabel } from './fill-concepts'
+import {
+  BARE_CODE,
+  CURRENCY,
+  CURRENCY_CODE,
+  GLUED_MARK,
+  isNegative,
+  plainText,
+} from './fill-number-signs'
 
 /** Which character a source uses as its decimal mark. */
 export type NumberStyle = 'point' | 'comma'
@@ -27,15 +35,16 @@ export interface NumberHints {
 
 export type ReadNumber = { value: string } | { error: string }
 
-/** Digits with their separators; a space only counts before three digits. */
-const TOKEN = /\d+(?:(?:[.,'’]| (?=\d{3}(?!\d)))\d+)*/g
+/**
+ * Digits with their separators; a space only counts before three digits. The
+ * mark of "$.75" belongs to the number, that of "No.5" to the word.
+ */
+const TOKEN = new RegExp(
+  `(?:(?<![\\p{L}\\d.,'’])|(?<=${BARE_CODE}))[.,]\\d+(?![.,'’]?\\d)|\\d+(?:(?:[.,'’]| (?=\\d{3}(?!\\d)))\\d+)*`,
+  'gu',
+)
 /** Currencies whose amounts are written with "," between thousands. */
 const COMMA_GROUPS = /[$£¥₹]|\b(?:usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd)/i
-/** A currency code or short name standing right before a number. */
-const CURRENCY_CODE =
-  /(?:^|[^\p{L}])(?:eur|usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd|chf|sek|nok|dkk|pln|czk|cny|brl|mxn|zar|rs|kr|fr)\.?$/iu
-const CURRENCY =
-  /\p{Sc}|(?<!\p{L})(?:eur|euros?|usd|gbp|jpy|inr|cad|aud|nzd|sgd|hkd|chf|sek|nok|dkk|pln|czk|cny|brl|mxn|zar|rs|kr|fr|dollars?|pounds?)(?!\p{L})/iu
 const MONEY_LABEL =
   /\b(?:salary|wages?|gehalt|lohn|income|einkommen|amount|betrag|price|preis|costs?|kosten|fees?|gebuhr|summe|balance|budget|rent|miete|pay|payment|bonus|revenue|turnover|umsatz|hourly rate|daily rate)\b|\b(?:vat|mwst)\b|^(?:(?:grand|sub|invoice) ?)?total(?: due)?$/
 const MEASURE_LABEL =
@@ -58,7 +67,7 @@ const CLOCK_TIME = /\b(?:uhr|am|pm|o'clock)\b/i
 const MEASURE_UNIT =
   /^\s?(?:%|°|(?:kg|g|mg|lbs?|km|cm|mm|m|m²|m2|sqm|miles?|ft|l|ml|litres?|liters?|kwh|gb|mb|years?|jahre?|percent|prozent)(?![\p{L}\d]))/iu
 const MULTIPLIER =
-  /^(?:\s?(?:thousand|million|billion|tausend|mio|mrd|lakh|crore)\b|(?:k|m|bn)\b|\s?[百千万萬億亿兆백천만억])/i
+  /^(?:\s?(?:thousand|million|billion|tausend|mio|mrd|lakh|crore|cr)\b|(?:k|m|bn)\b|\s?[百千万萬億亿兆백천만억])/i
 
 interface Reading {
   /** The number when the separators leave no doubt. */
@@ -75,6 +84,8 @@ const styleOfMark = (mark: string): NumberStyle =>
 
 /** What one token of digits and separators can mean. */
 function readToken(token: string): Reading {
+  if (/^[.,]/.test(token))
+    return { clear: `0.${token.slice(1)}`, style: styleOfMark(token[0]) }
   const spaced = /['’ ]/.test(token)
   if (
     spaced &&
@@ -155,7 +166,7 @@ function hasFineDecimals(
 
 /** The value for a number box, or why there is none. */
 export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
-  const text = raw.replace(/\s+/g, ' ').replace(/−/g, '-').trim()
+  const text = plainText(raw)
   // Plain digits stay as they are: IDs keep every digit and leading zero.
   if (/^-?\d+$/.test(text)) return { value: text }
   if (hints.plain && /^-?\d*\.\d+$/.test(text)) return { value: text }
@@ -171,21 +182,30 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
     tokens.length > 1 ||
     /[<>≤≥~±]/.test(before) ||
     MULTIPLIER.test(after) ||
+    GLUED_MARK.test(before) ||
     (/\p{L}$/u.test(before) && !CURRENCY_CODE.test(before))
   ) {
     return { error: `"${raw}" is not one plain number` }
   }
-  const negative =
-    /^\(.*\)$/.test(text) ||
-    /^- ?|(?:^|\s|\p{Sc})-(?=[^\s\p{L}]*$)/u.test(before)
+  const said = (hints.labels ?? []).map(labelText)
+  const negative = isNegative(
+    before,
+    after,
+    match[0],
+    said.some((label) => NO_AMOUNT_LABEL.test(label)),
+  )
+  if (negative === undefined)
+    return { error: `"${raw}" is not one plain number` }
   const signed = (value: string) => ({
     // Drop "1234.50" to "1234.5"; digits past a double's reach stay.
-    value: `${negative ? '-' : ''}${value.length <= 15 ? String(Number(value)) : value}`,
+    value: `${negative && Number(value) !== 0 ? '-' : ''}${value.length <= 15 ? String(Number(value)) : value}`,
   })
 
   const { clear, decimal, grouped } = readToken(match[0])
   if (/^-?\d*\.\d+$/.test(text) && clear) return { value: text }
-  if (clear) return signed(clear)
+  const dollars = COMMA_GROUPS.test(text)
+  // "$,500" has lost its first digits.
+  if (clear && !(dollars && /^,\d{3}$/.test(match[0]))) return signed(clear)
   if (!decimal || !grouped) {
     return { error: `"${raw}" is not one plain number` }
   }
@@ -197,7 +217,7 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
     possible.length === 1
       ? possible[0]
       : likeExample(possible, hints.placeholder)
-  const style = mark === ',' && COMMA_GROUPS.test(text) ? 'point' : hints.source
+  const style = mark === ',' && dollars ? 'point' : hints.source
   // The style of the document comes first: an example of "100.00" says little
   // about how large the number is, and a limit may just be too low for it.
   const proven = style && (style === styleOfMark(mark) ? decimal : grouped)
@@ -224,14 +244,14 @@ function mayBeDate(token: string): boolean {
 
 /** What a value says about the style of its source, by its label and unit. */
 function evidenceOf(label: string, raw: string): NumberStyle | undefined {
-  const value = raw.replace(/\s+/g, ' ')
+  const value = plainText(raw)
   const tokens = [...value.matchAll(TOKEN)]
   if (tokens.length !== 1) return undefined
   const [match] = tokens
-  const before = value.slice(0, match.index).trim()
+  const before = value.slice(0, match.index).replace(/[-–(]/g, '').trim()
   const after = value.slice(match.index + match[0].length)
   // "Python 3.12" is no amount.
-  if (!/^[-(]?\p{Sc}?$/u.test(before) && !CURRENCY_CODE.test(before))
+  if (!/^\p{Sc}?$/u.test(before) && !CURRENCY_CODE.test(before))
     return undefined
   const text = labelText(label)
   if (NO_AMOUNT_LABEL.test(text) || CLOCK_TIME.test(value)) return undefined
