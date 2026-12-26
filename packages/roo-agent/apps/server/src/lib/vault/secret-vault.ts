@@ -73,6 +73,9 @@ async function replaceFile(temp: string, path: string): Promise<void> {
   }
 }
 
+/** The temporary copies below: file name, writer's process number, random. */
+export const PRIVATE_TEMP_PATTERN = /^(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/
+
 /** Writes a file atomically with owner-only permissions. */
 export async function writePrivateFile(
   path: string,
@@ -81,7 +84,7 @@ export async function writePrivateFile(
   // dirname, not a '/' split: Windows paths use backslashes, and a '/' split
   // there made a stray folder named after the file minus its last letter.
   await mkdir(dirname(path), { recursive: true, mode: VAULT_DIR_MODE })
-  const temp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  const temp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
     await writeFile(temp, content, { mode: VAULT_FILE_MODE })
     await chmod(temp, VAULT_FILE_MODE)
