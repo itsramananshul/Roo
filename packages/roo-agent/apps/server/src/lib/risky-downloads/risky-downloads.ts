@@ -529,7 +529,7 @@ export class RiskyDownloads {
           question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}${
             sure
               ? 'Do you still want to download it?'
-              : "Roo can't tell whether you or the agent started this download, so the file stays in your download folder either way. May the agent use it?"
+              : "Roo can't tell whether you or the agent downloaded it. May the agent use it? The file stays where it is either way."
           }`,
         },
         signal,
