@@ -20,7 +20,10 @@
 
 import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
 import { createCdpReplayDriver } from '@roo/browser-mcp/action-cache/cdp-driver'
-import { captureLocator } from '@roo/browser-mcp/action-cache/locator'
+import {
+  captureLocator,
+  refIdentity,
+} from '@roo/browser-mcp/action-cache/locator'
 import {
   type ReplayOutcome,
   type ReplayStepReport,
@@ -216,7 +219,7 @@ export function createPlaybookReplayTool(
                 resolved.session,
                 resolved.backendNodeId,
                 await driver.currentUrl(),
-                entry ? { role: entry.role, name: entry.name } : undefined,
+                entry && refIdentity(entry),
               )
               return { backendNodeId: resolved.backendNodeId, locator }
             } catch {
