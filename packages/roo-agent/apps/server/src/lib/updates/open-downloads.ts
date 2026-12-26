@@ -17,9 +17,12 @@ import {
 } from '../../api/utils/cors'
 
 export interface OpenDownloads {
-  running: number
-  paused: number
-  /** A window or profile could not be asked, so more may be running. */
+  /**
+   * Running and paused ones: the browser asks about both before it quits.
+   * Interrupted and failed ones have already stopped and do not count.
+   */
+  unfinished: number
+  /** A window or profile could not be asked, so there may be more. */
   unseen: boolean
 }
 
@@ -30,13 +33,13 @@ export type DownloadsBrowser = Pick<ProtocolApi, 'Browser' | 'Target'> & {
 
 const ANSWER_TIMEOUT_MS = 5000
 const SEARCH = `chrome.downloads.search({ state: 'in_progress' })
-  .then((items) => items.map((item) => item.paused))`
+  .then((items) => items.length)`
 
-/** One entry per unfinished download of the profile: whether it is paused. */
+/** How many downloads of the profile are unfinished. */
 async function askExtension(
   browser: DownloadsBrowser,
   targetId: string,
-): Promise<boolean[]> {
+): Promise<number> {
   const { sessionId } = await browser.Target.attachToTarget({
     targetId,
     flatten: true,
@@ -47,7 +50,7 @@ async function askExtension(
       awaitPromise: true,
       returnByValue: true,
     })
-    if (!Array.isArray(result.value)) throw new Error('no list of downloads')
+    if (typeof result.value !== 'number') throw new Error('no answer')
     return result.value
   } finally {
     browser.Target.detachFromTarget({ sessionId }).catch(() => {})
@@ -85,10 +88,8 @@ async function askEveryProfile(
       ]).catch(() => null)
     }),
   )
-  const paused = answers.flatMap((answer) => answer ?? [])
   return {
-    running: paused.filter((isPaused) => !isPaused).length,
-    paused: paused.filter(Boolean).length,
+    unfinished: answers.reduce<number>((sum, count) => sum + (count ?? 0), 0),
     unseen: answers.includes(null),
   }
 }
@@ -96,7 +97,7 @@ async function askEveryProfile(
 export async function findOpenDownloads(
   browser: DownloadsBrowser | undefined,
 ): Promise<OpenDownloads> {
-  const unknown = { running: 0, paused: 0, unseen: true }
+  const unknown = { unfinished: 0, unseen: true }
   if (!browser) return unknown
   return Promise.race([
     askEveryProfile(browser),
