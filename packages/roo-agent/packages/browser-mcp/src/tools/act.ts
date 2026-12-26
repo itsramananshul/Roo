@@ -173,6 +173,7 @@ async function actOnPage(
       }),
     )
   let outcome: ActUiOutcome<ToolResult | undefined>
+  let unsaved: string | undefined
   if (commit && ctx.actionLedger) {
     const ledgered = await runLedgered(
       ctx.actionLedger,
@@ -191,6 +192,7 @@ async function actOnPage(
     )
     if ('refused' in ledgered) return ledgered.refused
     outcome = ledgered.value
+    unsaved = ledgered.unsaved
   } else {
     outcome = await perform()
   }
@@ -207,7 +209,11 @@ async function actOnPage(
   // A pending dialog freezes the page, so only a finished act reads its field back.
   const readback =
     outcome.status === 'done' ? await fieldReadback(resolved, input) : []
-  const allNotes = [...outcome.notes, ...readback]
+  const allNotes = [
+    ...outcome.notes,
+    ...readback,
+    ...(unsaved ? [unsaved] : []),
+  ]
   const notes = allNotes.length ? `\n${allNotes.join('\n')}` : ''
   // A pending dialog freezes the page, so a diff readback would only hang.
   const detail = resolveDiffDetail(args.diff)

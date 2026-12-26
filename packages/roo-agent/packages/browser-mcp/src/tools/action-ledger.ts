@@ -8,6 +8,7 @@
  *          │     ├─ already noted ─► refuse, unless repeat: true
  *          │     ├─ notes lost ────► refuse, unless repeat: true
  *          │     └─ not saved ─────► refuse: a retry could do it twice
+ *          │                         (Full access: keep it in memory, go on)
  *          ├─► run the action
  *          └─► settle(done | unknown), or discard when it provably never ran
  *
@@ -44,6 +45,11 @@ export interface ActionLedgerEntry {
 
 export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
 
+export interface ActionLedgerStartOptions {
+  once?: boolean
+  orInMemory?: boolean
+}
+
 /**
  * Notes were lost (a damaged file), so an action without a note may still have
  * been done. Thrown instead of answering "no note".
@@ -67,12 +73,14 @@ export interface ActionLedger {
    * Writes a fresh `started` note, replacing any earlier one for the key.
    * With `once`, an earlier live note is returned instead and nothing is
    * written; checking and writing are one step, so of two calls at the same
-   * moment one gets the other's note. Throws when the note was not written.
+   * moment one gets the other's note. Throws when the note was not written;
+   * with `orInMemory` it is then kept until this process ends or saving works
+   * again, and the answer is 'in-memory'.
    */
   start(
     entry: ActionLedgerStart,
-    options?: { once?: boolean },
-  ): Promise<ActionLedgerEntry | undefined>
+    options?: ActionLedgerStartOptions,
+  ): Promise<ActionLedgerEntry | 'in-memory' | undefined>
   /** Records how the action ended. A note that is gone stays gone. */
   settle(
     callerId: string,
