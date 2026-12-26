@@ -8,13 +8,13 @@ import { describe, expect, it } from 'bun:test'
 import type { ModelMessage, UIMessage } from 'ai'
 import {
   appendSteerModelMessages,
-  asStoppedBeforeStart,
+  asUnanswered,
   endsWithAssistantReply,
   insertSteerMessages,
-  isStoppedBeforeStart,
   isUndeliveredSteer,
   latestUserTurn,
   mergeUndeliveredSteers,
+  unansweredReason,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
 } from '../../src/agent/steering'
@@ -115,11 +115,14 @@ describe('requests stopped before they began', () => {
   it('marks one that was saved when it was sent, where it is', () => {
     const history = [user('u1'), user('u2')]
     const merged = mergeUndeliveredSteers(history, [
-      asStoppedBeforeStart(user('u1')),
+      asUnanswered(user('u1'), 'stoppedBeforeStart'),
     ])
     expect(merged.map((each) => each.id)).toEqual(['u1', 'u2'])
-    expect(merged.map(isStoppedBeforeStart)).toEqual([true, false])
-    expect(isStoppedBeforeStart(history[0])).toBe(false)
+    expect(merged.map(unansweredReason)).toEqual([
+      'stoppedBeforeStart',
+      undefined,
+    ])
+    expect(history.map(unansweredReason)).toEqual([undefined, undefined])
   })
 
   it('explains it in the prompt, also when it is only a picture', () => {
@@ -128,7 +131,9 @@ describe('requests stopped before they began', () => {
       role: 'user',
       parts: [{ type: 'file', mediaType: 'image/png', url: 'data:,' }],
     }
-    const [sent] = withUndeliveredPromptText([asStoppedBeforeStart(picture)])
+    const [sent] = withUndeliveredPromptText([
+      asUnanswered(picture, 'stoppedBeforeStart'),
+    ])
     expect(texts(sent)).toEqual([
       expect.stringContaining('the user stopped this before you began'),
       'file',
@@ -140,7 +145,7 @@ describe('requests stopped before they began', () => {
       user('u1'),
       assistant('a1'),
       undeliveredSteerMessage('s1', 'the footer too'),
-      asStoppedBeforeStart(user('u2')),
+      asUnanswered(user('u2'), 'stoppedBeforeStart'),
       user('u3'),
     ]
     const [sent, ...rest] = latestUserTurn(withUndeliveredPromptText(chat))
@@ -155,7 +160,10 @@ describe('requests stopped before they began', () => {
   })
 
   it('leaves out what the agent was given or answered', () => {
-    const answered = [asStoppedBeforeStart(user('u1')), user('u2')]
+    const answered = [
+      asUnanswered(user('u1'), 'stoppedBeforeStart'),
+      user('u2'),
+    ]
     const chat = [...answered, assistant('a1'), user('u3'), user('u4')]
     expect(latestUserTurn(chat)).toEqual([user('u4')])
     expect(latestUserTurn([assistant('a1')])).toEqual([])
