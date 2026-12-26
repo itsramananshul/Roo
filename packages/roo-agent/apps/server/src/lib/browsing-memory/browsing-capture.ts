@@ -99,8 +99,11 @@ export class BrowsingMemoryCapturer {
     const capturedAt = this.recentlyCaptured.get(eligibility.url)
     const refreshWindow = this.deps.refreshWindowMs ?? DEFAULT_REFRESH_WINDOW_MS
     if (capturedAt !== undefined && now - capturedAt < refreshWindow) {
-      await this.deps.store.touchVisit(eligibility.url, now)
-      return { status: 'refreshed' }
+      // False when the user deleted the page since: read it like a new one.
+      if (await this.deps.store.touchVisit(eligibility.url, now)) {
+        return { status: 'refreshed' }
+      }
+      this.recentlyCaptured.delete(eligibility.url)
     }
 
     const normalized: CaptureRequest = { ...request, url: eligibility.url }
