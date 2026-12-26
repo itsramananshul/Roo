@@ -33,8 +33,33 @@ target_files = [
     "extensions/strings/extensions_chromium_strings.grdp",
 ]
 
+# Shared text that names the browser itself. Only that name is replaced here:
+# these files also speak of Google's own services.
+shared_files = [
+    "components/autofill_payments_strings.grdp",
+    "components/autofill_strings.grdp",
+    "components/management_strings.grdp",
+    "components/new_or_sad_tab_strings.grdp",
+    "components/page_info_strings.grdp",
+    "components/password_manager_strings.grdp",
+    "components/reset_password_strings.grdp",
+    "components/search_engine_choice_strings.grdp",
+    "components/security_interstitials_strings.grdp",
+    "components/ssl_errors_strings.grdp",
+    "components/privacy_sandbox_strings.grd",
+    "chrome/app/password_manager_ui_strings.grdp",
+]
+
 # .grdp files are parts of a .grd, which lists the translations.
 translation_owners = {
+    **{
+        path: "components/components_strings.grd"
+        for path in shared_files
+        if path.startswith("components/") and path.endswith(".grdp")
+    },
+    "chrome/app/password_manager_ui_strings.grdp": (
+        "chrome/app/generated_resources.grd"
+    ),
     "chrome/app/settings_chromium_strings.grdp": "chrome/app/chromium_strings.grd",
     "extensions/strings/extensions_chromium_strings.grdp": (
         "extensions/strings/extensions_strings.grd"
@@ -71,7 +96,11 @@ def _message_ids(content: str) -> list[str]:
 
 
 def _keep_translations(
-    ctx: Context, file_path: str, original: str, content: str
+    ctx: Context,
+    file_path: str,
+    original: str,
+    content: str,
+    replacements: tuple[tuple[str, str], ...],
 ) -> None:
     """Give renamed messages their translations back.
 
@@ -100,7 +129,7 @@ def _keep_translations(
             new = renamed.get(old)
             if new is None or new in known:
                 continue
-            for pattern, replacement in ctx.product.string_replacements:
+            for pattern, replacement in replacements:
                 body = re.sub(pattern, replacement, body)
             added.append(f'<translation id="{new}">{body}</translation>\n')
             known.add(new)
@@ -116,8 +145,14 @@ def apply_string_replacements_impl(ctx: Context) -> bool:
     """Internal implementation for applying string replacements"""
 
     success = True
+    browser_name = ((r"Google Chrome|Chromium(?!OS)", ctx.product.display_name),)
 
-    for file_path in target_files:
+    for file_path in target_files + shared_files:
+        replacements = (
+            browser_name
+            if file_path in shared_files
+            else ctx.product.string_replacements
+        )
         full_path = ctx.chromium_src / file_path
 
         if not full_path.exists():
@@ -135,7 +170,7 @@ def apply_string_replacements_impl(ctx: Context) -> bool:
             replacement_count = 0
 
             # Apply each replacement
-            for pattern, replacement in ctx.product.string_replacements:
+            for pattern, replacement in replacements:
                 matches = len(re.findall(pattern, content))
                 if matches > 0:
                     content = re.sub(pattern, replacement, content)
@@ -146,7 +181,9 @@ def apply_string_replacements_impl(ctx: Context) -> bool:
             if content != original_content:
                 with open(full_path, "w", encoding="utf-8") as f:
                     f.write(content)
-                _keep_translations(ctx, file_path, original_content, content)
+                _keep_translations(
+                    ctx, file_path, original_content, content, replacements
+                )
                 log_success(f"    Updated with {replacement_count} total replacements")
             else:
                 log_info("    No replacements needed")
