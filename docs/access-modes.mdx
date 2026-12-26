@@ -9,9 +9,10 @@ asks you before the agent opens [Roo's own pages or a file on your computer](#ro
 in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages,
 [runs a script of its own](#the-agents-own-scripts), or keeps
 [a download that may be harmful](#downloads-that-may-be-harmful), and on Windows before it
-[runs code](#running-code-on-windows). In **Manual**, Roo also asks before the agent
-[changes files or runs a command](#files-and-commands-in-manual) in the folder you picked, and the
-agent asks in the chat before it changes anything else.
+[runs code](#running-code-on-windows). A CLI agent (Claude Code, Codex, OpenCode…) also needs your
+yes [before it changes a file or runs a command](#when-a-cli-agent-asks). In **Manual**, Roo also
+asks before any other agent [changes files or runs a command](#files-and-commands-in-manual) in the
+folder you picked, and the agent asks in the chat before it changes anything else.
 
 Each chat keeps its own mode, also after you close the panel or restart Roo, and a new chat
 starts in the mode you picked last. If you change the mode while the agent works, the step it
@@ -55,18 +56,37 @@ they run with your account's permissions, and Roo asks you first in Auto and Man
 
 For a **CLI agent** (Claude Code, Codex, OpenCode…):
 
-- Every mode gives it Roo's full browser and server tool catalogue over MCP, and Roo
-  approves the permission requests the CLI raises.
-- **Full access** also switches the CLI into its own unattended mode: `bypassPermissions` for
-  Claude Code, full access for Codex, or the mode ids you set on a custom agent.
-- **Auto** and **Manual** leave the CLI in its own default permission mode.
+- Every mode gives it Roo's full browser and server tool catalogue over MCP.
+- **Full access** switches the CLI into its own unattended mode: `bypassPermissions` for
+  Claude Code, full access for Codex, or the mode ids you set on a custom agent. Roo says yes
+  to anything the CLI still asks.
+- **Auto** and **Manual** put the CLI in the mode where it asks: `default` for Claude Code,
+  `read-only` for Codex, and "ask" rules for edits and commands for OpenCode. If Claude Code or
+  Codex refuses that mode, Roo does not run it.
 - Each mode adds its own rule to the CLI's instructions: Full access says finish without
   asking, Auto says ask only for what you alone can resolve, Manual says ask before any change.
 - A CLI agent always keeps its own file and shell tools. Auto mode restricts Roo's tools,
-  not the CLI's.
+  not the CLI's; for those you are asked.
 - The mode can change in an open chat, and the CLI follows from its next message. When Full
-  access ends, Claude Code goes on in its `default` mode. A custom agent with mode ids of its
-  own starts a new session, which gets the chat so far.
+  access ends, a custom agent with mode ids of its own starts a new session, which gets the
+  chat so far.
+
+### When a CLI agent asks
+
+In **Auto** and **Manual**, what the CLI wants permission for appears as an approval card in the
+side panel and on your phone, with the command, file, address or tool it is about. The agent
+waits until you answer; there is no time limit.
+
+- A yes or no holds for exactly the same command, file, address or tool call until the reply is
+  finished. Another command is asked about again. Roo never picks "always allow" for you.
+- Reading files, searching, looking at websites and Roo's own tools need no card.
+- **Stop** closes the card, and nothing is allowed. A scheduled task has nobody to ask, so
+  what needs a yes is refused at once.
+- What a project's own settings already allow (for example `.claude/settings.json`) is not
+  asked about. OpenCode's rules for edits and commands in your configuration files may be
+  overridden by Roo's.
+- Another agent you added yourself decides on its own what it asks. Roo passes its questions
+  on, but cannot make an agent ask that never does. Check that agent's own settings.
 
 ## Roo's own pages and local files
 
