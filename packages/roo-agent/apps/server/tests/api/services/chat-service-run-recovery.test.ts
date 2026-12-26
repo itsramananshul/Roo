@@ -731,13 +731,17 @@ describe('ChatService resume after restart', () => {
     const first = await resumeOnce(
       interruptedRecord(conversationId, {
         userRequest: 'pay the invoice',
-        request: nativeRequest(conversationId, 'pay the invoice'),
+        request: {
+          ...nativeRequest(conversationId, 'pay the invoice'),
+          messageId: 'panel-1',
+        },
         progress: { saved: false, requestSaved: false, tabs: [] },
       }),
     )
     expect(first.metadata).toEqual({
       runResumed: true,
       request: 'pay the invoice',
+      requestId: 'panel-1',
     })
     // The existing conversation counts as saved, but not as holding the
     // request.
@@ -751,6 +755,7 @@ describe('ChatService resume after restart', () => {
     expect(second.metadata).toEqual({
       runResumed: true,
       request: 'pay the invoice',
+      requestId: 'panel-1',
     })
     expect(second.next.userRequest).toBe('pay the invoice')
 

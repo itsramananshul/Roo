@@ -112,8 +112,12 @@ function message(role: 'user' | 'assistant', text: string): UIMessage {
 }
 
 /** A running server. Give it the rows of another one to restart that one. */
-// biome-ignore lint/suspicious/noExplicitAny: rows are inspected loosely
-function fixture(rows = new Map<string, any>()) {
+function fixture(
+  // biome-ignore lint/suspicious/noExplicitAny: rows are inspected loosely
+  rows = new Map<string, any>(),
+  // biome-ignore lint/suspicious/noExplicitAny: records are inspected loosely
+  records = new Map<string, any>(),
+) {
   const runs = new ConversationRuns()
   const service = new ChatService({
     sessionStore: new SessionStore(),
@@ -145,6 +149,7 @@ function fixture(rows = new Map<string, any>()) {
       // always reports a reply, even one with nothing in it.
       async stream(input: AcpAgentStreamInput) {
         const outcome = acpOutcome
+        acpPrompts.push(input.messages)
         if (outcome.busy) throw new AcpAgentSessionBusyError()
         const id = crypto.randomUUID()
         return createUIMessageStream<UIMessage>({
@@ -157,6 +162,7 @@ function fixture(rows = new Map<string, any>()) {
               writer.write({ type: 'text-start', id: 't' })
               writer.write({ type: 'text-delta', id: 't', delta: outcome.text })
             }
+            await outcome.until
             if (outcome.hold) {
               await new Promise<void>((resolve) =>
                 input.abortSignal?.addEventListener('abort', () => resolve()),
@@ -194,11 +200,25 @@ function fixture(rows = new Map<string, any>()) {
       learn: async () => {},
     } as never,
     runStates: {
-      begin: async () => {},
-      finish: async () => {},
-      updateProgress: async () => {},
-      delete: async () => {},
-      get: async () => undefined,
+      begin: async (input: { conversationId: string }) => {
+        records.set(input.conversationId, {
+          ...structuredClone(input),
+          status: 'running',
+        })
+      },
+      finish: async (id: string) => {
+        records.delete(id)
+      },
+      updateProgress: async (id: string, _run: string, progress: unknown) => {
+        const record = records.get(id)
+        if (record) record.progress = progress
+      },
+      deleteSettled: async () => {},
+      listRunning: async () => [...records.values()],
+      delete: async (id: string) => {
+        records.delete(id)
+      },
+      get: async (id: string) => records.get(id),
     } as never,
   })
   const native = async (
@@ -239,8 +259,11 @@ function fixture(rows = new Map<string, any>()) {
       } as never,
       new AbortController().signal,
     )
-  return { rows, runs, service, native, acp }
+  return { rows, records, runs, service, native, acp }
 }
+
+/** What a CLI agent was handed for each turn, in order. */
+const acpPrompts: UIMessage[][] = []
 
 /** Makes reading a saved conversation fail. */
 let readFails = false
@@ -248,6 +271,8 @@ let acpOutcome: {
   text?: string
   error?: string
   hold?: boolean
+  /** Keeps the turn going until this settles. */
+  until?: Promise<void>
   /** The CLI is still winding down and refuses the turn. */
   busy?: boolean
 } = {}
@@ -267,6 +292,7 @@ beforeEach(() => {
   acpOutcome = { text: 'done' }
   builtWith.length = 0
   prompts.length = 0
+  acpPrompts.length = 0
   readFails = false
   cannotStart = false
 })
@@ -778,5 +804,215 @@ describe('a CLI agent turn cut short by "steer now"', () => {
     ])
     await f.service.stop(id)
     await response.text().catch(() => '')
+  })
+})
+
+/** How often a text occurs in what an agent was sent. */
+function count(sent: unknown, text: string): number {
+  return JSON.stringify(sent).split(text).length - 1
+}
+
+describe('a message with the id its panel gave it', () => {
+  it('keeps that id in the chat, whoever answers', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one', { messageId: 'panel-1' })
+    await (await f.acp(id, 'two', { messageId: 'panel-2' })).text()
+    const asked = f.rows
+      .get(id)
+      .messages.filter((each: UIMessage) => each.role === 'user')
+      .map((each: UIMessage) => each.id)
+    expect(asked).toEqual(['panel-1', 'panel-2'])
+  })
+
+  it('never gives two messages the same id', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one', { messageId: 'panel-1' })
+    await f.native(id, 'two', { messageId: 'panel-1' })
+    const ids = f.rows.get(id).messages.map((each: UIMessage) => each.id)
+    expect(new Set(ids).size).toBe(4)
+  })
+
+  it('is replaced by Try again, not another one with the same words', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'continue', { messageId: 'phone' })).text()
+    acpOutcome = { text: 'done' }
+    const retry = { messageId: 'panel', retry: true }
+    await (await f.acp(id, 'continue', retry)).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: continue',
+      'user: continue',
+      'assistant: done',
+    ])
+  })
+})
+
+describe('Try again after a turn that failed partway', () => {
+  const image = {
+    mediaType: 'image/png',
+    data: 'data:image/png;base64,iVBORw0KGgo=',
+    name: 'menu.png',
+  }
+  const failsPartway: Script = () => [
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: 'looking' },
+    { type: 'error', error: new Error('invalid api key') },
+  ]
+  /** The chat as it is shown: a note of the server's own is marked. */
+  const shown = (row: { messages: UIMessage[] } | undefined) =>
+    transcript(row).map((text, index) =>
+      (row?.messages[index]?.metadata as { turnContinued?: boolean })
+        ?.turnContinued
+        ? 'continued'
+        : text,
+    )
+  const once = [
+    'user: book',
+    'assistant: looking',
+    'continued',
+    'assistant: booked',
+  ]
+
+  it('says it once to a model provider and keeps the partial work', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = failsPartway
+    await f.native(id, 'book', { messageId: 'm1', attachments: [image] })
+    script = () => reply('booked')
+    await f.native(id, 'book', {
+      messageId: 'm1',
+      attachments: [image],
+      retry: true,
+    })
+
+    expect(shown(f.rows.get(id))).toEqual(once)
+    expect(shown(await f.service.getRunSnapshot(id))).toEqual(once)
+    expect(count(prompts.at(-1), 'book')).toBe(1)
+    expect(prompts.at(-1)).toContain('looking')
+    const pictures = f.rows
+      .get(id)
+      .messages.flatMap((each: UIMessage) => each.parts)
+      .filter((part: { type: string }) => part.type === 'file')
+    expect(pictures).toHaveLength(1)
+  })
+
+  it('says it once to a CLI agent, also after a restart', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'looking', error: 'boom' }
+    await (await before.acp(id, 'book', { messageId: 'm1' })).text()
+
+    const after = fixture(before.rows)
+    acpOutcome = { text: 'booked' }
+    const retry = { messageId: 'm1', retry: true }
+    await (await after.acp(id, 'book', retry)).text()
+
+    expect(shown(after.rows.get(id))).toEqual(once)
+    expect(count(acpPrompts.at(-1), 'book')).toBe(1)
+  })
+
+  it('does so too for a client that sends no message id', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'looking', error: 'boom' }
+    await (await f.acp(id, 'book')).text()
+    acpOutcome = { text: 'booked' }
+    await (await f.acp(id, 'book', { retry: true })).text()
+    expect(shown(f.rows.get(id))).toEqual(once)
+  })
+
+  it('leaves one note when the next try fails before it does anything', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const retry = { messageId: 'm1', retry: true }
+    acpOutcome = { text: 'looking', error: 'boom' }
+    await (await f.acp(id, 'book', { messageId: 'm1' })).text()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'book', retry)).text()
+    acpOutcome = { busy: true }
+    await f.acp(id, 'book', retry)
+    expect(shown(await f.service.getRunSnapshot(id))).toEqual(once.slice(0, 3))
+    acpOutcome = { text: 'booked' }
+    await (await f.acp(id, 'book', retry)).text()
+    expect(shown(f.rows.get(id))).toEqual(once)
+  })
+})
+
+describe('joining a run that went on to a queued message', () => {
+  it('replays only what the state does not show yet', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    let finishFirst = () => {}
+    acpOutcome = {
+      text: 'booked',
+      until: new Promise<void>((resolve) => {
+        finishFirst = resolve
+      }),
+    }
+    const response = await f.acp(id, 'book')
+    await Bun.sleep(20)
+    expect(await f.service.steer(id, 'for two')).toBe(true)
+    acpOutcome = { text: 'ok', hold: true }
+    finishFirst()
+    await Bun.sleep(20)
+
+    const state = await f.service.getRunSnapshot(id)
+    expect(transcript(state)).toEqual([
+      'user: book',
+      'assistant: booked',
+      'user: for two',
+    ])
+    const replay = f.service.subscribe(id, state?.runId, state?.replayFrom)
+    await f.service.stop(id)
+    const text = await new Response(
+      replay?.pipeThrough(
+        new TransformStream({
+          transform(chunk, controller) {
+            if (chunk.type === 'text-delta')
+              controller.enqueue(new TextEncoder().encode(chunk.delta))
+          },
+        }),
+      ),
+    ).text()
+    expect(text).toBe('ok')
+    await response.text().catch(() => '')
+  })
+})
+
+describe('a restart after "steer now" cut the first step short', () => {
+  it('shows the request once', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'Here is half', hold: true }
+    await before.acp(id, 'write an essay', { messageId: 'm1' })
+    await Bun.sleep(20)
+    before.runs.enqueueSteer(id, 'make it short')
+    acpOutcome = { hold: true }
+    expect(before.runs.interruptTurn(id)).toBe('interrupted')
+    await Bun.sleep(20)
+
+    // The process ends here; only what is on disk is left.
+    const after = fixture(
+      structuredClone(before.rows),
+      structuredClone(before.records),
+    )
+    acpOutcome = { text: 'done' }
+    const recovery = await after.service.resumeInterruptedRuns(
+      async (stored) => ({ ok: true, request: stored as never }),
+    )
+    expect(recovery.resumed).toEqual([id])
+    await Bun.sleep(20)
+    const { messages } = after.rows.get(id) as { messages: UIMessage[] }
+    const asked = messages.filter(
+      (each) =>
+        transcript({ messages: [each] })[0] === 'user: write an essay' ||
+        (each.metadata as { request?: string })?.request === 'write an essay',
+    )
+    expect(asked).toHaveLength(1)
+    expect(messages.at(-1)?.role).toBe('assistant')
+    await before.service.stop(id)
   })
 })
