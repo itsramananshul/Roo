@@ -6,7 +6,6 @@ import { compact } from 'es-toolkit/array'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import useDeepCompareEffect from 'use-deep-compare-effect'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
   conversationForTab,
@@ -14,7 +13,7 @@ import {
 } from '@/lib/browser/conversationPanelStorage'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
-import type { ChatAction } from '@/lib/chat-actions/types'
+import { type ChatAction, createRooAction } from '@/lib/chat-actions/types'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
@@ -121,6 +120,27 @@ const getLastUserMessageFiles = (messages: UIMessage[]) => {
     }
   }
   return []
+}
+
+/** What this client sent in one message, and the tabs it attached to it. */
+interface SentAction {
+  text: string
+  action?: ChatAction
+}
+
+/**
+ * The tabs attached to a message. A message this client did not name came
+ * back in the server's transcript under the server's id, so there the latest
+ * one sent with the same text answers.
+ */
+const sentActionOf = (
+  sent: ReadonlyMap<string, SentAction>,
+  message: UIMessage,
+): ChatAction | undefined => {
+  const own = sent.get(message.id)
+  if (own) return own.action
+  const text = getLastMessageText([message])
+  return [...sent.values()].findLast((each) => each.text === text)?.action
 }
 
 export type ChatOrigin = 'sidepanel' | 'newtab'
@@ -332,9 +352,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     acpModelPreferences,
     selectedChatTarget?.kind === 'acp' ? selectedChatTarget.agentId : undefined,
   )
-  const [textToAction, setTextToAction] = useState<Map<string, ChatAction>>(
-    new Map(),
-  )
+  // The tabs attached to each message sent from here, by message id. Text is
+  // no key: the same words sent again without tabs are another message.
+  const [sentActions, setSentActions] = useState<
+    ReadonlyMap<string, SentAction>
+  >(new Map())
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   // Messages this panel sent to the live run. Rendered above the composer,
@@ -396,7 +418,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const accessModeRef = useRef<ChatAccessMode>(accessMode)
   const memoryEnabledRef = useRef(memoryEnabled)
   const acpModelIdRef = useRef<string | undefined>(acpModelId)
-  const textToActionRef = useRef<Map<string, ChatAction>>(textToAction)
+  const sentActionsRef = useRef(sentActions)
   const workingDirRef = useRef<string | undefined>(undefined)
   const selectionMapRef = useRef<
     Record<string, { text: string; url: string; title: string }>
@@ -437,9 +459,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     return () => unwatch()
   }, [])
 
-  useDeepCompareEffect(() => {
-    textToActionRef.current = textToAction
-  }, [textToAction])
+  useEffect(() => {
+    sentActionsRef.current = sentActions
+  }, [sentActions])
 
   useEffect(() => {
     accessModeRef.current = accessMode
@@ -583,8 +605,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           : null
         const enabledMcpServers = enabledMcpServersRef.current
         const customMcpServers = enabledCustomServersRef.current
-        const lastUserMessage = getLastUserMessageText(messages)
-        const action = textToActionRef.current.get(lastUserMessage)
+        const lastUserMessage = messages.findLast(
+          (message) => message.role === 'user',
+        )
+        const action =
+          lastUserMessage &&
+          sentActionOf(sentActionsRef.current, lastUserMessage)
         // Page awareness is fetched here, at send time, so the turn carries the
         // page as it is now: the active tab always, plus every @-mentioned tab.
         const pageContexts = await readRequestPageContexts(activeTab, action)
@@ -1216,7 +1242,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }, [])
 
   const dispatchMessage = useCallback(
-    (text: string, files?: FileUIPart[]) => {
+    (text: string, files?: FileUIPart[], action?: ChatAction) => {
       // Returns the turn's promise so a caller sending several can wait for
       // each before starting the next.
       return runLocalRequest(() => {
@@ -1224,7 +1250,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           conversationId: conversationIdRef.current,
           promptText: text,
         })
-        return baseSendMessage({ text, files })
+        const id = crypto.randomUUID()
+        const next = new Map(sentActionsRef.current).set(id, { text, action })
+        sentActionsRef.current = next
+        setSentActions(next)
+        return baseSendMessage({
+          id,
+          role: 'user',
+          parts: [...(files ?? []), { type: 'text', text }],
+        })
       }).catch((error) => logError(error))
     },
     [baseSendMessage, runLocalRequest, startExecutionTask],
@@ -1254,17 +1288,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     const queued = pendingMessagesRef.current
     pendingMessagesRef.current = []
 
-    void drainPendingSends(queued, (pending) => {
-      const { action } = pending
-      if (action) {
-        setTextToAction((prev) => {
-          const next = new Map(prev)
-          next.set(pending.text, action)
-          return next
-        })
-      }
-      return dispatchMessage(pending.text, pending.files)
-    })
+    void drainPendingSends(queued, (pending) =>
+      dispatchMessage(pending.text, pending.files, pending.action),
+    )
   }, [
     agentServerUrl,
     dispatchMessage,
@@ -1307,15 +1333,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       return true
     }
 
-    if (params.action) {
-      const action = params.action
-      setTextToAction((prev) => {
-        const next = new Map(prev)
-        next.set(params.text, action)
-        return next
-      })
-    }
-    dispatchMessage(params.text, params.files)
+    dispatchMessage(params.text, params.files, params.action)
     return true
   }
 
@@ -1375,7 +1393,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       setMessages([])
       clearError()
     })
-    setTextToAction(new Map())
+    setSentActions(new Map())
     setAcpModelId(undefined)
     setRestoredConversationId(null)
     setRestoreError(null)
@@ -1456,11 +1474,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const getActionForMessage = (message: UIMessage) => {
     if (message.role !== 'user') return undefined
-    const text = message.parts
-      .filter((part) => part.type === 'text')
-      .map((part) => part.text)
-      .join('')
-    return textToAction.get(text)
+    return sentActionOf(sentActions, message)
   }
 
   /**
@@ -1632,6 +1646,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     navigate(`/?conversationId=${encodeURIComponent(id)}`)
   }
 
+  /** The tabs attached to a message, to send with it again. */
+  const actionForResend = (
+    message: UIMessage,
+    text: string,
+  ): ChatAction | undefined => {
+    const action = getActionForMessage(message)
+    if (text === messageRawText(message)) return action
+    // The transcript shows the action's words, so an edit needs its own.
+    return action?.tabs?.length
+      ? createRooAction({ message: text, tabs: action.tabs })
+      : undefined
+  }
+
   const branchWith = async (
     message: UIMessage,
     mode: 'through' | 'before',
@@ -1649,6 +1676,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         queueSendAfterOpen(id, {
           text: resend.text,
           files: files.length > 0 ? files : undefined,
+          action: actionForResend(message, resend.text),
         })
       }
       openConversation(id)

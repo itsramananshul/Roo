@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
+import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
   CLAUDE,
   connected,
@@ -246,6 +247,82 @@ describe('an error in the chat', () => {
       'assistant: answer',
     ])
     expect(panel.session().chatError).toBeUndefined()
+    await panel.unmount()
+  })
+})
+
+describe('tabs attached to a message', () => {
+  const tabs = [{ id: 42, windowId: 1, url: 'https://b.test/', title: 'B' }]
+
+  it('do not come back when the same text is sent later without them', async () => {
+    const panel = await mountSession()
+    const action = createAITabAction({
+      name: 'ask',
+      message: 'summarize',
+      tabs,
+    } as never)
+    await panel.run((s) => s.sendMessage({ text: 'summarize', action }))
+    await panel.run((s) => s.sendMessage({ text: 'summarize' }))
+    expect(server.turns[0]?.browserContext?.selectedTabs).toHaveLength(1)
+    expect(server.turns[1]?.browserContext?.selectedTabs).toBeUndefined()
+
+    const [first, , second] = panel.session().messages
+    expect(first && panel.session().getActionForMessage(first)).toBeDefined()
+    expect(
+      second && panel.session().getActionForMessage(second),
+    ).toBeUndefined()
+    await panel.unmount()
+  })
+})
+
+describe('a message with tabs sent again in a branch', () => {
+  async function askWithTab() {
+    const tabs = [{ id: 42, windowId: 1, url: 'https://b.test/', title: 'B' }]
+    const panel = await mountSession()
+    const action = createRooAction({ message: 'summarize', tabs } as never)
+    await panel.run((s) => s.sendMessage({ text: 'summarize', action }))
+    const [asked] = panel.session().messages
+    if (!asked) throw new Error('nothing was sent')
+    return { panel, asked }
+  }
+
+  it('keeps them on Replay', async () => {
+    const { panel, asked } = await askWithTab()
+    await panel.run((s) => s.replayTurn(asked))
+    await panel.settle()
+    expect(server.turns.map((turn) => turn.message)).toEqual([
+      'summarize',
+      'summarize',
+    ])
+    expect(server.turns[1]?.browserContext?.selectedTabs).toHaveLength(1)
+    await panel.unmount()
+  })
+
+  it('keeps them on Edit and resend, and shows the new text', async () => {
+    const { panel, asked } = await askWithTab()
+    await panel.run((s) => s.editAndResend(asked, 'summarize in one line'))
+    await panel.settle()
+    expect(server.turns[1]?.message).toBe('summarize in one line')
+    expect(server.turns[1]?.browserContext?.selectedTabs).toHaveLength(1)
+    const [sent] = panel.session().messages
+    expect(sent && panel.session().getActionForMessage(sent)).toMatchObject({
+      message: 'summarize in one line',
+      tabs: [{ id: 42 }],
+    })
+    await panel.unmount()
+  })
+})
+
+describe('tabs attached to a message that failed', () => {
+  it('go with it again on Try again', async () => {
+    const tabs = [{ id: 42, windowId: 1, url: 'https://b.test/', title: 'B' }]
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    const action = createAITabAction({ name: 'ask', tabs } as never)
+    await panel.run((s) => s.sendMessage({ text: 'summarize', action }))
+    server.answer = () => 'ok'
+    await panel.run((s) => s.retryLastTurn())
+    expect(server.turns[1]?.browserContext?.selectedTabs).toHaveLength(1)
     await panel.unmount()
   })
 })
