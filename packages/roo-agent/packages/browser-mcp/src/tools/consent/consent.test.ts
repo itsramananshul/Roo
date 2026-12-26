@@ -17,7 +17,10 @@ const fixture = (name: string) =>
 
 /** Runs the fallback expression in linkedom with layout stubs; returns clicks. */
 function runFallback(html: string) {
-  const { document, window } = parseHTML(html)
+  // A browser always adds <html> and <body>; linkedom does not.
+  const { document, window } = parseHTML(
+    /<html/i.test(html) ? html : `<html><body>${html}</body></html>`,
+  )
   const clicked: string[] = []
   const proto = Object.getPrototypeOf(document.createElement('div'))
   let base = proto
@@ -61,6 +64,36 @@ describe('consent fallback rules', () => {
     )
     expect(result).toMatchObject({ status: 'dismissed', method: 'generic' })
     expect(clicked).toEqual(['Only necessary cookies'])
+  })
+
+  it('refuses a banner whose cookie text is outside its buttons', () => {
+    const { clicked } = runFallback(
+      '<div id="consent"><h2>Your privacy</h2><p>We use cookies for ads. See our <a href="/c">policy</a>.</p><button>Accept</button><a href="#">Decline</a></div>',
+    )
+    expect(clicked).toEqual(['Decline'])
+  })
+
+  it.each([
+    [
+      'an invitation on a page whose <html> has feature classes',
+      '<html class="js cookies svg"><body><h2>Invitation from Sam</h2><button>Join</button><button>Decline</button><p>We use cookies.</p></body></html>',
+    ],
+    [
+      'an app asking for access',
+      '<div id="oauth-consent"><h2>Acme Calendar wants access to your account</h2><button>Deny</button><button>Allow</button><a href="/c">Cookie policy</a></div>',
+    ],
+    [
+      'a consent form',
+      '<form class="patient-consent-form"><h2>Consent to treatment</h2><button>Sign</button><button>Decline</button></form>',
+    ],
+    [
+      'a page wrapper named after its cookie state',
+      '<div class="cookies-unset"><main><button>Join</button><button>Decline</button></main><p>We use cookies.</p></div>',
+    ],
+  ])('leaves %s alone', (_, html) => {
+    const { result, clicked } = runFallback(html)
+    expect(clicked).toEqual([])
+    expect(result).toBeNull()
   })
 
   it('reports Sourcepoint frames instead of guessing', () => {
