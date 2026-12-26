@@ -1161,25 +1161,52 @@ describe('Try again of a message that something else followed', () => {
     expect(acpPrompts).toHaveLength(turns)
   })
 
-  it('does not run a request again that a later step took more words for', async () => {
+  it('does not run requests again that one reply answered together', async () => {
     const f = fixture()
     const id = crypto.randomUUID()
     script = () => {
-      sessionOf(f, id).steered = [{ id: 's1', text: 'with olives' }]
-      return reply('pizza ordered')
+      sessionOf(f, id).steered = [
+        { id: 's1', text: 'with olives' },
+        { id: 's2', text: 'and a cola' },
+      ]
+      return reply('all ordered')
     }
     await f.native(id, 'ORDER-PIZZA', { messageId: 'm1' })
     const saved = [
       'user: ORDER-PIZZA',
       'user: with olives',
-      'assistant: pizza ordered',
+      'user: and a cola',
+      'assistant: all ordered',
     ]
     expect(transcript(f.rows.get(id))).toEqual(saved)
+    const rows = structuredClone(f.rows)
     script = () => reply('another pizza')
     const turns = prompts.length
-    expect(await f.native(id, 'ORDER-PIZZA', again)).toContain('pizza ordered')
+    expect(await f.native(id, 'ORDER-PIZZA', again)).toContain('all ordered')
     expect(prompts).toHaveLength(turns)
     expect(transcript(f.rows.get(id))).toEqual(saved)
+
+    const after = fixture(rows)
+    await after.native(id, 'ORDER-PIZZA', again)
+    expect(prompts.at(-1)).toMatch(
+      /ORDER-PIZZA[^{]*with olives[^{]*and a cola[^{]*do none of it again/,
+    )
+  })
+
+  it('asks the agent to check in a chat of a version that kept no record', async () => {
+    const before = await pizzaThenSushi({ text: 'sushi ordered' })
+    const rows = structuredClone(before.f.rows)
+    for (const each of rows.get(before.id).messages) each.metadata = undefined
+    const f = fixture(rows)
+    await (await f.acp(before.id, 'ORDER-PIZZA', again)).text()
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)).toMatch(
+      /ORDER-PIZZA.*do none of it again/,
+    )
+    expect(transcript(f.rows.get(before.id)).slice(0, 3)).toEqual([
+      'user: ORDER-PIZZA',
+      'user: no, ORDER-SUSHI',
+      'assistant: sushi ordered',
+    ])
   })
 
   it('moves a message that never got a reply to the end', async () => {
@@ -1198,6 +1225,26 @@ describe('Try again of a message that something else followed', () => {
       'assistant: mail sent',
     ])
     expect(f.rows.get(id).messages[2].id).toBe('m1')
+  })
+
+  it('moves it for a model provider, after a restart too', async () => {
+    for (const restart of [false, true]) {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      script = () => [{ type: 'error', error: new Error('invalid api key') }]
+      await f.native(id, 'SEND-MAIL', { messageId: 'm1' })
+      script = () => reply('sunny')
+      await f.native(id, 'weather?')
+      if (restart) f = fixture(structuredClone(f.rows))
+      script = () => reply('mail sent')
+      await f.native(id, 'SEND-MAIL', again)
+      expect(transcript(f.rows.get(id))).toEqual([
+        'user: weather?',
+        'assistant: sunny',
+        'user: SEND-MAIL',
+        'assistant: mail sent',
+      ])
+    }
   })
 
   it('still names the earlier request when going on with it fails', async () => {

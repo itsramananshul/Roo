@@ -977,7 +977,8 @@ export class ChatService {
 
   /**
    * Marks the reply of a failed turn, so that Try again goes on from it, also
-   * after a restart, instead of taking it for a finished one.
+   * after a restart, instead of taking it for a finished one. Without a reply
+   * the message is marked, so that it is known not to be answered.
    */
   private markReplyCutOff(
     request: HydratedChatRequest,
@@ -988,16 +989,19 @@ export class ChatService {
     const history = this.liveHistory(request, isAcp)
     if (!history) return
     const start = history.findIndex((message) => message.id === openedBy)
-    const reply = start < 0 ? undefined : history.slice(start).findLast(isReply)
-    if (!reply) return
+    if (start < 0) return
+    const reply = history.slice(start).findLast(isReply)
+    const failed = reply ?? history[start]
+    if (!failed) return
     // In place: a model provider's own replies are known by the object.
-    reply.metadata = {
-      ...(reply.metadata as object | undefined),
+    failed.metadata = {
+      ...(failed.metadata as object | undefined),
       replyCutOff: true,
     } satisfies ReplyCutOffMetadata
     publish?.(history)
     const saved = this.savedAs.get(request.conversationId)
-    if (saved && shouldPersist(request)) {
+    // A model provider's history is saved only when it ends on a reply.
+    if (saved && shouldPersist(request) && (reply || isAcp)) {
       void this.persistConversation({ ...saved, messages: [...history] })
     }
   }
@@ -1805,20 +1809,24 @@ export class ChatService {
           // they were typed in. Without this the next turn reloads a
           // transcript that has lost them.
           const steered = session.steered?.splice(0) ?? []
+          // One reply answers them all, so each takes over the one before it.
+          let earlier = wrappedUserMessageId
+          const addition = ({ id, text }: RunMessage): UIMessage => {
+            const takesOver = earlier
+            earlier = id
+            return {
+              id,
+              role: 'user',
+              metadata: { takesOver } satisfies TakesOverMetadata,
+              parts: [{ type: 'text', text }],
+            }
+          }
           session.agent.messages = mergeUndeliveredSteers(
             filterValidMessages(
               insertSteerMessages(
                 [...messagesBeforeTurn, ...restored],
                 steered,
-                ({ id, text }) => ({
-                  id,
-                  role: 'user' as const,
-                  // One reply answers both.
-                  metadata: {
-                    takesOver: wrappedUserMessageId,
-                  } satisfies TakesOverMetadata,
-                  parts: [{ type: 'text' as const, text }],
-                }),
+                addition,
                 wrappedUserMessageId,
               ),
             ),
