@@ -115,6 +115,8 @@ export class RemoteService {
   private readonly now: () => number
   private pairing: RemotePairingCode | null = null
   private failedPairingAttempts = 0
+  /** Aborts what each phone still has open, such as a running chat's stream. */
+  private readonly openCalls = new Map<string, AbortController>()
 
   constructor(deps: RemoteServiceDeps) {
     this.store = deps.store ?? dbRemoteStore
@@ -221,7 +223,20 @@ export class RemoteService {
     return device
   }
 
+  /** Aborts when the device is revoked; for calls that outlast their check. */
+  revocationSignal(deviceId: string): AbortSignal {
+    let controller = this.openCalls.get(deviceId)
+    if (!controller) {
+      controller = new AbortController()
+      this.openCalls.set(deviceId, controller)
+    }
+    return controller.signal
+  }
+
   async revoke(deviceId: string): Promise<boolean> {
-    return this.store.revokeDevice(deviceId)
+    const revoked = await this.store.revokeDevice(deviceId)
+    this.openCalls.get(deviceId)?.abort()
+    this.openCalls.delete(deviceId)
+    return revoked
   }
 }

@@ -591,4 +591,71 @@ describe('remote routes', () => {
     }
     expect(service.currentPairing()).toBeNull()
   })
+
+  it('ends a revoked phone’s open streams, and only that phone’s', async () => {
+    // A local API whose run never finishes, as during a long agent task.
+    const local = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      idleTimeout: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            async pull(controller) {
+              await Bun.sleep(5)
+              controller.enqueue(new TextEncoder().encode('data: x\n\n'))
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+    })
+    try {
+      const service = new RemoteService({
+        store: createStore(true).store,
+        serverPort: 9215,
+        lanAddresses: () => ['192.168.1.5'],
+      })
+      const app = new Hono<Env>().route(
+        '/remote',
+        createRemoteRoutes({ service, serverPort: Number(local.port) }),
+      )
+      const openStream = async () => {
+        const { code } = await service.createPairingCode()
+        const paired = await service.claimPairing(code, 'Phone')
+        if (!paired) throw new Error('not paired')
+        const response = await app.request(
+          'http://192.168.1.5:9215/remote/api/chat/00000000-0000-4000-8000-000000000000/stream',
+          { headers: { authorization: `Bearer ${paired.token}` } },
+        )
+        const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+        expect((await reader.read()).done).toBe(false)
+        return { reader, deviceId: paired.device.id }
+      }
+      const lost = await openStream()
+      const kept = await openStream()
+
+      const revoked = await app.request(
+        `http://127.0.0.1:9215/remote/devices/${lost.deviceId}`,
+        {
+          method: 'DELETE',
+          headers: { Host: '127.0.0.1:9215', Origin: EXTENSION_ORIGIN },
+        },
+        localServer,
+      )
+      expect(revoked.status).toBe(200)
+
+      const readUntilClosed = async () => {
+        for (let i = 0; i < 100; i++) {
+          const chunk = await lost.reader.read().catch(() => null)
+          if (!chunk || chunk.done) return 'closed'
+        }
+        return 'still open'
+      }
+      expect(await readUntilClosed()).toBe('closed')
+      expect((await kept.reader.read()).done).toBe(false)
+      await kept.reader.cancel()
+    } finally {
+      local.stop(true)
+    }
+  })
 })
