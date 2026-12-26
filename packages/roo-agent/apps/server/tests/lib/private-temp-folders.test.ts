@@ -6,6 +6,10 @@ import { join } from 'node:path'
 import { OwnerOnlyError } from '@roo/shared/windows-owner-only'
 import { BrowserImportService } from '../../src/lib/browser-import/browser-import-service'
 import { readSqliteCopy } from '../../src/lib/browser-import/files'
+import {
+  type HelperRunner,
+  LocalTranscriptionService,
+} from '../../src/lib/transcription/local-transcription'
 
 const EVERYONE = 'S-1-1-0'
 
@@ -70,6 +74,24 @@ describe.if(process.platform === 'win32')('temporary copies on Windows', () => {
       expect(seen.accounts[name]).not.toContain(EVERYONE)
     }
     expect(accountsBelow(base)['Login Data']).toContain(EVERYONE)
+    expect(readdirSync(temp)).toEqual([])
+  })
+
+  it('of spoken words let nobody else in', async () => {
+    let accounts: Record<string, string[]> = {}
+    const runHelper: HelperRunner = async () => {
+      accounts = accountsBelow(temp)
+      return { exitCode: 0, result: { texts: ['hallo'] }, stdout: '' }
+    }
+    // The helper for this exists on Macs only.
+    const service = new LocalTranscriptionService({
+      platform: 'darwin',
+      runHelper,
+      helperPath: '/res/bin/roo-transcribe',
+    })
+    await service.translate({ texts: ['hello'], to: 'de' })
+    expect(accounts['texts.json']).toHaveLength(3)
+    expect(accounts['texts.json']).not.toContain(EVERYONE)
     expect(readdirSync(temp)).toEqual([])
   })
 })
