@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import type { SidepanelChatTarget } from '@/modules/chat/sidepanel-chat-targets'
-import { jobProviderIdToSave, shownJobTarget } from './job-target'
+import {
+  jobProviderIdToSave,
+  refineProviderId,
+  shownJobTarget,
+} from './job-target'
 
 const target = (id: string, kind: 'llm' | 'acp') =>
   ({ id, kind, name: id }) as SidepanelChatTarget
@@ -48,5 +52,17 @@ describe('jobProviderIdToSave', () => {
         chosenId: 'codex',
       }),
     ).toBe('codex')
+  })
+})
+
+describe('refineProviderId', () => {
+  // The server refuses to rewrite with a coding agent named, and picks a model
+  // by itself when nothing is.
+  it('names a model, and leaves the choice to the server for an agent', () => {
+    const base = { targets, defaultId: 'codex' }
+    expect(refineProviderId({ ...base, chosenId: 'gpt' })).toBe('gpt')
+    expect(refineProviderId({ ...base, chosenId: 'codex' })).toBe(undefined)
+    expect(refineProviderId({ ...base, chosenId: undefined })).toBe(undefined)
+    expect(refineProviderId({ ...base, chosenId: 'deleted' })).toBe(undefined)
   })
 })
