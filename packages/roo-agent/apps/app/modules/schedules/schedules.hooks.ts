@@ -92,10 +92,11 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
 
   const removeMutation = useMutation({
     mutationFn: async (id: string) => {
+      // Runs are removed with the job by the cascade on the row. The alarms go
+      // last: a task that could not be deleted has to keep running.
+      await deleteScheduledJob(id)
       await chrome.alarms.clear(getAlarmName(id))
       await clearRetryAlarms(id)
-      // Runs are removed with the job by the cascade on the row.
-      await deleteScheduledJob(id)
     },
     onSuccess: () => {
       invalidate()
