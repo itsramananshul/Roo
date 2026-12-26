@@ -93,6 +93,7 @@ import {
 import { useRunningConversationRuns } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
+import { isServerNote } from './run-resume'
 import {
   GOAL_RESUME_MESSAGE,
   type LocalSteer,
@@ -642,7 +643,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
         const declinedApps = await declinedAppsStorage.getValue()
         const persist = persistRef.current
-        const previousMessages = messagesRef.current
+        // On Try again the server looks for the message in what came before.
+        const retry = trigger === 'regenerate-message'
+        const previousMessages = messagesRef.current.filter(
+          (message, index, all) =>
+            retry
+              ? index < all.length - 1 || !isServerNote(message)
+              : message.id !== request.id,
+        )
         // When the server persists, it owns history and loads it itself, so
         // the client stops replaying it. Only an unpersisted conversation has
         // to ship its own projection.
@@ -666,7 +674,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           previousConversation,
           persist,
           // Without this the server keeps the failed message and adds it again.
-          retry: trigger === 'regenerate-message' || undefined,
+          retry: retry || undefined,
           messageId: request.id,
           declinedApps,
           attachments: request.attachments,
