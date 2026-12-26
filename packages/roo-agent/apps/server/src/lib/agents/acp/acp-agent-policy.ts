@@ -14,7 +14,10 @@ import { accessModeSection } from '../../../agent/access-mode-rules'
 import { getDataDir } from '../../data-dir'
 import { expandHome } from '../../expand-home'
 import type { AcpAgentDefinition } from '../agent-types'
-import { DANGEROUS_ALLOW_MODE_CANDIDATES } from '../host-acp/config'
+import {
+  DANGEROUS_ALLOW_MODE_CANDIDATES,
+  DEFAULT_MODE,
+} from '../host-acp/config'
 import {
   prepareAcpSpawnCommand,
   resolveAcpSpawnCommand,
@@ -58,6 +61,8 @@ export interface AcpAgentPolicy {
   fullAccessModeCandidates: readonly string[]
   /** Whether this turn may switch the CLI into its unattended mode. */
   fullAccess: boolean
+  /** The CLI's mode once Full access has ended; unknown for a custom agent. */
+  defaultMode?: string
 }
 
 export async function buildAcpAgentPolicy(
@@ -112,6 +117,9 @@ export async function buildAcpAgentPolicy(
       : {}),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
     fullAccess: accessMode === 'full',
+    ...(input.agent.type !== 'custom'
+      ? { defaultMode: DEFAULT_MODE[input.agent.type] }
+      : {}),
   }
 }
 
