@@ -60,9 +60,10 @@ export const MessageContent = ({
     className={cn(
       // wrap-anywhere: a long word or URL wraps inside the bubble instead of
       // running past the window edge and being cut off.
-      'is-user:dark wrap-anywhere flex w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-sm',
-      // The user's own message: a blue bubble, tail at the bottom right.
-      'group-[.is-user]:ml-auto group-[.is-user]:rounded-[18px] group-[.is-user]:rounded-br-md group-[.is-user]:bg-gradient-to-br group-[.is-user]:from-[#3f48ee] group-[.is-user]:to-[#3a7cf5] group-[.is-user]:px-3.5 group-[.is-user]:py-2.5 group-[.is-user]:text-[13.5px] group-[.is-user]:text-white group-[.is-user]:[&_a]:text-white group-[.is-user]:[&_a]:underline',
+      'wrap-anywhere flex w-fit min-w-0 max-w-full flex-col gap-2 overflow-hidden text-sm',
+      // The user's own message: a blue bubble, tail at the bottom right. Not
+      // clipped, so the menus of a pasted table can hang out of it.
+      'group-[.is-user]:ml-auto group-[.is-user]:overflow-visible group-[.is-user]:rounded-[18px] group-[.is-user]:rounded-br-md group-[.is-user]:bg-gradient-to-br group-[.is-user]:from-[#3f48ee] group-[.is-user]:to-[#3a7cf5] group-[.is-user]:px-3.5 group-[.is-user]:py-2.5 group-[.is-user]:text-[13.5px] group-[.is-user]:text-white',
       'group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground',
       className,
     )}
@@ -353,8 +354,17 @@ export const MessageResponse = memo(
     <Streamdown
       className={cn(
         'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
-        // The user's bubble is narrower than the panel and clips what sticks out.
+        // The user's bubble is narrower than the panel.
         'group-[.is-user]:[&_[data-streamdown="code-block"]]:w-full! group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:w-full!',
+        // The bubble's wrap-anywhere would squeeze a table's columns and its Copy
+        // and Download menus to one letter per line.
+        'group-[.is-user]:[&_[data-streamdown="table-wrapper"]_*]:wrap-break-word group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:overflow-visible',
+        // Numbers of a list stay inside the bubble.
+        'group-[.is-user]:[&_[data-streamdown="ordered-list"]]:list-inside',
+        // Links, quotes and code labels take the colour of the text around them;
+        // parts that bring their own background keep the normal text colour.
+        'group-[.is-user]:[&_[data-streamdown="blockquote"]]:text-inherit group-[.is-user]:[&_[data-streamdown="code-block-header"]]:text-inherit group-[.is-user]:[&_[data-streamdown="link"]]:text-inherit',
+        'group-[.is-user]:[&_[data-streamdown="code-block"]]:text-foreground group-[.is-user]:[&_[data-streamdown="inline-code"]]:text-foreground group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:text-foreground',
         className,
       )}
       shikiTheme={themes}
