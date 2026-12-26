@@ -231,6 +231,46 @@ describe('testProviderConnection', () => {
     expect(result.waiting).toBeUndefined()
   }, 20_000)
 
+  it.each([
+    ['openai-compatible', 429, 'Rate limit reached', { 'retry-after': '30' }],
+    ['anthropic', 429, 'Rate limit reached', { 'retry-after': '30' }],
+    ['openai-compatible', 500, 'model crashed', {}],
+  ] as const)(
+    'reports an error answer from %s (%i) as failed, not as waiting',
+    async (provider, status, message, headers) => {
+      let requests = 0
+      const server = Bun.serve({
+        port: 0,
+        fetch: () => {
+          requests += 1
+          return Response.json(
+            { type: 'error', error: { type: 'error', message } },
+            { status, headers },
+          )
+        },
+      })
+      try {
+        const result = await testProviderConnection(
+          {
+            ...BASE_CONFIG,
+            provider,
+            apiKey: 'fake-key',
+            baseUrl: `http://127.0.0.1:${server.port}/v1`,
+          },
+          undefined,
+          undefined,
+          1_500,
+        )
+        expect(result.waiting).toBeUndefined()
+        expect(result.success).toBe(false)
+        expect(result.message).toBe(`[${provider}] ${message}`)
+        expect(requests).toBe(1)
+      } finally {
+        await server.stop(true)
+      }
+    },
+  )
+
   it('returns success: true when a slow model was still thinking at the timeout', async () => {
     const result = await testProviderConnection(
       { ...BASE_CONFIG },
