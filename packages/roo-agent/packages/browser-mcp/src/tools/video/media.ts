@@ -72,18 +72,20 @@ export interface PageMedia {
 
 /**
  * Runtime.evaluate returning a value. `userGesture` lets play() and an
- * AudioContext start in a tab the user has not clicked, as the agent's own
- * input would.
+ * AudioContext start in a tab the user has not clicked. The browser then
+ * takes the page as clicked for good, and a video it kept from autoplaying
+ * may start aloud: only for scripts that play something, never for reading.
  */
 export async function evalPage<T>(
   session: ProtocolApi,
   expression: string,
+  { userGesture = false }: { userGesture?: boolean } = {},
 ): Promise<T> {
   const result = await session.Runtime.evaluate({
     expression,
     returnByValue: true,
     awaitPromise: true,
-    userGesture: true,
+    userGesture,
   })
   if (result.exceptionDetails) {
     const description =
@@ -189,5 +191,6 @@ export async function restorePlaybackState(
   return evalPage<{ resumed: boolean }>(
     session,
     restorePlaybackStateExpression(index, state),
+    { userGesture: !state.paused },
   )
 }
