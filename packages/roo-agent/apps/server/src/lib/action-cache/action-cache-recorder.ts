@@ -186,7 +186,7 @@ function actActions(call: ObservedCall): CachedAction[] | null {
         ? { kind, key: str(args.key) ?? '' }
         : { kind, value: str(args.text) ?? '' }
     // Without a locator the keys went to whatever had focus, as in a replay.
-    return locator ? [{ kind: 'focus', locator }, keys] : [keys]
+    return locator ? [{ kind: 'focus', locator, forKeys: true }, keys] : [keys]
   }
   if (!locator) return null
   return targetedAction(kind, locator, args)
