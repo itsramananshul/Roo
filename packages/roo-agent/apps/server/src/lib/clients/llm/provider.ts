@@ -19,6 +19,7 @@ import type { LanguageModel } from 'ai'
 import { createOpenRouterCompatibleFetch } from '../../openrouter-fetch'
 import { createCodexFetch } from '../oauth/codex-fetch'
 import { createCopilotFetch } from '../oauth/copilot-fetch'
+import { resolveAzureBaseUrl } from './azure-endpoint'
 import { resolveProviderHeaders } from './headers'
 import {
   createMockLanguageModel,
@@ -84,7 +85,9 @@ function createAzureModel(config: ResolvedLLMConfig): LanguageModel {
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.resourceName && { resourceName: config.resourceName }),
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAzureBaseUrl(config.baseUrl),
+    }),
   })(config.model)
 }
 

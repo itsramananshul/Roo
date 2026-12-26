@@ -8,6 +8,7 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { LanguageModel } from 'ai'
+import { resolveAzureBaseUrl } from '../lib/clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../lib/clients/llm/headers'
 import {
   createMockLanguageModel,
@@ -92,7 +93,9 @@ function createAzureFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.resourceName && { resourceName: config.resourceName }),
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAzureBaseUrl(config.baseUrl),
+    }),
   })
 }
 
