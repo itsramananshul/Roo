@@ -20,8 +20,15 @@ const SERVER = 'http://127.0.0.1:1'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, {
-  window: Object.assign(dom.window, { event: undefined }),
+  window: Object.assign(dom.window, {
+    event: undefined,
+    // For the notices, which measure themselves.
+    getComputedStyle: () => ({ direction: 'ltr' }),
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  }),
   document: dom.document,
+  requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+  cancelAnimationFrame: clearTimeout,
   HTMLElement: dom.HTMLElement,
   HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
   Node: dom.Node,

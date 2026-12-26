@@ -6,6 +6,7 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
+import { createElement } from 'react'
 import { toast } from 'sonner'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
@@ -14,6 +15,7 @@ import {
   connected,
   holdReply,
   mountSession,
+  mountTree,
   OPENAI,
   resetServer,
   routeRunToPanel,
@@ -386,6 +388,34 @@ describe('messages waiting for a working agent', () => {
     })
     await panel.unmount()
   })
+
+  it('stay on screen when they cannot be sent, until Retry', async () => {
+    const { Toaster } = await import('@/components/ui/sonner')
+    toast.dismiss()
+    const notices = await mountTree(createElement(Toaster))
+    const shown = () => document.body.textContent?.includes('and this')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    server.steerStatus = 500
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    await panel.settle(200)
+    expect(shown()).toBe(true)
+    // Other notices close after four seconds.
+    await panel.settle(4600)
+    expect(shown()).toBe(true)
+
+    server.steerStatus = 200
+    const retry = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Retry',
+    )
+    await panel.run(() => retry?.click())
+    await panel.settle(400)
+    expect(server.steered).toEqual(['and this'])
+    expect(shown()).toBe(false)
+    await panel.unmount()
+    await notices.unmount()
+  }, 10_000)
 
   it('stay behind when another agent is picked for a new chat', async () => {
     server.answer = holdReply
