@@ -41,10 +41,11 @@ export function answerForFullAccess(
 ): void {
   for (const { id, kind } of broker.list(conversationId)) {
     if (kind === 'approval') {
-      broker.answer(id, {
-        approved: true,
-        text: 'Given by switching to Full access.',
-      })
+      broker.answer(
+        id,
+        { approved: true, text: 'Given by switching to Full access.' },
+        { unread: true },
+      )
     } else if (kind === 'question') {
       broker.answer(id, {
         text: 'I switched to Full access instead of answering. Pick the most reasonable option yourself and go on.',

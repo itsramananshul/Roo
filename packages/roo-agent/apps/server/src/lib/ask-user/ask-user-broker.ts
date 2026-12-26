@@ -34,7 +34,14 @@
 export const ASK_USER_KINDS = ['question', 'approval', 'takeover'] as const
 export type AskUserKind = (typeof ASK_USER_KINDS)[number]
 
+/** The longest question an agent may write itself. */
 export const MAX_ASK_QUESTION_CHARS = 2_000
+/**
+ * The longest text a card shows. Roo's own approvals quote what is about to
+ * happen, such as a whole command. What does not fit cannot be approved:
+ * nobody can allow what is hidden.
+ */
+export const MAX_SHOWN_QUESTION_CHARS = 100_000
 export const MAX_ASK_CHOICES = 8
 export const MAX_ASK_CHOICE_CHARS = 200
 export const MAX_ASK_ANSWER_CHARS = 4_000
@@ -53,6 +60,8 @@ export interface AskUserRequest {
   conversationId?: string
   kind: AskUserKind
   question: string
+  /** The question is cut off, so it can be denied but not approved. */
+  incomplete?: true
   choices: string[]
   page?: AskUserPage
   /**
@@ -168,7 +177,7 @@ type Listener = (pending: AskUserRequest[]) => void
  * without HTTP.
  */
 export function validateAnswer(
-  request: Pick<AskUserRequest, 'kind' | 'choices'>,
+  request: Pick<AskUserRequest, 'kind' | 'choices' | 'incomplete'>,
   input: AskUserAnswerInput,
 ): AskUserResponse | { error: string } {
   const text = input.text?.trim().slice(0, MAX_ASK_ANSWER_CHARS) || undefined
@@ -192,6 +201,9 @@ export function validateAnswer(
       if (typeof input.approved !== 'boolean') {
         return { error: 'Approve or deny' }
       }
+      if (input.approved && request.incomplete) {
+        return { error: 'This is too long to show, so it cannot be approved' }
+      }
       return {
         kind: 'approval',
         approved: input.approved,
@@ -209,11 +221,17 @@ export function validateAnswer(
 }
 
 function buildRequest(input: AskUserInput, now: number): AskUserRequest {
+  const question = input.question.trim()
+  const hidden = question.length - MAX_SHOWN_QUESTION_CHARS
   return {
     id: crypto.randomUUID(),
     ...(input.conversationId && { conversationId: input.conversationId }),
     kind: input.kind,
-    question: input.question.trim().slice(0, MAX_ASK_QUESTION_CHARS),
+    question:
+      hidden > 0
+        ? `${question.slice(0, MAX_SHOWN_QUESTION_CHARS)}\n[… ${hidden} more characters. This is too long to show.]`
+        : question,
+    ...(hidden > 0 && { incomplete: true as const }),
     choices: input.kind === 'question' ? normalizeChoices(input.choices) : [],
     ...(input.page && { page: input.page }),
     ...(input.kind === 'approval' &&
@@ -351,10 +369,18 @@ export class AskUserBroker {
     })
   }
 
-  answer(id: string, input: AskUserAnswerInput): AnswerResult {
+  /** `unread`: a yes that does not come from reading this question. */
+  answer(
+    id: string,
+    input: AskUserAnswerInput,
+    { unread = false }: { unread?: boolean } = {},
+  ): AnswerResult {
     const entry = this.pending.get(id)
     if (!entry || entry.response) return { ok: false, reason: 'not-found' }
-    const response = validateAnswer(entry.request, input)
+    const response = validateAnswer(
+      unread ? { ...entry.request, incomplete: undefined } : entry.request,
+      input,
+    )
     if ('error' in response) {
       return { ok: false, reason: 'invalid', message: response.error }
     }

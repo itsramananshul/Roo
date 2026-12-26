@@ -5,7 +5,7 @@ import {
   ShieldAlert,
   X,
 } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { type FC, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { logError } from '@/lib/log-error'
@@ -42,7 +42,7 @@ export const AskUserCards: FC = () => {
   const questions = questionsForConversation(data ?? [], conversationId)
   if (questions.length === 0) return null
   return (
-    <div className="mx-3 mb-1 flex flex-col gap-1.5">
+    <div className="mx-3 mb-1 flex max-h-[60vh] flex-col gap-1.5 overflow-y-auto">
       {questions.map((request) => (
         <AskUserCard key={request.id} request={request} />
       ))}
@@ -69,6 +69,37 @@ const KIND_ICON = {
   takeover: Hand,
 } as const
 
+/**
+ * The whole question, however long. It scrolls by itself, so the buttons and
+ * the message box stay in reach, and says so: a Mac hides the scroll bar.
+ */
+const QuestionText: FC<{ text: string }> = ({ text }) => {
+  const box = useRef<HTMLParagraphElement>(null)
+  const [scrolls, setScrolls] = useState(false)
+  useEffect(() => {
+    const element = box.current
+    if (!element) return
+    const observer = new ResizeObserver(() =>
+      setScrolls(element.scrollHeight > element.clientHeight + 1),
+    )
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return (
+    <>
+      <p
+        ref={box}
+        className="max-h-[28vh] overflow-y-auto whitespace-pre-wrap text-foreground text-sm [overflow-wrap:anywhere]"
+      >
+        {text}
+      </p>
+      {scrolls && (
+        <p className="mt-1 text-muted-foreground">Scroll to read all of it.</p>
+      )}
+    </>
+  )
+}
+
 export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -92,15 +123,13 @@ export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
   return (
     <div
       role="alert"
-      className="rounded-lg border border-[var(--accent-orange)]/40 bg-[var(--accent-orange)]/5 p-2.5 text-xs"
+      className="shrink-0 rounded-lg border border-[var(--accent-orange)]/40 bg-[var(--accent-orange)]/5 p-2.5 text-xs"
     >
       <div className="mb-1 flex items-center gap-1.5 font-medium text-[11px] text-[var(--accent-orange)] uppercase tracking-wide">
         <Icon className="h-3.5 w-3.5" />
         {askUserTitle(request.kind)}
       </div>
-      <p className="whitespace-pre-wrap break-words text-foreground text-sm">
-        {request.question}
-      </p>
+      <QuestionText text={request.question} />
       {request.page && (request.page.title || request.page.url) && (
         <p
           className="mt-1 truncate text-muted-foreground"
@@ -205,15 +234,17 @@ export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
               <X className="h-3.5 w-3.5" />
               Deny
             </Button>
-            <Button
-              size="sm"
-              className="h-7 text-xs"
-              disabled={answer.isPending}
-              onClick={() => act({ type: 'approve' })}
-            >
-              <Check className="h-3.5 w-3.5" />
-              Approve
-            </Button>
+            {!request.incomplete && (
+              <Button
+                size="sm"
+                className="h-7 text-xs"
+                disabled={answer.isPending}
+                onClick={() => act({ type: 'approve' })}
+              >
+                <Check className="h-3.5 w-3.5" />
+                Approve
+              </Button>
+            )}
           </>
         )}
         {request.kind === 'takeover' && (

@@ -2189,7 +2189,8 @@ ${REMOTE_STREAM_SCRIPT}
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="skip">Skip</button><button type="button" class="b-primary" data-act="send">Send answer</button></div>';
       } else if (r.kind === 'approval') {
         html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
-        html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button><button type="button" class="b-primary" data-act="approve">Approve</button></div>';
+        html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button>' +
+          (r.incomplete ? '' : '<button type="button" class="b-primary" data-act="approve">Approve</button>') + '</div>';
       } else {
         html += '<div class="ask-help">Finish it in the tab on the computer (Screen shows it here), then tap Done.</div>';
         html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';

@@ -15,7 +15,7 @@ import {
 } from '@/modules/ask-user/ask-user.api'
 import {
   newQuestions,
-  notificationAnswers,
+  notificationButtons,
   notificationFor,
   revealQuestion,
 } from '@/modules/ask-user/ask-user.helpers'
@@ -81,7 +81,7 @@ async function applySnapshot(requests: AskUserRequest[]): Promise<void> {
   const fresh = newQuestions(requests, new Set(announced))
   for (const request of fresh) {
     const { title, message } = notificationFor(request)
-    const buttons = notificationAnswers(request).map(({ title }) => ({
+    const buttons = notificationButtons(request).map(({ title }) => ({
       title,
     }))
     await chrome.notifications.create(notificationId(request), {
@@ -234,13 +234,13 @@ async function answerFromButton(id: string, index: number): Promise<void> {
   try {
     const pending = await listPendingQuestions(await getAgentServerUrl())
     const request = pending.find((item) => item.id === parsed.requestId)
-    const choice = request ? notificationAnswers(request)[index] : undefined
-    if (!choice) {
-      // Already answered elsewhere, or nothing to press: show where it is.
+    const answer = request && notificationButtons(request)[index]?.answer
+    if (!answer) {
+      // "Open", or already answered elsewhere: show where it is.
       await openQuestion(id)
       return
     }
-    await answerQuestion(parsed.requestId, choice.answer)
+    await answerQuestion(parsed.requestId, answer)
     void chrome.notifications.clear(id)
   } catch (error) {
     logError(error, {

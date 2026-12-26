@@ -4,7 +4,7 @@ import {
   askUserTitle,
   buildAnswer,
   newQuestions,
-  notificationAnswers,
+  notificationButtons,
   notificationFor,
   questionsForConversation,
   revealQuestion,
@@ -110,23 +110,37 @@ describe('notifications', () => {
     expect(asked.message).toBe('Which file?\nClick to answer in Roo.')
   })
 
+  const buttons = (overrides: Partial<AskUserRequest>) =>
+    notificationButtons(request(overrides))
+  const approval = { kind: 'approval', choices: [] } as const
+
   it('offers buttons only for answers that fit in two', () => {
-    expect(
-      notificationAnswers({ kind: 'approval', choices: [] }).map(
-        (a) => a.answer,
-      ),
-    ).toEqual([{ approved: true }, { approved: false }])
-    expect(
-      notificationAnswers({ kind: 'question', choices: ['Yes', 'No'] }),
-    ).toEqual([
+    expect(buttons(approval).map((a) => a.answer)).toEqual([
+      { approved: true },
+      { approved: false },
+    ])
+    expect(buttons({ choices: ['Yes', 'No'] })).toEqual([
       { title: 'Yes', answer: { choice: 'Yes' } },
       { title: 'No', answer: { choice: 'No' } },
     ])
-    expect(
-      notificationAnswers({ kind: 'question', choices: ['a', 'b', 'c'] }),
-    ).toEqual([])
-    expect(notificationAnswers({ kind: 'question', choices: [] })).toEqual([])
-    expect(notificationAnswers({ kind: 'takeover', choices: [] })).toEqual([])
+    expect(buttons({ choices: ['a', 'b', 'c'] })).toEqual([])
+    expect(buttons({ choices: [] })).toEqual([])
+    expect(buttons({ kind: 'takeover', choices: [] })).toEqual([])
+  })
+
+  it('has no answer to press when it does not show the whole question', () => {
+    const open = [{ title: 'Open' }]
+    const page = { pageId: 1, title: 'Mail' }
+    for (const hidden of [
+      { question: 'x'.repeat(81) },
+      { question: 'Run this?\nrm -rf ~/Documents' },
+      { closeTabs: [page] },
+      { incomplete: true as const },
+    ]) {
+      expect(buttons({ ...approval, ...hidden })).toEqual(open)
+    }
+    expect(buttons({ choices: ['Yes', 'x'.repeat(21)] })).toEqual(open)
+    expect(buttons({ ...approval, question: 'x'.repeat(80) })).toHaveLength(2)
   })
 })
 
