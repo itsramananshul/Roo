@@ -43,7 +43,7 @@ const SteerBubble: FC<{ steer: SteerChipView; view: SteerQueueView }> = ({
   return (
     <div className="flex max-w-[85%] flex-col items-end gap-1">
       {delivered ? (
-        <div className="rounded-[18px] rounded-br-md bg-gradient-to-br from-[#3f48ee] to-[#3a7cf5] px-3.5 py-2 text-[13.5px] text-white leading-snug">
+        <div className="wrap-anywhere rounded-[18px] rounded-br-md bg-gradient-to-br from-[#3f48ee] to-[#3a7cf5] px-3.5 py-2 text-[13.5px] text-white leading-snug">
           {steer.text}
         </div>
       ) : editing ? (
@@ -56,7 +56,7 @@ const SteerBubble: FC<{ steer: SteerChipView; view: SteerQueueView }> = ({
           }}
         />
       ) : (
-        <div className="rounded-[18px] rounded-br-md border-[#3466f6]/45 border-[1.5px] border-dashed bg-[#3466f6]/10 px-3.5 py-2 text-[#1d3fae] text-[13.5px] leading-snug dark:border-[#7c9dff]/45 dark:bg-[#5078ff]/[0.12] dark:text-[#b9caff]">
+        <div className="wrap-anywhere rounded-[18px] rounded-br-md border-[#3466f6]/45 border-[1.5px] border-dashed bg-[#3466f6]/10 px-3.5 py-2 text-[#1d3fae] text-[13.5px] leading-snug dark:border-[#7c9dff]/45 dark:bg-[#5078ff]/[0.12] dark:text-[#b9caff]">
           {steer.text}
         </div>
       )}
