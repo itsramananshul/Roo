@@ -23,15 +23,17 @@ const queues = new Map<string, Promise<unknown>>()
 
 /**
  * Runs `work` while nobody else holds the lock of `path`. Throws without
- * running it when another process keeps the lock for longer than `waitMs`.
+ * running it when another process keeps the lock for longer than `waitMs`, or
+ * with the reason of `signal` as soon as that aborts the wait.
  */
 export function withFileLock<T>(
   path: string,
   work: () => Promise<T>,
   waitMs = WAIT_MS,
+  signal?: AbortSignal,
 ): Promise<T> {
   const turn = (queues.get(path) ?? Promise.resolve()).then(() =>
-    runLocked(path, work, waitMs),
+    runLocked(path, work, waitMs, signal),
   )
   const done = turn
     .catch(() => {})
@@ -46,7 +48,9 @@ async function runLocked<T>(
   path: string,
   work: () => Promise<T>,
   waitMs: number,
+  signal?: AbortSignal,
 ): Promise<T> {
+  signal?.throwIfAborted()
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const lock = new Database(`${path}.lock`)
   try {
@@ -58,6 +62,7 @@ async function runLocked<T>(
         )
       }
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS))
+      signal?.throwIfAborted()
     }
     return await work()
   } finally {
