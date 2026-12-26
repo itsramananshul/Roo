@@ -126,6 +126,7 @@ function fakeBrowser(): BrowserSession {
   const session = {
     Accessibility: { getFullAXTree: async () => ({ nodes: AX }) },
     DOM: {
+      getDocument: async () => ({ root: { backendNodeId: 1 } }),
       resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
         object: { objectId: `obj-${backendNodeId}` },
       }),
@@ -190,6 +191,165 @@ describe('verifyPage', () => {
     expect(report.passed).toBe(false)
     expect(report.results.map((r) => r.passed)).toEqual([false, false, false])
     expect(report.results[2]?.evidence).toContain('needs equals')
+  })
+})
+
+interface FakeDocument {
+  text: string
+  buttons: string[]
+}
+
+/** One renderer process: its document, and what each of its nodes reports. */
+function fakeProcess(root: object, documents: Record<number, FakeDocument>) {
+  const byFrame = (frameId?: string) => (frameId === 'inner' ? 200 : 100)
+  return {
+    Accessibility: {
+      getFullAXTree: async ({ frameId }: { frameId?: string }) => {
+        const id = byFrame(frameId)
+        return {
+          nodes: (documents[id]?.buttons ?? []).map((name, index) => ({
+            nodeId: name,
+            role: { type: 'role', value: 'button' },
+            name: { type: 'computedString', value: name },
+            backendDOMNodeId: id + index + 1,
+          })),
+        }
+      },
+    },
+    DOM: {
+      getDocument: async () => ({ root }),
+      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+        object: { objectId: String(backendNodeId) },
+      }),
+    },
+    Runtime: {
+      evaluate: async ({ expression }: { expression: string }) => ({
+        result: {
+          value: expression.includes('querySelectorAll')
+            ? documents[100]?.buttons.map((label) => ({ label, visible: true }))
+            : expression.includes('innerText')
+              ? documents[100]?.text
+              : 'https://shop.test/',
+        },
+      }),
+      callFunctionOn: async (call: {
+        objectId: string
+        functionDeclaration: string
+      }) => {
+        const document = documents[Number(call.objectId)]
+        if (call.functionDeclaration.includes('querySelectorAll')) {
+          return {
+            result: {
+              value: document?.buttons.map((label) => ({
+                label,
+                visible: true,
+              })),
+            },
+          }
+        }
+        if (document) return { result: { value: document.text } }
+        const visible = call.objectId !== String(HIDDEN_FRAME)
+        return {
+          result: {
+            value: { visible, box: { x: 1, y: 2, width: 3, height: 4 } },
+          },
+        }
+      },
+      releaseObject: async () => ({}),
+    },
+  }
+}
+
+const SHOWN_FRAME = 11
+const HIDDEN_FRAME = 12
+const SHOP = { text: 'Shop', buttons: ['Outer'] }
+const PAYMENT = { text: 'Payment failed', buttons: ['Pay now'] }
+
+/** A shop page whose payment form is in a frame. */
+function pageWithFrame(options: {
+  owner: number
+  site: 'same' | 'other' | 'unreachable'
+}): BrowserSession {
+  const frame = {
+    localName: 'iframe',
+    backendNodeId: options.owner,
+    frameId: 'inner',
+    ...(options.site === 'same' && {
+      contentDocument: { backendNodeId: 200 },
+    }),
+  }
+  const session = fakeProcess(
+    { backendNodeId: 100, children: [{ shadowRoots: [frame] }] },
+    options.site === 'same' ? { 100: SHOP, 200: PAYMENT } : { 100: SHOP },
+  )
+  const own = fakeProcess({ backendNodeId: 100 }, { 100: PAYMENT })
+  return {
+    pages: {
+      getSession: async () => ({ session }),
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    },
+    observe: () => ({
+      ownFrameSession: () => (options.site === 'other' ? own : undefined),
+    }),
+  } as unknown as BrowserSession
+}
+
+describe('verifyPage with embedded frames', () => {
+  for (const site of ['same', 'other'] as const) {
+    it(`sees text and controls in a frame of the ${site} site`, async () => {
+      const report = await verifyPage(
+        pageWithFrame({ owner: SHOWN_FRAME, site }),
+        1,
+        [
+          { type: 'text_absent', text: 'Payment failed' },
+          { type: 'text_visible', text: 'Payment failed' },
+          { type: 'element_absent', role: 'button', name: 'Pay now' },
+          { type: 'element_visible', role: 'button', name: 'Pay now' },
+          { type: 'count', role: 'button', count: 2 },
+          { type: 'count', selector: 'button', count: 2 },
+        ],
+      )
+      expect(report.results.map((result) => result.passed)).toEqual([
+        false,
+        true,
+        false,
+        true,
+        true,
+        true,
+      ])
+      expect(report.results[3]?.evidence).toBe(
+        'visible: button "Pay now" in an embedded frame',
+      )
+    })
+  }
+
+  it('does not count what is in a hidden frame as visible', async () => {
+    const report = await verifyPage(
+      pageWithFrame({ owner: HIDDEN_FRAME, site: 'same' }),
+      1,
+      [
+        { type: 'text_absent', text: 'Payment failed' },
+        { type: 'element_absent', role: 'button', name: 'Pay now' },
+        { type: 'count', selector: 'button', count: 1 },
+      ],
+    )
+    expect(report.results.filter((result) => !result.passed)).toEqual([])
+  })
+
+  it('says when a frame could not be read', async () => {
+    const report = await verifyPage(
+      pageWithFrame({ owner: SHOWN_FRAME, site: 'unreachable' }),
+      1,
+      [
+        { type: 'text_absent', text: 'Payment failed' },
+        { type: 'element_absent', role: 'button', name: 'Pay now' },
+      ],
+    )
+    for (const result of report.results) {
+      expect(result.evidence).toContain(
+        '1 embedded frame(s) on the page could not be read',
+      )
+    }
   })
 })
 
