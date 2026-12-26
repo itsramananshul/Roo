@@ -762,7 +762,7 @@ export class AcpAgentRuntime {
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
     })
-    const acquired = await this.acquireSession(policy, setup)
+    const acquired = await this.acquireSession(policy, input.agent, setup)
     // Full access is the product default; the narrower modes deliberately
     // leave the CLI in its own guarded mode instead of granting it.
     if (policy.fullAccess) {
@@ -841,6 +841,7 @@ export class AcpAgentRuntime {
 
   private async acquireSession(
     policy: AcpAgentPolicy,
+    agent: AcpAgentDefinition,
     setup?: PendingSetup,
   ): Promise<{ session: ActiveAcpSession; created: boolean }> {
     const fingerprint = policyFingerprint(policy)
@@ -866,7 +867,7 @@ export class AcpAgentRuntime {
     // First, because a closing session still writes its record.
     await this.evicting.get(policy.sessionKey)
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
-
+    await this.leaveDroppedChoices(policy.sessionKey, agent)
     const { provider, pids, hasHistory } = await this.startProvider(
       policy,
       setup,
@@ -898,6 +899,32 @@ export class AcpAgentRuntime {
     if (!record?.acpx?.desired_mode_id) return
     const { desired_mode_id: _unattended, ...acpx } = record.acpx
     await store.save({ ...record, acpx })
+  }
+
+  /**
+   * Starts a new session when the saved one runs on a model or effort that is
+   * no longer chosen ("Agent default" picked again, effort removed).
+   *
+   * acpx sets both again when it resumes the session, and the CLI itself goes
+   * on with the model the session last used, so resuming cannot get back to
+   * the agent's own default. The new session gets the saved chat.
+   */
+  private async leaveDroppedChoices(
+    sessionKey: string,
+    agent: AcpAgentDefinition,
+  ): Promise<void> {
+    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const record = await store.load(sessionKey)
+    const saved = record?.acpx
+    if (!record || !saved) return
+    const modelDropped = !agent.modelId?.trim() && saved.session_options?.model
+    // Only applyReasoningEffort sets these options.
+    const effortDropped = !agent.reasoningEffort && saved.desired_config_options
+    if (!modelDropped && !effortDropped) return
+    await store.save({
+      ...record,
+      acpx: { ...saved, reset_on_next_ensure: true },
+    })
   }
 
   /**
