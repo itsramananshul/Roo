@@ -347,6 +347,14 @@ export const scheduledJobRuns = async () => {
     }
     if (!alarm.name.startsWith('scheduled-job-')) return
     const jobId = alarm.name.replace('scheduled-job-', '')
+    // Pausing or deleting a task only clears the alarm of the profile it was
+    // done in; another open profile still fires its own.
+    const jobs = await listScheduledJobsOrNull()
+    if (jobs !== null) {
+      const job = jobs.find((each) => each.id === jobId)
+      if (!job) await chrome.alarms.clear(alarm.name)
+      if (!job?.enabled) return
+    }
     // A regular firing supersedes any retry still pending from the previous
     // firing; leaving it would run the job twice.
     await clearRetryAlarms(jobId).catch((error) => logError(error))
