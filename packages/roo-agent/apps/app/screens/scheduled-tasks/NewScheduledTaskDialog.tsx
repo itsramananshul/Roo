@@ -73,7 +73,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
   initialValues,
   onSave,
 }) => {
-  const isEditing = !!initialValues
+  // A suggested task arrives filled in but without an id: it does not exist yet.
+  const isEditing = !!initialValues?.id
   const {
     providers,
     storedDefaultTargetId,
