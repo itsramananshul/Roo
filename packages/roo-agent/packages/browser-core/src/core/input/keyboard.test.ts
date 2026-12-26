@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { platform } from 'node:os'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { clearField, pressCombo } from './keyboard'
+import { clearField, pressCombo, typeText } from './keyboard'
 
 interface KeyEvent {
   type: string
@@ -47,5 +47,15 @@ describe('select-all over CDP', () => {
     await pressCombo(fakeSession(events), 'Shift+a')
     await pressCombo(fakeSession(events), 'Enter')
     expect(events.some((e) => e.commands)).toBe(false)
+  })
+})
+
+describe('typeText', () => {
+  it('types a Windows line ending as one new line', async () => {
+    const events: KeyEvent[] = []
+    await typeText(fakeSession(events), 'a\r\nb')
+    expect(
+      events.filter((e) => e.type === 'keyDown').map((e) => e.key),
+    ).toEqual(['a', 'Enter', 'b'])
   })
 })

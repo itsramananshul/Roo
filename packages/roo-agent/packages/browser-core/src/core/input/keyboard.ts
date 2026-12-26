@@ -135,7 +135,8 @@ export async function typeText(
   text: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  for (const char of text) {
+  // "\r" alone is Enter's text, so "\r\n" would otherwise type two new lines.
+  for (const char of text.replace(/\r\n?/g, '\n')) {
     signal?.throwIfAborted()
     const isNewline = char === '\n'
     const key = isNewline ? 'Enter' : char
