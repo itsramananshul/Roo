@@ -42,6 +42,7 @@ import {
 } from './mcp-builder'
 import {
   getMessageNormalizationOptions,
+  joinUserMessages,
   normalizeMessagesForModel,
   stripReasoningFromModelMessages,
 } from './message-normalization'
@@ -176,9 +177,11 @@ export function createAgentPrepareStep(input: {
   let goalText: string | undefined
   let goalInstructions = input.instructions
   return async (options) => {
-    const messages = appendSteerModelMessages(
-      input.prepareMessages(options.messages),
-      input.drainSteers?.() ?? [],
+    const messages = joinUserMessages(
+      appendSteerModelMessages(
+        input.prepareMessages(options.messages),
+        input.drainSteers?.() ?? [],
+      ),
     )
     const result = await input.compact({ ...options, messages })
     const goal = activeGoal(input.conversationId)?.text

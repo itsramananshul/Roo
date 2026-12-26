@@ -498,12 +498,17 @@ describe('ChatService incremental persistence', () => {
 
     const call = agentStreamCalls[0]
     if (!call) throw new Error('turn did not start')
+    // What the user wrote is saved before the model answers.
+    expect(
+      conversationStore.saves.at(-1)?.messages.map((message) => message.role),
+    ).toEqual(['user'])
+    const savedBefore = conversationStore.saves.length
     for (const chunk of STEP_ONE) call.stream.push(chunk)
     await waitFor(
-      () => conversationStore.saves.length === 1,
+      () => conversationStore.saves.length === savedBefore + 1,
       'the step checkpoint',
     )
-    const checkpoint = conversationStore.saves[0]
+    const checkpoint = conversationStore.saves.at(-1)
     expect(checkpoint?.targetType).toBe('browseros')
     expect(checkpoint?.messages.map((message) => message.role)).toEqual([
       'user',

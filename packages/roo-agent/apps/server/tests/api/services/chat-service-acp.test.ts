@@ -178,7 +178,6 @@ describe('ChatService ACP dispatch', () => {
       new AbortController().signal,
     )
 
-    expect(fixture.conversationStore.save).toHaveBeenCalledTimes(1)
     const saved = fixture.conversationStore.save.mock.calls.at(-1)?.[0] as
       | {
           id: string
@@ -318,7 +317,7 @@ describe('ChatService ACP dispatch', () => {
     })
   })
 
-  it('rolls back a turn when ACP preparation fails', async () => {
+  it('keeps the message of a turn when ACP preparation fails', async () => {
     const fixture = deps({
       firstStreamError: new AcpAgentPreparationError(),
     })
@@ -351,8 +350,12 @@ describe('ChatService ACP dispatch', () => {
     )
     expect(await retryResponse.text()).toContain('"delta":"done"')
     expect(fixture.calls).toHaveLength(1)
-    expect(fixture.calls[0]?.messages).toHaveLength(1)
+    expect(fixture.calls[0]?.messages).toHaveLength(2)
     expect(fixture.calls[0]?.messages[0]?.parts).toContainEqual({
+      type: 'text',
+      text: 'failed turn',
+    })
+    expect(fixture.calls[0]?.messages[1]?.parts).toContainEqual({
       type: 'text',
       text: '<USER_QUERY>\nretry turn\n</USER_QUERY>',
     })

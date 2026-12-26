@@ -269,6 +269,11 @@ export function scopeDocumentReads(
   setDocumentReadScope(access, scope)
 }
 
+/** A picture that a vision model is sent as it is. */
+export function isVisionImage(attachment: RawAttachment): boolean {
+  return VISION_IMAGE_TYPES.has(attachmentMediaType(attachment))
+}
+
 /** The claimed media type, falling back to the data URL header when the claim is generic. */
 function attachmentMediaType(attachment: RawAttachment): string {
   const claimed = normalizeMediaType(attachment.mediaType)
