@@ -45,8 +45,11 @@ async function secretsRequest<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     let message = `Request failed (${response.status})`
     try {
-      const body = (await response.json()) as { error?: unknown }
-      if (typeof body.error === 'string') message = body.error
+      // A route's own refusal is a text, an unexpected failure an object.
+      const { error } = (await response.json()) as {
+        error?: string | { message?: string }
+      }
+      message = (typeof error === 'string' ? error : error?.message) || message
     } catch {}
     throw new Error(message)
   }
