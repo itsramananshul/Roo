@@ -715,13 +715,21 @@ start_server() {
     "$SERVER_BIN" --config "$SERVER_CONFIG" >>"$LOG_DIR/server.log" 2>&1 &
   SERVER_PID=$!
 }
-cleanup() {
+# A server that is stuck does not react to being asked, so it is not waited for
+# longer than 5 seconds.
+stop_server() {
+  local i
   if [ -n "${SERVER_PID:-}" ] && kill -0 "$SERVER_PID" 2>/dev/null; then
     kill "$SERVER_PID" 2>/dev/null || true
+    for ((i = 0; i < 20; i++)); do
+      kill -0 "$SERVER_PID" 2>/dev/null || break
+      /bin/sleep 0.25
+    done
+    kill -KILL "$SERVER_PID" 2>/dev/null || true
     wait "$SERVER_PID" 2>/dev/null || true
   fi
 }
-trap cleanup EXIT
+trap stop_server EXIT
 trap 'exit 0' INT TERM
 
 # chrome://restart and Relaunch replace the browser process: a relauncher
@@ -732,22 +740,62 @@ browser_running() {
     profile_browser_running
 }
 
-start_server
+server_answers() {
+  local i
+  for ((i = 0; i < 120; i++)); do
+    kill -0 "$SERVER_PID" 2>/dev/null || return 1
+    if /usr/bin/curl -sf --max-time 1 "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; then
+      return 0
+    fi
+    browser_running || exit 0
+    /bin/sleep 0.25
+  done
+  return 1
+}
 
-healthy=0
-for ((i = 0; i < 120; i++)); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then break; fi
-  if /usr/bin/curl -sf --max-time 1 "http://127.0.0.1:$SERVER_PORT/health" >/dev/null 2>&1; then
-    healthy=1
-    break
+reported=0
+report_server() {
+  [ "$reported" -eq 0 ] || return 0
+  reported=1
+  show_error "$1 See $LOG_DIR/server.log."
+}
+
+# Waits before the server is started again. Restarts back off, and a server
+# that keeps dying is reported once instead of restarted forever.
+restarts=0
+last_restart=0
+before_restart() {
+  local now i
+  now="$(/bin/date +%s)"
+  if [ $((now - last_restart)) -gt 600 ]; then restarts=0; reported=0; fi
+  restarts=$((restarts + 1))
+  if [ "$restarts" -gt 5 ]; then
+    report_server "Roo's local server keeps stopping."
+    while browser_running; do /bin/sleep 1; done
+    exit 0
   fi
-  /bin/sleep 0.25
-done
-if [ "$healthy" -ne 1 ]; then
-  kill "$SERVER_PID" 2>/dev/null || true
-  show_error "Roo could not start its local server on port $SERVER_PORT. See $LOG_DIR/server.log."
-  exit 1
-fi
+  echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server not running; restarting (attempt $restarts)"
+  for ((i = 0; i < restarts; i++)); do
+    /bin/sleep 1
+    browser_running || exit 0
+  done
+  last_restart="$now"
+}
+
+# Starts the server until it answers. Giving up at the first failure would
+# leave the browser open without a server, and opening Roo again only focuses
+# that browser. One that runs without ever answering has already taken half a
+# minute, so it is reported right away.
+run_server() {
+  until start_server && server_answers; do
+    if kill -0 "$SERVER_PID" 2>/dev/null; then
+      stop_server
+      report_server "Roo could not start its local server on port $SERVER_PORT."
+    fi
+    before_restart
+  done
+}
+run_server
 
 # Open the assistant's setup page while nothing is configured.
 SETUP_MARKER="$DATA_ROOT/setup-shown"
@@ -789,26 +837,13 @@ fi
 
 # Keep the server up for as long as the browser is open. If it exits, every
 # task in every tab loses its agent, so start it again; interrupted runs
-# resume on their own. Restarts back off, and a server that keeps dying is
-# reported once instead of restarted forever.
-restarts=0
-last_restart=0
+# resume on their own.
 while browser_running; do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    now="$(/bin/date +%s)"
-    if [ $((now - last_restart)) -gt 600 ]; then restarts=0; fi
-    restarts=$((restarts + 1))
-    if [ "$restarts" -gt 5 ]; then
-      show_error "Roo's local server keeps stopping. See $LOG_DIR/server.log."
-      while browser_running; do /bin/sleep 2; done
-      break
-    fi
-    echo "[$(/bin/date '+%Y-%m-%d %H:%M:%S')] server exited; restarting (attempt $restarts)"
-    /bin/sleep "$restarts"
-    last_restart="$now"
-    start_server
+    before_restart
+    run_server
   fi
-  /bin/sleep 2
+  /bin/sleep 1
 done
 LAUNCH_SCRIPT
 sed -i '' -e "s/@ROO_VERSION@/$ROO_VERSION/" -e "s/@ROO_EXTENSION_ID@/$ROO_EXTENSION_ID/" \

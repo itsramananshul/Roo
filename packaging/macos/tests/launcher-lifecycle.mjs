@@ -338,6 +338,79 @@ const cases = {
     assert.equal(roo.alive('server').length, 1)
     assert.deepEqual(roo.dialogs(), [])
   },
+  async 'quit during start and reopen shows no error'(roo) {
+    roo.open({ SERVER_FAILS_UNTIL: '/nonexistent' })
+    await until('the first server start', () => roo.events('server').length > 0)
+    await roo.quitBrowser()
+    roo.open()
+    await roo.started()
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.alive('server').length, 1)
+  },
+  async 'a server that fails once at start is started again'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_FAILS_UNTIL: ready })
+    await until('the failed start', () => roo.events('server').length > 0)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('browser').length, 1)
+    assert.deepEqual(roo.dialogs(), [])
+  },
+  async 'the setup page opens after a start that failed once'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_FAILS_UNTIL: ready })
+    await until('the failed start', () => roo.events('server').length > 0)
+    writeFileSync(ready, '')
+    await until('the setup page', () => roo.events('browser').some(event => event.text.includes('/onboarding/')))
+  },
+  async 'a server that never starts is reported once'(roo) {
+    const launcher = roo.open({ SERVER_FAILS_UNTIL: '/nonexistent' })
+    await until('the error', () => roo.dialogs().length > 0, 40000)
+    await delay(3000)
+    assert.equal(roo.dialogs().length, 1)
+    assert.ok(isAlive(launcher.pid))
+    await roo.quitBrowser()
+    await until('the launcher to finish', () => !isAlive(launcher.pid))
+  },
+  async 'a server that runs but never answers is reported and started again'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_SILENT_UNTIL: ready })
+    await until('the error', () => roo.dialogs().length > 0, 60000)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('server').length, 1)
+    assert.equal(roo.dialogs().length, 1)
+  },
+  async 'a stuck server that ignores being stopped is reported and replaced'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    roo.open({ SERVER_SILENT_UNTIL: ready, SERVER_IGNORES_STOP: '1' })
+    await until('the error', () => roo.dialogs().length > 0, 70000)
+    writeFileSync(ready, '')
+    await roo.started()
+    assert.equal(roo.alive('server').length, 1)
+    assert.equal(roo.dialogs().length, 1)
+  },
+  async 'a server that gets stuck when started again is reported'(roo) {
+    const ready = path.join(roo.root, 'ready')
+    writeFileSync(ready, '')
+    roo.open({ SERVER_SILENT_UNTIL: ready })
+    await roo.started()
+    rmSync(ready)
+    await delay(1000)
+    process.kill(roo.alive('server')[0], 'SIGKILL')
+    await until('the error', () => roo.dialogs().length > 0, 60000)
+  },
+  async 'quitting while the server is stuck ends both, and Roo opens again'(roo) {
+    const launcher = roo.open({ SERVER_SILENT_UNTIL: '/nonexistent', SERVER_IGNORES_STOP: '1' })
+    await until('the silent server', () => roo.events('server').length > 0)
+    const [stuck] = roo.alive('server')
+    await roo.quitBrowser()
+    roo.open()
+    await until('the first launcher to finish', () => !isAlive(launcher.pid))
+    assert.ok(!isAlive(stuck))
+    await roo.started()
+    assert.deepEqual(roo.dialogs(), [])
+  },
 }
 // From before the first launch has started its browser until after its server is up.
 for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
