@@ -7,7 +7,7 @@ import { renderSnapshot } from '../snapshot/render'
 import { fetchAxTree } from './ax-tree'
 import { findCursorHits } from './cursor-augment'
 import type { FrameRegistry } from './frames'
-import { type ResolvedElement, resolveRefEntry } from './resolve'
+import { type ResolvedElement, resolveRefEntry, staleRefError } from './resolve'
 
 const MAX_FRAME_DEPTH = 5
 const MAX_STABLE_CAPTURE_ATTEMPTS = 3
@@ -92,10 +92,13 @@ export class Observer {
       throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
     }
     await this.pages.getSession(this.pageId)
-    const { session } = this.frames.resolveFrameTarget(
+    const { session, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       entry.frameId,
     )
+    // Node ids only count within one process: with the frame gone, the same
+    // number is some other element of the main page.
+    if (frameSession !== entry.frameSession) throw staleRefError(entry)
     return resolveRefEntry(session, entry)
   }
 
@@ -144,22 +147,29 @@ export class Observer {
       visited.add(frameId)
     }
 
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session, axParams, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       frameId,
     )
+    // The page's frame tree leaves out frames with their own process, so such a
+    // frame's document comes from its own session.
+    const documentSession = frameSession ? session : rootSession
+    const documents = frameSession
+      ? await this.readFrameDocuments(session).catch(() => new Map())
+      : frameDocuments
     const nodes = await fetchAxTree(session, axParams)
     const cursorHits = await findCursorHits(session).catch(
       () => new Map<number, string[]>(),
     )
     const documentId = await this.stableDocumentIdForFrame(
-      rootSession,
+      documentSession,
       frameId,
-      frameDocuments,
+      documents,
     )
     const { text, iframes } = renderSnapshot(nodes, {
       refs,
       frameId,
+      frameSession,
       documentId,
       baseDepth,
       cursorHits,
@@ -227,7 +237,7 @@ export class Observer {
   }
 
   private async stableDocumentIdForFrame(
-    rootSession: ProtocolApi,
+    session: ProtocolApi,
     frameId: FrameId | undefined,
     frameDocuments: Map<FrameId | undefined, DocumentId>,
   ): Promise<DocumentId | undefined> {
@@ -236,9 +246,7 @@ export class Observer {
       return beforeDocumentId
     }
 
-    const latest = await this.readFrameDocuments(rootSession).catch(
-      () => undefined,
-    )
+    const latest = await this.readFrameDocuments(session).catch(() => undefined)
     const afterDocumentId = latest?.get(frameId)
     return afterDocumentId === beforeDocumentId ? beforeDocumentId : undefined
   }

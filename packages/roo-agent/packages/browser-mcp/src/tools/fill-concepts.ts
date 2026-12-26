@@ -657,6 +657,10 @@ const COUNTRY_ALIASES: Readonly<Record<string, string>> = {
   laos: 'LA',
   macedonia: 'MK',
   'hong kong sar': 'HK',
+  'british indian ocean territory': 'IO',
+  'virgin islands british': 'VG',
+  'saint martin french part': 'MF',
+  'sint maarten dutch part': 'SX',
   deu: 'DE',
   fra: 'FR',
   ind: 'IN',
@@ -753,6 +757,30 @@ export function resolveCountry(value: string): string | undefined {
   const key = normalizeLabel(value)
   if (!key) return undefined
   return countries().get(key)
+}
+
+/**
+ * Nationalities whose word also starts the name of a territory: "American" is
+ * not "American Samoa", "British" not "British Indian Ocean Territory".
+ */
+const TERRITORY_NATIONALITIES: Readonly<Record<string, string>> = {
+  american: 'US',
+  british: 'GB',
+  french: 'FR',
+  dutch: 'NL',
+  indian: 'IN',
+}
+
+/** Whether a nationality may be mistaken for the start of a territory's name. */
+export function mayNameTerritory(value: string): boolean {
+  return Object.hasOwn(TERRITORY_NATIONALITIES, normalizeLabel(value))
+}
+
+/** resolveCountry() that also knows those nationalities. */
+export function resolveNationality(value: string): string | undefined {
+  return mayNameTerritory(value)
+    ? TERRITORY_NATIONALITIES[normalizeLabel(value)]
+    : resolveCountry(value)
 }
 
 /** US states, DC and Canadian provinces: postal abbreviation -> name. */

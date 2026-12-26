@@ -69,6 +69,8 @@ export class StepBoundary {
 
   observe(chunk: UIMessageChunk): void {
     if (chunk.type === 'tool-input-available') {
+      // More input for a call under way, not a new step.
+      if (this.openCalls.has(chunk.toolCallId)) return
       this.openCalls.add(chunk.toolCallId)
       // A step that begins after the request belongs to what comes next.
       this.reached()

@@ -96,6 +96,7 @@ import {
 } from './conversation-run-client'
 import { useRunningConversationRuns } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
+import { partsOf } from './message-parts'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import { isServerNote } from './run-resume'
 import {
@@ -109,7 +110,7 @@ import { stripImageToolOutputs } from './tool-output-strip'
 const getLastMessageText = (messages: UIMessage[]) => {
   const lastMessage = messages[messages.length - 1]
   if (!lastMessage) return ''
-  return lastMessage.parts
+  return partsOf(lastMessage)
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('')

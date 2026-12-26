@@ -145,6 +145,8 @@ interface ProbeResult {
  * are the other things. Buttons that order or pay never get a place: a page can
  * show the same order's button twice. A button that buys one product also counts
  * which one the page names; other numbers there can change for the same order.
+ * A "Delete" in a form or dialog also counts what it is about: without fields
+ * to see, every "Delete this?" dialog and every small form in a list is alike.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode){
@@ -338,12 +340,35 @@ export const COMMIT_PROBE_FN = `function(mode){
     var named=/\\/(?:p|dp|ip|itm|items?|products?|listings?|events?|courses?)\\/([^\\/]+)/i.exec(path);
     return named?named[1].slice(0,200):'';
   }
+  // What a "Delete" in a form or dialog is about: the row it is in, else what
+  // the dialog asks, and where the form sends which numbers. Tokens are new on
+  // every load, so they do not count.
+  function deletes(control,row,path){
+    var out=[],form=formOf(control),d=control.closest?control.closest('[role="dialog"],[role="alertdialog"],dialog'):null;
+    if(row&&(!d||d.contains(row)))out.push('row:'+textOf(row).slice(0,500));
+    else if(d)out.push('asks:'+says(d));
+    if(form){
+      var fresh=/token|csrf|xsrf|nonce|session|authenticity|build|viewstate|signature|timestamp/i;
+      var to=(attr(control,'formaction')||attr(form,'action')||path).split('#')[0].split('?');
+      out.push('to:'+to[0]);
+      var query=(to[1]||'').split('&');
+      for(var i=0;i<query.length;i++)if(query[i]&&!fresh.test(query[i].split('=')[0]))out.push(query[i].slice(0,200));
+      var hidden=form.querySelectorAll('input[type="hidden"]');
+      for(i=0;i<hidden.length&&i<MAX_FIELDS;i++){
+        var f=norm(attr(hidden[i],'name'));
+        if(f&&!fresh.test(f))out.push(f+'='+norm(hidden[i].value).slice(0,200));
+      }
+      out.push('value:'+attr(control,'value').slice(0,200));
+    }
+    return out.join('\\n');
+  }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
-    var row=!scope&&control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null;
+    var near=control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null,row=scope?null:near;
     var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
     // Not for money: there a field that changed must not make an order new.
     var name=norm(label).toLowerCase();
+    if(scope&&/^[^a-z0-9]*delete(?![a-z0-9])/.test(name))basis+='\\ndelete:'+deletes(control,near,path);
     if(!scope&&/^(send|post|publish|tweet|reply|submit|schedule send)(?![a-z0-9])/.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
       var typed=values(row||(control.getRootNode&&control.getRootNode())||control.ownerDocument,true);
       if(norm(typed))basis+='\\ntyped:'+typed;

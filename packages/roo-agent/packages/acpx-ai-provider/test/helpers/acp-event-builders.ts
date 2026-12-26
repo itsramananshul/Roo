@@ -12,6 +12,8 @@ type ToolCallOpts = {
   title?: string
   status?: 'pending' | 'in_progress' | 'completed' | 'failed' | string
   tag?: AcpSessionUpdateTag
+  rawInput?: unknown
+  rawOutput?: unknown
 }
 type StatusOpts = {
   text?: string
@@ -44,6 +46,8 @@ export const acpEvent = {
       title: opts.title,
       status: opts.status,
       tag: opts.tag,
+      rawInput: opts.rawInput,
+      rawOutput: opts.rawOutput,
     }
   },
 

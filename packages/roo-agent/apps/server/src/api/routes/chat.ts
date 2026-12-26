@@ -16,7 +16,11 @@ import {
   type ChatProviderLookup,
   hydrateChatProvider,
 } from '../services/chat-provider-config'
-import { ChatService, type RunRequestHydrator } from '../services/chat-service'
+import {
+  ChatService,
+  type RunRequestHydrator,
+  UNREADABLE_MODE,
+} from '../services/chat-service'
 import {
   ConversationRunNotFoundError,
   ConversationRuns,
@@ -408,7 +412,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   /**
    * The access mode the conversation's next step runs in, so every view of it
    * shows the same one. Null for a chat saved before modes were; 404 for one
-   * the server does not know (yet).
+   * the server does not know (yet), 503 when it cannot be read just now.
    */
   app.get(
     '/:conversationId/access-mode',
@@ -418,6 +422,9 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       const { conversationId } = c.req.valid('param')
       const accessMode = await service.getAccessMode(conversationId)
       c.header('Cache-Control', 'no-store')
+      if (accessMode === UNREADABLE_MODE) {
+        return c.json({ error: 'The access mode could not be read' }, 503)
+      }
       return accessMode === undefined
         ? c.json({ error: 'Conversation not found' }, 404)
         : c.json({ accessMode })

@@ -33,6 +33,7 @@ import {
   normalizeLabel,
   parseBoolean,
 } from './fill-concepts'
+import { lineParts } from './fill-line-parts'
 import { isFullName } from './fill-names'
 import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
@@ -325,12 +326,12 @@ function blockFacts(
   }
 }
 
-/** "Postcode: NW1 6XE" on a line of its own. */
-function labelIn(line: string): RowFact[] {
-  const match = KEY_VALUE_LINE.exec(line)
-  if (!match || /^https?$/i.test(match[1])) return []
-  return [{ key: match[1].trim(), value: match[2], last: true }]
-}
+/** The labels and values of a table row, or of any other line. */
+const labelsIn = (
+  { rows }: TableFacts,
+  index: number,
+  line: string,
+): readonly RowFact[] => rows.get(index) ?? lineParts(line)
 
 /** Labelled lines ("Postcode: NW1 6XE"), table rows and heading blocks. */
 function labelledFacts(
@@ -358,7 +359,7 @@ function labelledFacts(
       blockFacts(heading[1], followingLines(lines, index, 5), add)
       continue
     }
-    for (const fact of tables.rows.get(index) ?? labelIn(line)) {
+    for (const fact of labelsIn(tables, index, line)) {
       if (fact.unread || (fact.perhaps && !anyAmount)) continue
       const { key, value, last, sameLabel } = fact
       // "Address:" followed by more unlabelled lines is one address.
@@ -437,10 +438,10 @@ function labelledWriter(
   lines: readonly string[],
   parts: ReadonlyArray<string | undefined>,
 ): Writer | undefined {
-  const { rows } = tableFacts(lines, undefined, true)
+  const tables = tableFacts(lines, undefined, true)
   const own = lines.flatMap((line, index) =>
     parts[index] === undefined
-      ? (rows.get(index) ?? labelIn(line)).filter((fact) => !fact.other)
+      ? labelsIn(tables, index, line).filter((fact) => !fact.other)
       : [],
   )
   const writer = writerIn({
@@ -643,22 +644,62 @@ const NAME_PARTICLES = new Set([
   'al',
 ])
 
+const NAME_TITLE = /^(?:mr|mrs|ms|miss|mx|dr|prof|professor|herr|frau)\.?$/i
+/** "Jr.", "III" and "Ph.D." behind a name, compared without their dots. */
+const NAME_SUFFIX =
+  /^(?:[Jj][Rr]|[Ss][Rr]|II|III|IV|[Pp][Hh][Dd]|[Ee][Ss][Qq]|MBA|DDS|CPA|MSc|BSc)$/
+/** Also initials, or short for a first name: only behind a name of two words. */
+const PERHAPS_SUFFIX = /^(?:MD|JD|DO|RN|MA|BA|MS|BS)$/
+
+/**
+ * The words between the commas of a name, without titles and suffixes:
+ * "Dr. Jane Doe, PhD" -> [["Jane", "Doe"]].
+ */
+function nameParts(full: string): { parts: string[][]; titled: boolean } {
+  let titled = false
+  const parts: string[][] = []
+  for (const text of full.split(',')) {
+    const words = text.trim().split(/\s+/).filter(Boolean)
+    while (NAME_TITLE.test(words[0] ?? '')) {
+      words.shift()
+      titled = true
+    }
+    const before = parts.flat().length
+    const isSuffix = (word: string, index: number) => {
+      const plain = word.replace(/\./g, '')
+      return (
+        NAME_SUFFIX.test(plain) ||
+        // In capitals "NGUYEN VAN DO" may be all name.
+        (PERHAPS_SUFFIX.test(plain) &&
+          before + index >= 2 &&
+          (before > 0 || /\p{Ll}/u.test(full)))
+      )
+    }
+    let end = words.length
+    while (end > 0 && isSuffix(words[end - 1], end - 1)) end -= 1
+    if (end > 0) parts.push(words.slice(0, end))
+  }
+  return { parts, titled }
+}
+
 /**
  * Splits a full name into given and family parts. "Doe, Jane" is family-first;
  * so are Chinese, Japanese and Korean names in their own script; otherwise the
  * last word (with any particles before it) is the family name.
  * Middle initials ("Q.") are dropped; middle names stay with the given name.
+ * Titles ("Dr.") and suffixes ("Jr.", "PhD") belong to neither. "Dr. Doe" has
+ * only a family name, so its given name is empty.
  */
 export function splitPersonName(
   full: string,
 ): { given: string; family: string } | undefined {
-  const comma = full.indexOf(',')
-  if (comma > 0) {
-    const family = full.slice(0, comma).trim()
-    const given = full.slice(comma + 1).trim()
-    return family && given ? { given, family } : undefined
+  const { parts, titled } = nameParts(full)
+  const [words = [], ...rest] = parts
+  if (rest.length > 0) {
+    const given = rest.map((part) => part.join(' ')).join(', ')
+    return { given, family: words.join(' ') }
   }
-  const words = full.trim().split(/\s+/).filter(Boolean)
+  if (titled && words.length === 1) return { given: '', family: words[0] }
   if (words.length < 2) return undefined
   // "山田 太郎", "김 민준": the family name comes first.
   if (/[\p{Script=Han}\p{Script=Hangul}]/u.test(full)) {

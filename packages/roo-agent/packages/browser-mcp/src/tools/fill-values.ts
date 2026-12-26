@@ -19,6 +19,7 @@ import {
   normalizeLabel,
   parseBoolean,
   resolveCountry,
+  resolveNationality,
   resolveRegion,
 } from './fill-concepts'
 import { type NumberHints, readNumber } from './fill-numbers'
@@ -84,6 +85,24 @@ function expandYear(raw: string): number {
   return value < 30 ? 2000 + value : 1900 + value
 }
 
+/** "3:30 PM", "9 p.m.", "3:30:00 PM", and the start of "3:30 - 4:30 PM". */
+const HALF_DAY_TIME =
+  /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?(?::\d{2}(?:\.\d+)?)?(?:\s*(?:[-–—]|to)\s*(\d{1,2})(?:[:.]\d{2})?)?\s*([ap])\.?\s?m\b/i
+
+/** The first time of day in what follows a date, as "HH:MM". */
+function timeOf(rest = ''): string | undefined {
+  const plain = /(\d{1,2}):(\d{2})/.exec(rest)
+  const half = HALF_DAY_TIME.exec(rest)
+  const hour = Number(half?.[1])
+  if (half && hour <= 12 && !(plain && plain.index < half.index)) {
+    let afternoon = half[4].toLowerCase() === 'p'
+    // "11:30 - 1 PM" starts in the morning.
+    if (half[3] && Number(half[3]) % 12 < hour % 12) afternoon = !afternoon
+    return `${pad((hour % 12) + (afternoon ? 12 : 0))}:${half[2] ?? '00'}`
+  }
+  return plain ? `${plain[1].padStart(2, '0')}:${plain[2]}` : undefined
+}
+
 /**
  * Parses the common written date shapes. Numeric day/month order is decided
  * by a value over 12, a "." separator (European convention), or `order`;
@@ -94,11 +113,6 @@ export function parseDate(
   order?: DateOrder,
 ): ParsedDate | undefined {
   const text = raw.trim()
-  const timeOf = (rest: string | undefined) => {
-    const match = /(\d{1,2}):(\d{2})/.exec(rest ?? '')
-    return match ? `${match[1].padStart(2, '0')}:${match[2]}` : undefined
-  }
-
   const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ,]+(.*))?$/.exec(text)
   if (iso) {
     const date = validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))
@@ -441,7 +455,7 @@ export function matchOption(
   }
 
   if (concept === 'country' || concept === 'nationality') {
-    const hit = aliasMatch(resolveCountry, 'country name/code')
+    const hit = aliasMatch(resolveNationality, 'country name/code')
     if (hit) return hit
   }
   if (concept === 'address-level1') {
@@ -568,7 +582,7 @@ function matchPart(
   // not "Equatorial Guinea"), another sign or another number.
   const resolve =
     concept === 'country' || concept === 'nationality'
-      ? resolveCountry
+      ? resolveNationality
       : concept === 'address-level1'
         ? resolveRegion
         : undefined

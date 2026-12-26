@@ -4,16 +4,20 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 
-/** Exit code of `env` and of shells for a command that does not exist. */
+/** Exit codes of `env` and of shells for a command they could not run. */
+const COMMAND_NOT_RUNNABLE = 126
 const COMMAND_NOT_FOUND = 127
 
 const USAGE_LIMIT =
   /usage limit|rate limit|limit reached|hit your .{0,20}limit|(?<!disk )quota (exceeded|reached)|too many requests|out of (credits|usage)|insufficient (credits|balance|quota)|usage credits/i
 const SIGNED_OUT =
   /(authentication|authorization|login|sign-?in|credentials?) (is )?required|auth required|not (logged|signed) in|logged out|signed out|(please|must|need to|run) .{0,40}\b(log ?in|sign ?in)\b|unauthenticated/i
+/** Codex on an account that may not go on; see `isAccountFailure`. */
+const ACCOUNT_REFUSED = /spend (cap|limit)|upgrade to plus/i
 const NOT_FOUND = /is not recognized as an internal or external command/i
+const SEND_AGAIN = 'send your message again'
 /** How acpx's message starts when it goes on to quote the whole command. */
 const QUOTES_COMMAND = 'Failed to spawn agent command'
 
@@ -31,6 +35,8 @@ export interface StartFailureContext {
   agentName: string
   /** The folder the user picked for the agent, if any. */
   workingDirectory?: string
+  /** What to do once the cause is gone. By default, send the message again. */
+  retry?: string
 }
 
 /**
@@ -42,33 +48,56 @@ export interface StartFailureContext {
  */
 export function describeStartFailure(
   error: unknown,
-  { agentName, workingDirectory }: StartFailureContext,
+  context: StartFailureContext,
 ): string {
+  const { agentName, retry = SEND_AGAIN } = context
+  return (
+    knownStartFailure(error, context) ??
+    `${agentName} could not start. Check that it works in a terminal, then ${retry}, or pick another agent.`
+  )
+}
+
+/** The same sentence, or nothing when the error does not say what is wrong. */
+export function knownStartFailure(
+  error: unknown,
+  { agentName, workingDirectory, retry = SEND_AGAIN }: StartFailureContext,
+): string | undefined {
   const chain = errorChain(error)
   const text = chain.map(errorText).join('\n')
   const has = (code: string) => chain.some((e) => e.detailCode === code)
+  const exited = (code: number) => chain.some((e) => e.exitCode === code)
 
   // A missing folder fails exactly like a missing program.
-  if (workingDirectory?.trim() && !existsSync(workingDirectory.trim())) {
-    return `${agentName} could not start because its working folder no longer exists. Choose another folder for it, then send your message again.`
+  const folderProblem = describeFolderProblem(workingDirectory?.trim())
+  if (folderProblem) {
+    return `${agentName} could not start because its working folder ${folderProblem}. Choose another folder for it, then ${retry}.`
   }
   if (
     has('AGENT_SPAWN_ENOENT') ||
-    chain.some((e) => e.exitCode === COMMAND_NOT_FOUND) ||
+    exited(COMMAND_NOT_FOUND) ||
     NOT_FOUND.test(text)
   ) {
-    return `${agentName} was not found on this computer. Install it, or check the command in its settings, then send your message again.`
+    return `${agentName} was not found on this computer. Install it, or check the command in its settings, then ${retry}.`
+  }
+  if (exited(COMMAND_NOT_RUNNABLE)) {
+    return `${agentName} could not start because its command is not a program that can be run. Check the command in its settings, then ${retry}.`
   }
   if (USAGE_LIMIT.test(text)) {
     return `${agentName} says its usage limit is reached. Try again later, or pick another agent.`
   }
   if (has('AUTH_REQUIRED') || SIGNED_OUT.test(text)) {
-    return `${agentName} is signed out. Sign in to it in a terminal, then send your message again.`
+    return `${agentName} is signed out. Sign in to it in a terminal, then ${retry}.`
   }
   if (has('AGENT_STARTUP_FAILED') || has('AGENT_DISCONNECTED')) {
-    return `${agentName} closed while it was starting. Check that it works in a terminal, then send your message again.`
+    return `${agentName} closed while it was starting. Check that it works in a terminal, then ${retry}.`
   }
-  return `${agentName} could not start. Check that it works in a terminal, then send your message again, or pick another agent.`
+  return undefined
+}
+
+function describeFolderProblem(folder: string | undefined): string | undefined {
+  if (!folder) return undefined
+  if (!existsSync(folder)) return 'does not exist'
+  return statSync(folder).isDirectory() ? undefined : 'is a file, not a folder'
 }
 
 /**
@@ -106,6 +135,16 @@ export function isStartFailure(error: unknown): boolean {
       detailCode === 'AGENT_STARTUP_FAILED' ||
       detailCode === 'AGENT_SPAWN_ENOENT' ||
       String(message).startsWith(QUOTES_COMMAND),
+  )
+}
+
+/** Whether the agent failed because of the account it runs on. */
+export function isAccountFailure(error: unknown): boolean {
+  const chain = errorChain(error)
+  const text = chain.map(errorText).join('\n')
+  return (
+    chain.some((e) => e.detailCode === 'AUTH_REQUIRED') ||
+    [USAGE_LIMIT, SIGNED_OUT, ACCOUNT_REFUSED].some((said) => said.test(text))
   )
 }
 

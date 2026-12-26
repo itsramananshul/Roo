@@ -22,12 +22,16 @@ interface ToolCallState {
   blockId: string
   /** The latest title the agent gave the call. */
   toolName: string
+  /** What the call was last reported with; unset until it has started. */
+  called?: { toolName: string; input: string }
   emittedText: string
   /** The latest full input; it may replace what was streamed so far. */
   input: string
   /** The latest result; it may arrive before the terminal update. */
   result?: string
   inputClosed: boolean
+  /** The latest content, when it holds a picture. */
+  pictureResult?: PictureResult
 }
 
 export type UsageUpdateEvent = Extract<AcpRuntimeEvent, { type: 'status' }> & {
@@ -322,6 +326,7 @@ export class EventTranslator {
       state.toolName = agentTitle(event) ?? state.toolName
     }
 
+    if (event.content) state.pictureResult = toPictureResult(event.content)
     const input = toolInputText(event)
     if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
@@ -334,6 +339,8 @@ export class EventTranslator {
       parts.push(
         ...this.finalizeToolCall(callId, state, event.status === 'failed'),
       )
+    } else if (state.called || hasStarted(event)) {
+      parts.push(...this.callTool(callId, state))
     }
     return parts
   }
@@ -347,7 +354,8 @@ export class EventTranslator {
 
     // Deltas can only append. When the input is replaced rather than
     // extended, the final tool-call carries the new input instead.
-    if (!text.startsWith(state.emittedText)) return []
+    // The same goes for input that changes after the call was reported.
+    if (state.inputClosed || !text.startsWith(state.emittedText)) return []
     const delta = text.slice(state.emittedText.length)
     if (!delta) return []
 
@@ -355,11 +363,17 @@ export class EventTranslator {
     return [{ type: 'tool-input-delta', id: state.blockId, delta }]
   }
 
-  private finalizeToolCall(
+  /**
+   * Reports the call, which shows its step as running. Reporting it again
+   * replaces its name and input, so that happens only when one changed.
+   */
+  private callTool(
     callId: string,
     state: ToolCallState,
-    failed: boolean,
   ): LanguageModelV2StreamPart[] {
+    const { called, toolName, input } = state
+    if (called?.toolName === toolName && called.input === input) return []
+    state.called = { toolName, input }
     const parts: LanguageModelV2StreamPart[] = []
     if (!state.inputClosed) {
       parts.push({ type: 'tool-input-end', id: state.blockId })
@@ -368,8 +382,8 @@ export class EventTranslator {
     parts.push({
       type: 'tool-call',
       toolCallId: callId,
-      toolName: state.toolName,
-      input: asJsonInput(state.input),
+      toolName,
+      input: asJsonInput(input),
       providerExecuted: true,
       // The agent ran this tool itself; the AI SDK has no definition for it.
       // Without `dynamic` it reported every call as a failed, unknown tool
@@ -378,6 +392,15 @@ export class EventTranslator {
       // the AI SDK's v2 adapter passes it through unchanged.
       dynamic: true,
     } as LanguageModelV2StreamPart)
+    return parts
+  }
+
+  private finalizeToolCall(
+    callId: string,
+    state: ToolCallState,
+    failed: boolean,
+  ): LanguageModelV2StreamPart[] {
+    const parts = this.callTool(callId, state)
     parts.push({
       type: 'tool-result',
       toolCallId: callId,
@@ -386,6 +409,10 @@ export class EventTranslator {
       // what the tool returned.
       result: state.result || (failed ? NO_ERROR_DETAILS : ''),
       ...(failed ? { isError: true } : {}),
+      // Errors are shown as text, so a failed call keeps the text result.
+      ...(!failed && state.pictureResult
+        ? { result: state.pictureResult }
+        : {}),
     })
     this.toolCalls.delete(callId)
     this.finishedToolCalls.add(callId)
@@ -530,6 +557,36 @@ function toolContentText(content: ToolCallContents): string {
 
 function isTerminalToolStatus(status: string | undefined): boolean {
   return status === 'completed' || status === 'failed'
+}
+
+/**
+ * Whether an unfinished call is running. Not every agent says so: Claude Code
+ * keeps a call `pending` until its result, but sends the input before it
+ * starts. A pending call without input is still being written.
+ */
+function hasStarted(event: ToolCallEvent): boolean {
+  return event.status === 'in_progress' || !isEmptyValue(event.rawInput)
+}
+
+type ToolContent = NonNullable<ToolCallEvent['content']>
+
+/** The shape of an MCP tool result. */
+interface PictureResult {
+  content: unknown[]
+}
+
+/**
+ * The content of a tool call as MCP blocks, when it holds a picture. The chat
+ * reads pictures from this shape: the run timeline shows them, and older ones
+ * are dropped from memory. rawOutput has them in the agent's own format.
+ */
+function toPictureResult(content: ToolContent): PictureResult | undefined {
+  const blocks = content.map((item) =>
+    item.type === 'content' ? item.content : item,
+  )
+  return blocks.some((block) => block.type === 'image')
+    ? { content: blocks }
+    : undefined
 }
 
 function mapFinishReason(

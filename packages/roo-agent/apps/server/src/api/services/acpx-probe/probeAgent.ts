@@ -12,6 +12,10 @@ import { readEnv } from '@roo/shared/env/roo-env'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
 import {
+  describeStartFailure,
+  knownStartFailure,
+} from '../../../lib/agents/acp/start-failure'
+import {
   prepareAcpSpawnCommand,
   resolveAcpSpawnCommand,
 } from '../../../lib/agents/host-acp/launcher'
@@ -133,7 +137,9 @@ export async function probeAcpAgent(
       timeoutMs,
       env: launcher.env,
     })
-    return signal?.aborted ? cancelledResult() : normalizeProbeResult(result)
+    return signal?.aborted
+      ? cancelledResult()
+      : normalizeProbeResult(result, cwd)
   } finally {
     signal?.removeEventListener('abort', onAbort)
     await pidFile?.dispose()
@@ -322,7 +328,53 @@ function splitCompoundModels(raw: AgentProbeResult['models']): CompoundSplit {
   return { models: Array.from(bareById.values()), efforts: ordered }
 }
 
-function normalizeProbeResult(r: AgentProbeResult): ServerAcpxProbeResult {
+/**
+ * Says in plain words why the agent did not start. The pid wrapper and `env`
+ * start it, so the error itself blames those. What the agent printed is only
+ * read to pick the sentence: it can hold keys.
+ */
+function describeProbeError(
+  error: NonNullable<AgentProbeResult['error']>,
+  cwd: string,
+): string {
+  const { code, message, stderr, acpError } = error
+  // Neither says anything about the command, the folder or the sign-in.
+  if (code === 'protocol_mismatch' || code.endsWith('_timeout')) return message
+  const context = {
+    agentName: 'The agent',
+    workingDirectory: cwd,
+    retry: 'try again',
+  }
+  if (acpError) return knownStartFailure({ acp: acpError }, context) ?? message
+  const notFound = code === 'spawn_failed' && message.includes('ENOENT')
+  return describeStartFailure(
+    {
+      message: stderr,
+      detailCode: notFound
+        ? 'AGENT_SPAWN_ENOENT'
+        : code !== 'spawn_failed' && 'AGENT_STARTUP_FAILED',
+      exitCode: probeExitCode(message, stderr),
+    },
+    context,
+  )
+}
+
+/**
+ * acp-probe gives the exit code only in its message, and not at all when the
+ * output closes just before the exit is seen. `env` then still said why.
+ */
+function probeExitCode(message: string, stderr = ''): number | undefined {
+  const code = /^Agent exited \(code=(\d+)/.exec(message)?.[1]
+  if (code) return Number(code)
+  if (/^env: .*: No such file or directory$/m.test(stderr)) return 127
+  if (/^env: .*: Permission denied$/m.test(stderr)) return 126
+  return undefined
+}
+
+function normalizeProbeResult(
+  r: AgentProbeResult,
+  cwd: string,
+): ServerAcpxProbeResult {
   const modelOption = r.configOptions.find((o) => o.id === 'model')
   const pickerOptions =
     modelOption?.type === 'select' ? modelOption.options : undefined
@@ -368,7 +420,7 @@ function normalizeProbeResult(r: AgentProbeResult): ServerAcpxProbeResult {
     error: r.error
       ? {
           code: r.error.code,
-          message: r.error.message,
+          message: describeProbeError(r.error, cwd),
           acpErrorCode: r.error.acpError?.code,
         }
       : undefined,

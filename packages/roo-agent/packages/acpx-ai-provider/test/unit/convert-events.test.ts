@@ -276,6 +276,101 @@ describe('tool_call — pending and in_progress', () => {
   })
 })
 
+describe('tool_call — a call that is still running', () => {
+  /** The `tool-call` inputs, which move a step from "preparing" to "running". */
+  const calls = (parts: LanguageModelV2StreamPart[]) =>
+    parts.flatMap((p) => (p.type === 'tool-call' ? [p.input] : []))
+  const types = (parts: LanguageModelV2StreamPart[]) => parts.map((p) => p.type)
+  const command = { command: 'sleep 9' }
+
+  test('is reported as soon as the agent says it is in progress', () => {
+    const t = newTranslator()
+    // Codex reports a command this way.
+    const started = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'sleep 9',
+        status: 'in_progress',
+        tag: 'tool_call',
+        rawInput: command,
+      }),
+    ])
+    expect(types(started)).toEqual([
+      'tool-input-start',
+      'tool-input-delta',
+      'tool-input-end',
+      'tool-call',
+    ])
+    expect(calls(started)).toEqual(['{"command":"sleep 9"}'])
+
+    // Output that arrives meanwhile does not report the call again.
+    const update = {
+      toolCallId: 't1',
+      title: 'tool call',
+      tag: 'tool_call_update' as const,
+    }
+    expect(
+      feed(t, [tool({ ...update, status: 'in_progress', text: 'line 1' })]),
+    ).toEqual([])
+    const ended = feed(t, [
+      tool({ ...update, status: 'completed', rawOutput: 'done' }),
+    ])
+    expect(types(ended)).toEqual(['tool-result'])
+  })
+
+  test('is reported once its input arrives when the agent never says so', () => {
+    const t = newTranslator()
+    const update = (rawInput: unknown) =>
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        tag: 'tool_call_update',
+        rawInput,
+      })
+    // Claude Code keeps a call pending until its result.
+    const pending = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        tag: 'tool_call',
+        rawInput: {},
+      }),
+    ])
+    expect(types(pending)).toEqual(['tool-input-start'])
+    expect(calls(feed(t, [update(command)]))).toEqual(['{"command":"sleep 9"}'])
+    // It sends long inputs field by field: the last one is the complete one.
+    const more = feed(t, [update({ ...command, timeout: 1 })])
+    expect(types(more)).toEqual(['tool-call'])
+    expect(calls(more)).toEqual(['{"command":"sleep 9","timeout":1}'])
+
+    const ended = feed(t, [
+      tool({
+        toolCallId: 't1',
+        title: 'tool call',
+        status: 'completed',
+        tag: 'tool_call_update',
+        rawOutput: 'done',
+      }),
+    ])
+    expect(types(ended)).toEqual(['tool-result'])
+  })
+
+  test('is not reported while its input has not arrived', () => {
+    const t = newTranslator()
+    const parts = feed(t, [
+      tool({ toolCallId: 't1', title: 'Terminal', status: 'pending' }),
+      tool({
+        toolCallId: 't1',
+        title: 'Terminal',
+        status: 'pending',
+        rawInput: {},
+      }),
+    ])
+    expect(calls(parts)).toEqual([])
+  })
+})
+
 describe('tool_call — acpx display summaries', () => {
   // acpx 0.19 sets `text` to a display line, "<title> (<status>): <detail>",
   // and forwards the agent's real input and output as rawInput / rawOutput.
@@ -416,6 +511,65 @@ describe('tool_call — acpx display summaries', () => {
       result: unknown
     }
     expect(result.result).toBe('{"output":"ok (click)"}')
+  })
+
+  // Claude Code reports a screenshot in its own format in rawOutput, and as
+  // ACP blocks in content.
+  const screenshotEvent = (status: string) =>
+    acpx({
+      toolCallId: 't1',
+      title: 'mcp__roo__screenshot',
+      status,
+      tag: 'tool_call_update',
+      text: `mcp__roo__screenshot (${status}): Saved`,
+      rawOutput: [
+        { type: 'text', text: 'Saved' },
+        {
+          type: 'image',
+          source: { type: 'base64', media_type: 'image/png', data: 'AAAA' },
+        },
+      ],
+      content: [
+        { type: 'content', content: { type: 'text', text: 'Saved' } },
+        {
+          type: 'content',
+          content: { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        },
+      ],
+    })
+
+  test('a result with a picture keeps its content blocks', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('completed')])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: {
+        content: [
+          { type: 'text', text: 'Saved' },
+          { type: 'image', data: 'AAAA', mimeType: 'image/png' },
+        ],
+      },
+    })
+  })
+
+  test('a picture sent before the call completes is kept', () => {
+    const parts = feed(newTranslator(), [
+      screenshotEvent('in_progress'),
+      acpx({ toolCallId: 't1', status: 'completed', tag: 'tool_call_update' }),
+    ])
+    const result = parts.find((p) => p.type === 'tool-result')
+    expect(result).toMatchObject({
+      result: { content: [{ type: 'text' }, { type: 'image', data: 'AAAA' }] },
+    })
+  })
+
+  test('a failed result with a picture stays text, as errors are', () => {
+    const parts = feed(newTranslator(), [screenshotEvent('failed')])
+    const result = parts.find((p) => p.type === 'tool-result') as {
+      result: unknown
+      isError?: boolean
+    }
+    expect(result.isError).toBe(true)
+    expect(typeof result.result).toBe('string')
   })
 })
 

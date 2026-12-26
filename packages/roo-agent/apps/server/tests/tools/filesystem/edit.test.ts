@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -67,6 +68,47 @@ describe('filesystem_edit', () => {
         'ONE\nTWO\nTHREE\n',
       )
     }
+  })
+
+  it('leaves out the calls still waiting when the user presses Stop', async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const write = createWriteTool(tmpDir) as any
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const edit = createEditTool(tmpDir) as any
+    const stop = new AbortController()
+    const options = { abortSignal: stop.signal }
+    await writeFile(join(tmpDir, 'test.ts'), 'one\ntwo\n')
+
+    const first = edit.execute(
+      { path: 'test.ts', old_string: 'one', new_string: 'ONE' },
+      options,
+    )
+    const waiting = [
+      edit.execute(
+        { path: 'test.ts', old_string: 'two', new_string: 'TWO' },
+        options,
+      ),
+      write.execute({ path: 'new.txt', content: 'new' }, options),
+    ]
+    // The first call has its turn now, the others wait for it.
+    await Promise.resolve()
+    stop.abort()
+
+    expect((await first).isError).toBeUndefined()
+    for (const result of await Promise.all(waiting)) {
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('stopped by the user')
+    }
+    expect(await readFile(join(tmpDir, 'test.ts'), 'utf-8')).toBe('ONE\ntwo\n')
+    expect(existsSync(join(tmpDir, 'new.txt'))).toBe(false)
+
+    // A call of the next message is not held up or refused.
+    const next = await exec({
+      path: 'test.ts',
+      old_string: 'two',
+      new_string: 'TWO',
+    })
+    expect(next.isError).toBeUndefined()
   })
 
   it('refuses an empty old_string instead of searching forever', async () => {

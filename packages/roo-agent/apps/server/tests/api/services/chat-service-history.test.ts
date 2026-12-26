@@ -241,7 +241,13 @@ function fixture(
         }
         return structuredClone(rows.get(id)) ?? null
       },
+      getAccessMode: async (id: string) => {
+        const row = rows.get(id)
+        return row && (row.accessMode ?? null)
+      },
+      setAccessMode: async (id: string) => rows.has(id),
       save: async (input: SaveConversationInput) => {
+        if (savesFail) throw new Error('database or disk is full')
         const kept = new Set([
           ...input.messages.map((each) => each.id),
           ...(input.removes ?? []),
@@ -350,6 +356,8 @@ let readFails = false
 /** The same for some reads only, by their number. */
 let failsRead: (read: number) => boolean = () => false
 let reads = 0
+/** Makes saving a conversation fail. */
+let savesFail = false
 /** Makes reading the records of interrupted runs fail. */
 let recordsFail = false
 /** Makes removing the record of the next run that ends fail once. */
@@ -393,6 +401,7 @@ beforeEach(() => {
   readFails = false
   failsRead = () => false
   reads = 0
+  savesFail = false
   readsToFail = 0
   recordsFail = false
   finishFails = false
@@ -2270,6 +2279,70 @@ const SAVED = [
   'assistant: Booked',
 ]
 
+describe('a message that could not be saved', () => {
+  for (const [first, second] of [
+    ['native', 'acp'],
+    ['acp', 'native'],
+  ] as const) {
+    for (const how of ['answered', 'stopped', 'failed']) {
+      it(`is in the chat once another agent goes on (${first}, ${how})`, async () => {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        f.rows.set(id, savedRow(first, id))
+        await sendTo(f, first, id, 'hello')
+        const before = transcript(f.rows.get(id))
+
+        savesFail = true
+        if (how === 'failed') {
+          script = () => [{ type: 'error', error: new Error('no') }]
+          acpOutcome = { error: 'no' }
+        }
+        if (how === 'stopped') {
+          nativeHold = true
+          script = () => []
+          acpOutcome = { hold: true }
+        }
+        const sent = sendTo(f, first, id, 'MINE')
+        if (how === 'stopped') {
+          await Bun.sleep(20)
+          await f.service.stop(id)
+        }
+        await sent
+        // Longer than the save is tried again.
+        await Bun.sleep(150)
+        expect(transcript(f.rows.get(id))).toEqual(before)
+        savesFail = false
+        nativeHold = false
+        script = () => reply('ok')
+        acpOutcome = { text: 'ok' }
+
+        await sendTo(f, second, id, 'NEXT')
+        const after = transcript(f.rows.get(id))
+        expect(after.slice(0, before.length + 1)).toEqual([
+          ...before,
+          'user: MINE',
+        ])
+        expect(after.slice(-2)).toEqual(['user: NEXT', 'assistant: ok'])
+        expect(after).toHaveLength(before.length + (how === 'answered' ? 4 : 3))
+        await sendTo(f, first, id, 'BACK')
+        expect(transcript(f.rows.get(id)).slice(0, -2)).toEqual(after)
+      })
+    }
+  }
+
+  it('does not come back when the user deleted the chat', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    savesFail = true
+    await sendTo(f, 'acp', id, 'MINE')
+    await f.service.deleteConversation(id)
+    await Bun.sleep(150)
+    savesFail = false
+    await sendTo(f, 'native', id, 'NEXT')
+    expect(transcript(f.rows.get(id))).toEqual(['user: NEXT', 'assistant: ok'])
+  })
+})
+
 describe('a saved conversation that can only sometimes be read', () => {
   const ends = {
     answers: () => {},
@@ -3340,6 +3413,55 @@ describe('a message that got no answer, told to its agent later', () => {
         expect([moment, f.records.size]).toEqual([moment, 0])
       }
     })
+  }
+
+  for (const restart of [false, true]) {
+    it(`still reaches its agent after another one answered something else${restart ? ' and a restart' : ''}`, async () => {
+      let f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, 'acp', id, 'hello')
+      await refused(f, id, 'FIRST', { messageId: 'm1' })
+      await sendTo(f, 'native', id, 'weather?')
+      expect(heard('native')).not.toContain('FIRST')
+      if (restart) f = again(f)
+      await sendTo(f, 'acp', id, 'thanks')
+      expect(count(heard('acp'), 'FIRST')).toBe(1)
+    })
+  }
+
+  for (const restart of [false, true]) {
+    for (const which of ['1', '2']) {
+      const when = restart ? ' after a restart' : ''
+      it(`is passed on to a model provider that Try again of message ${which} goes to${when}`, async () => {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        await sendTo(f, 'acp', id, 'hello')
+        await refused(f, id, 'FIRST', { messageId: 'm1' })
+        await refused(f, id, 'SECOND', { messageId: 'm2' })
+        if (restart) f = again(f)
+        await sendTo(f, 'native', id, which === '1' ? 'FIRST' : 'SECOND', {
+          messageId: `m${which}`,
+          retry: true,
+        })
+        expect(heard('native')).toMatch(/FIRST.*SECOND/)
+        expect(count(heard('native'), 'FIRST')).toBe(1)
+        expect(count(heard('native'), 'SECOND')).toBe(1)
+        const all = transcript(f.rows.get(id))
+        expect(all.slice(-3)).toEqual([
+          'user: FIRST',
+          'user: SECOND',
+          expect.stringContaining('assistant: '),
+        ])
+        expect(all).toHaveLength(5)
+
+        // Neither of them has the work done again.
+        await sendTo(f, 'native', id, 'weather?')
+        expect(heard('native')).not.toContain(REFUSED)
+        await sendTo(f, 'acp', id, 'thanks')
+        expect(heard('acp')).not.toMatch(/FIRST|SECOND/)
+        expect(transcript(f.rows.get(id)).slice(0, 5)).toEqual(all)
+      })
+    }
   }
 
   it('says of a refused message that was then stopped that it was', async () => {
