@@ -64,9 +64,13 @@ export async function readPageText(
   if (browserSession?.isConnected()) {
     let pageId: number | undefined
     try {
-      pageId = await browserSession.pages.newPage('about:blank', {
-        background: true,
-      })
+      const windowId = await signedInWindowId(browserSession)
+      if (windowId !== undefined) {
+        pageId = await browserSession.pages.newPage('about:blank', {
+          background: true,
+          windowId,
+        })
+      }
     } catch {
       pageId = undefined
     }
@@ -88,6 +92,20 @@ export async function readPageText(
     options.signal,
   )
   return { text, source: 'fetch' }
+}
+
+/**
+ * The normal window used last, passing over private ones: their tabs do not
+ * have the user's sign-ins. The browser gives only regular profiles a profile
+ * id, and lists the window used last first.
+ */
+async function signedInWindowId(
+  browserSession: BrowserSession,
+): Promise<number | undefined> {
+  const windows = await browserSession.windows.list()
+  return windows.find(
+    (window) => window.windowType === 'normal' && window.browserProfileId,
+  )?.windowId
 }
 
 async function readInBrowser(

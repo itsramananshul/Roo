@@ -59,11 +59,23 @@ describe('readPageText in the browser', () => {
   /** A browser whose tab ends up showing `href` with `text` after goto. */
   function browserShowing(href: string, text: string) {
     const closed: number[] = []
+    const openedIn: unknown[] = []
     const session = {
       isConnected: () => true,
+      windows: {
+        list: async () => [
+          // A private window, used last: it has no profile id.
+          { windowId: 2, windowType: 'normal', browserContextId: 'Default' },
+          { windowId: 3, windowType: 'popup', browserProfileId: 'P' },
+          { windowId: 1, windowType: 'normal', browserProfileId: 'P' },
+        ],
+      },
       nav: () => ({ goto: async () => ({ complete: true }) }),
       pages: {
-        newPage: async () => 7,
+        newPage: async (_url: string, opts: { windowId?: number }) => {
+          openedIn.push(opts.windowId)
+          return 7
+        },
         close: async (id: number) => {
           closed.push(id)
         },
@@ -84,7 +96,7 @@ describe('readPageText in the browser', () => {
         }),
       },
     } as unknown as BrowserSession
-    return { session, closed }
+    return { session, closed, openedIn }
   }
 
   it('reads the page the tab shows', async () => {
@@ -95,6 +107,12 @@ describe('readPageText in the browser', () => {
     })
     expect(result).toEqual({ text: 'Hello', source: 'browser' })
     expect(closed).toEqual([7])
+  })
+
+  it('opens its tab in a normal window when a private one was used last', async () => {
+    const { session, openedIn } = browserShowing('https://example.com/', 'Hi')
+    await readPageText({ url: 'https://example.com', browserSession: session })
+    expect(openedIn).toEqual([1])
   })
 
   it.each([
