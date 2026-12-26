@@ -32,6 +32,7 @@
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
+ * `FAKE_ACP_IMAGES=1` accepts pictures in prompts; without it, it does not.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -190,7 +191,12 @@ function handle(method: string): unknown {
     case 'initialize':
       return {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
+        agentCapabilities: {
+          loadSession: true,
+          ...(process.env.FAKE_ACP_IMAGES === '1'
+            ? { promptCapabilities: { image: true } }
+            : {}),
+        },
         authMethods: [],
       }
     case 'session/new':
@@ -240,6 +246,9 @@ process.stdin.on('data', (chunk: string) => {
           )
             ?.map((block) => block.text ?? '')
             .join(''),
+          images: (
+            message.params?.prompt as { type?: string }[] | undefined
+          )?.filter((block) => block.type === 'image').length,
         })}\n`,
       )
     }
