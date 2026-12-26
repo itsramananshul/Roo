@@ -14,6 +14,7 @@ const VIEW = { width: 1000, height: 800 }
 function fakePage(elements: Record<number, { top: number; height: number }>) {
   let scrollY = 0
   const log: string[] = []
+  const moves: string[] = []
   const at = (y: number) => {
     if (y < 0 || y >= VIEW.height) return 'outside'
     const hit = Object.entries(elements).find(
@@ -47,7 +48,8 @@ function fakePage(elements: Record<number, { top: number; height: number }>) {
     },
     Input: {
       dispatchMouseEvent: async (e: { type: string; y: number }) => {
-        if (e.type !== 'mouseMoved') log.push(`${e.type} ${at(e.y)}`)
+        if (e.type === 'mouseMoved') moves.push(at(e.y))
+        else log.push(`${e.type} ${at(e.y)}`)
       },
     },
   } as unknown as ProtocolApi
@@ -62,6 +64,7 @@ function fakePage(elements: Record<number, { top: number; height: number }>) {
   } as unknown as PageManager
   return {
     log,
+    moves,
     scrolled: () => scrollY,
     input: new Input(observer, pages, 1),
   }
@@ -81,6 +84,17 @@ describe('drag between elements a screen apart', () => {
       'mousePressed node 1',
       'mouseReleased node 2',
     ])
+  })
+})
+
+describe('drop on a target', () => {
+  it('moves over the target twice, as a page needs to accept the drop', async () => {
+    const page = fakePage({
+      1: { top: 10, height: 20 },
+      2: { top: 700, height: 20 },
+    })
+    await page.input.drag('e1', 'e2')
+    expect(page.moves.slice(-2)).toEqual(['node 2', 'node 2'])
   })
 })
 

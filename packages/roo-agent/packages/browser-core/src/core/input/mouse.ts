@@ -140,6 +140,16 @@ export async function dispatchDrag(
         })
       }
     }
+    // The first move onto a drop target only enters it (dragenter); the page
+    // accepts the drop on the next one (dragover). A target the steps reach
+    // last would refuse the drop without this.
+    await session.Input.dispatchMouseEvent({
+      type: 'mouseMoved',
+      x: end.x,
+      y: end.y,
+      button: 'left',
+      buttons: 1,
+    })
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',
       x: end.x,
