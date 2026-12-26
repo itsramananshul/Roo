@@ -18,6 +18,9 @@
 /** Sample rate of the PCM the page hands back; what speech engines expect. */
 export const PCM_SAMPLE_RATE = 16_000
 
+/** How long a player may take to start before its stream counts as stalled. */
+const PLAY_START_MS = 20_000
+
 /** Window keys for state that spans several evaluate calls. */
 const PCM_KEY = "Symbol.for('roo.video.pcm')"
 const RECORDER_KEY = "Symbol.for('roo.video.recorder')"
@@ -78,6 +81,21 @@ const MEDIA_PRELUDE = `
     state.v.loop = false;
     state.onEnd = () => { state.endTime ??= state.v.currentTime; };
     state.v.addEventListener('ended', state.onEnd);
+  };
+  // play() does not settle while no data arrives: true once it plays, false
+  // when it is still waiting after ms, an error when the page refuses.
+  const rooPlay = (el, ms) => Promise.race([
+    el.play().then(() => true),
+    new Promise((resolve) => setTimeout(() => resolve(false), ms)),
+  ]);
+  const rooPutBack = async (v, saved) => {
+    v.pause();
+    v.loop = saved.loop;
+    v.playbackRate = saved.playbackRate;
+    v.muted = saved.muted;
+    if (Number.isFinite(v.duration)) { v.currentTime = saved.currentTime; await rooWait(v, 'seeked', 10000); }
+    if (saved.paused) return true;
+    try { await rooPlay(v, 3000); return true; } catch { return false; }
   };
   const rooTime = (value) => Number.isFinite(value) ? value : (value === Infinity ? 'live' : null);
 `
@@ -500,6 +518,9 @@ export interface RecordStartResult {
  * buffer so the transcript can be timed against the video even if playback
  * stalls. The capture stream is kept per element: a second captureStream()
  * on an element that has ended carries silence in Chromium.
+ *
+ * The state is on the window from the start, so stopRecordingExpression() can
+ * end this script while it still waits for the player.
  */
 export function startRecordingExpression(input: {
   index: number
@@ -515,13 +536,26 @@ export function startRecordingExpression(input: {
     if (window[${RECORDER_KEY}]) return { ok: false, error: 'a recording is already running on this page' };
     if (v.mediaKeys) return { ok: false, fatal: true, error: 'the video is DRM-protected (Encrypted Media Extensions); browsers do not let pages capture its audio' };
     if (!v.captureStream) return { ok: false, fatal: true, error: 'this browser cannot capture media element audio' };
+    const state = { v, chunks: [], marks: [], samples: 0, collecting: false, peak: 0 };
+    window[${RECORDER_KEY}] = state;
+    const stopped = () => window[${RECORDER_KEY}] !== state;
+    const fail = async (error, fatal) => {
+      if (!stopped()) {
+        delete window[${RECORDER_KEY}];
+        if (state.context) state.context.close();
+        await rooPutBack(v, state.saved);
+      }
+      return { ok: false, fatal, error };
+    };
     if (v.readyState < 1) await rooWait(v, 'loadedmetadata', 10000);
-    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
+    if (stopped()) return fail('stopped');
+    state.saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
     let captures = window[${CAPTURE_KEY}];
     if (!captures) { captures = new WeakMap(); window[${CAPTURE_KEY}] = captures; }
     let stream = captures.get(v);
     if (!stream || stream.getAudioTracks().some((t) => t.readyState === 'ended')) {
       try { stream = v.captureStream(); } catch (error) {
+        delete window[${RECORDER_KEY}];
         return { ok: false, fatal: true, error: 'the page does not allow capturing this media (' + String((error && error.message) || error) + '); it is usually cross-origin' };
       }
       captures.set(v, stream);
@@ -530,22 +564,23 @@ export function startRecordingExpression(input: {
     v.muted = true;
     v.playbackRate = ${input.speed};
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    if (stopped()) return fail('stopped');
     const context = new AudioContext({ sampleRate: ${rate} });
+    state.context = context;
     try { await context.resume(); } catch {}
-    try { await v.play(); } catch (error) {
-      context.close();
-      v.muted = saved.muted; v.playbackRate = saved.playbackRate;
-      return { ok: false, error: 'the page refused to play the video: ' + String((error && error.message) || error) };
+    if (stopped()) return fail('stopped');
+    let playing = false;
+    try { playing = await rooPlay(v, ${PLAY_START_MS}); } catch (error) {
+      return fail('the page refused to play the video: ' + String((error && error.message) || error));
     }
+    if (!playing) return fail('the video did not start within ${PLAY_START_MS / 1000} s, no data is arriving');
     for (let i = 0; i < 100 && stream.getAudioTracks().length === 0; i++) await new Promise((r) => setTimeout(r, 30));
-    if (stream.getAudioTracks().length === 0) {
-      v.pause(); context.close();
-      v.muted = saved.muted; v.playbackRate = saved.playbackRate;
-      return { ok: false, fatal: true, error: 'the video has no audio track' };
-    }
+    if (stopped()) return fail('stopped');
+    if (stream.getAudioTracks().length === 0) return fail('the video has no audio track', true);
     const source = context.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
     const processor = context.createScriptProcessor(4096, 1, 1);
-    const state = { v, context, source, processor, saved, chunks: [], marks: [], samples: 0, collecting: false, peak: 0, lastTime: v.currentTime, stalledSince: 0 };
+    state.source = source;
+    state.processor = processor;
     processor.onaudioprocess = (event) => {
       if (!state.collecting || v.paused || v.seeking) return;
       if (state.endTime !== undefined && !v.ended) return;
@@ -563,10 +598,10 @@ export function startRecordingExpression(input: {
     };
     source.connect(processor);
     processor.connect(context.destination);
-    window[${RECORDER_KEY}] = state;
     // The audio track appears only once playback has started, so the first
     // moments were missed: go back to the start point, then collect.
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    if (stopped()) return fail('stopped');
     rooPlayOnce(state);
     state.collecting = true;
     return { ok: true };
@@ -607,12 +642,13 @@ export interface RecordStopResult {
  */
 export function stopRecordingExpression(): string {
   return `(async () => {
+    ${MEDIA_PRELUDE}
     const state = window[${RECORDER_KEY}];
     if (!state) return { samples: 0, marks: [], peak: 0, restored: false };
     delete window[${RECORDER_KEY}];
     const v = state.v;
     state.collecting = false;
-    v.pause();
+    if (state.saved) v.pause();
     try { state.processor.disconnect(); state.source.disconnect(); } catch {}
     try { await state.context.close(); } catch {}
     const pcm = new Int16Array(state.samples);
@@ -620,15 +656,7 @@ export function stopRecordingExpression(): string {
     for (const chunk of state.chunks) { pcm.set(chunk, offset); offset += chunk.length; }
     window[${PCM_KEY}] = pcm;
     v.removeEventListener('ended', state.onEnd);
-    v.loop = state.saved.loop;
-    v.playbackRate = state.saved.playbackRate;
-    v.muted = state.saved.muted;
-    if (Number.isFinite(v.duration)) {
-      v.currentTime = state.saved.currentTime;
-      await new Promise((resolve) => { const t = setTimeout(resolve, 10000); v.addEventListener('seeked', () => { clearTimeout(t); resolve(); }, { once: true }); });
-    }
-    let restored = true;
-    if (!state.saved.paused) { try { await v.play(); } catch { restored = false; } }
+    const restored = state.saved ? await rooPutBack(v, state.saved) : true;
     return { samples: state.samples, marks: state.marks, peak: state.peak, restored };
   })()`
 }
@@ -660,7 +688,8 @@ export interface ClipStartResult {
  * Starts recording [from, to) of the element to WebM with MediaRecorder:
  * captureStream() gives its decoded picture and sound, the element plays at
  * normal speed (muted: the capture is taken before the mute) and the
- * recorder keeps the chunks on the page until they are pulled.
+ * recorder keeps the chunks on the page until they are pulled. As for a sound
+ * recording, stopClipExpression() can end this script while it still waits.
  */
 export function startClipExpression(input: {
   index: number
@@ -675,13 +704,25 @@ export function startClipExpression(input: {
     if (window[${CLIP_KEY}]) return { ok: false, error: 'a clip is already being recorded on this page' };
     if (v.mediaKeys) return { ok: false, error: 'the video is DRM-protected (Encrypted Media Extensions); browsers do not let pages record it' };
     if (!v.captureStream || typeof MediaRecorder === 'undefined') return { ok: false, error: 'this browser cannot record media elements' };
+    const state = { v, chunks: [], to: ${input.to}, done: false, error: '' };
+    window[${CLIP_KEY}] = state;
+    const stopped = () => window[${CLIP_KEY}] !== state;
+    const fail = async (error) => {
+      if (!stopped()) {
+        delete window[${CLIP_KEY}];
+        await rooPutBack(v, state.saved);
+      }
+      return { ok: false, error };
+    };
     if (v.readyState < 1) await rooWait(v, 'loadedmetadata', 10000);
-    const saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
+    if (stopped()) return fail('stopped');
+    state.saved = { currentTime: Number.isFinite(v.currentTime) ? v.currentTime : 0, paused: v.paused, muted: v.muted, playbackRate: v.playbackRate, loop: v.loop };
     let captures = window[${CAPTURE_KEY}];
     if (!captures) { captures = new WeakMap(); window[${CAPTURE_KEY}] = captures; }
     let stream = captures.get(v);
     if (!stream || stream.getTracks().some((t) => t.readyState === 'ended')) {
       try { stream = v.captureStream(); } catch (error) {
+        delete window[${CLIP_KEY}];
         return { ok: false, error: 'the page does not allow recording this media (' + String((error && error.message) || error) + '); it is usually cross-origin' };
       }
       captures.set(v, stream);
@@ -690,28 +731,31 @@ export function startClipExpression(input: {
     v.muted = true;
     v.playbackRate = 1;
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
-    try { await v.play(); } catch (error) {
-      v.muted = saved.muted; v.playbackRate = saved.playbackRate;
-      return { ok: false, error: 'the page refused to play the video: ' + String((error && error.message) || error) };
+    if (stopped()) return fail('stopped');
+    let playing = false;
+    try { playing = await rooPlay(v, ${PLAY_START_MS}); } catch (error) {
+      return fail('the page refused to play the video: ' + String((error && error.message) || error));
     }
+    if (!playing) return fail('the video did not start within ${PLAY_START_MS / 1000} s, no data is arriving');
     for (let i = 0; i < 100 && stream.getTracks().length === 0; i++) await new Promise((r) => setTimeout(r, 30));
+    if (stopped()) return fail('stopped');
     const tracks = ${input.audioOnly} ? stream.getAudioTracks() : stream.getTracks();
-    if (tracks.length === 0) { v.pause(); v.muted = saved.muted; return { ok: false, error: ${input.audioOnly} ? 'the video has no audio track' : 'the element gives no picture or sound to record' }; }
+    if (tracks.length === 0) return fail(${input.audioOnly} ? 'the video has no audio track' : 'the element gives no picture or sound to record');
     const hasVideo = tracks.some((t) => t.kind === 'video');
     const types = hasVideo ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/webm;codecs=opus', 'audio/webm'];
     const mimeType = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
     // Restart from the start point now that the tracks exist, then record.
     v.pause();
     if (Number.isFinite(v.duration)) { v.currentTime = ${input.from}; await rooWait(v, 'seeked', 15000); }
+    if (stopped()) return fail('stopped');
     const recorder = new MediaRecorder(new MediaStream(tracks), { mimeType, videoBitsPerSecond: ${input.videoBitsPerSecond}, audioBitsPerSecond: 128000 });
-    const state = { v, recorder, saved, chunks: [], to: ${input.to}, done: false, error: '' };
+    state.recorder = recorder;
     recorder.ondataavailable = (event) => { if (event.data && event.data.size) state.chunks.push(event.data); };
     recorder.onerror = (event) => { state.error = String((event.error && event.error.message) || 'recorder error'); };
     recorder.onstop = () => { state.done = true; };
-    window[${CLIP_KEY}] = state;
     rooPlayOnce(state);
     recorder.start(1000);
-    try { await v.play(); } catch {}
+    try { await rooPlay(v, ${PLAY_START_MS}); } catch {}
     return { ok: true, mimeType: recorder.mimeType || mimeType };
   })()`
 }
@@ -745,28 +789,21 @@ export interface ClipStopResult {
 /** Stops the recorder, joins the chunks for pulling and puts the element back. */
 export function stopClipExpression(): string {
   return `(async () => {
+    ${MEDIA_PRELUDE}
     const state = window[${CLIP_KEY}];
     if (!state) return { bytes: 0, mimeType: '', restored: false };
     delete window[${CLIP_KEY}];
     const v = state.v;
-    if (state.recorder.state !== 'inactive') {
+    if (state.recorder && state.recorder.state !== 'inactive') {
       const stopped = new Promise((resolve) => { state.recorder.addEventListener('stop', resolve, { once: true }); setTimeout(resolve, 5000); });
       state.recorder.stop();
       await stopped;
     }
-    v.pause();
-    const blob = new Blob(state.chunks, { type: state.recorder.mimeType || 'video/webm' });
+    if (state.saved) v.pause();
+    const blob = new Blob(state.chunks, { type: (state.recorder && state.recorder.mimeType) || 'video/webm' });
     window[${CLIP_BYTES_KEY}] = new Uint8Array(await blob.arrayBuffer());
     v.removeEventListener('ended', state.onEnd);
-    v.loop = state.saved.loop;
-    v.playbackRate = state.saved.playbackRate;
-    v.muted = state.saved.muted;
-    if (Number.isFinite(v.duration)) {
-      v.currentTime = state.saved.currentTime;
-      await new Promise((resolve) => { const t = setTimeout(resolve, 10000); v.addEventListener('seeked', () => { clearTimeout(t); resolve(); }, { once: true }); });
-    }
-    let restored = true;
-    if (!state.saved.paused) { try { await v.play(); } catch { restored = false; } }
+    const restored = state.saved ? await rooPutBack(v, state.saved) : true;
     return { bytes: blob.size, mimeType: blob.type, restored, error: state.error || undefined };
   })()`
 }

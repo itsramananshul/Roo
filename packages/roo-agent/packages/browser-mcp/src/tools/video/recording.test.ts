@@ -24,6 +24,9 @@ class FakeVideo extends EventTarget {
   paused = true
   seeking = false
   textTracks = []
+  /** The stream has data. Without it play() and a seek wait, as in a browser. */
+  hasData = true
+  private onData: (() => void)[] = []
   private at = 0
   private readonly timer = setInterval(() => this.tick(), 10)
 
@@ -38,10 +41,10 @@ class FakeVideo extends EventTarget {
   set currentTime(value: number) {
     this.at = value
     this.ended = false
-    setTimeout(() => this.dispatchEvent(new Event('seeked')))
+    if (this.hasData) setTimeout(() => this.dispatchEvent(new Event('seeked')))
   }
   private tick(): void {
-    if (this.paused || this.ended) return
+    if (this.paused || this.ended || !this.hasData) return
     this.at += 0.01 * this.playbackRate
     if (this.at < LENGTH) return
     this.at = this.loop ? 0 : LENGTH
@@ -52,6 +55,13 @@ class FakeVideo extends EventTarget {
   }
   async play(): Promise<void> {
     this.paused = false
+    if (!this.hasData) {
+      await new Promise<void>((resolve) => this.onData.push(resolve))
+    }
+  }
+  dataArrives(): void {
+    this.hasData = true
+    for (const go of this.onData) go()
   }
   pause(): void {
     this.paused = true
@@ -90,8 +100,9 @@ class FakeAudioContext {
 }
 
 /** A page with one player that really runs the recording scripts. */
-function page(video: FakeVideo): ProtocolApi {
+function page(video: FakeVideo, clockSpeed = 1): ProtocolApi {
   const globals = {
+    setTimeout: (run: () => void, ms = 0) => setTimeout(run, ms / clockSpeed),
     window: {},
     document: {
       querySelectorAll: (selector: string) =>
@@ -191,4 +202,76 @@ describe.each([
     expect(clip.reached).toBe(LENGTH)
     expect(video.loop).toBe(!startsOverByItself)
   })
+})
+
+describe('recording a stream that stops loading', () => {
+  let video: FakeVideo
+  afterEach(() => video.dispose())
+
+  function setup(input: { signal?: AbortSignal; clockSpeed?: number } = {}) {
+    video = new FakeVideo(false)
+    video.hasData = false
+    const session = page(video, input.clockSpeed)
+    const ctx: ToolContext = {
+      session: {} as BrowserSession,
+      signal: input.signal,
+    }
+    const base = {
+      ctx,
+      session,
+      item: ITEM,
+      drive: async () => ({ session, item: ITEM }),
+      budget: startCallBudget(ctx),
+    }
+    return {
+      transcript: () =>
+        captureMediaAudio({
+          ...base,
+          from: 0,
+          to: null,
+          speed: 2,
+          notes: [],
+          format: SPEECH_PCM,
+        }),
+      clip: () => recordClip({ ...base, from: 0, to: LENGTH, audioOnly: true }),
+    }
+  }
+
+  /** Resolves when `work` hangs, so that the test fails instead of hanging. */
+  const withinSeconds = (work: Promise<unknown>) =>
+    Promise.race([work, Bun.sleep(3_000)])
+
+  function expectPutBack() {
+    expect(video).toMatchObject({
+      paused: true,
+      muted: false,
+      playbackRate: 1,
+      loop: true,
+    })
+  }
+
+  it.each(['transcript', 'clip'] as const)(
+    'ends the %s with an error and puts the player back',
+    async (what) => {
+      const work = setup({ clockSpeed: 200 })[what]()
+      await expect(withinSeconds(work)).rejects.toThrow('no data is arriving')
+      expectPutBack()
+    },
+  )
+
+  it.each(['transcript', 'clip'] as const)(
+    'lets Stop end the %s while the player still waits',
+    async (what) => {
+      const stop = new AbortController()
+      // Fast enough to be waiting in play() when Stop comes, not to give up.
+      const work = setup({ signal: stop.signal, clockSpeed: 100 })[what]()
+      setTimeout(() => stop.abort(), 250)
+      await expect(withinSeconds(work)).rejects.toThrow()
+      expectPutBack()
+      // Data that arrives later must not start the recording after all.
+      video.dataArrives()
+      await Bun.sleep(150)
+      expectPutBack()
+    },
+  )
 })
