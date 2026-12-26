@@ -38,3 +38,4 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
 - ACP `messageId` boundaries produce separate AI SDK text/reasoning blocks. Missing IDs continue the current block; a newly identified message separates preceding untagged text. Text is preserved verbatim, and generated block IDs avoid collisions across tools and text/reasoning transitions.
+- For the `codex` agent, text without a `messageId` is held until the turn goes on or ends. When the turn fails with it, it is only reported as the error: codex-acp sends a failure as message text and as the error. An error that only says "Internal error" takes the held text as its message.
