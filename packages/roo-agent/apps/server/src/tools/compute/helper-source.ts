@@ -276,10 +276,17 @@ def _parse_relation(text, names=()):
     return _parse(text, names)
 
 
+# What an equation says is zero. solve reads an expression without = as one
+# that is set to 0.
+def _difference(rel):
+    sympy = _sympy()[0]
+    return rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel
+
+
 # Whether the two sides of an equation differ at a sample point.
 def _differs(rel):
     sympy = _sympy()[0]
-    difference = rel.lhs - rel.rhs
+    difference = _difference(rel)
     letters = sorted(difference.free_symbols, key=str)
     # A negative one too: sqrt(x^2) = x holds for positive numbers only.
     for sign in (1, -1):
@@ -296,14 +303,14 @@ def _differs(rel):
 # simplify can take minutes on a long equation.
 def _always_true(rel):
     sympy = _sympy()[0]
-    if not isinstance(rel, sympy.Eq):
+    if not isinstance(rel, (sympy.Eq, sympy.Expr)):
         return rel is sympy.true
-    return not _differs(rel) and sympy.simplify(rel.lhs - rel.rhs) == 0
+    return not _differs(rel) and sympy.simplify(_difference(rel)) == 0
 
 
 def _holds(rel, values):
     sympy = _sympy()[0]
-    difference = (rel.lhs - rel.rhs if isinstance(rel, sympy.Eq) else rel).subs(values)
+    difference = _difference(rel).subs(values)
     # Letters without a value may be anything; a number each will do here.
     point = {s: sympy.Rational(613 + 97 * n, 1009) for n, s in enumerate(sorted(difference.free_symbols, key=str))}
     return bool(abs(sympy.N(difference.subs(point), 30)) < 1e-9)
