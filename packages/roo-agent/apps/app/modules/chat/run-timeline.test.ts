@@ -243,4 +243,13 @@ describe('extractCacheNote', () => {
     ).toBeUndefined()
     expect(extractCacheNote(undefined)).toBeUndefined()
   })
+
+  it('reads a chat with messages of an older version, without parts', () => {
+    const old = [
+      { id: 'u', role: 'user' },
+      { id: 'a', role: 'assistant' },
+    ] as unknown as UIMessage[]
+    const [turn] = buildRunTimeline(old, old)
+    expect(turn).toMatchObject({ promptText: '', entries: [] })
+  })
 })
