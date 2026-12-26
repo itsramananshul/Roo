@@ -258,7 +258,7 @@ export async function* walkFiles(
       const canonical = await realpath(fullPath).catch(() => null)
       if (!canonical) {
         // Links stay unreported: where they lead is unknown, maybe outside.
-        if (onUnreadable && (await isRegularFile(fullPath))) {
+        if (onUnreadable && (await isFileInside(root, dir, entry.name))) {
           onUnreadable(relative(baseDir, fullPath))
         }
         continue
@@ -272,12 +272,23 @@ export async function* walkFiles(
   }
 }
 
-/** False for links, and for files that are gone by now. */
-async function isRegularFile(path: string): Promise<boolean> {
-  return await lstat(path).then(
-    (info) => info.isFile(),
-    () => false,
-  )
+/**
+ * Whether `name` in `dir` is a file, not a link, and `dir` still leads into
+ * `root`. False when that cannot be checked.
+ */
+async function isFileInside(
+  root: string,
+  dir: string,
+  name: string,
+): Promise<boolean> {
+  try {
+    const folder = await realpath(dir)
+    if (!isPathInside(root, folder)) return false
+    const info = await lstat(join(folder, name))
+    return info.isFile() && (await realpath(folder)) === folder
+  } catch {
+    return false
+  }
 }
 
 export function toModelOutput({
