@@ -5,17 +5,32 @@
  *
  * What a CLI agent's permission request (ACP session/request_permission)
  * means to the user: whether it needs a question at all, and its words.
+ *
+ * Agents say in different places what they want: OpenCode sends an empty
+ * input with some requests and Codex names files only in the report it made
+ * just before. So both are read together, and an answer is remembered only
+ * for what the card could show.
  */
 
 import type { AcpPermissionRequest, AcpxToolCall } from '@roo/acpx-ai-provider'
-import { MAX_ASK_QUESTION_CHARS } from '../../ask-user/ask-user-broker'
 import { ROO_MCP_SERVER_NAME } from '../../mcp-manager/manager'
+import { agentRulesIn, realTarget } from './agent-rule-files'
+import { describeFiles, fileSteps, hasDiff } from './permission-files'
+import {
+  isRecord,
+  key,
+  oneLine,
+  readable,
+  text,
+  texts,
+} from './permission-values'
 
 export interface PermissionQuestion {
   text: string
   /**
    * What the answer holds for until the run ends. Empty when the agent did
-   * not say what it wants to do: such an answer counts for that request only.
+   * not say what it wants to do, or when it wants to change what agents may
+   * do: such an answer counts for that request only.
    */
   covers: readonly string[]
 }
@@ -27,7 +42,8 @@ interface RequestedCall {
   kind?: string
   title?: string
   input: Record<string, unknown>
-  paths: string[]
+  locations: readonly unknown[]
+  content: readonly unknown[]
   /** Text the agent put on the request, such as why it asks. */
   notes: string[]
   /** The tool server that serves the tool, if one does. */
@@ -39,6 +55,30 @@ const UNTIL = 'until this reply is finished'
 /** Looking at something, or the agent's own notes: nothing is changed. */
 const READING_KINDS = new Set(['read', 'search', 'think'])
 
+const FILE_KINDS = new Set(['edit', 'delete', 'move'])
+const CHANGING_KINDS = new Set([...FILE_KINDS, 'execute'])
+
+/** Input that only a command or a change has, whatever the call says it is. */
+const CHANGING_INPUT = [
+  'command',
+  'cmd',
+  'script',
+  'content',
+  'contents',
+  'new_string',
+  'newString',
+  'new_source',
+  'edits',
+  'patch',
+  'patchText',
+  'diff',
+]
+
+/** How long to wait for the report of a call the request says nothing about. */
+const REPORT_WAIT_MS = 1_000
+/** The same where only details, such as the folder, may be missing. */
+const DETAILS_WAIT_MS = 100
+
 /**
  * The question for a request, or undefined when it needs none: it only reads,
  * or it is one of Roo's own tools, which follow the access mode themselves.
@@ -49,22 +89,43 @@ export function permissionQuestion(
 ): PermissionQuestion | undefined {
   const call = requestedCall(request, reported)
   if (needsNoQuestion(call)) return undefined
-  const { ask, lines = [], detail = '', covers } = wording(call)
+  const { ask, again, lines = [], detail, covers, rules } = wording(call)
   const onlyForGood = !request.options.some(({ kind }) => kind === 'allow_once')
-  const intro = [
-    ask,
+  const parts = [
+    // What is not remembered must not be promised either.
+    again && covers.length > 0 && !rules ? `${ask} ${again} ${UNTIL}.` : ask,
     ...(onlyForGood
       ? ['The agent cannot be allowed just once: a yes counts from now on.']
       : []),
+    ...(rules
+      ? [
+          `Careful: ${oneLine(rules)} decides what agents may do, so this can switch off questions like this one. A yes counts for this one time only.`,
+        ]
+      : []),
     ...lines,
-  ].join('\n')
-  return { text: withDetail(intro, detail), covers }
+    ...(detail ? [readable(detail)] : []),
+  ]
+  return { text: parts.join('\n'), covers: rules ? [] : covers }
 }
 
-/** Whether Roo needs more than the request itself to say what it is about. */
-export function isUnexplained(request: AcpPermissionRequest['raw']): boolean {
-  const { rawInput, locations } = request.toolCall
-  return !isRecord(rawInput) && !locations?.length
+/**
+ * How long to wait for the agent's report of the call before asking without
+ * it. The report is sent before the request, but handled beside it.
+ */
+export function reportWaitMs(
+  request: AcpPermissionRequest['raw'],
+  reported: AcpxToolCall | undefined,
+): number {
+  const { toolCall } = request
+  if (needsNoQuestion(requestedCall(request, reported))) return 0
+  if (
+    hasEntries(reported?.rawInput) ||
+    reported?.locations?.length ||
+    listOf(reported?.content).length > 0
+  ) {
+    return 0
+  }
+  return hasEntries(toolCall.rawInput) ? DETAILS_WAIT_MS : REPORT_WAIT_MS
 }
 
 function requestedCall(
@@ -72,48 +133,42 @@ function requestedCall(
   reported: AcpxToolCall | undefined,
 ): RequestedCall {
   const { toolCall } = request
-  const input = isRecord(toolCall.rawInput)
-    ? toolCall.rawInput
-    : isRecord(reported?.rawInput)
-      ? reported.rawInput
-      : {}
-  const locations = toolCall.locations?.length
-    ? toolCall.locations
-    : reported?.locations
-  const content: unknown = toolCall.content?.length
-    ? toolCall.content
-    : reported?.content
-  const paths = new Set<string>()
-  const notes: string[] = []
-  for (const location of Array.isArray(locations) ? locations : []) {
-    const path = text((location as { path?: unknown }).path)
-    if (path) paths.add(path)
-  }
-  for (const item of Array.isArray(content) ? content : []) {
-    if (!isRecord(item)) continue
-    const path = item.type === 'diff' ? text(item.path) : undefined
-    if (path) paths.add(path)
-    const note =
-      item.type === 'content' && isRecord(item.content)
-        ? text(item.content.text)
-        : undefined
-    if (note) notes.push(note)
-  }
-  if (paths.size === 0) {
-    const path =
-      text(input.file_path) ?? text(input.filePath) ?? text(input.path)
-    if (path) paths.add(path)
+  const input = {
+    ...(isRecord(reported?.rawInput) ? reported.rawInput : {}),
+    ...(isRecord(toolCall.rawInput) ? toolCall.rawInput : {}),
   }
   const name = text(toolCall.name)
+  const content = listOf(toolCall.content)
   return {
     name,
-    kind: toolCall.kind ?? reported?.kind,
+    kind: kindOf(name, toolCall.kind, reported?.kind),
     title: text(toolCall.title) ?? text(reported?.title),
     input,
-    paths: [...paths],
-    notes,
+    locations: [...listOf(toolCall.locations), ...listOf(reported?.locations)],
+    content: [...content, ...listOf(reported?.content)],
+    notes: (content.length > 0 ? content : listOf(reported?.content)).flatMap(
+      (item) =>
+        isRecord(item) && item.type === 'content' && isRecord(item.content)
+          ? texts([item.content.text])
+          : [],
+    ),
     toolServer: toolServerOf(request, name, input),
   }
+}
+
+/** Of what the request and the report call it, the one that changes more. */
+function kindOf(
+  name: string | undefined,
+  requested: string | null | undefined,
+  reported: string | null | undefined,
+): string | undefined {
+  if (name === 'NotebookEdit') return 'edit'
+  const kinds = [requested, reported].filter((kind) => typeof kind === 'string')
+  return (
+    kinds.find((kind) => CHANGING_KINDS.has(kind)) ??
+    kinds.find((kind) => kind !== 'other') ??
+    kinds[0]
+  )
 }
 
 /**
@@ -145,62 +200,60 @@ function toolServerOf(
   return { server: real ?? (unsure ? `${server}__` : server), tool }
 }
 
-function needsNoQuestion({
-  name,
-  kind,
-  input,
-  toolServer,
-}: RequestedCall): boolean {
+function needsNoQuestion(call: RequestedCall): boolean {
+  const { name, kind, input, content, toolServer } = call
   if (toolServer) return toolServer.server === ROO_MCP_SERVER_NAME
+  if (hasDiff(content) || CHANGING_INPUT.some((field) => field in input)) {
+    return false
+  }
   if (name === 'EnterPlanMode') return true
-  // A tool server's page is for the user to open, not for the agent to read.
-  if (kind === 'fetch') return input.serverName === undefined
+  if (kind === 'fetch') {
+    // A tool server's page is for the user to open, not for the agent to read.
+    if (input.serverName !== undefined) return false
+    const method = text(input.method)?.toUpperCase() ?? 'GET'
+    return (
+      (method === 'GET' || method === 'HEAD') &&
+      input.body === undefined &&
+      input.data === undefined
+    )
+  }
   return kind !== undefined && READING_KINDS.has(kind)
 }
 
 interface Wording {
   ask: string
+  /** What a yes also allows until the reply is finished; UNTIL is added. */
+  again?: string
   /** Roo's own additions, above the agent's words so these cannot fake them. */
   lines?: string[]
   detail?: string
   covers: string[]
+  /** The file that decides what agents may do, if this touches one. */
+  rules?: string
 }
 
 function wording(call: RequestedCall): Wording {
   const { name, kind, input, toolServer } = call
   if (toolServer) return toolWording(call, toolServer)
-  if (kind === 'edit' || kind === 'delete' || kind === 'move') {
-    return filesWording(kind === 'edit' ? 'change' : kind, call.paths)
-  }
+  const command = commandOf(input)
   const address =
     name === 'SandboxNetworkAccess'
       ? text(input.host)
       : kind === 'execute'
         ? text(input.url)
         : undefined
-  const command = commandOf(input)
   if (address) {
     return {
-      ask: `May the agent connect to this address? It can then reach it ${UNTIL}.`,
+      ask: 'May the agent connect to this address?',
+      again: 'It can then reach it',
       lines: [oneLine(address), ...(command ? ['For this command:'] : [])],
       detail: command,
       covers: [key('address', address)],
     }
   }
-  if (command) {
-    const { description: _changes, ...same } = input
-    const folder = text(input.cwd)
-    return {
-      ask: `May the agent run this command on your computer? It can then run the same command again ${UNTIL}.`,
-      lines: [
-        ...(folder ? [`In the folder ${oneLine(folder)}`] : []),
-        ...(isRecord(input.additionalPermissions)
-          ? [`It also gets access to: ${accessOf(call)}`]
-          : []),
-      ],
-      detail: command,
-      covers: [key('command', same)],
-    }
+  if (command) return commandWording(call, command)
+  if (FILE_KINDS.has(kind ?? '') || hasDiff(call.content)) {
+    return filesWording(call)
   }
   if (name === 'ExitPlanMode') {
     return {
@@ -209,19 +262,95 @@ function wording(call: RequestedCall): Wording {
       covers: [],
     }
   }
-  const about = [call.title, ...call.notes, ...call.paths.map(oneLine)]
-    .filter((line) => line !== undefined)
-    .join('\n')
-  return about
-    ? {
-        ask: `May the agent do this? It can then do the same again ${UNTIL}.`,
-        detail: about,
-        covers: [key('other', [name, about, input])],
-      }
-    : {
-        ask: 'The agent asks for permission, but does not say for what. Allow it?',
-        covers: [],
-      }
+  if (name === 'request_permissions' && isRecord(input.permissions)) {
+    return {
+      ask: `May the agent have more access ${UNTIL}?`,
+      lines: accessLines(input.permissions),
+      covers: [key('access', input.permissions)],
+      rules: agentRulesIn(JSON.stringify(input.permissions)),
+    }
+  }
+  return otherWording(call)
+}
+
+function commandWording({ input }: RequestedCall, command: string): Wording {
+  const {
+    command: _command,
+    cmd: _cmd,
+    cwd,
+    workdir,
+    // Words about the command, and OpenCode's list of folders it reaches.
+    description: _description,
+    timeout: _timeout,
+    directories,
+    patterns: _patterns,
+    ...flags
+  } = input
+  const folder = text(cwd) ?? text(workdir)
+  const outside = texts(directories)
+  const same = [command, folder, flags]
+  const access = input.additionalPermissions
+  return {
+    ask: 'May the agent run this command on your computer?',
+    again: 'It can then run the same command again',
+    lines: [
+      ...(folder ? [`In the folder ${oneLine(folder)}`] : []),
+      ...(outside.length > 0
+        ? [`It also reaches ${outside.map(oneLine).join(', ')}`]
+        : []),
+      ...(input.dangerouslyDisableSandbox === true
+        ? ["Without the agent's own protection (its sandbox)"]
+        : []),
+      ...(isRecord(access)
+        ? ['It also gets this access:', ...accessLines(access)]
+        : []),
+    ],
+    detail: command,
+    // OpenCode asks for the folders and then for the command: one card.
+    covers: [
+      key('command', same),
+      ...(outside.length > 0 ? [key('folders', [same, outside])] : []),
+    ],
+    rules:
+      agentRulesIn(command) ??
+      [folder ?? '', ...outside].map(agentRulesIn).find(Boolean),
+  }
+}
+
+function filesWording(call: RequestedCall): Wording {
+  const steps = fileSteps(call)
+  const actions = new Set(steps.map(({ action }) => action))
+  const [only] = actions
+  const verb =
+    actions.size === 1 && only !== 'unsure'
+      ? only
+      : call.kind === 'delete' || call.kind === 'move'
+        ? call.kind
+        : actions.has('delete') || actions.has('unsure')
+          ? 'change or delete'
+          : 'change'
+  if (steps.length === 0) {
+    return {
+      ask: `May the agent ${verb} files on your computer? It does not say which.`,
+      detail: aboutOf(call),
+      covers: [],
+    }
+  }
+  const { lines, covers, rules } = describeFiles(steps)
+  const [these, them] =
+    steps.length === 1
+      ? ['this file', 'it']
+      : [`these ${steps.length} files`, 'them']
+  return {
+    ask: `May the agent ${verb} ${these} on your computer?`,
+    again:
+      actions.size === 1
+        ? `It can then ${verb} ${them}`
+        : 'It can then do the same with them',
+    lines,
+    covers,
+    rules,
+  }
 }
 
 function toolWording(
@@ -236,87 +365,98 @@ function toolWording(
     }
   }
   const given = isRecord(input.arguments) ? input.arguments : input
+  const detail = shown(given)
   return {
-    ask: `May the agent use the tool "${oneLine(tool)}" from "${oneLine(server)}"? It can then make the same call again ${UNTIL}.`,
-    detail:
-      Object.keys(given).length > 0
-        ? JSON.stringify(given, null, 2)
-        : undefined,
+    ask: `May the agent use the tool "${oneLine(tool)}" from "${oneLine(server)}"?`,
+    again: 'It can then make the same call again',
+    detail,
     covers: [key('tool', [server, tool, given])],
+    rules: detail && agentRulesIn(detail),
   }
 }
 
-function filesWording(
-  verb: 'change' | 'delete' | 'move',
-  paths: readonly string[],
-): Wording {
-  if (paths.length === 0) {
+function otherWording(call: RequestedCall): Wording {
+  const { name, title, input } = call
+  // OpenCode's guard against an agent that goes round in circles.
+  if (title === 'doom_loop' && text(input.tool)) {
     return {
-      ask: `May the agent ${verb} files on your computer? It does not say which.`,
+      ask: 'The agent made the same call several times in a row. May it go on?',
+      again: 'It can then make this call again',
+      lines: [oneLine(String(input.tool))],
+      detail: isRecord(input.input) ? shown(input.input) : undefined,
+      covers: [key('repeat', [input.tool, input.input])],
+    }
+  }
+  const detail = [aboutOf(call), shown(input)].filter(Boolean).join('\n')
+  if (!detail) {
+    return {
+      ask: 'The agent asks for permission, but does not say for what. Allow it?',
       covers: [],
     }
   }
-  const [these, them] =
-    paths.length === 1
-      ? ['this file', 'it']
-      : [`these ${paths.length} files`, 'them']
   return {
-    ask: `May the agent ${verb} ${these} on your computer? It can then ${verb} ${them} ${UNTIL}.`,
-    detail: paths.map(oneLine).join('\n'),
-    covers: paths.map((path) => key(verb, path)),
+    ask: 'May the agent do this?',
+    again: 'It can then do the same again',
+    detail,
+    // A title alone does not tell one call from the next.
+    covers: hasEntries(input) ? [key('other', [name, title, input])] : [],
+    rules: agentRulesIn(detail),
   }
 }
 
-/** The extra access a command asks for, as far as it is about files. */
-function accessOf({ paths, notes }: RequestedCall): string {
-  return [...paths, ...notes].map(oneLine).join(', ') || 'more than usual'
+/** What there is to read about a call besides its input. */
+function aboutOf({ title, notes, locations }: RequestedCall): string {
+  const paths = locations.flatMap((location) =>
+    isRecord(location) ? texts([location.path]) : [],
+  )
+  return [
+    ...(title ? [title] : []),
+    ...notes,
+    ...new Set(paths.map(oneLine)),
+  ].join('\n')
+}
+
+/** Codex's description of extra access, in words. */
+function accessLines(access: Record<string, unknown>): string[] {
+  const { fileSystem, network, ...unknown } = access
+  const files = isRecord(fileSystem) ? fileSystem : {}
+  const lines = [
+    ...texts(files.read).map((path) => placeLine('Read', path)),
+    ...texts(files.write).map((path) => placeLine('Change', path)),
+    ...listOf(files.entries).map((entry) => {
+      if (!isRecord(entry)) return `Other: ${oneLine(String(entry))}`
+      const { access: how, path } = entry
+      const word =
+        how === 'write' ? 'Change' : how === 'read' ? 'Read' : `Other (${how})`
+      const place = isRecord(path) ? (path.path ?? path.pattern) : path
+      return placeLine(oneLine(word), text(place) ?? JSON.stringify(path))
+    }),
+    ...(isRecord(network) && network.enabled === true
+      ? ['Use the internet']
+      : []),
+    ...(hasEntries(unknown) ? [`Other: ${JSON.stringify(unknown)}`] : []),
+  ]
+  return lines.length > 0 ? [...new Set(lines)] : ['It does not say to what.']
+}
+
+function placeLine(word: string, path: string): string {
+  const real = realTarget(path)
+  return `${word}: ${oneLine(path)}${real ? ` (this leads to ${oneLine(real)})` : ''}`
 }
 
 function commandOf(input: Record<string, unknown>): string | undefined {
-  const { command } = input
+  const command = input.command ?? input.cmd
   return Array.isArray(command) ? text(command.join(' ')) : text(command)
 }
 
-/**
- * The card shows a limited number of characters. What does not fit is left
- * out of the middle and said so, since nobody can allow what is hidden.
- */
-function withDetail(intro: string, detail: string | undefined): string {
-  if (!detail) return clip(intro, MAX_ASK_QUESTION_CHARS)
-  const start = clip(intro, MAX_ASK_QUESTION_CHARS / 2)
-  return `${start}\n${clip(readable(detail), MAX_ASK_QUESTION_CHARS - start.length - 1)}`
+function shown(input: Record<string, unknown>): string | undefined {
+  return hasEntries(input) ? JSON.stringify(input, null, 2) : undefined
 }
 
-const ROOM_FOR_GAP = 80
-
-function clip(value: string, room: number): string {
-  if (value.length <= room) return value
-  const kept = room - ROOM_FOR_GAP
-  const head = Math.ceil(kept / 2)
-  const tail = kept - head
-  const left = value.length - kept
-  return `${value.slice(0, head)}\n[… ${left} characters are not shown here …]\n${value.slice(-tail)}`
+function hasEntries(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && Object.keys(value).length > 0
 }
 
-/** Shows signs that hide or turn round parts of a text. */
-function readable(value: string): string {
-  return value
-    .replaceAll('\r\n', '\n')
-    .replace(/[^\n\t\P{Cc}]|[\p{Cf}\p{Zl}\p{Zp}]/gu, '\uFFFD')
-}
-
-function oneLine(value: string): string {
-  return readable(value).replace(/[\n\t]/g, '\uFFFD')
-}
-
-function key(kind: string, value: unknown): string {
-  return JSON.stringify([kind, value])
-}
-
-function text(value: unknown): string | undefined {
-  return typeof value === 'string' && value.trim() !== '' ? value : undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
+function listOf(value: unknown): readonly unknown[] {
+  return Array.isArray(value) ? value : []
 }

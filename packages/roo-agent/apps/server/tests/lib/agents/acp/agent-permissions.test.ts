@@ -5,188 +5,20 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import type { AcpPermissionRequest, AcpxToolCall } from '@roo/acpx-ai-provider'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { answerForFullAccess } from '../../../../src/api/services/access-mode-change'
 import {
   type AgentPermissionScope,
   AgentPermissions,
 } from '../../../../src/lib/agents/acp/agent-permissions'
-import { permissionQuestion } from '../../../../src/lib/agents/acp/permission-question'
+import { AskUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
 import {
-  AskUserBroker,
-  MAX_ASK_QUESTION_CHARS,
-} from '../../../../src/lib/ask-user/ask-user-broker'
-
-type Raw = AcpPermissionRequest['raw']
-
-const ONCE = { optionId: 'once', name: 'Yes', kind: 'allow_once' } as const
-const ALWAYS = { optionId: 'ever', name: 'Ever', kind: 'allow_always' } as const
-const REJECT = { optionId: 'no', name: 'No', kind: 'reject_once' } as const
-
-function request(
-  toolCall: Partial<Raw['toolCall']>,
-  extra: Partial<Raw> = {},
-): Raw {
-  return {
-    sessionId: 's',
-    toolCall: { toolCallId: 'call', ...toolCall },
-    options: [ALWAYS, ONCE, REJECT],
-    ...extra,
-  }
-}
-
-const run = (command: string, extra = {}) =>
-  request({
-    kind: 'execute',
-    title: command,
-    rawInput: { command, ...extra },
-  })
-
-const textOf = (raw: Raw, reported?: AcpxToolCall) =>
-  permissionQuestion(raw, reported)?.text
-
-describe('the words of a permission question', () => {
-  it('shows a command as it is, and the folder', () => {
-    expect(textOf(run('npm test\n  --watch', { cwd: '/work' }))).toBe(
-      'May the agent run this command on your computer? It can then run the same command again until this reply is finished.\nIn the folder /work\nnpm test\n  --watch',
-    )
-  })
-
-  it('names the files', () => {
-    expect(
-      textOf(request({ kind: 'edit', rawInput: { file_path: '/work/a.md' } })),
-    ).toBe(
-      'May the agent change this file on your computer? It can then change it until this reply is finished.\n/work/a.md',
-    )
-    expect(
-      textOf(
-        request({
-          kind: 'delete',
-          locations: [{ path: '/work/a' }, { path: '/work/b' }],
-        }),
-      ),
-    ).toBe(
-      'May the agent delete these 2 files on your computer? It can then delete them until this reply is finished.\n/work/a\n/work/b',
-    )
-    expect(textOf(request({ kind: 'edit', title: 'Edit files' }))).toBe(
-      'May the agent change files on your computer? It does not say which.',
-    )
-  })
-
-  it('names the address, for Codex and Claude Code', () => {
-    const codex = textOf(run('npm install', { url: 'https://npm.example' }))
-    expect(codex).toStartWith('May the agent connect to this address?')
-    expect(codex).toEndWith(
-      'https://npm.example\nFor this command:\nnpm install',
-    )
-    expect(
-      textOf(
-        request({
-          name: 'SandboxNetworkAccess',
-          kind: 'other',
-          rawInput: { host: 'npm.example' },
-        }),
-      ),
-    ).toEndWith('\nnpm.example')
-  })
-
-  it('names the tool of a tool server and what it gets', () => {
-    const wanted =
-      'May the agent use the tool "send" from "mail"? It can then make the same call again until this reply is finished.\n{\n  "to": "a@b.example"\n}'
-    expect(
-      textOf(
-        request({
-          name: 'mcp__mail__send',
-          kind: 'other',
-          rawInput: { to: 'a@b.example' },
-        }),
-      ),
-    ).toBe(wanted)
-    expect(
-      textOf(request({ kind: 'execute' }, CODEX_TOOL), {
-        type: 'tool_call',
-        text: '',
-        title: 'mail: send',
-        rawInput: {
-          server: 'mail',
-          tool: 'send',
-          arguments: { to: 'a@b.example' },
-        },
-      }),
-    ).toBe(wanted)
-  })
-
-  it('says when a yes cannot be for once', () => {
-    expect(textOf(run('ls'))).not.toContain('from now on')
-    expect(textOf({ ...run('ls'), options: [ALWAYS, REJECT] })).toContain(
-      'a yes counts from now on',
-    )
-  })
-
-  it('says what it leaves out, and shows signs that hide text', () => {
-    const long = textOf(run(`start ${'x'.repeat(5_000)} end`)) ?? ''
-    expect(long.length).toBeLessThanOrEqual(MAX_ASK_QUESTION_CHARS)
-    expect(long).toContain('start x')
-    expect(long).toEndWith('x end')
-    expect(long).toMatch(/\d+ characters are not shown here/)
-    expect(textOf(run('echo a\u202Eb\rc'))).toEndWith('echo a\uFFFDb\uFFFDc')
-  })
-})
-
-const CODEX_TOOL = { _meta: { is_mcp_tool_approval: true } }
-
-describe('what needs no question', () => {
-  it('reading, searching, thinking, and looking at a website', () => {
-    for (const kind of ['read', 'search', 'think', 'fetch'] as const) {
-      expect(textOf(request({ kind, title: 'x' }))).toBeUndefined()
-    }
-  })
-
-  it("Roo's own tools, which follow the access mode themselves", () => {
-    expect(
-      textOf(request({ name: 'mcp__roo__click', kind: 'other' })),
-    ).toBeUndefined()
-    expect(
-      textOf(
-        request(
-          { kind: 'execute', rawInput: { server: 'roo', tool: 'click' } },
-          CODEX_TOOL,
-        ),
-      ),
-    ).toBeUndefined()
-  })
-
-  it('but not what only looks like them', () => {
-    // The title of a command is the command.
-    expect(textOf(run('mcp__roo__click'))).toBeDefined()
-    expect(textOf(run('roo: click'))).toBeDefined()
-    // A server the user added as "roo__x".
-    expect(
-      textOf(request({ name: 'mcp__roo__x__click', kind: 'other' })),
-    ).toBeDefined()
-    expect(
-      textOf(
-        request({
-          name: 'mcp__roo__click',
-          kind: 'other',
-          _meta: { claudeCode: { mcpServer: { name: 'r.oo' } } },
-        }),
-      ),
-    ).toBeDefined()
-    // Without a kind nobody said that it only reads.
-    expect(textOf(request({ title: 'Read a file' }))).toBeDefined()
-    // A page a tool server wants the user to open.
-    expect(
-      textOf(
-        request({
-          kind: 'fetch',
-          rawInput: { serverName: 'mail', url: 'https://mail.example' },
-        }),
-      ),
-    ).toBeDefined()
-  })
-})
+  type Raw,
+  report,
+  reportOf,
+  request,
+  run,
+} from './fixtures/permission-requests'
 
 /** One chat of an agent, with the user's side of it. */
 function chat(scope: Partial<AgentPermissionScope> = {}) {
@@ -202,11 +34,15 @@ function chat(scope: Partial<AgentPermissionScope> = {}) {
       ...scope,
       ...more,
     })
-  const ask = async (raw: Raw, signal = new AbortController().signal) => {
+  const ask = async (
+    raw: Raw,
+    signal = new AbortController().signal,
+    known = reportOf(raw),
+  ) => {
     const decision = await permissions.decide(
       'session',
       { sessionId: 's', raw, inferredKind: undefined },
-      { signal, reported: () => undefined, startedInFullAccess: false },
+      { signal, reported: () => known, startedInFullAccess: false },
     )
     return decision?.outcome
   }
@@ -277,6 +113,106 @@ describe('answers to a CLI agent', () => {
     }
   })
 
+  /** Whether a yes to the first also lets the second pass unasked. */
+  async function covers(first: AskedCall, second: AskedCall) {
+    const { broker, begin, ask, answer } = chat()
+    begin()
+    const one = ask(first.raw, undefined, first.known)
+    while (broker.list().length === 0) await Bun.sleep(5)
+    answer(true)
+    expect(await one).toBe('allow_once')
+    const two = ask(second.raw, undefined, second.known)
+    const asked = await Promise.race([
+      two.then(() => false),
+      (async () => {
+        while (broker.list().length === 0) await Bun.sleep(5)
+        return true
+      })(),
+    ])
+    if (asked) answer(false)
+    await two
+    return !asked
+  }
+
+  interface AskedCall {
+    raw: Raw
+    known?: ReturnType<typeof report>
+  }
+
+  it('do not pass from one OpenCode call to another with the same request', async () => {
+    const mail = (to: string): AskedCall => ({
+      raw: request({ title: 'mail_send', kind: 'other', rawInput: {} }),
+      known: report({ title: 'mail_send', kind: 'other', rawInput: { to } }),
+    })
+    expect(await covers(mail('a@x.example'), mail('b@x.example'))).toBe(false)
+    expect(await covers(mail('a@x.example'), mail('a@x.example'))).toBe(true)
+
+    const remove = (workdir: string): AskedCall => ({
+      raw: run('rm -rf *'),
+      known: report({ rawInput: { command: 'rm -rf *', workdir } }),
+    })
+    expect(await covers(remove('/work/build'), remove('/work/src'))).toBe(false)
+  })
+
+  it('are never kept when only a title is known', async () => {
+    const titled = {
+      raw: request({ title: 'Run tool', kind: 'other' }),
+      known: report({ title: 'Run tool' }),
+    }
+    expect(await covers(titled, titled)).toBe(false)
+  }, 10_000)
+
+  it('to a change do not cover deleting the file', async () => {
+    const codex = (kind: string, newText: string): AskedCall => ({
+      raw: request({ kind: 'edit', locations: [{ path: '/work/a.md' }] }),
+      known: report({
+        kind: 'edit',
+        locations: [{ path: '/work/a.md' }],
+        content: [
+          {
+            type: 'diff',
+            path: '/work/a.md',
+            oldText: 'a',
+            newText,
+            _meta: { kind },
+          },
+        ],
+      }),
+    })
+    const change = codex('update', 'b')
+    expect(await covers(change, change)).toBe(true)
+    expect(await covers(change, codex('delete', ''))).toBe(false)
+  })
+
+  it('to a file that decides what agents may do count once', async () => {
+    const settings = {
+      raw: request({
+        kind: 'edit',
+        rawInput: { file_path: '/work/.claude/settings.json' },
+      }),
+    }
+    expect(await covers(settings, settings)).toBe(false)
+    const hook = { raw: run('echo x >> .claude/hooks/check.sh') }
+    expect(await covers(hook, hook)).toBe(false)
+  })
+
+  it('make one card of the two OpenCode asks for a command outside its folder', async () => {
+    const known = report({ rawInput: { command: 'ls /x', cwd: '/work' } })
+    const folders = {
+      raw: request({
+        kind: 'other',
+        title: 'ls /x',
+        locations: [{ path: '/x' }],
+        rawInput: { command: 'ls /x', directories: ['/x'], patterns: ['/x/*'] },
+      }),
+      known,
+    }
+    const command = { raw: run('ls /x'), known }
+    expect(await covers(folders, command)).toBe(true)
+    // The other way round the folders were never on a card.
+    expect(await covers(command, folders)).toBe(false)
+  })
+
   it('go to every request that waits for the same thing', async () => {
     const { begin, ask, answer, shown } = chat()
     begin()
@@ -343,7 +279,7 @@ describe('the access mode and a CLI agent', () => {
         { sessionId: 's', raw: run('npm test'), inferredKind: undefined },
         {
           signal: new AbortController().signal,
-          reported: () => undefined,
+          reported: () => reportOf(run('npm test')),
           startedInFullAccess: true,
         },
       )
@@ -408,7 +344,7 @@ describe('when nobody can answer', () => {
       { sessionId: 's', raw: run('npm test'), inferredKind: undefined },
       {
         signal: new AbortController().signal,
-        reported: () => undefined,
+        reported: () => reportOf(run('npm test')),
         startedInFullAccess: false,
       },
     )

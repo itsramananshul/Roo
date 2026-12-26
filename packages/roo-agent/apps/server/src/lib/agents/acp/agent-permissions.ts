@@ -32,9 +32,9 @@ import {
 } from '../../ask-user/ask-user-broker'
 import { logger } from '../../logger'
 import {
-  isUnexplained,
   type PermissionQuestion,
   permissionQuestion,
+  reportWaitMs,
 } from './permission-question'
 
 /** Who answers during a turn, as the chat service passes it. */
@@ -60,8 +60,6 @@ export interface AgentPermissionScope extends AgentPermissionTurn {
 export const NOBODY_THERE_MESSAGE =
   'Roo refused something this agent wanted to do, because nobody is here to allow it. Give the task Full access to let it act on its own.'
 
-/** How long a request waits for the report of the call it only names. */
-const REPORT_WAIT_MS = 1_000
 const REPORT_POLL_MS = 10
 
 const YES: AcpPermissionDecision = { outcome: 'allow_once' }
@@ -169,7 +167,8 @@ export class AgentPermissions {
 
   /**
    * What the agent reported about the call. Codex names a file change or tool
-   * only there, and the report may still be on its way.
+   * only there, and OpenCode the folder and what a tool gets. The report may
+   * still be on its way.
    */
   private async reportOf(
     raw: AcpPermissionRequest['raw'],
@@ -177,9 +176,9 @@ export class AgentPermissions {
     signal: AbortSignal,
   ): Promise<AcpxToolCall | undefined> {
     const { toolCallId } = raw.toolCall
-    const deadline = Date.now() + (isUnexplained(raw) ? REPORT_WAIT_MS : 0)
+    const start = Date.now()
     let known = reported(toolCallId)
-    while (!known && Date.now() < deadline && !signal.aborted) {
+    while (Date.now() - start < reportWaitMs(raw, known) && !signal.aborted) {
       await Bun.sleep(REPORT_POLL_MS)
       known = reported(toolCallId)
     }
