@@ -75,3 +75,30 @@ describe('act diff control (#2700)', () => {
     expect(text).not.toContain('DIFF_BODY_MARKER')
   })
 })
+
+describe('act check and uncheck', () => {
+  it('says when the control still shows the old state', async () => {
+    const outcomes = {
+      check: { clicked: true, checked: false },
+      uncheck: { clicked: false, checked: null as boolean | null },
+    }
+    const session = {
+      ...mockSession(DIFF),
+      input: () => ({
+        check: async () => outcomes.check,
+        uncheck: async () => outcomes.uncheck,
+      }),
+    } as unknown as BrowserSession
+    const run = async (kind: string) =>
+      executeTool(act, { page: 0, kind, ref: 'e1', diff: 'none' }, { session })
+    const late = await run('check')
+    // Not an error: that would invite the click that turns it back.
+    expect(late.isError).toBeFalsy()
+    expect(textOf(late)).toContain('still shows unchecked')
+    expect(textOf(await run('uncheck'))).toContain('Nothing was clicked')
+    outcomes.uncheck = { clicked: true, checked: true }
+    expect(textOf(await run('uncheck'))).toContain('still shows checked')
+    outcomes.check = { clicked: true, checked: true }
+    expect(textOf(await run('check'))).toBe('ok (check)')
+  })
+})
