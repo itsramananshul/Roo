@@ -22,6 +22,17 @@ function name(value: string): AXNode['name'] {
 }
 
 describe('renderSnapshot', () => {
+  test('gives a colour input a ref, so it can be filled', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2'] }),
+      // Chromium's own role name; ARIA has none for <input type=color>.
+      ax('2', 'ColorWell', { name: name('Accent'), backendDOMNodeId: 101 }),
+    ]
+    expect(renderSnapshot(nodes, { refs: new RefMap() }).text).toBe(
+      '- ColorWell "Accent" [ref=e1]',
+    )
+  })
+
   test('renders semantic tree with refs only on actionable nodes', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2', '6'] }),
