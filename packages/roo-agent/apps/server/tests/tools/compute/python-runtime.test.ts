@@ -498,6 +498,31 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(ohm.text).toContain('I was read as the imaginary unit')
   }, 60_000)
 
+  it('tells an equation that is always true from one without a solution', async () => {
+    const solve = async (expr: string) =>
+      (await runMath({ action: 'solve', expr }, ctx)).text
+    for (const expr of ['x = x', '2(x+1) = 2x + 2', '(x+1)^2 = x^2+2x+1']) {
+      expect(await solve(expr)).toStartWith('True for every value')
+    }
+    expect(await solve('x + 1 = x')).toContain('No solution found')
+    expect(await solve('x = x; y = 2')).toStartWith('y = 2')
+    // Not true for x = 1, and not for negative x.
+    for (const expr of ['(x^2-1)/(x-1) = x+1', 'sqrt(x^2) = x']) {
+      expect(await solve(expr)).not.toContain('True for every value')
+    }
+  }, 60_000)
+
+  it('does not simplify a long equation that it can solve', async () => {
+    const terms = [1, 2, 3, 4, 5].map(
+      (n) => `sin(${n}*x)*cos(${n + 1}*w)/(x+${n})`,
+    )
+    const solved = await runMath(
+      { action: 'solve', expr: `z = ${terms.join(' + ')}`, var: 'z' },
+      ctx,
+    )
+    expect(solved.text).toStartWith('z = ')
+  }, 20_000)
+
   it('tells G from g', async () => {
     const constant = async (expr: string) =>
       (await runMath({ action: 'constant', expr }, ctx)).text
