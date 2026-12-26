@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import { setOwnServerPort } from '@roo/browser-mcp/tools/own-file'
 import { Hono } from 'hono'
 import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
@@ -267,6 +268,8 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   )
   app.route('/database-notice', createDatabaseNoticeRoutes())
   app.route('/files', createFilesRoutes())
+  // Tools read a file shown at this server's /files/raw from disk.
+  setOwnServerPort(port)
   app.route('/memory', createMemoryRoutes())
   app.route('/playbooks', createPlaybookRoutes())
   app.route('/demo-recording', createDemoRecordingRoutes({ browserSession }))

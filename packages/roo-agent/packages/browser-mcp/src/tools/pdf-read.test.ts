@@ -6,6 +6,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { getToolOutputDir } from '../tool-output-dir'
 import { executeTool } from './framework'
+import { setOwnServerPort } from './own-file'
 import { looksLikePdf, PDF_READ_LIMITS, pdf_read } from './pdf-read'
 
 async function samplePdf(lines: string[]): Promise<Uint8Array> {
@@ -97,6 +98,7 @@ beforeEach(() => {
   process.env.ROO_DIR = rooDir
 })
 afterEach(() => {
+  setOwnServerPort(undefined)
   if (previousDir === undefined) delete process.env.ROO_DIR
   else process.env.ROO_DIR = previousDir
   rmSync(rooDir, { recursive: true, force: true })
@@ -145,6 +147,7 @@ describe('pdf_read', () => {
   })
 
   it("reads a PDF of Roo's own from disk, not with a fetch in its tab", async () => {
+    setOwnServerPort(9105)
     const path = join(await getToolOutputDir(), 'made here.pdf')
     writeFileSync(path, await samplePdf(['Made by Roo']))
     const refused = () => ({ ok: false, status: 403, contentType: '', size: 0 })
