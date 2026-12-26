@@ -666,21 +666,22 @@ def op_fit(req):
     if model == 'linear':
         r = stats.pearsonr(x, y)
         lines.append('Pearson r = %.6f' % r.statistic)
-    eq_terms = {
-        'linear': 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-        'proportional': 'y = %.6g x' % params[0],
-        'exponential': 'y = %.6g e^{%.6g x}' % (params[0], params[1]),
-        'power': 'y = %.6g x^{%.6g}' % (params[0], params[1]),
-        'logarithmic': 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-    }
     if model == 'polynomial':
         terms = []
         for k, value in zip(range(degree, -1, -1), params):
             power = 'x^{%d}' % k if k > 1 else ('x' if k == 1 else '')
             terms.append('%.6g %s' % (value, power))
         latex = 'y = ' + ' + '.join(terms).replace('+ -', '- ')
+    elif model == 'linear':
+        latex = 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
+    elif model == 'proportional':
+        latex = 'y = %.6g x' % params[0]
+    elif model == 'exponential':
+        latex = 'y = %.6g e^{%.6g x}' % (params[0], params[1])
+    elif model == 'power':
+        latex = 'y = %.6g x^{%.6g}' % (params[0], params[1])
     else:
-        latex = eq_terms[model]
+        latex = 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
     latex = latex.strip() + ',\\quad R^2 = %.6f' % r2
     lines.append('Equation: ' + _plain_equation(model, params, degree))
     predictions = []
