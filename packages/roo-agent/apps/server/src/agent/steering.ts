@@ -103,7 +103,33 @@ export function undeliveredSteerMessage(id: string, text: string): UIMessage {
   }
 }
 
-/** Appends pending undelivered entries that the list does not hold yet. */
+/** Metadata on a request that was stopped while its agent was starting. */
+export interface StoppedBeforeStartMetadata {
+  stoppedBeforeStart: true
+}
+
+export function isStoppedBeforeStart(message: UIMessage): boolean {
+  const metadata = message.metadata as
+    | Partial<StoppedBeforeStartMetadata>
+    | null
+    | undefined
+  return message.role === 'user' && metadata?.stoppedBeforeStart === true
+}
+
+export function asStoppedBeforeStart(message: UIMessage): UIMessage {
+  return {
+    ...message,
+    metadata: {
+      ...(message.metadata as object | undefined),
+      stoppedBeforeStart: true,
+    } satisfies StoppedBeforeStartMetadata,
+  }
+}
+
+/**
+ * Appends pending undelivered entries that the list does not hold yet. One that
+ * was saved when it was sent, and stopped since, is marked where it is.
+ */
 export function mergeUndeliveredSteers(
   messages: UIMessage[],
   pending: readonly UIMessage[],
@@ -111,7 +137,15 @@ export function mergeUndeliveredSteers(
   if (pending.length === 0) return messages
   const present = new Set(messages.map((message) => message.id))
   const missing = pending.filter((message) => !present.has(message.id))
-  return missing.length > 0 ? [...messages, ...missing] : messages
+  const stopped = new Set(
+    pending.filter(isStoppedBeforeStart).map((message) => message.id),
+  )
+  const known = messages.some((message) => stopped.has(message.id))
+    ? messages.map((message) =>
+        stopped.has(message.id) ? asStoppedBeforeStart(message) : message,
+      )
+    : messages
+  return missing.length > 0 ? [...known, ...missing] : known
 }
 
 /**
@@ -123,23 +157,59 @@ export function promptTextForUndeliveredSteer(text: string): string {
   return `[Not delivered: the user stopped the run before this message reached you. Do not act on it unless the user asks again.]\n${text}`
 }
 
+/** The same for a request that was stopped while its agent was starting. */
+const STOPPED_BEFORE_START_NOTE =
+  '[Not started: the user stopped this before you began. Do not act on it unless the user asks for it, for example by writing "go on".]'
+
 /**
- * Rewrites undelivered entries into their prompt form; everything else is
- * returned untouched. The caller restores the raw text by id afterwards.
+ * Rewrites undelivered entries, and requests stopped before they began, into
+ * their prompt form; everything else is returned untouched. The caller restores
+ * the raw text by id afterwards.
  */
 export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
-  return messages.map((message) =>
-    isUndeliveredSteer(message)
-      ? {
-          ...message,
-          parts: message.parts.map((part) =>
-            part.type === 'text'
-              ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
-              : part,
-          ),
-        }
-      : message,
-  )
+  return messages.map((message) => {
+    if (isUndeliveredSteer(message)) {
+      return {
+        ...message,
+        parts: message.parts.map((part) =>
+          part.type === 'text'
+            ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
+            : part,
+        ),
+      }
+    }
+    if (isStoppedBeforeStart(message)) {
+      return {
+        ...message,
+        parts: [
+          { type: 'text', text: STOPPED_BEFORE_START_NOTE },
+          ...message.parts,
+        ],
+      }
+    }
+    return message
+  })
+}
+
+/**
+ * What an agent that knows the chat up to its last reply still has to hear: the
+ * latest message, behind those right before it that never reached it.
+ */
+export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
+  const last = messages.findLastIndex((message) => message.role === 'user')
+  if (last < 0) return []
+  const isUnheard = (message: UIMessage) =>
+    isUndeliveredSteer(message) || isStoppedBeforeStart(message)
+  const first =
+    messages.slice(0, last).findLastIndex((message) => !isUnheard(message)) + 1
+  return [
+    {
+      ...messages[last],
+      parts: messages
+        .slice(first, last + 1)
+        .flatMap((message) => message.parts),
+    },
+  ]
 }
 
 /** Durable history must end on an assistant reply, ignoring undelivered notes. */
