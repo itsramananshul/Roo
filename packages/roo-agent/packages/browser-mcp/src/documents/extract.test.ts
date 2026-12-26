@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
-import { PDFDocument, StandardFonts } from 'pdf-lib'
+import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib'
 import { parseCsv } from '../tools/fill-plan'
 import { extractDocument, UnsupportedDocumentError } from './extract'
 import { readImageDimensions } from './image'
@@ -682,5 +682,66 @@ describe('decodeText', () => {
     // Also when the file was cut in the middle of another character.
     const cut = Buffer.concat([Buffer.from(text), Buffer.from([0xc3])])
     expect(decodeText(cut)).toBe(`${text}\ufffd`)
+  })
+})
+
+describe('PDF forms', () => {
+  it('reads the values filled into a form, not only its printed labels', async () => {
+    const doc = await PDFDocument.create()
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    const page = doc.addPage([600, 400])
+    page.drawText('Application form for new members of the club', {
+      x: 50,
+      y: 370,
+      size: 12,
+      font,
+    })
+    const form = doc.getForm()
+    const at = (y: number, x = 50) => ({ x, y, width: 90, height: 16 })
+    const text = (name: string, value: string, y: number) => {
+      const field = form.createTextField(name)
+      field.setText(value)
+      field.addToPage(page, at(y))
+      return field
+    }
+    text('Full name', 'Ada Lovelace', 330)
+    text('Nickname', '', 310)
+    text('Pin', '4711', 290).enablePassword()
+    const hidden = text('internal', 'not on the page', 270)
+    hidden.acroField
+      .getWidgets()[0]
+      ?.dict.set(PDFName.of('F'), doc.context.obj(2))
+    const agree = form.createCheckBox('agree')
+    agree.addToPage(page, at(250))
+    agree.check()
+    form.createCheckBox('newsletter').addToPage(page, at(230))
+    const plan = form.createRadioGroup('plan')
+    plan.addOptionToPage('basic', page, at(210))
+    plan.addOptionToPage('pro', page, at(210, 150))
+    plan.select('pro')
+    const country = form.createDropdown('country')
+    country.addOptions(['Canada', 'France'])
+    country.select('France')
+    country.addToPage(page, at(190))
+
+    const result = await extractDocument(
+      { bytes: await doc.save(), name: 'form.pdf' },
+      { ocr: false },
+    )
+    expect(result.text).toBe(
+      [
+        'Application form for new members of the club',
+        '',
+        'Form fields:',
+        'Full name: Ada Lovelace',
+        'Pin: (password, not shown)',
+        'agree: ticked',
+        'plan: pro',
+        'country: France',
+      ].join('\n'),
+    )
+    expect(result.notes).toEqual([
+      'This PDF is a form. Its filled-in values are listed under "Form fields"; 2 of 7 fields are empty or not ticked.',
+    ])
   })
 })

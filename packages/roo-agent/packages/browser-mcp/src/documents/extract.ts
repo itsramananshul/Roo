@@ -42,7 +42,7 @@ import {
   ocrPdfPages,
 } from './ocr'
 import { extractDocx, extractPptx, extractXlsx } from './office'
-import { findScannedPages, readPdfTextLayer } from './pdf'
+import { findScannedPages, type PdfFormValues, readPdfTextLayer } from './pdf'
 import { decodeText, normalizeWhitespace } from './text'
 
 /** Largest file the reader will load into memory. */
@@ -190,6 +190,21 @@ function prettyJson(text: string): string {
   }
 }
 
+/** Lists the filled-in form values under the text of their page. */
+function addFormValues(
+  pages: string[],
+  form: PdfFormValues,
+  notes: string[],
+): void {
+  for (const [index, lines] of form.pages.entries()) {
+    if (lines.length === 0) continue
+    pages[index] = `${pages[index] ?? ''}\n\nForm fields:\n${lines.join('\n')}`
+  }
+  notes.push(
+    `This PDF is a form. Its filled-in values are listed under "Form fields"; ${form.empty} of ${form.total} fields are empty or not ticked.`,
+  )
+}
+
 async function extractPdf(
   input: ExtractDocumentInput,
   options: ExtractDocumentOptions,
@@ -239,6 +254,9 @@ async function extractPdf(
       )
     }
   }
+
+  // Added after OCR, so a scanned page with form fields is still OCR'd.
+  if (layer.form) addFormValues(pages, layer.form, notes)
 
   const text =
     pages.length <= 1
