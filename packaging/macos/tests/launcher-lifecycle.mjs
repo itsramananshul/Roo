@@ -781,6 +781,23 @@ const cases = {
     assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
     assert.equal(roo.events('browser').filter(event => event.text === 'quit').length, 1)
   },
+  async 'a web app opened while the update has Roo closed neither delays it nor gives up'(roo) {
+    mkdirSync(path.join(roo.data, 'profile'))
+    const first = roo.openWebApp()
+    await roo.started()
+    await until('the first web app to connect', () => !isAlive(first.pid))
+    const helper = roo.update(updateHelper(), { ROO_UPDATE_QUIT_GRACE: '30' })
+    await until('the old browser to quit', () => roo.alive('browser').length === 0, 20000)
+    const webApp = roo.openWebApp()
+    await until('the new version to start', () => roo.starts().length === 2, 25000)
+    await until('the web app to connect', () => !isAlive(webApp.pid))
+    assert.equal(webApp.exitCode, 0)
+    await until('the update to end', () => !isAlive(helper.pid), 20000)
+    assert.deepEqual(roo.restores(), [false, true])
+    assert.ok(!roo.starts()[1].includes('--no-startup-window'), 'the tabs had no window')
+    assert.equal(roo.alive('browser').length, 1)
+    assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
+  },
   async 'an update asked for while the browser is paused starts one new Roo'(roo) {
     const old = roo.open({ SERVER_NEEDS_BROWSER: '1' })
     await roo.started()

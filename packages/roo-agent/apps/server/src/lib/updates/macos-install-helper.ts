@@ -172,6 +172,8 @@ bundle_ok() {
 # lock, the first argument after the lines of its zsh script.
 # The paths reach awk through the environment: passed with -v they would sit
 # on awk's own command line, and awk would find (and later kill) itself.
+# Not counted is the browser launcher that waits for Roo to open because a web
+# app was opened meanwhile (browser-launcher.m): it ends once the browser is up.
 # Prints the pid, a space and the command line of what runs from the app or its
 # backup, or only from the app given as the second argument.
 app_processes() {
@@ -183,7 +185,7 @@ app_processes() {
       return before ~ /^([^ ]*\\/)?(sh|bash|zsh|node|bun) $/ || before ~ /^[^ ]*zsh -fc .*\\\\012 +$/
     }
     { pid = $1; sub(/^[ \\t]*[0-9]+[ \\t]+/, "")
-      if (pid != ENVIRON["ROO_SELF"] &&
+      if (pid != ENVIRON["ROO_SELF"] && !/ --roo-start-for-web-app$/ &&
           (runs(ENVIRON["ROO_APP"] "/" ENVIRON["ROO_PART"]) ||
            runs(ENVIRON["ROO_OLD"] "/" ENVIRON["ROO_PART"]))) print pid " " $0 }'
 }
