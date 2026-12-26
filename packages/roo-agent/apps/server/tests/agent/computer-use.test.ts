@@ -214,6 +214,30 @@ describe('tool set', () => {
     expect(currentPage.get()).toBe(9)
   })
 
+  it('moves to a tab the agent opened', async () => {
+    for (const userTab of [3, undefined]) {
+      const currentPage = new CurrentPage(userTab)
+      const tools = currentPage.track({
+        tabs: {
+          description: 'x',
+          inputSchema: {} as never,
+          execute: async () => ({
+            content: [{ type: 'text', text: 'opened page 4' }],
+            structuredContent: { page: 4 },
+          }),
+        },
+      } as never)
+      const execute = tools.tabs?.execute as unknown as (
+        a: unknown,
+        o: unknown,
+      ) => Promise<unknown>
+      await execute({ action: 'list' }, {})
+      expect(currentPage.get()).toBe(userTab)
+      await execute({ action: 'new', url: 'https://x.test' }, {})
+      expect(currentPage.get()).toBe(4)
+    }
+  })
+
   function anthropicTool(run: (args: ComputerArgs) => Promise<McpResult>) {
     const { computer } = buildComputerUseToolSet({
       provider: 'anthropic',

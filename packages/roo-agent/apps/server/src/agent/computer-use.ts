@@ -357,7 +357,10 @@ export class CurrentPage {
     return this.used
   }
 
-  /** Wraps tools so any call with a numeric `page` argument updates it. */
+  /**
+   * Wraps tools so any call with a numeric `page` argument updates it, and
+   * so does a new tab, whose page id is only in the answer.
+   */
   track(tools: ToolSet): ToolSet {
     const tracked: ToolSet = {}
     for (const [name, original] of Object.entries(tools)) {
@@ -365,13 +368,19 @@ export class CurrentPage {
       tracked[name] = execute
         ? ({
             ...original,
-            execute: (args: unknown, options: unknown) => {
-              const page = (args as { page?: unknown } | null)?.page
-              if (typeof page === 'number') this.used = page
-              return (execute as (a: unknown, o: unknown) => unknown)(
-                args,
-                options,
-              )
+            execute: async (args: unknown, options: unknown) => {
+              const call = args as { page?: unknown; action?: unknown } | null
+              if (typeof call?.page === 'number') this.used = call.page
+              const result = await (
+                execute as (a: unknown, o: unknown) => unknown
+              )(args, options)
+              if (name === 'tabs' && call?.action === 'new') {
+                const opened = (
+                  result as { structuredContent?: { page?: unknown } } | null
+                )?.structuredContent?.page
+                if (typeof opened === 'number') this.used = opened
+              }
+              return result
             },
           } as Tool)
         : original
