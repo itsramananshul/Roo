@@ -34,6 +34,7 @@
  * launches (counted from the log), so a restarted agent starts normally.
  * `FAKE_ACP_HANG_FILE` names a file that holds a method. While it exists, no
  * agent answers that method; `<method>:<ms>` answers it that much later.
+ * `FAKE_ACP_CLOSE=yes` makes it support `session/close`, as some CLIs do.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
@@ -308,6 +309,9 @@ function handle(method: string, params: Record<string, unknown>): unknown {
           ...(process.env.FAKE_ACP_IMAGES === '1'
             ? { promptCapabilities: { image: true } }
             : {}),
+          ...(process.env.FAKE_ACP_CLOSE === 'yes' && {
+            sessionCapabilities: { close: {} },
+          }),
         },
         authMethods: [],
       }
@@ -346,7 +350,11 @@ function handle(method: string, params: Record<string, unknown>): unknown {
 }
 
 /** Whether the agent hangs on this request, or answers it only later. */
-function heldBack(id: number | string, method: string): boolean {
+function heldBack(
+  id: number | string,
+  method: string,
+  params: Record<string, unknown>,
+): boolean {
   if (method === 'initialize' && hangsAtInit) return true
   const path = process.env.FAKE_ACP_HANG_FILE
   if (!path || !existsSync(path)) return false
@@ -354,7 +362,7 @@ function heldBack(id: number | string, method: string): boolean {
   if (held !== method) return false
   if (ms !== undefined) {
     setTimeout(
-      () => send({ jsonrpc: '2.0', id, result: handle(method) }),
+      () => send({ jsonrpc: '2.0', id, result: handle(method, params) }),
       Number(ms),
     )
   }
@@ -413,7 +421,7 @@ process.stdin.on('data', (chunk: string) => {
       continue
     }
     if (message.id === undefined) continue
-    if (heldBack(message.id, message.method)) continue
+    if (heldBack(message.id, message.method, params)) continue
     try {
       send({
         jsonrpc: '2.0',
