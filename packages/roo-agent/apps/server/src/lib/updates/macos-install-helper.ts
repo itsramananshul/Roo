@@ -7,21 +7,31 @@
  * downloaded DMG and spawns detached, because replacing Roo.app requires the
  * server (which lives inside that bundle) to be gone first.
  *
- *   mount DMG -> verify new Roo.app -> quit Roo (browser first, then anything
- *   left in the bundle) -> move old bundle to <bundle>.previous -> ditto new
- *   bundle in -> verify -> clear quarantine -> unmount -> relaunch
+ *   while Roo is open:  mount DMG -> verify new Roo.app -> check permissions
+ *                       and free space -> remove the old <bundle>.previous ->
+ *                       ditto to <bundle>.new -> verify -> unmount
+ *   then:               quit Roo (browser first, then anything left in the
+ *                       bundle) -> move the old bundle to <bundle>.previous ->
+ *                       move <bundle>.new in -> open Roo
  *
- * Any failure after the old bundle is moved rolls it back and relaunches it.
- * A bad DMG is rejected before Roo is asked to quit, so the user's session is
- * never interrupted for an update that cannot be applied. The script only
- * touches the target bundle, its `.previous` sibling, the DMG, its own
- * log/result files and the empty `restore-tabs-once` marker in the browser's
- * profile folder; nothing else in ~/Library/Application Support/Roo (profile,
- * database, logs) is read or written.
+ * Nobody may be left without Roo. Everything that takes long or is likely to
+ * fail (a bad DMG, a full disk, a broken copy, missing permissions) happens
+ * while Roo is still open, and then leaves it alone. Once Roo has been asked
+ * to quit, every way out of the script, a signal included, goes through
+ * on_exit, which puts a complete app back in place and opens it.
+ *
+ * The script only touches the target bundle, its .new and .previous siblings,
+ * the DMG, its own log, result and open-allowed files and the empty
+ * restore-tabs-once marker in the browser's profile folders; nothing else in
+ * ~/Library/Application Support/Roo (profile, database, logs) is read or
+ * written.
  *
  * The marker is left once Roo has stopped, if its browser was open. launch.sh
  * (packaging/macos) removes it at the next start, of the new version or of the
  * old one after a failure, and has the browser reopen its windows and tabs.
+ *
+ * open-allowed, next to the script, tells launch.sh that Roo may be started
+ * although the helper runs. It is missing only while the app is replaced.
  *
  * All inputs arrive through the environment, never argv, so the bundle path
  * does not appear on the helper's own command line, where the "processes
@@ -69,7 +79,6 @@ detach_dmg() {
     MNT=""
   fi
 }
-trap detach_dmg EXIT
 
 fail() {
   log "FAILED: $1"
@@ -77,11 +86,37 @@ fail() {
   exit 1
 }
 
-relaunch() {
-  if [ "$RELAUNCH" = "1" ] && [ -d "$1" ]; then
-    /usr/bin/open "$1" >/dev/null 2>&1 || log "could not relaunch $1"
-  fi
+# A second helper would delete the copy the first one is making. Two installs
+# can be started, for example from two windows.
+other_helper() {
+  local processes
+  processes="$(/bin/ps -axww -o pid= -o ppid= -o command=)"
+  printf '%s\\n' "$processes" | ROO_HELPER="/bin/bash $0" ROO_SELF="$$" /usr/bin/awk '
+    { pid = $1; parent = $2; sub(/^[ \\t]*[0-9]+[ \\t]+[0-9]+[ \\t]+/, "")
+      if (pid != ENVIRON["ROO_SELF"] && parent != ENVIRON["ROO_SELF"] && $0 == ENVIRON["ROO_HELPER"]) found = 1 }
+    END { exit !found }'
 }
+if other_helper; then
+  log "another install is already running; leaving it to that one"
+  exit 0
+fi
+
+STAGED=""
+CLOSING=0
+ALLOW_OPEN="\${0%/*}/open-allowed"
+: 2>/dev/null >"$ALLOW_OPEN"
+
+on_exit() {
+  trap : TERM INT HUP
+  detach_dmg
+  if [ "$CLOSING" = "1" ]; then
+    restore_app
+    reopen
+  fi
+  [ -z "$STAGED" ] || /bin/rm -rf "$STAGED"
+}
+trap on_exit EXIT
+trap 'fail "the update was interrupted"' TERM INT HUP
 
 # --- Validate inputs -------------------------------------------------------
 [ -n "$DMG" ] && [ -f "$DMG" ] || fail "DMG not found: $DMG"
@@ -111,25 +146,7 @@ bundle_ok() {
   return 0
 }
 
-# --- Mount and verify the new bundle before touching the running app -------
-MNT="$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/roo-update.XXXXXX")" || fail "could not create a mount point"
-if ! /usr/bin/hdiutil attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$MNT" >>"$LOG" 2>&1; then
-  /bin/rmdir "$MNT" 2>/dev/null || true
-  MNT=""
-  fail "could not mount the DMG"
-fi
-NEW_APP=""
-if bundle_ok "$MNT/Roo.app"; then
-  NEW_APP="$MNT/Roo.app"
-else
-  for candidate in "$MNT"/*.app; do
-    if [ -d "$candidate" ] && bundle_ok "$candidate"; then NEW_APP="$candidate"; break; fi
-  done
-fi
-[ -n "$NEW_APP" ] || fail "the DMG does not contain a valid Roo app ($BUNDLE_ID with Contents/Resources/launch.sh)"
-log "new bundle verified: $NEW_APP"
-
-# --- Quit Roo --------------------------------------------------------------
+# --- Roo's processes -------------------------------------------------------
 # Every Roo process runs from inside the bundle (browser, its helpers, the
 # server, launch.sh), so the bundle path in a command line identifies them.
 # The needle reaches awk through the environment: passed with -v it would sit
@@ -153,16 +170,20 @@ wait_until_gone() {
 BUNDLE_NEEDLE="$TARGET/Contents/"
 BROWSER_NEEDLE="$TARGET/Contents/Resources/Browser.app/Contents/MacOS/"
 
-# The value of one of the running browser's own switches. The profile path has
-# spaces, so a value ends where the next switch starts.
-browser_option() {
-  /bin/ps -axww -o command= |
-    ROO_NEEDLE="$BROWSER_NEEDLE" ROO_OPTION="--$1=" /usr/bin/awk '
-      index($0, ENVIRON["ROO_NEEDLE"]) && (at = index($0, ENVIRON["ROO_OPTION"])) {
-        value = substr($0, at + length(ENVIRON["ROO_OPTION"]))
-        if (end = index(value, " --")) value = substr(value, 1, end - 1)
-        print value
-        exit
+# One line per open browser: pid, DevTools port, profile folder. The profile
+# path has spaces, so a value ends where the next switch or an address starts.
+browsers() {
+  /bin/ps -axww -o pid= -o command= |
+    ROO_NEEDLE="$BROWSER_NEEDLE" /usr/bin/awk '
+      function option(name,  at, value) {
+        at = index($0, " --" name "=")
+        if (!at) return ""
+        value = substr($0, at + length(name) + 4)
+        if (match(value, / (--|[a-z]+:)/)) value = substr(value, 1, RSTART - 1)
+        return value
+      }
+      index($0, ENVIRON["ROO_NEEDLE"]) && !index($0, " --type=") {
+        print $1 "\\t" option("remote-debugging-port") "\\t" option("user-data-dir")
       }'
 }
 
@@ -187,61 +208,162 @@ close_browser() {
   ) 2>/dev/null
 }
 
-browser_pids="$(bundle_pids "$BROWSER_NEEDLE")"
-PROFILE=""
-if [ -n "$browser_pids" ]; then
-  PROFILE="$(browser_option user-data-dir)"
-  log "asking the browser to quit: $(echo $browser_pids)"
-  if ! close_browser "$(browser_option remote-debugging-port)" ||
-    ! wait_until_gone "$BROWSER_NEEDLE" "$CLOSE_GRACE"; then
-    browser_pids="$(bundle_pids "$BROWSER_NEEDLE")"
-    log "the browser did not close over DevTools, sending TERM: $(echo $browser_pids)"
-    [ -z "$browser_pids" ] || kill -TERM $browser_pids 2>/dev/null || true
+# The profiles that were open, one per line.
+PROFILES=""
+remember_profiles() {
+  PROFILES="$PROFILES$(browsers | /usr/bin/cut -f 3)"$'\\n'
+}
+
+mark_tabs() {
+  local profile
+  while IFS= read -r profile; do
+    [ -n "$profile" ] && [ -d "$profile" ] || continue
+    : 2>/dev/null >"$profile/restore-tabs-once" || log "could not mark the tabs of $profile for the next start"
+  done <<<"$PROFILES"
+}
+
+# --- Leaving a working Roo behind ------------------------------------------
+launchable() { [ -x "$1/Contents/Resources/launch.sh" ]; }
+
+# Makes sure an app is in place, whichever step was the last one.
+restore_app() {
+  launchable "$TARGET" && return 0
+  [ -d "$BACKUP" ] || return 0
+  if [ -e "$TARGET" ]; then
+    /bin/rm -rf "$STAGED"
+    /bin/mv "$TARGET" "$STAGED"
   fi
+  if [ ! -e "$TARGET" ] && /bin/mv "$BACKUP" "$TARGET"; then
+    log "previous app restored"
+  else
+    log "could not put the previous app back; it is at $BACKUP"
+  fi
+}
+
+started() {
+  local app="$1" i
+  for ((i = 0; i < 40; i++)); do
+    [ -z "$(bundle_pids "$app/Contents/Resources/launch.sh")" ] || return 0
+    [ -z "$(bundle_pids "$app/Contents/Resources/Browser.app/Contents/MacOS/")" ] || return 0
+    /bin/sleep 0.25
+  done
+  return 1
+}
+
+# The last step after Roo was asked to quit, whether the update worked or not.
+reopen() {
+  local app="$TARGET" user shell i
+  if ! wait_until_gone "$BROWSER_NEEDLE" 10; then
+    log "the browser is still open"
+    return
+  fi
+  mark_tabs
+  [ "$RELAUNCH" = "1" ] || return
+  : 2>/dev/null >"$ALLOW_OPEN"
+  if launchable "$TARGET"; then
+    for i in 1 2 3; do
+      if /usr/bin/open "$app" >/dev/null 2>&1; then
+        started "$app" && return
+        break
+      fi
+      /bin/sleep 1
+    done
+    log "macOS did not open $app; starting it directly"
+  else
+    # Opening a folder that is not named .app would only show it in Finder.
+    app="$BACKUP"
+    log "starting the previous app from $app"
+  fi
+  # What macOS sets for an opened app, and this script was started without.
+  user="$(/usr/bin/id -un)"
+  shell="$(/usr/bin/dscl . -read "/Users/$user" UserShell 2>/dev/null | /usr/bin/awk '{ print $2 }')"
+  USER="$user" LOGNAME="$user" SHELL="\${shell:-/bin/zsh}" /usr/bin/nohup "$app/Contents/Resources/launch.sh" </dev/null >/dev/null 2>&1 &
+  started "$app" || log "could not start $app"
+}
+
+# --- Mount and verify the new bundle before touching the running app -------
+MNT="$(/usr/bin/mktemp -d "\${TMPDIR:-/tmp}/roo-update.XXXXXX")" || fail "could not create a mount point"
+if ! /usr/bin/hdiutil attach "$DMG" -nobrowse -readonly -noautoopen -mountpoint "$MNT" >>"$LOG" 2>&1; then
+  /bin/rmdir "$MNT" 2>/dev/null || true
+  MNT=""
+  fail "could not mount the DMG"
+fi
+NEW_APP=""
+if bundle_ok "$MNT/Roo.app"; then
+  NEW_APP="$MNT/Roo.app"
+else
+  for candidate in "$MNT"/*.app; do
+    if [ -d "$candidate" ] && bundle_ok "$candidate"; then NEW_APP="$candidate"; break; fi
+  done
+fi
+[ -n "$NEW_APP" ] || fail "the DMG does not contain a valid Roo app ($BUNDLE_ID with Contents/Resources/launch.sh)"
+log "new bundle verified: $NEW_APP"
+
+# --- Copy it next to the running app ----------------------------------------
+FOLDER="\${TARGET%/*}"
+[ -w "$FOLDER" ] || fail "no permission to change apps in $FOLDER"
+case "$(/bin/ls -ldO "$TARGET" | /usr/bin/awk '{ print $5 }')" in
+  *chg* | *appnd*) fail "$TARGET is locked; unlock it in its Get Info window" ;;
+esac
+
+kilobytes() { /usr/bin/du -sk "$1" 2>/dev/null | /usr/bin/awk '{ print $1 }'; }
+needed="$(kilobytes "$NEW_APP")"
+available="$(/bin/df -kP "$FOLDER" | /usr/bin/awk 'NR == 2 { print $4 }')"
+[ ! -e "$BACKUP" ] || available=$((available + $(kilobytes "$BACKUP")))
+# Roo is open and needs some room to go on saving.
+if [ "$available" -lt $((needed + 102400)) ]; then
+  fail "not enough free space: the update needs $(((needed + 102400) / 1024)) MB"
+fi
+
+if [ -e "$BACKUP" ]; then
+  /bin/rm -rf "$BACKUP" 2>>"$LOG" || fail "could not remove the old backup $BACKUP; delete it and try again"
+fi
+STAGED="$TARGET.new"
+/bin/rm -rf "$STAGED" 2>>"$LOG" || fail "could not remove $STAGED; delete it and try again"
+"$DITTO" "$NEW_APP" "$STAGED" >>"$LOG" 2>&1 || fail "copying the new app failed"
+bundle_ok "$STAGED" || fail "the copied app failed verification"
+/usr/bin/xattr -dr com.apple.quarantine "$STAGED" >/dev/null 2>&1 || true
+detach_dmg
+log "new app copied to $STAGED"
+
+# --- Quit Roo ---------------------------------------------------------------
+CLOSING=1
+/bin/rm -f "$ALLOW_OPEN"
+remember_profiles
+while IFS=$'\\t' read -r pid port profile; do
+  [ -n "$pid" ] || continue
+  log "asking the browser to quit: $pid"
+  if ! close_browser "$port"; then
+    log "browser $pid does not answer on its DevTools port, sending TERM"
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+done <<<"$(browsers)"
+if ! wait_until_gone "$BROWSER_NEEDLE" "$CLOSE_GRACE"; then
+  remember_profiles
+  rest="$(bundle_pids "$BROWSER_NEEDLE")"
+  log "the browser is still open after $CLOSE_GRACE s, sending TERM: $(echo $rest)"
+  [ -z "$rest" ] || kill -TERM $rest 2>/dev/null || true
 fi
 if ! wait_until_gone "$BUNDLE_NEEDLE" "$QUIT_GRACE"; then
+  remember_profiles
   rest="$(bundle_pids "$BUNDLE_NEEDLE")"
   log "still running after $QUIT_GRACE s, sending TERM: $(echo $rest)"
-  kill -TERM $rest 2>/dev/null || true
+  [ -z "$rest" ] || kill -TERM $rest 2>/dev/null || true
   if ! wait_until_gone "$BUNDLE_NEEDLE" 10; then
     rest="$(bundle_pids "$BUNDLE_NEEDLE")"
     log "forcing quit: $(echo $rest)"
-    kill -KILL $rest 2>/dev/null || true
+    [ -z "$rest" ] || kill -KILL $rest 2>/dev/null || true
     wait_until_gone "$BUNDLE_NEEDLE" 10 || fail "Roo did not quit; nothing was changed"
   fi
 fi
 log "Roo has quit"
-if [ -n "$PROFILE" ] && [ -d "$PROFILE" ]; then
-  : 2>/dev/null >"$PROFILE/restore-tabs-once" || log "could not mark the tabs for the next start"
-fi
 
-# --- Swap bundles ----------------------------------------------------------
-if [ -e "$BACKUP" ]; then
-  /bin/rm -rf "$BACKUP" || fail "could not remove the old backup $BACKUP"
-fi
-if ! /bin/mv "$TARGET" "$BACKUP"; then
-  relaunch "$TARGET"
-  fail "could not move the current app aside (permissions?)"
-fi
+# --- Swap bundles -----------------------------------------------------------
+# Only renames within one folder: they need no space and cannot stop halfway.
+[ ! -e "$BACKUP" ] && /bin/mv "$TARGET" "$BACKUP" || fail "could not move the current app aside"
 log "current app moved to $BACKUP"
-
-rollback() {
-  log "rolling back: $1"
-  /bin/rm -rf "$TARGET"
-  if /bin/mv "$BACKUP" "$TARGET"; then
-    log "previous app restored"
-    relaunch "$TARGET"
-  else
-    log "ROLLBACK FAILED: the previous app is still at $BACKUP"
-  fi
-  fail "$1"
-}
-
-if ! "$DITTO" "$NEW_APP" "$TARGET" >>"$LOG" 2>&1; then
-  rollback "copying the new app failed"
-fi
-bundle_ok "$TARGET" || rollback "the copied app failed verification"
-/usr/bin/xattr -dr com.apple.quarantine "$TARGET" >/dev/null 2>&1 || true
+[ ! -e "$TARGET" ] && /bin/mv "$STAGED" "$TARGET" || fail "could not move the new app into place"
+launchable "$TARGET" || fail "the new app is incomplete"
 # The copy keeps the old bundle path and id, so macOS keeps showing the old
 # icon from its cache (the Dock kept 0.0.187's tiled panda after 0.0.190).
 # A newer date and a forced re-registration make it read the new icon.
@@ -253,10 +375,8 @@ for bundle in "$TARGET" "$TARGET/Contents/Resources/Browser.app"; do
 done
 log "new app installed at $TARGET"
 
-detach_dmg
 /bin/rm -f "$DMG"
 write_result ok "installed"
-relaunch "$TARGET"
 log "install complete"
 exit 0
 `
