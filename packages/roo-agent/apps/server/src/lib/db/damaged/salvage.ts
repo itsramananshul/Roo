@@ -263,34 +263,66 @@ class Salvage {
               this.lose(table.name)
               return true
             }
-            const values = new Map(Object.entries(row))
-            const rowId = Number(values.get('row id'))
-            values.delete('row id')
+            const rowId = Number(row['row id'])
             if (!met.has(rowId)) patience.progress()
             met.add(rowId)
-            if (table.name === CHATS && !isChatText(values.get('messages'))) {
-              rows.addBroken(rowId, values)
-              this.witnesses.get(CHATS)?.tickKey(rowId, values)
-              continue
-            }
-            rows.rowIds.add(rowId)
-            this.tick(table, rowId, values)
-            this.keep(table, values, true)
-            if (table.name === CHATS) {
-              this.shownWhole.add(String(values.get('id')))
-            }
+            this.keepShownRow(table, row, rows)
           }
           if (order === 'ASC') return true
         } finally {
           query.finalize()
         }
       } catch (error) {
-        // No such table: the list of tables is damaged as well.
-        const code = (error as { code?: string }).code
-        if (!isDamageError(error) && code !== 'SQLITE_ERROR') throw error
+        if (!isUnreadable(error)) throw error
       }
     }
+    this.keepShownByKey(table, shown, rows)
     return false
+  }
+
+  /** Rows between two damaged parts: SQLite gets to them through the index. */
+  private keepShownByKey(
+    table: TargetTable,
+    shown: Database,
+    rows: ShownRows,
+  ): void {
+    const keys = this.witnesses.get(table.name)?.missingKeys() ?? []
+    const isKey = table.key.map((name) => `"${name}" = ?`).join(' AND ')
+    if (keys.length === 0) return
+    const query = readShown(() =>
+      shown.prepare<Record<string, CellValue>, SQLQueryBindings[]>(
+        `SELECT rowid AS "row id", * FROM "${table.name}" WHERE ${isKey}`,
+      ),
+    )
+    if (!query) return
+    try {
+      for (const key of keys) {
+        if (this.options.patience.isOver()) return
+        const row = readShown(() => query.get(...(key as SQLQueryBindings[])))
+        if (row) this.keepShownRow(table, row, rows)
+      }
+    } finally {
+      query.finalize()
+    }
+  }
+
+  private keepShownRow(
+    table: TargetTable,
+    row: Record<string, CellValue>,
+    rows: ShownRows,
+  ): void {
+    const values = new Map(Object.entries(row))
+    const rowId = Number(values.get('row id'))
+    values.delete('row id')
+    if (table.name === CHATS && !isChatText(values.get('messages'))) {
+      rows.addBroken(rowId, values)
+      this.witnesses.get(CHATS)?.tickKey(rowId, values)
+      return
+    }
+    rows.rowIds.add(rowId)
+    this.tick(table, rowId, values)
+    this.keep(table, values, true)
+    if (table.name === CHATS) this.shownWhole.add(String(values.get('id')))
   }
 
   /** Reads the rows of a table that SQLite did not show from its pages. */
@@ -498,6 +530,21 @@ class Salvage {
         )
         .run(rowid)
     }
+  }
+}
+
+/** Damage, or no such table: then the list of tables is damaged as well. */
+function isUnreadable(error: unknown): boolean {
+  const { code } = error as { code?: string }
+  return isDamageError(error) || code === 'SQLITE_ERROR'
+}
+
+function readShown<Result>(read: () => Result): Result | null {
+  try {
+    return read()
+  } catch (error) {
+    if (isUnreadable(error)) return null
+    throw error
   }
 }
 

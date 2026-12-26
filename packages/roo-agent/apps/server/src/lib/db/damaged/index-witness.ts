@@ -91,6 +91,14 @@ export class IndexWitness {
     this.keyIndex?.open.delete(entryOf(this.keyIndex, rowId, values))
   }
 
+  /** The keys of rows that nobody ticked off. */
+  missingKeys(): CellValue[][] {
+    const open = [...(this.keyIndex?.open.values() ?? [])]
+    return open
+      .map((entry) => entry.slice(0, -1))
+      .filter((key) => key.every((value) => typeof value === 'string'))
+  }
+
   /** True when an index has a row that nobody ticked off. */
   hasMissing(): boolean {
     return this.indexes.some((index) =>
