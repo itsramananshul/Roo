@@ -1,5 +1,5 @@
 diff --git a/chrome/browser/chrome_browser_main_win.cc b/chrome/browser/chrome_browser_main_win.cc
-index 14bf87c503bb167c79f838b82fcf4810ddede740..91c94b2bc86f7264c52806de7a010ac94150d987 100644
+index 14bf87c503bb167c79f838b82fcf4810ddede740..2604a391a4e7c3095372b5af432217a6c997f0ea 100644
 --- a/chrome/browser/chrome_browser_main_win.cc
 +++ b/chrome/browser/chrome_browser_main_win.cc
 @@ -58,6 +58,7 @@
@@ -10,7 +10,15 @@ index 14bf87c503bb167c79f838b82fcf4810ddede740..91c94b2bc86f7264c52806de7a010ac9
  #include "chrome/browser/first_run/first_run.h"
  #include "chrome/browser/first_run/upgrade_util.h"
  #include "chrome/browser/first_run/upgrade_util_win.h"
-@@ -137,6 +138,10 @@
+@@ -66,6 +67,7 @@
+ #include "chrome/browser/platform_experience/prefs.h"
+ #include "chrome/browser/profiles/profile_manager.h"
+ #include "chrome/browser/profiles/profile_shortcut_manager.h"
++#include "chrome/browser/roo/core/roo_switches.h"
+ #include "chrome/browser/shell_integration_win.h"
+ #include "chrome/browser/ui/accessibility_util.h"
+ #include "chrome/browser/ui/simple_message_box.h"
+@@ -137,6 +139,10 @@
  #include "chrome/browser/platform_experience/installer/installer_win.h"
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
  
@@ -21,7 +29,7 @@ index 14bf87c503bb167c79f838b82fcf4810ddede740..91c94b2bc86f7264c52806de7a010ac9
  namespace {
  
  typedef HRESULT (STDAPICALLTYPE* RegisterApplicationRestartProc)(
-@@ -660,6 +665,11 @@ int ChromeBrowserMainPartsWin::PostCreateThreads() {
+@@ -660,6 +666,11 @@ int ChromeBrowserMainPartsWin::PostCreateThreads() {
  }
  
  void ChromeBrowserMainPartsWin::PostMainMessageLoopRun() {
@@ -33,7 +41,7 @@ index 14bf87c503bb167c79f838b82fcf4810ddede740..91c94b2bc86f7264c52806de7a010ac9
    base::ImportantFileWriterCleaner::GetInstance().Stop();
  
    ChromeBrowserMainParts::PostMainMessageLoopRun();
-@@ -720,6 +730,12 @@ void ChromeBrowserMainPartsWin::PostBrowserStart() {
+@@ -720,6 +731,12 @@ void ChromeBrowserMainPartsWin::PostBrowserStart() {
  
    InitializeChromeElf();
  
@@ -46,3 +54,12 @@ index 14bf87c503bb167c79f838b82fcf4810ddede740..91c94b2bc86f7264c52806de7a010ac9
  #if BUILDFLAG(USE_GOOGLE_UPDATE_INTEGRATION)
    if constexpr (kShouldRecordActiveUse) {
      did_run_updater_.emplace();
+@@ -944,6 +961,8 @@ base::CommandLine ChromeBrowserMainPartsWin::GetRestartCommandLine(
+ 
+   // Remove switches that should never be conveyed to the restart.
+   switches.erase(switches::kFromInstaller);
++  // This runs before the start that restores the tabs has used up the switch.
++  switches.erase(browseros::kRestoreTabsOnce);
+ 
+   // Add remaining switches, but not non-switch arguments.
+   for (const auto& it : switches)

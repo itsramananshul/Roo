@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/roo/core/roo_switches.h b/chrome/browser/roo/core/roo_switches.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..6a93acc7f3f41cb35d44ca1ea3b3b4b5adf8163e
+index 0000000000000000000000000000000000000000..2123ac7504ab05e3d6102edbc891bb37efbabc67
 --- /dev/null
 +++ b/chrome/browser/roo/core/roo_switches.h
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,36 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -33,6 +33,10 @@ index 0000000000000000000000000000000000000000..6a93acc7f3f41cb35d44ca1ea3b3b4b5
 +inline constexpr char kSparkleVerbose[] = "sparkle-verbose";
 +inline constexpr char kBrowserOSProduct[] = "roo-product";
 +inline constexpr char kDockIcon[] = "roo-dock-icon";
++// Passed by Roo's launcher for the first start after an update closed Roo:
++// every profile that was open gets its windows and tabs back, whatever its
++// startup setting is. Applies to that one start only.
++inline constexpr char kRestoreTabsOnce[] = "roo-restore-tabs-once";
 +}  // namespace browseros
 +
 +#endif  // CHROME_BROWSER_ROO_CORE_ROO_SWITCHES_H_
