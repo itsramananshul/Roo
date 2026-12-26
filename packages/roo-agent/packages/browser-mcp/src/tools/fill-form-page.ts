@@ -365,7 +365,11 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
         sectionOf(element) ||
         nearbyText(element.closest('div,p,li,td,fieldset') ?? element),
       {
-        value: input.value || optionLabel,
+        // Without a value attribute every radio reports "on".
+        value:
+          (element.hasAttribute('value') ? input.value : optionLabel) ||
+          optionLabel ||
+          input.value,
         label: clip(optionLabel || input.value),
         ...(input.checked && { selected: true }),
         ...(input.disabled && { disabled: true }),
