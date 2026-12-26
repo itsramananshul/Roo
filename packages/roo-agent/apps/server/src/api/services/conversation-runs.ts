@@ -163,6 +163,7 @@ const MAX_REMEMBERED_DELIVERED_STEERS = 200
 export interface ActiveConversationRun {
   readonly conversationId: string
   readonly runId: string
+  readonly startedAt: number
   readonly panelsVisible: boolean
   readonly tabGroup: ConversationTabGroupPresentation | undefined
   /** Aborts browser work when the user stops this exact run. */
@@ -175,6 +176,8 @@ export interface ActiveConversationRun {
    * which conversation a tab's panel displays.
    */
   markWorkingTabs(tabIds: readonly number[]): boolean
+  /** True while a tool call of this run (a shell, a build) has no result yet. */
+  hasOpenToolCall(): boolean
 }
 
 export interface ConversationRunActivity {
@@ -185,6 +188,7 @@ export interface ConversationRunActivity {
 interface ConversationRunRecord {
   conversationId: string
   runId: string
+  startedAt: number
   status: ConversationRunStatus
   messages: UIMessage[]
   chunks: UIMessageChunk[]
@@ -288,6 +292,7 @@ export class ConversationRuns {
     const record: ConversationRunRecord = {
       conversationId: input.conversationId,
       runId: crypto.randomUUID(),
+      startedAt: Date.now(),
       status: 'running',
       messages: [...input.messages],
       chunks: [],
@@ -417,11 +422,13 @@ export class ConversationRuns {
     return {
       conversationId: record.conversationId,
       runId: record.runId,
+      startedAt: record.startedAt,
       panelsVisible: record.panelsVisible,
       tabGroup: record.tabGroup,
       signal: record.abortController.signal,
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
       markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
+      hasOpenToolCall: () => hasOpenToolCall(record.chunks),
     }
   }
 
@@ -1055,6 +1062,28 @@ export class ConversationRuns {
     record.preparedResolved = true
     record.resolvePrepared()
   }
+}
+
+/** Whether the stream has a tool call that was started and not yet answered. */
+function hasOpenToolCall(chunks: readonly UIMessageChunk[]): boolean {
+  const open = new Set<string>()
+  for (const chunk of chunks) {
+    switch (chunk.type) {
+      case 'tool-input-start':
+      case 'tool-input-available':
+        open.add(chunk.toolCallId)
+        break
+      case 'tool-output-available':
+        // A preliminary output is progress of a call that is still running.
+        if (!chunk.preliminary) open.delete(chunk.toolCallId)
+        break
+      case 'tool-output-error':
+      case 'tool-output-denied':
+        open.delete(chunk.toolCallId)
+        break
+    }
+  }
+  return open.size > 0
 }
 
 function newSteerEntry(text: string, id?: string): SteerEntry {

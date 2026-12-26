@@ -424,6 +424,18 @@ export class ChatService {
         })
       },
     })
+    // The tabs this run was given count as used by it from the start, even
+    // when it already had them in an earlier one (tab-ownership.ts, isLive).
+    for (const tabId of [
+      ...browserContextTabIds(request.browserContext),
+      ...(request.browserContext?.selectedTabs ?? []).map((tab) => tab.id),
+      ...(resumption?.progress.tabs ?? []).map((tab) => tab.id),
+    ]) {
+      this.tabOwnership()?.touch(
+        tabId,
+        conversationOwnerId(request.conversationId),
+      )
+    }
   }
 
   private async startFollowUp(

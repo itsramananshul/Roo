@@ -66,11 +66,19 @@ export type DriveDecision =
   | { ok: false; reason: 'other-agent'; claim: TabClaim }
   | { ok: false; reason: 'user-tab'; claim?: TabClaim }
 
+/** A conversation's run that is going on now, as the liveness probe sees it. */
+export interface OwnerRun {
+  startedAt: number
+  /** True while a tool call of the run is running or its question is open. */
+  isBusy(): boolean
+}
+
 /**
  * How long a claim held by a caller without a liveness probe (an external MCP
  * session) stays authoritative after its last tool call. Those clients never
  * say goodbye, and a dead client must not lock a tab forever. Conversation
- * owners are probed directly instead.
+ * owners are probed instead; for them it only applies to a tab left over from
+ * an earlier run (see `isLive`).
  */
 export const IDLE_CLAIM_EXPIRY_MS = 30 * 60_000
 
@@ -81,16 +89,20 @@ export class TabOwnership {
    * `close_pages`), per tab: the caller allowed to close it. One close each.
    */
   private readonly closeGrants = new Map<number, string>()
-  private liveness: ((ownerId: string) => boolean | undefined) | undefined
+  private liveness:
+    | ((ownerId: string) => OwnerRun | boolean | undefined)
+    | undefined
 
   constructor(private readonly now: () => number = Date.now) {}
 
   /**
    * Installs the server's probe for owner liveness (for example "this
    * conversation has a running run"). Returning undefined falls back to the
-   * idle expiry.
+   * idle expiry; returning the run lets a tab from an earlier run go idle.
    */
-  setLivenessProbe(probe: (ownerId: string) => boolean | undefined): void {
+  setLivenessProbe(
+    probe: (ownerId: string) => OwnerRun | boolean | undefined,
+  ): void {
     this.liveness = probe
   }
 
@@ -125,12 +137,29 @@ export class TabOwnership {
     }
   }
 
-  /** True while the owner should still be treated as working in its tabs. */
+  /**
+   * True while the owner should still be treated as working in its tabs.
+   *
+   * A tab the owner's current run has used stays its own for that whole run,
+   * however long the run thinks, works elsewhere or waits for the user. Only a
+   * tab left over from an earlier run goes idle, and not while the run has a
+   * tool call or a question open, which may be about that very tab.
+   */
   isLive(claim: TabClaim): boolean {
     if (claim.mark) return false
-    const probed = this.liveness?.(claim.ownerId)
-    if (probed !== undefined) return probed
-    return this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS
+    const run = this.liveness?.(claim.ownerId)
+    if (typeof run === 'boolean') return run
+    if (this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS) return true
+    if (!run) return false
+    return claim.lastUsedAt >= run.startedAt || run.isBusy()
+  }
+
+  /** Notes that `caller` used a tab it owns, also when it only read it. */
+  touch(tabId: number, callerId: string): void {
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === callerId) {
+      claim.lastUsedAt = this.now()
+    }
   }
 
   /** How `caller` should see the tab in listings. */
