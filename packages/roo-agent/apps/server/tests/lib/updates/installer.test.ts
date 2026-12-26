@@ -6,11 +6,15 @@
 
 import { describe, expect, it } from 'bun:test'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   isProgramFilesInstallDir,
   logSpawnError,
   spawnDetached,
   spawnHiddenRelay,
+  startWindowsInstall,
 } from '../../../src/lib/updates/installer'
 
 describe('Windows all-users install detection', () => {
@@ -49,6 +53,36 @@ describe('Windows all-users install detection', () => {
         PROGRAMFILES: 'C:\\Program Files',
       }),
     ).toBe(true)
+  })
+})
+
+describe('Windows all-users install outside Program Files', () => {
+  async function allUsersFlag(registered: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-custom-folder-'))
+    writeFileSync(join(dir, 'Roo.exe'), '')
+    let flag: string | undefined
+    await startWindowsInstall({
+      installerPath: join(dir, 'setup.exe'),
+      installDir: dir,
+      updatesDir: dir,
+      env: { ProgramFiles: 'C:\\Program Files' },
+      keyExists: async (key) => registered.some((hive) => key.startsWith(hive)),
+      spawner: (_command, _args, env) => {
+        flag = env.ROO_UPDATE_ALLUSERS
+      },
+    })
+    rmSync(dir, { recursive: true, force: true })
+    return flag
+  }
+
+  it('is updated for all users', async () => {
+    expect(await allUsersFlag(['HKLM'])).toBe('1')
+  })
+
+  it('stays per-user when Roo is registered for this user', async () => {
+    expect(await allUsersFlag(['HKCU'])).toBeUndefined()
+    expect(await allUsersFlag(['HKLM', 'HKCU'])).toBeUndefined()
+    expect(await allUsersFlag([])).toBeUndefined()
   })
 })
 
