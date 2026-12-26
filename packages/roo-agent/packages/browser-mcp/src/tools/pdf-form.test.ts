@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { PDFDocument } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
 import { setDocumentReadScope } from '../documents/read-policy'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
 import {
@@ -182,6 +182,71 @@ describe('pdf_form', () => {
     expect(textOf(unclear)).toContain('use true or false')
     expect((await fill('Yes')).isError).toBeFalsy()
     expect((await fill('Off')).isError).toBeFalsy()
+  })
+
+  it('reads and fills a Yes/No pair of boxes that share one name', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const box = doc.getForm().createCheckBox('US citizen')
+    box.addToPage(page, { x: 50, y: 300, width: 15, height: 15 })
+    box.addToPage(page, { x: 150, y: 300, width: 15, height: 15 })
+    // pdf-lib calls every box "Yes"; official forms name the second one "No".
+    const looks = box.acroField.getWidgets()[1]?.getAppearances()
+    for (const look of [looks?.normal, looks?.down]) {
+      const drawn = look instanceof PDFDict && look.get(PDFName.of('Yes'))
+      if (!(look instanceof PDFDict) || !drawn) throw new Error('no look')
+      look.delete(PDFName.of('Yes'))
+      look.set(PDFName.of('No'), drawn)
+    }
+    const path = join(dir, 'pair.pdf')
+    writeFileSync(path, await doc.save())
+
+    const fill = (from: string, value: string | boolean, flatten = false) =>
+      executeTool(
+        pdf_form,
+        {
+          action: 'fill',
+          path: from,
+          values: { 'US citizen': value },
+          flatten,
+        },
+        { session },
+      )
+    const inspect = async (file: string) => {
+      const result = await executeTool(
+        pdf_form,
+        { action: 'inspect', path: file },
+        { session },
+      )
+      return (result.structuredContent as { fields: PdfFieldInfo[] }).fields[0]
+    }
+    const states = async (file: string) =>
+      (await PDFDocument.load(readFileSync(file)))
+        .getForm()
+        .getCheckBox('US citizen')
+        .acroField.getWidgets()
+        .map((widget) => String(widget.getAppearanceState()))
+    const pathOf = (result: ToolResult) =>
+      (result.structuredContent as { path: string }).path
+
+    expect(await inspect(path)).toMatchObject({
+      type: 'checkbox',
+      value: null,
+      options: ['Yes', 'No'],
+    })
+    const no = pathOf(await fill(path, 'no'))
+    expect(await inspect(no)).toMatchObject({ value: 'No' })
+    expect(await states(no)).toEqual(['/Off', '/No'])
+    const yes = pathOf(await fill(no, 'Yes'))
+    expect(await inspect(yes)).toMatchObject({ value: 'Yes' })
+    expect(await states(yes)).toEqual(['/Yes', '/Off'])
+    expect(await states(pathOf(await fill(yes, '')))).toEqual(['/Off', '/Off'])
+    expect((await fill(path, 'No', true)).isError).toBeFalsy()
+
+    // true and false don't say which of the two boxes is meant.
+    const unclear = await fill(path, false)
+    expect(unclear.isError).toBe(true)
+    expect(textOf(unclear)).toContain('use one of ["Yes","No"]')
   })
 
   it('rejects relative paths and non-PDF files', async () => {
