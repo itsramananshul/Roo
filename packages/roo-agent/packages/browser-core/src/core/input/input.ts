@@ -13,6 +13,7 @@ import {
   focusElement,
   getElementCenter,
   getInputValue,
+  isPointOnScreen,
   jsClick,
   scrollIntoView,
 } from './geometry'
@@ -379,12 +380,11 @@ export class Input {
       throw new Error('Drag across frame sessions is not supported.')
     }
 
-    await scrollIntoView(source.session, source.backendNodeId)
-    await scrollIntoView(target.session, target.backendNodeId)
-    const from = await getElementCenter(source.session, source.backendNodeId)
-    const to = await getElementCenter(target.session, target.backendNodeId)
-    await dispatchDrag(source.session, from, to)
-    return { from, to }
+    return this.dragNode(
+      source.session,
+      source.backendNodeId,
+      target.backendNodeId,
+    )
   }
 
   async dragBackendNode(
@@ -392,23 +392,46 @@ export class Input {
     target: { element?: number; x?: number; y?: number },
   ): Promise<DragResult> {
     return this.withPageSessionRetry(async (session) => {
-      await scrollIntoView(session, sourceBackendNodeId)
-      const from = await getElementCenter(session, sourceBackendNodeId)
-
-      let to: { x: number; y: number }
       if (target.element !== undefined) {
-        to = await getElementCenter(session, target.element)
-      } else if (target.x !== undefined && target.y !== undefined) {
-        to = { x: target.x, y: target.y }
-      } else {
+        return this.dragNode(session, sourceBackendNodeId, target.element)
+      }
+      if (target.x === undefined || target.y === undefined) {
         throw new Error(
           'Provide either target element or both targetX and targetY.',
         )
       }
-
+      await scrollIntoView(session, sourceBackendNodeId)
+      const from = await getElementCenter(session, sourceBackendNodeId)
+      const to = { x: target.x, y: target.y }
       await dispatchDrag(session, from, to)
       return { from, to }
     })
+  }
+
+  /**
+   * Drags one element onto another. When scrolling to the target takes the
+   * source off screen, a press at the source's coordinates would land outside
+   * the page, so the drag starts at the source and scrolls on the way.
+   */
+  private async dragNode(
+    session: ProtocolApi,
+    sourceNodeId: number,
+    targetNodeId: number,
+  ): Promise<DragResult> {
+    await scrollIntoView(session, sourceNodeId)
+    await scrollIntoView(session, targetNodeId)
+    const from = await getElementCenter(session, sourceNodeId)
+    if (await isPointOnScreen(session, from)) {
+      const to = await getElementCenter(session, targetNodeId)
+      return { from, to: await dispatchDrag(session, from, to) }
+    }
+    await scrollIntoView(session, sourceNodeId)
+    const start = await getElementCenter(session, sourceNodeId)
+    const to = await dispatchDrag(session, start, async () => {
+      await scrollIntoView(session, targetNodeId)
+      return getElementCenter(session, targetNodeId)
+    })
+    return { from: start, to }
   }
 
   async scroll(

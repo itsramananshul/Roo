@@ -77,16 +77,29 @@ export async function dispatchScroll(
  */
 const DRAG_STEPS = 12
 
+interface Point {
+  x: number
+  y: number
+}
+
+/** How far the pointer moves to start a drag whose target is still off-screen. */
+const DRAG_START_PX = 12
+
+/**
+ * Drags from one point to another. When both cannot be on screen at once,
+ * `to` is a function: it is called with the button already down and the drag
+ * begun, scrolls the target into view and returns where it then is.
+ */
 export async function dispatchDrag(
   session: ProtocolApi,
-  from: { x: number; y: number },
-  to: { x: number; y: number },
+  from: Point,
+  to: Point | (() => Promise<Point>),
   /** Points to pass through on the way, in order. */
-  via: readonly { x: number; y: number }[] = [],
-): Promise<void> {
-  const stops = [from, ...via, to]
-  const stepsPerLeg = Math.ceil(DRAG_STEPS / (stops.length - 1))
+  via: readonly Point[] = [],
+): Promise<Point> {
   await dispatchHover(session, from.x, from.y)
+  let start = from
+  let end = typeof to === 'function' ? from : to
   try {
     // `buttons: 1` is what makes a move a drag. Without it Blink treats every
     // move as a hover, HTML5 drag-and-drop never starts, and sortable lists
@@ -99,14 +112,29 @@ export async function dispatchDrag(
       buttons: 1,
       clickCount: 1,
     })
-    for (const [leg, end] of stops.slice(1).entries()) {
-      const start = stops[leg] ?? from
+    if (typeof to === 'function') {
+      start = { x: from.x + DRAG_START_PX, y: from.y }
+      for (const x of [from.x + DRAG_START_PX / 2, start.x]) {
+        await session.Input.dispatchMouseEvent({
+          type: 'mouseMoved',
+          x,
+          y: from.y,
+          button: 'left',
+          buttons: 1,
+        })
+      }
+      end = await to()
+    }
+    const stops = [start, ...via, end]
+    const stepsPerLeg = Math.ceil(DRAG_STEPS / (stops.length - 1))
+    for (const [leg, next] of stops.slice(1).entries()) {
+      const last = stops[leg] ?? start
       for (let step = 1; step <= stepsPerLeg; step++) {
         const fraction = step / stepsPerLeg
         await session.Input.dispatchMouseEvent({
           type: 'mouseMoved',
-          x: start.x + (end.x - start.x) * fraction,
-          y: start.y + (end.y - start.y) * fraction,
+          x: last.x + (next.x - last.x) * fraction,
+          y: last.y + (next.y - last.y) * fraction,
           button: 'left',
           buttons: 1,
         })
@@ -114,12 +142,13 @@ export async function dispatchDrag(
     }
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',
-      x: to.x,
-      y: to.y,
+      x: end.x,
+      y: end.y,
       button: 'left',
       buttons: 0,
       clickCount: 1,
     })
+    return end
   } catch (error) {
     // A failed drag can leave the button down and a native drag in progress, and
     // until something ends them the page treats every later move as part of the
@@ -127,8 +156,8 @@ export async function dispatchDrag(
     await session.Input.cancelDragging().catch(() => undefined)
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',
-      x: to.x,
-      y: to.y,
+      x: end.x,
+      y: end.y,
       button: 'left',
       buttons: 0,
       clickCount: 1,

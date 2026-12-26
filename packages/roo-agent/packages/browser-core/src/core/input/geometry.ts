@@ -45,6 +45,38 @@ export async function getElementCenter(
   return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
 }
 
+interface Box {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/** The session's viewport, or null when it cannot be read. */
+async function viewportOf(session: ProtocolApi): Promise<Box | null> {
+  try {
+    const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
+    return { left: 0, top: 0, right: v.clientWidth, bottom: v.clientHeight }
+  } catch {
+    return null
+  }
+}
+
+/** Whether input at `point` reaches the page. True when the viewport is unknown. */
+export async function isPointOnScreen(
+  session: ProtocolApi,
+  point: { x: number; y: number },
+): Promise<boolean> {
+  const view = await viewportOf(session)
+  return (
+    !view ||
+    (point.x >= view.left &&
+      point.x < view.right &&
+      point.y >= view.top &&
+      point.y < view.bottom)
+  )
+}
+
 export async function scrollIntoView(
   session: ProtocolApi,
   backendNodeId: number,
