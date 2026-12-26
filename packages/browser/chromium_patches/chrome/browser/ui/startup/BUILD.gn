@@ -1,0 +1,20 @@
+diff --git a/chrome/browser/ui/startup/BUILD.gn b/chrome/browser/ui/startup/BUILD.gn
+index 8b593031e4160c7c8a26943abe46b7f442b6d263..19c2ec44a16dbaf9accccfa603594d54bfd053b2 100644
+--- a/chrome/browser/ui/startup/BUILD.gn
++++ b/chrome/browser/ui/startup/BUILD.gn
+@@ -231,6 +231,7 @@ source_set("impl") {
+       "//chrome/browser/profiles:misc",
+       "//chrome/browser/profiles:profile_io_data",
+       "//chrome/browser/profiles/keep_alive",
++      "//chrome/browser/roo/core",
+       "//chrome/browser/search",
+       "//chrome/browser/search_engines",
+       "//chrome/browser/ui:chrome_pages",
+@@ -492,6 +493,7 @@ if (!is_android) {
+       "//chrome/browser/profiles:profile",
+       "//chrome/browser/profiles:profile_util",
+       "//chrome/browser/profiles/keep_alive",
++      "//chrome/browser/roo/core",
+       "//chrome/browser/search",
+       "//chrome/browser/sessions",
+       "//chrome/browser/signin:signin_promo",
