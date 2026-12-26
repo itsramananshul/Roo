@@ -168,6 +168,15 @@ $WhisperModelName = 'ggml-base-q5_1.bin'
 $WhisperModelUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$WhisperModelName"
 $WhisperModelSha256 = '422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898'
 
+# The Visual C++ runtime whisper.cpp needs, from Microsoft's Visual Studio
+# package. Windows does not come with it, so Roo ships the four DLLs beside
+# whisper-cli.exe. It must not be older than the compiler whisper.cpp was built
+# with (14.52 for b5907); check that when moving $WhisperBuild.
+$VcRuntimeVersion = '14.52.37029'
+$VcRuntimeSha256 = '40d09d7e3ee369b84c7fb47cb76e773c54f2614e24d72fbcbf38a3821f67f86b'
+$VcRuntimeUrl = "https://download.visualstudio.microsoft.com/download/pr/aad09a18-fd5d-45d3-91e5-9fc87e932d9f/$VcRuntimeSha256/Microsoft.VC.14.52.CRT.Redist.X64.base.vsix"
+$VcRuntimeDlls = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll')
+
 # Used only when no Inno Setup 6 is installed: Inno Setup's own installer, run
 # with /PORTABLE=1 into the cache (no uninstaller, no Apps entry, no shortcuts).
 $InnoVersion = '6.7.3'
@@ -317,6 +326,8 @@ $WhisperZip = Join-Path $Cache "whisper\whisper-bin-x64-$WhisperBuild.zip"
 $WhisperModel = Join-Path $Cache "whisper\$WhisperModelName"
 Get-Pinned $WhisperUrl $WhisperZip $WhisperSha256
 Get-Pinned $WhisperModelUrl $WhisperModel $WhisperModelSha256
+$VcRuntimeZip = Join-Path $Cache "vcruntime\vcruntime-x64-$VcRuntimeVersion.zip"
+Get-Pinned $VcRuntimeUrl $VcRuntimeZip $VcRuntimeSha256
 
 # Inno Setup 6: an installed copy if there is one, else a portable copy in the
 # cache, set up from the pinned installer.
@@ -519,8 +530,9 @@ if (-not $uvFound) { Fail 'the uv archive has no uv.exe' }
 Copy-Item -LiteralPath $uvFound.FullName -Destination (Join-Path $ServerDir 'resources\bin\uv.exe')
 
 # --- 10b. whisper.cpp for on-device voice input ----------------------------------------------------
-# whisper-cli.exe and the DLLs beside it, plus the model. Nothing is
-# downloaded at run time; the recording never leaves the computer.
+# whisper-cli.exe and the DLLs beside it, the Visual C++ runtime they need, plus
+# the model. Nothing is downloaded at run time; the recording never leaves the
+# computer.
 Step "Adding whisper.cpp $WhisperBuild for on-device voice input"
 $WhisperExtract = Join-Path $Work 'whisper'
 if (Test-Path -LiteralPath $WhisperExtract) { Remove-Item -LiteralPath $WhisperExtract -Recurse -Force }
@@ -537,7 +549,19 @@ Copy-Item -LiteralPath $whisperCli.FullName -Destination $WhisperBin
 Get-ChildItem -LiteralPath $whisperCli.DirectoryName -Filter '*.dll' | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $WhisperBin
 }
+$zip = [IO.Compression.ZipFile]::OpenRead($VcRuntimeZip)
+try {
+    foreach ($dll in $VcRuntimeDlls) {
+        # The package also has debug builds, which may not be shipped.
+        $entries = @($zip.Entries | Where-Object { $_.Name -eq $dll -and $_.FullName -notmatch 'debug_nonredist' })
+        if ($entries.Count -ne 1) { Fail "the Visual C++ runtime package has $($entries.Count) copies of $dll, expected 1" }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], (Join-Path $WhisperBin $dll), $true)
+    }
+} finally { $zip.Dispose() }
 Copy-Item -LiteralPath $WhisperModel -Destination $WhisperModels
+# The build PC may have runtime DLLs in System32 that other PCs lack, so check
+# the import tables too: --help alone passes here and then fails for the user.
+Invoke-Tool 'python' @('-I', (Join-Path $Tools 'check-dll-imports.py'), $WhisperBin)
 # The engine must start: --help exits 0 only when every DLL it needs loads.
 $whisperHelp = Start-Process -FilePath (Join-Path $WhisperBin 'whisper-cli.exe') -ArgumentList '--help' -NoNewWindow -Wait -PassThru -RedirectStandardOutput (Join-Path $Work 'whisper-help.txt') -RedirectStandardError (Join-Path $Work 'whisper-help.err')
 if ($whisperHelp.ExitCode -ne 0) { Fail "whisper-cli.exe does not start (exit $($whisperHelp.ExitCode))" }
