@@ -241,6 +241,11 @@ function fixture(
         }
         return structuredClone(rows.get(id)) ?? null
       },
+      getAccessMode: async (id: string) => {
+        const row = rows.get(id)
+        return row && (row.accessMode ?? null)
+      },
+      setAccessMode: async (id: string) => rows.has(id),
       save: async (input: SaveConversationInput) => {
         if (savesFail) throw new Error('database or disk is full')
         const kept = new Set([
