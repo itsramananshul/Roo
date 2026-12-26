@@ -162,19 +162,21 @@ function withAdditions(
 /**
  * What other agents did about a request, or about what was added to it, that
  * the agent trying again was not told. `knows`: it was given the request.
- * `later`: what was said after a request without a reply, which may have been
- * about it.
+ * `later`: what else was said since. It may have been about the request too,
+ * like an answer to "go on".
  */
 export function workOfOthers(
   messages: readonly UIMessage[],
-  { kind, request }: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
+  { request }: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
   own: readonly UIMessage[],
 ): { knows: boolean; work: UIMessage[]; later: UIMessage[] } {
   const about = new Set(withAdditions(messages, request))
   const ownIds = new Set(own.map((message) => message.id))
   let knows = false
   let work: UIMessage[] = []
+  let later: UIMessage[] = []
   let isAbout = false
+  const start = messages.indexOf(request)
   messages.forEach((message, index) => {
     if (opensTurn(message)) {
       const asked = messages[requestIndex(messages, index)]
@@ -183,21 +185,16 @@ export function workOfOthers(
         // What came before was in its history, or in this note.
         knows = true
         work = []
+        later = []
       }
-    } else if (isAbout && isReply(message) && !ownIds.has(message.id)) {
-      work.push(message)
+    }
+    if (ownIds.has(message.id)) return
+    if (isAbout) {
+      if (isReply(message)) work.push(message)
+    } else if (index > start && (isRequest(message) || isReply(message))) {
+      later.push(message)
     }
   })
-  const later =
-    kind === 'unsure'
-      ? messages
-          .slice(messages.indexOf(request) + 1)
-          .filter(
-            (message) =>
-              (isRequest(message) || isReply(message)) &&
-              !ownIds.has(message.id),
-          )
-      : []
   return { knows, work, later: later.some(isReply) ? later : [] }
 }
 
@@ -342,12 +339,14 @@ export function continueMessage(
       ? first
       : `${first}\n\nThe user then added this, which counts where it differs: ${added.join(', then ')}`
   return plan.kind === 'continue'
-    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nIf that task was finished since, do none of it again and only say briefly what the result was. If it was not, continue it from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
     : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, ${plan.kind === 'unsure' ? 'do it now, or ' : ''}continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
 }
 
-/** How much of another agent's work is told; the latest part counts most. */
+/** How much of another agent's work, and of what followed, is told. */
 const MAX_WORK_CHARS = 12_000
+/** Long entries are shortened to this before any entry is left out. */
+const MIN_ENTRY_CHARS = 400
 const MAX_TOOL_INPUT_CHARS = 500
 
 /**
@@ -358,50 +357,67 @@ const MAX_TOOL_INPUT_CHARS = 500
 export function handOverMessage(
   messages: readonly UIMessage[],
   plan: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
-  work: readonly UIMessage[],
-  later: readonly UIMessage[],
+  { knows, work, later }: ReturnType<typeof workOfOthers>,
 ): string {
   const [first = '', ...added] = withAdditions(messages, plan.request).map(
     (message) => `"${requestIn(message).text.trim()}"`,
   )
-  const told = lastPart(
+  const told = shortened(
     work.flatMap(({ parts }) => parts.flatMap(describePart)),
   )
-  const saidLater = lastPart(
+  const saidLater = shortened(
     later.flatMap((message) =>
       message.role === 'user'
         ? [`The user wrote: "${typedText(message).trim()}"`]
         : message.parts.flatMap(describePart),
     ),
   )
+  // Someone may have done it since, for example after "go on".
+  const mayBeDone = plan.kind !== 'continue' || saidLater !== ''
   return [
-    `The user asked another agent this: ${first}`,
+    `The user asked ${knows ? 'you this before' : 'another agent this'}: ${first}`,
     ...(added.length > 0
       ? [
           `The user then added this, which counts where it differs: ${added.join(', then ')}`,
         ]
       : []),
     plan.kind === 'continue'
-      ? 'Its reply was cut off by an error, and the user now asks you to try again.'
-      : 'It may have finished, but the user may not have received all of its reply and now asks you to try again.',
-    told
-      ? `What the other agent said and did:\n${told}`
-      : saidLater
-        ? 'It got no reply of its own.'
-        : 'Nothing is known about what the other agent did.',
-    ...(saidLater
+      ? 'The reply was cut off by an error, and the user now asks you to try again.'
+      : 'It may be finished, but the user may not have received all of the reply and now asks you to try again.',
+    ...(told ? [`What another agent said and did:\n${told}`] : []),
+    ...(!told && !knows
       ? [
-          `This followed in the chat. It may show that the task is done:\n${saidLater}`,
+          saidLater
+            ? 'It got no reply of its own.'
+            : 'Nothing is known about what the other agent did.',
         ]
       : []),
-    `${plan.kind === 'continue' ? 'Continue' : 'If the task is finished, do none of it again and only say briefly what the result was. If it is not, continue'} from where it stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`,
+    ...(saidLater
+      ? [
+          `This followed in the chat${knows ? ' with another agent' : ''}. It may show that the task is done:\n${saidLater}`,
+        ]
+      : []),
+    `${mayBeDone ? 'If the task is finished, do none of it again and only say briefly what the result was. If it is not, continue' : 'Continue'} from where the work stopped. Do not redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`,
   ].join('\n\n')
 }
 
-function lastPart(lines: string[]): string {
-  const text = lines.join('\n')
-  return text.length > MAX_WORK_CHARS
-    ? `(earlier part left out)\n${text.slice(-MAX_WORK_CHARS)}`
+/**
+ * Entries that fit the limit. The proof that something was done may be in any
+ * of them, so one long entry must not push the others out.
+ */
+function shortened(entries: string[]): string {
+  let text = entries.join('\n')
+  let limit = MAX_WORK_CHARS
+  while (text.length > MAX_WORK_CHARS && limit > MIN_ENTRY_CHARS) {
+    limit = Math.max(MIN_ENTRY_CHARS, limit / 2)
+    text = entries.map((entry) => withoutMiddle(entry, limit)).join('\n')
+  }
+  return withoutMiddle(text, MAX_WORK_CHARS)
+}
+
+function withoutMiddle(text: string, limit: number): string {
+  return text.length > limit
+    ? `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
     : text
 }
 
