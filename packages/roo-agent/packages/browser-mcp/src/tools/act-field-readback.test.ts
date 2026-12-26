@@ -73,6 +73,30 @@ describe('act text-entry readback', () => {
     expect(text).not.toContain('does not match')
   })
 
+  it('does not ask to refill a field the page only formatted', async () => {
+    const readback = async (value: string, held: string) =>
+      textOf(
+        await executeTool(
+          act,
+          { page: 0, kind: 'fill', ref: 'e9', value, diff: 'none' },
+          {
+            session: mockSession({
+              kind: 'input',
+              text: held,
+              length: held.length,
+              secret: false,
+            }),
+          },
+        ),
+      )
+    const phone = await readback('5551234567', '(555) 123-4567')
+    expect(phone).toContain('its own formatting')
+    expect(phone).not.toContain('does not match')
+    // A price a hundred times too high is not formatting.
+    expect(await readback('12.50', '1250')).toContain('does not match')
+    expect(await readback('-5', '5')).toContain('does not match')
+  })
+
   it('compares sliders and dates by what they hold, not letter by letter', async () => {
     const readback = async (
       picker: 'whole' | 'part',
