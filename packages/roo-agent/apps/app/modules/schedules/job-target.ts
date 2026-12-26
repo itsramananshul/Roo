@@ -36,3 +36,12 @@ export function jobProviderIdToSave({
   if (!input.chosenId || !loaded) return input.chosenId
   return shownJobTarget(input)?.id
 }
+
+/**
+ * The provider that rewrites a task's prompt, or undefined to let the server
+ * choose. Rewriting needs a model, and the server refuses a named coding agent.
+ */
+export function refineProviderId(input: JobTargetInput): string | undefined {
+  const target = shownJobTarget(input)
+  return target?.kind === 'llm' ? target.id : undefined
+}

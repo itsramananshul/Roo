@@ -50,6 +50,7 @@ import { buildSidepanelChatTargets } from '@/modules/chat/sidepanel-chat-targets
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import {
   jobProviderIdToSave,
+  refineProviderId,
   shownJobTarget,
 } from '@/modules/schedules/job-target'
 import type { ScheduledJob } from './types'
@@ -222,13 +223,19 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
       const refined = await refinePrompt({
         prompt: currentQuery,
         name: currentName || 'Untitled Task',
-        providerId: form.getValues('providerId'),
+        providerId: refineProviderId({
+          targets: chatTargets,
+          chosenId: form.getValues('providerId'),
+          defaultId: storedDefaultTargetId,
+        }),
       })
       if (requestId !== refineRequestIdRef.current) return
       setQueryWithUndo(refined)
-    } catch {
+    } catch (error) {
       if (requestId !== refineRequestIdRef.current) return
-      toast.error('Failed to rewrite prompt. Please try again.')
+      toast.error('Failed to rewrite prompt. Please try again.', {
+        description: error instanceof Error ? error.message : undefined,
+      })
       originalPromptRef.current = null
     } finally {
       if (requestId === refineRequestIdRef.current) {
