@@ -117,7 +117,9 @@ export const RooAiPane: FC = () => {
     try {
       const result = await testProvider(provider, agentServerUrl)
 
-      if (result.success) {
+      if (result.waiting) {
+        toast('Still Waiting', { description: result.message, duration: 8000 })
+      } else if (result.success) {
         toast.success('Test Successful', {
           description: (
             <span className="text-green-600 text-sm dark:text-green-400">
