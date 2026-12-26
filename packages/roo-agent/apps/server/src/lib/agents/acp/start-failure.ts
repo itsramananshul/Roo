@@ -88,7 +88,7 @@ export function knownStartFailure(
     return `${agentName} says its usage limit is reached. Try again later, or pick another agent.`
   }
   if (has('AUTH_REQUIRED') || SIGNED_OUT.test(text)) {
-    return `${agentName} is signed out. Sign in to it in a terminal, then ${retry}.`
+    return signedOutMessage(agentName, retry)
   }
   if (has('AGENT_STARTUP_FAILED') || has('AGENT_DISCONNECTED')) {
     return `${agentName} closed while it was starting. Check that it works in a terminal, then ${retry}.`
@@ -128,6 +128,21 @@ export function agentErrorLog(
       chain.findLast((e) => typeof e.code === 'string')?.code,
     exitCode: chain.find((e) => e.exitCode !== undefined)?.exitCode,
   }
+}
+
+/**
+ * Whether the agent answered that it needs a sign-in. This goes by the code
+ * only: the words of a running turn can be about any other account.
+ */
+export function isSignedOut(error: unknown): boolean {
+  return errorChain(error).some((e) => e.detailCode === 'AUTH_REQUIRED')
+}
+
+export function signedOutMessage(
+  agentName: string,
+  retry = SEND_AGAIN,
+): string {
+  return `${agentName} is signed out. Sign in to it in a terminal, then ${retry}.`
 }
 
 /** Whether the agent had to be started and could not be. */

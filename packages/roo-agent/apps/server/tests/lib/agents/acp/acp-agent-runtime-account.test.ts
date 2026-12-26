@@ -53,7 +53,10 @@ async function switchAccount(scenario: string): Promise<ProbeResult> {
 describe('AcpAgentRuntime after the user signs in to another account', () => {
   for (const [scenario, message] of [
     ['usage-limit', "You've hit your usage limit."],
-    ['signed-out', 'Authentication required'],
+    [
+      'signed-out',
+      'Fake is signed out. Sign in to it in a terminal, then send your message again.',
+    ],
   ] as const) {
     it(`answers the next message on the new account (${scenario})`, async () => {
       const result = await switchAccount(`reply,${scenario}`)
