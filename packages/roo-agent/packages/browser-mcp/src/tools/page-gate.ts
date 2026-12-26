@@ -28,6 +28,11 @@ import { drivesPage } from './tab-guard'
  * The browser's settings and extensions pages (chrome://...) may be opened and
  * read freely, but a call that clicks, types or runs a script in one asks.
  *
+ * `run` is different: its code runs inside Roo's server, where nothing can
+ * keep it from files, programs and keys. So the user is asked before the first
+ * script of a task. The checks above still hold for it: a yes to scripts is no
+ * yes to a page they refused.
+ *
  * Callers without a gate (Full access, external MCP clients, in-process
  * helpers) skip all of it.
  */
@@ -43,6 +48,8 @@ export interface PageGate {
     url: string,
     options?: PageGateAdmitOptions,
   ): Promise<string | undefined>
+  /** The same for running the agent's own code inside Roo's server. */
+  admitCode(options?: PageGateWaitOptions): Promise<string | undefined>
 }
 
 /** Opening and reading a page, or also clicking, typing or scripting in it. */
@@ -202,6 +209,9 @@ export class GatedCall {
 
   /** Asks about the address and page the call names, before it does anything. */
   async begin(): Promise<void> {
+    if (RUNS_CODE.has(this.def.name)) {
+      this.note(await this.gate.admitCode(this.waitOptions()))
+    }
     const { url, page } = this.args
     if (typeof url === 'string' && !URL_IS_NOT_OPENED.has(this.def.name)) {
       await this.admit(url)

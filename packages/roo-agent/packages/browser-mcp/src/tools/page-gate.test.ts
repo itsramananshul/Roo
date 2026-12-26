@@ -223,7 +223,7 @@ const SETTINGS = 'chrome://settings/'
  * Guards every file: address and Roo's page, and changes in the browser's
  * settings; `yes` lists what is allowed. Scripts are, unless told otherwise.
  */
-function fakeGate(yes: string[] = []) {
+function fakeGate(yes: string[] = [], { code = true } = {}) {
   const asked: string[] = []
   const embedded: (string | undefined)[] = []
   const gate: PageGate = {
@@ -235,6 +235,10 @@ function fakeGate(yes: string[] = []) {
       if (options?.embeddedIn) embedded.push(options.embeddedIn)
       if (!asked.includes(url)) asked.push(url)
       if (!yes.includes(url)) throw new PageGateRefusal(`no to ${url}`)
+      return undefined
+    },
+    admitCode: async () => {
+      if (!code) throw new PageGateRefusal('no to scripts')
       return undefined
     },
   }
@@ -530,6 +534,27 @@ describe('page gate', () => {
       expect(result.isError, code).toBe(true)
     }
     expect(browser.reads).toEqual([])
+  })
+
+  it('runs a script only after a yes to scripts', async () => {
+    const browser = fakeBrowser()
+    const ran = globalThis as { scriptRan?: boolean }
+    const code = 'globalThis.scriptRan = true; return 1'
+    const refused = await executeTool(
+      run,
+      { code },
+      {
+        session: browser.session,
+        pageGate: fakeGate([], { code: false }).gate,
+      },
+    )
+    expect(textOf(refused)).toContain('no to scripts')
+    expect(ran.scriptRan).toBeUndefined()
+
+    const free = await executeTool(run, { code }, { session: browser.session })
+    expect(free.isError).toBeUndefined()
+    expect(ran.scriptRan).toBe(true)
+    delete ran.scriptRan
   })
 
   it('names the page around a frame that loads while a call runs', async () => {
