@@ -193,7 +193,10 @@ export function openerTabId(
   return session.pages.getInfo(popup.openerPageId)?.tabId
 }
 
-/** Tools that act in the page they name, and so can make it open a popup. */
+/**
+ * Tools that act in the page they name, and so can make it open a popup. The
+ * server's own ones (server-tools.ts) belong here too.
+ */
 const PAGE_ACTION_TOOLS = new Set([
   'act',
   'clipboard',
@@ -206,6 +209,8 @@ const PAGE_ACTION_TOOLS = new Set([
   'file_chooser',
   'fill_from_document',
   'navigate',
+  'playbook_replay',
+  'totp_fill',
   'upload',
   'webmcp',
 ])

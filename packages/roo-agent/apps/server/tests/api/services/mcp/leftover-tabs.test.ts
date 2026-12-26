@@ -15,17 +15,32 @@ import {
   it,
   setSystemTime,
 } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { createMultiAgentBrowser } from '@roo/browser-mcp/tools/multi-agent-browser.test-support'
 import type { UIMessageChunk } from 'ai'
 import { ConversationRuns } from '../../../../src/api/services/conversation-runs'
 import { BrowserMcpModule } from '../../../../src/api/services/mcp/browser-mcp-module'
+import { playbookScope } from '../../../../src/lib/action-cache/action-cache-recorder'
+import { dbActionCacheStore } from '../../../../src/lib/action-cache/action-cache-store'
 import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
+import { closeDb, initializeDb } from '../../../../src/lib/db'
+import { dbPlaybookStore } from '../../../../src/lib/playbooks/playbook-store'
 
 type ToolCallResult = {
   content: Array<{ type: string; text?: string }>
   isError?: boolean
   structuredContent?: unknown
+}
+
+type RegisteredTools = {
+  _registeredTools: Record<
+    string,
+    { handler: (args: Record<string, unknown>) => Promise<ToolCallResult> }
+  >
 }
 
 const START = new Date('2026-01-01T08:00:00Z').getTime()
@@ -72,12 +87,7 @@ function setUp() {
     const { _registeredTools } = browserMcp.createMcpServer({
       leaseToken: lease.token,
       includeStructuredContent: true,
-    }) as unknown as {
-      _registeredTools: Record<
-        string,
-        { handler: (args: Record<string, unknown>) => Promise<ToolCallResult> }
-      >
-    }
+    }) as unknown as RegisteredTools
     return {
       start: () =>
         runs.start({
@@ -99,7 +109,18 @@ function setUp() {
         _registeredTools[tool]?.handler(args) as Promise<ToolCallResult>,
     }
   }
-  return { chat, browser }
+  /** An outside MCP client, which has no chat and no run. */
+  const client = () => {
+    const { _registeredTools } = browserMcp.createMcpServer({
+      includeStructuredContent: true,
+    }) as unknown as RegisteredTools
+    return (tool: string, args: Record<string, unknown>) =>
+      _registeredTools[tool]?.handler({
+        ...args,
+        session: 'client-1',
+      }) as Promise<ToolCallResult>
+  }
+  return { chat, client, browser }
 }
 
 /** Chat A opened a tab, its turn ended, and it runs again an hour later. */
@@ -336,5 +357,84 @@ describe('a tab that opens from the tab the user handed over', () => {
     })
     expect(result.isError).toBeFalsy()
     await expectNewestIsTheAgents(false)
+  })
+})
+
+describe('a tab that a replayed step opens', () => {
+  let dir: string
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-replay-popup-'))
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+    const { id, steps } = await dbPlaybookStore.create({
+      name: 'Report',
+      kind: 'skill',
+      steps: '1. Open the report',
+    })
+    const { scope, version } = playbookScope(id, steps)
+    await dbActionCacheStore.replaceScope(scope, version, [
+      { kind: 'press', key: 'Tab' },
+      { kind: 'press', key: 'popup:https://mail.example/report' },
+    ])
+  })
+  afterEach(async () => {
+    closeDb()
+    await rm(dir, { recursive: true, force: true })
+  })
+
+  type Call = (
+    tool: string,
+    args: Record<string, unknown>,
+  ) => Promise<ToolCallResult>
+
+  /** Replays the playbook in `page`, then works in the tab that opened. */
+  async function expectReplayOpensOwnTab(
+    call: Call,
+    { tabs }: ReturnType<typeof createMultiAgentBrowser>,
+    page: number,
+  ) {
+    const replayed = await call('playbook_replay', { page, name: 'Report' })
+    expect(textOf(replayed)).toContain('All 2 cached steps done')
+    const popup = Math.max(...tabs.keys())
+    expect(popup).not.toBe(page)
+    for (const [tool, args] of [
+      ['navigate', { page: popup, url: 'https://mail.example/2' }],
+      ['tabs', { action: 'close', page: popup }],
+    ] as const) {
+      const result = await call(tool, args)
+      expect(result.isError ? textOf(result) : 'ok').toBe('ok')
+    }
+  }
+
+  it("is the agent's in the tab the user handed over", async () => {
+    const { chat, browser } = setUp()
+    const mail = browser.openUserTab('https://mail.example')
+    const a = chat('a', mail)
+    await a.start()
+    await expectReplayOpensOwnTab(a.call, browser, mail)
+  })
+
+  it("is the agent's when an earlier step took long", async () => {
+    const { chat, browser } = setUp()
+    const mail = browser.openUserTab('https://mail.example')
+    const input = browser.session.input.bind(browser.session)
+    browser.session.input = (page) => {
+      setSystemTime(Date.now() + MINUTE)
+      return input(page)
+    }
+    const a = chat('a', mail)
+    await a.start()
+    await expectReplayOpensOwnTab(a.call, browser, mail)
+  })
+
+  it("is an outside client's in a tab it opened", async () => {
+    const { client, browser } = setUp()
+    const call = client()
+    const opened = await call('tabs', {
+      action: 'new',
+      url: 'https://mail.example',
+    })
+    const { page } = opened.structuredContent as { page: number }
+    await expectReplayOpensOwnTab(call, browser, page)
   })
 })

@@ -148,6 +148,9 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     if (expression === 'document.hasFocus()') return true
     if (expression.includes('isSecureContext')) return true
     if (expression === 'location.origin') return new URL(tab.url).origin
+    if (expression.includes('document.readyState')) {
+      return { readyState: 'complete', url: tab.url }
+    }
     if (expression.includes('navigator.permissions.query')) return 'granted'
     if (expression.startsWith('navigator.clipboard.writeText(')) {
       const json = expression.slice(
@@ -413,6 +416,13 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     }
   }
 
+  /** A ref or key `popup:<url>` stands for one that opens that tab. */
+  const openNamedPopup = async (pageId: number, name: string) => {
+    await tick()
+    requireTab(pageId)
+    if (name.startsWith('popup:')) openPopup(pageId, name.slice(6))
+  }
+
   const session = {
     protocol,
     connectionEpoch: () => 0,
@@ -438,15 +448,13 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     }),
     input: (pageId: number) => ({
       click: async (ref: string) => {
-        await tick()
-        requireTab(pageId)
+        await openNamedPopup(pageId, ref)
         if (ref.startsWith('download:')) {
           startDownload(pageId, ref.slice('download:'.length))
         }
-        if (ref.startsWith('popup:')) {
-          openPopup(pageId, ref.slice('popup:'.length))
-        }
       },
+      fill: (ref: string) => openNamedPopup(pageId, ref),
+      press: (key: string) => openNamedPopup(pageId, key),
       focus: async () => {},
       handleDialog: async () => {
         await tick()
