@@ -4,9 +4,10 @@
  * home-folder reads only in Full access.
  */
 
-import { mkdtemp, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { makePrivateFolder } from '@roo/shared/private-folder'
 import {
   buildComputeProfile,
   computeEnv,
@@ -69,7 +70,7 @@ export async function runComputeHelper(
   const runtime = await ensurePythonRuntime(options.signal)
   const scratch = options.workDir
     ? undefined
-    : realDir(await mkdtemp(join(tmpdir(), 'roo-compute-')))
+    : realDir(await makePrivateFolder(join(tmpdir(), 'roo-compute-')))
   const workDir = options.workDir ?? (scratch as string)
   try {
     const mplConfig = await seedWorkspaceCaches(workDir, runtime)
