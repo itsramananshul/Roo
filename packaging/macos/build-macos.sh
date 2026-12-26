@@ -631,6 +631,32 @@ fi
 SERVER_PORT="$(free_port "$SERVER_PORT")" || { echo "No free server port."; exit 1; }
 CDP_PORT="$(free_port "$CDP_PORT")" || { echo "No free debugging port."; exit 1; }
 
+# Logs of 0.0.200 and earlier can hold text an agent printed. They are cleared
+# once, here, where this profile's server does not run, and only while no other
+# profile's does, as they share these files. The marker is written only when all
+# of them are gone; otherwise the next start tries again. Keep the list equal to
+# ClearOldLogs in RooLauncher.cs.
+OLD_LOGS_CLEARED="$DATA_ROOT/old-logs-cleared"
+if [ ! -e "$OLD_LOGS_CLEARED" ] &&
+  ! /usr/bin/pgrep -f "$(escape_pattern "$SERVER_BIN")|$(escape_pattern "$LEGACY_SERVER_BIN")" >/dev/null 2>&1; then
+  if /bin/rm -f \
+    "$LOG_DIR/launcher.log" \
+    "$LOG_DIR/server.log" \
+    "$EXECUTION_DIR/roo-server.log" \
+    "$EXECUTION_DIR/roo-server.log.old" \
+    "$EXECUTION_DIR/browseros-server.log" \
+    "$EXECUTION_DIR/browseros-server.log.old"; then
+    : > "$OLD_LOGS_CLEARED"
+  fi
+  # This script was still writing to the removed launcher.log.
+  exec >>"$LOG_DIR/launcher.log" 2>&1
+  if [ -e "$OLD_LOGS_CLEARED" ]; then
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] cleared the logs of earlier versions"
+  else
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] could not clear all logs of earlier versions"
+  fi
+fi
+
 if [ "@ROO_USE_COMPONENT@" = "1" ]; then
   BROWSER_PREFIX=roo
   BROWSER_LOAD_ARGS=()
