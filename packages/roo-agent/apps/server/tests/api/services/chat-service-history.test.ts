@@ -1871,6 +1871,75 @@ describe('Try again with a different agent', () => {
     }
   })
 
+  for (const end of ['cut off by an error', 'stopped by the user']) {
+    for (const who of ['another agent', 'the agent it began with']) {
+      it(`tells ${who} what followed a half reply that was ${end}`, async () => {
+        for (const restart of [false, true]) {
+          let f = fixture()
+          const id = crypto.randomUUID()
+          const starts = who === 'another agent' ? f.acp : f.native
+          const isStopped = end === 'stopped by the user'
+          acpOutcome = isStopped
+            ? { text: 'half', hold: true }
+            : { text: 'half', error: 'boom' }
+          nativeHold = isStopped
+          script = isStopped ? () => reply('half').slice(0, 2) : half
+          const first = starts(id, 'SEND-MAIL', { messageId: 'm1' }).then(
+            (sent) => (typeof sent === 'string' ? sent : sent.text()),
+          )
+          await Bun.sleep(30)
+          if (isStopped) await f.service.stop(id)
+          await first.catch(() => undefined)
+          await Bun.sleep(30)
+          nativeHold = false
+
+          acpOutcome = { text: 'mail is sent' }
+          await (await f.acp(id, 'go on')).text()
+          if (restart) f = fixture(structuredClone(f.rows))
+          script = () => reply('it was sent')
+          const turns = prompts.length
+          const shown = await f.native(id, 'SEND-MAIL', again)
+          if (prompts.length === turns) {
+            // Nothing is open here, so the panel gets the reply it missed.
+            expect(isStopped && !restart).toBe(true)
+            expect(shown).toContain('mail is sent')
+            continue
+          }
+          const told = JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
+          expect(told).toMatch(
+            /SEND-MAIL.*go on.*It said: mail is sent.*do none of it again/,
+          )
+          expect(told).toContain(
+            who === 'another agent'
+              ? 'The user asked another agent this'
+              : 'The user asked you this before',
+          )
+          expect(told).not.toContain('Nothing is known')
+          expect(told).not.toContain('no reply of its own')
+        }
+      })
+    }
+  }
+
+  it('passes on every reply of a long chat, shortened', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const go = async (text: string, outcome: typeof acpOutcome, extra = {}) => {
+      acpOutcome = outcome
+      await (await f.acp(id, text, extra)).text()
+    }
+    await go('SEND-MAIL', { error: 'boom' }, { messageId: 'm1' })
+    await go('a story', { text: 'once '.repeat(4000) })
+    await go('go on', { text: 'mail is sent' })
+    await go('another', { text: 'upon a time '.repeat(2000) })
+    script = () => reply('it was sent')
+    await f.native(id, 'SEND-MAIL', again)
+    const told = JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
+    expect(told).toMatch(/It said: once.*mail is sent.*It said: upon a time/)
+    expect(told).toContain('(part left out)')
+    expect(told.length).toBeLessThan(14_000)
+  })
+
   it('brings the pictures of the message', async () => {
     const f = fixture()
     const id = crypto.randomUUID()
