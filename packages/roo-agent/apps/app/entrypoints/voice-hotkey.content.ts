@@ -2,7 +2,11 @@ import {
   type PushToTalkPhase,
   sendVoiceMessage,
 } from '@/lib/voice/hotkeyMessages'
-import { HotkeyTracker, hasNonModifierKey } from '@/lib/voice/shortcut'
+import {
+  HotkeyTracker,
+  hasNonModifierKey,
+  showsRelease,
+} from '@/lib/voice/shortcut'
 import {
   readVoiceSettings,
   type VoiceSettings,
@@ -55,7 +59,10 @@ export default defineContentScript({
     const onKeyDown = (event: KeyboardEvent) => {
       if (!settings.shortcutEnabled) return
       const edge = tracker.keyDown(event)
-      if (edge === 'press') send('down')
+      if (edge === 'press') {
+        window.removeEventListener('pointermove', onPointerMove, true)
+        send('down')
+      }
       if (edge === 'interrupt') send('cancel')
       // A combo with a typing key (e.g. Space) would also type it into the
       // page; swallow it while the combo is held. Modifier-only combos type
@@ -74,9 +81,19 @@ export default defineContentScript({
       if (tracker.keyUp(event) === 'release') send('up')
     }
 
+    // A key let go while the panel was still loading is reported to nobody,
+    // and the panel would record on and on. The next pointer event tells.
+    const onPointerMove = (event: PointerEvent) => {
+      if (!showsRelease(settings.shortcut, event)) return
+      window.removeEventListener('pointermove', onPointerMove, true)
+      send('cancel')
+    }
+
     const onBlur = () => {
       // The panel this press opened may be what took focus; it decides.
-      if (tracker.reset() === 'release') send('blur')
+      if (tracker.reset() !== 'release') return
+      send('blur')
+      window.addEventListener('pointermove', onPointerMove, true)
     }
 
     window.addEventListener('keydown', onKeyDown, true)

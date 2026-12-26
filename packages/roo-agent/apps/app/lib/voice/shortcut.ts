@@ -100,6 +100,11 @@ function tokenMatches(token: string, code: string): boolean {
     : token === code
 }
 
+/** Whether the physical key belongs to the combo. */
+export function isComboCode(shortcut: VoiceShortcut, code: string): boolean {
+  return shortcut.some((token) => tokenMatches(token, code))
+}
+
 /**
  * Keys that type nothing, so one alone is a fine push-to-talk key: function
  * keys and the rarely used navigation/system keys.
@@ -224,6 +229,29 @@ export interface KeyLike {
 }
 
 /**
+ * Whether a key or pointer event shows that the combo is no longer held: a
+ * modifier it needs is up. AltGr counts as Alt, although Windows reports it
+ * with `altKey` false.
+ */
+export function showsRelease(
+  shortcut: VoiceShortcut,
+  event: Omit<KeyLike, 'code' | 'repeat'> &
+    Partial<Pick<KeyboardEvent, 'getModifierState'>>,
+): boolean {
+  const altGraph = event.getModifierState?.('AltGraph') ?? false
+  const down: Record<ModifierToken, boolean> = {
+    Control: event.ctrlKey || altGraph,
+    Alt: event.altKey || altGraph,
+    Shift: event.shiftKey,
+    Meta: event.metaKey,
+  }
+  return shortcut.some((token) => {
+    const family = isModifierToken(token) ? token : modifierOf(token)
+    return family !== undefined && !down[family]
+  })
+}
+
+/**
  * `press`: the combo just became fully held. `release`: it was held and a key
  * of it was let go. `interrupt`: while it was held another key went down, so
  * the user is typing a different shortcut and the recording should be dropped.
@@ -296,7 +324,7 @@ export class HotkeyTracker {
 
   /** Whether this keyboard event belongs to the combo, for preventDefault. */
   isComboKey(code: string): boolean {
-    return this.shortcut.some((token) => tokenMatches(token, code))
+    return isComboCode(this.shortcut, code)
   }
 
   private satisfied(): boolean {
