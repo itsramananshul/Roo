@@ -36,6 +36,8 @@ export interface NetworkEntry {
   endTimestamp?: number
   requestHeaders: Record<string, string>
   postData?: string
+  /** `postData` is cut or missing although the request had a body. */
+  postDataIncomplete?: boolean
   status?: number
   statusText?: string
   mimeType?: string
@@ -118,6 +120,11 @@ export function applyNetworkEvent(
             postData.length > POST_DATA_MAX_CHARS
               ? `${postData.slice(0, POST_DATA_MAX_CHARS)}… (truncated)`
               : postData,
+        }),
+        ...((postData === undefined
+          ? event.request.hasPostData
+          : postData.length > POST_DATA_MAX_CHARS) && {
+          postDataIncomplete: true,
         }),
         finished: false,
       })
@@ -224,6 +231,30 @@ export async function enableNetworkDomain(monitor: PageMonitor): Promise<void> {
   )
 }
 
+/**
+ * The complete body a captured request was sent with, or null when only a
+ * part of it is known. The capture itself keeps no more than the start.
+ */
+export async function fullPostData(
+  monitor: PageMonitor,
+  entry: NetworkEntry,
+): Promise<string | undefined | null> {
+  if (!entry.postDataIncomplete) return entry.postData
+  try {
+    const { postData, base64Encoded } =
+      await monitor.session.Network.getRequestPostData({
+        requestId: entry.requestId,
+      })
+    // Bytes that are not text cannot be sent again as text.
+    if (base64Encoded || !postData) return null
+    // A redirect reuses the id, so make sure this is the same body.
+    const start = entry.postData?.slice(0, POST_DATA_MAX_CHARS) ?? ''
+    return postData.startsWith(start) ? postData : null
+  } catch {
+    return null
+  }
+}
+
 export async function stopNetworkCapture(
   monitor: PageMonitor,
 ): Promise<NetworkCapture> {
@@ -298,11 +329,16 @@ export function buildHar(
               ? [...url.searchParams].map(([name, value]) => ({ name, value }))
               : [],
             headersSize: -1,
-            bodySize: entry.postData?.length ?? 0,
+            bodySize: entry.postDataIncomplete
+              ? -1
+              : (entry.postData?.length ?? 0),
             ...(entry.postData !== undefined && {
               postData: {
                 mimeType: entry.requestHeaders['Content-Type'] ?? '',
                 text: entry.postData,
+                ...(entry.postDataIncomplete && {
+                  comment: 'Body cut off; not the complete request body.',
+                }),
               },
             }),
           },

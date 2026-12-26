@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
+import { network } from './network'
 import {
   fetchPatterns,
   globToRegExp,
@@ -105,7 +106,10 @@ describe('network routes', () => {
 type Params = Record<string, unknown>
 
 /** Fake page whose Fetch domain records calls and can refuse some of them. */
-function fakePage(refuse: (method: string) => boolean = () => false) {
+function fakePage(
+  refuse: (method: string) => boolean = () => false,
+  results: Record<string, unknown> = {},
+) {
   const calls: { method: string; params: Params }[] = []
   const handlers = new Map<string, (params: unknown, id: string) => void>()
   const api = new Proxy(
@@ -118,7 +122,7 @@ function fakePage(refuse: (method: string) => boolean = () => false) {
             get: (_, name: string) => async (params: Params) => {
               calls.push({ method: `${domain}.${name}`, params })
               if (refuse(`${domain}.${name}`)) throw new Error('Refused')
-              return {}
+              return results[`${domain}.${name}`] ?? {}
             },
           },
         ),
@@ -137,10 +141,33 @@ function fakePage(refuse: (method: string) => boolean = () => false) {
       },
     },
     connectionEpoch: () => 1,
-    pages: { getSession: async () => ({ targetId: 'target' }) },
+    pages: {
+      getSession: async () => ({ targetId: 'target', session: api }),
+      getInfo: () => ({ url: 'https://shop.example/cart' }),
+      refresh: async () => ({ url: 'https://shop.example/cart' }),
+    },
   } as unknown as BrowserSession
   return {
     calls,
+    /** Captures one POST the way Chromium reports it. */
+    async capture(request: Params) {
+      await executeTool(network, { page: 1, action: 'start' }, { session })
+      handlers.get('Network.requestWillBeSent')?.(
+        {
+          requestId: '7',
+          type: 'Fetch',
+          wallTime: 1,
+          timestamp: 1,
+          request: {
+            url: 'https://shop.example/order',
+            method: 'POST',
+            headers: {},
+            ...request,
+          },
+        },
+        'monitor',
+      )
+    },
     run: (args: Params) =>
       executeTool(network_route, { page: 1, ...args }, { session }),
     /** Pauses one request and returns the calls that answered it. */
@@ -225,5 +252,42 @@ describe('answering paused requests', () => {
     const result = await page.run({ action: 'add', urlPattern: '*', ...rule })
     expect(result.isError).toBe(true)
     expect(page.calls).toEqual([])
+  })
+})
+
+describe('replaying a request with a large body', () => {
+  const long = JSON.stringify({ text: 'a'.repeat(12_000) })
+  const answered = {
+    'Runtime.evaluate': {
+      result: {
+        value: { status: 200, statusText: 'OK', contentType: '', text: 'ok' },
+      },
+    },
+  }
+
+  it.each([
+    ['cut in the capture', { postData: long }],
+    ['left out by the browser', { hasPostData: true }],
+  ])('sends the complete body when it was %s', async (_, request) => {
+    const page = fakePage(undefined, {
+      ...answered,
+      'Network.getRequestPostData': { postData: long, base64Encoded: false },
+    })
+    await page.capture(request)
+    const result = await page.run({ action: 'replay', requestId: '7' })
+    expect(result.isError).toBeFalsy()
+    const sent = page.calls.find((c) => c.method === 'Runtime.evaluate')
+    expect(sent?.params.expression).toContain(JSON.stringify(long))
+  })
+
+  it('sends nothing when the complete body is gone', async () => {
+    const page = fakePage(
+      (method) => method === 'Network.getRequestPostData',
+      answered,
+    )
+    await page.capture({ postData: long })
+    const result = await page.run({ action: 'replay', requestId: '7' })
+    expect(result.isError).toBe(true)
+    expect(page.calls.some((c) => c.method === 'Runtime.evaluate')).toBe(false)
   })
 })

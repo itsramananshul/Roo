@@ -13,7 +13,7 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
-import { networkCaptureFor } from './network-capture'
+import { fullPostData, networkCaptureFor } from './network-capture'
 import { writeTempToolOutputFile } from './output-file'
 import { getPageMonitor, monitorState, type PageMonitor } from './page-monitor'
 import { originOf, PAGE_REQUEST_LIMITS, pageRequest } from './page-request'
@@ -510,22 +510,31 @@ async function replay(
   if (args.body && args.body.length > PAGE_REQUEST_LIMITS.BODY_MAX_CHARS) {
     return errorResult('network_route replay: body is too large.')
   }
+  const method = (args.method ?? entry.method).toUpperCase()
+  const body =
+    args.body ??
+    (method === 'GET' || method === 'HEAD'
+      ? undefined
+      : await fullPostData(monitor, entry))
+  if (body === null) {
+    return errorResult(
+      `network_route replay: nothing was sent, because the complete body of request ${args.requestId} is no longer available. Give the whole body in \`body\` to send it.`,
+    )
+  }
   const { session: pageSession } = await session.pages.getSession(args.page)
   const headers = { ...entry.requestHeaders, ...(args.requestHeaders ?? {}) }
   for (const [name, value] of Object.entries(headers)) {
     if (value === '') delete headers[name]
   }
   const response = await pageRequest(pageSession, entry.url, {
-    method: args.method ?? entry.method,
+    method,
     headers,
-    ...((args.body ?? entry.postData) !== undefined && {
-      body: args.body ?? entry.postData,
-    }),
+    ...(body !== undefined && { body }),
   })
   if (response.error) {
     return errorResult(`network_route replay: ${response.error}`)
   }
-  const head = `${(args.method ?? entry.method).toUpperCase()} ${entry.url} -> ${response.status} ${response.statusText}${response.contentType ? ` (${response.contentType})` : ''}`
+  const head = `${method} ${entry.url} -> ${response.status} ${response.statusText}${response.contentType ? ` (${response.contentType})` : ''}`
   const structured = {
     page: args.page,
     requestId: args.requestId,
