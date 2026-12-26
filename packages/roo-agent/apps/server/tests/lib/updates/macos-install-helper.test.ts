@@ -182,6 +182,85 @@ const dataUnchanged = (s: Scenario) =>
   createHash('sha256').update(readFileSync(s.dataFile)).digest('hex') ===
   s.dataHash
 
+interface RooBrowser {
+  profile: string
+  marker: string
+  child: ChildProcess
+  /** How the browser was asked to stop, in order. */
+  stops: () => string[]
+}
+
+/**
+ * Replaces the scenario's browser with one that has a DevTools port, like the
+ * real one. `ignores` lists the ways of stopping it that do nothing.
+ */
+async function devToolsBrowser(
+  s: Scenario,
+  ignores: string[] = [],
+): Promise<RooBrowser> {
+  s.browser.kill('SIGKILL')
+  const dir = join(s.target, '..', '..')
+  const profile = join(dir, 'home/Library/Application Support/Roo/profile')
+  mkdirSync(profile, { recursive: true })
+  const log = join(dir, 'stops.log')
+  writeFileSync(log, '')
+  // The command line names the port, so pick a free one first.
+  const probe = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () => new Response(),
+  })
+  const port = probe.port
+  await probe.stop(true)
+  const readyFile = join(dir, 'ready')
+  const script = join(dir, 'fake-devtools.ts')
+  writeFileSync(
+    script,
+    `import { appendFileSync, writeFileSync } from 'node:fs'
+const stop = (how) => {
+  appendFileSync(${JSON.stringify(log)}, how + '\\n')
+  if (!${JSON.stringify(ignores)}.includes(how)) setTimeout(() => process.exit(0), 200)
+}
+process.on('SIGTERM', () => stop('SIGTERM'))
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: ${port},
+  fetch(request, server) {
+    if (server.upgrade(request)) return
+    return Response.json({ webSocketDebuggerUrl: 'ws://127.0.0.1:' + server.port + '/devtools/browser/1' })
+  },
+  websocket: {
+    message(socket, message) {
+      const { id, method } = JSON.parse(String(message))
+      socket.send(JSON.stringify({ id, result: {} }))
+      stop(method)
+    },
+  },
+})
+writeFileSync(${JSON.stringify(readyFile)}, '')
+`,
+  )
+  const child = spawn(
+    process.execPath,
+    [
+      script,
+      `${s.target}/Contents/Resources/Browser.app/Contents/MacOS/Roo`,
+      `--user-data-dir=${profile}`,
+      `--remote-debugging-port=${port}`,
+      '--no-first-run',
+    ],
+    { stdio: 'ignore' },
+  )
+  children.push(child)
+  for (let i = 0; i < 100 && !existsSync(readyFile); i++) await Bun.sleep(50)
+  return {
+    profile,
+    marker: join(profile, 'restore-tabs-once'),
+    child,
+    stops: () => readFileSync(log, 'utf8').split('\n').filter(Boolean),
+  }
+}
+
 let goodDmg = ''
 let badDmg = ''
 let tamperedDmg = ''
@@ -227,6 +306,59 @@ describe.skipIf(!isMac)('macOS install helper', () => {
     expect(outcome.reason).toContain('copying')
     expect(existsSync(s.dmg)).toBe(true)
     expect(dataUnchanged(s)).toBe(true)
+  }, 60_000)
+
+  it('closes the browser over DevTools and marks its tabs for the next start', async () => {
+    const s = scenario('tabs', goodDmg)
+    const roo = await devToolsBrowser(s)
+    const result = runHelper(s)
+    expect(result.status).toBe(0)
+    expect(roo.stops()).toEqual(['Browser.close'])
+    expect(readFileSync(roo.marker, 'utf8')).toBe('')
+    expect(launchMarker(s.target)).toContain('NEW BUILD')
+  }, 60_000)
+
+  it('marks the tabs when the update fails and the old version stays', async () => {
+    const s = scenario('tabs-rollback', goodDmg)
+    const roo = await devToolsBrowser(s)
+    const result = runHelper(s, { ROO_UPDATE_DITTO: '/usr/bin/false' })
+    expect(result.status).toBe(1)
+    expect(launchMarker(s.target)).toContain('OLD BUILD')
+    expect(existsSync(roo.marker)).toBe(true)
+  }, 60_000)
+
+  it('stops a browser that does not close over DevTools and still marks its tabs', async () => {
+    const s = scenario('tabs-forced', goodDmg)
+    const roo = await devToolsBrowser(s, ['Browser.close', 'SIGTERM'])
+    const result = runHelper(s, {
+      ROO_UPDATE_CLOSE_GRACE: '1',
+      ROO_UPDATE_QUIT_GRACE: '1',
+    })
+    expect(result.status).toBe(0)
+    expect(roo.stops().slice(0, 2)).toEqual(['Browser.close', 'SIGTERM'])
+    expect(existsSync(roo.marker)).toBe(true)
+  }, 60_000)
+
+  it('leaves no mark when the DMG is rejected and Roo stays open', async () => {
+    const s = scenario('tabs-bad-dmg', badDmg)
+    const roo = await devToolsBrowser(s)
+    expect(runHelper(s).status).toBe(1)
+    expect(roo.stops()).toEqual([])
+    expect(isRunning(roo.child)).toBe(true)
+    expect(existsSync(roo.marker)).toBe(false)
+    roo.child.kill('SIGKILL')
+  }, 60_000)
+
+  it('leaves no mark when Roo was not open', () => {
+    const s = scenario('tabs-closed', goodDmg)
+    s.browser.kill('SIGKILL')
+    const profile = join(
+      s.target,
+      '../../home/Library/Application Support/Roo/profile',
+    )
+    mkdirSync(profile, { recursive: true })
+    expect(runHelper(s).status).toBe(0)
+    expect(existsSync(join(profile, 'restore-tabs-once'))).toBe(false)
   }, 60_000)
 
   it('rejects a DMG without a valid Roo app before quitting anything', () => {
