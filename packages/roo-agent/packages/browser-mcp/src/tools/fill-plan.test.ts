@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import { readFormInPage } from './fill-form-page'
+import { FIND_OPTION_SOURCE, readFormInPage } from './fill-form-page'
 import {
   buildFillPlan,
   compareReadBack,
   type FormField,
   factsFromData,
 } from './fill-plan'
-import { adaptTextValue } from './fill-values'
+import { adaptTextValue, matchOption } from './fill-values'
 
 /** A visible, empty text field; tests override what matters to them. */
 function field(overrides: Partial<FormField>): FormField {
@@ -30,6 +30,13 @@ function field(overrides: Partial<FormField>): FormField {
     ...overrides,
   }
 }
+
+const choices = (...labels: string[]) =>
+  labels.map((label) => ({ value: label, label }))
+
+/** Label of the option picked for `raw`, or undefined. */
+const picked = (raw: string, ...labels: string[]) =>
+  matchOption(raw, choices(...labels), undefined)?.option.label
 
 describe('long texts', () => {
   const letter = 'Dear team,\r\n\r\nI am keen.\r\n\r\nAda'
@@ -66,5 +73,129 @@ describe('long texts', () => {
     }
     expect(readBack(long)).toBe('ok')
     expect(readBack(long.slice(0, 2500))).toBe('mismatch')
+  })
+})
+
+describe('choosing an option', () => {
+  /** Clicked in a dropdown that lists its options once opened. */
+  const clicked = (text: string, ...labels: string[]) => {
+    const { document } = parseHTML(
+      `<button id="b"></button>${labels.map((label) => `<div role="option">${label.replace('<', '&lt;')}</div>`).join('')}`,
+    )
+    // The source the page runs, without this module around it.
+    const find = new Function(`return (${FIND_OPTION_SOURCE})`)()
+    return find.call(document.querySelector('#b'), text)?.textContent
+  }
+  /** Status of a custom dropdown asked for `wanted` that now shows `shown`. */
+  const readBack = (wanted: string, shown: string) => {
+    const box = field({ kind: 'custom-select', label: 'Choice' })
+    const plan = buildFillPlan([box], factsFromData({ choice: wanted }))
+    return compareReadBack(plan.entries, [{ ...box, value: shown }])[0].status
+  }
+
+  it('takes the option with the same sign', () => {
+    expect(picked('AB+', 'AB-', 'AB+')).toBe('AB+')
+    expect(picked('AB−', 'AB+', 'AB-')).toBe('AB-')
+    expect(picked('C++', 'C', 'C#', 'C++')).toBe('C++')
+    expect(picked('<5', '>5', '<5')).toBe('<5')
+    expect(picked('$100', '€100', '$100')).toBe('$100')
+    expect(picked('東京', '大阪', '東京')).toBe('東京')
+    expect(picked('Phd', 'Master', 'Ph.D.', 'PhD')).toBe('PhD')
+  })
+
+  it('takes none when only another sign is offered', () => {
+    for (const [raw, ...labels] of [
+      ['AB+', 'AB-', 'A+'],
+      ['C', 'C++', 'Java'],
+      ['C', 'C#', 'Java'],
+      ['B', 'B+', 'A+'],
+      ['A', 'A-', 'B-'],
+      ['A', 'A*', 'B'],
+      ['$100', '€100', '€200'],
+    ]) {
+      expect([raw, picked(raw, ...labels)]).toEqual([raw, undefined])
+      expect([raw, clicked(raw, ...labels)]).toEqual([raw, undefined])
+      expect([raw, readBack(raw, labels[0])]).toEqual([raw, 'mismatch'])
+    }
+  })
+
+  it('takes 10 for 10, not a number that starts the same', () => {
+    for (const [raw, ...labels] of [
+      ['10', '100', '200'],
+      ['10', '100 people', '1'],
+      ['10', '10,000 people', '5'],
+      ['10', '10-20 people', '30-40 people'],
+      ['10', '10 to 20', '30 to 40'],
+      ['10', '10万人', '5人'],
+      ['15', '1', '2', '3'],
+      ['1', '1.5 years', '2.5 years'],
+      ['1', '1,000 people', '5'],
+    ]) {
+      expect([raw, picked(raw, ...labels)]).toEqual([raw, undefined])
+      expect([raw, clicked(raw, ...labels)]).toEqual([raw, undefined])
+      expect([raw, readBack(raw, labels[0])]).toEqual([raw, 'mismatch'])
+    }
+    for (const labels of [
+      ['100 people', '10 people'],
+      ['5+ people', '10+ people'],
+      ['100人', '10人'],
+    ]) {
+      expect(picked('10', ...labels)).toBe(labels[1])
+      expect(clicked('10', ...labels)).toBe(labels[1])
+      expect(readBack('10', labels[1])).toBe('ok')
+      expect(readBack('10', labels[0])).toBe('mismatch')
+    }
+    expect(readBack('10', 'Team size: 10 people')).toBe('ok')
+    expect(readBack('10', 'Team size: 5-10 people')).toBe('mismatch')
+  })
+
+  it('takes a longer text only when it starts with the whole words', () => {
+    expect(picked('Bachelor', "Bachelor's degree", 'Master')).toBe(
+      "Bachelor's degree",
+    )
+    expect(clicked('New York', 'New York City', 'Newark')).toBe('New York City')
+    expect(picked('Java', 'JavaScript', 'Go')).toBeUndefined()
+    expect(picked('C', 'Objective C', 'Java')).toBeUndefined()
+    expect(clicked('A', 'A positive', 'A negative')).toBeUndefined()
+    const country = (raw: string, ...labels: string[]) =>
+      matchOption(raw, choices(...labels), 'country')?.option.label
+    expect(country('Niger', 'Nigeria', 'Kenya')).toBeUndefined()
+    expect(country('Guinea', 'Equatorial Guinea', 'Kenya')).toBeUndefined()
+    expect(country('Germany', 'Germany (DE)', 'Kenya')).toBe('Germany (DE)')
+  })
+
+  it('goes by the label when the values only count the options', () => {
+    const list = ['1', '2', '3'].map((label, index) => ({
+      value: String(index),
+      label: `${label} people`,
+    }))
+    expect(matchOption('2', list, undefined)?.option.label).toBe('2 people')
+    expect(matchOption('0', list, undefined)).toBeUndefined()
+  })
+
+  it('ticks the box with the same sign and reads a native select back', () => {
+    const box = (label: string) =>
+      field({ kind: 'checkbox', label, group: 'Skills', name: 'Skills' })
+    const ticked = (label: string) =>
+      buildFillPlan([box(label)], factsFromData({ skills: 'C++, Go' }))
+        .entries[0].action
+    expect(['C++', 'C', 'Go'].map(ticked)).toEqual([
+      'check',
+      'uncheck',
+      'check',
+    ])
+    const blood = field({
+      kind: 'select',
+      label: 'Blood type',
+      options: [
+        { value: '1', label: 'AB-' },
+        { value: '2', label: 'AB+' },
+      ],
+    })
+    const plan = buildFillPlan([blood], factsFromData({ 'blood type': 'AB+' }))
+    const status = (value: string) =>
+      compareReadBack(plan.entries, [{ ...blood, value }])[0].status
+    expect(status('2')).toBe('ok')
+    expect(status('1')).toBe('mismatch')
   })
 })

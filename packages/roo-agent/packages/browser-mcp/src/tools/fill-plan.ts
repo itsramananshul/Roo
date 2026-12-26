@@ -16,6 +16,7 @@
  */
 
 import { parseInvoiceText } from '../documents/invoice'
+import { sameChoice, showsChoice } from './fill-choices'
 import {
   type Concept,
   conceptFromAutocomplete,
@@ -664,8 +665,8 @@ function checkboxEntry(
   let wanted = parseBoolean(value)
   if (wanted === undefined && field.group) {
     // A set of boxes ("Skills": JS / Go): check the ones the fact lists.
-    const listed = value.split(/[,;/]|\band\b/).map(normalizeLabel)
-    wanted = listed.includes(normalizeLabel(field.label))
+    const listed = value.split(/[,;/]|\band\b/)
+    wanted = listed.some((item) => sameChoice(item, field.label))
   }
   if (wanted === undefined)
     return skipEntry(base, `"${value}" is not yes/no`, common)
@@ -893,12 +894,11 @@ function readBackStatus(
   if (entry.action === 'select') {
     const label =
       field.options?.find((item) => item.value === actual)?.label ?? actual
-    const wanted = normalizeLabel(entry.display ?? expected)
+    const wanted = entry.display ?? expected
     const ok =
       actual === expected ||
-      normalizeLabel(label) === wanted ||
-      (field.kind === 'custom-select' &&
-        normalizeLabel(actual).includes(wanted))
+      sameChoice(label, wanted) ||
+      (field.kind === 'custom-select' && showsChoice(actual, wanted))
     return { status: ok ? 'ok' : 'mismatch', actual: label }
   }
   const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
