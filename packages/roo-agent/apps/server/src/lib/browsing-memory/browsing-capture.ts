@@ -165,6 +165,14 @@ export class BrowsingMemoryCapturer {
       await this.deps.store.deleteUrl(request.url)
       return { status: 'skipped', reason: result.reason }
     }
+    // Reading can take seconds; turning memory off, pausing or excluding the
+    // site meanwhile must win over a page that is not stored yet.
+    const latest = await this.deps.store.getSettings()
+    if (!latest.enabled) return { status: 'skipped', reason: 'disabled' }
+    const stillEligible = checkUrlEligibility(request.url, latest)
+    if (!stillEligible.ok) {
+      return { status: 'skipped', reason: stillEligible.reason }
+    }
     const content = result.markdown.trim()
     if (!content) return { status: 'skipped', reason: 'empty' }
 
