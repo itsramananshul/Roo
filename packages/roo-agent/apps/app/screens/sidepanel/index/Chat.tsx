@@ -12,6 +12,10 @@ import {
 import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import {
+  composerDraftOf,
+  keepComposerDraft,
+} from '@/modules/chat/composer-draft'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { draftAfterSend } from '@/modules/chat-actions/draft-after-send'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
@@ -63,18 +67,25 @@ export const Chat = () => {
     onDismiss: onDismissJtbdPopup,
   } = useJtbdPopup()
 
-  const [input, setInput] = useState('')
-  const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
+  // Coming back from the history screen picks up the draft left here. A
+  // conversation being opened from there starts with its own.
+  const [draft] = useState(() =>
+    isRestoringConversation ? undefined : composerDraftOf(conversationId),
+  )
+  const [input, setInput] = useState(draft?.input ?? '')
+  const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>(
+    draft?.attachedTabs ?? [],
+  )
   // Files are validated, read and (for large images) downscaled once, when
   // attached, by the shared composer helpers; sending only maps them to parts.
   const [pendingAttachments, setPendingAttachments] = useState<
     StagedAttachment[]
-  >([])
+  >(draft?.attachments ?? [])
 
   // The list also lives in a ref, and adds go through one serial stager, so
   // two overlapping adds are validated against each other rather than the
   // same stale render (which let 12 files through to a 10-file server cap).
-  const pendingAttachmentsRef = useRef<StagedAttachment[]>([])
+  const pendingAttachmentsRef = useRef<StagedAttachment[]>(pendingAttachments)
   const replacePendingAttachments = (next: StagedAttachment[]) => {
     pendingAttachmentsRef.current = next
     setPendingAttachments(next)
@@ -115,6 +126,24 @@ export const Chat = () => {
     stagerRef.current = createStager()
     replacePendingAttachments([])
   }, [conversationId])
+
+  const latestDraftRef = useRef({
+    conversationId,
+    draft: { input, attachedTabs, attachments: pendingAttachments },
+  })
+  useEffect(() => {
+    latestDraftRef.current = {
+      conversationId,
+      draft: { input, attachedTabs, attachments: pendingAttachments },
+    }
+  }, [conversationId, input, attachedTabs, pendingAttachments])
+  useEffect(
+    () => () => {
+      const latest = latestDraftRef.current
+      keepComposerDraft(latest.conversationId, latest.draft)
+    },
+    [],
+  )
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -122,6 +151,7 @@ export const Chat = () => {
   }, [])
 
   useEffect(() => {
+    if (draft) return
     ;(async () => {
       const currentTab = (
         await chrome.tabs.query({
@@ -131,7 +161,7 @@ export const Chat = () => {
       ).filter((tab) => tab.url?.startsWith('http'))
       setAttachedTabs(currentTab)
     })()
-  }, [])
+  }, [draft])
 
   // Trigger JTBD popup when AI finishes responding
   const previousChatStatus = useRef(status)
