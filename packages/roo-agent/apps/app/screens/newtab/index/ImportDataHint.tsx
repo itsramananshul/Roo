@@ -2,6 +2,7 @@ import { ArrowRight, Download, X } from 'lucide-react'
 import { AnimatePresence, motion } from 'motion/react'
 import { useState } from 'react'
 import { importHintDismissedAtStorage } from '@/lib/onboarding/onboardingStorage'
+import { importHintBrowsers } from '@/lib/platform'
 
 // Roo's import page: Chrome via the built-in importer, other browsers via Roo.
 const importSettingsPath = '/app.html#/settings/import'
@@ -33,7 +34,7 @@ export const ImportDataHint = () => {
         >
           <Download aria-hidden="true" className="size-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate">
-            Bring bookmarks and passwords from Chrome, Edge or Safari
+            Bring bookmarks and passwords from {importHintBrowsers()}
           </span>
           <button
             type="button"
