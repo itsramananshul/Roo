@@ -17,6 +17,9 @@ export interface TargetRowAction {
   disabled?: boolean
 }
 
+/** The id of a row's menu button, so the focus can go back to it. */
+export const rowMenuId = (id: string) => `target-${id}-menu`
+
 export interface ConfiguredTargetRowProps {
   id: string
   name: string
@@ -135,6 +138,7 @@ export const ConfiguredTargetRow: FC<ConfiguredTargetRowProps> = ({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                id={rowMenuId(id)}
                 aria-label={`Actions for ${name}`}
                 className="text-muted-foreground"
               >
