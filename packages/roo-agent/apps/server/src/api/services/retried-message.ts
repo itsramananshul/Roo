@@ -21,6 +21,16 @@ export interface ReplyCutOffMetadata {
   replyCutOff: true
 }
 
+/**
+ * Message metadata on a message that goes on from an earlier one: what the user
+ * added while the agent worked ("steer now" included), or a note to go on. The
+ * earlier message is settled by it, with or without a reply of its own.
+ */
+export interface TakesOverMetadata {
+  /** Id of the earlier message, as in `requestIn`. */
+  takesOver?: string
+}
+
 const NOTE_FLAGS = ['runResumed', 'turnContinued', 'accessModeChanged']
 
 /** A user message the server wrote itself (InternalNoteMetadata). */
@@ -82,6 +92,69 @@ export function requestIn(message: UIMessage): { id: string; text: string } {
   }
 }
 
+function takenOverBy(message: UIMessage): string | undefined {
+  if (message.role !== 'user') return undefined
+  return (message.metadata as TakesOverMetadata | undefined)?.takesOver
+}
+
+/** Whether the agent's work from here on belongs to this message. */
+function opensTurn(message: UIMessage): boolean {
+  return asksSomething(message) || takenOverBy(message) !== undefined
+}
+
+/** The message the agent worked on last. */
+export function lastTurnOpener(
+  messages: readonly UIMessage[],
+): UIMessage | undefined {
+  return messages.findLast(opensTurn)
+}
+
+/** What followed a message until the agent was given the next one. */
+export function restOfTurn(
+  messages: readonly UIMessage[],
+  index: number,
+): UIMessage[] {
+  const rest = messages.slice(index + 1)
+  const next = rest.findIndex(opensTurn)
+  return next < 0 ? rest : rest.slice(0, next)
+}
+
+/** Where the request is that the message at `index` is about, or -1. */
+function requestIndex(messages: readonly UIMessage[], index: number): number {
+  let at = index
+  for (;;) {
+    const message = messages[at]
+    if (!message || asksSomething(message)) return message ? at : -1
+    const id = takenOverBy(message)
+    const earlier = messages.slice(0, at)
+    const target = earlier.findLastIndex((each) => requestIn(each).id === id)
+    at = target < 0 ? earlier.findLastIndex(asksSomething) : target
+  }
+}
+
+/** A request with what the user added to it, before and after, in order. */
+function withAdditions(
+  messages: readonly UIMessage[],
+  request: UIMessage,
+): UIMessage[] {
+  const ids = new Set([requestIn(request).id])
+  for (const message of messages.toReversed()) {
+    const earlier = takenOverBy(message)
+    if (earlier !== undefined && ids.has(requestIn(message).id)) {
+      ids.add(earlier)
+    }
+  }
+  for (const message of messages) {
+    const earlier = takenOverBy(message)
+    if (earlier !== undefined && ids.has(earlier)) {
+      ids.add(requestIn(message).id)
+    }
+  }
+  return messages.filter(
+    (message) => asksSomething(message) && ids.has(requestIn(message).id),
+  )
+}
+
 export type RetryPlan =
   /** The conversation does not have the message: it is a new one. */
   | { kind: 'new' }
@@ -91,22 +164,21 @@ export type RetryPlan =
   | {
       kind: 'continue'
       request: UIMessage
-      reply?: UIMessage
       note?: UIMessage
-      /** Whether nothing else was asked after it. */
-      isLast: boolean
+      /** What to name in the message to the agent, unless nothing came since. */
+      name?: UIMessage[]
     }
   /** As far as the conversation shows, everything since has its reply. */
-  | { kind: 'answered'; request: UIMessage }
+  | { kind: 'answered'; request: UIMessage; name: UIMessage[] }
 
 /**
  * What Try again means for a conversation.
  *
  * A message it already has is never a new request. Its reply may have been
  * finished without the client knowing, and a message queued behind it failed,
- * so this looks for the last request since that has no reply or a broken one.
- * Without an id (an older client) the message is the last request, if that has
- * the same text.
+ * so this looks for the last request since that has no reply or a broken one,
+ * leaving out what another message took over. Without an id (an older client)
+ * the message is the last request, if that has the same text.
  */
 export function planRetry(
   messages: readonly UIMessage[],
@@ -125,25 +197,39 @@ export function planRetry(
   if (messageId === undefined && requestIn(request).text !== retried.message) {
     return { kind: 'new' }
   }
-  let end = messages.length
-  for (let index = end - 1; index >= first; index--) {
-    const asked = messages[index]
-    if (!asked || !asksSomething(asked)) continue
-    const isLast = end === messages.length
-    const since = messages.slice(index + 1, end)
-    end = index
-    if (!since.some(isReply)) return { kind: 'again', request: asked }
-    const last = since.findLast(
+  const settled = new Set<string>()
+  for (let index = messages.length - 1; index >= first; index--) {
+    const opener = messages[index]
+    if (!opener || !opensTurn(opener)) continue
+    const earlier = takenOverBy(opener)
+    if (earlier !== undefined) settled.add(earlier)
+    if (settled.has(requestIn(opener).id)) continue
+    const since = restOfTurn(messages, index)
+    if (asksSomething(opener) && !since.some(isReply)) {
+      return { kind: 'again', request: opener }
+    }
+    const last = [opener, ...since].findLast(
       (message) => isReply(message) || isServerNote(message),
     )
-    if (last && isServerNote(last)) {
-      return { kind: 'continue', request: asked, note: last, isLast }
-    }
-    if (last && isBrokenReply(last)) {
-      return { kind: 'continue', request: asked, reply: last, isLast }
+    const isNote = last !== undefined && isServerNote(last)
+    if (!last || !(isNote || isBrokenReply(last))) continue
+    const about = requestIndex(messages, index)
+    const asked = messages[about]
+    if (!asked) continue
+    const isLast = messages.every(
+      (message, at) =>
+        at <= about ||
+        !opensTurn(message) ||
+        requestIndex(messages, at) === about,
+    )
+    return {
+      kind: 'continue',
+      request: asked,
+      ...(isNote && { note: last }),
+      ...(!isLast && { name: withAdditions(messages, asked) }),
     }
   }
-  return { kind: 'answered', request }
+  return { kind: 'answered', request, name: withAdditions(messages, request) }
 }
 
 function isBrokenReply(message: UIMessage): boolean {
@@ -155,11 +241,15 @@ function isBrokenReply(message: UIMessage): boolean {
 export function continueMessage(
   plan: Extract<RetryPlan, { kind: 'continue' | 'answered' }>,
 ): string {
-  if (plan.kind === 'continue' && plan.isLast) {
-    return CONTINUE_AFTER_FAILURE_MESSAGE
-  }
-  const asked = quoteRequest(requestIn(plan.request).text)
+  if (!plan.name) return CONTINUE_AFTER_FAILURE_MESSAGE
+  const [first = '', ...added] = plan.name.map(
+    (message) => `"${quoteRequest(requestIn(message).text)}"`,
+  )
+  const asked =
+    added.length === 0
+      ? first
+      : `${first}\n\nThe user then added this, which counts where it differs: ${added.join(', then ')}`
   return plan.kind === 'continue'
-    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: "${asked}"\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
-    : `The user asked you to try again, because they may not have received all of your reply to this request: "${asked}"\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    ? `Your reply to this earlier request was cut off by an error, and the user asked you to try again: ${asked}\n\nContinue that task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+    : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
 }
