@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { isHiddenValue } from '@roo/browser-core/core/snapshot/hidden-values'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
+import { createMultiAgentBrowser } from '@roo/browser-mcp/tools/multi-agent-browser.test-support'
+import { tabs } from '@roo/browser-mcp/tools/tabs'
 import {
   fileKeyProvider,
   SecretVault,
@@ -110,5 +112,34 @@ describe('totp_fill', () => {
     )
     expect(chosen.isError).toBeFalsy()
     expect(fills).toHaveLength(1)
+  })
+
+  it("makes a tab the site opens on the typed code the agent's", async () => {
+    const { store, factory } = setup('https://example.com/2fa')
+    await store.setEnabled(true)
+    await store.add({ site: 'example.com', key: KEY })
+    const tool = factory({ getBrowserContext: () => undefined })
+    if (!tool) throw new Error('tool missing')
+    const browser = createMultiAgentBrowser()
+    const page = browser.openUserTab('https://example.com/2fa')
+    const tabId = browser.tabs.get(page)?.tabId as number
+    const context = {
+      session: browser.session,
+      caller: { id: 'a', label: 'a', grantedTabIds: [tabId] },
+    }
+    const filled = await executeTool(
+      tool,
+      { page, ref: 'popup:https://example.com/in' },
+      context,
+    )
+    expect(filled.isError).toBeFalsy()
+    const popup = Math.max(...browser.tabs.keys())
+    expect(popup).not.toBe(page)
+    const closed = await executeTool(
+      tabs,
+      { action: 'close', page: popup },
+      context,
+    )
+    expect(closed.isError ? text(closed) : 'ok').toBe('ok')
   })
 })
