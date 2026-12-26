@@ -27,6 +27,7 @@ import type { BrowserMcpModule } from '../services/mcp/browser-mcp-module'
 import { RUN_RECOVERY_LIMITS } from '../services/run-recovery'
 import type { ServerActivity } from '../services/server-activity'
 import {
+  AccessModeRequestSchema,
   type AcpChatRequest,
   type ChatRequest,
   ChatRequestSchema,
@@ -397,6 +398,38 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       return steerMutationResponse(
         conversationRuns.cancelSteer(conversationId, steerId),
       )
+    },
+  )
+  /**
+   * The access mode the conversation's next step runs in, so every view of it
+   * shows the same one. Null for a chat saved before modes were; 404 for one
+   * the server does not know (yet).
+   */
+  app.get(
+    '/:conversationId/access-mode',
+    zValidator('param', ConversationIdParamSchema),
+    async (c) => {
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { conversationId } = c.req.valid('param')
+      const accessMode = await service.getAccessMode(conversationId)
+      c.header('Cache-Control', 'no-store')
+      return accessMode === undefined
+        ? c.json({ error: 'Conversation not found' }, 404)
+        : c.json({ accessMode })
+    },
+  )
+  /** Picks the access mode, also for a run that is already going. */
+  app.put(
+    '/:conversationId/access-mode',
+    zValidator('param', ConversationIdParamSchema),
+    zValidator('json', AccessModeRequestSchema),
+    async (c) => {
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { conversationId } = c.req.valid('param')
+      const { accessMode } = c.req.valid('json')
+      return (await service.setAccessMode(conversationId, accessMode))
+        ? c.json({ accessMode })
+        : c.json({ error: 'Conversation not found' }, 404)
     },
   )
   /** Sets, replaces, or clears the conversation's standing goal. */
