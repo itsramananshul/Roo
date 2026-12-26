@@ -7,6 +7,7 @@ import {
   type LocatorBundle,
   urlPatternOf,
 } from './locator'
+import { MAX_ROW_CHARS } from './row'
 
 /**
  * Records a human demonstration on one tab into replayable steps.
@@ -43,6 +44,7 @@ export interface DemoEvent {
   xpath?: string
   text?: string
   tag?: string
+  row?: string
   bbox?: LocatorBundle['bbox']
   sensitive?: boolean
   value?: string
@@ -178,6 +180,7 @@ export function parseDemoEvent(payload: string): DemoEvent | null {
     xpath: str(raw.xpath, 1000),
     text: str(raw.text, 120),
     tag: str(raw.tag, 64),
+    ...(raw.row ? { row: str(raw.row, MAX_ROW_CHARS) } : {}),
     ...(bbox &&
       typeof bbox.x === 'number' && {
         bbox: {
@@ -202,6 +205,7 @@ function locatorOf(event: DemoEvent): LocatorBundle {
     ...(event.xpath && { xpath: event.xpath }),
     ...(event.text && { text: event.text }),
     ...(event.tag && { tag: event.tag }),
+    ...(event.row && { row: event.row }),
     ...(event.bbox && { bbox: event.bbox }),
     urlPattern: urlPatternOf(event.url),
     ...(event.sensitive && { sensitive: true }),
