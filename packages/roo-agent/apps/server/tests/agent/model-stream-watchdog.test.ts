@@ -24,7 +24,11 @@ import { MockLanguageModelV4 } from 'ai/test'
 import { z } from 'zod'
 import { toChatErrorText } from '../../src/agent/chat-error'
 import { modelStreamWatchdog } from '../../src/agent/model-stream-watchdog'
-import { isTransientTurnError } from '../../src/api/services/turn-chain'
+import {
+  chainTurnStreams,
+  isTransientTurnError,
+  type TurnOutcome,
+} from '../../src/api/services/turn-chain'
 
 const STALL_MS = 200
 const GUARD_MS = 4_000
@@ -222,6 +226,82 @@ describe('model stream watchdog', () => {
       | undefined
     expect(error?.errorText).toContain('connection_failed')
     expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+  })
+
+  it.each([
+    ['rate_limited', { message: 'Rate limit reached', code: 429 }],
+    ['provider_unavailable', { message: 'Internal server error' }],
+  ])('recognises %s reported inside a reply', async (code, error) => {
+    const { agent } = agentOn([
+      [
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'half' },
+        { type: 'error', error },
+      ],
+    ])
+    const chunks = await runTurn(agent)
+    expect(chunks).not.toBe('hung')
+    if (chunks === 'hung') return
+    const chunk = chunks.find((c) => c.type === 'error') as
+      | { errorText: string }
+      | undefined
+    expect(JSON.parse(chunk?.errorText ?? '{}').error?.code).toBe(code)
+    expect(isTransientTurnError(chunk?.errorText ?? '')).toBe(true)
+  })
+
+  it('does not retry a turn that went on by itself after an error in the reply', async () => {
+    const { agent, calls } = agentOn(
+      [
+        [
+          // A tool call cut off halfway: the agent gets it back as invalid.
+          {
+            type: 'tool-call',
+            toolCallId: 'call-1',
+            toolName: 'slow_tool',
+            input: '{"a":',
+          },
+          { type: 'error', error: { message: 'Slow down', code: 429 } },
+          {
+            type: 'finish',
+            finishReason: { unified: 'error', raw: undefined },
+            usage,
+          },
+        ],
+        text('done'),
+      ],
+      {
+        slow_tool: tool({
+          description: 'answers',
+          inputSchema: z.object({}),
+          execute: async () => 'ok',
+        }),
+      },
+    )
+    const turn = await runTurn(agent)
+    expect(turn).not.toBe('hung')
+    if (turn === 'hung') return
+    const outcomes: TurnOutcome[] = []
+    const run = chainTurnStreams(
+      new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const chunk of turn) controller.enqueue(chunk)
+          controller.close()
+        },
+      }),
+      (outcome) => {
+        outcomes.push(outcome)
+        return undefined
+      },
+      String,
+      { holdError: isTransientTurnError },
+    )
+    const chunks: UIMessageChunk[] = []
+    for await (const chunk of run) chunks.push(chunk)
+    expect(textOf(chunks)).toBe('done')
+    expect(calls).toHaveLength(2)
+    // The agent already recovered: no error card and nothing to retry.
+    expect(outcomes).toEqual([{ produced: true, errored: false }])
+    expect(chunks.some((c) => c.type === 'error')).toBe(false)
   })
 
   it('does not count a long tool call as model silence', async () => {
