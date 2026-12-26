@@ -52,15 +52,34 @@ export function buildAcpMcpServers(
     },
   ]
 
+  const usedNames = new Set([nameAsAgentsReadIt(ROO_MCP_NAME)])
   for (const server of browserContext?.customMcpServers ?? []) {
     if (RESERVED_NAMES.has(server.name.trim().toLowerCase())) continue
     servers.push({
       type: 'http',
-      name: server.name,
+      name: takeUniqueName(server.name, usedNames),
       url: server.url,
       headers: {},
     })
   }
 
   return servers
+}
+
+/** Codex turns whitespace in a name into "_", Claude Code other characters too. */
+function nameAsAgentsReadIt(name: string): string {
+  return name.replace(/[^a-zA-Z0-9_-]/g, '_')
+}
+
+/**
+ * The name, numbered if an earlier app already has it. Two apps may share a
+ * name in Roo, but Codex refuses to start a session with a repeated one.
+ */
+function takeUniqueName(name: string, used: Set<string>): string {
+  let unique = name
+  for (let n = 2; used.has(nameAsAgentsReadIt(unique)); n++) {
+    unique = `${name}-${n}`
+  }
+  used.add(nameAsAgentsReadIt(unique))
+  return unique
 }
