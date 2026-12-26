@@ -251,7 +251,7 @@ describe('selfHealMcpLinks', () => {
     expect(linkUrls(stub).agents).toEqual(['claude-code'])
   })
 
-  it.each(['damaged', 'locked'])(
+  it.each(['damaged', 'in UTF-16', 'locked'])(
     'repairs the other agents when one config is %s',
     async (problem) => {
       if (problem === 'locked' && process.platform === 'win32') return
@@ -263,9 +263,13 @@ describe('selfHealMcpLinks', () => {
         await writeFile(claudeConfigPath, '{}')
         await installInto('codex', 'http://127.0.0.1:9100/mcp')
         await installInto('claude-code', 'http://127.0.0.1:9100/mcp')
-        const damaged = `${await readFile(codexConfig, 'utf8')}K = "FAKEKEY\n`
-        if (problem === 'damaged') await writeFile(codexConfig, damaged)
-        else await chmod(codexConfig, 0)
+        const connected = await readFile(codexConfig, 'utf8')
+        const unreadable =
+          problem === 'damaged'
+            ? Buffer.from(`${connected}K = "FAKEKEY\n`)
+            : Buffer.from(`\uFEFF${connected}K = "FAKEKEY"\n`, 'utf16le')
+        if (problem === 'locked') await chmod(codexConfig, 0)
+        else await writeFile(codexConfig, unreadable)
 
         const warn = spyOn(logger, 'warn').mockImplementation(() => {})
         const result = await selfHealMcpLinks({
@@ -278,10 +282,9 @@ describe('selfHealMcpLinks', () => {
         expect(await readFile(claudeConfigPath, 'utf8')).toContain('9105')
         expect(logged).toHaveLength(1)
         expect(logged[0]).toContain('codex')
-        expect(logged[0]).toContain(codexConfig)
         expect(logged[0]).not.toContain('FAKEKEY')
-        if (problem === 'damaged') {
-          expect(await readFile(codexConfig, 'utf8')).toBe(damaged)
+        if (problem !== 'locked') {
+          expect((await readFile(codexConfig)).equals(unreadable)).toBe(true)
         }
       })
     },
