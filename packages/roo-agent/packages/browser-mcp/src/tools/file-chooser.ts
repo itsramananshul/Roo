@@ -98,11 +98,7 @@ export const file_chooser = defineTool({
         )
       }
       case 'cancel': {
-        const pending = tracker.takeFileChooser(args.page)
-        if (pending?.backendNodeId !== undefined) {
-          await dispatchCancel(ctx.session, args.page, pending.backendNodeId)
-        }
-        await setIntercept(ctx.session, tracker, args.page, false)
+        const pending = await closeChooser(ctx.session, tracker, args.page)
         return textResult(
           pending
             ? `Canceled the file chooser on page ${args.page}.`
@@ -152,7 +148,15 @@ export const file_chooser = defineTool({
               `file_chooser open: clicking ${ref} did not open a file chooser. If the page shows an <input type=file>, use upload with its ref; otherwise snapshot and find the right button.`,
             )
           }
-          return await answer(ctx.session, tracker, request, files)
+          try {
+            return await answer(ctx.session, tracker, request, files)
+          } catch (error) {
+            // The user can say no only now, when it is known which website the
+            // chooser belongs to. Leave nothing waiting that this call opened:
+            // the user's own next click must get the normal picker.
+            await closeChooser(ctx.session, tracker, args.page)
+            throw error
+          }
         } finally {
           unsubscribe()
         }
@@ -195,6 +199,20 @@ async function answer(
     `Chose ${files.length} file(s) in the file chooser on page ${request.pageId}.`,
     { page: request.pageId, files, chosen: files.length },
   )
+}
+
+/** Closes the chooser that waits on a page, if any, and stops intercepting. */
+async function closeChooser(
+  session: BrowserSession,
+  tracker: PageUiTracker,
+  pageId: number,
+): Promise<FileChooserRequest | undefined> {
+  const pending = tracker.takeFileChooser(pageId)
+  if (pending?.backendNodeId !== undefined) {
+    await dispatchCancel(session, pageId, pending.backendNodeId)
+  }
+  await setIntercept(session, tracker, pageId, false)
+  return pending
 }
 
 /** Turns native-picker interception on or off for one page. */

@@ -9,6 +9,7 @@ import { dirname, isAbsolute, parse, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isPathInside } from '@roo/browser-mcp/documents/read-policy'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import type { FileReceiver } from '@roo/browser-mcp/tools/file-receiver'
 import {
   type PageGate,
   type PageGateFilesOptions,
@@ -130,7 +131,7 @@ export class PageAccess {
         }
         return await this.ask(run, turn, questionAbout(address), options)
       },
-      admitFiles: async (files, options = {}) =>
+      admitFiles: async (files, options) =>
         await this.admitFiles(run, turn, files, options),
       admitCode: async (options = {}) =>
         await this.ask(run, turn, CODE_QUESTION, options),
@@ -144,6 +145,10 @@ export class PageAccess {
     options: PageGateFilesOptions,
   ): Promise<string | undefined> {
     if (this.fullAccess) return undefined
+    const { receiver } = options
+    // A yes is for a website, wherever it shows up. Without one it is for this
+    // one document, because the next may belong to somebody else.
+    const to = receiver.site ?? { document: receiver.document }
     const undecided = new Map<string, FileToSend>()
     for (const file of files) {
       // Anything else could mean one file here and another in the browser.
@@ -159,7 +164,7 @@ export class PageAccess {
       // Links are followed, so the question names what is really sent.
       const path = await canonical(file)
       if (await this.isTheirs(turn, file, path, options)) continue
-      const key = JSON.stringify(['upload', options.site ?? null, path])
+      const key = JSON.stringify(['upload', to, path])
       const folder = await stat(path).then(
         (info) => info.isDirectory(),
         () => false,
@@ -171,12 +176,12 @@ export class PageAccess {
       const earlier = opening ?? run.verdicts.get(key)
       if (!earlier) undecided.set(key, entry)
       else if (!earlier.approved) {
-        throw saidNo(questionAboutFiles([entry], options.site), earlier.note)
+        throw saidNo(questionAboutFiles([entry], receiver), earlier.note)
       }
     }
     const notes: string[] = []
     for (const batch of batches([...undecided.values()])) {
-      const question = questionAboutFiles(batch, options.site)
+      const question = questionAboutFiles(batch, receiver)
       const note = await this.ask(run, turn, question, options)
       if (note) notes.push(note)
     }
@@ -312,7 +317,7 @@ interface FileToSend {
 
 function questionAboutFiles(
   files: readonly FileToSend[],
-  site: string | undefined,
+  receiver: FileReceiver,
 ): Question {
   const one = files.length === 1
   const folders = files.some((file) => file.folder)
@@ -321,20 +326,36 @@ function questionAboutFiles(
       ? 'this folder and everything in it'
       : 'this file'
     : `these ${files.length} ${folders ? 'files and folders' : 'files'}`
-  const where = site ?? 'the open page'
+  const where = shownReceiver(receiver)
   const them = one ? 'it' : 'them'
+  const then = isUnknown(receiver)
+    ? `Roo can't tell which website that page belongs to. The agent can then`
+    : 'It can then'
   const names = files.map((file) => readable(file.path))
   const list = names.join(', ')
   const covers = files.map((file) => file.key)
   return {
     key: covers.join('\n'),
     covers,
-    text: `May the agent upload ${what} from your computer to ${where}? It can then send ${them} there ${UNTIL}.\n${names.join('\n')}`,
+    text: `May the agent upload ${what} from your computer to ${where}? ${then} send ${them} there ${UNTIL}.\n${names.join('\n')}`,
     refused: `The user said no to uploading ${list}, so nothing was uploaded. Do not send ${them} another way or ask again; continue without ${them}, or say what you could not do.`,
     closed: `The question whether you may upload ${list} was closed without an answer, so nothing was uploaded. Continue without ${them}.`,
     unanswered: (wait) =>
       `Nothing was uploaded: Roo is asking the user whether you may upload ${list} to ${where}, and they have not answered yet. ${wait}`,
   }
+}
+
+/** Where files go, in words: the site that gets them, and where it is shown. */
+function shownReceiver(receiver: FileReceiver): string {
+  const { site, inside } = receiver
+  if (inside === undefined) return site ?? 'the open page'
+  const around = inside ?? 'another page'
+  return site ? `${site}, inside ${around}` : `a page embedded in ${around}`
+}
+
+/** A sandboxed frame without an address does not say who is behind it. */
+function isUnknown({ site, inside }: FileReceiver): boolean {
+  return site === undefined && inside !== undefined
 }
 
 /** What a question has left for file names besides its own words. */
