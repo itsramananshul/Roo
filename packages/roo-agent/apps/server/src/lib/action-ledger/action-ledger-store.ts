@@ -14,7 +14,8 @@
  *
  * A damaged file must not read as "nothing was done": a copy is set aside, the
  * notes that can still be read are kept, and until the lost ones would have
- * expired every action without a note is in doubt (ActionNotesLostError).
+ * expired every action without a note is in doubt (ActionNotesLostError). In
+ * Full access such an action runs all the same, and act says so.
  *
  * In Full access, or once the user said yes, an action does not depend on the
  * disk (`orInMemory`): a note that cannot be saved is kept in memory and goes
@@ -162,14 +163,14 @@ export class FileActionLedger implements ActionLedger {
 
   private async startNext(
     entry: ActionLedgerStart,
-    { once = false, orInMemory = false }: ActionLedgerStartOptions,
+    { once = false, orInMemory = false, onNotesLost }: ActionLedgerStartOptions,
     askedAt: number,
   ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
     let checked = !once
     try {
       return await this.whileLocked(askedAt, async () => {
         const ledger = await this.read()
-        const prior = await ledger.memory.start(entry, { once })
+        const prior = await ledger.memory.start(entry, { once, onNotesLost })
         if (prior) return prior
         checked = true
         await this.save(ledger)
@@ -187,7 +188,10 @@ export class FileActionLedger implements ActionLedger {
         throw error
       }
       if (!checked) {
-        const prior = await this.findOrDoubt(entry)
+        const prior = await this.findOrDoubt(entry).catch((doubt) => {
+          if (!onNotesLost) throw doubt
+          onNotesLost()
+        })
         if (prior) return prior
       }
       await this.unsaved.start(entry)

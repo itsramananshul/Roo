@@ -565,14 +565,23 @@ describe('act with an action ledger', () => {
           { kind: 'click', ref: 'e1', ...(repeat && { repeat }) },
           { actionLedger: ledger, attended, fullAccess: true },
         )
-      await click(known)
-      for (const [ledger, code] of [
-        [lost, ACTION_NOTES_LOST_CODE],
-        [known, REPEAT_COMMIT_CODE],
-      ] as const) {
+      expect(textOf(await click(known))).not.toContain('older notes')
+      // Lost notes may hold this action: it runs at once and says so.
+      const first = await click(lost)
+      expect(first.isError).toBeFalsy()
+      expect(t.clicks()).toBe(2)
+      expect(textOf(first)).toContain('ok (click)')
+      expect(textOf(first)).toContain('older notes are damaged or cannot be')
+      expect(textOf(first)).toContain('already done in an earlier session')
+      expect(textOf(first)).toContain('check the real site')
+      expect(textOf(first)).not.toMatch(/\b(ask|ask_user|stop|blocked)\b/i)
+      // Both have a note by now, which stops a real repeat.
+      for (const ledger of [lost, known]) {
         const before = t.clicks()
         const refused = await click(ledger)
-        expect(refused.structuredContent).toMatchObject({ code })
+        expect(refused.structuredContent).toMatchObject({
+          code: REPEAT_COMMIT_CODE,
+        })
         const text = textOf(refused)
         expect(text).toContain('Check the real site first')
         expect(text).toContain('call act again with repeat: true')
@@ -586,6 +595,15 @@ describe('act with an action ledger', () => {
       }
     })
   }
+
+  it('runs an action once in Full access when notes were lost and it is asked for twice at once', async () => {
+    const t = setup(new MemoryActionLedger([], { notesLostAt: Date.now() }))
+    const click = () =>
+      t.run({ kind: 'click', ref: 'e1' }, { fullAccess: true })
+    const results = await Promise.all([click(), click()])
+    expect(results.filter((result) => result.isError)).toHaveLength(1)
+    expect(t.clicks()).toBe(1)
+  })
 
   it('asks as before outside Full access and when the mode is not known', async () => {
     for (const fullAccess of [false, undefined]) {

@@ -4,6 +4,8 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -139,6 +141,46 @@ describe('an action note that cannot be saved', () => {
       status: 'started',
     })
   })
+
+  for (const [kind, spoil] of [
+    ['unreadable', () => mkdirSync(path)],
+    ['damaged', () => writeFileSync(path, 'damaged')],
+  ] as const) {
+    for (const full of [true, false]) {
+      it(`goes on in Full access when the saved notes are ${kind} (disk full: ${full})`, async () => {
+        diskFull = full
+        spoil()
+        let doubts = 0
+        const start = (key: string) =>
+          ledger.start(note(key), { ...FULL, onNotesLost: () => doubts++ })
+        const kept = kind === 'unreadable' || full ? 'in-memory' : undefined
+        // Of two at the same moment, one runs.
+        const answers = await Promise.all([start('pay'), start('pay')])
+        expect(answers).toEqual([
+          kept,
+          expect.objectContaining({ key: 'pay', status: 'started' }),
+        ])
+        expect(doubts).toBe(1)
+        expect(await start('buy')).toBe(kept)
+        expect(doubts).toBe(2)
+        await ledger.settle(CALLER, 'pay', 'done')
+        expect(await start('pay')).toMatchObject({ status: 'done' })
+        expect(doubts).toBe(2)
+        // What was there is never lost: untouched, or copied before the save.
+        const names = readdirSync(dir).filter((name) => !name.endsWith('.lock'))
+        if (kind === 'unreadable') {
+          expect(readdirSync(path)).toEqual([])
+          expect(names).toEqual(['action-ledger.json'])
+        } else {
+          const texts = names.map((name) =>
+            readFileSync(join(dir, name), 'utf8'),
+          )
+          expect(texts).toContain('damaged')
+          expect(texts).toHaveLength(full ? 1 : 2)
+        }
+      })
+    }
+  }
 
   it('is known outside Full access too, even when the file cannot be read', async () => {
     // Auto, after the user said yes to going on without a saved note.
