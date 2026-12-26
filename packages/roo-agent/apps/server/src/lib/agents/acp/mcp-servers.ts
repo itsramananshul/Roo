@@ -57,13 +57,28 @@ export function buildAcpMcpServers(
     if (RESERVED_NAMES.has(server.name.trim().toLowerCase())) continue
     servers.push({
       type: 'http',
-      name: takeUniqueName(server.name, usedNames),
+      name: takeUniqueName(nameCodexAccepts(server.name), usedNames),
       url: server.url,
       headers: {},
     })
   }
 
   return servers
+}
+
+/**
+ * Codex leaves out an app whose name has other characters than these, without
+ * an error, so "Café (work)" becomes "Cafe_work". Whitespace is fine: Codex's
+ * adapter replaces it.
+ */
+function nameCodexAccepts(name: string): string {
+  if (/^[\w\s:@/.-]+$/.test(name)) return name
+  const accepted = name
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .replace(/[^\w:@/.-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+  return accepted || 'app'
 }
 
 /** Codex turns whitespace in a name into "_", Claude Code other characters too. */
