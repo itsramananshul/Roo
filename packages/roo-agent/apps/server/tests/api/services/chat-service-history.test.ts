@@ -996,6 +996,46 @@ describe('Try again after a turn that failed partway', () => {
 })
 
 describe('Try again of a message the server already answered', () => {
+  it('does not start it again when two tries had broken off before', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      for (const restart of [false, true]) {
+        let f = fixture()
+        const id = crypto.randomUUID()
+        const send = async (extra: Record<string, unknown> = {}) => {
+          const sent = await f[kind](id, 'SEND-MAIL', {
+            messageId: 'm1',
+            ...extra,
+          })
+          return typeof sent === 'string' ? sent : sent.text()
+        }
+        script = () => [
+          ...reply('half').slice(0, 3),
+          { type: 'error', error: new Error('invalid api key') },
+        ]
+        acpOutcome = { text: 'half', error: 'boom' }
+        await send()
+        await send({ retry: true })
+        script = () => reply('mail is sent')
+        acpOutcome = { text: 'mail is sent' }
+        await send({ retry: true })
+
+        if (restart) f = fixture(structuredClone(f.rows))
+        const turns = prompts.length + acpPrompts.length
+        const shown = await send({ retry: true })
+        const told =
+          kind === 'native'
+            ? prompts.at(-1)
+            : JSON.stringify(acpPrompts.at(-1)?.at(-1))
+        if (restart) {
+          expect(told).toContain('do none of it again')
+        } else {
+          expect(prompts.length + acpPrompts.length).toBe(turns)
+          expect(shown).toContain('mail is sent')
+        }
+      }
+    }
+  })
+
   /** SEND-MAIL is done; a message queued behind it ends in `second`. */
   async function mailedThen(second: typeof acpOutcome) {
     const f = fixture()
@@ -1968,6 +2008,23 @@ describe('Try again with a different agent', () => {
     expect(told).toMatch(/It said: once.*mail is sent.*It said: upon a time/)
     expect(told).toContain('(part left out)')
     expect(told.length).toBeLessThan(14_000)
+  })
+
+  it('never cuts an emoji in half when it shortens a reply', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'half', error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+    // One of them has every emoji start at an odd place.
+    for (const text of ['😀'.repeat(9001), `x${'😀'.repeat(9000)}`]) {
+      acpOutcome = { text }
+      await (await f.acp(id, 'a story')).text()
+    }
+    script = () => reply('ok')
+    await f.native(id, 'SEND-MAIL', again)
+    const sent = JSON.parse(prompts.at(-1) ?? '[]').at(-1).content[0].text
+    expect(sent).toContain('(part left out)')
+    expect(sent.isWellFormed()).toBe(true)
   })
 
   it('brings the pictures of the message', async () => {
