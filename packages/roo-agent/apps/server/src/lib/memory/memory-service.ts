@@ -134,6 +134,8 @@ export interface MemoryServiceRetrieveOptions {
   url?: string
 }
 
+// The schema is also written out in the prompt: OpenAI-compatible servers are
+// only told to answer in JSON, not in which shape.
 const EXTRACTION_SYSTEM_PROMPT = `You maintain the local, user-inspectable memory of a browser assistant.
 
 Read the user message and the assistant reply, then decide what is worth remembering for future conversations. Store only standing information that will still matter later. Each note has a kind:
@@ -159,7 +161,10 @@ If a new note contradicts or replaces an existing note listed under "Existing no
 
 Also return a two-to-three sentence summary of this conversation and a few topic words. The summary replaces the previous summary for this conversation, which may be supplied below.
 
-Return no notes when nothing qualifies; an empty list is the normal case.`
+Return no notes when nothing qualifies; an empty list is the normal case.
+
+Answer with one JSON object and nothing else. It must match this JSON schema:
+${JSON.stringify(EXTRACTION_JSON_SCHEMA)}`
 
 const MEMORY_KIND_LABELS: Record<MemoryNoteKind, string> = {
   fact: 'fact',

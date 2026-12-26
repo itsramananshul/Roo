@@ -108,6 +108,8 @@ function createLMStudioModel(config: ResolvedLLMConfig): LanguageModel {
     ...(config.headers && { headers: config.headers }),
     name: 'lmstudio',
     baseURL: config.baseUrl,
+    // LM Studio refuses the plain `json_object` format.
+    supportsStructuredOutputs: true,
     ...(config.apiKey && { apiKey: config.apiKey }),
   })(config.model)
 }

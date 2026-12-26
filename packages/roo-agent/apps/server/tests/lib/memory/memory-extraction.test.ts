@@ -242,3 +242,39 @@ describe('learning with a provider that enforces a strict schema', () => {
     })
   }
 })
+
+describe('learning with an OpenAI-compatible server', () => {
+  for (const type of [
+    'openai-compatible',
+    'ollama',
+    'lmstudio',
+    'moonshot',
+  ] as const) {
+    test(type, async () => {
+      await selectProvider(type)
+      const sent = fakeProvider((body) => {
+        const format = (body.response_format as Json).type
+        if (type === 'lmstudio' && format === 'json_object') {
+          return Response.json(
+            { error: "'response_format.type' must be 'json_schema' or 'text'" },
+            { status: 400 },
+          )
+        }
+        // A model can only use the field names it was told.
+        const told = JSON.stringify(body.messages)
+        return chatCompletion(
+          ['json', 'notes', 'text', 'kind', 'summary', 'topics'].every((word) =>
+            told.includes(word === 'json' ? 'JSON' : `\\"${word}\\"`),
+          )
+            ? LEARNED
+            : { memories: [{ note: NOTE }] },
+        )
+      })
+
+      await learn()
+
+      expect(sent).toHaveLength(1)
+      expect(await learnedNotes()).toEqual([NOTE])
+    })
+  }
+})
