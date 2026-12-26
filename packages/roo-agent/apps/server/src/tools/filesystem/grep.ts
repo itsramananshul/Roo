@@ -1,11 +1,11 @@
 import { isUtf8 } from 'node:buffer'
-import { constants } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { decodeText } from '@roo/browser-mcp/documents/text'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import { LONG_LINE_LENGTH, LongLineSearch } from './long-line-search'
+import { withoutLinks } from './no-links'
 import {
   DEFAULT_GREP_LIMIT,
   GREP_MAX_LINE_LENGTH,
@@ -37,12 +37,8 @@ interface GrepMatch {
   isMatch: boolean
 }
 
-const GREP_FILE_OPEN_FLAGS =
-  constants.O_RDONLY |
-  (typeof constants.O_NOFOLLOW === 'number' ? constants.O_NOFOLLOW : 0)
-
 /**
- * Reads grep input from a descriptor so final-component symlinks are rejected.
+ * Reads grep input from a descriptor that refuses links.
  * Files in another encoding than UTF-8 are decoded and added to `notUtf8`.
  */
 async function readGrepFileContent(
@@ -52,7 +48,7 @@ async function readGrepFileContent(
 ): Promise<string | typeof TOO_LARGE | typeof UNREADABLE | null> {
   let handle: Awaited<ReturnType<typeof open>>
   try {
-    handle = await open(filePath, GREP_FILE_OPEN_FLAGS)
+    handle = await open(filePath, withoutLinks('r'))
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException
     return NOT_A_FILE_CODES.has(code ?? '') ? null : UNREADABLE

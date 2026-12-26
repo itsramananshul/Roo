@@ -1,8 +1,5 @@
 /**
  * Writes stay in the workspace while code in it replaces names with links.
- *
- * The swapping runs in a process of its own, as the conversation's Python
- * does, so it can land between a tool's check and its write.
  */
 
 import {
@@ -15,7 +12,7 @@ import {
   spyOn,
 } from 'bun:test'
 import { randomUUID } from 'node:crypto'
-import { existsSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import {
   mkdir,
   mkdtemp,
@@ -40,26 +37,11 @@ import {
   sandboxWorkspacePath,
   sandboxWrite,
 } from '../../../src/tools/sandbox/workspace'
-
-/** `name` is in turn a file reading "inside" and a link to `outside`. */
-const SWAP_FILE = `
-  const spare = name + '.spare'
-  for (;;) {
-    fs.writeFileSync(spare, 'inside')
-    fs.renameSync(spare, name)
-    fs.symlinkSync(outside, spare)
-    fs.renameSync(spare, name)
-  }`
-
-/** `name` is in turn an empty folder and a link to `outside`. */
-const SWAP_FOLDER = `
-  const again = (step) => { try { step() } catch {} }
-  for (;;) {
-    again(() => fs.rmSync(name, { recursive: true, force: true }))
-    again(() => fs.symlinkSync(outside, name))
-    again(() => fs.unlinkSync(name))
-    again(() => fs.mkdirSync(name))
-  }`
+import {
+  whileSwapping as repeatWhileSwapping,
+  SWAP_FILE,
+  SWAP_FOLDER,
+} from './swapping'
 
 describe.skipIf(process.platform === 'win32')('names swapped for links', () => {
   let dir: string
@@ -93,30 +75,11 @@ describe.skipIf(process.platform === 'win32')('names swapped for links', () => {
     target: string,
     call: () => Promise<unknown>,
   ): Promise<void> {
-    const swapper = Bun.spawn(
-      [
-        process.execPath,
-        '-e',
-        `const fs = require('node:fs')
-         const name = ${JSON.stringify(name)}
-         const outside = ${JSON.stringify(target)}
-         fs.writeFileSync(${JSON.stringify(join(dir, 'ready'))}, '')
-         ${swap}`,
-      ],
-      { stdio: ['ignore', 'ignore', 'ignore'] },
+    await repeatWhileSwapping(
+      { swap, name, outside: target, readyFile: join(dir, 'ready') },
+      call,
+      async () => !(await outsideIsUntouched()),
     )
-    try {
-      while (!existsSync(join(dir, 'ready'))) await Bun.sleep(5)
-      const end = Date.now() + 700
-      while (Date.now() < end && (await outsideIsUntouched())) {
-        // Refused calls are fine; only the files outside count.
-        await call().catch(() => {})
-      }
-      expect(swapper.exitCode).toBeNull()
-    } finally {
-      swapper.kill('SIGKILL')
-      await swapper.exited
-    }
     expect(await outsideIsUntouched()).toBe(true)
   }
 

@@ -1,8 +1,9 @@
 import type { Dirent } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
+import { inFolderWithoutLinks, statWithoutLinks } from './no-links'
 import {
   DEFAULT_LS_LIMIT,
   resolveWorkspacePathFromRoot,
@@ -22,7 +23,7 @@ function formatSize(bytes: number): string {
 async function collectVisibleEntries(
   root: string,
   inputPath: string,
-  resolved: string,
+  folder: string,
   entries: Dirent[],
 ): Promise<{ dirs: string[]; files: Array<{ name: string; size: number }> }> {
   const dirs: string[] = []
@@ -30,8 +31,9 @@ async function collectVisibleEntries(
 
   for (const entry of entries) {
     const childPath = join(inputPath, entry.name as string)
+    let target: string
     try {
-      await resolveWorkspacePathFromRoot(root, childPath)
+      target = await resolveWorkspacePathFromRoot(root, childPath)
     } catch {
       continue
     }
@@ -42,7 +44,9 @@ async function collectVisibleEntries(
     }
 
     try {
-      const info = await stat(join(resolved, entry.name))
+      const info = entry.isSymbolicLink()
+        ? await statWithoutLinks(target)
+        : await lstat(join(folder, entry.name))
       files.push({ name: entry.name, size: info.size })
     } catch {
       files.push({ name: entry.name, size: 0 })
@@ -102,12 +106,15 @@ export function createLsTool(cwd: string): Tool {
         const root = await resolveWorkspaceRoot(cwd)
         const resolved = await resolveWorkspacePathFromRoot(root, inputPath)
         const limit = params.limit || DEFAULT_LS_LIMIT
-        const entries = await readdir(resolved, { withFileTypes: true })
-        const { dirs, files } = await collectVisibleEntries(
-          root,
-          inputPath,
+        const { dirs, files } = await inFolderWithoutLinks(
           resolved,
-          entries,
+          async (folder) =>
+            await collectVisibleEntries(
+              root,
+              inputPath,
+              folder,
+              await readdir(folder, { withFileTypes: true }),
+            ),
         )
         return { text: formatEntries(dirs, files, limit) }
       }),

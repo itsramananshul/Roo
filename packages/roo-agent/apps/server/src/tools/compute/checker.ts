@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path'
 import { z } from 'zod/v4'
 import {
   makeFolderWithoutLinks,
+  readWithoutLinks,
   writeWithoutLinks,
 } from '../filesystem/no-links'
 import {
@@ -617,7 +618,8 @@ async function runTest(
   }
 }
 
-async function loadCode(
+/** The code to check: given in the call, or read from a workspace file. */
+export async function loadCode(
   args: CodeCheckInput,
   workspace: string,
   ctx: ComputeContext,
@@ -628,10 +630,9 @@ async function loadCode(
   if (args.code !== undefined) return args.code
   if (!args.file) throw new Error('code_check needs code or file.')
   const anywhere = sandboxPathResolver({ fullAccess: ctx.fullAccess })
-  const path = anywhere
-    ? await anywhere(workspace, args.file)
-    : await resolveWorkspacePathFromRoot(workspace, args.file)
-  return readFile(path, 'utf-8')
+  if (anywhere) return readFile(await anywhere(workspace, args.file), 'utf-8')
+  const path = await resolveWorkspacePathFromRoot(workspace, args.file)
+  return (await readWithoutLinks(path)).toString('utf-8')
 }
 
 export async function runCodeCheck(

@@ -90,6 +90,7 @@ async function formatReply(
   reply: KernelReply,
   workspace: string,
   notes: string[],
+  fullAccess = false,
 ): Promise<ComputeToolResult> {
   const figures = reply.figures ?? []
   const parts = [
@@ -111,7 +112,7 @@ async function formatReply(
   return {
     text: parts.join('\n\n'),
     ...(reply.error && { isError: true }),
-    images: await attachPngs(figures),
+    images: await attachPngs(workspace, figures, fullAccess),
   }
 }
 
@@ -191,7 +192,7 @@ async function finish(
     if (outcome.kind === 'pending') {
       return { text: [...notes, stillRunningText(kernel)].join('\n\n') }
     }
-    return await formatReply(outcome.reply, workspace, notes)
+    return await formatReply(outcome.reply, workspace, notes, ctx.fullAccess)
   } catch (error) {
     if (error instanceof KernelDiedError) {
       forgetKernel(kernel)

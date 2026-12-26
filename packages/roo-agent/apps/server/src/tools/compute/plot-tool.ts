@@ -245,7 +245,7 @@ export async function runPlot(
     ]
     return {
       text: lines.filter(Boolean).join('\n'),
-      images: await attachPngs(files),
+      images: await attachPngs(workspace, files, ctx.fullAccess),
     }
   } catch (error) {
     return fail(errorText(error))

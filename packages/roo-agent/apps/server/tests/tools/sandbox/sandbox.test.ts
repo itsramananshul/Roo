@@ -76,6 +76,13 @@ describe('sandbox workspace', () => {
     expect(listing.text).toContain('data/a.txt (7 bytes)')
   })
 
+  it('names a folder that is read as a file', async () => {
+    await runSandboxWrite(conversationId, { path: 'notes/a.txt', content: '' })
+    const result = await runSandboxRead(conversationId, { path: 'notes' })
+    expect(result.isError).toBe(true)
+    expect(result.text).toBe('notes is a directory; use sandbox_list.')
+  })
+
   it('rejects traversal, absolute paths and symlink escapes', async () => {
     const outside = await runSandboxWrite(conversationId, {
       path: '../escape.txt',

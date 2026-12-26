@@ -1,10 +1,10 @@
 import { isUtf8 } from 'node:buffer'
-import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { decodeText } from '@roo/browser-mcp/documents/text'
 import { wrapUntrusted } from '@roo/browser-mcp/tools/trust-boundary'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
+import { readWithoutLinks } from './no-links'
 import {
   type FilesystemToolResult,
   IMAGE_EXTENSIONS,
@@ -199,11 +199,11 @@ export function createReadTool(
         const ext = extname(resolved).toLowerCase()
 
         if (IMAGE_EXTENSIONS.has(ext)) {
-          const buffer = await readFile(resolved)
+          const buffer = await readWithoutLinks(resolved)
           return createImageResult(params.path, ext, buffer)
         }
 
-        const bytes = await readFile(resolved)
+        const bytes = await readWithoutLinks(resolved)
         const utf8 = isUtf8(bytes)
         const content = utf8 ? bytes.toString('utf-8') : decodeText(bytes)
         const allLines = content.split('\n')
