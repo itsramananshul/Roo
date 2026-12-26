@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
+import { isSensitiveLabel, normalizeLabel } from './fill-concepts'
 import { FIND_OPTION_SOURCE, readFormInPage } from './fill-form-page'
 import {
   buildFillPlan,
   compareReadBack,
   type FormField,
   factsFromData,
+  fieldConcept,
 } from './fill-plan'
 import { adaptTextValue, matchOption } from './fill-values'
 
@@ -385,5 +387,54 @@ describe('a birthday asked for in three fields', () => {
       '04 - April',
     )
     expect(chosen('bday-day', ['1', '2'], 1)).toBeUndefined()
+  })
+})
+
+describe('labels in other scripts', () => {
+  it('match a fact or an override with the same label', () => {
+    const fields = ['氏名', 'Имя', 'Straße'].map((label, index) =>
+      field({ id: `f${index + 1}`, label }),
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromData({ 氏名: '山田 太郎', Straße: 'Hauptstr. 1' }),
+      { overrides: [{ field: 'Имя', value: 'Ада' }] },
+    )
+    expect(plan.entries.map((entry) => entry.value)).toEqual([
+      '山田 太郎',
+      'Ада',
+      'Hauptstr. 1',
+    ])
+  })
+
+  it('still show the known words inside them', () => {
+    expect(fieldConcept(field({ label: 'Emailアドレス' }))?.concept).toBe(
+      'email',
+    )
+    expect(fieldConcept(field({ label: '☎️ Phone' }))?.confidence).toBe(0.92)
+    expect(isSensitiveLabel('CVVコード')).toBe(true)
+    expect(normalizeLabel('Größe')).toBe('große')
+  })
+
+  it('do not take a country whose name only starts the same', () => {
+    const country = (raw: string, ...labels: string[]) =>
+      matchOption(raw, choices(...labels), 'country')?.option.label
+    expect(country('インドネシア', 'インド', '日本')).toBeUndefined()
+    expect(country('인도네시아', '인도', '일본')).toBeUndefined()
+    expect(country('日本', 'インド', '日本')).toBe('日本')
+  })
+
+  it('find a number written with its unit', () => {
+    const list = Array.from({ length: 12 }, (_, index) => `${index + 1}人`)
+    const people = field({
+      kind: 'select',
+      label: 'People',
+      options: choices(...list),
+    })
+    const entry = (value: string) =>
+      buildFillPlan([people], factsFromData({ people: value })).entries[0]
+    expect(entry('1')).toMatchObject({ value: '1人', confidence: 0.9 })
+    expect(entry('11').value).toBe('11人')
+    expect(picked('10', '10万', '5万')).toBeUndefined()
   })
 })

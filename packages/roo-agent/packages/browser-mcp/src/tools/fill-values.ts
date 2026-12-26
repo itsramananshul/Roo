@@ -576,6 +576,15 @@ function matchPart(
       mayBeChoice(raw, option.label) &&
       !(resolve?.(raw) && resolve(option.label)),
   )
+  if (/^\d+$/.test(key)) {
+    // "1人", "1名": a number with its unit, written without a space.
+    const hits = near.filter((option) =>
+      /^\d+ (?!\p{Script=Latin})\p{L}{1,2}$/u.test(norm(option.label)),
+    )
+    if (hits.length === 1) {
+      return { option: hits[0], confidence: 0.95, via: 'number' }
+    }
+  }
   const prefixHits = near.filter((option) => startsAlike(raw, option.label))
   if (prefixHits.length === 1) {
     return { option: prefixHits[0], confidence: 0.7, via: 'prefix' }
