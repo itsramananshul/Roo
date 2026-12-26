@@ -599,6 +599,22 @@ describe('a run whose end was never reported', () => {
     const retry = claim('a', { slot: undefined, attempt: 2 })
     expect(await claims.claim(retry)).toMatchObject({ resumed: false })
   })
+
+  it('ignores the late end from a profile that lost the run to another', async () => {
+    const claims = setUp()
+    const disconnect = open(claims, 'a')
+    open(claims, 'b')
+    const run = claim('a')
+    await claims.claim(run)
+    workingChats.add(run.conversationId)
+    disconnect()
+    await Bun.sleep(GRACE_MS * 3)
+    expect(await claims.claim(claim('b'))).toMatchObject({ resumed: true })
+    expect(claims.isHeldByAnother(run.runId, 'a')).toBe(true)
+    expect(claims.isHeldByAnother(run.runId, 'b')).toBe(false)
+    claims.settle({ ...run, failed: true, retryInMinutes: 1 })
+    expect(claims.liveRunIds()).toEqual([run.runId])
+  })
 })
 
 describe('deleting a task', () => {

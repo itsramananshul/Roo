@@ -161,6 +161,36 @@ describe('scheduled job run routes', () => {
     expect(rows.get(RUN_ID)).toMatchObject({ status: 'completed', error: null })
   })
 
+  it('keeps a finished result when an older report comes late', async () => {
+    const { store, rows } = memoryStore([row({ result: 'the answer' })])
+    const response = await put(createScheduledJobRunRoutes({ store }), {
+      ...body,
+      status: 'failed',
+      completedAt: 1500,
+      error: 'Failed to fetch',
+    })
+    expect(await response.json()).toMatchObject({
+      run: { status: 'completed' },
+    })
+    expect(rows.get(RUN_ID)?.result).toBe('the answer')
+  })
+
+  it('takes a run only from the profile that has it, until it is done', async () => {
+    const { store, rows } = memoryStore([row({ status: 'running' })])
+    const claims = {
+      liveRunIds: () => [RUN_ID],
+      isHeldByAnother: (_id: string, profile: string) => profile !== 'b',
+    }
+    const routes = createScheduledJobRunRoutes({ store, claims })
+    const failed = { ...body, status: 'failed', completedAt: 9000 }
+    await put(routes, { ...failed, profileId: 'a' })
+    expect(rows.get(RUN_ID)?.status).toBe('running')
+    await put(routes, { ...failed, profileId: 'b' })
+    expect(rows.get(RUN_ID)?.status).toBe('failed')
+    await put(routes, { ...body, status: 'completed', profileId: 'a' })
+    expect(rows.get(RUN_ID)?.status).toBe('completed')
+  })
+
   it('writes a run', async () => {
     const { store, rows } = memoryStore()
     const response = await put(createScheduledJobRunRoutes({ store }), body)

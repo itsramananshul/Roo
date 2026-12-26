@@ -4,7 +4,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
-import type { ThisWorker } from '@/lib/schedules/thisWorker'
+import { browserProfileId, type ThisWorker } from '@/lib/schedules/thisWorker'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import {
   type ScheduledJobRow,
@@ -169,7 +169,10 @@ export async function putScheduledJobRun(run: ScheduledJobRun): Promise<void> {
   const client = await runsClient()
   const response = await client[':runId'].$put({
     param: { runId: run.id },
-    json: toScheduledJobRunPayload(run),
+    json: {
+      ...toScheduledJobRunPayload(run),
+      profileId: await browserProfileId(),
+    },
   })
   if (!response.ok) {
     throw new Error(`Failed to save run (${response.status})`)

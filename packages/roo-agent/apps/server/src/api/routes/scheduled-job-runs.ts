@@ -7,6 +7,7 @@
 import { zValidator } from '@hono/zod-validator'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { withoutLateReports } from '../../lib/schedules/late-report'
 import type { RunClaims } from '../../lib/schedules/run-claims'
 import { computeRunDiff } from '../../lib/schedules/run-diff'
 import {
@@ -47,6 +48,8 @@ const UpsertRunSchema = z.object({
   error: z.string().nullish(),
   /** 1 for a scheduled firing's first attempt, 2+ for its retries. */
   attempt: z.number().int().min(1).optional(),
+  /** Who says so: a run can have moved on to another profile. */
+  profileId: z.string().optional(),
   createdAt: z.number().optional(),
 })
 
@@ -56,7 +59,10 @@ export function createScheduledJobRunRoutes(
     claims?: Pick<RunClaims, 'liveRunIds' | 'stoppedRunIds' | 'stopRun'>
   } = {},
 ) {
-  const store = options.store ?? dbScheduledJobRunStore
+  const store = withoutLateReports(
+    options.store ?? dbScheduledJobRunStore,
+    options.claims,
+  )
   const liveRunIds = () => options.claims?.liveRunIds() ?? []
 
   return (
