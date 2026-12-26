@@ -89,6 +89,19 @@ const chromeFake = {
 }
 Object.assign(globalThis, { chrome: chromeFake, browser: chromeFake })
 
+/** The browser's locks, which every open view shares. */
+const heldLocks = new Set<string>()
+Object.defineProperty(navigator, 'locks', {
+  value: {
+    request: async (name: string, whileHeld: () => Promise<void>) => {
+      heldLocks.add(name)
+      await whileHeld()
+      heldLocks.delete(name)
+    },
+    query: async () => ({ held: [...heldLocks].map((name) => ({ name })) }),
+  },
+})
+
 export const OPENAI = { id: 'openai-1', type: 'openai', name: 'OpenAI' }
 export const CLAUDE = { id: 'claude-1', type: 'claude', name: 'Claude Code' }
 /** What Settings has connected, and which one new chats use. */
