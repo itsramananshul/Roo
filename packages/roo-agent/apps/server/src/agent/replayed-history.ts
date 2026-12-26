@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import type { UIMessage } from 'ai'
+import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
+import { isToolUIPart, type UIMessage } from 'ai'
 
 type Part = UIMessage['parts'][number]
 
@@ -12,6 +13,21 @@ type Part = UIMessage['parts'][number]
 const EARLIER_COMPUTER_TOOL = 'earlier_computer_step'
 const SCREENSHOT_LEFT_OUT =
   'The screenshot from this step is no longer available. Take a new one to see the page.'
+
+/**
+ * Whether the model rejects a prompt with a tool call id that has characters
+ * other than letters, digits, `_` and `-`, such as `functions.read:7`.
+ */
+export function needsPlainToolCallIds(
+  provider: string,
+  model: string,
+): boolean {
+  return (
+    provider === LLM_PROVIDERS.ANTHROPIC ||
+    provider === LLM_PROVIDERS.BEDROCK ||
+    /claude/i.test(model)
+  )
+}
 
 /**
  * Rewrites, for the model prompt only, replies the current model connection
@@ -23,15 +39,18 @@ const SCREENSHOT_LEFT_OUT =
  * screenshot of a provider's own `computer` tool: any other tool would send it
  * as hundreds of thousands of characters of text. A step of Roo's generic
  * `computer` tool stays unless the current model has its provider's own
- * (`nativeComputer`), which rejects input in another shape.
+ * (`nativeComputer`), which rejects input in another shape. Tool call ids stay
+ * unless the current model needs plain ones (see needsPlainToolCallIds).
  */
 export function plainEarlierReplies(
   messages: UIMessage[],
   options: {
     isOwnReply: (message: UIMessage) => boolean
     nativeComputer: boolean
+    plainToolCallIds: boolean
   },
 ): UIMessage[] {
+  const usedIds = new Set<string>()
   return messages.map((message) => {
     if (message.role !== 'assistant' || options.isOwnReply(message)) {
       return message
@@ -40,6 +59,9 @@ export function plainEarlierReplies(
       ...message,
       parts: message.parts.map((part) => {
         const plain = withoutProviderMetadata(part)
+        if (options.plainToolCallIds && isToolUIPart(plain)) {
+          plain.toolCallId = plainToolCallId(plain.toolCallId, usedIds)
+        }
         const isNativeStep = part.type === 'tool-computer'
         const isGenericStep =
           part.type === 'dynamic-tool' && part.toolName === 'computer'
@@ -59,6 +81,14 @@ function withoutProviderMetadata(part: Part): Part {
     ...rest
   } = part as Part & Record<string, unknown>
   return rest as Part
+}
+
+function plainToolCallId(id: string, usedIds: Set<string>): string {
+  const base = id.replace(/[^a-zA-Z0-9_-]/g, '_')
+  let plain = base
+  for (let n = 2; usedIds.has(plain); n++) plain = `${base}_${n}`
+  usedIds.add(plain)
+  return plain
 }
 
 function plainComputerStep(part: Part): Part {
