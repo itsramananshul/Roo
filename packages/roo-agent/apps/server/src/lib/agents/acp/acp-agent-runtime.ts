@@ -42,6 +42,7 @@ import {
   isStartFailure,
   type StartFailureContext,
 } from './start-failure'
+import { describeTurnFailure } from './turn-failure'
 
 export interface AcpAgentRuntimeOptions {
   serverPort: number
@@ -133,6 +134,8 @@ interface AcpTurnContext {
   prepare: () => Promise<void>
   recover: (error: unknown) => Promise<void>
   canRecover: (error: unknown) => boolean
+  /** Tells which error the text shown to the user stands for. */
+  onShown: (text: string, error: unknown) => void
 }
 
 // ACP processes stay warm for as long as the app runs. There is no idle
@@ -368,6 +371,7 @@ export class AcpAgentRuntime {
       // attempt must not create an empty assistant reply or persist its error.
       const responseId = crypto.randomUUID()
       let failed = false
+      let shown: { text: string; error: unknown } | undefined
       const stream = createUIMessageStream<UIMessage>({
         originalMessages: input.messages,
         generateId: () => responseId,
@@ -381,6 +385,9 @@ export class AcpAgentRuntime {
               prepare,
               recover,
               canRecover,
+              onShown: (text, error) => {
+                shown = { text, error }
+              },
             },
             writer,
           )
@@ -394,10 +401,16 @@ export class AcpAgentRuntime {
         },
         onError: (error) => {
           failed = true
+          // An error chunk arrives here as its text. That can be a reason only
+          // the agent gave, so the log gets the error it was made from.
+          const cause =
+            shown && error instanceof Error && error.message === shown.text
+              ? shown.error
+              : error
           logger.error('ACP agent stream failed', {
             agentId: input.agent.id,
             conversationId: input.conversationId,
-            ...agentErrorLog(error, startContext),
+            ...agentErrorLog(cause, startContext),
           })
           return acpUiErrorMessage(error, startContext)
         },
@@ -532,7 +545,12 @@ export class AcpAgentRuntime {
           sendStart: false,
           onError: (error) => {
             turnError = error
-            return acpUiErrorMessage(error, startFailureContext(input.agent))
+            const text = acpUiErrorMessage(
+              error,
+              startFailureContext(input.agent),
+            )
+            turn.onShown(text, error)
+            return text
           },
         }),
       )
@@ -1653,6 +1671,6 @@ function acpUiErrorMessage(
 ): string {
   if (isStartFailure(error)) return describeStartFailure(error, context)
   return error instanceof AcpxError
-    ? error.message
+    ? describeTurnFailure(error)
     : 'The ACP agent failed to respond.'
 }

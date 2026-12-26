@@ -16,6 +16,8 @@
  * - `exit`: one text chunk, then the process exits with code 3.
  * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
  *   ends it as `cancelled`.
+ * - `fail-details`: a bare "Internal error" with the reason in its data, as
+ *   agents built on the ACP SDK answer when something unexpected goes wrong.
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
@@ -107,6 +109,19 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
         status: 'in_progress',
       })
       pending.set(sessionId, id)
+      return
+    case 'fail-details':
+      send({
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32603,
+          message: 'Internal error',
+          data: {
+            details: 'Input exceeds the maximum length of 1048576 characters.',
+          },
+        },
+      })
       return
   }
 }
