@@ -165,6 +165,9 @@ export async function stopScheduledJobRun(
   await bumpScheduleRevision()
 }
 
+/** The task of a run was deleted, so there is nothing to save it to. */
+export class TaskGoneError extends Error {}
+
 export async function putScheduledJobRun(run: ScheduledJobRun): Promise<void> {
   const client = await runsClient()
   const response = await client[':runId'].$put({
@@ -174,6 +177,9 @@ export async function putScheduledJobRun(run: ScheduledJobRun): Promise<void> {
       profileId: await browserProfileId(),
     },
   })
+  if (response.status === 404) {
+    throw new TaskGoneError('The task of this run was deleted')
+  }
   if (!response.ok) {
     throw new Error(`Failed to save run (${response.status})`)
   }

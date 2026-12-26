@@ -44,6 +44,7 @@ import {
   putScheduledJobRun,
   reportScheduledRunOutcome,
   stopScheduledJobRun,
+  TaskGoneError,
 } from '@/modules/schedules/schedules.api'
 import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
 import {
@@ -192,6 +193,8 @@ export const scheduledJobRuns = async () => {
     const { toolCalls, ...rest } = updates
     // Saved without the tool details rather than not at all.
     await putScheduledJobRun({ ...run, ...updates }).catch((error) => {
+      // Its history went with it: there is nothing to come back for.
+      if (error instanceof TaskGoneError) return
       if (!toolCalls) throw error
       return putScheduledJobRun({ ...run, ...rest })
     })

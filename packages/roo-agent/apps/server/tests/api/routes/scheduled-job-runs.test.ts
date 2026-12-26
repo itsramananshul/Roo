@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'bun:test'
 import { createScheduledJobRunRoutes } from '../../../src/api/routes/scheduled-job-runs'
 import type { ScheduledJobRunRow } from '../../../src/lib/db/schema'
-import type {
-  ScheduledJobRunStore,
-  ScheduledJobRunUpsert,
+import {
+  type ScheduledJobRunStore,
+  type ScheduledJobRunUpsert,
+  UnknownJobError,
 } from '../../../src/lib/schedules/run-store'
 
 const RUN_ID = 'run-1'
@@ -189,6 +190,21 @@ describe('scheduled job run routes', () => {
     expect(rows.get(RUN_ID)?.status).toBe('failed')
     await put(routes, { ...body, status: 'completed', profileId: 'a' })
     expect(rows.get(RUN_ID)?.status).toBe('completed')
+  })
+
+  it('tells a deleted task from a write that went wrong', async () => {
+    const { store } = memoryStore()
+    const answerTo = async (error: Error) => {
+      const upsert = async () => {
+        throw error
+      }
+      const routes = createScheduledJobRunRoutes({
+        store: { ...store, upsert },
+      })
+      return (await put(routes, body)).status
+    }
+    expect(await answerTo(new UnknownJobError())).toBe(404)
+    expect(await answerTo(new Error('disk full'))).toBe(500)
   })
 
   it('writes a run', async () => {

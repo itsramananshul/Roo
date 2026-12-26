@@ -7,6 +7,7 @@ import { closeDb, initializeDb } from '../../../src/lib/db'
 import {
   dbScheduledJobRunStore,
   MAX_RUNS_PER_JOB,
+  UnknownJobError,
 } from '../../../src/lib/schedules/run-store'
 import { dbScheduledJobStore } from '../../../src/lib/schedules/schedule-store'
 
@@ -79,6 +80,22 @@ describe('dbScheduledJobRunStore', () => {
     initializeDb({ dbPath: join(dir, 'db', 'roo.sqlite') })
     await dbScheduledJobStore.upsert(baseJob())
   }
+
+  test('says so when the job of a run was deleted', async () => {
+    await useTempDbWithJob()
+    await dbScheduledJobRunStore.upsert(baseRun({ status: 'running' }))
+    await dbScheduledJobStore.remove(JOB_ID)
+    await expect(dbScheduledJobRunStore.upsert(baseRun())).rejects.toThrow(
+      UnknownJobError,
+    )
+    // Anything else that goes wrong is not taken for that.
+    closeDb()
+    const other = await dbScheduledJobRunStore
+      .upsert(baseRun())
+      .catch((error) => error)
+    expect(other).toBeInstanceOf(Error)
+    expect(other).not.toBeInstanceOf(UnknownJobError)
+  })
 
   test('round-trips a run including its tool calls', async () => {
     await useTempDbWithJob()
