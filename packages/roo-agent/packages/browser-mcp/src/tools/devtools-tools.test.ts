@@ -82,7 +82,7 @@ function fakeConnection(
                       }
                     )
                   }
-                  if (name === 'Network.getCookies') {
+                  if (name.endsWith('.getCookies')) {
                     return { cookies: options.cookies ?? [] }
                   }
                   if (name === 'Runtime.evaluate') {
@@ -502,6 +502,38 @@ describe('cookies tool', () => {
       { session: fake.session },
     )
     expect(invalid.isError).toBe(true)
+  })
+})
+
+describe('clearing site data', () => {
+  const cookie = (name: string, domain: string) => ({ name, domain, path: '/' })
+  const jar = [
+    cookie('host', 'shop.example'),
+    cookie('domain', '.shop.example'),
+    cookie('sub', 'www.shop.example'),
+    cookie('lookalike', '.myshop.example'),
+    cookie('other', '.other.example'),
+  ]
+
+  async function cleared(types?: string[]) {
+    const fake = fakeConnection({ cookies: jar })
+    await executeTool(
+      cookies,
+      { page: 1, action: 'clear_site_data', ...(types && { types }) },
+      { session: fake.session },
+    )
+    return fake.calls
+      .filter((c) => c.method === 'Network.deleteCookies')
+      .map((c) => (c.params as { name: string }).name)
+  }
+
+  it('also deletes cookies set for the whole domain', async () => {
+    expect(await cleared()).toEqual(['host', 'domain'])
+    expect(await cleared(['cookies'])).toEqual(['host', 'domain'])
+  })
+
+  it('keeps cookies when only other types are cleared', async () => {
+    expect(await cleared(['local_storage'])).toEqual([])
   })
 })
 
