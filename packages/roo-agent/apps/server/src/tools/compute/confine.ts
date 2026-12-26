@@ -276,7 +276,10 @@ export async function runLimited(
         : new TextEncoder().encode(options.stdin),
     stdout: 'pipe',
     stderr: 'pipe',
-    detached: true,
+    // On Windows a detached process has no console, and every console program
+    // it starts (the venv's python.exe starts the real one) opens a window.
+    detached: process.platform !== 'win32',
+    windowsHide: true,
   })
   let timedOut = false
   let memoryExceeded = false
