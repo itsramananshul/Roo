@@ -220,7 +220,11 @@ export function buildAgentFilesystemToolSet(
       filesystem_ls: createLsTool(cwd),
     }
   }
-  return buildFilesystemToolSet(resolvedConfig.workingDir)
+  return buildFilesystemToolSet(resolvedConfig.workingDir, {
+    // A file the agent made may be uploaded without a question; one of the
+    // user's that it only changed may not (lib/page-access).
+    onFileCreated: (path) => options.outputFileAccess?.record(path),
+  })
 }
 
 export class AiSdkAgent {

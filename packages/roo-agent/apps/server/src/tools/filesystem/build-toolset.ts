@@ -5,9 +5,9 @@ import { createFindTool } from './find'
 import { createGrepTool } from './grep'
 import { createLsTool } from './ls'
 import { createReadTool, type ReadToolOptions } from './read'
-import { createWriteTool } from './write'
+import { createWriteTool, type WriteToolOptions } from './write'
 
-export interface FilesystemToolSetOptions {
+export interface FilesystemToolSetOptions extends WriteToolOptions {
   read?: ReadToolOptions
 }
 
@@ -17,7 +17,7 @@ export function buildFilesystemToolSet(
 ): ToolSet {
   return {
     filesystem_read: createReadTool(cwd, options.read),
-    filesystem_write: createWriteTool(cwd),
+    filesystem_write: createWriteTool(cwd, options),
     filesystem_edit: createEditTool(cwd),
     filesystem_bash: createBashTool(cwd),
     filesystem_grep: createGrepTool(cwd),

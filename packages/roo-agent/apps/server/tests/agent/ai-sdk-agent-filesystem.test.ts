@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { buildAgentFilesystemToolSet } from '../../src/agent/ai-sdk-agent'
 import type { ResolvedAgentConfig } from '../../src/agent/types'
@@ -59,5 +63,25 @@ describe('buildAgentFilesystemToolSet', () => {
     )
     expect(Object.keys(tools)).toContain('filesystem_write')
     expect(Object.keys(tools)).toContain('filesystem_bash')
+  })
+
+  it("remembers the files the agent made, not the user's it changed", async () => {
+    const workingDir = realpathSync(mkdtempSync(join(tmpdir(), 'agent-files-')))
+    try {
+      writeFileSync(join(workingDir, 'old.txt'), 'old')
+      const outputFileAccess = createBrowserOutputFileAccess()
+      const { filesystem_write } = buildAgentFilesystemToolSet(
+        agentConfig({ accessMode: 'manual', workingDir }),
+        { outputFileAccess },
+      )
+      for (const path of ['old.txt', 'new.txt']) {
+        await filesystem_write.execute?.({ path, content: 'x' }, {} as never)
+      }
+      expect([...outputFileAccess.madeAt.keys()]).toEqual([
+        join(workingDir, 'new.txt'),
+      ])
+    } finally {
+      rmSync(workingDir, { recursive: true, force: true })
+    }
   })
 })

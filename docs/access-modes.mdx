@@ -76,7 +76,7 @@ address, a link, a script, a redirect or a tab that is already open.
 - A yes to a file covers that file, and a yes to Roo's own pages covers all of them, until the
   agent has finished its reply. Your next message starts afresh.
 - A file shown in a frame of another page counts as a file of its own, and gets its own question.
-- Files you attached and files in the folder you picked for the agent need no question.
+- Files you attached and files in the folder you picked for the agent open without a question.
 - The new tab page and the browser's own settings and extensions pages (`chrome://settings`,
   `chrome://extensions`) open and can be read without a question. Roo asks before the agent clicks, types or runs a
   script in one.
@@ -95,8 +95,11 @@ These need no question:
 
 - files you attached to the chat. Large pictures are made smaller when you attach them, so Roo
   does not recognise the original and asks;
-- files the agent made or downloaded itself since your last message;
-- files in the folder you picked for the agent.
+- files the agent made or downloaded itself since your last message.
+
+Files in the folder you picked for the agent do get the question: picking it lets the agent
+work with them on your computer, not send them away. That includes a file of yours that the
+agent has changed.
 
 ## The agent's own scripts
 
