@@ -96,7 +96,6 @@ import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import {
   GOAL_RESUME_MESSAGE,
-  isUndeliveredSteerMessage,
   type LocalSteer,
   reviseLocalSteers,
 } from './steer-display'
@@ -110,15 +109,6 @@ const getLastMessageText = (messages: UIMessage[]) => {
     .filter((part) => part.type === 'text')
     .map((part) => part.text)
     .join('')
-}
-
-const getLastUserMessageText = (messages: UIMessage[]) => {
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.role === 'user') {
-      return getLastMessageText([messages[i]])
-    }
-  }
-  return ''
 }
 
 /** The message a turn sends. On Try again a note may follow it. */
@@ -739,8 +729,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // message to that run as a steer and follow the run again, instead
         // of leaving it as a failed send the agent never sees.
         const conversation = conversationIdRef.current
-        const text = getLastUserMessageText(messagesRef.current)
-        const messageId = lastUserMessageId(messagesRef.current)
+        // On Try again a note may follow the message.
+        const { id: messageId, text } = lastRequest(messagesRef.current) ?? {}
         // On Try again, the run that kept going may be the one this message
         // started.
         const retrying = retryingRef.current
@@ -1881,7 +1871,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       }
       await runRetryLastTurn({
         conversation,
-        lastUserMessageId: lastUserMessageId(messagesRef.current),
+        lastUserMessageId: lastRequest(messagesRef.current)?.id,
         retryAction: async (id, messageId) => {
           const action = await handedOffSendsRef.current.retryAction(
             id,
@@ -2049,10 +2039,4 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setConversationGoal,
     conversationId,
   }
-}
-
-function lastUserMessageId(messages: UIMessage[]): string | undefined {
-  return messages.findLast(
-    (message) => message.role === 'user' && !isUndeliveredSteerMessage(message),
-  )?.id
 }

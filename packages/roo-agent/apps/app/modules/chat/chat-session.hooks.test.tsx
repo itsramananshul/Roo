@@ -520,6 +520,33 @@ describe('Try again after the connection was lost', () => {
     await panel.unmount()
   })
 
+  it('hands over the message itself when a part of its reply is shown', async () => {
+    server.answer = () =>
+      new Response(
+        [
+          { type: 'start', messageId: 'r' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'looking' },
+          { type: 'error', errorText: 'boom' },
+        ]
+          .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+          .join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book the table' }))
+    // Another view's run is going that never saw this message.
+    const other = said('user', 'something else')
+    server.answer = () => {
+      runIs(panel.session().conversationId, 'running', other)
+      return refuse()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.steered).toEqual(['book the table'])
+    await panel.unmount()
+  })
+
   it('asks a joined run only for what the panel does not show yet', async () => {
     const { panel, id } = await loseConnection()
     runIs(
