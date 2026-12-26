@@ -23,6 +23,7 @@ function fakeBrowser(options: FakeOptions = {}) {
         overs: number
         accepted: boolean
         steady: number
+        input: boolean
         drop: boolean
         files: number
         types: string[]
@@ -72,6 +73,7 @@ function fakeBrowser(options: FakeOptions = {}) {
             overs: 0,
             accepted: false,
             steady: 0,
+            input: false,
             drop: false,
             files: 0,
             types: [],
@@ -108,6 +110,20 @@ function fakeBrowser(options: FakeOptions = {}) {
 
 class PageElement extends EventTarget {
   accepts = false
+}
+
+class FileInput extends PageElement {
+  localName = 'input'
+  type = 'file'
+  webkitdirectory = false
+  disabled = false
+  files: string[] = []
+  constructor(readonly multiple: boolean) {
+    super()
+  }
+  matches(selector: string) {
+    return selector === ':disabled' && this.disabled
+  }
 }
 
 /**
@@ -242,6 +258,51 @@ describe('drop tool', () => {
       { mimeType: 'text/plain', data: 'a' },
       { mimeType: 'text/uri-list', data: 'https://x.test' },
     ])
+  })
+
+  it('drops on a file input, which takes files without any page script', async () => {
+    const input = new FileInput(false)
+    const { browser, calls } = fakePage({
+      under: () => input,
+      onDrop: (_, files) => {
+        input.files = files
+        input.dispatchEvent(new Event('input'))
+        input.dispatchEvent(new Event('change'))
+      },
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file },
+      { session: browser },
+    )
+    expect(input.files).toEqual([file])
+    expect(calls).not.toContain('synthetic')
+    expect(result.structuredContent).toMatchObject({
+      via: 'native',
+      received: { files: 1, handled: true },
+    })
+  })
+
+  it('does not say the page got files that no one took', async () => {
+    // The browser would open the files of a native drop on these inputs.
+    const single = new FileInput(false)
+    const off = Object.assign(new FileInput(true), { disabled: true })
+    const folder = Object.assign(new FileInput(true), { webkitdirectory: true })
+    for (const input of [single, off, folder]) {
+      const { browser, calls } = fakePage({ under: () => input })
+      const result = await executeTool(
+        drop,
+        { page: 1, ref: 'e4', files: [file, file] },
+        { session: browser },
+      )
+      expect(calls).not.toContain('drop')
+      expect((result.content[0] as { text: string }).text).toContain(
+        'the page did not react to it',
+      )
+      expect(result.structuredContent).toMatchObject({
+        received: { files: 0, handled: false },
+      })
+    }
   })
 
   it('uses the native drop when the page receives the files', async () => {

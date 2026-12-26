@@ -29,6 +29,8 @@ const DRAG_OPERATIONS_ALL = 1 | 2 | 16
 const SETTLE_MS = 50
 /** A drag held still keeps sending dragover; a layer may open under it. */
 const MAX_DRAG_OVERS = 8
+/** How long a sent native drop may take to reach the page. */
+const DROP_WAIT_MS = 1_000
 
 interface DropProbe {
   /** Dragovers the page saw. */
@@ -37,6 +39,8 @@ interface DropProbe {
   accepted: boolean
   /** Dragovers in a row on the same element. */
   steady: number
+  /** The drag is over a file input that takes the files without any script. */
+  input: boolean
   drop: boolean
   files: number
   types: string[]
@@ -106,8 +110,12 @@ export const drop = defineTool({
         native.drop &&
         (files.length === 0 || native.files >= files.length) &&
         (items.length === 0 || native.types.length > 0)
-      if (delivered) {
-        return result(args.page, args.ref, 'native', files, items, native)
+      // A file input got the native drop itself; a second drop could upload twice.
+      if (delivered || native.input) {
+        return result(args.page, args.ref, 'native', files, items, {
+          ...native,
+          accepted: native.drop,
+        })
       }
 
       const synthetic = await syntheticDrop(
@@ -127,6 +135,7 @@ export const drop = defineTool({
           overs: 0,
           accepted: synthetic.handled,
           steady: 0,
+          input: false,
           drop: true,
           files: synthetic.files,
           types: synthetic.types,
@@ -154,6 +163,24 @@ function result(
     ...(files.length > 0 ? [`${files.length} file(s)`] : []),
     ...items.map((item) => item.mimeType),
   ].join(', ')
+  // The files in a synthetic event are the tool's own: only a page that
+  // handled the event took them.
+  if (via === 'synthetic' && !probe.accepted) {
+    return textResult(
+      [
+        `Sent a synthetic drop of ${what} to ${ref}, but the page did not react to it, so probably nothing was dropped. Check the page before saying it worked; for a file input use upload.`,
+        ...(note ? [note] : []),
+      ].join('\n'),
+      {
+        page,
+        ref,
+        via,
+        files: files.length,
+        types: items.map((item) => item.mimeType),
+        received: { files: 0, types: [], handled: false },
+      },
+    )
+  }
   const received = probe.files > 0 || probe.types.length > 0
   return textResult(
     [
@@ -210,17 +237,28 @@ async function objectIdFor(
   return objectId
 }
 
-const INSTALL_PROBE = `function(key){
+// A file input takes dropped files by itself: the page sees no canceled
+// dragover and no drop event, only input and change on the element. Inputs
+// that would refuse the files don't count, because the browser then opens them.
+const INSTALL_PROBE = `function(key,fileCount){
   var w=this.ownerDocument.defaultView;
-  var rec={overs:0,accepted:false,steady:0,drop:false,files:0,types:[]};
+  var rec={overs:0,accepted:false,steady:0,input:false,drop:false,files:0,types:[]};
   var last=null;
-  function over(e){var t=e.composedPath()[0];rec.overs++;rec.accepted=e.defaultPrevented;
-    rec.steady=t===last?rec.steady+1:1;last=t;}
+  function takes(t){return fileCount>0&&t.localName==='input'&&t.type==='file'&&!t.matches(':disabled')&&
+    !t.webkitdirectory&&(t.multiple||fileCount===1);}
+  function took(){rec.drop=true;rec.files=Math.max(rec.files,last.files.length);rec.types=['Files'];}
+  function listen(on){if(!last)return;var f=on?'addEventListener':'removeEventListener';
+    last[f]('input',took,true);last[f]('change',took,true);}
+  function over(e){var t=e.composedPath()[0];rec.overs++;rec.steady=t===last?rec.steady+1:1;
+    if(rec.input)listen(false);last=t;
+    rec.input=!e.defaultPrevented&&takes(t);rec.accepted=e.defaultPrevented||rec.input;
+    if(rec.input)listen(true);}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
     rec.files=dt&&dt.files?dt.files.length:0;rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
   w.addEventListener('dragover',over,false);
   w.addEventListener('drop',dropped,true);
-  rec.remove=function(){w.removeEventListener('dragover',over,false);w.removeEventListener('drop',dropped,true);};
+  rec.remove=function(){w.removeEventListener('dragover',over,false);w.removeEventListener('drop',dropped,true);
+    if(rec.input)listen(false);};
   Object.defineProperty(w,key,{value:rec,configurable:true,enumerable:false});
   return true;
 }`
@@ -228,7 +266,7 @@ const INSTALL_PROBE = `function(key){
 const READ_PROBE = `function(key){
   var w=this.ownerDocument.defaultView;var rec=w[key];
   if(!rec)return null;rec.remove();delete w[key];
-  return {overs:rec.overs,accepted:rec.accepted,steady:rec.steady,drop:rec.drop,files:rec.files,types:rec.types};
+  return {overs:rec.overs,accepted:rec.accepted,steady:rec.steady,input:rec.input,drop:rec.drop,files:rec.files,types:rec.types};
 }`
 
 async function nativeDrop(
@@ -243,7 +281,7 @@ async function nativeDrop(
   await session.Runtime.callFunctionOn({
     functionDeclaration: INSTALL_PROBE,
     objectId: target,
-    arguments: [{ value: key }],
+    arguments: [{ value: key }, { value: files.length }],
   })
   const data = {
     items,
@@ -272,7 +310,13 @@ async function nativeDrop(
     }
     if (accepted) {
       await session.Input.dispatchDragEvent({ type: 'drop', ...point, data })
-      await abortableDelay(SETTLE_MS, signal)
+      for (let waited = 0; waited < DROP_WAIT_MS; waited += SETTLE_MS) {
+        await abortableDelay(SETTLE_MS, signal)
+        const seen = await readProbe(session, target, key, false).catch(
+          () => null,
+        )
+        if (!seen || seen.drop) break
+      }
     } else {
       // Not a drop target: cancel so the browser does not open dropped files.
       await session.Input.dispatchDragEvent({
@@ -289,6 +333,7 @@ async function nativeDrop(
       overs: 0,
       accepted: false,
       steady: 0,
+      input: false,
       drop: false,
       files: 0,
       types: [],
@@ -305,7 +350,7 @@ async function readProbe(
   const result = await session.Runtime.callFunctionOn({
     functionDeclaration: remove
       ? READ_PROBE
-      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{overs:r.overs,accepted:r.accepted,steady:r.steady,drop:r.drop,files:r.files,types:r.types}:null}',
+      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{overs:r.overs,accepted:r.accepted,steady:r.steady,input:r.input,drop:r.drop,files:r.files,types:r.types}:null}',
     objectId: target,
     arguments: [{ value: key }],
     returnByValue: true,
