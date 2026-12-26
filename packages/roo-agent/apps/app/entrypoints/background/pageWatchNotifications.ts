@@ -58,13 +58,15 @@ async function pollChanges(): Promise<void> {
   polling = true
   try {
     const state = await loadPollState()
-    const { changes, now } = await listPageWatchChanges(
+    const { changes, now, lastRow } = await listPageWatchChanges(
       watchChangesSince(state, Date.now()),
+      state.lastRow,
     )
     const { notification, next } = planWatchNotifications({
       state,
       changes,
       serverNow: now,
+      lastRow,
       localNow: Date.now(),
       pageSize: CHANGES_PAGE_SIZE,
     })
