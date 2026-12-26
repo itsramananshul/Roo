@@ -331,6 +331,20 @@ describe('BrowsingMemoryCapturer', () => {
     }
   })
 
+  it('"delete everything" also drops a page still being read', async () => {
+    useTempDb()
+    const { instance, nextOutcome } = capturer(
+      readerDuring(async () => {
+        instance.reset()
+        await store.deleteAll()
+      }),
+    )
+    const done = nextOutcome()
+    await instance.submit({ tabId: 1, url: 'https://example.com/a' })
+    await done
+    expect(await store.countPages()).toBe(0)
+  })
+
   it('remembers a page again when it was deleted and then revisited', async () => {
     useTempDb()
     const { instance, nextOutcome } = capturer(fakeReader(article))

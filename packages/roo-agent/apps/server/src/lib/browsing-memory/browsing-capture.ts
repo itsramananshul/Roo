@@ -72,6 +72,8 @@ export class BrowsingMemoryCapturer {
   private readonly recentlyCaptured = new Map<string, number>()
   private chain: Promise<unknown> = Promise.resolve()
   private lastPurgeAt = 0
+  /** Counts reset() calls, so a read that spans one is thrown away. */
+  private resets = 0
 
   constructor(private readonly deps: BrowsingMemoryCapturerDeps) {}
 
@@ -112,9 +114,14 @@ export class BrowsingMemoryCapturer {
     return { status: 'queued' }
   }
 
-  /** Forgets in-memory dedupe state, e.g. after the user deleted everything. */
+  /**
+   * Forgets in-memory state when the user deletes everything, including the
+   * pages still queued or being read: those were visited before the delete.
+   */
   reset(): void {
     this.recentlyCaptured.clear()
+    this.latestByTab.clear()
+    this.resets++
   }
 
   private async schedule(request: CaptureRequest): Promise<void> {
@@ -155,6 +162,7 @@ export class BrowsingMemoryCapturer {
     const reader = this.deps.reader
     if (!reader) return { status: 'skipped', reason: 'tab-unavailable' }
 
+    const resetsBefore = this.resets
     const result = await reader.read(request.tabId, request.url)
     if (result.kind === 'unavailable') {
       return { status: 'skipped', reason: 'tab-unavailable' }
@@ -176,6 +184,7 @@ export class BrowsingMemoryCapturer {
     if (!stillEligible.ok) {
       return { status: 'skipped', reason: stillEligible.reason }
     }
+    if (this.resets !== resetsBefore) return { status: 'superseded' }
     const content = result.markdown.trim()
     if (!content) return { status: 'skipped', reason: 'empty' }
 
