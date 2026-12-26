@@ -53,9 +53,21 @@ const RunRefSchema = z.object({
   attempt: z.number().int().min(1),
 })
 
-const ClaimSchema = RunRefSchema.extend({
+const WorkerSchema = z.object({
+  profileId: z.string().min(1),
   workerId: z.string().min(1),
   ownSetup: z.boolean(),
+})
+
+const UpcomingSchema = z.object({
+  worker: WorkerSchema,
+  runs: z.array(
+    z.object({ jobId: z.string().min(1), slot: z.string().min(1).max(64) }),
+  ),
+})
+
+const ClaimSchema = RunRefSchema.extend({
+  ...WorkerSchema.shape,
   conversationId: z.string().uuid(),
   startedAt: z.number(),
   patient: z.boolean().optional(),
@@ -148,6 +160,12 @@ export function createScheduledJobRoutes(
           return c.json({ job })
         },
       )
+      // The missed runs a browser profile is about to do one after another.
+      .post('/upcoming', zValidator('json', UpcomingSchema), async (c) => {
+        const { worker, runs } = c.req.valid('json')
+        await claims.announce(worker, runs)
+        return c.json({ success: true })
+      })
       // Asked before every run: may this browser profile do it?
       .post(
         '/:jobId/claim',

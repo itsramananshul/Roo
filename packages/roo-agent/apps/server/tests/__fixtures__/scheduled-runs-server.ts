@@ -13,7 +13,8 @@ import { createScheduledJobRunRoutes } from '../../src/api/routes/scheduled-job-
 import { createScheduledJobRoutes } from '../../src/api/routes/scheduled-jobs'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
 import type { Env } from '../../src/api/types'
-import { initializeDb } from '../../src/lib/db'
+import { getDb, initializeDb } from '../../src/lib/db'
+import { scheduledJobs } from '../../src/lib/db/schema'
 import { RunClaims } from '../../src/lib/schedules/run-claims'
 import { dbScheduledJobRunStore } from '../../src/lib/schedules/run-store'
 import { dbScheduledJobStore } from '../../src/lib/schedules/schedule-store'
@@ -96,6 +97,13 @@ app.post('/test/end', async (c) => {
 })
 app.post('/test/advance', async (c) => {
   clock += (await c.req.json()).minutes * 60_000
+  return c.json({ ok: true })
+})
+
+/** Makes every task look as if it was set up two days ago. */
+app.post('/test/backdate', async (c) => {
+  const updatedAt = Date.now() - 2 * 24 * 60 * 60_000
+  await getDb().update(scheduledJobs).set({ updatedAt })
   return c.json({ ok: true })
 })
 
