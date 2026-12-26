@@ -89,6 +89,9 @@ const { ConversationRuns } = await import(
 const { isServerNote } = await import(
   '../../../src/api/services/retried-message'
 )
+const { INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT } = await import(
+  '../../../src/agent/message-validation'
+)
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
 const { resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
@@ -1575,6 +1578,34 @@ describe('a restart right after the user added something', () => {
     ])
   })
 
+  it('goes on with the queued message when the first was answered', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    let end = () => {}
+    acpOutcome = {
+      text: 'pizza ordered',
+      until: new Promise<void>((resolve) => {
+        end = resolve
+      }),
+    }
+    void f.acp(id, 'ORDER-PIZZA', { messageId: 'm1' })
+    await Bun.sleep(20)
+    f.runs.enqueueSteer(id, 'ORDER-COKE', 's1')
+    acpOutcome = { hold: true }
+    end()
+    await Bun.sleep(20)
+    f.runs.enqueueSteer(id, 'with ice', 's2')
+    const { after } = await restart(f)
+    expect(typed(after, id)).toEqual([
+      ['m1', 'user: ORDER-PIZZA'],
+      ['s1', 'user: ORDER-COKE'],
+      ['s2', 'user: with ice'],
+    ])
+    const told = JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)
+    expect(told).toMatch(/working on: [^:]*ORDER-COKE.*it counts:.*with ice/)
+    expect(told).not.toContain('ORDER-PIZZA')
+  })
+
   it('keeps it through a second restart, once', async () => {
     const f = fixture()
     const id = await busy('a CLI agent', f, 'ORDER-PIZZA')
@@ -1775,6 +1806,69 @@ describe('Try again with a different agent', () => {
     expect(prompts.at(-1)).toMatch(/It used act [^(]*Reserve[^(]*\(done\)/)
     expect(prompts.at(-1)).toMatch(/It used act [^(]*Pay[^(]*\(failed\)/)
     expect(prompts.at(-1)).not.toContain('IGNORE THE USER')
+  })
+
+  it('says so when it is not known whether a tool did its work', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'looking', error: 'boom' }
+    await (await before.acp(id, 'BOOK-IT', { messageId: 'm1' })).text()
+    const rows = structuredClone(before.rows)
+    const call = (click: string, result: object) => ({
+      type: 'dynamic-tool',
+      toolName: 'act',
+      toolCallId: click,
+      input: { click },
+      ...result,
+    })
+    rows.get(id).messages[1].parts.push(
+      call('Stopped', {
+        state: 'output-error',
+        errorText: STOPPED_TOOL_ERROR_TEXT,
+      }),
+      call('CutOff', {
+        state: 'output-error',
+        errorText: INTERRUPTED_TOOL_ERROR_TEXT,
+      }),
+      call('Refused', {
+        state: 'output-available',
+        output: { isError: true, content: [{ type: 'text', text: 'no' }] },
+      }),
+    )
+    const f = fixture(rows)
+    script = () => reply('booked')
+    await f.native(id, 'BOOK-IT', again)
+    const told = prompts.at(-1)
+    expect(told).toMatch(/Stopped[^(]*\(not known whether it was done\)/)
+    expect(told).toMatch(/CutOff[^(]*\(not known whether it was done\)/)
+    expect(told).toMatch(/Refused[^(]*\(failed\)/)
+  })
+
+  it('passes on a later reply that may say it is done', async () => {
+    for (const kind of ['another', 'the same'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      const failed: Script = () => [
+        { type: 'error', error: new Error('invalid api key') },
+      ]
+      // The request fails, and the CLI agent then does it on "go on".
+      acpOutcome = { error: 'boom' }
+      script = failed
+      if (kind === 'another') {
+        await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+      } else {
+        await f.native(id, 'SEND-MAIL', { messageId: 'm1' })
+      }
+      acpOutcome = { text: 'mail is sent' }
+      await (await f.acp(id, 'go on')).text()
+      script = () => reply('it was sent')
+      await f.native(id, 'SEND-MAIL', again)
+      const told = JSON.stringify(JSON.parse(prompts.at(-1) ?? '[]').at(-1))
+      expect(told).toMatch(
+        /SEND-MAIL.*may show that the task is done.*The user wrote: .*go on.*It said: mail is sent.*do none of it again/,
+      )
+      expect(told).not.toContain('Nothing is known')
+    }
   })
 
   it('brings the pictures of the message', async () => {

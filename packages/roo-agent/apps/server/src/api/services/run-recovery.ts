@@ -193,6 +193,20 @@ export function requestInHistory(
   return progress.requestSaved ?? progress.saved
 }
 
+/** What an interrupted run was working on, and what was added to that. */
+export function requestInProgress(record: {
+  userRequest: string
+  progress: RunStateRecord['progress']
+}): { text: string; added: string[]; isLater: boolean } {
+  const messages = record.progress.messages ?? []
+  const at = messages.findLastIndex((message) => message.isNext)
+  return {
+    text: messages[at]?.text ?? record.userRequest,
+    added: messages.slice(at + 1).map((message) => message.text),
+    isLater: at >= 0,
+  }
+}
+
 /** Decides which interrupted runs to resume and which to abandon. */
 export function planRunRecovery(
   records: readonly RunStateRecord[],
