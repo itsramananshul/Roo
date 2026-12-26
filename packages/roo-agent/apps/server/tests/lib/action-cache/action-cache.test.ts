@@ -13,6 +13,7 @@ import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
 import { createCdpReplayDriver } from '@roo/browser-mcp/action-cache/cdp-driver'
 import type { LocatorBundle } from '@roo/browser-mcp/action-cache/locator'
 import { executeTool } from '@roo/browser-mcp/tools/framework'
+import { applyActionCache } from '../../../src/api/services/mcp/effects/action-cache'
 import {
   ActionCacheRecorder,
   actionsFromCall,
@@ -149,6 +150,7 @@ describe('actionsFromCall', () => {
         args: { page: 1 },
         structured: {},
         isError: false,
+        readOnly: true,
       }),
     ).toEqual([])
     expect(actionsFromCall(actCall({ kind: 'scroll' }))).toEqual([])
@@ -257,6 +259,49 @@ describe('ActionCacheRecorder', () => {
     expect(recorder.isRecording('c2')).toBe(false)
     await recorder.finish(recording, true)
     expect(await store.entries(scope.scope, scope.version)).toEqual([])
+  })
+
+  it('keeps no steps of a run that uploaded a file', async () => {
+    const store = createMemoryActionCacheStore()
+    const scope = playbookScope('pb-5', 'steps')
+    const recorder = new ActionCacheRecorder(store)
+    const observe = (name: string, args = {}, readOnly = false) =>
+      applyActionCache({
+        call: {
+          tool: { name, annotations: { readOnlyHint: readOnly } },
+          args: { page: 4, ...args },
+          recording,
+        },
+        result: { content: [], structuredContent: {} },
+      } as unknown as Parameters<typeof applyActionCache>[0])
+    const recording = recorder.start('c5')
+    recording.begin(scope)
+
+    // The call that started the recording, looks at the page, other work.
+    await observe('playbook_run')
+    await observe('snapshot', {}, true)
+    await observe('dialog', { action: 'list' })
+    await observe('python')
+    await observe('act', { kind: 'press', key: 'Tab' })
+    expect(recorder.isRecording('c5')).toBe(true)
+
+    await observe('upload', { ref: 'e1', paths: ['cv.pdf'] })
+    await observe('act', { kind: 'press', key: 'Enter' })
+    await recorder.finish(recording, true)
+    expect(await store.entries(scope.scope, scope.version)).toEqual([])
+  })
+
+  it('abandons when the run changes the page with another tool', () => {
+    for (const name of ['evaluate', 'run', 'drop', 'fill_from_document']) {
+      expect(
+        actionsFromCall({
+          toolName: name,
+          args: { page: 4 },
+          structured: {},
+          isError: false,
+        }),
+      ).toBeNull()
+    }
   })
 
   it('abandons when the run acts on a second page', () => {

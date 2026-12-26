@@ -14,8 +14,8 @@
  * Steps reach the store only when the request they belong to is complete. A
  * replay reports success after the last stored step, so half a task (a Stop,
  * a failure) must never be stored, nor take the place of a whole one.
- * A step the cache cannot express (a coordinate click, a drag, work in a
- * second tab) abandons the recording for the same reason. Every value passes
+ * A step the cache cannot express (a coordinate click, a drag, an upload, work
+ * in a second tab) abandons the recording for the same reason. Every value passes
  * the credential guard before it is kept.
  */
 
@@ -59,7 +59,45 @@ export interface ObservedCall {
   args: Record<string, unknown>
   structured: unknown
   isError: boolean
+  /** The tool declares it only reads. */
+  readOnly?: boolean
 }
+
+/**
+ * Tools that may change something, but nothing a replay has to repeat on the
+ * page. Any other tool that is not read-only abandons a recording.
+ */
+const NO_STEP_TOOLS = new Set([
+  // They start, replay or save the recording itself.
+  'playbook_run',
+  'playbook_replay',
+  'playbook_save',
+  // They work outside the page.
+  'python',
+  'code_check',
+  'plot',
+  'sandbox_write',
+  'sandbox_exec',
+  'watch_page',
+  'tab_groups',
+  'windows',
+  // They look at the page, or clear a banner that is not part of the task.
+  'crawl',
+  'performance',
+  'video',
+  'emulate',
+  'consent_dismiss',
+])
+/** What a tool that can also act is asked for when it only looks. */
+const LOOK_ACTIONS = new Set([
+  'list',
+  'status',
+  'read',
+  'inspect',
+  'wait',
+  'screenshot',
+  'zoom',
+])
 
 /** act kinds the cache cannot replay faithfully; they abandon a recording. */
 const UNCACHEABLE_ACT_KINDS = new Set([
@@ -156,7 +194,14 @@ export function actionsFromCall(call: ObservedCall): CachedAction[] | null {
     const url = str(args.url)
     return str(args.action) === 'new' && url ? [{ kind: 'navigate', url }] : []
   }
-  return name === 'act' ? actActions(call) : []
+  if (name === 'act') return actActions(call)
+  // An upload, a script, a form filled from a document: without it a replay
+  // would go on to submit something else than the run did.
+  const needsNoStep =
+    call.readOnly ||
+    NO_STEP_TOOLS.has(name) ||
+    LOOK_ACTIONS.has(str(args.action) ?? '')
+  return needsNoStep ? [] : null
 }
 
 function actActions(call: ObservedCall): CachedAction[] | null {

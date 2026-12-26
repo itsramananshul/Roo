@@ -346,12 +346,6 @@ export interface RecipeCandidate {
   actions: CachedAction[]
 }
 
-/** One browser call as the site recorder sees it. */
-export interface SiteObservedCall extends ObservedCall {
-  /** The tool declares it only reads. */
-  readOnly?: boolean
-}
-
 function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
@@ -470,7 +464,7 @@ export class SiteRecipeRecorder {
   }
 
   /** Feeds one finished browser call into the run's segments. */
-  observe(conversationId: string, call: SiteObservedCall): void {
+  observe(conversationId: string, call: ObservedCall): void {
     const run = this.runs.get(conversationId)
     if (!run || call.isError) return
     const name = normalizeToolName(call.toolName)
