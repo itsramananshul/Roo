@@ -27,6 +27,31 @@ export type SessionModelConfig = Pick<
   | 'supportsReasoning'
 >
 
+/** The parts of a turn's config that are fixed into its model client. */
+export function sessionModelConfig(
+  config: ResolvedAgentConfig,
+): SessionModelConfig {
+  return {
+    provider: config.provider,
+    model: config.model,
+    apiKey: config.apiKey,
+    baseUrl: config.baseUrl,
+    headers: config.headers,
+    upstreamProvider: config.upstreamProvider,
+    resourceName: config.resourceName,
+    region: config.region,
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+    sessionToken: config.sessionToken,
+    accountId: config.accountId,
+    reasoningEffort: config.reasoningEffort,
+    reasoningSummary: config.reasoningSummary,
+    contextWindowSize: config.contextWindowSize,
+    supportsImages: config.supportsImages,
+    supportsReasoning: config.supportsReasoning,
+  }
+}
+
 export interface AgentSession {
   agent: AiSdkAgent
   /** Revoked with the session so the token cannot open another MCP transport. */
