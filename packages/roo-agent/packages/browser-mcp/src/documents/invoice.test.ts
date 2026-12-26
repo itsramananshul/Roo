@@ -146,6 +146,38 @@ describe('parseInvoiceText', () => {
     expect(invoice.missing).toContain('dueDate')
   })
 
+  it('reads amounts with Indian digit grouping', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Description\tQty\tRate\tAmount',
+        'Server rack\t2\t₹1,23,456.00\t₹2,46,912.00',
+        'Subtotal ₹2,46,912.00',
+        'GST 18% ₹44,444.16',
+        'Total\t₹ 2,91,356.16',
+      ].join('\n'),
+    )
+    expect(invoice.lineItems).toEqual([
+      {
+        description: 'Server rack',
+        quantity: 2,
+        unitPrice: 123456,
+        amount: 246912,
+      },
+    ])
+    expect(invoice.subtotal).toBe(246912)
+    expect(invoice.tax).toBe(44444.16)
+    expect(invoice.total).toBe(291356.16)
+    expect(parseInvoiceText('Total 1,18,000').total).toBe(118000)
+    expect(parseInvoiceText('Total INR 12,34,56,789.50').total).toBe(
+      123456789.5,
+    )
+  })
+
+  it('does not join the cells of a CSV row into an Indian amount', () => {
+    expect(parseInvoiceText('Total,2,10,500').total).toBe(500)
+    expect(parseInvoiceText('Total,10,20,300').total).toBe(300)
+  })
+
   it('leaves unknown fields absent instead of guessing', () => {
     const invoice = parseInvoiceText(
       'Thanks for your order!\nWe will ship it soon.',
