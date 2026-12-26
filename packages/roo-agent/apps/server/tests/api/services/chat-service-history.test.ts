@@ -110,13 +110,21 @@ const { INTERRUPTED_TOOL_ERROR_TEXT, STOPPED_TOOL_ERROR_TEXT } = await import(
 const { latestUserTurn, unansweredReason } = await import(
   '../../../src/agent/steering'
 )
-const { finishGoal, setGoal } = await import('../../../src/agent/goals')
+const { finishGoal, GOAL_CONTINUE_MESSAGE, setGoal } = await import(
+  '../../../src/agent/goals'
+)
 const { DbConversationStore, resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
 )
 const { closeDb, initializeDb } = await import('../../../src/lib/db')
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
+const onOtherAgent = {
+  target: {
+    type: 'claude',
+    agentId: 'bbbbbbbb-7555-4d65-b789-3be98f567a2d',
+  },
+}
 
 function reply(text: string): LanguageModelV3StreamPart[] {
   return [
@@ -174,14 +182,17 @@ function fixture(
     } as never,
     serverPort: 9100,
     acpAgentStore: {
-      get: async () => ({
-        id: AGENT_ID,
-        name: 'Claude Code',
-        type: 'claude',
-        workingDirectory: '/tmp',
-        createdAt: 1,
-        updatedAt: 1,
-      }),
+      get: async (id: string) =>
+        deletedAgents.has(id)
+          ? null
+          : {
+              id,
+              name: 'Claude Code',
+              type: 'claude',
+              workingDirectory: '/tmp',
+              createdAt: 1,
+              updatedAt: 1,
+            },
     } as never,
     acpRuntime: {
       // Finishes the way AcpAgentRuntime does: over the real SDK stream, which
@@ -352,6 +363,11 @@ const acpPrompts: UIMessage[][] = []
 
 /** Saved messages that a save dropped without naming them. */
 const leftOut: UIMessage[] = []
+
+/** The whole prompt of a CLI agent's turn, counted from the last one. */
+const agentPrompt = (index = -1) => JSON.stringify(acpPrompts.at(index))
+
+const deletedAgents = new Set<string>()
 /** Makes reading a saved conversation fail. */
 let readFails = false
 /** The same for some reads only, by their number. */
@@ -399,6 +415,7 @@ beforeEach(() => {
   builtWith.length = 0
   prompts.length = 0
   acpPrompts.length = 0
+  deletedAgents.clear()
   readFails = false
   failsRead = () => false
   reads = 0
@@ -583,6 +600,326 @@ describe('a conversation continued on another agent and opened again', () => {
   })
 })
 
+describe('a conversation whose agent was deleted', () => {
+  const said = [
+    'user: read my notes',
+    'assistant: Milk',
+    'user: and the eggs?',
+    'assistant: ok',
+    'user: thanks',
+    'assistant: ok',
+  ]
+
+  it('is continued by a model that knows what was said', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, claudeRow(id))
+    deletedAgents.add(AGENT_ID)
+
+    await f.native(id, 'and the eggs?')
+    await f.service.deleteSession(id)
+    await f.native(id, 'thanks')
+
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) {
+      expect(prompt).toContain('User: read my notes')
+      expect(prompt).toContain('Assistant: Milk')
+      // The old agent's tool calls would make a model provider refuse.
+      expect(prompt).not.toContain('toolu_1')
+    }
+    // Every message stays as it was, with its tools, and none is added.
+    expect(transcript(f.rows.get(id))).toEqual(said)
+    expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
+    expect(transcript(await f.service.getRunSnapshot(id))).toEqual(said)
+  })
+
+  it('is continued by another agent that knows what was said', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    f.rows.set(id, { ...claudeRow(id), agentId: 'deleted-agent' })
+    deletedAgents.add('deleted-agent')
+    acpOutcome = { text: 'ok' }
+
+    await (await f.acp(id, 'and the eggs?')).text()
+    await (await f.acp(id, 'thanks')).text()
+
+    expect(agentPrompt(0)).toContain('User: read my notes')
+    expect(agentPrompt(0)).toContain('Assistant: Milk')
+    expect(agentPrompt(0)).not.toContain('toolu_1')
+    expect(transcript(f.rows.get(id))).toEqual(said)
+    expect(f.rows.get(id).messages[1].parts).toHaveLength(3)
+  })
+
+  async function stopWithWaitingMessage(
+    f: ReturnType<typeof fixture>,
+    id: string,
+  ) {
+    acpOutcome = { text: 'Table booked, now the', hold: true }
+    const response = await f.acp(id, 'book a table and a taxi')
+    await Bun.sleep(20)
+    await f.service.steer(id, 'for four')
+    await f.service.stopAgentRuns(AGENT_ID)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+  }
+
+  /** The agent is deleted while a message still waits under "Up next". */
+  async function deletedWithWaitingMessage() {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await stopWithWaitingMessage(f, id)
+    deletedAgents.add(AGENT_ID)
+    acpOutcome = { text: 'ok' }
+    return { f, id }
+  }
+  const waitingSaved = [
+    'user: book a table and a taxi',
+    'assistant: Table booked, now the',
+    'user: for four',
+    'user: go on',
+    'assistant: ok',
+  ]
+  const expectToldOnceAsNotDelivered = (prompt: string | undefined) => {
+    expect(prompt).toContain('User: book a table and a taxi')
+    expect(prompt?.split('for four')).toHaveLength(2)
+    expect(prompt).toMatch(/\[Not delivered:[^\]]*\]\\nfor four/)
+  }
+
+  for (const restarted of [false, true]) {
+    const when = restarted ? ' after a restart' : ''
+
+    it(`tells another agent once about a message that was still waiting${when}`, async () => {
+      const { f, id } = await deletedWithWaitingMessage()
+      const next = restarted ? fixture(f.rows) : f
+
+      await (await next.acp(id, 'go on', onOtherAgent)).text()
+
+      expectToldOnceAsNotDelivered(agentPrompt())
+      expect(transcript(next.rows.get(id))).toEqual(waitingSaved)
+    })
+
+    it(`tells a model once about a message that was still waiting${when}`, async () => {
+      const { f, id } = await deletedWithWaitingMessage()
+      const next = restarted ? fixture(f.rows) : f
+
+      await next.native(id, 'go on')
+      expectToldOnceAsNotDelivered(prompts.at(-1))
+      expect(transcript(next.rows.get(id))).toEqual(waitingSaved)
+
+      await next.native(id, 'thanks')
+      expectToldOnceAsNotDelivered(prompts.at(-1))
+    })
+  }
+
+  // A CLI agent that is still running is sent only the newest message.
+  const newest = () => JSON.stringify(latestUserTurn(acpPrompts.at(-1) ?? []))
+
+  it('tells an agent that was in the chat before about a waiting message', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await (await f.acp(id, 'hello', onOtherAgent)).text()
+    await stopWithWaitingMessage(f, id)
+    deletedAgents.add(AGENT_ID)
+
+    // Refused, so it was not told yet.
+    const goOn = { ...onOtherAgent, messageId: 'go-on' }
+    acpOutcome = { busy: true }
+    await f.acp(id, 'go on', goOn).catch(() => undefined)
+    acpOutcome = { text: 'ok' }
+    await (await f.acp(id, 'go on', { ...goOn, retry: true })).text()
+    expectToldOnceAsNotDelivered(newest())
+    expectToldOnceAsNotDelivered(agentPrompt())
+    expect(newest().indexOf('for four')).toBeLessThan(newest().indexOf('go on'))
+
+    await (await f.acp(id, 'thanks', onOtherAgent)).text()
+    expect(newest()).not.toContain('for four')
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: hello',
+      'assistant: done',
+      ...waitingSaved,
+      'user: thanks',
+      'assistant: ok',
+    ])
+  })
+
+  it('tells the stopped agent itself about a waiting message', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await stopWithWaitingMessage(f, id)
+
+    acpOutcome = { text: 'ok' }
+    await (await f.acp(id, 'go on')).text()
+    expect(newest()).toMatch(/\[Not delivered:[^\]]*\]\\nfor four/)
+    expect(newest()).not.toContain('Earlier in this chat')
+    expect(agentPrompt().split('for four')).toHaveLength(2)
+  })
+
+  it('does not pass on what Roo wrote itself as words of the user', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const note = (text: string, metadata: Record<string, unknown>) => ({
+      ...message('user', text),
+      metadata,
+    })
+    f.rows.set(id, {
+      id,
+      targetType: 'claude',
+      agentId: AGENT_ID,
+      messages: [
+        message('user', 'plan the trip'),
+        message('assistant', 'Flights found'),
+        message('user', GOAL_CONTINUE_MESSAGE),
+        message('assistant', 'Hotel found'),
+        message('user', `near the beach\n\n${GOAL_CONTINUE_MESSAGE}`),
+        message('assistant', 'Beach hotel found'),
+        note('[Roo restarted while you were working]', {
+          runResumed: true,
+          request: 'and a car',
+        }),
+        message('assistant', 'Car found'),
+        note('[Roo restarted while you were working]', { runResumed: true }),
+        note('Your previous reply was cut off', { turnContinued: true }),
+        message('assistant', 'All done'),
+      ],
+    })
+    deletedAgents.add(AGENT_ID)
+
+    await f.native(id, 'thanks')
+
+    const told = (JSON.parse(prompts[0] ?? '[]') as { content: unknown }[])
+      .map((each) => JSON.stringify(each.content))
+      .join('')
+    expect(told).toContain(
+      [
+        'User: plan the trip',
+        'Assistant: Flights found',
+        'Assistant: Hotel found',
+        'User: near the beach',
+        'Assistant: Beach hotel found',
+        'User: and a car',
+        'Assistant: Car found',
+        'Assistant: All done',
+      ].join('\\n\\n'),
+    )
+  })
+
+  it('tells a model that comes back what was said in the order it was said', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = () => reply('model one')
+    await f.native(id, 'first')
+    acpOutcome = { text: 'agent two' }
+    await (await f.acp(id, 'second')).text()
+    deletedAgents.add(AGENT_ID)
+    script = () => reply('model three')
+    await f.native(id, 'third')
+    await f.native(id, 'fourth')
+
+    for (const [prompt, words] of [
+      [prompts[1], ['first', 'model one', 'second', 'agent two', 'third']],
+      [
+        prompts[2],
+        [
+          'first',
+          'model one',
+          'second',
+          'agent two',
+          'third',
+          'model three',
+          'fourth',
+        ],
+      ],
+    ] as const) {
+      const places = words.map((word) => prompt?.indexOf(word) ?? -1)
+      expect(places).not.toContain(-1)
+      expect(places).toEqual([...places].sort((a, b) => a - b))
+      // Each part once.
+      expect(prompt?.split('agent two')).toHaveLength(2)
+    }
+  })
+
+  for (const kind of ['native', 'acp'] as const) {
+    const next = kind === 'native' ? 'a model' : 'another agent'
+    const go = async (
+      f: ReturnType<typeof fixture>,
+      id: string,
+      text: string,
+      extra: Record<string, unknown> = {},
+    ) => {
+      if (kind === 'native') await f.native(id, text, extra)
+      else await (await f.acp(id, text, { ...onOtherAgent, ...extra })).text()
+      return kind === 'native' ? (prompts.at(-1) ?? '') : agentPrompt()
+    }
+
+    for (const end of ['failed', 'was stopped by the delete']) {
+      it(`tells ${next} once about work that ${end} when Try again goes to it`, async () => {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        acpOutcome = { text: 'the list says MILK' }
+        await (await f.acp(id, 'READ-LIST')).text()
+        acpOutcome = {
+          text: 'found TABLE-7',
+          ...(end === 'failed' ? { error: 'boom' } : { hold: true }),
+        }
+        const cutOff = await f.acp(id, 'BOOK-IT', { messageId: 'm1' })
+        await Bun.sleep(20)
+        await f.service.stopAgentRuns(AGENT_ID)
+        await cutOff.text().catch(() => '')
+        await Bun.sleep(20)
+        deletedAgents.add(AGENT_ID)
+
+        const expectToldOnce = (prompt: string) => {
+          // What came before stays background; the open work is only passed on.
+          expect(prompt).toMatch(
+            /Earlier in this chat.*READ-LIST.*MILK.*End of the earlier chat/,
+          )
+          expect(prompt).toMatch(/another agent this:.*BOOK-IT.*It said: found/)
+          for (const word of ['MILK', 'BOOK-IT', 'TABLE-7']) {
+            expect([word, prompt.split(word).length - 1]).toEqual([word, 1])
+          }
+        }
+        script = () => reply('done')
+        acpOutcome = { text: 'done' }
+        expectToldOnce(
+          await go(f, id, 'BOOK-IT', { messageId: 'm1', retry: true }),
+        )
+        // The whole chat is sent again later, with the note in it.
+        expectToldOnce(await go(f, id, 'thanks'))
+        expectToldOnce(await go(fixture(structuredClone(f.rows)), id, 'bye'))
+        const [note] = f.rows
+          .get(id)
+          .messages.filter((each: UIMessage) => isServerNote(each))
+        expect(note.metadata).toMatchObject({ triedAgain: true })
+      })
+    }
+
+    it(`does not have ${next} do what the deleted one refused`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      await (await f.acp(id, 'hello')).text()
+      acpOutcome = { busy: true }
+      await f.acp(id, 'BOOK-IT', { messageId: 'm1' }).catch(() => undefined)
+      deletedAgents.add(AGENT_ID)
+
+      script = () => reply('ok')
+      acpOutcome = { text: 'ok' }
+      const prompt = await go(f, id, 'weather?')
+      expect(prompt).toContain('User: BOOK-IT')
+      expect(prompt).not.toContain('act on it')
+    })
+  }
+
+  it('does not say that the other one is gone, which it cannot know', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'first')
+    await (await f.acp(id, 'second')).text()
+
+    expect(agentPrompt(0)).toContain('User: first')
+    expect(agentPrompt(0)).not.toContain('no longer available')
+  })
+})
+
 describe('a saved conversation that cannot be read', () => {
   it('is not overwritten, and gets the turn once it can be read', async () => {
     const f = fixture()
@@ -717,6 +1054,53 @@ describe('a CLI agent turn that failed before any reply', () => {
       'user: book a table',
       'user: for four',
     ])
+  })
+})
+
+describe('deleting the agent that is working', () => {
+  it('stops its runs, keeps what it said, and leaves the others alone', async () => {
+    const f = fixture()
+    const [own, other] = [crypto.randomUUID(), crypto.randomUUID()]
+    acpOutcome = { text: 'Table booked, now the', hold: true }
+    const response = await f.acp(own, 'book a table and a taxi')
+    await f.runs.start({
+      conversationId: other,
+      messages: [],
+      createStream: () => new ReadableStream({ start() {} }),
+    })
+    await Bun.sleep(20)
+    expect(f.service.runningAgentIds()).toEqual([AGENT_ID])
+    expect(await f.service.steer(own, 'for four')).toBe(true)
+
+    await f.service.stopAgentRuns('another-agent')
+    expect(f.service.runningAgentIds()).toEqual([AGENT_ID])
+    await f.service.stopAgentRuns(AGENT_ID)
+    await response.text().catch(() => '')
+    await Bun.sleep(20)
+
+    expect(f.service.runningAgentIds()).toEqual([])
+    expect(f.service.runningConversationIds()).toEqual([other])
+    expect(transcript(f.rows.get(own))).toEqual([
+      'user: book a table and a taxi',
+      'assistant: Table booked, now the',
+      'user: for four',
+    ])
+  })
+})
+
+describe('deleting an agent that is still starting', () => {
+  it('keeps the message that was sent to it', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { starting: 'until aborted' }
+    const response = f.acp(id, 'book a table').catch(() => undefined)
+    await Bun.sleep(20)
+    deletedAgents.add(AGENT_ID)
+    await f.service.stopAgentRuns(AGENT_ID)
+    await (await response)?.text().catch(() => '')
+    await Bun.sleep(20)
+
+    expect(transcript(f.rows.get(id))).toEqual(['user: book a table'])
   })
 })
 
@@ -3559,7 +3943,10 @@ describe('a message that got no answer, told to its agent later', () => {
         await sendTo(f, 'native', id, 'weather?')
         expect(heard('native')).not.toContain(REFUSED)
         await sendTo(f, 'acp', id, 'thanks')
-        expect(heard('acp')).not.toMatch(/FIRST|SECOND/)
+        expect(heard('acp')).not.toContain(REFUSED)
+        const asked = heard('acp').split('[End of the earlier chat]').at(-1)
+        expect(asked).toContain('thanks')
+        expect(asked).not.toMatch(/FIRST|SECOND/)
         expect(transcript(f.rows.get(id)).slice(0, 5)).toEqual(all)
       })
     }

@@ -86,7 +86,8 @@ function asksSomething(message: UIMessage): boolean {
   return isRequest(message) || unsavedRequestOf(message) !== undefined
 }
 
-function unsavedRequestOf(message: UIMessage): string | undefined {
+/** What the user asked in a note that stands for a message never saved. */
+export function unsavedRequestOf(message: UIMessage): string | undefined {
   if (message.role !== 'user') return undefined
   const metadata = message.metadata as { request?: unknown } | undefined
   return typeof metadata?.request === 'string' ? metadata.request : undefined
@@ -381,6 +382,28 @@ export function continueMessage(
   return plan.kind === 'continue'
     ? `Your reply to this earlier request was cut off, and the user asked you to try again: ${asked}\n\nIf that task was finished since, do none of it again and only say briefly what the result was. If it was not, continue it from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
     : `The user asked you to try again, because they may not have received all of your reply to this request: ${asked}\n\nIf that task is finished, do none of it again and only say briefly what the result was. If it is not, ${plan.kind === 'unsure' ? 'do it now, or ' : ''}continue from where you stopped. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.`
+}
+
+/** Message metadata on a note that tells what other agents said and did. */
+export interface TellsMetadata {
+  /** Ids of the messages it tells of, so that nothing tells of them again. */
+  tells?: string[]
+}
+
+export function toldInNote(message: UIMessage): string[] {
+  const { tells } = (message.metadata ?? {}) as TellsMetadata
+  return Array.isArray(tells) ? tells : []
+}
+
+/** The ids of the messages that `handOverMessage` tells of. */
+export function toldInHandOver(
+  messages: readonly UIMessage[],
+  plan: Exclude<RetryPlan, { kind: 'new' | 'again' }>,
+  { work, later }: ReturnType<typeof workOfOthers>,
+): string[] {
+  return [...withAdditions(messages, plan.request), ...work, ...later].map(
+    ({ id }) => id,
+  )
 }
 
 /** How much of another agent's work, and of what followed, is told. */
