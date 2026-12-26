@@ -617,13 +617,22 @@ export class AcpAgentRuntime {
       rooDir: this.rooDir,
     })
     const acquired = await this.acquireSession(policy, setup)
-    // Full access is the product default; the narrower modes deliberately
-    // leave the CLI in its own guarded mode instead of granting it.
-    if (policy.fullAccess) {
-      await applyFullAccess(acquired.session.provider, policy)
+    // A resumed session has no process yet: the first setting starts the CLI,
+    // and the patched acpx keeps it running for the others and the message.
+    try {
+      // Full access is the product default; the narrower modes deliberately
+      // leave the CLI in its own guarded mode instead of granting it.
+      if (policy.fullAccess) {
+        await applyFullAccess(acquired.session.provider, policy)
+      }
+      await applyReasoningEffort(acquired.session.provider, input.agent)
+      await applyRequestedModel(acquired.session.provider, input.agent.modelId)
+    } finally {
+      // Stopped meanwhile: no turn uses the process, so none would close it.
+      if (setup?.abandoned && !this.activeTurns.has(policy.sessionKey)) {
+        this.scheduleIdleClose(policy.sessionKey, acquired.session)
+      }
     }
-    await applyReasoningEffort(acquired.session.provider, input.agent)
-    await applyRequestedModel(acquired.session.provider, input.agent.modelId)
     return acquired
   }
 

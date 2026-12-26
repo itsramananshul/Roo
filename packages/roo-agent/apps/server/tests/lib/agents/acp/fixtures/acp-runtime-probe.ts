@@ -21,6 +21,11 @@
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
  *   `promptTexts` what each prompt said.
+ * - `resume`: a Full access turn with a model and an effort, then the same again
+ *   after the agent process went away. `resume-changed` picks all three only
+ *   for the second turn. `promptSettings` lists, for each prompt, what the
+ *   process that got it had been told to run on.
+ * - `resume-stop`: as `resume`, with the second turn stopped after 300 ms.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -68,6 +73,7 @@ const runtime = new AcpAgentRuntime({
   stallTimeoutMs: env('PROBE_STALL_MS', 60_000),
   cancelGraceMs: env('PROBE_GRACE_MS', 1_000),
   setupStallMs: env('PROBE_SETUP_MS', 60_000),
+  idleTimeoutMs: env('PROBE_IDLE_MS', 60_000),
   createProvider: (settings) =>
     createAcpxProvider({
       ...settings,
@@ -78,6 +84,7 @@ const runtime = new AcpAgentRuntime({
           `FAKE_ACP_LOG=${log}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
+          `FAKE_ACP_OPTIONS=${plan.startsWith('resume') ? '1' : ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -92,6 +99,14 @@ const agent: AcpAgentDefinition = {
   createdAt: 1,
   updatedAt: 1,
 } as AcpAgentDefinition
+
+/** The agent with a model, an effort and an unattended mode picked. */
+const configured: AcpAgentDefinition = {
+  ...agent,
+  modelId: 'big-model',
+  reasoningEffort: 'high',
+  customConfig: { command: 'fake', fullAccessModes: ['unattended'] },
+}
 
 interface TurnReport {
   ended: boolean
@@ -112,6 +127,7 @@ async function turn(
     stop?: boolean
     limitMs?: number
     accessMode?: ChatAccessMode
+    agent?: AcpAgentDefinition
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
@@ -136,7 +152,7 @@ async function turn(
   // Stop can land while the agent is still starting: stream() then rejects.
   const stream = await runtime
     .stream({
-      agent,
+      agent: options.agent ?? agent,
       conversationId: 'c1',
       browserToolLeaseToken: 'lease',
       readOnly: false,
@@ -182,6 +198,19 @@ try {
     turns.push(await turn('one', { accessMode: 'full' }))
     turns.push(await turn('two', { accessMode: 'full' }))
     turns.push(await turn('three', { accessMode: 'manual' }))
+  } else if (plan.startsWith('resume')) {
+    turns.push(
+      plan === 'resume-changed'
+        ? await turn('one', { accessMode: 'manual' })
+        : await turn('one', { agent: configured }),
+    )
+    await runtime.closeAllForAgent(agent.id)
+    turns.push(
+      await turn('two', {
+        agent: configured,
+        abortAfterMs: plan === 'resume-stop' ? 300 : undefined,
+      }),
+    )
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -206,6 +235,7 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         pid: number
         systemPrompt?: string
         promptText?: string
+        setting?: string
       },
   )
 const pids = [...new Set(requests.map((request) => request.pid))]
@@ -249,8 +279,13 @@ const taskkills = (
     const pid = Number(call.split(' ').at(-1))
     return call.replace(String(pid), pids.includes(pid) ? '<agent>' : '<other>')
   })
+const promptSettings = requests
+  .filter((request) => request.method === 'session/prompt')
+  .map(({ pid }) =>
+    requests.flatMap((r) => (r.pid === pid && r.setting ? [r.setting] : [])),
+  )
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptSettings, launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)

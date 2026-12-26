@@ -19,6 +19,8 @@
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
+ * `slow:MS` takes MS milliseconds to start.
+ * `FAKE_ACP_OPTIONS=1` offers a model and an effort to pick.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
@@ -56,6 +58,29 @@ if (process.env.FAKE_ACP_CHILD) {
   if (logPath) appendFileSync(`${logPath}.children`, `${child.pid}\n`)
 }
 let sessions = 0
+const running: Record<string, string> = {
+  model: 'default-model',
+  effort: 'medium',
+}
+
+/** What the agent offers to pick, in the answers that report it. */
+function options(): Record<string, unknown> {
+  if (!process.env.FAKE_ACP_OPTIONS) return {}
+  const select = (id: string, category: string, values: string[]) => ({
+    id,
+    name: id,
+    category,
+    type: 'select',
+    currentValue: running[id],
+    options: values.map((value) => ({ value, name: value })),
+  })
+  return {
+    configOptions: [
+      select('model', 'model', ['default-model', 'big-model']),
+      select('effort', 'thought_level', ['medium', 'high']),
+    ],
+  }
+}
 const pending = new Map<string, number | string>()
 
 function send(message: unknown): void {
@@ -111,7 +136,7 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   }
 }
 
-function handle(method: string): unknown {
+function handle(method: string, params: Record<string, unknown>): unknown {
   switch (method) {
     case 'initialize':
       return {
@@ -121,10 +146,16 @@ function handle(method: string): unknown {
       }
     case 'session/new':
       sessions += 1
-      return { sessionId: `fake-session-${process.pid}-${sessions}` }
+      return {
+        sessionId: `fake-session-${process.pid}-${sessions}`,
+        ...options(),
+      }
     case 'session/load':
-    case 'session/set_mode':
+      return options()
     case 'session/set_config_option':
+      running[String(params.configId)] = String(params.value)
+      return options()
+    case 'session/set_mode':
     case 'session/close':
       return {}
     default:
@@ -134,6 +165,14 @@ function handle(method: string): unknown {
   }
 }
 
+/** The mode, or `option=value`, that a message asks for. */
+function settingIn(params?: Record<string, unknown>): unknown {
+  return params?.configId
+    ? `${params.configId}=${params.value}`
+    : params?.modeId
+}
+
+if (initMode === 'slow') await Bun.sleep(Number(initCount))
 let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk: string) => {
@@ -166,6 +205,7 @@ process.stdin.on('data', (chunk: string) => {
           )
             ?.map((block) => block.text ?? '')
             .join(''),
+          setting: settingIn(message.params),
         })}\n`,
       )
     }
@@ -194,7 +234,7 @@ process.stdin.on('data', (chunk: string) => {
       send({
         jsonrpc: '2.0',
         id: message.id,
-        result: handle(message.method),
+        result: handle(message.method, params),
       })
     } catch (error) {
       send({
