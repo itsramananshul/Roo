@@ -12,8 +12,8 @@ interface Sheet {
   disabled?: boolean
 }
 
-/** Reads a page of this markup and these style sheets. */
-function read(outerHTML: string, sheets: Sheet[] = []) {
+/** Reads a page of this markup, these style sheets and this address. */
+function read(outerHTML: string, sheets: Sheet[] = [], URL = 'about:blank') {
   const sheetOf = (sheet: Sheet) => ({
     disabled: !!sheet.disabled,
     media: { mediaText: '' },
@@ -26,6 +26,7 @@ function read(outerHTML: string, sheets: Sheet[] = []) {
     },
   })
   const page = {
+    URL,
     styleSheets: sheets.filter((each) => !each.adopted).map(sheetOf),
     adoptedStyleSheets: sheets.filter((each) => each.adopted).map(sheetOf),
     querySelectorAll: () => [],
@@ -70,6 +71,13 @@ describe('fetchMarkup', () => {
       expect(was).not.toBe(now)
       expect(was).not.toBe(await read('<b>1</b>', off))
     }
+  })
+
+  test('tells pages apart by their address', async () => {
+    const page = (id: number) =>
+      read('<b>1</b>', [], `https://a.test/?id=${id}`)
+    expect(await page(1)).toBe(await page(1))
+    expect(await page(1)).not.toBe(await page(2))
   })
 
   test('is unknown when a frame or a picture may hold the difference', async () => {
