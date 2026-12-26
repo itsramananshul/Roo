@@ -1849,6 +1849,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     void refreshGoal()
   }, [conversationId, agentServerUrl, refreshGoal])
 
+  // Try again of a failed run makes its paused goal active on the server.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: refetch only when a turn begins to stream
+  useEffect(() => {
+    if (status === 'streaming' && goal?.status === 'paused') void refreshGoal()
+  }, [status, refreshGoal])
+
   settleRunViewRef.current = async () => {
     const id = conversationIdRef.current
     void refreshGoal()
