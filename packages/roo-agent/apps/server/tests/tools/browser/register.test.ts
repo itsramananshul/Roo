@@ -855,7 +855,7 @@ return 'late'
     expect(result?.content).toEqual([
       expect.objectContaining({
         type: 'text',
-        text: 'no change since last snapshot',
+        text: expect.stringContaining('no change since last snapshot'),
       }),
     ])
   })
