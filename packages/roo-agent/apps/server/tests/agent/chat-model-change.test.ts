@@ -366,6 +366,38 @@ describe.skipIf(!isolated)('changing the model of an open chat', () => {
     })
   }
 
+  it('gives Claude tool call ids it accepts, each of them unique', async () => {
+    const history = historyWith({
+      ...GENERIC_STEP,
+      toolCallId: 'functions.computer:0',
+    })
+    // Some services count from 0 again in every reply.
+    const again = structuredClone(history).map((message) => ({
+      ...message,
+      id: `${message.id}-again`,
+    }))
+    const chat = openChat([...history, ...again])
+    const callIds = () => {
+      const input = chat.bodies.at(-1)?.input as { call_id?: string }[]
+      return input.flatMap((item) => item.call_id ?? [])
+    }
+
+    await chat.send('go on', { model: 'claude-opus-4-1' })
+
+    expect(callIds()).toEqual([
+      // The call and its result, for each of the two steps.
+      'functions_computer_0',
+      'functions_computer_0',
+      'functions_computer_0_2',
+      'functions_computer_0_2',
+    ])
+    expect(chat.saved().slice(0, 4)).toEqual([...history, ...again])
+
+    // The service that made the ids may rely on their format.
+    await chat.send('and now', { model: 'kimi-k2' })
+    expect(callIds()[0]).toBe('functions.computer:0')
+  })
+
   it('leaves out the old account ids once the key changes', async () => {
     const chat = openChat()
     await chat.send('hello')
