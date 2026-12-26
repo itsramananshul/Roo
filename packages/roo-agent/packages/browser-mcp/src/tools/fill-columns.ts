@@ -5,11 +5,18 @@
  */
 
 import { normalizeLabel } from './fill-concepts'
-import { conceptOf, type OwnedFact, ownedFacts } from './fill-row-owners'
+import {
+  conceptOf,
+  type Known,
+  type OwnedFact,
+  ownedFacts,
+} from './fill-row-owners'
 
 export interface ColumnFact extends OwnedFact {
   /** An amount that only counts when the text states no total. */
   perhaps?: true
+  /** Nobody can say what it is, only that it is not surely the writer's. */
+  unread?: true
 }
 
 const GOODS =
@@ -45,16 +52,19 @@ const isTaxAmount = (label: string, value: string) =>
   conceptOf(label) === 'tax-id' &&
   /[€$£¥%]|[.,]\d{1,2}$|^[\d.,]{1,6}$/.test(value)
 
-/** The cells of the only row under `headings`, each with its label. */
+/** The cells of a row under `headings`, each with its label. */
 export function columnFacts(
   headings: readonly string[],
   values: readonly string[],
+  known: Known,
 ): ColumnFact[] {
   const cells = headings.map((key, at) => ({ key, value: values[at] }))
-  return ownedFacts(cells, true).flatMap((fact, at): ColumnFact[] => {
-    const label = headings[at]
-    if (!label || !fact.value || isTaxAmount(label, fact.value)) return []
-    const perhaps = conceptOf(label) === 'amount' && !isTotal(label)
-    return [{ ...fact, ...(perhaps && { perhaps: true }) }]
-  })
+  return ownedFacts(cells, true, known).facts.flatMap(
+    (fact, at): ColumnFact[] => {
+      const label = headings[at]
+      if (!label || !fact.value || isTaxAmount(label, fact.value)) return []
+      const perhaps = conceptOf(label) === 'amount' && !isTotal(label)
+      return [{ ...fact, ...(perhaps && { perhaps: true }) }]
+    },
+  )
 }

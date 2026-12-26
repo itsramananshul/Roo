@@ -13,7 +13,7 @@ import {
   normalizeLabel,
 } from './fill-concepts'
 import { aboutOf, COMPANY, NO_DETAIL, subjectText } from './fill-subjects'
-import { contactRole, NAME_LINE } from './fill-text-people'
+import { contactRole } from './fill-text-people'
 
 export interface OwnedFact {
   key: string
@@ -28,10 +28,32 @@ interface Owner {
   name: string
   /** The label that names it. */
   from?: string
+  /** The words of its own name. */
+  called?: readonly string[]
+  /** Which names of it are said: another "First name" is the writer's. */
+  names?: readonly Concept[]
   /** Otherwise an email or phone next to it may still be the writer's. */
   sure: boolean
   /** What belongs to the owner: a school has no date of birth. */
   has: (concept: Concept | undefined) => boolean
+}
+
+/** Somebody that a row speaks of without saying what its cells are. */
+export const somebody = (label: string, cells: readonly string[]): Owner => ({
+  name: ownerOf(label),
+  called: cells.flatMap(nameWords),
+  names: NAMES,
+  sure: true,
+  has: everything,
+})
+
+/** What the rows before say about the row that is read. */
+export interface Known {
+  /** The writer's first name and family name. */
+  given?: string
+  family?: string
+  /** Whom the row before was about: "Phone" below "Manager" is the manager's. */
+  owner?: Owner
 }
 
 export const conceptOf = (label: string) => conceptFromText(label)?.concept
@@ -44,8 +66,9 @@ const WRITER = words(
   donor driver employee guest holder insured member owner participant passenger
   patient player policyholder purchaser registrant resident student pupil
   subscriber tenant traveller traveler user visitor volunteer antragsteller
-  antragstellerin bewerber bewerberin kunde kundin mitarbeiter mitarbeiterin
-  patientin teilnehmer teilnehmerin`,
+  antragstellers antragstellerin bewerber bewerbers bewerberin kunde kunden
+  kundin mitarbeiter mitarbeiters mitarbeiterin patienten patientin teilnehmer
+  teilnehmers teilnehmerin`,
 )
 /** What else stands next to "name" when it is the writer's. */
 const BESIDE_NAME = words(
@@ -53,7 +76,19 @@ const BESIDE_NAME = words(
   english family first full given ihr ihre in initial initials known last latin
   lead legal letters local main middle my name native number of official or
   policy preferred primary print printed real salutation surname the this title
-  vollstandiger your 1`,
+  vollstandiger your der des 1`,
+)
+/** What may stand in front of those words: "Main applicant", "Account holder". */
+const BESIDE_WRITER = words(
+  'a account bank first lead main official policy primary principal the this title 1',
+)
+/** Words for the writer that say so even next to another one: "Student applicant". */
+const SELF = words(
+  'applicant candidate claimant insured antragsteller antragstellers antragstellerin',
+)
+/** Where the words in front of a writer's word end: "Name of | the applicant". */
+const BEFORE_WRITER = words(
+  'and der des name names nachname of or surname vorname',
 )
 /** "Applicant name" is the writer also behind the name of somebody else. */
 const EXPLICIT = /\b(?:applicant|candidate|your|my|antragsteller(?:in)?)\b/
@@ -61,15 +96,21 @@ const EXPLICIT = /\b(?:applicant|candidate|your|my|antragsteller(?:in)?)\b/
 /** Words for people that say nothing about how they relate to the writer. */
 const PERSON =
   /\b(?:persons?|members?|companions?|drivers?|contacts?|occupants?|carers?|caregivers?|nanny|childminder|au pair|coach|assistant|chaperone?|babysitter|housekeeper|interpreter|god ?(?:parent|father|mother|child|son|daughter)|tutor|mentor|advis[eo]r|counsell?or|consultant|representative|rep|nurse|therapist|surgeon|specialist|cousin|uncle|aunt|nephew|niece|girlfriend|boyfriend|heir|executor|trustee|proxy|buddy|mate|host|interviewer|recruiter|instructor|professor|leader|officer|director|secretary|recipient|travell?er|passenger|guest|participant|attendee|student|employee|tenant|resident|owner|ansprechpartner(?:in)?|kontaktperson)\b/
+/** Words made for whoever does something, "Social worker", or "Introduced by". */
+const DOER =
+  /(?:^| )(?!(?:answer|career|center|chapter|character|colou?r|computer|corner|cover|december|dinner|door|error|factor|filter|floor|folder|gender|letter|major|master|matter|minor|motor|newsletter|november|number|october|offer|order|other|paper|power|quarter|register|river|semester|september|soccer|summer|tower|transfer|water|weather|winter)(?: |$))[a-z]{2,}(?:er|or|ist|ian|man|woman)(?= of | for |$)| by$/
 /** Organisations whose phone and address stand next to their name. */
 const ORGANISATION =
-  /\b(?:employers?|arbeitgeber|schools?|schule|universit(?:y|ies|at)|colleges?|academy|academies|institut(?:e|es|ion|ions)?|faculty|hotels?|hospitals?|clinics?|surgery|practice|pharmacy|banks?|shops?|stores?|insurance|insurer|agency|airline)\b/
+  /\b(?:work ?place|place of (?:work|study)|providers?|clubs?|employers?|arbeitgeber|schools?|schule|universit(?:y|ies|at)|colleges?|academy|academies|institut(?:e|es|ion|ions)?|faculty|hotels?|hospitals?|clinics?|surgery|practice|pharmacy|banks?|shops?|stores?|insurance|insurer|agency|airline)\b/
 /** Names of places and things: "Building name", "File name". */
 const THING_NAME =
-  /\b(?:account|app|bank|brand|building|domain|estate|file|document|form|house|place|product|project|property|road|street|village|ward)\b/
+  /\b(?:account|app|bank|brand|building|domain|estate|file|document|form|house|place|product|project|property|road|street|village|ward)(?: name)?$/
 /** Labels whose value is no name, though it may look like one. */
 const QUALITY =
-  /\b(?:age|allerg\w*|amount|answer|area|availab\w*|categor\w*|class|code|colou?r|costs?|dates?|days?|department|details|diet\w*|disabilit\w*|duration|education|end|ethnicity|experience|fees?|field|gender|grade|groups?|heard?|height|hobbies|hours?|id|initials|interests?|jobs?|kind|language|level|licen[cs]e|location|maiden|marital|meals?|method|months?|nickname|no|nr|number|occupation|options?|passport|percentage|period|place|plan|position|preferences?|preferred|price|priority|profession|pronouns|qualifications?|quantity|race|rate|reason|region|relation|relationship|religion|remarks?|residence|response|result|roles?|salary|score|section|sex|shift|signature|since|size|skills?|source|start|status|subject|suffix|time|times|titles?|tongue|topic|total|type|unit|vacancy|value|visa|weight|years?)\b/
+  /\b(?:age|allerg\w*|amount|answer|area|availab\w*|categor\w*|class|code|colou?r|costs?|dates?|days?|department|details|diet\w*|disabilit\w*|duration|education|end|ethnicity|experience|fees?|field|gender|grade|groups?|heard?|height|hobbies|hours?|id|initials|interests?|jobs?|kind|language|level|licen[cs]e|location|maiden|marital|meals?|method|months?|nickname|no|nr|number|occupation|options?|passport|percentage|period|place(?! of (?:work|study))|plan|position|preferences?|preferred|price|priority|profession|pronouns|qualifications?|quantity|race|rate|reason|region|relation|relationship|religion|remarks?|residence|response|result|roles?|salary|score|section|sex|shift|signature|since|size|skills?|source|start|status|subject|suffix|time|times|titles?|tongue|topic|total|type|unit|vacancy|value|visa|weight|years?)\b/
+/** What people say about themselves, though the value may look like a name. */
+const OWN_TOPIC =
+  /\b(?:airport|arrival|birthplace|car|certificat\w*|citizenship|countr(?:y|ies)|courses?|degree|departure|destination|diploma|dish|document|favou?rite|food|headline|hobby|home ?town|industry|major|minor|modules?|motto|nationality|objective|occasion|order|personal|purpose|seat|sector|session|speciali[sz]ation|sports?|studies|study|thesis|town|training|vehicle)\b/
 const RELATIONSHIP = /^relation(?:ship)?(?: to\b.*)?$/
 const NO_RELATION = /^(?:self|myself|me|applicant|single|married|divorced)$/i
 const RELATIVE = 'relative'
@@ -102,18 +143,52 @@ function isPlain(label: string, path = false): boolean {
 function ownerOf(label: string): string {
   if (aboutOf(label).bare) return label
   const asked = conceptFromText(label)?.phrase.replace(/^contact /, '')
-  return ` ${subjectText(label)} `
-    .replace(asked ? ` ${asked} ` : '', ' ')
-    .trim()
-    .replace(/^(?:(?:of|the|an?|your|my|our) )+/, '')
+  return (
+    ` ${subjectText(label)} `
+      .replace(asked ? ` ${asked} ` : '', ' ')
+      .trim()
+      .replace(/^(?:(?:of|the|an?|your|my|our) )+/, '') || label
+  )
+}
+
+/**
+ * Whether the words for the writer in a label mean the writer. Next to other
+ * words they mean somebody else: "Family member name", "Your customer",
+ * "Owner of the company", "Family contact name".
+ */
+function meansWriter(text: string): boolean {
+  const all = text.split(' ')
+  return all.every((word, at) => {
+    const isContact = word === 'contact' && all[at + 1] !== 'person'
+    if (!WRITER.has(word) && !isContact) return true
+    if (all[at + 1] === 'of') return false
+    for (let before = at - 1; before >= 0; before--) {
+      const beside = all[before]
+      if (BEFORE_WRITER.has(beside)) return true
+      const together = SELF.has(word) || SELF.has(beside)
+      if (
+        !BESIDE_WRITER.has(beside) &&
+        !(together && (WRITER.has(beside) || /^(?:your|my)$/.test(beside))) &&
+        !(isContact && /^(?:company|business|your)$/.test(beside))
+      )
+        return false
+    }
+    return true
+  })
 }
 
 /** Whether a label names the writer: "Name", "Applicant name", "Applicant". */
-function isWriter(label: string): boolean {
+export function isWriter(label: string): boolean {
   if (!isPlain(label)) return false
   const text = subjectText(label.replace(/\([^()]*\)/g, ' '))
+  if (!meansWriter(text)) return false
   if (!conceptFromText(label))
-    return text !== '' && text.split(' ').every((word) => WRITER.has(word))
+    return (
+      text.split(' ').some((word) => WRITER.has(word)) &&
+      text
+        .split(' ')
+        .every((word) => WRITER.has(word) || BESIDE_WRITER.has(word))
+    )
   if (!isPersonName(label)) return false
   const asked = conceptFromText(label)?.phrase ?? ''
   return ` ${text} `
@@ -137,24 +212,63 @@ function mayBeName(value: string): boolean {
   )
 }
 
+const withoutName = (text: string) => text.replace(/(?: full)? names?$/, '')
+
+/** "travel companion", "social worker name". */
+const isPersonWord = (text: string) =>
+  PERSON.test(text) || DOER.test(withoutName(text))
+
+/** Whether the last word is a person: "class teacher", but not "teacher id". */
+function endsWithPerson(text: string): boolean {
+  const last = withoutName(text).split(' ').at(-1) ?? ''
+  if (WRITER.has(last) || /^contacts?$/.test(last)) return false
+  return namesPerson(last) || isPersonWord(last)
+}
+
+/** Whether a label asks how somebody or something is, not who. */
+const asksQuality = (text: string) =>
+  QUALITY.test(text) && !endsWithPerson(text)
+
 /** Whether a label asks who somebody is in words that no list explains. */
-const asksUnknown = (label: string) =>
-  isPlain(label) &&
-  !isWriter(label) &&
-  !QUALITY.test(subjectText(label)) &&
-  (conceptFromText(label) === undefined || isPersonName(label))
+function asksUnknown(label: string): boolean {
+  const text = subjectText(label)
+  const { people, things } = aboutOf(label)
+  return (
+    people.length === 0 &&
+    // "Team leader" is no team.
+    (things.length === 0 || endsWithPerson(text)) &&
+    !isWriter(label) &&
+    !asksQuality(text) &&
+    (isPersonWord(text) || !OWN_TOPIC.test(text)) &&
+    (conceptFromText(label) === undefined || isPersonName(label))
+  )
+}
 
 /** "Travel companion", "Contact person's name". */
 const asksUnknownPerson = (label: string) =>
-  asksUnknown(label) && PERSON.test(subjectText(label))
+  asksUnknown(label) && isPersonWord(subjectText(label))
 
 /** Whether a cell without a value may say whom its row is about: "Spouse". */
 const isRowTitle = (label: string) =>
-  namesPerson(label) ? aboutOf(label).bare : asksUnknownPerson(label)
+  namesPerson(label)
+    ? aboutOf(label).bare || conceptFromText(label) === undefined
+    : asksUnknownPerson(label)
 
 /** Whether a cell in front of the labels of its row speaks of somebody else. */
 export const mentionsPerson = (text: string) =>
   text.length <= 120 && (namesPerson(text) || asksUnknownPerson(text))
+
+/** The same, or a school or another organisation: "School", "Bank name". */
+export const mentionsOther = (text: string) =>
+  mentionsPerson(text) || thingIn(text, 'Somewhere')?.sure === true
+
+/** Whether a cell without a value says whose name comes next: "Midwife". */
+export const mayBeTitle = (text: string) =>
+  mentionsOther(text) || (asksUnknown(text) && text.length <= 40)
+
+/** Whether a cell in front of a name says who that is, though nobody foresaw it. */
+export const introduces = (label: string, value: string) =>
+  asksUnknown(label) && mayBeName(value)
 
 /** Whether a label with a value says who a person is, not a detail of theirs. */
 const saysWho = (label: string, value: string) =>
@@ -163,11 +277,12 @@ const saysWho = (label: string, value: string) =>
   contactRole(label) !== undefined ||
   // "Eldest son: | Bob"
   (conceptFromText(label) === undefined &&
-    !QUALITY.test(subjectText(label)) &&
+    !asksQuality(subjectText(label)) &&
     mayBeName(value))
 
 const WORKPLACE = new Set<string>(['organization', 'organization-title'])
 const everything = () => true
+const NAMES: readonly Concept[] = ['name', 'given-name', 'family-name']
 const companyDetail = (concept: Concept | undefined) =>
   concept !== undefined && isCompanyDetail(concept)
 const addressPart = (concept: Concept | undefined) =>
@@ -180,19 +295,31 @@ function thingIn(label: string, value: string): Owner | undefined {
   const text = subjectText(label)
   const sure = ORGANISATION.test(text)
   const { things, bare } = aboutOf(label)
-  if (things.length > 0) {
+  if (things.length > 0 && !endsWithPerson(text)) {
+    // "Insurance number" is no insurance.
+    if (!conceptFromText(label) && QUALITY.test(text)) return undefined
     const earlier = /\b(?:previous|former)\b/.test(text)
     if (things.every((names) => /^(?:birth|maiden)$/.test(names[0])))
       return undefined
-    if (!bare && !isPersonName(label) && !earlier) return undefined
+    // "Last school attended", but not "School year" or "Bank account holder".
+    const named =
+      conceptFromText(label) === undefined &&
+      !text.split(' ').some((word) => WRITER.has(word)) &&
+      mayBeName(value)
+    if (!bare && !isPersonName(label) && !earlier && !named) return undefined
     const has =
       earlier && addressPart(conceptOf(label)) ? addressPart : companyDetail
     return { name: ownerOf(label), from: label, sure, has }
   }
   if (conceptOf(label) === 'organization')
-    return { name: COMPANY, sure, has: companyDetail }
+    // "Company", but not "Owner of the company".
+    return {
+      name: COMPANY,
+      sure: sure || isPersonWord(text),
+      has: companyDetail,
+    }
   if (conceptOf(label) === 'vendor')
-    return { name: 'supplier', sure, has: companyDetail }
+    return { name: 'supplier', sure: true, has: companyDetail }
   return sure && asksUnknown(label) && mayBeName(value)
     ? { name: ownerOf(label), from: label, sure, has: companyDetail }
     : undefined
@@ -207,52 +334,115 @@ interface Row {
   knowsWriter: (at: number) => boolean
   /** The cell that says whom the names behind it are about: "Spouse | Name". */
   title: number
+  known: Known
 }
+
+/** "Child: | 1" is the first one, "Children: | 1" is how many. */
+const isOrdinal = (label: string, value: string) =>
+  /^\d$/.test(value) && !COUNTS.test(subjectText(label))
 
 function readRow(
   labels: readonly string[],
   values: readonly string[],
   headed: boolean,
+  known: Known,
+  isTitled: boolean,
 ): Row {
   // "Child | 1 | First name | Bob" and "Spouse | First name: | Bob".
-  const title = labels.findIndex(
+  const named = labels.findIndex(
     (label, at) =>
       isRowTitle(label) &&
-      (values[at] === '' ||
-        (/^\d$/.test(values[at]) && !COUNTS.test(subjectText(label)))) &&
+      (values[at] === '' || isOrdinal(label, values[at])) &&
       labels.slice(at + 1).some(isPersonName),
   )
+  const title = isTitled ? 0 : named
   const own = labels.map(
     (label, at) =>
       isWriter(label) && (title < 0 || at < title || isExplicit(label)),
   )
   const knowsWriter = (at: number) =>
     headed ? own.includes(true) : own.slice(0, at).includes(true)
-  return { labels, values, headed, knowsWriter, title }
+  return { labels, values, headed, knowsWriter, title, known }
 }
+
+export const nameWords = (name: string) =>
+  subjectText(name)
+    .split(' ')
+    .filter((word) => word.length > 1)
+
+/** The writer's names in a row that is not about somebody else. */
+function writerIn({ labels, values }: Row, owners: Array<Owner | undefined>) {
+  const found: Pick<Known, 'given' | 'family'> = {}
+  for (const [at, label] of labels.entries()) {
+    if (owners[at] || !values[at] || !isWriter(label)) continue
+    const all = nameWords(values[at].replace(/^([^,]+),\s*(.+)$/, '$2 $1'))
+    const concept = conceptOf(label)
+    if (concept !== 'family-name') found.given ??= all[0]
+    if (concept !== 'given-name' && (concept === 'family-name' || all[1]))
+      found.family ??= all.at(-1)
+  }
+  return found
+}
+
+/** "Contact: | Ada Lovelace" in the document of Ada Lovelace. */
+export function isWritersName(
+  value: string,
+  { given, family }: Known,
+): boolean {
+  const all = nameWords(value)
+  return !!given && !!family && all.includes(given) && all.includes(family)
+}
+
+/** Whether an email has a name of the writer in it that the owner has not. */
+export function isWritersEmail(
+  value: string,
+  known: Known,
+  called: readonly string[] = [],
+): boolean {
+  const local = /^([^@\s]+)@/.exec(value)?.[1].toLowerCase()
+  if (!local) return false
+  const { given, family } = known
+  const has = (name: string | undefined): name is string =>
+    name !== undefined && name.length > 2 && !called.includes(name)
+  return (
+    (has(given) && local.split(/[^a-z]+/).includes(given)) ||
+    (has(family) && local.includes(family))
+  )
+}
+
+const personOf = (label: string, value: string): Owner => ({
+  name: ownerOf(label),
+  from: label,
+  called: nameWords(value),
+  names: mayBeName(value) ? NAMES : [],
+  sure: true,
+  has: everything,
+})
 
 /** The person that the cell at `at` names, when it is not the writer. */
 function personIn(row: Row, at: number): Owner | undefined {
   const { headed, knowsWriter } = row
   const [label, value] = [row.labels[at], row.values[at]]
-  const owner = { name: ownerOf(label), from: label, has: everything }
+  const owner = personOf(label, value)
   const alone = !knowsWriter(at)
   if (at === row.title)
-    return { ...owner, name: `${owner.name} ${value}`.trim(), sure: alone }
+    return { ...owner, name: `${owner.name} ${value}`.trim() }
   if (namesPerson(label)) {
     if (NOBODY.test(value)) return undefined
     if (!saysWho(label, value) && !(headed && alone)) return undefined
     // Nobody may stand behind an empty "Spouse name:".
     if (!value && !headed && !aboutOf(label).bare) return undefined
-    return { ...owner, sure: alone && (headed || value !== '') }
+    return { ...owner, sure: headed || value !== '' }
   }
   if (!mayBeName(value) || !asksUnknown(label)) return undefined
-  if (asksUnknownPerson(label)) return { ...owner, sure: alone }
-  // "Godparent: | Bob Smith", but not "Favourite dish: | Pancakes".
-  const named = isPersonName(label) || (!headed && NAME_LINE.test(value))
+  if (isWritersName(value, row.known)) return undefined
+  if (asksUnknownPerson(label)) return owner
+  // "Godparent: | Bob", but not "Building name: | Rose Cottage".
   const text = subjectText(label)
-  return named && !THING_NAME.test(text) && !ORGANISATION.test(text)
-    ? { ...owner, sure: false }
+  return (isPersonName(label) || !headed) &&
+    !THING_NAME.test(text) &&
+    !ORGANISATION.test(text)
+    ? owner
     : undefined
 }
 
@@ -280,13 +470,27 @@ function headedThings({
   )
   if (!unknown) return labels.map(() => undefined)
   const name = ownerOf(unknown)
-  const owner = { name, from: unknown, sure: false, has: everything }
+  const owner = { name, from: unknown, sure: true, has: everything }
   return labels.map(() => owner)
+}
+
+/** Whether a label in a later row is about the writer again. */
+function endsPart(owner: Owner, label: string): boolean {
+  const concept = conceptOf(label)
+  return (
+    // "Child | 1" and "First name | Bob" below it.
+    (isWriter(label) &&
+      (isExplicit(label) ||
+        !owner.names ||
+        (concept !== undefined && owner.names.includes(concept)))) ||
+    // A school has no date of birth, and "Job title" is the writer's.
+    (concept !== undefined && !NO_DETAIL.has(concept) && !owner.has(concept))
+  )
 }
 
 /** For each cell, whose detail it holds when that is not the writer. */
 function ownersOf(row: Row): Array<Owner | undefined> {
-  const { labels, values, headed, knowsWriter } = row
+  const { labels, values, headed, knowsWriter, known } = row
   const people = labels.map((_, at) => personIn(row, at))
   const named = people.findIndex(Boolean)
   if (named < 0) {
@@ -294,20 +498,31 @@ function ownersOf(row: Row): Array<Owner | undefined> {
     const relation = labels.findIndex((label) =>
       RELATIONSHIP.test(normalizeLabel(label)),
     )
-    if (values[relation] && !NO_RELATION.test(values[relation]))
-      return labels.map(() => ({ name: RELATIVE, sure: true, has: everything }))
+    if (
+      !known.owner &&
+      values[relation] &&
+      !NO_RELATION.test(values[relation])
+    ) {
+      const owner = { name: RELATIVE, sure: true, has: everything }
+      return labels.map(() => owner)
+    }
     if (headed) return headedThings(row)
   }
   // "Name | Email | Spouse name | Phone": the first two are the writer's.
-  let owner = headed && !knowsWriter(0) ? people[named] : undefined
-  let isPerson = owner !== undefined
+  let owner = headed && !knowsWriter(0) ? people[named] : known.owner
+  let isPerson = owner?.has === everything
   return labels.map((label, at) => {
     // "Company | Job title | Manager name | Phone": where the writer works.
     if (at < named && WORKPLACE.has(conceptOf(label) ?? '')) return undefined
     if (people[at]) {
       owner = people[at]
       isPerson = true
-    } else if (isWriter(label) && isExplicit(label)) {
+    } else if (
+      owner &&
+      (owner === known.owner
+        ? endsPart(owner, label)
+        : isWriter(label) && isExplicit(label))
+    ) {
       owner = undefined
       isPerson = false
     } else if (!headed && !isPerson && !knowsWriter(at))
@@ -316,15 +531,21 @@ function ownersOf(row: Row): Array<Owner | undefined> {
   })
 }
 
-/** The cells of one row as facts, each with the person or thing it is about. */
+/**
+ * The cells of one row as facts, each with the person or thing it is about,
+ * and what the row says about the rows below it.
+ */
 export function ownedFacts(
-  cells: ReadonlyArray<{ key: string; value: string }>,
+  cells: ReadonlyArray<{ key: string; value: string; title?: true }>,
   headed: boolean,
-): OwnedFact[] {
+  before: Known,
+): { facts: OwnedFact[]; known: Known } {
   const labels = cells.map(({ key }) => key.replace(/[‘’]/g, "'"))
   const values = cells.map(({ value }) => value)
-  const owners = ownersOf(readRow(labels, values, headed))
-  return labels.map((key, at): OwnedFact => {
+  const row = readRow(labels, values, headed, before, !!cells[0]?.title)
+  const owners = ownersOf(row)
+  const known = { ...writerIn(row, owners), ...before, owner: undefined }
+  const facts = labels.map((key, at): OwnedFact => {
     const { value } = cells[at]
     const concept = conceptOf(key)
     if (concept && NO_DETAIL.has(concept)) return { key, value }
@@ -332,13 +553,41 @@ export function ownedFacts(
     const owner = owners[at]
     if (owner && isPersonName(key) && asksUnknownPerson(key))
       return { key, value, other: true, sameLabel: true }
-    if (!owner?.has(concept) || owner.from === key) return { key, value }
+    // "Social worker | bob@example.com" and "School | office@example.com".
+    if (!owner?.has(concept) || owner.from === key)
+      return { key, value, ...(mentionsOther(key) && { other: true }) }
     const owned = `${owner.name} ${key}`
     return {
       key: owned,
       value,
-      ...(owner.sure && { other: true }),
+      ...(owner.sure &&
+        !isWritersEmail(value, known, owner.called) && { other: true }),
       ...(isPlain(owned, true) && { sameLabel: true }),
     }
   })
+  // "Child | 1", but not "Dependants | 1".
+  const isTitle =
+    cells.length === 1 &&
+    isRowTitle(labels[0]) &&
+    isOrdinal(labels[0], values[0])
+  const last = isTitle ? personOf(labels[0], values[0]) : owners.at(-1)
+  if (!last?.sure) return { facts, known }
+  // "Spouse | First name: | Bob": now the spouse has a name.
+  const own = labels.flatMap((label, at) =>
+    owners[at] === last && isPersonName(label) && values[at]
+      ? [{ concept: conceptOf(label) ?? 'name', value: values[at] }]
+      : [],
+  )
+  const owner: Owner = {
+    ...last,
+    called: [
+      ...(last.called ?? []),
+      ...own.flatMap(({ value }) => nameWords(value)),
+    ],
+    names: [
+      ...(last.names ?? []),
+      ...own.flatMap(({ concept }) => (concept === 'name' ? NAMES : concept)),
+    ],
+  }
+  return { facts, known: { ...known, owner } }
 }

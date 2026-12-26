@@ -48,7 +48,7 @@ const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   ['(?:step|foster) ?fathers?|stiefvaters?', 'stepfather'],
   ['(?:step|foster) ?mothers?|stiefmutter', 'stepmother'],
   ['fathers?|dads?|vaters?|pere', 'father'],
-  ['mothers?|mums?|moms?|mutter|mere', 'mother'],
+  ['mothers?(?! tongue)|mums?|moms?|mutter|mere', 'mother'],
   [`(?:parents?|eltern|elternteils?)${OWN_FORM}`, 'parent'],
   [
     `(?:guardians?|erziehungsberechtigter?n?|vormunde?s?|tuteurs?)${OWN_FORM}`,

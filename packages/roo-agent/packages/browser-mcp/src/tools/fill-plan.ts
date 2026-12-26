@@ -336,7 +336,7 @@ function labelledFacts(
       continue
     }
     for (const fact of tables.get(index) ?? labelIn(line)) {
-      if (fact.perhaps && !anyAmount) continue
+      if (fact.unread || (fact.perhaps && !anyAmount)) continue
       const { key, value, last, sameLabel } = fact
       // "Address:" followed by more unlabelled lines is one address.
       const more =
@@ -994,9 +994,18 @@ function entryFor(
       }
     : findFact(field, about, concept, facts, derived)
   if (!found) {
+    // Say so when the document has the detail, but not surely the writer's.
+    const others =
+      concept &&
+      about.people.length + about.things.length === 0 &&
+      facts.find(
+        (fact) => !isOwn(fact) && factConcept(fact.key) === concept.concept,
+      )
     return skipEntry(
       base,
-      'no matching fact',
+      others
+        ? `no matching fact; "${others.key}" seems to be about somebody else`
+        : 'no matching fact',
       concept ? { concept: concept.concept } : {},
     )
   }
