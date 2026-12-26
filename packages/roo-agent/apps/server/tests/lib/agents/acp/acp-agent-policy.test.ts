@@ -6,7 +6,7 @@
 
 import { afterEach, describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
 import { accessModeSection } from '../../../../src/agent/access-mode-rules'
@@ -89,6 +89,21 @@ function agentArgv(
 }
 
 describe('buildAcpAgentPolicy', () => {
+  it('starts the agent in a working folder given with ~', async () => {
+    const policy = await buildAcpAgentPolicy({
+      agent: agent('custom', {
+        workingDirectory: '~/proj',
+        customConfig: { command: 'my-agent' },
+      }),
+      conversationId: 'conversation-1',
+      serverPort: 9001,
+      browserToolLeaseToken: 'lease-1',
+      readOnly: false,
+      rooDir: '/state/roo',
+    })
+    expect(policy.cwd).toBe(join(homedir(), 'proj'))
+  })
+
   it('builds a Claude session with Roo MCP and appended skill guidance', async () => {
     const resourcesDir = await createResourcesDir()
     const policy = await buildAcpAgentPolicy({

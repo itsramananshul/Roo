@@ -20,6 +20,7 @@ import {
   resolveAcpSpawnCommand,
 } from '../../../lib/agents/host-acp/launcher'
 import { getDataDir } from '../../../lib/data-dir'
+import { expandHome } from '../../../lib/expand-home'
 import { logger } from '../../../lib/logger'
 
 export interface ServerAcpxProbeInput {
@@ -117,7 +118,7 @@ export async function probeAcpAgent(
   // Spawn the adapter in a writable dir: acp-probe defaults to the server's
   // process.cwd(), which is the read-only app bundle in a packaged build, so
   // the adapter fails to create session files. Matches the chat provider's cwd.
-  const cwd = input.cwd?.trim() || homedir()
+  const cwd = expandHome(input.cwd?.trim() || homedir())
   const signal = input.signal
   if (signal?.aborted) return cancelledResult()
   const platform = input.platform ?? process.platform
