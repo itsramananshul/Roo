@@ -1637,6 +1637,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // The composer was already cleared: keep the text reachable.
         toast.error('Couldn’t send that message to the agent.', {
           description: text.length > 120 ? `${text.slice(0, 119)}…` : text,
+          // Until it is closed or sent: nothing else holds the text.
+          duration: Number.POSITIVE_INFINITY,
           action: {
             label: 'Retry',
             onClick: () => {
