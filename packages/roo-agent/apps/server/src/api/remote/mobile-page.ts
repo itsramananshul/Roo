@@ -2164,7 +2164,8 @@ ${REMOTE_STREAM_SCRIPT}
       html += '<div class="ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
       html += '<div class="ask-kind">' + ICON.ask + '<span>' + esc(askLabel(r.kind)) + '</span>' +
         (elsewhere ? '<button type="button" class="other" data-open-conv="' + esc(r.conversationId) + '">Open chat' + ICON.arrow + '</button>' : '') + '</div>';
-      html += '<div class="ask-q">' + esc(r.question) + '</div>';
+      // Places to break: a phone needs seconds to wrap a very long text without spaces.
+      html += '<div class="ask-q">' + String(r.question).split(/(\S{500})/u).filter(Boolean).map(esc).join('<wbr>') + '</div>';
       if (r.page && (r.page.title || r.page.url)) {
         html += '<div class="ask-page">' + esc(r.page.title || r.page.url) + '</div>';
       }

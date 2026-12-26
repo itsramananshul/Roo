@@ -78,9 +78,12 @@ describe('phone page document', () => {
     const question = `echo ${'x'.repeat(5_000)} end`
     const approval = { id: 'a', kind: 'approval', question }
     render([approval])
-    expect(box.innerHTML).toContain(question)
-    expect(box.innerHTML.indexOf('data-act="approve"')).toBeGreaterThan(
-      box.innerHTML.indexOf(question),
+    // Places to break in it, or the phone stands still while it wraps the text.
+    expect(box.innerHTML.split('<wbr>').length).toBeGreaterThan(9)
+    const shown = box.innerHTML.replaceAll('<wbr>', '')
+    expect(shown).toContain(question)
+    expect(shown.indexOf('data-act="approve"')).toBeGreaterThan(
+      shown.indexOf(question),
     )
     render([{ ...approval, id: 'b', incomplete: true }])
     expect(box.innerHTML).toContain('data-act="deny"')

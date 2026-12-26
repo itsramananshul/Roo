@@ -99,3 +99,20 @@ it('has no Approve for a question that is cut off', async () => {
   expect(button('Deny')).toBeDefined()
   expect(document.body.textContent).toContain('so it cannot be approved')
 })
+
+it('gives a long text without spaces places to break, and loses none of it', async () => {
+  const line = `curl https://x.example/${'x'.repeat(99_000)}😀${'y'.repeat(700)}END`
+  request.question = line
+  await mountTree(createElement(AskUserCards))
+  const text = [...document.querySelectorAll('p')].find(
+    ({ textContent }) => textContent === line,
+  )
+  // Without them the panel stands still for seconds.
+  expect(text?.querySelectorAll('wbr').length).toBeGreaterThan(190)
+  expect(button('Approve')).toBeDefined()
+})
+
+it('leaves an ordinary question in one piece', async () => {
+  await mountTree(createElement(AskUserCards))
+  expect(document.querySelector('wbr')).toBeNull()
+})
