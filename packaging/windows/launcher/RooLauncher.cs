@@ -470,6 +470,39 @@ static class RooLauncher
         return end <= 0 ? "" : line.Substring(end).TrimStart();
     }
 
+    // Whoever closed Roo for an update left this file in the profile folder:
+    // the next start brings the tabs back, whatever the startup setting is.
+    // When it can't be removed the tabs stay closed, or every start would
+    // restore them.
+    static bool RestoreTabsOnce()
+    {
+        try
+        {
+            bool updated = UpdatedByOlderRoo();
+            string marker = Path.Combine(profileDir, "restore-tabs-once");
+            if (!File.Exists(marker) && !updated) return false;
+            File.Delete(marker);
+        }
+        catch (Exception e) { Log("could not restore the tabs: " + e.Message); return false; }
+        Log("Roo was closed for an update; restoring its tabs");
+        return true;
+    }
+
+    // The updater of Roo 0.0.200 and earlier leaves no such file, only its
+    // result, written after Setup finished. True once per result, so an update
+    // by a newer Roo does not restore the tabs at two starts.
+    static bool UpdatedByOlderRoo()
+    {
+        string result = Path.Combine(Env("ROO_UPDATES_DIR") ?? Path.Combine(dataRoot, "updates"), "last-install.json");
+        string setup = Path.Combine(here, "unins000.dat"), seen = Path.Combine(dataRoot, "tabs-restored-after");
+        if (!File.Exists(result) || !File.Exists(setup)) return false;
+        string text = File.ReadAllText(result);
+        if (!text.Contains("\"result\":\"ok\"") || File.GetLastWriteTimeUtc(result) < File.GetLastWriteTimeUtc(setup)) return false;
+        if (File.Exists(seen) && File.ReadAllText(seen) == text) return false;
+        WriteUtf8(seen, text);
+        return true;
+    }
+
     static bool SetupRunning()
     {
         try
@@ -532,6 +565,7 @@ static class RooLauncher
             // build has them off; this matches it until the browser is rebuilt.
             "--disable-field-trial-config",
         };
+        if (RestoreTabsOnce()) args.Add("--roo-restore-tabs-once");
         var line = new StringBuilder();
         foreach (string a in args) { if (line.Length > 0) line.Append(' '); line.Append(Quote(a)); }
         string extra = Env("ROO_EXTRA_BROWSER_ARGS");

@@ -601,8 +601,13 @@ if ($StageOnly) { exit 0 }
 Step 'Building the installer'
 $Setup = Join-Path $Dist "Roo-$RooVersion-x64-setup.exe"
 if (Test-Path -LiteralPath $Setup) { Remove-Item -LiteralPath $Setup -Force }
-Invoke-Tool $Iscc @('/Q', "/DRooVersion=$RooVersion", "/DRooVersionQuad=$RooVersionQuad",
-                    "/DStageDir=$Stage", "/DOutputDir=$Dist", (Join-Path $ScriptDir 'roo.iss'))
+# Setup may promise that tabs come back after an update only when the packed
+# browser knows the launcher's switch for it.
+$TabsOption = @()
+if ([RooBytes]::Count($ChromeDll, 'roo-restore-tabs-once') -gt 0) { $TabsOption = @('/DRestoresTabs=1') }
+else { Write-Host 'This browser does not restore tabs after an update; Setup will not promise it.' }
+Invoke-Tool $Iscc (@('/Q', "/DRooVersion=$RooVersion", "/DRooVersionQuad=$RooVersionQuad",
+                    "/DStageDir=$Stage", "/DOutputDir=$Dist") + $TabsOption + (Join-Path $ScriptDir 'roo.iss'))
 if (-not (Test-Path -LiteralPath $Setup)) { Fail "Inno Setup did not produce $Setup" }
 
 $item = Get-Item -LiteralPath $Setup
