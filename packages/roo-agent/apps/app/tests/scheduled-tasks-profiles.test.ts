@@ -803,6 +803,37 @@ describe('a run whose end could not be reported', () => {
     expect(await chats()).toHaveLength(1)
   })
 
+  it.each([
+    ['before', true],
+    ['after', false],
+  ])(
+    'does the task again when an older run got its answer %s its profile closed',
+    async (_name, first) => {
+      await saveJob(hourly)
+      const a = await Profile.open('a')
+      await a.fireDue()
+      await chatCount(1)
+      await runsBecome('running')
+      if (first) {
+        await a.offline(true)
+        await endChat(0)
+        await settle()
+      }
+      await a.close()
+      await runsBecome(first ? 'completed' : 'failed')
+      if (!first) await endChat(0)
+      await a.reopen()
+      void a.runNow()
+      await chatCount(2)
+      await endChat(1, 'provider broke')
+      await a.fireNext('retry')
+      await chatCount(3)
+      await endChat(2)
+      const older = first ? 'completed' : 'failed'
+      await runsBecome('completed', ...[older, 'failed'].sort())
+    },
+  )
+
   it('keeps the result of the profile that took the run over', async () => {
     await saveJob(hourly)
     const [a, b] = [await Profile.open('a'), await Profile.open('b')]
