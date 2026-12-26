@@ -28,6 +28,8 @@ interface Turn {
   input: AcpAgentStreamInput
   /** Ends the turn with this reply. */
   reply: (text: string) => void
+  /** Ends the turn with a provider error. */
+  fail: () => void
   started: Promise<void>
 }
 
@@ -42,14 +44,16 @@ function fixture() {
       if (busy) throw new Error('session busy')
       busy = true
       let reply!: (text: string) => void
-      const replied = new Promise<string>((resolve) => {
+      let fail!: () => void
+      const replied = new Promise<string | Error>((resolve) => {
         reply = resolve
+        fail = () => resolve(new Error('usage limit reached'))
       })
       let markStarted!: () => void
       const started = new Promise<void>((resolve) => {
         markStarted = resolve
       })
-      const turn: Turn = { input, reply, started }
+      const turn: Turn = { input, reply, fail, started }
       turns.push(turn)
       waiting.shift()?.(turn)
       const messageId = crypto.randomUUID()
@@ -68,6 +72,10 @@ function fixture() {
           const text = await Promise.race([replied, aborted])
           if (text === undefined) {
             writer.write({ type: 'abort' })
+            return
+          }
+          if (text instanceof Error) {
+            writer.write({ type: 'error', errorText: text.message })
             return
           }
           writer.write({ type: 'text-start', id: `${messageId}-t` })
@@ -613,6 +621,64 @@ describe('ACP goal loop', () => {
     turn.reply('answer')
     await nextDone
     expect(f.turns).toHaveLength(2)
+  })
+})
+
+describe('the goal of a run that failed', () => {
+  async function failedGoalRun() {
+    const f = fixture()
+    const id = newConversation()
+    setGoal(id, 'collect all listings')
+    const send = async (message: string, extra = {}) =>
+      readAll(
+        await f.service.processMessage(
+          request(id, message, extra),
+          new AbortController().signal,
+        ),
+      )
+    const done = send('go', { messageId: 'go-1' })
+    const first = await f.nextTurn(0)
+    first.fail()
+    await done
+    expect(f.runs.getSnapshot(id)?.status).toBe('failed')
+    return { ...f, id, send }
+  }
+
+  it('waits to be resumed instead of taking over the next message', async () => {
+    const f = await failedGoalRun()
+    expect(getGoal(f.id)?.status).toBe('paused')
+
+    const done = f.send('what is the capital of France?')
+    const turn = await f.nextTurn(1)
+    turn.reply('Paris.')
+    await done
+    expect(f.turns).toHaveLength(2)
+    expect(textOf(turn.input.messages.at(-1))).not.toContain('<goal>')
+    expect(getGoal(f.id)?.status).toBe('paused')
+  })
+
+  it('goes on when the user tries the failed message again', async () => {
+    const f = await failedGoalRun()
+    const done = f.send('go', { messageId: 'go-1', retry: true })
+    const turn = await f.nextTurn(1)
+    expect(textOf(turn.input.messages.at(-1))).toContain(
+      '<goal>\ncollect all listings',
+    )
+    turn.reply('GOAL_COMPLETE: 40 listings')
+    await done
+    expect(getGoal(f.id)?.status).toBe('complete')
+  })
+
+  it('stays paused when a later, unrelated message is tried again', async () => {
+    const f = await failedGoalRun()
+    const failing = f.send('unrelated', { messageId: 'other-1' })
+    ;(await f.nextTurn(1)).fail()
+    await failing
+    const done = f.send('unrelated', { messageId: 'other-1', retry: true })
+    ;(await f.nextTurn(2)).reply('answer')
+    await done
+    expect(f.turns).toHaveLength(3)
+    expect(getGoal(f.id)?.status).toBe('paused')
   })
 })
 

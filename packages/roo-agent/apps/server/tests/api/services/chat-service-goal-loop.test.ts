@@ -6,7 +6,12 @@
 
 import { beforeEach, describe, expect, it } from 'bun:test'
 import type { UIMessage, UIMessageChunk } from 'ai'
-import { clearGoal, finishGoal, setGoal } from '../../../src/agent/goals'
+import {
+  clearGoal,
+  finishGoal,
+  getGoal,
+  setGoal,
+} from '../../../src/agent/goals'
 import { SessionStore } from '../../../src/agent/session-store'
 import { ChatService } from '../../../src/api/services/chat-service'
 import type { HydratedChatRequest } from '../../../src/api/types'
@@ -197,5 +202,7 @@ describe('goal run loop', () => {
     )
 
     expect(seen).toHaveLength(1)
+    // It says so: the banner offers Resume, and the next message is its own.
+    expect(getGoal(CONVERSATION)?.status).toBe('paused')
   })
 })
