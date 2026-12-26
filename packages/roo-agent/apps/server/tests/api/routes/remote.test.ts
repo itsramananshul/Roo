@@ -65,7 +65,10 @@ function createStore(initiallyEnabled = false) {
   return { store, state }
 }
 
-function createApp(initiallyEnabled = false) {
+function createApp(
+  initiallyEnabled = false,
+  reply: () => Response | Promise<Response> = () => Response.json({ ok: true }),
+) {
   const { store } = createStore(initiallyEnabled)
   const service = new RemoteService({
     store,
@@ -80,7 +83,7 @@ function createApp(initiallyEnabled = false) {
       serverPort: 9215,
       forward: async (request) => {
         forwarded.push(request)
-        return Response.json({ ok: true })
+        return reply()
       },
     }),
   )
@@ -458,6 +461,53 @@ describe('remote routes', () => {
     })
     expect(notJson.status).toBe(400)
     expect(forwarded).toHaveLength(2)
+  })
+
+  it('sends a phone only the names it lists agents and providers by', async () => {
+    let reply: unknown
+    const { phone, service } = createApp(true, () => Response.json(reply))
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const headers = { authorization: `Bearer ${token}` }
+
+    reply = {
+      agents: [
+        {
+          id: 'a1',
+          name: 'My agent',
+          type: 'custom',
+          modelId: 'm1',
+          customConfig: { command: 'run-me', env: { API_KEY: 'fake-env-key' } },
+        },
+      ],
+    }
+    const agents = await phone('/api/agents', { headers })
+    expect(await agents.json()).toEqual({
+      agents: [{ id: 'a1', name: 'My agent', type: 'custom', modelId: 'm1' }],
+    })
+
+    reply = {
+      providers: [
+        {
+          id: 'p1',
+          name: 'My model',
+          kind: 'llm',
+          modelId: 'm2',
+          baseUrl: 'http://user:fake-password@example.test',
+          headers: { Authorization: 'Bearer fake-header-key' },
+          customConfig: { env: { API_KEY: 'fake-env-key' } },
+        },
+      ],
+    }
+    const providers = await phone('/api/providers', { headers })
+    expect(await providers.json()).toEqual({
+      providers: [{ id: 'p1', name: 'My model', kind: 'llm', modelId: 'm2' }],
+    })
   })
 
   it('keeps settings, pairing and devices restricted to the extension', async () => {
