@@ -17,6 +17,8 @@ export interface ChallengeFrame {
   src: string
   title?: string
   visible: boolean
+  /** The widget's answer field is filled: the user has already passed it. */
+  solved?: boolean
 }
 
 export interface ChallengeSignals {
@@ -98,7 +100,7 @@ export function detectChallenge(
   signals: ChallengeSignals,
 ): ChallengeDetection | null {
   for (const frame of signals.frames ?? []) {
-    if (!frame.visible) continue
+    if (!frame.visible || frame.solved) continue
     let url: URL
     try {
       url = new URL(frame.src)
@@ -146,8 +148,35 @@ export function formatChallengeNote(detection: ChallengeDetection): string {
   return `Human verification detected (${detection.provider}; ${detection.evidence}). Do not try to solve or get around it. Call ask_user with kind "takeover" so the user completes it in this tab, then continue.`
 }
 
+/**
+ * A tick-box widget stays on the page after it is solved; what changes is the
+ * hidden field its answer goes into. The field empties when the answer expires.
+ */
+const ANSWER_FIELDS: ReadonlyArray<{ host: string; field: string }> = [
+  {
+    host: '(^|\\.)(google\\.com|recaptcha\\.net)$',
+    field: 'textarea[name="g-recaptcha-response"]',
+  },
+  {
+    host: '(^|\\.)hcaptcha\\.com$',
+    field: 'textarea[name="h-captcha-response"]',
+  },
+]
+
 /** Collected in the page; bounded so a hostile page cannot flood the result. */
 const PROBE_EXPRESSION = `(() => {
+  const solved = (frame) => {
+    try {
+      const host = new URL(frame.src).hostname;
+      const rule = ${JSON.stringify(ANSWER_FIELDS)}.find((r) => new RegExp(r.host).test(host));
+      // The closest ancestor that holds an answer field is this frame's widget.
+      for (let el = rule && frame.parentElement; el; el = el.parentElement) {
+        const fields = [...el.querySelectorAll(rule.field)];
+        if (fields.length) return fields.every((field) => !!field.value);
+      }
+    } catch {}
+    return false;
+  };
   const frames = [];
   for (const f of document.querySelectorAll('iframe')) {
     if (frames.length >= 40) break;
@@ -157,6 +186,7 @@ const PROBE_EXPRESSION = `(() => {
       src: String(f.src || '').slice(0, 500),
       title: String(f.title || '').slice(0, 200),
       visible: r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05,
+      solved: solved(f),
     });
   }
   const markers = ${JSON.stringify(Object.keys(MARKER_RULES))}.filter((sel) => {
