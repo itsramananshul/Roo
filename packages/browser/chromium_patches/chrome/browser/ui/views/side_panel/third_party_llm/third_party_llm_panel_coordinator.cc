@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..dac8088ce03ec0a11ea36bb12191b81968a92589
+index 0000000000000000000000000000000000000000..cc9f05c6f2d86ca23421198e952d30e625ad427d
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1651 @@
+@@ -0,0 +1,1661 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -307,7 +307,17 @@ index 0000000000000000000000000000000000000000..dac8088ce03ec0a11ea36bb12191b819
 +
 +  // Reload providers from preferences.
 +  favicon_tasks_.TryCancelAll();
++  const std::vector<LlmProviderInfo> previous = providers_;
 +  LoadProvidersFromPrefs();
++
++  // The last pages are remembered by position in the list. Forget those whose
++  // position now holds another address, or the panel would show one AI's name
++  // above another AI's page.
++  std::erase_if(last_urls_, [&](const auto& entry) {
++    const size_t index = entry.first;
++    return index >= previous.size() || index >= providers_.size() ||
++           previous[index].url != providers_[index].url;
++  });
 +
 +  // If provider list size changed, reset to first provider for safety
 +  // This handles providers being added/removed while panel was closed
