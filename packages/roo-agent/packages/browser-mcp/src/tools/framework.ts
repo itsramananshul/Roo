@@ -185,7 +185,7 @@ export function throwIfAborted(signal?: AbortSignal): void {
 }
 
 /** Races tool work against cancellation, including CDP calls that do not accept AbortSignal. */
-async function abortable<T>(
+export async function abortable<T>(
   operation: Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {

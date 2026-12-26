@@ -1,6 +1,11 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { type CallBudget, startCallBudget } from '../call-budget'
-import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import {
+  abortable,
+  abortableDelay,
+  type ToolContext,
+  throwIfAborted,
+} from '../framework'
 import { guardedFetch, readText } from '../stall-guard'
 import { pageFetch, waitForSettle } from '../web-read/page-access'
 import {
@@ -460,22 +465,32 @@ async function recordAudio(input: {
     limit = Math.min(limit, from + Math.max(5, wallSeconds) * speed)
   }
 
-  const started = await evalPage<RecordStartResult>(
-    session,
-    startRecordingExpression({
-      index: player.index,
-      from,
-      speed,
-      sampleRate,
-    }),
-    { userGesture: true },
-  )
-  if (!started.ok) {
-    throw new Error(`cannot record the audio: ${started.error}`)
-  }
+  throwIfAborted(ctx.signal)
+  let started: RecordStartResult | undefined
   let reached = from
-  let stopped: RecordStopResult
+  let stopped: RecordStopResult = {
+    samples: 0,
+    marks: [],
+    peak: 0,
+    restored: false,
+  }
   try {
+    started = await abortable(
+      evalPage<RecordStartResult>(
+        session,
+        startRecordingExpression({
+          index: player.index,
+          from,
+          speed,
+          sampleRate,
+        }),
+        { userGesture: true },
+      ),
+      ctx.signal,
+    )
+    if (!started.ok) {
+      throw new Error(`cannot record the audio: ${started.error}`)
+    }
     let lastTime = -1
     let lastMove = Date.now()
     for (;;) {
@@ -503,11 +518,17 @@ async function recordAudio(input: {
       }
     }
   } finally {
-    stopped = await evalPage<RecordStopResult>(
-      session,
-      stopRecordingExpression(),
-      { userGesture: true },
-    ).catch(() => ({ samples: 0, marks: [], peak: 0, restored: false }))
+    // A start that failed has put the player back itself.
+    if (started?.ok !== false) {
+      const stopping = evalPage<RecordStopResult>(
+        session,
+        stopRecordingExpression(),
+        { userGesture: true },
+      ).catch(() => stopped)
+      // After Stop the page puts the player back without anyone waiting: a
+      // stalled one takes long, and a hidden copy has to be closed now.
+      if (!ctx.signal?.aborted) stopped = await stopping
+    }
   }
   if (!stopped.restored) {
     notes.push(
