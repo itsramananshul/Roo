@@ -8,6 +8,7 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProbeRequest } from 'acp-probe'
+import { anyErrorLog } from '../../../../src/lib/agents/acp/start-failure'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 
 interface CapturedCall {
@@ -555,6 +556,24 @@ describe('probeAcpAgent — normalisation', () => {
     })
     const out = await probeAcpAgent({ type: 'custom', command: 'x' })
     expect(out.error?.message).toStartWith('The agent was not found')
+  })
+
+  it('has what an agent said kept out of the log, answered or thrown', async () => {
+    const log = (key: string) =>
+      JSON.stringify(anyErrorLog(new Error(`Not probed: ${key}`)))
+    const answered = 'fake-answered-0123456789'
+    const thrown = 'fake-thrown-0123456789'
+    expect(log(answered) + log(thrown)).toContain(answered)
+    nextResult = baseProbeResult({
+      error: { code: 'x', message: 'no', acpError: { data: { answered } } },
+    })
+    await probeAcpAgent({ type: 'claude' })
+    runChild = async () => {
+      throw new Error(`bad key ${thrown}`)
+    }
+    await expect(probeAcpAgent({ type: 'claude' })).rejects.toThrow('bad key')
+    expect(log(answered)).not.toContain(answered)
+    expect(log(thrown)).not.toContain(thrown)
   })
 })
 
