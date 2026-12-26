@@ -7,8 +7,9 @@ The pill under the composer sets how much the agent may do in this conversation.
 is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
 asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
 in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages, or
-[runs a script of its own](#the-agents-own-scripts). In **Manual**, the agent also asks in the chat
-before it changes anything.
+[runs a script of its own](#the-agents-own-scripts), and on Windows before it
+[runs code](#running-code-on-windows). In **Manual**, the agent also asks in the chat before it
+changes anything.
 
 Each chat keeps its own mode, also after you close the panel or restart Roo, and a new chat
 starts in the mode you picked last. If you change the mode while the agent works, the step it
@@ -36,7 +37,8 @@ For a **native model agent** (a provider you added in Roo):
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
 | Workspace folder: read, list, find, grep | Yes | Yes | Yes |
 | Workspace folder: write, edit, shell | Yes | No | Yes; only after your go-ahead |
-| Compute tools (`python`, `code_check`, `plot`) | Yes | Yes | Yes |
+| Compute tools (`python`, `code_check`, `plot`) on macOS, where they are confined | Yes | Yes | Yes |
+| The same tools on Windows, where they are not confined | Yes | Only after you say yes | Only after you say yes |
 | Sandbox file tools reach outside the sandbox (absolute and `~` paths) | Yes | No | No |
 | `sandbox_exec` shell | Yes, unconfined | No | No |
 
@@ -129,6 +131,13 @@ page need no question, because a page cannot reach your computer.
 
 Programs you connect to Roo's MCP server yourself have no access mode, so Roo does not ask for
 them.
+
+## Running code on Windows
+
+On macOS the compute tools run confined: no network, and writes only in the conversation's
+workspace. On Windows they run with your account's permissions. So on Windows, in **Auto** and
+**Manual**, Roo shows a question in the chat before the agent runs its first code. One yes covers
+the rest of that run, and so does a no. In **Full access** nothing is asked.
 
 ## What "Manual" means
 

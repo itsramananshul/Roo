@@ -9,7 +9,9 @@
  * long python cell hands back with a "wait" continuation. Unleased MCP
  * clients have no conversation; their workspace tools run in one stable
  * workspace of their own (MCP_CLIENT_WORKSPACE_ID), with the same
- * confinement and network policy as a conversation's.
+ * confinement and network policy as a conversation's. Where code is not
+ * confined, conversations outside Full access ask the user first
+ * (code-approval.ts).
  */
 
 import {
@@ -21,6 +23,7 @@ import type {
   ServerToolFactory,
   ServerToolScope,
 } from '../../api/services/mcp/server-tools'
+import { type CodeApproval, codeApproval } from './code-approval'
 import type { ComputeToolResult } from './result'
 import { COMPUTE_TOOLS, type ComputeToolSpec } from './tools'
 
@@ -45,7 +48,10 @@ export function toMcpResult(output: ComputeToolResult): ToolResult {
  */
 export const MCP_CLIENT_WORKSPACE_ID = 'mcp-client'
 
-function factoryFor(spec: ComputeToolSpec): ServerToolFactory {
+function factoryFor(
+  spec: ComputeToolSpec,
+  approval: CodeApproval,
+): ServerToolFactory {
   return (scope: ServerToolScope): ToolDefinition | undefined => {
     const conversationId = spec.needsWorkspace
       ? (scope.conversationId ?? MCP_CLIENT_WORKSPACE_ID)
@@ -60,20 +66,28 @@ function factoryFor(spec: ComputeToolSpec): ServerToolFactory {
         destructiveHint: false,
         openWorldHint: spec.openWorld,
       },
-      handler: async (args, ctx) =>
-        toMcpResult(
-          await spec.run(args, {
-            conversationId,
-            // Read lazily: chat-service refreshes the lease's mode every turn.
-            fullAccess: scope.getAccessMode?.() === 'full',
-            signal: ctx.signal,
-            callBudgetMs: ctx.callBudgetMs,
-          }),
-        ),
+      handler: async (args, ctx) => {
+        // Read lazily: chat-service refreshes the lease's mode every turn.
+        const accessMode = scope.getAccessMode?.()
+        return toMcpResult(
+          await approval.run(
+            { tool: spec.name, args, accessMode },
+            {
+              conversationId,
+              fullAccess: accessMode === 'full',
+              signal: ctx.signal,
+              callBudgetMs: ctx.callBudgetMs,
+            },
+            (approved) => spec.run(args, approved),
+          ),
+        )
+      },
     })
   }
 }
 
-export function computeServerToolFactories(): ServerToolFactory[] {
-  return COMPUTE_TOOLS.map(factoryFor)
+export function computeServerToolFactories(
+  approval: CodeApproval = codeApproval,
+): ServerToolFactory[] {
+  return COMPUTE_TOOLS.map((spec) => factoryFor(spec, approval))
 }

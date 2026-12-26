@@ -1,0 +1,144 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import {
+  type AskUserBroker,
+  type AskUserResponse,
+  askUserBroker,
+} from '../../lib/ask-user/ask-user-broker'
+import { sandboxConfinementSupported } from './confine'
+import { type ComputeContext, type ComputeToolResult, fail } from './result'
+
+/**
+ * The question before `python`, `code_check` and `plot` run code on a
+ * platform that cannot confine it (confine.ts is macOS-only), where the code
+ * can do whatever the user can. In Auto and Manual mode:
+ *
+ *   tool call -> CodeApproval.run
+ *     answered earlier in this run -> go on, or say no
+ *     else -> approval card (the one ask_user and page-access show) -> wait
+ *
+ * One answer covers every calculation until the run ends. Full access and
+ * confined platforms are never asked, and neither are MCP clients without a
+ * conversation: they have no access mode.
+ */
+
+const CODE_TOOLS: ReadonlySet<string> = new Set([
+  'python',
+  'code_check',
+  'plot',
+])
+
+const QUESTION =
+  'May the agent run code on your computer? It runs with your permissions, so it can read and change your files and use the internet. Your answer counts until this task ends.'
+
+type Verdict = { approved: boolean; note?: string }
+
+/** What one conversation's current run has been asked. */
+interface RunAnswer {
+  verdict?: Verdict
+  /** The open question, shared by calls made at the same time. */
+  openId?: string
+}
+
+export interface ApprovalCall {
+  tool: string
+  args: { action?: string }
+  /** Undefined counts as Full access, as everywhere else. */
+  accessMode?: ChatAccessMode
+}
+
+export class CodeApproval {
+  private readonly runs = new Map<string, RunAnswer>()
+  private readonly broker: AskUserBroker
+  private readonly confined: boolean
+  /** Stops listening for the end of runs. */
+  readonly close: () => void
+
+  constructor(options: { broker?: AskUserBroker; confined?: boolean } = {}) {
+    this.broker = options.broker ?? askUserBroker
+    this.confined = options.confined ?? sandboxConfinementSupported()
+    this.close = this.broker.onConversationWithdrawn((conversationId) =>
+      this.runs.delete(conversationId),
+    )
+  }
+
+  /** Runs `work`, after the user's yes when it needs one. */
+  async run(
+    call: ApprovalCall,
+    ctx: ComputeContext,
+    work: (ctx: ComputeContext) => Promise<ComputeToolResult>,
+  ): Promise<ComputeToolResult> {
+    const { conversationId } = ctx
+    if (!conversationId || !this.needsYes(call)) return await work(ctx)
+    const started = Date.now()
+    const refusal = await this.ask(conversationId, ctx)
+    if (refusal) return fail(refusal)
+    if (ctx.callBudgetMs === undefined) return await work(ctx)
+    // The client's clock also ran while the user was thinking.
+    const callBudgetMs = Math.max(1, ctx.callBudgetMs - (Date.now() - started))
+    return await work({ ...ctx, callBudgetMs })
+  }
+
+  private needsYes({ tool, args, accessMode = 'full' }: ApprovalCall): boolean {
+    if (this.confined || accessMode === 'full') return false
+    if (!CODE_TOOLS.has(tool)) return false
+    // These two only collect or end what an approved call started.
+    return args.action !== 'wait' && args.action !== 'restart'
+  }
+
+  /** Undefined after a yes; otherwise what to tell the agent. */
+  private async ask(
+    conversationId: string,
+    { signal, callBudgetMs }: ComputeContext,
+  ): Promise<string | undefined> {
+    const run = this.runs.get(conversationId) ?? {}
+    this.runs.set(conversationId, run)
+    if (run.verdict) return refusalFor(run.verdict)
+
+    run.openId ??= this.broker.register(
+      { conversationId, kind: 'approval', question: QUESTION },
+      Date.now(),
+      {
+        onAnswered: (response) => {
+          run.openId = undefined
+          run.verdict = verdictOf(response)
+        },
+        onWithdrawn: () => {
+          run.openId = undefined
+        },
+      },
+    ).id
+    const id = run.openId
+    try {
+      const result = await this.broker.wait(id, {
+        signal,
+        budgetMs: callBudgetMs,
+      })
+      if (result.status === 'answered') {
+        return refusalFor(verdictOf(result.response))
+      }
+    } catch {
+      return 'The question whether you may run code was closed without an answer, so nothing ran.'
+    }
+    return `Nothing ran yet: Roo is asking the user whether you may run code on their computer, and they have not answered. Call ask_user_wait with id "${id}" now to keep waiting, and repeat this call only if they approve.`
+  }
+}
+
+function verdictOf(response: AskUserResponse): Verdict {
+  return response.kind === 'approval'
+    ? { approved: response.approved, note: response.note }
+    : { approved: false }
+}
+
+function refusalFor({ approved, note }: Verdict): string | undefined {
+  if (approved) return undefined
+  return `The user said no to running code on their computer, so nothing ran. Do not try to run it another way or ask again; continue without it, or say what you could not do.${note ? ` Their note: ${note}` : ''}`
+}
+
+/** The process-wide approval shared by the native and the MCP tools. */
+export const codeApproval = new CodeApproval()

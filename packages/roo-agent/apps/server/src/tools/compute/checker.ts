@@ -153,7 +153,16 @@ export const codeCheckInput = z
 
 export type CodeCheckInput = z.infer<typeof codeCheckInput>
 
-export const CODE_CHECK_DESCRIPTION = `Check code against test cases before submitting or presenting it: runs the solution once per test and reports PASS/FAIL per case with expected vs actual output, the error for crashes, and the time and peak memory used. Languages: python (Roo's managed Python with numpy/scipy/sympy/pandas), javascript and typescript (Bun), c and cpp (clang, when Apple's command line tools are installed), java (only when a JDK is installed); a missing toolchain is reported, not guessed around. Tests are either stdin/expected_stdout pairs, or for Python and JavaScript/TypeScript function calls (\`function\` plus args/expected per test, compared as JSON). Each test runs confined (no network, writes only to a scratch folder in the workspace) with a time limit (default ${DEFAULT_TIME_MS} ms) and memory limit (default ${DEFAULT_MEMORY_MB} MB), so infinite loops fail the test instead of hanging.`
+export function codeCheckDescription(confined: boolean): string {
+  const limits = confined
+    ? 'Each test runs confined (no network, writes only to a scratch folder in the workspace)'
+    : "Each test runs in a scratch folder in the workspace but is not confined on this computer: the code has the user's own permissions, and outside Full access Roo asks the user once per task before it runs code. Every test has its own process,"
+  return `Check code against test cases before submitting or presenting it: runs the solution once per test and reports PASS/FAIL per case with expected vs actual output, the error for crashes, and the time and peak memory used. Languages: python (Roo's managed Python with numpy/scipy/sympy/pandas), javascript and typescript (Bun), c and cpp (clang, when Apple's command line tools are installed), java (only when a JDK is installed); a missing toolchain is reported, not guessed around. Tests are either stdin/expected_stdout pairs, or for Python and JavaScript/TypeScript function calls (\`function\` plus args/expected per test, compared as JSON). ${limits} with a time limit (default ${DEFAULT_TIME_MS} ms) and memory limit (default ${DEFAULT_MEMORY_MB} MB), so infinite loops fail the test instead of hanging.`
+}
+
+export const CODE_CHECK_DESCRIPTION = codeCheckDescription(
+  sandboxConfinementSupported(),
+)
 
 /** Runs the user's module, calls the target, prints the JSON result after the marker. */
 const PYTHON_HARNESS = String.raw`

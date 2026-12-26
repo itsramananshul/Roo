@@ -77,7 +77,7 @@ export const SERVER_TOOL_FACTORIES: ServerToolFactory[] = [
   createAskUserWaitToolFactory(),
   // Native macOS apps for ACP agents; Full access on macOS only
   createMacAppsToolFactory(),
-  // python, code_check, math, plot, cite (tools/compute; confined, every mode)
+  // python, code_check, math, plot, cite (tools/compute; every mode, confined on macOS)
   ...computeServerToolFactories(),
   // Save/restore a site's cookies and storage, encrypted (lib/vault)
   createStorageStateToolFactory(),
