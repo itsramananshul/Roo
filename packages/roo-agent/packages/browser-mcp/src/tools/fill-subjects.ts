@@ -5,7 +5,12 @@
  * not end up in the own fields.
  */
 
-import { conceptFromText, normalizeLabel } from './fill-concepts'
+import {
+  type Concept,
+  conceptFromText,
+  isCompanyDetail,
+  normalizeLabel,
+} from './fill-concepts'
 
 /** One person or thing, with every name it may go by: a "spouse" may be the "wife". */
 type Subject = readonly string[]
@@ -26,6 +31,8 @@ export interface About {
 /** Roles whose word also names a form the person fills in: "Partner registration". */
 const OWN_FORM =
   '(?! (?:forms?|sign ?up|register|registration|application|portal|request|enquiry|inquiry|program|programme|account|login|onboarding)\\b)'
+
+export const COMPANY = 'company'
 
 /** [words, names]. Longer words first; German and French as in the field names. */
 const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
@@ -99,6 +106,11 @@ const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   [`accountants?${OWN_FORM}`, 'accountant'],
   [`(?<!user )agents?${OWN_FORM}`, 'agent'],
   ['pets?|dogs?|haustiere?s?', 'pet'],
+  // Only for a detail of the company ("Company phone"), see counts().
+  [
+    'compan(?:y|ys|ies)|organi[sz]ations?|employers?|firma|(?:business|firm|corporate)(?= (?:website|web site|url|home ?page)\\b)',
+    COMPANY,
+  ],
 ]
 
 const THINGS: ReadonlyArray<readonly [string, ...string[]]> = [
@@ -167,7 +179,7 @@ function counts(
   start: number,
   word: string,
   mustOwn: boolean,
-  asked: { concept: string; phrase: string },
+  asked: { concept: Concept; phrase: string },
 ): boolean {
   // "date of birth" is about nobody else; "city of birth" is another city.
   if (` ${asked.phrase} `.includes(` ${word} `)) return false
@@ -215,8 +227,10 @@ export function aboutOf(raw: string, path = false): About {
     const word = match[0]
     const index = match.slice(1).findIndex((group) => group !== undefined)
     const isThing = index >= PEOPLE.length
-    if (phrase && !counts(text, start, word, isThing && !path, phrase)) continue
     const names = SOURCES[index].slice(1)
+    if (phrase && names[0] === COMPANY && !isCompanyDetail(phrase.concept))
+      continue
+    if (phrase && !counts(text, start, word, isThing && !path, phrase)) continue
     const subject = names[0] ? names : [word.replace(/s$/, '')]
     const list = isThing ? things : people
     const either =
@@ -263,6 +277,20 @@ interface FieldTexts {
   section: string
 }
 
+/** Whether the section is only headed "Company details", "Your employer". */
+export function isCompany(field: Pick<FieldTexts, 'section'>): boolean {
+  return (
+    conceptFromText(field.section)?.concept === 'organization' &&
+    subjectText(field.section)
+      .replace(
+        /\b(?:compan(?:y|ys|ies)|organi[sz]ations?|employers?|firma|name|current|or)\b/g,
+        ' ',
+      )
+      .replace(FILLER, ' ')
+      .trim() === ''
+  )
+}
+
 export interface FieldAbout extends About {
   /** The number came from the field's name or id, which may count from 0. */
   coded?: boolean
@@ -275,12 +303,20 @@ export function fieldAbout(field: FieldTexts): FieldAbout {
   const code = codes.find((item) => item.people.length > 0)
   const own = label.people.length > 0 ? label : code
   const section = aboutOf(field.section)
+  const asked = conceptFromText(field.label)?.concept
   const people = [...(own?.people ?? [])]
   for (const subject of section.people) {
     if (people.length > 0 && subject.every((name) => ROLES.includes(name)))
       continue
     if (!people.some((item) => overlaps(item, subject))) people.push(subject)
   }
+  if (
+    people.length === 0 &&
+    asked &&
+    isCompanyDetail(asked) &&
+    isCompany(field)
+  )
+    people.push([COMPANY])
   // Things: only when the label says so, or the section or name says nothing
   // else ("School details", "event_name"). A whole form may be headed
   // "School application".

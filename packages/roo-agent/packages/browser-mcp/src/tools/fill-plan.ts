@@ -30,8 +30,10 @@ import { type NumberStyle, numberStyleOf } from './fill-numbers'
 import {
   type About,
   aboutOf,
+  COMPANY,
   type FieldAbout,
   fieldsAbout,
+  isCompany,
   isNameLike,
   sameSubject,
 } from './fill-subjects'
@@ -348,6 +350,17 @@ function labelledFacts(
   }
 }
 
+/** "Referee email: ..." or "Company phone: ...", also in the middle of a line. */
+function isAboutOthers(line: string): boolean {
+  const words = line.replace(/\S*(?:@|:\/\/|www\.)\S*/g, ' ')
+  // A company in the line ("Ada, phone 555, company Acme") proves nothing;
+  // as the label of the line it does.
+  return (
+    aboutOf(words).people.some((item) => !item.includes(COMPANY)) ||
+    aboutOf(words.split(/[:|\t]/)[0]).people.length > 0
+  )
+}
+
 /**
  * Contact details recognised by shape, and a CV's leading name line. Lines
  * about somebody else ("Referee email: ...") are left out.
@@ -358,10 +371,7 @@ function patternFacts(
   add: AddFact,
 ): void {
   const lines = allLines.filter(
-    (line, index) =>
-      parts[index] === undefined &&
-      aboutOf(line.replace(/\S*(?:@|:\/\/|www\.)\S*/g, ' ')).people.length ===
-        0,
+    (line, index) => parts[index] === undefined && !isAboutOthers(line),
   )
   const all = lines.join('\n')
   const email = EMAIL.exec(all)?.[0]
@@ -444,11 +454,11 @@ export function factsFromText(text: string): Fact[] {
 export function factConcept(key: string): Concept | undefined {
   const auto = conceptFromAutocomplete(key)
   if (auto && /^[a-z0-9-]+$/.test(key.trim())) return auto
-  const leaf = key.split('.').pop() ?? key
-  return (
-    conceptFromText(leaf)?.concept ??
-    conceptFromText(key.replace(/\./g, ' '))?.concept
-  )
+  const leaf = conceptFromText(key.split('.').pop() ?? key)?.concept
+  const whole = conceptFromText(key.replace(/\./g, ' '))?.concept
+  // "company.name" is the company's name.
+  if (leaf === 'name' && whole === 'organization') return whole
+  return leaf ?? whole
 }
 
 /** Whether a fact is about the person filling the form. */
@@ -631,6 +641,17 @@ export function fieldConcept(field: FormField): FieldConcept | undefined {
     }
   }
 
+  // "Name" under "Company details", or in a box called "company_name".
+  if (
+    normalizeLabel(field.label) === 'name' &&
+    (isCompany(field) ||
+      [field.name, field.htmlId].some(
+        (text) => conceptFromText(text)?.concept === 'organization',
+      ))
+  ) {
+    return { concept: 'organization', confidence: 0.85, via: 'company name' }
+  }
+
   const sources: Array<[string, number, string]> = [
     [field.label, 0.92, 'label'],
     [field.name, 0.85, 'name'],
@@ -715,13 +736,22 @@ function findFact(
   const candidates = facts.filter((fact) =>
     sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
   )
+  // "Name" can ask for a person's or a company's name; so can "company.name".
+  const otherName = (fact: Fact) => {
+    const kinds = [concept?.concept, factConcept(fact.key)]
+    return kinds.includes('name') && kinds.includes('organization')
+  }
   const direct =
     facts.find(
       (fact) =>
         labels.includes(normalizeLabel(fact.key)) &&
+        !otherName(fact) &&
         // Read like the label it equals, not like a path.
         sameSubject(about, aboutOf(fact.key), true),
-    ) ?? candidates.find((fact) => labels.includes(normalizeLabel(leaf(fact))))
+    ) ??
+    candidates.find(
+      (fact) => labels.includes(normalizeLabel(leaf(fact))) && !otherName(fact),
+    )
   if (direct) {
     return { fact: direct, confidence: 0.95, concept: concept?.concept }
   }

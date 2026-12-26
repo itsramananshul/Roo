@@ -746,3 +746,94 @@ Prof Barbara Liskov, phone +1 555 000 2222`
     ])
   })
 })
+
+describe('details of the company', () => {
+  const value = (
+    item: Partial<FormField>,
+    data: Record<string, unknown> | string,
+  ) =>
+    buildFillPlan(
+      [field(item)],
+      typeof data === 'string' ? factsFromText(data) : factsFromData(data),
+    ).entries[0].value
+  const me = {
+    company: 'Acme Ltd',
+    website: 'https://ada.dev',
+    portfolio: 'https://ada.dev/work',
+    email: 'ada@ada.dev',
+    phone: '+1 555 123 4567',
+    address: '12 Hill Street',
+    city: 'London',
+  }
+
+  it("get neither the company's name nor the person's own details", () => {
+    for (const label of [
+      'Company website',
+      "Company's website",
+      'Company URL',
+      'Organization website',
+      'Organisation website',
+      'Employer website',
+      'Business website',
+      'Website of your company',
+      'Company phone',
+      'Company address',
+      'Company email',
+      'City of your employer',
+      'Company size',
+      'Company registration number',
+    ]) {
+      expect([label, value({ label }, me)]).toEqual([label, undefined])
+    }
+    for (const item of [
+      { label: 'Company website', inputType: 'url' },
+      { label: 'Website', name: 'company_website' },
+      { label: 'Website', section: 'Company details' },
+    ]) {
+      expect([item, value(item, me)]).toEqual([item, undefined])
+    }
+  })
+
+  it('get the facts about the company, which stay out of the own fields', () => {
+    const data = {
+      company: { name: 'Acme Ltd', website: 'https://acme.test', phone: '123' },
+    }
+    const site = 'https://acme.test'
+    expect(value({ label: 'Company website' }, data)).toBe(site)
+    expect(value({ label: 'Website of your employer' }, data)).toBe(site)
+    expect(value({ label: 'Organisation URL' }, { companyWebsite: site })).toBe(
+      site,
+    )
+    expect(value({ label: 'Company phone' }, data)).toBe('123')
+    expect(value({ label: 'Company' }, data)).toBe('Acme Ltd')
+    for (const label of ['Name', 'Website', 'Phone']) {
+      expect([label, value({ label }, data)]).toEqual([label, undefined])
+    }
+    expect(
+      value({ label: 'Phone' }, 'Company phone: +1 555 000 1111'),
+    ).toBeUndefined()
+    expect(
+      value({ label: 'Phone' }, 'Company: Acme, phone +1 555 123 4567'),
+    ).toBe('+1 555 123 4567')
+  })
+
+  it('leave the company name where it was', () => {
+    for (const item of [
+      { label: 'Company' },
+      { label: 'Company name' },
+      { label: 'Current or most recent employer' },
+      { label: 'Name of your organisation' },
+      { label: 'Company you work for' },
+      { label: 'Company name (as on your website)' },
+      { label: 'Name', name: 'company_name' },
+      { label: 'Name', section: 'Company details' },
+    ]) {
+      expect([item, value(item, { name: 'Ada', ...me })]).toEqual([
+        item,
+        'Acme Ltd',
+      ])
+    }
+    expect(value({ label: 'Personal website' }, me)).toBe('https://ada.dev')
+    expect(value({ label: 'Work email' }, me)).toBe('ada@ada.dev')
+  })
+})
