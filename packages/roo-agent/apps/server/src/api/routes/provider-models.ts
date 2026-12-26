@@ -86,7 +86,7 @@ export function createProviderModelRoutes(
           selectedModelId: row.modelId ?? null,
           selectedModelListed:
             known.modelIds && row.modelId
-              ? known.modelIds.includes(row.modelId)
+              ? isModelListed(row.type, row.modelId, known.modelIds)
               : null,
         })
       }
