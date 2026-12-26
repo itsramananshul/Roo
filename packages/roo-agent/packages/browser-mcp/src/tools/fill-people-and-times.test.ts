@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { parseHTML } from 'linkedom'
 import { FIND_OPTION_SOURCE } from './fill-form-page'
-import { matchOption } from './fill-values'
+import { matchOption, parseDate } from './fill-values'
 
 describe('a nationality in a list of countries', () => {
   const countries = [
@@ -42,5 +42,32 @@ describe('a nationality in a list of countries', () => {
     const trigger = document.querySelector('button')
     expect(find.call(trigger, 'American', true)).toBeNull()
     expect(find.call(trigger, 'American Samoa', true)).not.toBeNull()
+  })
+})
+
+describe('the time of day after a date', () => {
+  it('keeps am and pm', () => {
+    for (const [text, time] of [
+      ['12 March 2026 3:30 PM', '15:30'],
+      ['12 March 2026 at 3.30 p.m.', '15:30'],
+      ['March 12, 2026 12:05 am', '00:05'],
+      ['2026-03-12 12:05:00 PM', '12:05'],
+      ['1.2.2026 9 pm', '21:00'],
+      ['12 March 2026, 3:30 - 4:30 PM', '15:30'],
+      ['12 March 2026, 11:30 to 1 PM', '11:30'],
+      ['12 March 2026, 9:00 am - 5:00 pm', '09:00'],
+    ])
+      expect([text, parseDate(text)?.time]).toEqual([text, time])
+  })
+
+  it('reads a 24-hour time as before', () => {
+    for (const [text, time] of [
+      ['2026-03-12T15:30:00Z', '15:30'],
+      ['12 March 2026 9:05', '09:05'],
+      ['12 March 2026 15:30 PM', '15:30'],
+      ['12 March 2026 9:30 a meeting', '09:30'],
+      ['12 March 2026 in room 3', undefined],
+    ])
+      expect([text, parseDate(text as string)?.time]).toEqual([text, time])
   })
 })
