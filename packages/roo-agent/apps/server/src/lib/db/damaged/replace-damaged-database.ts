@@ -33,6 +33,7 @@ import {
   isDamaged,
   isDamageError,
   isEmptied,
+  isRefused,
   looksDamaged,
   mayComeFromDamage,
   openForReading,
@@ -119,7 +120,7 @@ export function replaceIfDamaged(
     // Removed before the check: if checking a huge file is cut off, the next
     // start must open normally instead of trying the same again.
     rmSync(files.suspicion, { force: true })
-    return replaceNow({ ...options, dbPath })
+    return replaceNow({ ...options, dbPath }, openingError)
   } catch (error) {
     if (existsSync(files.plan)) {
       throw new Error(
@@ -242,13 +243,15 @@ function workFiles(dbPath: string) {
 }
 
 /** True when the database was damaged and a new one is in its place. */
-function replaceNow(options: ReplaceOptions): boolean {
+function replaceNow(options: ReplaceOptions, openingError: unknown): boolean {
   const { dbPath } = options
   const files = workFiles(dbPath)
   const emptied = isEmptied(dbPath, options.usedBefore)
   const before = fingerprint(dbPath)
+  const newest = options.migrationTimes.at(-1) ?? 0
   try {
-    if (!emptied && !isDamaged(dbPath)) {
+    const isCertain = emptied || isRefused(dbPath, openingError, newest)
+    if (!isCertain && !isDamaged(dbPath, newest)) {
       logger.warn('The database was checked and is fine')
       return false
     }
@@ -257,7 +260,7 @@ function replaceNow(options: ReplaceOptions): boolean {
     copyDatabase(dbPath, before)
     // Judged again away from other programs, which could have been writing.
     if (fingerprint(dbPath) !== before) throw new InUseError()
-    if (!emptied && !isDamaged(files.copy)) {
+    if (!isCertain && !isDamaged(files.copy, newest)) {
       logger.warn('The database looked damaged but is fine; left as it is')
       return false
     }
@@ -321,7 +324,7 @@ function fillNewDatabase(
     target.close()
     // As private as the old one; its log gets the same from SQLite.
     chmodSync(fresh, statSync(options.dbPath).mode)
-    if (isDamaged(fresh)) {
+    if (isDamaged(fresh, options.migrationTimes.at(-1) ?? 0)) {
       throw new Error('The new database could not be written correctly.')
     }
     return result

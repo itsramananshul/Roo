@@ -34,8 +34,8 @@ import {
   type TableColumn,
 } from './page-reader'
 import {
+  columnsOf,
   recognise,
-  storedColumns,
   type TargetTable,
   targetTables,
 } from './salvage-tables'
@@ -121,10 +121,20 @@ class Salvage {
     const { reader, schema, target, otherLayout } = options
     this.tables = targetTables(target, otherLayout)
     this.complete = !reader.losesTransactions
-    const stored = schema.entries.filter((entry) => entry.rootPage > 0)
     // Only search indexes have tables without row numbers.
     const isTable = ({ type, sql }: SchemaEntry) =>
       type === 'table' && !/WITHOUT ROWID/i.test(sql)
+    // The new database has every table there was. Another name is a broken one,
+    // and the pages of that table are read like others no table leads to.
+    const names = new Set(this.tables.map(({ name }) => name))
+    const stored = schema.entries
+      .filter((entry) => entry.rootPage > 0)
+      .filter(
+        (entry) =>
+          !isTable(entry) ||
+          names.has(entry.name) ||
+          entry.name.startsWith('sqlite_'),
+      )
     this.trees = new Map(
       stored
         .filter(isTable)
@@ -329,7 +339,7 @@ class Salvage {
   private keepTree(table: TargetTable, shown: ShownRows): void {
     const { reader, schema, patience } = this.options
     const entry = schema.entries.find((item) => item.name === table.name)
-    const columns = (entry && storedColumns(entry.sql)) ?? table.layouts[0]
+    const columns = columnsOf(table, entry?.sql ?? '')
     const leaves = this.trees.get(table.name)?.leaves ?? []
     const met = new Set<number>()
     const twice = new Set<number>()

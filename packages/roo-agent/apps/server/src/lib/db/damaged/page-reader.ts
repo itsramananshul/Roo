@@ -621,10 +621,17 @@ function attempt<T>(read: () => T, otherwise: T): T {
 function schemaEntry(row: CellValue[] | null): SchemaEntry | null {
   if (row?.length !== 5) return null
   const [type, name, table, rootPage, sql] = row
+  if (typeof rootPage !== 'number') return null
+  if (sql !== null && typeof sql !== 'string') return null
+  // A table's name is there three times; two that agree beat a broken one.
+  const [, defined] =
+    /^CREATE (?:VIRTUAL )?TABLE ["'`[]?(\w+)/i.exec(sql ?? '') ?? []
+  if (defined && (defined === name || defined === table)) {
+    return { type: 'table', name: defined, rootPage, sql: sql ?? '' }
+  }
   if (typeof type !== 'string' || typeof name !== 'string') return null
   if (!['table', 'index', 'trigger', 'view'].includes(type)) return null
-  if (typeof table !== 'string' || typeof rootPage !== 'number') return null
-  if (sql !== null && typeof sql !== 'string') return null
+  if (typeof table !== 'string') return null
   return { type, name, rootPage, sql: sql ?? '' }
 }
 

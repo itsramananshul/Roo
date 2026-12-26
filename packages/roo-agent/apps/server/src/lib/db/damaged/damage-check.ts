@@ -90,17 +90,40 @@ export function looksDamaged(dbPath: string): boolean {
   }
 }
 
-/** SQLite's own full check. Reads the whole file, so only on suspicion. */
-export function isDamaged(dbPath: string): boolean {
+/**
+ * SQLite's own full check. Reads the whole file, so only on suspicion.
+ * `newestMigration` is when the last migration this Roo knows was made.
+ */
+export function isDamaged(dbPath: string, newestMigration: number): boolean {
   try {
     return withDatabase(dbPath, (sqlite) =>
       findsDamage(sqlite, 'integrity_check(100)'),
     )
   } catch (error) {
-    if (isDamageError(error)) return !isFromNewerVersion(dbPath, error)
+    if (isDamageError(error)) {
+      return !isFromNewerVersion(dbPath, error, newestMigration)
+    }
     if (isBrokenSearchIndex(error)) return true
     throw error
   }
+}
+
+/**
+ * True when SQLite refused to open the file because its table definitions
+ * contradict each other. It does so only when it may write, so the full check,
+ * which only reads, can still call such a file fine.
+ */
+export function isRefused(
+  dbPath: string,
+  openingError: unknown,
+  newestMigration: number,
+): boolean {
+  return (
+    isDamageError(openingError) &&
+    openingError instanceof Error &&
+    openingError.message.startsWith('malformed database schema') &&
+    !isFromNewerVersion(dbPath, openingError, newestMigration)
+  )
 }
 
 /**
@@ -158,13 +181,17 @@ export function openForReading(dbPath: string): Database {
 }
 
 /** SQLite calls some things damage that a newer SQLite would understand. */
-function isFromNewerVersion(dbPath: string, error: unknown): boolean {
+function isFromNewerVersion(
+  dbPath: string,
+  error: unknown,
+  newestMigration: number,
+): boolean {
   if (hasNewerFormat(dbPath)) return true
   const message = error instanceof Error ? error.message : ''
   // Without a reason, or with a table that is not there, it is not about words
   // this version does not know: the list contradicts itself.
   const isUnknown = /^malformed database schema \(.*\) - (?!no such table)/
-  return isUnknown.test(message) && schemaIsText(dbPath)
+  return isUnknown.test(message) && mayHaveNewerSchema(dbPath, newestMigration)
 }
 
 function hasNewerFormat(dbPath: string): boolean {
@@ -183,17 +210,31 @@ function hasNewerFormat(dbPath: string): boolean {
   )
 }
 
-/** True when every table definition is readable, ordinary text. */
-function schemaIsText(dbPath: string): boolean {
+/**
+ * A newer Roo changes tables only with a migration, and lists it in the file.
+ * So words this version does not know are damage when the list can be read and
+ * has nothing newer. Without the list, the definitions must at least be text.
+ */
+function mayHaveNewerSchema(dbPath: string, newestMigration: number): boolean {
   const reader = new PageReader(dbPath, USUAL_LAYOUT)
   try {
     const schema = reader.readSchema()
-    return (
-      schema.whole &&
-      schema.entries.every(({ sql }) =>
-        /^(CREATE [\t\n\r -~\u00a0-\uffff]*)?$/.test(sql),
-      )
+    const isText = schema.entries.every(({ sql }) =>
+      /^(CREATE [\t\n\r -~\u00a0-\uffff]*)?$/.test(sql),
     )
+    if (!schema.whole || !isText) return false
+    const list = schema.entries.find(
+      ({ name }) => name === '__drizzle_migrations',
+    )
+    if (!list) return true
+    const { leaves, whole } = reader.tablePages(list.rootPage)
+    const times = leaves
+      .flatMap((leaf) => [...reader.rows(leaf)])
+      .map((row) => row.read()?.[2])
+    const areKnown = times.every(
+      (time) => typeof time === 'number' && time <= newestMigration,
+    )
+    return !whole || times.length === 0 || !areKnown
   } finally {
     reader.close()
   }
