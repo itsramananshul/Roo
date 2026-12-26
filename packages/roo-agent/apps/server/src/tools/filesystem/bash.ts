@@ -73,7 +73,7 @@ export function createBashTool(cwd: string): Tool {
         .optional()
         .describe(`Timeout in seconds (default: ${DEFAULT_BASH_TIMEOUT})`),
     }),
-    execute: (params) =>
+    execute: (params, options) =>
       runFilesystemTool(TOOL_NAME, async () => {
         const shell = shellInvocation(params.command)
         const timeoutMs = (params.timeout || DEFAULT_BASH_TIMEOUT) * 1000
@@ -88,6 +88,13 @@ export function createBashTool(cwd: string): Tool {
           windowsVerbatimArguments: shell.windowsVerbatimArguments,
         })
 
+        // The user pressing Stop ends the command too; without this it ran on
+        // to its end or its timeout, unseen.
+        const signal = options?.abortSignal
+        const stop = () => killProcessTree(proc.pid)
+        signal?.addEventListener('abort', stop, { once: true })
+        if (signal?.aborted) stop()
+
         let timedOut = false
         const timer = setTimeout(() => {
           timedOut = true
@@ -101,13 +108,17 @@ export function createBashTool(cwd: string): Tool {
 
         const exitCode = await proc.exited
         clearTimeout(timer)
+        signal?.removeEventListener('abort', stop)
 
-        if (timedOut) {
+        if (timedOut || signal?.aborted) {
           let output = stdoutText
           if (stderrText) output += (output ? '\n' : '') + stderrText
           const truncated = truncateTail(output)
+          const ending = timedOut
+            ? `timed out after ${params.timeout || DEFAULT_BASH_TIMEOUT}s`
+            : 'stopped by the user'
           return {
-            text: `Command timed out after ${params.timeout || DEFAULT_BASH_TIMEOUT}s\n\n${truncated.content}`,
+            text: `Command ${ending}\n\n${truncated.content}`,
             isError: true,
           }
         }

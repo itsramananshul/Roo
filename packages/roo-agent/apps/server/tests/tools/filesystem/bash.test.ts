@@ -154,4 +154,20 @@ describe.skipIf(process.platform === 'win32')('filesystem_bash timeout', () => {
       await rm(dir, { recursive: true, force: true })
     }
   }, 15_000)
+  it('stops the command when the user stops the run', async () => {
+    const stop = new AbortController()
+    const started = Date.now()
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    const running = (createBashTool(tmpdir()) as any).execute(
+      { command: 'echo begun; sleep 6; echo after', timeout: 8 },
+      { abortSignal: stop.signal },
+    )
+    setTimeout(() => stop.abort(), 300)
+    const result = await running
+    expect(Date.now() - started).toBeLessThan(4_000)
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('stopped')
+    expect(result.text).toContain('begun')
+    expect(result.text).not.toContain('after')
+  }, 15_000)
 })
