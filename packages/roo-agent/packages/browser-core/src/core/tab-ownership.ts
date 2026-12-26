@@ -20,6 +20,11 @@
 export interface TabCaller {
   /** Stable owner identity, e.g. `conversation:<id>` or `mcp:<session>`. */
   readonly id: string
+  /**
+   * The session handle this call's reply will give an MCP client that has none
+   * yet. Its claims carry it, so `adopt` can find them once it is passed back.
+   */
+  readonly newHandle?: string
   /** Short human label shown to other agents, e.g. "chat run" or "MCP client". */
   readonly label: string
   /** Chrome tab ids the user handed to this caller for the current turn. */
@@ -39,6 +44,8 @@ export interface TabClaim {
   label: string
   claimedAt: number
   lastUsedAt: number
+  /** Set for a caller that was only just given its handle (TabCaller.newHandle). */
+  handle?: string
   /** Set when the owner gave the tab back; the tab is the user's again. */
   mark?: TabMark
   markedAt?: number
@@ -99,9 +106,23 @@ export class TabOwnership {
       label: caller.label,
       claimedAt: at,
       lastUsedAt: at,
+      ...(caller.newHandle && { handle: caller.newHandle }),
     }
     this.claims.set(tabId, claim)
     return claim
+  }
+
+  /**
+   * Moves the tabs claimed by the call that handed out `handle` to the client
+   * that now identifies itself with it. Without this a client was locked out
+   * of the tab its first call opened, as if another agent had it.
+   */
+  adopt(handle: string, caller: TabCaller): void {
+    for (const claim of this.claims.values()) {
+      if (claim.handle !== handle) continue
+      claim.ownerId = caller.id
+      claim.handle = undefined
+    }
   }
 
   /** True while the owner should still be treated as working in its tabs. */

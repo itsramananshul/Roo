@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { registerBrowserTools } from '@roo/browser-mcp/register'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { createMultiAgentBrowser } from './multi-agent-browser.test-support'
 
 type RegisteredHandler = (
   args: Record<string, unknown>,
@@ -353,5 +354,43 @@ describe('registerBrowserTools', () => {
     expect(result).not.toHaveProperty('structuredContent')
     const meta = (result as { _meta?: Record<string, unknown> })?._meta
     expect(typeof meta?.['roo/session']).toBe('string')
+  })
+
+  it('lets a client that passes its session handle keep the tab of its first call', async () => {
+    const fake = createFakeServer()
+    const browser = createMultiAgentBrowser()
+    registerBrowserTools(
+      fake.server as never,
+      browser.session,
+      {},
+      { sessionIdentity: true },
+    )
+    const call = async (args: Record<string, unknown>) => {
+      const result = await fake.handlers.get('tabs')?.(args)
+      const meta = (result as { _meta?: Record<string, unknown> })._meta
+      return { result, text: textOf(result), handle: meta?.['roo/session'] }
+    }
+    // The first call has no handle yet; its reply carries one.
+    const first = await call({ action: 'new', url: 'https://a.example' })
+    const other = await call({ action: 'new', url: 'https://b.example' })
+    const pageOf = (text: string) => Number(text.match(/page (\d+)/)?.[1])
+
+    const mine = { session: first.handle }
+    expect((await call({ action: 'list', ...mine })).text).toContain(
+      'https://a.example) [owner: yours]',
+    )
+    const closed = await call({
+      action: 'close',
+      page: pageOf(first.text),
+      ...mine,
+    })
+    expect(closed.result?.isError).toBeFalsy()
+    // Another client's first tab stays out of reach.
+    const taken = await call({
+      action: 'close',
+      page: pageOf(other.text),
+      ...mine,
+    })
+    expect(taken.result?.isError).toBe(true)
   })
 })
