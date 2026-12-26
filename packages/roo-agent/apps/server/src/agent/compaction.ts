@@ -20,6 +20,7 @@ import {
   getCurrentTokenCount,
   type StepWithUsage,
 } from './compaction/tokens'
+import { withoutReasoning } from './message-validation'
 
 export type { StepWithUsage }
 export { estimateTokens, estimateTotalTokens, getCurrentTokenCount }
@@ -300,8 +301,14 @@ export function createCompactionPrepareStep(
     // One path: drop binary payloads, then let the SDK prune reasoning and the
     // older tool call/result/approval chunks. Pruning through the SDK is what
     // keeps tool calls paired with their results.
+    // Reasoning goes first, by our own rule: the SDK's would leave replies
+    // pointing at it (see withoutReasoning).
     const compacted = pruneMessages({
-      messages: stripBinaryContent(messages),
+      messages: stripBinaryContent(messages).map((message) =>
+        message.role === 'assistant' && typeof message.content !== 'string'
+          ? { ...message, content: withoutReasoning(message.content) }
+          : message,
+      ),
       reasoning: 'all',
       toolCalls: `before-last-${keepRecent}-messages`,
       emptyMessages: 'remove',
