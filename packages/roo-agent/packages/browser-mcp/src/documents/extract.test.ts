@@ -5,7 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
-import { PDFDocument, PDFName, StandardFonts } from 'pdf-lib'
+import {
+  PDFDocument,
+  PDFName,
+  StandardFonts,
+  setTextRenderingMode,
+} from 'pdf-lib'
 import { parseCsv } from '../tools/fill-plan'
 import { extractDocument, UnsupportedDocumentError } from './extract'
 import { readImageDimensions } from './image'
@@ -85,6 +90,61 @@ async function scannedPdf(
   }
   return await doc.save()
 }
+
+const STAMP =
+  'Case 1:26-cv-01234 Document 5 Filed 01/02/26 Page 1 of 1 PageID 77'
+
+/** A page-sized picture (in strips, if asked) under the given printed text. */
+async function pictureWithText(
+  png: Uint8Array,
+  text: string,
+  { strips = 1, share = 1, hidden = false } = {},
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.create()
+  const font = await doc.embedFont(StandardFonts.Helvetica)
+  const image = await doc.embedPng(png)
+  const page = doc.addPage([612, 792])
+  const height = (792 * share) / strips
+  for (let strip = 0; strip < strips; strip++) {
+    page.drawImage(image, { x: 0, y: strip * height, width: 612, height })
+  }
+  if (hidden) page.pushOperators(setTextRenderingMode(3))
+  page.drawText(text, { x: 40, y: 775, size: 10, font, maxWidth: 540 })
+  return await doc.save()
+}
+
+describe('extractDocument: scans with a printed stamp', () => {
+  const dot = new Uint8Array(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  )
+  const read = async (bytes: Uint8Array) =>
+    await extractDocument({ bytes, name: 'filing.pdf' }, { ocr: false })
+
+  it('sees that a page with a stamp is a scan', async () => {
+    for (const strips of [1, 3, 20]) {
+      const result = await read(await pictureWithText(dot, STAMP, { strips }))
+      expect(result.ocr.status).toBe('unavailable')
+      expect(result.notes[0]).toContain('1 of 1 pages')
+      expect(result.text).toBe(STAMP)
+    }
+  })
+
+  it('leaves pages alone whose text is the content', async () => {
+    const pages = [
+      await pictureWithText(dot, STAMP, { share: 0.3 }),
+      await pictureWithText(dot, STAMP, { hidden: true }),
+      await pictureWithText(dot, 'A long letter on printed paper. '.repeat(20)),
+    ]
+    for (const page of pages) {
+      const result = await read(page)
+      expect(result.ocr.status).toBe('not-needed')
+      expect(result.notes).toEqual([])
+    }
+  })
+})
 
 describe('extractDocument: text formats', () => {
   it('reads a text-layer PDF page by page without OCR', async () => {
@@ -519,6 +579,25 @@ describe.if(isMac)('extractDocument: native OCR on macOS', () => {
     expect(result.ocr.pages).toEqual([1, 2])
     expect(result.text).toContain('--- Page 2 ---')
     expect(result.text.match(/INV-2026-0042/g)?.length).toBe(2)
+  }, 60_000)
+
+  it('reads a scan under its printed stamp', async () => {
+    // Blank lines give the picture the shape of a page.
+    const scan = renderTextPng([
+      '',
+      '',
+      ...lines,
+      'Page 1',
+      ...Array(11).fill(''),
+    ])
+    const pdf = await pictureWithText(scan, STAMP)
+    const result = await extractDocument({ bytes: pdf, name: 'filing.pdf' })
+    expect(result.ocr.status).toBe('used')
+    expect(result.text).toStartWith(STAMP)
+    expect(result.text.match(/Filed/g)?.length).toBe(1)
+    expect(result.text).toMatch(/^Page 1$/m)
+    expect(result.text).toContain('INV-2026-0042')
+    expect(result.text).toContain('$1,234.56')
   }, 60_000)
 
   it('skips OCR when asked and says so', async () => {
