@@ -113,11 +113,11 @@ export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
       '/:id/answer',
       zValidator('param', IdParamSchema),
       // The card and the phone page show `error` as it is, so it must be text.
-      zValidator('json', AnswerSchema, (result, c) => {
-        if (!result.success) {
-          return c.json({ error: result.error.issues[0].message }, 400)
-        }
-      }),
+      zValidator('json', AnswerSchema, (result, c) =>
+        result.success
+          ? undefined
+          : c.json({ error: result.error.issues[0].message }, 400),
+      ),
       (c) => {
         const result = broker.answer(
           c.req.valid('param').id,
