@@ -1008,6 +1008,13 @@ ${REMOTE_STREAM_SCRIPT}
     return null;
   }
 
+  /* ACCESS is listed from the widest mode to the narrowest. */
+  function narrowerAccess(a, b){
+    if (!a || !b) return a || b;
+    for (var i = ACCESS.length - 1; i >= 0; i--) if (ACCESS[i].value === a || ACCESS[i].value === b) return ACCESS[i].value;
+    return a;
+  }
+
   function readJson(key){
     try {
       var value = JSON.parse(storeGet(key) || 'null');
@@ -1516,6 +1523,8 @@ ${REMOTE_STREAM_SCRIPT}
 
   function messageEl(message, live){
     if (message.role === 'user') {
+      // The server's own note that a run went on in another access mode.
+      if (message.metadata && message.metadata.accessModeChanged) return null;
       var text = messageText(message);
       var images = (message.parts || []).filter(isImageFile);
       if (!text && !images.length) return null;
@@ -1743,7 +1752,9 @@ ${REMOTE_STREAM_SCRIPT}
      model it is pinned to, then the agent's sticky model. */
   function applyChoices(conv){
     var choice = savedChoice(S.current);
-    S.access = validAccess(choice.access) || defaultAccess();
+    // The chat may have been given another mode on the computer since; the
+    // narrower of the two is used, so reopening it here never widens it.
+    S.access = narrowerAccess(validAccess(choice.access), validAccess(conv && conv.accessMode)) || defaultAccess();
     var agentId = S.target && S.target.agentId;
     if (!agentId) { S.modelId = undefined; return; }
     if (typeof choice.modelId === 'string' && choice.modelId) S.modelId = choice.modelId;

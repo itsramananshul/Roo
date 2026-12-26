@@ -1,0 +1,278 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { beforeEach, describe, expect, it } from 'bun:test'
+import {
+  browserState,
+  holdReply,
+  mountSession,
+  resetServer,
+  routeRunToPanel,
+  savedConversation,
+  server,
+} from './chat-session.test-harness'
+
+type Mode = 'auto' | 'manual' | 'full'
+
+/** The access modes the scripted server keeps, by conversation. */
+const modes = new Map<string, Mode | null>()
+let refuseMode = false
+/** Runs when a message reaches the server, before it takes the turn's mode. */
+let onTurn = async () => {}
+const scripted = globalThis.fetch
+globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  const request = new Request(input as string, init)
+  const path = new URL(request.url).pathname
+  if (request.method === 'POST' && path === '/chat') {
+    const turn = await request.clone().json()
+    await onTurn()
+    modes.set(turn.conversationId, turn.accessMode)
+  }
+  const id = path.match(/^\/chat\/([^/]+)\/access-mode$/)?.[1]
+  if (!id) return scripted(request)
+  if (refuseMode) return new Response(null, { status: 500 })
+  if (!modes.has(id)) return new Response(null, { status: 404 })
+  if (request.method === 'PUT') {
+    modes.set(id, (await request.json()).accessMode)
+  }
+  return Response.json({ accessMode: modes.get(id) ?? null })
+}) as typeof fetch
+
+const A = '00000000-0000-4000-8000-00000000000a'
+const B = '00000000-0000-4000-8000-00000000000b'
+
+function saveChat(id: string, mode: Mode | null) {
+  savedConversation({ id, targetType: 'browseros' }, `ask ${id}`, 'answer')
+  modes.set(id, mode)
+}
+
+const sentModes = () =>
+  server.turns.map((turn) => (turn as { accessMode?: string }).accessMode)
+
+async function openChat(id: string) {
+  const panel = await mountSession(undefined, `/?conversationId=${id}`)
+  await panel.settle()
+  return panel
+}
+
+beforeEach(async () => {
+  await resetServer()
+  modes.clear()
+  refuseMode = false
+  onTurn = async () => {}
+})
+
+describe('the access mode of a chat', () => {
+  it('starts with Full access for someone who never picked one', async () => {
+    const panel = await mountSession()
+    expect(panel.session().accessMode).toBe('full')
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(sentModes()).toEqual(['full'])
+    await panel.unmount()
+  })
+
+  it('stays after the panel reloads', async () => {
+    const before = await mountSession()
+    await before.run((s) => s.setAccessMode('manual'))
+    await before.run((s) => s.sendMessage({ text: 'hello' }))
+    const id = before.session().conversationId
+    saveChat(id, modes.get(id) ?? null)
+    await before.unmount()
+
+    const after = await openChat(id)
+    expect(after.session().accessMode).toBe('manual')
+    await after.run((s) => s.sendMessage({ text: 'more' }))
+    expect(sentModes()).toEqual(['manual', 'manual'])
+    await after.unmount()
+  })
+
+  it('does not carry over to another chat', async () => {
+    saveChat(A, 'manual')
+    saveChat(B, 'auto')
+    const panel = await openChat(A)
+    expect(panel.session().accessMode).toBe('manual')
+    await panel.run((s) => s.openConversation(B))
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(B)
+    expect(panel.session().accessMode).toBe('auto')
+    await panel.run((s) => s.sendMessage({ text: 'more' }))
+    expect(sentModes()).toEqual(['auto'])
+    await panel.unmount()
+  })
+
+  it('starts a new chat, here and after a reload, in the mode picked last', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.setAccessMode('manual'))
+    await panel.run((s) => s.setAccessMode('auto'))
+    await panel.run((s) => s.resetConversation())
+    expect(panel.session().accessMode).toBe('auto')
+    await panel.unmount()
+
+    const reloaded = await mountSession()
+    expect(reloaded.session().accessMode).toBe('auto')
+    await reloaded.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(sentModes()).toEqual(['auto'])
+    await reloaded.unmount()
+  })
+
+  it('uses the stricter mode for an old chat without one', async () => {
+    saveChat(A, null)
+    const first = await openChat(A)
+    // Never picked anything: today's default.
+    expect(first.session().accessMode).toBe('full')
+    await first.run((s) => s.setAccessMode('manual'))
+    await first.run((s) => s.setAccessMode('full'))
+    await first.unmount()
+
+    saveChat(B, null)
+    const old = await openChat(B)
+    expect(old.session().accessMode).toBe('manual')
+    await old.run((s) => s.sendMessage({ text: 'more' }))
+    expect(sentModes()).toEqual(['manual'])
+    await old.unmount()
+  })
+
+  it('uses the stricter mode when the saved one cannot be read', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.setAccessMode('auto'))
+    await panel.run((s) => s.setAccessMode('full'))
+    await panel.unmount()
+    saveChat(A, 'manual')
+    refuseMode = true
+    const opened = await openChat(A)
+    await opened.run((s) => s.sendMessage({ text: 'more' }))
+    expect(opened.session().accessMode).toBe('auto')
+    expect(sentModes()).toEqual(['auto'])
+    await opened.unmount()
+  })
+
+  it('tells the server at once when it changes in a chat', async () => {
+    saveChat(A, 'full')
+    const panel = await openChat(A)
+    await panel.run((s) => s.setAccessMode('manual'))
+    expect(modes.get(A)).toBe('manual')
+    await panel.unmount()
+  })
+
+  it('follows a change made in another window', async () => {
+    saveChat(A, 'full')
+    const here = await openChat(A)
+    const there = await openChat(A)
+    await there.run((s) => s.setAccessMode('manual'))
+    await here.settle()
+    expect(here.session().accessMode).toBe('manual')
+    // Even unannounced (another profile, a phone), the next message follows.
+    modes.set(A, 'auto')
+    await here.run((s) => s.sendMessage({ text: 'more' }))
+    expect(here.session().accessMode).toBe('auto')
+    expect(sentModes()).toEqual(['auto'])
+    await here.unmount()
+    await there.unmount()
+  })
+
+  it('shows the mode of a run that is routed to the panel', async () => {
+    modes.set(B, 'manual')
+    const panel = await mountSession()
+    await panel.run(() =>
+      routeRunToPanel({
+        conversationId: B,
+        runId: 'run-1',
+        status: 'completed',
+        messages: [
+          { id: 'u', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+        ],
+      }),
+    )
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(B)
+    expect(panel.session().accessMode).toBe('manual')
+    await panel.unmount()
+  })
+
+  it('sends Try again in the mode shown now', async () => {
+    server.answer = () => ({ status: 500, error: 'broken' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    await panel.run((s) => s.setAccessMode('manual'))
+    server.answer = () => 'ok'
+    await panel.run((s) => s.retryLastTurn())
+    expect(sentModes()).toEqual(['full', 'manual'])
+    await panel.unmount()
+  })
+
+  it('keeps a change made while a message is on its way', async () => {
+    saveChat(A, 'full')
+    const panel = await openChat(A)
+    server.answer = () => holdReply()
+    onTurn = async () => {
+      void panel.session().setAccessMode('manual')
+      await Bun.sleep(10)
+      expect(modes.get(A)).toBe('manual')
+    }
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    await panel.settle()
+    // The message was sent in the old mode, so the server hears of it again.
+    expect(sentModes()).toEqual(['full'])
+    expect(panel.session().accessMode).toBe('manual')
+    expect(modes.get(A)).toBe('manual')
+    await panel.unmount()
+  })
+
+  it('does not lose a change the server missed', async () => {
+    saveChat(A, 'full')
+    saveChat(B, 'full')
+    const panel = await openChat(A)
+    refuseMode = true
+    await panel.run((s) => s.setAccessMode('manual'))
+    expect(panel.session().accessMode).toBe('manual')
+    refuseMode = false
+    await panel.run((s) => s.openConversation(B))
+    await panel.settle()
+    expect(panel.session().accessMode).toBe('full')
+    await panel.run((s) => s.openConversation(A))
+    await panel.settle()
+    expect(panel.session().accessMode).toBe('manual')
+    expect(modes.get(A)).toBe('manual')
+    await panel.unmount()
+  })
+
+  it('does not widen a chat without a mode through a pick elsewhere', async () => {
+    saveChat(A, null)
+    const setup = await mountSession()
+    await setup.run((s) => s.setAccessMode('manual'))
+    await setup.unmount()
+    const old = await openChat(A)
+    expect(old.session().accessMode).toBe('manual')
+    const other = await mountSession()
+    await other.run((s) => s.setAccessMode('auto'))
+    await other.run((s) => s.setAccessMode('full'))
+    await old.settle()
+    expect(old.session().accessMode).toBe('manual')
+    await old.unmount()
+    await other.unmount()
+  })
+
+  it('starts the full-page chat in the mode picked on the home page', async () => {
+    const chat = await mountSession({
+      origin: 'newtab',
+      initialAccessMode: 'manual',
+    })
+    await chat.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(chat.session().accessMode).toBe('manual')
+    expect(sentModes()).toEqual(['manual'])
+    await chat.unmount()
+  })
+
+  it('leaves nothing on disk in incognito', async () => {
+    browserState.incognito = true
+    const panel = await mountSession()
+    await panel.run((s) => s.setAccessMode('manual'))
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(sentModes()).toEqual(['manual'])
+    expect(JSON.stringify(await chrome.storage.local.get())).toBe('{}')
+    await panel.unmount()
+  })
+})

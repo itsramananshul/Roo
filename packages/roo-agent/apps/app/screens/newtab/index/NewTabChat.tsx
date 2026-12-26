@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
+import { isAccessModeChangedMessage } from '@/modules/chat/run-resume'
 import { useChatActions } from '@/modules/chat-actions/chat-actions.hooks'
 import { useActiveConversation } from '@/modules/conversations/active-conversation-context'
 import { conversationTitle } from '@/modules/conversations/history-list'
@@ -158,7 +159,11 @@ export const NewTabChat: FC = () => {
               <h1 className="mb-2 line-clamp-2 font-semibold text-lg">
                 {conversationTitle(
                   messages
-                    .findLast((message) => message.role === 'user')
+                    .findLast(
+                      (message) =>
+                        message.role === 'user' &&
+                        !isAccessModeChangedMessage(message),
+                    )
                     ?.parts.filter((part) => part.type === 'text')
                     .map((part) => part.text)
                     .join(' ') ?? '',

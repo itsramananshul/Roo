@@ -23,6 +23,7 @@ import { cn } from '@/lib/utils'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useMessageFocus } from '@/modules/chat/message-focus.hooks'
 import {
+  isAccessModeChangedMessage,
   isRunAbandonedMessage,
   isRunResumedMessage,
   isTurnContinuedMessage,
@@ -87,6 +88,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
         <ConversationContent>
           <BranchedFromLink />
           {messages.map((message, messageIndex) => {
+            if (isAccessModeChangedMessage(message)) return null
             // The server's note that resumed this run after a restart is
             // shown as a notice, not as a message the user typed. A run cut
             // off before its first saved step lost the user's message, so the

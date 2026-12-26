@@ -89,6 +89,8 @@ export interface ChainTurnOptions {
    * calls) still reaches the client.
    */
   interrupted?: () => boolean
+  /** Sees every chunk of every turn, before it is forwarded or held back. */
+  onChunk?: (chunk: UIMessageChunk) => void
 }
 
 /**
@@ -210,6 +212,7 @@ export function chainTurnStreams(
         if (!result.done) {
           const chunk = result.value
           ending.note(chunk)
+          options.onChunk?.(chunk)
           if (chunk.type === 'start') {
             if (startSent) continue
             startSent = true

@@ -37,6 +37,29 @@ describe('phone page document', () => {
     expect(REMOTE_MOBILE_PAGE).toMatch(/\.parts\{[^}]*overflow-wrap:anywhere/)
   })
 
+  it('uses the narrower of its own and the chat’s saved access mode', () => {
+    const cut = (from: string, to: string) => {
+      const start = REMOTE_MOBILE_PAGE.indexOf(from)
+      return REMOTE_MOBILE_PAGE.slice(
+        start,
+        REMOTE_MOBILE_PAGE.indexOf(to, start) + to.length,
+      )
+    }
+    const source = `${cut('var ACCESS = [', '];')}\n${cut('function narrowerAccess(', '\n  }')}`
+    const narrower = new Function(`${source}\nreturn narrowerAccess;`)() as (
+      a?: string,
+      b?: string,
+    ) => string | undefined
+    expect(narrower('full', 'manual')).toBe('manual')
+    expect(narrower('auto', 'full')).toBe('auto')
+    expect(narrower(undefined, 'auto')).toBe('auto')
+    expect(narrower('full', undefined)).toBe('full')
+    expect(narrower(undefined, undefined)).toBeUndefined()
+    expect(REMOTE_MOBILE_PAGE).toContain(
+      'S.access = narrowerAccess(validAccess(choice.access), validAccess(conv && conv.accessMode)) || defaultAccess();',
+    )
+  })
+
   it('keeps the bearer token out of URLs', () => {
     expect(REMOTE_MOBILE_PAGE).not.toMatch(/[?&]token=/)
     expect(REMOTE_MOBILE_PAGE).toContain(

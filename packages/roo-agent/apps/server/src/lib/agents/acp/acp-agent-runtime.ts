@@ -684,6 +684,7 @@ export class AcpAgentRuntime {
       clearIdleTimer(existing)
       await existing.provider.close('policy-change')
     }
+    if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
     await this.evicting.get(policy.sessionKey)
     const { provider, pids, hasHistory } = await this.startProvider(
@@ -702,6 +703,21 @@ export class AcpAgentRuntime {
     this.sessions.set(policy.sessionKey, session)
     this.evictIdleSessions()
     return { session, created: true }
+  }
+
+  /**
+   * Drops the CLI mode an earlier Full access turn set (applyFullAccess).
+   *
+   * acpx keeps it with the session and sets it again whenever it has to
+   * replace a session the CLI cannot resume, which would put the CLI back in
+   * its unattended mode under Auto or Manual.
+   */
+  private async forgetUnattendedMode(sessionKey: string): Promise<void> {
+    const store = createFileSessionStore({ stateDir: this.stateDir })
+    const record = await store.load(sessionKey)
+    if (!record?.acpx?.desired_mode_id) return
+    const { desired_mode_id: _unattended, ...acpx } = record.acpx
+    await store.save({ ...record, acpx })
   }
 
   /**

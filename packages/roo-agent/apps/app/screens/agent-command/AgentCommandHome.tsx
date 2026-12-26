@@ -5,9 +5,11 @@ import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { Feature } from '@/lib/browser/capabilities'
 import { createRooAction } from '@/lib/chat-actions/types'
+import { logError } from '@/lib/log-error'
 import { openSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
 import { useCapabilities } from '@/modules/browser/capabilities.hooks'
-import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import { newChatMode } from '@/modules/chat/chat-access-mode'
+import { useAccessModePreference } from '@/modules/chat/chat-access-mode.hooks'
 import { stagePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
 import { ImportDataHint } from '@/screens/newtab/index/ImportDataHint'
@@ -74,8 +76,8 @@ export const AgentCommandHome: FC = () => {
   // This composer does not run through the chat session hook, so it carries its
   // own copy of the refused-send state.
   const [sendAttemptBlocked, setSendAttemptBlocked] = useState(false)
-  // Full access is the product default; the chat starts in what is picked here.
-  const [accessMode, setAccessMode] = useState<ChatAccessMode>('full')
+  // A new chat starts in the mode picked last, here or in any other chat.
+  const { preference, load, pick } = useAccessModePreference()
   const sendBlocked = sendAttemptBlocked && noTarget
 
   /** False when the send cannot go anywhere yet: the composer keeps the draft. */
@@ -126,7 +128,7 @@ export const AgentCommandHome: FC = () => {
       .map((tab) => tab.id)
       .filter((id): id is number => id !== undefined)
     if (tabIds.length > 0) search.set('tabs', tabIds.join(','))
-    if (accessMode !== 'full') search.set('access', accessMode)
+    search.set('access', newChatMode(await load()))
     navigate(`/home/chat?${search.toString()}`)
   }
 
@@ -150,8 +152,12 @@ export const AgentCommandHome: FC = () => {
             selectedProvider={selectedProvider}
             onSelectProvider={selectProvider}
             onSend={handleSend}
-            accessMode={accessMode}
-            onAccessModeChange={setAccessMode}
+            accessMode={newChatMode(preference)}
+            onAccessModeChange={(mode) => {
+              pick(mode).catch((error) =>
+                logError(error, { operation: 'save-access-mode' }),
+              )
+            }}
             streaming={false}
             // Stays usable with nothing connected so the task someone came to
             // write survives the trip to provider setup. Only a genuinely

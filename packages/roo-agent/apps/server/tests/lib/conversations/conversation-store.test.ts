@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage } from 'ai'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
-import { closeDb, initializeDb } from '../../../src/lib/db'
+import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
 import { dbMemoryStore } from '../../../src/lib/memory/memory-store'
 
 describe('DbConversationStore', () => {
@@ -125,6 +125,10 @@ describe('DbConversationStore', () => {
         {
           ...userMessage('n2', 'Your previous reply was cut off'),
           metadata: { turnContinued: true },
+        },
+        {
+          ...userMessage('n3', 'The user changed the access mode'),
+          metadata: { accessModeChanged: true },
         },
         assistantMessage('a3', 'Booked.'),
       ],
@@ -250,6 +254,53 @@ describe('DbConversationStore', () => {
         providerId: 'openai-1',
       }),
     ).toBeNull()
+  })
+
+  test('keeps the access mode picked for each conversation', async () => {
+    const store = createStore()
+    const save = (id: string, accessMode?: 'auto' | 'manual') =>
+      store.save({
+        id,
+        messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+        targetType: 'browseros',
+        accessMode,
+      })
+    await save(idFor(1), 'manual')
+    await save(idFor(2), 'auto')
+    // A save that does not know the mode leaves it alone.
+    await save(idFor(1))
+
+    expect(await store.getAccessMode(idFor(1))).toBe('manual')
+    expect((await store.get(idFor(1)))?.accessMode).toBe('manual')
+    expect(await store.setAccessMode(idFor(1), 'full')).toBe(true)
+    expect(await store.getAccessMode(idFor(1))).toBe('full')
+    expect(await store.getAccessMode(idFor(2))).toBe('auto')
+
+    const fork = await store.fork({
+      sourceId: idFor(2),
+      messageId: 'a1',
+      mode: 'through',
+      newId: idFor(3),
+    })
+    expect(fork.ok).toBe(true)
+    expect(await store.getAccessMode(idFor(3))).toBe('auto')
+  })
+
+  test('has no access mode for an older, damaged or unknown conversation', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'browseros',
+    })
+    expect(await store.getAccessMode(CONVERSATION_ID)).toBeNull()
+
+    getDb().run("UPDATE conversations SET access_mode = 'everything'")
+    expect(await store.getAccessMode(CONVERSATION_ID)).toBeNull()
+    expect((await store.get(CONVERSATION_ID))?.accessMode).toBeUndefined()
+
+    expect(await store.getAccessMode(idFor(9))).toBeUndefined()
+    expect(await store.setAccessMode(idFor(9), 'auto')).toBe(false)
   })
 
   test('delete removes the record', async () => {

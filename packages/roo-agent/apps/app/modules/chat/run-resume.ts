@@ -35,6 +35,20 @@ export function isTurnContinuedMessage(message: {
 }
 
 /**
+ * The internal user message that continued a run in the access mode the user
+ * picked meanwhile. The menu shows the mode, so the note is not shown.
+ */
+export function isAccessModeChangedMessage(message: {
+  role: string
+  metadata?: unknown
+}): boolean {
+  return (
+    message.role === 'user' &&
+    metadataFlag(message, 'accessModeChanged') === true
+  )
+}
+
+/**
  * The request a resume note carries when the run was cut off before its
  * first saved step, so the user's message never reached the history.
  */
