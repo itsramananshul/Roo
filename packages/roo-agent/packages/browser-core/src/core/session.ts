@@ -55,6 +55,8 @@ export class BrowserSession {
         await hooks.onSessionAttached?.(session, pageId, sessionId)
       },
       watchDialog: (pageId, listener) => this.watchDialog(pageId, listener),
+      isAskingToLeave: (pageId) =>
+        this.pageUi.pendingDialog(pageId)?.type === 'beforeunload',
     })
     this.connection.Target.on('detachedFromTarget', (params) => {
       if (params.sessionId) this.pages.detachSession(params.sessionId)
