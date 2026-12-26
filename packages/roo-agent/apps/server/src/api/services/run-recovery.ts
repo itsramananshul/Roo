@@ -102,10 +102,12 @@ export interface ResumeNoteOptions {
    * stored, so a resumed turn runs without them.
    */
   droppedCustomMcpServers?: readonly string[]
-  /** The agent finds the request nowhere else, so it is quoted in full. */
-  requestUnsaved?: boolean
+  /** The agent may find the request nowhere else, so it is quoted in full. */
+  fullRequest?: boolean
   /** What the user sent since, which the agent may not have seen. */
   added?: readonly string[]
+  /** What the agent was told about the work of another one. */
+  handOver?: string
 }
 
 /**
@@ -119,7 +121,7 @@ export function resumeAfterRestartMessage(
 ): string {
   const dropped = options.droppedCustomMcpServers ?? []
   const added = options.added ?? []
-  const request = options.requestUnsaved
+  const request = options.fullRequest
     ? userRequest.trim()
     : quoteRequest(userRequest)
   return [
@@ -127,6 +129,11 @@ export function resumeAfterRestartMessage(
     ...(added.length > 0
       ? [
           `Since that request the user also sent you this, in this order. You may not have seen all of it. Where it differs from the request, it counts:\n${added.map((text) => `"${text}"`).join('\n')}`,
+        ]
+      : []),
+    ...(options.handOver
+      ? [
+          `Another agent had worked on it before you. You were told this, and may not have seen it:\n${options.handOver}`,
         ]
       : []),
     'The browser may have restarted too: tabs you opened may be gone or have new ids, and pages may have reloaded or lost what you typed. Before doing anything else, re-check the current state: list the tabs and look at the page you were working in.',
@@ -239,6 +246,8 @@ export function planRunRecovery(
  * addresses) of the custom MCP servers the run had.
  */
 export const STORED_CUSTOM_MCP_NAMES_KEY = 'customMcpServerNames'
+/** Key for what the run's agent was told about another agent's work. */
+export const STORED_HAND_OVER_KEY = 'handOver'
 
 /** Request fields that are never written to the run record. */
 const UNSTORED_REQUEST_FIELDS = [
@@ -287,6 +296,14 @@ export function storedCustomMcpServerNames(
   return Array.isArray(names)
     ? names.filter((name): name is string => typeof name === 'string')
     : []
+}
+
+/** What a stored run's agent was told about another agent's work. */
+export function storedHandOver(
+  stored: Record<string, unknown>,
+): string | undefined {
+  const handOver = stored[STORED_HAND_OVER_KEY]
+  return typeof handOver === 'string' ? handOver : undefined
 }
 
 function withoutPerMessageContext(context: BrowserContext): BrowserContext {
