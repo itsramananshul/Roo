@@ -7,9 +7,10 @@
  */
 
 import { describe, expect, it } from 'bun:test'
-import type {
-  LanguageModelV4CallOptions,
-  LanguageModelV4StreamPart,
+import {
+  APICallError,
+  type LanguageModelV4CallOptions,
+  type LanguageModelV4StreamPart,
 } from '@ai-sdk/provider'
 import {
   createAgentUIStream,
@@ -39,7 +40,20 @@ const usage = {
 }
 
 type Part = LanguageModelV4StreamPart
-type Script = 'silent' | Part[] | { partial: Part[] }
+type Script = 'silent' | Part[] | { partial: Part[] } | { cutAfter: Part[] }
+
+/** What a provider's stream fails with when the connection drops. */
+const connectionLost = () =>
+  new APICallError({
+    message: 'Failed to process successful response',
+    url: 'http://127.0.0.1/v1/chat/completions',
+    requestBodyValues: {},
+    statusCode: 200,
+    cause: Object.assign(new TypeError('The socket was closed'), {
+      code: 'ECONNRESET',
+    }),
+    isRetryable: true,
+  })
 
 const text = (value: string): Part[] => [
   { type: 'text-start', id: 't' },
@@ -69,11 +83,18 @@ function scriptedModel(scripts: Script[]) {
     doStream: async (options: LanguageModelV4CallOptions) => {
       calls.push(options)
       const script = scripts[calls.length - 1] ?? 'silent'
-      const first =
-        script === 'silent' ? [] : 'partial' in script ? script.partial : script
+      let first: Part[] = []
+      if (Array.isArray(script)) first = script
+      else if (script !== 'silent')
+        first = 'partial' in script ? script.partial : script.cutAfter
+      const cut = typeof script === 'object' && 'cutAfter' in script
       const ends = Array.isArray(script)
       return {
         stream: new ReadableStream<Part>({
+          // An error drops what is still queued, so it waits for the parts.
+          pull(controller) {
+            if (cut) controller.error(connectionLost())
+          },
           start(controller) {
             controller.enqueue({ type: 'stream-start', warnings: [] })
             for (const part of first) controller.enqueue(part)
@@ -177,6 +198,28 @@ describe('model stream watchdog', () => {
       | undefined
     expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
     expect(calls).toHaveLength(2)
+  })
+
+  it.each([
+    ['mid-reply', 'half'],
+    ['before any text', ''],
+  ])('reports a connection that drops %s', async (_when, shown) => {
+    const cutAfter: Part[] = shown
+      ? [
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: shown },
+        ]
+      : []
+    const { agent } = agentOn([{ cutAfter }])
+    const chunks = await runTurn(agent)
+    expect(chunks).not.toBe('hung')
+    if (chunks === 'hung') return
+    expect(textOf(chunks)).toBe(shown)
+    const error = chunks.find((c) => c.type === 'error') as
+      | { errorText: string }
+      | undefined
+    expect(error?.errorText).toContain('connection_failed')
+    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
   })
 
   it('does not count a long tool call as model silence', async () => {
