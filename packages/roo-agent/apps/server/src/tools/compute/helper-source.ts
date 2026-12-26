@@ -356,7 +356,9 @@ def op_constant(req):
         raise UserError('constant needs a name, such as "Avogadro", "h" or "electron mass"')
     key = query.lower()
     names = []
-    if key in _ALIASES:
+    if query == 'G':
+        names = [_ALIASES['big_g']]
+    elif key in _ALIASES:
         names = [_ALIASES[key]]
     elif query in table:
         names = [query]
