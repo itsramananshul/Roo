@@ -317,6 +317,53 @@ describe('value normalization', () => {
     }
   })
 
+  it('keeps Canada apart from California', () => {
+    const toronto = { line1: '100 King St W', city: 'Toronto', region: 'ON' }
+    expect(parseAddress('100 King St W, Toronto, ON, CA')).toEqual({
+      ...toronto,
+      country: 'CA',
+    })
+    for (const address of [
+      '100 King St W, Toronto, ON M5X 1A9, CA',
+      '100 King St W, Toronto ON M5X 1A9, CA',
+      '100 King St W, Toronto, ON, M5X 1A9, CA',
+    ]) {
+      expect(parseAddress(address)).toEqual({
+        ...toronto,
+        postalCode: 'M5X 1A9',
+        country: 'CA',
+      })
+    }
+    expect(parseAddress('100 King St W, Toronto ON, CA').country).toBe('CA')
+    for (const [address, city, region] of [
+      ['12 Oak St, Nevada, MO', 'Nevada', 'MO'],
+      ['12 Oak St, Ontario, CA', 'Ontario', 'CA'],
+      ['12 Oak St, LA, CA', 'LA', 'CA'],
+    ]) {
+      expect(parseAddress(address)).toEqual({
+        line1: '12 Oak St',
+        city,
+        region,
+      })
+    }
+  })
+
+  it('fills a Canadian address that ends in the country code', () => {
+    const fields = fieldsOf(
+      '<html><body><label>Street <input></label><label>City <input></label><label>State <input></label><label>Country <input></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromText('Address: 100 King St W, Toronto, ON, CA\n'),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual([
+      '100 King St W',
+      'Toronto',
+      'ON',
+      'CA',
+    ])
+  })
+
   it('leaves the country alone for "Denver, CO" on a form', () => {
     const fields = fieldsOf(
       '<html><body><label>State <input></label><label>Country <select><option value="">Choose</option><option value="US">United States</option><option value="CO">Colombia</option></select></label></body></html>',

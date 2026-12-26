@@ -627,6 +627,10 @@ const POSTAL_PATTERNS: readonly RegExp[] = [
   /\b(\d{3}-?\d{3}|\d{4,6})\b/,
 ]
 
+/** Ends in a province code or a Canadian postcode: "ON", "Toronto ON M5X 1A9". */
+const CANADIAN_PART =
+  /(?:(?:^|\s)(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)|\b[A-Z]\d[A-Z]\s?\d[A-Z]\d)$/
+
 /**
  * What the last part of an address is. "CO", "DE" and "Georgia" are states as
  * well as countries: the way the rest is written tells which. When it does
@@ -639,6 +643,9 @@ function lastPartOf(
   if (parts.length < 2 || !resolveCountry(last)) return undefined
   if (!resolveRegion(last)) return 'country'
   const before = parts[parts.length - 2]
+  // "Toronto, ON, CA" is Canada, but "Ontario, CA" and "LA, CA" are California.
+  if (resolveCountry(last) === 'CA' && CANADIAN_PART.test(before))
+    return 'country'
   // "10115 Berlin, DE", "1012 AB Amsterdam, NL", "Bangalore 560001, IN".
   if (parts.length > 2 && /^(?:[A-Z]{1,2}-)?\d{4,6}\s/.test(before))
     return 'country'
