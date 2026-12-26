@@ -1,8 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import {
-  getNextScheduledTime,
-  isDailyAlarmMisaligned,
-} from './createAlarmFromJob'
+import { isDailyAlarmMisaligned } from './createAlarmFromJob'
+import { getNextScheduledTime } from './localDay'
 import type { ScheduledJob } from './scheduleTypes'
 
 // New York moves its clocks forward on 2026-03-08 and back on 2026-11-01.

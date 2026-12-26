@@ -102,10 +102,14 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       await putScheduledJob(job)
       // The alarm is the thing that actually makes a schedule fire, so it is
       // rebuilt from the saved job rather than the requested one.
+      if (job.enabled) {
+        // Takes the place of the alarm it had.
+        await createAlarmFromJob(job)
+        return
+      }
       await clearJobAlarm(job.id)
-      if (job.enabled) await createAlarmFromJob(job)
       // A pending retry of a job the user just paused would run anyway.
-      else await clearRetryAlarms(job.id)
+      await clearRetryAlarms(job.id)
     },
     onSuccess: invalidate,
   })

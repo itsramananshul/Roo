@@ -8,6 +8,7 @@ import {
   isDailyAlarmMisaligned,
 } from '@/lib/schedules/createAlarmFromJob'
 import { getChatServerResponse } from '@/lib/schedules/getChatServerResponse'
+import { leavesOut, settleLeftOut } from '@/lib/schedules/leftOut'
 import { missedRunDue } from '@/lib/schedules/missedRun'
 import {
   clearRetryAlarms,
@@ -55,7 +56,6 @@ import { applyLastRunAt } from '@/modules/schedules/schedules.helpers'
 import {
   CLOCK_CHECK_MS,
   createScheduleClock,
-  isDueSoon,
   JOB_ALARM_PREFIX,
 } from './scheduledJobClock'
 import {
@@ -115,8 +115,11 @@ interface RunStart {
   dueAt?: Date
   /** The occurrence, when it is known already; else it follows from `dueAt`. */
   slot?: string
-  /** When it was due, if that is not the slot's local time today. */
-  slotStart?: number
+  /**
+   * When it was due, if that is not the slot's local time today. Null when it
+   * was due before the task was last edited and still counts.
+   */
+  slotStart?: number | null
   /** Only says that nothing ran, so it has no part in the task's real runs. */
   noteOnly?: boolean
   /** False to be told at once rather than wait for another open profile. */
@@ -356,6 +359,7 @@ export const scheduledJobRuns = async () => {
     { attempt = 1, retryOf, trigger, dueAt, ...start }: RunStart,
   ) => {
     const slot = start.slot ?? (dueAt && scheduledSlot(job, dueAt)) ?? undefined
+    const began = slot === undefined ? undefined : slotStart(slot)
     const identity: RunIdentity = {
       runId: crypto.randomUUID(),
       conversationId: crypto.randomUUID(),
@@ -378,7 +382,9 @@ export const scheduledJobRuns = async () => {
         retryOf,
         slot,
         slotStart:
-          start.slotStart ?? (slot === undefined ? undefined : slotStart(slot)),
+          start.slotStart === undefined
+            ? began
+            : (start.slotStart ?? undefined),
         day: slot && slotDay(slot),
         again: trigger === 'watch',
         noteOnly: start.noteOnly,
@@ -423,6 +429,30 @@ export const scheduledJobRuns = async () => {
       delayInMinutes: WATCH_DELAY_MINUTES,
     })
 
+  /**
+   * Whether the alarm or the catch-up at startup is to do the job's current
+   * occurrence. The other one can ask at the same time; only one is told yes.
+   */
+  const takesOccurrence = async (
+    job: ScheduledJob,
+    trigger: RunStart['trigger'],
+    dueAt: Date,
+  ): Promise<boolean> => {
+    const slot = scheduledSlot(job, dueAt)
+    const isDaily = job.scheduleType === 'daily'
+    const isLeftOut =
+      isDaily &&
+      slot !== null &&
+      (await leavesOut(job, slot, slotStart(slot), dueAt))
+    if (trigger === 'alarm' && job.enabled && isDaily) {
+      // Re-arm from the local clock, not a fixed 24-hour period, so a
+      // daylight-saving change does not move the run by an hour.
+      await createAlarmFromJob(job).catch((error) => logError(error))
+    }
+    // Not claimed when it is left out: it may still be caught up.
+    return !isLeftOut && slotClaims.claim(job, dueAt)
+  }
+
   const executeScheduledJob = async (
     jobId: string,
     start: RunStart = {},
@@ -436,24 +466,20 @@ export const scheduledJobRuns = async () => {
       throw new Error(`Job not found: ${jobId}`)
     }
 
-    // Claimed before any await, so the alarm and the catch-up cannot both
-    // start this occurrence.
-    const claimed =
-      dueAt && !start.slot && (trigger === 'alarm' || trigger === 'missed')
-        ? slotClaims.claim(job, dueAt)
-        : true
-    if (trigger === 'alarm' && job.enabled && job.scheduleType === 'daily') {
-      // Re-arm from the local clock, not a fixed 24-hour period, so a
-      // daylight-saving change does not move the run by an hour.
-      await createAlarmFromJob(job).catch((error) => logError(error))
-      if (dueAt && isDueSoon(job, dueAt)) return
+    if (
+      dueAt &&
+      !start.slot &&
+      (trigger === 'alarm' || trigger === 'missed') &&
+      !(await takesOccurrence(job, trigger, dueAt))
+    ) {
+      return
     }
-    if (!claimed) return
 
     // Until the server hears of its end, the last run holds up this one.
     await sendReports()
     const claim = await claimRun(job, start)
     if (!claim) return
+    if (!dueAt) await settleLeftOut(jobId).catch((error) => logError(error))
     const { identity, resume } = claim
     // It goes on, so what this profile last said about it no longer counts.
     unsentReports.delete(identity.runId)

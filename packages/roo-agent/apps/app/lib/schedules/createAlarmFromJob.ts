@@ -1,29 +1,7 @@
 import { type ArmedRun, forgetArmedRun, rememberArmedRun } from './armedRun'
-import { localDay } from './localDay'
+import { forgetLeftOut } from './leftOut'
+import { getNextScheduledTime, localDay } from './localDay'
 import type { ScheduledJob } from './scheduleTypes'
-
-/**
- * The next local wall-clock occurrence of `HH:MM` after `now`. Built from the
- * calendar date, not by adding 24 hours, so it stays on the same local time
- * across a daylight-saving change.
- */
-export const getNextScheduledTime = (
-  timeString: string,
-  now: Date = new Date(),
-): number => {
-  const [hours, minutes] = timeString.split(':').map(Number)
-  const scheduled = new Date(now.getTime())
-
-  scheduled.setHours(hours, minutes, 0, 0)
-
-  // If time has passed today, schedule for tomorrow
-  if (scheduled.getTime() <= now.getTime()) {
-    scheduled.setDate(scheduled.getDate() + 1)
-    scheduled.setHours(hours, minutes, 0, 0)
-  }
-
-  return scheduled.getTime()
-}
 
 /**
  * Whether a daily job's pending alarm is set for the wrong local time, e.g. a
@@ -74,11 +52,14 @@ export const createAlarmFromJob = async (job: ScheduledJob) => {
     }
   }
   if (time) {
+    if (job.scheduleType !== 'daily') await forgetArmedRun(job.id)
     await chrome.alarms.create(alarmName, time)
   }
 }
 
+/** For a task that was paused or deleted. */
 export const clearJobAlarm = async (jobId: string) => {
   await chrome.alarms.clear(`scheduled-job-${jobId}`)
   await forgetArmedRun(jobId)
+  await forgetLeftOut(jobId)
 }

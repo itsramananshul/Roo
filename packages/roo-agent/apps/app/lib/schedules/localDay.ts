@@ -13,3 +13,26 @@ export function localTimeOn(day: string, time: string): number {
   const [hours, minutes] = time.split(':').map(Number)
   return new Date(year, month - 1, date, hours, minutes, 0, 0).getTime()
 }
+
+/**
+ * The next local wall-clock occurrence of `HH:MM` after `now`. Built from the
+ * calendar date, not by adding 24 hours, so it stays on the same local time
+ * across a daylight-saving change.
+ */
+export const getNextScheduledTime = (
+  timeString: string,
+  now: Date = new Date(),
+): number => {
+  const [hours, minutes] = timeString.split(':').map(Number)
+  const scheduled = new Date(now.getTime())
+
+  scheduled.setHours(hours, minutes, 0, 0)
+
+  // If time has passed today, schedule for tomorrow
+  if (scheduled.getTime() <= now.getTime()) {
+    scheduled.setDate(scheduled.getDate() + 1)
+    scheduled.setHours(hours, minutes, 0, 0)
+  }
+
+  return scheduled.getTime()
+}
