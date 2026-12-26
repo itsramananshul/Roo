@@ -76,7 +76,7 @@ export function extractMessageText(message: UIMessage): string {
  * conversation so a single long thread cannot fill the list.
  */
 export function searchConversationMessages(
-  conversations: readonly SearchableConversation[],
+  conversations: Iterable<SearchableConversation>,
   query: string,
   limit: number,
 ): ConversationSearchHit[] {
