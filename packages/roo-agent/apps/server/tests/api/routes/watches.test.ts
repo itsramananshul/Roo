@@ -124,4 +124,36 @@ describe('watch routes', () => {
       (await routes.request('/missing/check-now', { method: 'POST' })).status,
     ).toBe(404)
   })
+
+  it('reports changes added since the last answer, whatever the clock says', async () => {
+    let text = 'Price: $10'
+    const routes = setup(() => text)
+    const { watch } = await (
+      await routes.request('/', json('POST', { url: 'https://example.com' }))
+    ).json()
+    const checkNow = () =>
+      routes.request(`/${watch.id}/check-now`, { method: 'POST' })
+    const changes = async (query: string) =>
+      (await routes.request(`/changes?${query}`)).json()
+    expect(await changes('since=0')).toMatchObject({ changes: [], lastRow: 0 })
+
+    await checkNow()
+    text = 'Price: $12'
+    await checkNow()
+    const before = await changes('since=0')
+    expect(before.changes).toHaveLength(1)
+
+    // Asked with a time still to come: the clock was set back since.
+    const ahead = Date.now() + 3 * 24 * 60 * 60_000
+    text = 'Price: $14'
+    await checkNow()
+    const { changes: added, lastRow } = await changes(
+      `since=${ahead}&after=${before.lastRow}`,
+    )
+    expect(added).toHaveLength(1)
+    expect(added[0].diff).toContain('+Price: $14')
+
+    const next = await changes(`since=${ahead}&after=${lastRow}`)
+    expect(next).toMatchObject({ changes: [], lastRow })
+  })
 })

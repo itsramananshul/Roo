@@ -33,11 +33,13 @@ function poll(
   changes: PageWatchChange[],
   serverNow: number,
   localNow = serverNow,
+  lastRow = 0,
 ) {
   return planWatchNotifications({
     state,
     changes,
     serverNow,
+    lastRow,
     localNow,
     pageSize: 50,
   })
@@ -131,16 +133,26 @@ describe('page watch notifications', () => {
     const ahead = 10 * DAY
     const back = 7 * DAY
 
-    /** Polls every minute against a server holding `rows`, 50 per answer. */
+    /** Polls a server holding `rows` in the order added, 50 per answer. */
     function client(rows: PageWatchChange[], start: WatchPollState) {
       let state = start
       return (now: number): string[] => {
         const since = watchChangesSince(state, now)
         const answer = rows
-          .filter((row) => row.checkedAt > since)
+          .filter(
+            (row, index) =>
+              row.checkedAt > since ||
+              (state.lastRow !== undefined && index + 1 > state.lastRow),
+          )
           .sort((a, b) => a.checkedAt - b.checkedAt)
           .slice(0, 50)
-        const { notification, next } = poll(state, answer, now)
+        const { notification, next } = poll(
+          state,
+          answer,
+          now,
+          now,
+          rows.length,
+        )
         state = next
         if (!notification) return []
         return notification.kind === 'single'
@@ -178,6 +190,40 @@ describe('page watch notifications', () => {
       // Nor when the clock reaches their times.
       for (let now = ahead - 32 * MINUTE; now <= ahead + MINUTE; now += MINUTE)
         expect(pollAt(now)).toEqual([])
+    })
+
+    it('announces what was found long before the first poll after it', () => {
+      const rows = [change('before', 'w1', ahead)]
+      const pollAt = client(rows, { ...started, cursor: ahead - MINUTE })
+      expect(pollAt(ahead)).toEqual(['before'])
+      rows.push(change('after', 'w2', back + MINUTE))
+      expect(pollAt(back + 20 * MINUTE)).toEqual(['after'])
+      rows.push(change('next', 'w3', back + 21 * MINUTE))
+      expect(pollAt(back + 21 * MINUTE)).toEqual(['next'])
+      expect(pollAt(back + 22 * MINUTE)).toEqual([])
+    })
+
+    it('pages through more than one answer of such changes', () => {
+      const rows = [change('before', 'w', ahead)]
+      const pollAt = client(rows, { ...started, cursor: ahead - MINUTE })
+      pollAt(ahead)
+      for (let i = 0; i < 70; i++)
+        rows.push(change(`c${i}`, `w${i}`, back + i * 1000))
+      const announced = [
+        ...pollAt(back + 20 * MINUTE),
+        ...pollAt(back + 21 * MINUTE),
+        ...pollAt(back + 22 * MINUTE),
+      ]
+      expect(announced).toEqual(rows.slice(1).map((row) => row.checkId))
+    })
+
+    it('shows the later of two changes to a watch, not the later date', () => {
+      const rows = [change('seen', 'w2', ahead)]
+      const pollAt = client(rows, { ...started, cursor: ahead - MINUTE })
+      pollAt(ahead)
+      rows.push(change('before', 'w1', ahead + 1000))
+      rows.push(change('after', 'w1', back + 1000))
+      expect(pollAt(back + MINUTE)).toEqual(['after'])
     })
 
     it('still announces a change found just before the clock was set back', () => {
