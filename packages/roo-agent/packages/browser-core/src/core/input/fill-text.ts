@@ -1,7 +1,8 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 import { readFieldText, readFocusedFieldText } from './field'
 import { callOnElement } from './geometry'
-import { modifierBitmask, typeText } from './keyboard'
+import { modifierBitmask, pressKeysFor } from './keyboard'
 
 /**
  * Types a `fill` value into the field that has the keyboard. Filling enters
@@ -18,8 +19,11 @@ export async function typeFillText(
 ): Promise<void> {
   // The Tab key would leave the field and lose the rest of the value.
   const type = (text: string) =>
-    typeText(keys, text, signal, { tabsAsText: true })
+    pressKeysFor(keys, text, signal, { tabsAsText: true })
   if (!/[\r\n]/.test(value)) return type(value)
+  // First, as the text area of a code editor may read as a plain textarea.
+  signal?.throwIfAborted()
+  if (await pasteIntoCodeEditor(session, value)) return
   const field =
     (await readFieldText(session, backendNodeId).catch(() => null)) ??
     (await readFocusedFieldText(keys).catch(() => null))
