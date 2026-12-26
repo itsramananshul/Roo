@@ -47,6 +47,11 @@ export function expectedAssetNames(
   ]
 }
 
+/** True for a downloaded installer of any version, also an unfinished one. */
+export function isInstallerName(name: string): boolean {
+  return /^Roo(Setup)?-\d[A-Za-z0-9.-]*\.(dmg|exe)(\.part)?$/.test(name)
+}
+
 /** Returns the installer asset for this platform and arch, or null if none fits. */
 export function selectReleaseAsset<T extends Pick<ReleaseAssetInfo, 'name'>>(
   assets: readonly T[],
