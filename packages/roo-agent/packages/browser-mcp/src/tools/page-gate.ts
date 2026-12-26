@@ -2,6 +2,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { ToolContext, ToolDefinition } from './framework'
+import { framedAddresses, framedInSession, isWebPage } from './framed-addresses'
 import { pageUiOf } from './page-ui-notes'
 import { drivesPage } from './tab-guard'
 
@@ -16,14 +17,16 @@ import { drivesPage } from './tab-guard'
  *   2. session:  the BrowserSession the tool gets checks every address it
  *      opens and every page it reads, so playbooks and multi-page tools are
  *      covered too;
- *   3. watch:    while a call works on a local file, a link, script or
- *      redirect that leads to another file is held until the user answers;
+ *   3. watch:    while a call works on a page that is no website, a link,
+ *      script or redirect that leads to a file is held until the user answers;
  *   4. settle(): a page (or popup) that still ended up on such an address is
  *      put back, and the call's output withheld, unless the user says yes.
  *
  * A page is judged by what it shows and by where it is going: a tab sent to a
  * slow site keeps showing the old page, and pictures of it, until the site
- * answers.
+ * answers. What it shows includes its frames (framed-addresses.ts). Only websites
+ * go without that check, because the browser itself keeps files and Roo's own
+ * pages out of them; an empty page a file opened may well frame another file.
  *
  * The browser's settings and extensions pages (chrome://...) may be opened and
  * read freely, but a call that clicks, types or runs a script in one asks.
@@ -143,11 +146,6 @@ const LATE_NAVIGATION_MS = 300
 /** How long a page may take to say which frames it shows. */
 const FRAMES_ANSWER_MS = 3_000
 
-interface FrameTree {
-  frame: { url: string }
-  childFrames?: FrameTree[]
-}
-
 interface PausedRequest {
   requestId: string
   request: { url: string }
@@ -185,6 +183,8 @@ export class GatedCall {
   private readonly touched = new Map<number, readonly string[]>()
   /** Addresses those pages have shown since, however briefly. */
   private readonly shown = new Map<number, Set<string>>()
+  /** Pages this call worked on, so that what they frame matters. */
+  private readonly read = new Set<number>()
   /** Pages this call opened. */
   private readonly opened = new Set<number>()
   private readonly unsubscribe: (() => void)[] = []
@@ -258,6 +258,16 @@ export class GatedCall {
         })
       }
     }
+    for (const pageId of this.read) {
+      // A page it had to leave may not be gone yet; its frames do not matter.
+      if (this.refusal) break
+      try {
+        await this.admitFrames(pageId, await this.addresses(pageId), true)
+      } catch (error) {
+        if (!(error instanceof PageGateRefusal)) throw error
+        this.refusal ??= error.message
+      }
+    }
     for (const popup of this.newPopups()) {
       await this.keepOr(popup.url, async () => {
         if (!popup.targetId) return
@@ -300,13 +310,14 @@ export class GatedCall {
     this.note(await this.gate.admit(url, { ...this.waitOptions(), ...options }))
   }
 
-  /** Allows work on `pageId` as it is now: its address, and its file frames. */
+  /** Allows work on `pageId` as it is now: its address and its frames. */
   private async admitPage(
     pageId: number,
     purpose: PagePurpose = this.purpose,
   ): Promise<void> {
     const allowed = new Set<string>()
     let addresses = await this.touch(pageId)
+    this.read.add(pageId)
     // The page can move on while the user thinks about the question.
     for (;;) {
       const open = addresses.filter(
@@ -319,28 +330,40 @@ export class GatedCall {
       }
       addresses = await this.addresses(pageId)
     }
-    if (!addresses.some((url) => this.gate.guards(url))) return
+    if (addresses.every(isWebPage)) return
     await this.watch(pageId)
-    await this.admitFrames(pageId, addresses)
+    // An open dialog keeps the page from answering until this call closes it;
+    // settle() looks at the frames then.
+    if (this.def.name !== 'dialog') await this.admitFrames(pageId, addresses)
   }
 
-  /** A local file may show other local files in frames. */
+  /** A page that is no website may show local files in its frames. */
   private async admitFrames(
     pageId: number,
     addresses: readonly string[],
+    afterwards = false,
   ): Promise<void> {
-    const { session } = await this.ctx.session.pages.getSession(pageId, {
-      allowUnresponsive: true,
-    })
-    const tree = await within(FRAMES_ANSWER_MS, session.Page.getFrameTree())
-    if (tree === 'late') {
+    if (addresses.every(isWebPage)) return
+    const shown = await within(
+      FRAMES_ANSWER_MS,
+      framedAddresses(this.ctx.session, pageId),
+    )
+    if (shown === 'late' || shown === undefined) {
+      const dialog = pageUiOf(this.ctx.session)?.pendingDialog?.(pageId)
+      const [why, then] = dialog
+        ? ['shows a dialog', 'Answer it with the dialog tool first']
+        : ['is still loading', 'Wait until it has loaded']
       throw new PageGateRefusal(
-        `Page ${pageId} is still loading, and Roo cannot tell yet whether it shows other files on this computer, so it was not read. Try again once it has loaded.`,
+        `Page ${pageId} ${why}, so Roo cannot tell yet whether it shows files on this computer. ${
+          afterwards
+            ? `The call was carried out, but its result is held back. ${then}, then look at the page; do not repeat the call.`
+            : `The page was not read. ${then}, then try again.`
+        }`,
       )
     }
-    const top = tree?.frameTree as FrameTree | undefined
-    const embeddedIn = top?.frame.url ?? addresses[0]
-    for (const url of childFrameUrls(top)) await this.admit(url, { embeddedIn })
+    for (const url of shown.framed) {
+      await this.admit(url, { embeddedIn: shown.page })
+    }
   }
 
   /** Notes that this call works on `pageId`; returns its addresses now. */
@@ -362,8 +385,10 @@ export class GatedCall {
     const { pages } = this.ctx.session
     const info = (await pages.refresh?.(pageId)) ?? pages.getInfo(pageId)
     if (!info) return []
+    // A popup on its way to its first page has no history. What it shows until
+    // then is an empty page, which its opener may have filled.
     const inHistory = await this.historyUrl(pageId).catch(() => undefined)
-    return [...new Set([info.url, ...(inHistory ? [inHistory] : [])])]
+    return [...new Set([info.url, inHistory || 'about:blank'])]
   }
 
   private async historyUrl(pageId: number): Promise<string | undefined> {
@@ -447,8 +472,8 @@ export class GatedCall {
 
   /**
    * Holds navigations to local files in `pageId` until the user answers, for
-   * as long as this call runs. Only pages that are themselves local files or
-   * Roo's own can start one; the browser refuses them to websites.
+   * as long as this call runs. The browser refuses them to websites, so only
+   * other pages are watched.
    */
   private watch(pageId: number): Promise<() => Promise<void>> {
     let watch = this.watched.get(pageId)
@@ -713,9 +738,16 @@ export class GatedCall {
       'Target.getTargetInfo',
       params,
       sessionId,
-    )) as { targetInfo?: { url?: string; targetId?: string } }
+    )) as { targetInfo?: { url?: string; targetId?: string; type?: string } }
     if (targetInfo?.url) await this.admit(targetInfo.url, { purpose })
     if (!targetInfo?.targetId) return
+    if (targetInfo.type === 'iframe') {
+      if (sessionId === undefined || isWebPage(targetInfo.url ?? '')) return
+      for (const url of await framedInSession(browser, sessionId)) {
+        await this.admit(url)
+      }
+      return
+    }
     // As a page it is judged by what it shows as well.
     const { pages } = browser
     const { targetId } = targetInfo
@@ -879,13 +911,6 @@ function checkedMethods<T extends object>(
       }
     },
   })
-}
-
-function childFrameUrls(tree: FrameTree | undefined): string[] {
-  return (tree?.childFrames ?? []).flatMap((child) => [
-    child.frame.url,
-    ...childFrameUrls(child),
-  ])
 }
 
 /** Bad JSON is left for the browser connection to report. */
