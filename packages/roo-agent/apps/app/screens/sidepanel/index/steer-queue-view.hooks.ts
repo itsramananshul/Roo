@@ -26,8 +26,13 @@ export interface SteerQueueView {
  * each message where the agent received it, so this view returns nothing.
  */
 export function useSteerQueueView(): SteerQueueView {
-  const { conversationId, status, reviseSteerMessage, pendingSteers } =
-    useChatSessionContext()
+  const {
+    conversationId,
+    status,
+    reviseSteerMessage,
+    pendingSteers,
+    countOwnSend,
+  } = useChatSessionContext()
   const isRunning = status === 'streaming' || status === 'submitted'
   const { data: queued = [] } = useSteerQueue(conversationId, isRunning)
   const { edit, cancel, steerNow } = useSteerQueueMutations(conversationId)
@@ -60,8 +65,10 @@ export function useSteerQueueView(): SteerQueueView {
           onError: reportFailure,
         },
       ),
-    sendNow: (steer) =>
-      steerNow.mutate({ steerId: steer.id }, { onError: reportFailure }),
+    sendNow: (steer) => {
+      countOwnSend()
+      steerNow.mutate({ steerId: steer.id }, { onError: reportFailure })
+    },
   }
 }
 
