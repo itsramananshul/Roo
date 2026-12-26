@@ -56,12 +56,30 @@ function setup(name: string, runnerExitCode = 0) {
   }
 }
 
-function runHelper(
+function helperEnv(
+  paths: ReturnType<typeof setup>,
+  extra: Record<string, string> = {},
+) {
+  return {
+    ...process.env,
+    ROO_UPDATE_INSTALLER: paths.installer,
+    ROO_UPDATE_TARGET: paths.target,
+    ROO_UPDATE_LOG: join(paths.dir, 'install.log'),
+    ROO_UPDATE_RESULT: paths.resultFile,
+    ROO_UPDATE_RELAUNCH: '0',
+    ROO_UPDATE_QUIT_GRACE: '2',
+    ROO_UPDATE_PRODUCT: SYSTEM_PRODUCT,
+    ROO_UPDATE_RUNNER: paths.runner,
+    ...extra,
+  }
+}
+
+function spawnHelper(
   paths: ReturnType<typeof setup>,
   extra: Record<string, string> = {},
 ) {
   writeFileSync(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
-  const result = spawnSync(
+  return spawnSync(
     join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     [
       '-NoProfile',
@@ -74,20 +92,16 @@ function runHelper(
     {
       windowsHide: true,
       timeout: 90_000,
-      env: {
-        ...process.env,
-        ROO_UPDATE_INSTALLER: paths.installer,
-        ROO_UPDATE_TARGET: paths.target,
-        ROO_UPDATE_LOG: join(paths.dir, 'install.log'),
-        ROO_UPDATE_RESULT: paths.resultFile,
-        ROO_UPDATE_RELAUNCH: '0',
-        ROO_UPDATE_QUIT_GRACE: '2',
-        ROO_UPDATE_PRODUCT: SYSTEM_PRODUCT,
-        ROO_UPDATE_RUNNER: paths.runner,
-        ...extra,
-      },
+      env: helperEnv(paths, extra),
     },
   )
+}
+
+function runHelper(
+  paths: ReturnType<typeof setup>,
+  extra: Record<string, string> = {},
+) {
+  const result = spawnHelper(paths, extra)
   const outcome = JSON.parse(readFileSync(paths.resultFile, 'utf8')) as {
     result: string
     reason: string
@@ -163,6 +177,39 @@ describe.skipIf(!isWindows)('Windows install helper', () => {
     expect(outcome.result).toBe('failed')
     expect(outcome.reason).toContain('expected 9.9.9')
   })
+
+  it('leaves an update that is already running alone', async () => {
+    const paths = setup('twice')
+    // The first helper's setup takes a few seconds; the second starts meanwhile.
+    writeFileSync(
+      paths.runner,
+      `@echo off\r\necho run>> "${paths.argsFile}"\r\n"${join(system32, 'PING.EXE')}" -n 6 127.0.0.1 >nul\r\nexit /b 0\r\n`,
+    )
+    writeFileSync(scriptPath, WINDOWS_INSTALL_HELPER_SCRIPT)
+    const first = spawn(
+      join(system32, 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-File',
+        scriptPath,
+      ],
+      { stdio: 'ignore', windowsHide: true, env: helperEnv(paths) },
+    )
+    started.push(first)
+    const finished = new Promise((resolve) => first.once('exit', resolve))
+    while (!existsSync(paths.argsFile)) await Bun.sleep(50)
+
+    const second = spawnHelper(paths)
+    expect(second.status).toBe(0)
+    // Only the running update reports a result.
+    expect(existsSync(paths.resultFile)).toBe(false)
+    expect(await finished).toBe(0)
+    expect(readFileSync(paths.argsFile, 'utf8').match(/run/g)).toHaveLength(1)
+    expect(JSON.parse(readFileSync(paths.resultFile, 'utf8')).result).toBe('ok')
+  }, 60_000)
 
   it('refuses a folder with no Roo.exe', () => {
     const paths = setup('no-roo')
