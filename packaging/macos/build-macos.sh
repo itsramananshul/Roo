@@ -462,7 +462,8 @@ cat > "$OUTER_APP/Contents/Resources/launch.sh" <<'LAUNCH_SCRIPT'
 # alive for as long as the browser window is open. Roo.app runs this script.
 set -u
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# Without links: the updater looks for Roo's processes by their real path.
+HERE="$(cd "$(dirname "$0")" && pwd -P)"
 BROWSER_APP="$HERE/Browser.app"
 # Read the executable and framework names from the bundle. CFBundleExecutable is
 # Roo's launcher, which runs the real browser executable when given
@@ -596,11 +597,12 @@ fi
 # the start, and any queued links, to the updater: it opens Roo when it is done,
 # also after a failure. Its open-allowed file says that starting is fine: before
 # it closes Roo, and from the moment it opens Roo again. The updater of 0.0.200
-# has no such file, and ends right after opening Roo.
+# has no such file, and ends right after opening Roo. ps writes accents as
+# escapes unless it is told that they are UTF-8.
 UPDATES_DIR="${ROO_UPDATES_DIR:-$DATA_ROOT/updates}"
 replacing_app() {
   [ ! -e "$UPDATES_DIR/open-allowed" ] &&
-    /bin/ps -axww -o command= | /usr/bin/grep -Fxq "/bin/bash $UPDATES_DIR/roo-install-helper.sh"
+    LC_ALL=en_US.UTF-8 /bin/ps -axww -o command= | /usr/bin/grep -Fxq "/bin/bash $UPDATES_DIR/roo-install-helper.sh"
 }
 if replacing_app; then
   for ((i = 0; i < 20; i++)); do
