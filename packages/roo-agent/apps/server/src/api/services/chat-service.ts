@@ -209,6 +209,11 @@ type ChatConversationStore = Pick<
   'get' | 'save' | 'getAccessMode' | 'setAccessMode'
 >
 
+type AcpRuntimePort = Pick<
+  AcpAgentRuntime,
+  'stream' | 'close' | 'warm' | 'endAfterStop'
+>
+
 export interface ChatServiceDeps {
   sessionStore: SessionStore
   klavis?: KlavisService
@@ -220,7 +225,7 @@ export interface ChatServiceDeps {
   resourcesDir?: string | null
   activity?: ServerActivity
   acpAgentStore?: Pick<AcpAgentStore, 'get'>
-  acpRuntime?: Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
+  acpRuntime?: AcpRuntimePort
   conversationStore?: ChatConversationStore
   conversationRuns?: ConversationRuns
   /** Injectable so chat tests do not need a database or a model. */
@@ -274,9 +279,7 @@ export interface RunRecoveryResult {
 
 export class ChatService {
   private acpAgentStore: Pick<AcpAgentStore, 'get'> | undefined
-  private acpRuntime:
-    | Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'>
-    | undefined
+  private acpRuntime: AcpRuntimePort | undefined
   private readonly acpMessages = new Map<string, UIMessage[]>()
   private readonly acpConversationAgents = new Map<string, string>()
   private readonly acpToolLeases = new Map<
@@ -709,6 +712,12 @@ export class ChatService {
         if (!followsUp) finishRunState()
         this.finishRecording(request.conversationId, status === 'completed')
         this.accessModeChanges.delete(request.conversationId)
+        if (status === 'aborted' && 'agentId' in request.target) {
+          this.getAcpRuntime().endAfterStop(
+            request.target.agentId,
+            request.conversationId,
+          )
+        }
         // Only a run that completed saves what it learned about a site.
         void siteRecipeRecorder
           .finish(request.conversationId, status === 'completed')
@@ -3568,7 +3577,7 @@ export class ChatService {
     return this.acpAgentStore
   }
 
-  private getAcpRuntime(): Pick<AcpAgentRuntime, 'stream' | 'close' | 'warm'> {
+  private getAcpRuntime(): AcpRuntimePort {
     this.acpRuntime ??= new AcpAgentRuntime({
       serverPort: this.deps.serverPort,
       resourcesDir: this.deps.resourcesDir,

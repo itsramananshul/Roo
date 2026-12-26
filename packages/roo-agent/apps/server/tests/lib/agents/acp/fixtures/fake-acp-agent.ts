@@ -21,6 +21,9 @@
  *   agents built on the ACP SDK answer when something unexpected goes wrong.
  * - `late-update`: a finished tool call, then an update to it without a
  *   status, as Claude Code's PostToolUse hook sends; then silent.
+ * - `background`: one text chunk, then silence; a cancel ends it as
+ *   `cancelled`, but like a CLI whose background task finishes, the agent
+ *   works on by itself 2.5 s later (logged as `works-by-itself`).
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
@@ -62,6 +65,8 @@ if (process.env.FAKE_ACP_CHILD) {
 }
 let sessions = 0
 const pending = new Map<string, number | string>()
+/** Sessions whose agent works on by itself after a cancel. */
+const background = new Set<string>()
 
 function send(message: unknown): void {
   process.stdout.write(`${JSON.stringify(message)}\n`)
@@ -80,6 +85,20 @@ function say(sessionId: string, text: string): void {
     sessionUpdate: 'agent_message_chunk',
     content: { type: 'text', text },
   })
+}
+
+function cancel(sessionId: string): void {
+  const id = pending.get(sessionId)
+  if (id === undefined) return
+  pending.delete(sessionId)
+  send({ jsonrpc: '2.0', id, result: { stopReason: 'cancelled' } })
+  if (background.delete(sessionId)) setTimeout(workByItself, 2_500)
+}
+
+function workByItself(): void {
+  if (!logPath) return
+  const line = { method: 'works-by-itself', pid: process.pid }
+  appendFileSync(logPath, `${JSON.stringify(line)}\n`)
 }
 
 function prompt(id: number | string, params: Record<string, unknown>): void {
@@ -107,6 +126,11 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
       return
     case 'stuck':
       say(sessionId, `${turn}: working`)
+      return
+    case 'background':
+      say(sessionId, `${turn}: started a background task`)
+      background.add(sessionId)
+      pending.set(sessionId, id)
       return
     case 'exit':
       say(sessionId, `${turn}: about to exit`)
@@ -227,16 +251,7 @@ process.stdin.on('data', (chunk: string) => {
       continue
     }
     if (message.method === 'session/cancel') {
-      const sessionId = String(params.sessionId)
-      const promptId = pending.get(sessionId)
-      if (promptId !== undefined) {
-        pending.delete(sessionId)
-        send({
-          jsonrpc: '2.0',
-          id: promptId,
-          result: { stopReason: 'cancelled' },
-        })
-      }
+      cancel(String(params.sessionId))
       continue
     }
     if (message.id === undefined) continue
