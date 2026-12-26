@@ -328,11 +328,7 @@ export class DownloadCauses {
 
   private onCommand(command: AgentCommand): Promise<void> | undefined {
     const { method, actor, sessionId } = command
-    if (
-      method === HANDS_OVER_CONTROL ||
-      (method === 'Target.sendMessageToTarget' &&
-        JSON.stringify(command.params()).includes(HANDS_OVER_CONTROL))
-    ) {
+    if (handsOverControl(method, command.params)) {
       throw new Error(`${HANDS_OVER_CONTROL} is not available to agents.`)
     }
     if (OPENS_TAB.test(method)) {
@@ -759,6 +755,28 @@ const NOTHING_TO_END = async () => {}
 async function inTime<T>(work: Promise<T>): Promise<T | undefined> {
   const late = Bun.sleep(causeTiming.lookMs).then(() => undefined)
   return await Promise.race([work.catch(() => undefined), late])
+}
+
+/**
+ * Also inside a message to a target, which can hold a further message. The
+ * name counts as the browser reads it: escaped letters are the same letters.
+ */
+function handsOverControl(
+  method: unknown,
+  params: () => Record<string, unknown> | undefined,
+): boolean {
+  if (method === HANDS_OVER_CONTROL) return true
+  if (method !== 'Target.sendMessageToTarget') return false
+  const message = params()?.message
+  if (typeof message !== 'string') return false
+  let inner: { method?: unknown; params?: Record<string, unknown> } | null
+  try {
+    inner = JSON.parse(message)
+  } catch {
+    // The browser may read what this cannot: go by the text alone.
+    return /exposeDevToolsProtocol|\\u/i.test(message)
+  }
+  return handsOverControl(inner?.method, () => inner?.params)
 }
 
 function isNavigation(method: string): boolean {

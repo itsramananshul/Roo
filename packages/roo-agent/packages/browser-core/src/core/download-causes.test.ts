@@ -472,10 +472,25 @@ it('does not let an agent give a page the controls of the browser', async () => 
   const t = browser()
   const method = 'Target.exposeDevToolsProtocol'
   await expect(t.agent.send(method, { targetId: 'T1' })).rejects.toThrow(method)
-  const message = JSON.stringify({ id: 1, method })
-  await expect(
-    t.agent.send('Target.sendMessageToTarget', { message }),
-  ).rejects.toThrow(method)
+  const send = (message: string) =>
+    t.agent.send('Target.sendMessageToTarget', { message })
+  const direct = JSON.stringify({ id: 1, method })
+  const nested = JSON.stringify({
+    id: 1,
+    method: 'Target.sendMessageToTarget',
+    params: { message: direct },
+  })
+  for (const message of [direct, nested]) {
+    await expect(send(message)).rejects.toThrow(method)
+    // The browser reads an escaped letter as the letter.
+    const escaped = message.replaceAll('expose', '\\u0065xpose')
+    expect(escaped).not.toContain(method)
+    await expect(send(escaped)).rejects.toThrow(method)
+    await expect(send(`${escaped},`)).rejects.toThrow(method)
+  }
+  // Only its name counts, not a text that mentions it.
+  const harmless = { id: 1, method: 'Page.enable', params: { note: method } }
+  expect(await send(JSON.stringify(harmless))).toBeUndefined()
 })
 
 it('takes no notice of commands that only read', async () => {
