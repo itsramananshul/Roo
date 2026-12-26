@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createGrepTool } from '../../../src/tools/filesystem/grep'
@@ -51,6 +51,28 @@ async function createTestFiles() {
     join(tmpDir, 'readme.md'),
     '# Project\nThis is a project with foo and bar',
   )
+}
+
+/** Makes a file unreadable, as another program holding it open does on Windows. */
+async function lockFile(path: string): Promise<() => Promise<void>> {
+  if (process.platform !== 'win32') {
+    await chmod(path, 0)
+    return async () => await chmod(path, 0o600)
+  }
+  const holder = Bun.spawn(
+    [
+      'powershell.exe',
+      '-NoProfile',
+      '-Command',
+      `$f=[IO.File]::Open('${path}','Open','ReadWrite','None'); 'held'; Start-Sleep 15`,
+    ],
+    { stdout: 'pipe', windowsHide: true },
+  )
+  await holder.stdout.getReader().read()
+  return async () => {
+    holder.kill()
+    await holder.exited
+  }
 }
 
 describe('filesystem_grep', () => {
@@ -124,6 +146,25 @@ describe('filesystem_grep', () => {
     expect(result.isError).toBe(true)
     expect(result.text).toContain('Invalid regex')
   })
+
+  it('names the files it could not open', async () => {
+    await writeFile(join(tmpDir, 'free.txt'), 'needle')
+    const locked = join(tmpDir, 'locked.txt')
+    await writeFile(locked, 'needle')
+    const unlock = await lockFile(locked)
+    try {
+      const found = await exec({ pattern: 'needle' })
+      expect(found.text).toContain('free.txt:1:needle')
+      expect(found.text).toContain(
+        '(Not searched, could not be opened: locked.txt.)',
+      )
+      const none = await exec({ pattern: 'absent' })
+      expect(none.text).toStartWith('No matches found.')
+      expect(none.text).toContain('locked.txt')
+    } finally {
+      await unlock()
+    }
+  }, 20_000)
 
   it('skips binary files', async () => {
     await writeFile(join(tmpDir, 'data.png'), 'fake png with searchterm')
