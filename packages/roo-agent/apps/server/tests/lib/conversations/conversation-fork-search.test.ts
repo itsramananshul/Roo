@@ -59,6 +59,83 @@ describe('DbConversationStore fork', () => {
     ).toBeUndefined()
   })
 
+  test('branches from the right reply in a chat saved without reply ids', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread().map((message) =>
+        message.role === 'assistant' ? { ...message, id: '' } : message,
+      ),
+      targetType: 'browseros',
+    })
+
+    const ids = (await store.get(SOURCE_ID))?.messages.map((m) => m.id) ?? []
+    expect(ids).not.toContain('')
+    expect(new Set(ids).size).toBe(4)
+    const [hit] = await store.search('booked', 5)
+    expect(hit?.messageId).toBe(ids[3] ?? '')
+
+    const opened = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: ids[3] ?? '',
+      mode: 'through',
+    })
+    if (!opened.ok) throw new Error(opened.reason)
+    expect(opened.conversation.messages).toHaveLength(4)
+
+    const live = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'client-id',
+      mode: 'through',
+      hint: {
+        role: 'assistant',
+        text: extractMessageText(thread()[3] as UIMessage),
+        occurrence: 1,
+      },
+    })
+    if (!live.ok) throw new Error(live.reason)
+    expect(live.conversation.messages).toHaveLength(4)
+  })
+
+  test('branches after the last reply of a run the panel shows as one', async () => {
+    const store = createStore(tempDirs)
+    const long = 'step '.repeat(1_000).trim()
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'go'),
+        assistant('a1', 'first  pass'),
+        user('u2', 'Continue'),
+        assistant('a2', long),
+        user('u3', 'Continue'),
+        assistant('a3', 'all done'),
+        user('u4', 'thanks'),
+        assistant('a4', 'welcome'),
+      ],
+      targetType: 'claude',
+    })
+    const lastKept = async (text: string, length?: number) => {
+      const fork = await store.fork({
+        sourceId: SOURCE_ID,
+        messageId: 'a1',
+        mode: 'through',
+        hint: { role: 'assistant', text, occurrence: 0, length },
+      })
+      return fork.ok ? fork.conversation.messages.at(-1)?.id : fork.reason
+    }
+    const whole = `first pass ${long} all done`
+    const prefix = whole.slice(0, 2_000)
+
+    expect(await lastKept(prefix, whole.length)).toBe('a3')
+    // Opened again, each reply is shown on its own.
+    expect(await lastKept('first pass')).toBe('a1')
+    // Stopped in the second turn, just before its last words were shown.
+    expect(await lastKept(prefix, whole.length - 20)).toBe('a2')
+    // A reply that is not saved in full yet, and a text that is not there.
+    expect(await lastKept(prefix, 100_000)).toBe('message_not_found')
+    expect(await lastKept('first pass, then more')).toBe('message_not_found')
+  })
+
   test('before-mode stops ahead of the edited message, even the first one', async () => {
     const store = createStore(tempDirs)
     await store.save({

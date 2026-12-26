@@ -663,7 +663,11 @@ describe('AcpAgentRuntime', () => {
       const saved = await store.get(conversationId)
       if (!saved) throw new Error('Missing saved conversation')
       expect(saved.messages).toHaveLength(8)
-      expect(saved.messages.slice(0, 2)).toEqual(initial)
+      // A reply saved without an id gets one.
+      expect(saved.messages.slice(0, 2)).toEqual([
+        initial[0],
+        { ...initial[1], id: 'saved-1' },
+      ])
       const replies = saved.messages
         .filter((message) => message.role === 'assistant')
         .slice(1)

@@ -280,13 +280,14 @@ export class DbConversationStore implements ConversationStore {
           .where(eq(conversations.id, input.sourceId))
           .get() ?? null
       if (!source) return { ok: false, reason: 'source_not_found' } as const
+      const sourceMessages = withMessageIds(source.messages)
       const anchor = resolveForkAnchor(
-        source.messages,
+        sourceMessages,
         input.messageId,
         input.hint,
       )
       if (!anchor) return { ok: false, reason: 'message_not_found' } as const
-      const messages = sliceForFork(source.messages, anchor, input.mode)
+      const messages = sliceForFork(sourceMessages, anchor, input.mode)
       if (!messages) return { ok: false, reason: 'message_not_found' } as const
 
       const now = Date.now()
@@ -343,7 +344,11 @@ export class DbConversationStore implements ConversationStore {
       .orderBy(desc(conversations.lastMessagedAt))
       .limit(MAX_SEARCH_CANDIDATES)
       .all()
-    return searchConversationMessages(rows, query, limit)
+    return searchConversationMessages(
+      rows.map((row) => ({ ...row, messages: withMessageIds(row.messages) })),
+      query,
+      limit,
+    )
   }
 
   private upsert(
@@ -431,7 +436,17 @@ function toSummary(row: SummaryFields): ConversationSummary {
 }
 
 function toDetail(row: ConversationRow): ConversationDetail {
-  return { ...toSummary(row), messages: row.messages }
+  return { ...toSummary(row), messages: withMessageIds(row.messages) }
+}
+
+/**
+ * Model provider replies used to be saved with an empty id, so nothing could
+ * point at one of them. A name from the position is the same on every read.
+ */
+function withMessageIds(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message, index) =>
+    message.id ? message : { ...message, id: `saved-${index}` },
+  )
 }
 
 function isInternalNote(message: UIMessage): boolean {
@@ -481,23 +496,30 @@ export function sliceForFork(
 
 /**
  * The stored id of the message a fork is anchored on: the id itself when the
- * store knows it, otherwise the same-role message with identical text closest
- * to the hinted position. Null when neither finds it.
+ * store knows it (for a reply, see lastReplyShown), otherwise the same-role
+ * message with identical text closest to the hinted position. Null when
+ * neither finds it.
  */
 export function resolveForkAnchor(
   messages: UIMessage[],
   messageId: string,
   hint?: ForkAnchorHint,
 ): string | null {
-  if (messages.some((message) => message.id === messageId)) return messageId
-  if (!hint) return null
+  const index = messages.findIndex((message) => message.id === messageId)
   // A long message arrives as a prefix plus its full length; the prefix is
   // compared as sent (normalizing could drop a space cut at its end).
   const wanted =
-    hint.length === undefined
-      ? hint.text.replace(/\s+/g, ' ').trim()
+    hint?.length === undefined
+      ? hint?.text.replace(/\s+/g, ' ').trim()
       : hint.text
-  if (!wanted.trim()) return null
+  if (index >= 0) {
+    return hint?.role === 'assistant' &&
+      messages[index].role === 'assistant' &&
+      wanted?.trim()
+      ? lastReplyShown(messages, index, wanted, hint.length ?? wanted.length)
+      : messageId
+  }
+  if (!hint || !wanted?.trim()) return null
   const matches = (text: string) =>
     hint.length === undefined
       ? text === wanted
@@ -512,4 +534,29 @@ export function resolveForkAnchor(
     if (!best || distance < best.distance) best = { id: message.id, distance }
   }
   return best?.id ?? null
+}
+
+/**
+ * A run of several turns (a goal, a queued instruction, a reply continued
+ * after a provider error) is saved as several replies, but a live panel shows
+ * it as one, under the id of the first. This finds the last of them: the one
+ * at which the saved text covers the `length` characters the panel shows. A
+ * stopped panel may show a little less than was saved. Null when the saved
+ * text differs or is shorter, as while the run is still going.
+ */
+function lastReplyShown(
+  messages: UIMessage[],
+  first: number,
+  shown: string,
+  length: number,
+): string | null {
+  let saved = ''
+  for (const message of messages.slice(first)) {
+    if (message.role !== 'assistant') continue
+    saved = `${saved} ${extractMessageText(message)}`.trim()
+    const overlap = Math.min(saved.length, shown.length)
+    if (saved.slice(0, overlap) !== shown.slice(0, overlap)) return null
+    if (saved.length >= length) return message.id
+  }
+  return null
 }
