@@ -237,7 +237,14 @@ export interface ChatServiceDeps {
   klavis?: KlavisService
   browser: Browser
   browserMcp: Pick<BrowserMcpModule, 'createLease'> &
-    Partial<Pick<BrowserMcpModule, 'watchDownloadsAfter'>>
+    Partial<
+      Pick<
+        BrowserMcpModule,
+        | 'watchDownloadsAfter'
+        | 'askAboutDownloadsAgain'
+        | 'tellAboutCutOffDownloads'
+      >
+    >
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   serverPort: number
@@ -725,6 +732,8 @@ export class ChatService {
         ? (resumption.progress.panelTabs ?? []).map((tab) => tab.id)
         : browserContextTabIds(request.browserContext),
       panelsVisible: !request.isScheduledTask,
+      accessMode: request.accessMode,
+      saved: shouldPersist(request),
       tabGroup: request.isScheduledTask
         ? undefined
         : conversationTabGroup({ ...request, message: userRequest }),
@@ -882,6 +891,7 @@ export class ChatService {
         conversationOwnerId(request.conversationId),
       )
     }
+    this.deps.browserMcp.askAboutDownloadsAgain?.(request.conversationId)
   }
 
   /**
@@ -961,10 +971,13 @@ export class ChatService {
 
   /** Has a download that a page starts only now asked about or reported. */
   private watchDownloads(request: HydratedChatRequest, isAcp: boolean): void {
+    const run = this.conversationRuns.latestRun(request.conversationId)
     void this.deps.browserMcp
-      .watchDownloadsAfter?.(request.conversationId, (work) =>
-        this.runWithoutModel(request, isAcp, work),
-      )
+      .watchDownloadsAfter?.(request.conversationId, {
+        startedAt: run?.startedAt ?? Date.now(),
+        accessMode: run?.accessMode ?? 'auto',
+        reopen: (work) => this.runWithoutModel(request, isAcp, work),
+      })
       .catch((error) =>
         logger.warn('Could not watch the tabs of a finished run', {
           conversationId: request.conversationId,
@@ -993,6 +1006,8 @@ export class ChatService {
         conversationId,
         messages: this.historyOf(request, isAcp)?.messages ?? [],
         panelsVisible: !request.isScheduledTask,
+        accessMode: this.conversationRuns.latestRun(conversationId)?.accessMode,
+        saved: shouldPersist(request),
         createStream: (_signal, _runId, updateMessages) => {
           publish = updateMessages
           return aroundWork(work)
@@ -2253,6 +2268,12 @@ export class ChatService {
     abortSignal: AbortSignal,
     updateMessages: UpdateMessages,
   ): Promise<ReadableStream<UIMessageChunk>> {
+    if (request.accessMode) {
+      this.conversationRuns.setAccessMode(
+        request.conversationId,
+        request.accessMode,
+      )
+    }
     if (shouldPersist(request)) {
       await this.readSharedHistory(
         request.conversationId,
@@ -3815,7 +3836,43 @@ export class ChatService {
       return await this.recoverInterruptedRuns(hydrate, now)
     } finally {
       this.recoveryDone = true
+      // A run that goes on asks again itself; the other chats only get a note.
+      await this.deps.browserMcp
+        .tellAboutCutOffDownloads?.((conversationId, text) =>
+          this.leaveNote(conversationId, text),
+        )
+        .catch((error) =>
+          logger.warn('Could not tell about downloads asked about earlier', {
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        )
     }
+  }
+
+  /** Adds a message from Roo to a saved chat; false when it is gone. */
+  private async leaveNote(
+    conversationId: string,
+    text: string,
+  ): Promise<boolean> {
+    const stored = await this.getConversationStore().get(conversationId)
+    if (!stored) return false
+    await this.persistConversation({
+      id: conversationId,
+      messages: [
+        ...closeUnfinishedToolParts(stored.messages),
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          parts: [{ type: 'text', text }],
+        },
+      ],
+      targetType: stored.targetType,
+      origin: stored.origin,
+      agentId: stored.agentId,
+      providerId: stored.providerId,
+      modelId: stored.modelId,
+    })
+    return true
   }
 
   /**

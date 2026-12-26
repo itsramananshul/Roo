@@ -1,12 +1,98 @@
-import { constants, copyFile, link, mkdir, rm, symlink } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { existsSync, statSync } from 'node:fs'
+import {
+  constants,
+  copyFile,
+  link,
+  mkdir,
+  rename,
+  rm,
+  symlink,
+} from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
+
+/**
+ * What tells one file from another that has taken its name: its number on
+ * the disk, its size and when it was last written.
+ */
+export interface FileIdentity {
+  disk: string
+  number: string
+  size: number
+  writtenAt: string
+}
+
+/** Undefined when there is no file at `path`. */
+export function identityOf(path: string): FileIdentity | undefined {
+  try {
+    const stat = statSync(path, { bigint: true })
+    if (!stat.isFile()) return undefined
+    return {
+      disk: String(stat.dev),
+      number: String(stat.ino),
+      size: Number(stat.size),
+      writtenAt: String(stat.mtimeNs),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function isSameFile(
+  path: string,
+  identity: FileIdentity | undefined,
+): boolean {
+  const found = identityOf(path)
+  return (
+    found !== undefined &&
+    identity !== undefined &&
+    found.disk === identity.disk &&
+    found.number === identity.number &&
+    found.size === identity.size &&
+    found.writtenAt === identity.writtenAt
+  )
+}
 
 /** Names tried before giving up: "file.pdf", "file (1).pdf", and so on. */
 const MAX_NAMES = 1_000
 
+/** Nothing opens a file with this ending. */
+const UNCONFIRMED = '.unconfirmed'
+
 /**
- * Moves a finished download into `folder` and returns its new path. Never
- * replaces a file: a taken name gets a number, as the browser does it.
+ * Renames a finished download so that it cannot be opened by mistake while
+ * the user is asked about it. Returns the new path.
+ */
+export async function setFileAside(path: string): Promise<string> {
+  for (let number = 0; number < MAX_NAMES; number++) {
+    const target = `${path}${number === 0 ? '' : ` (${number})`}${UNCONFIRMED}`
+    if (existsSync(target)) continue
+    await rename(path, target)
+    return target
+  }
+  throw new Error(`No free name for ${basename(path)}`)
+}
+
+/**
+ * Moves a file to `wanted` and returns its new path. Never replaces a file:
+ * a taken name gets a number, as the browser does it.
+ */
+export async function moveFile(path: string, wanted: string): Promise<string> {
+  const extension = extname(wanted)
+  const stem = basename(wanted, extension)
+  for (let number = 0; number < MAX_NAMES; number++) {
+    const target =
+      number === 0
+        ? wanted
+        : join(dirname(wanted), `${stem} (${number})${extension}`)
+    if (!(await place(path, target))) continue
+    await rm(path, { force: true })
+    return target
+  }
+  throw new Error(`No free name for ${wanted}`)
+}
+
+/**
+ * Moves a finished download into `folder` and returns its new path.
  *
  * The browser's own download list still knows the old path, so a link to the
  * new one stays there. Where links are not allowed (Windows without developer
@@ -17,19 +103,9 @@ export async function moveDownload(
   folder: string,
 ): Promise<string> {
   await mkdir(folder, { recursive: true })
-  const extension = extname(path)
-  const stem = basename(path, extension)
-  for (let number = 0; number < MAX_NAMES; number++) {
-    const target = join(
-      folder,
-      number === 0 ? `${stem}${extension}` : `${stem} (${number})${extension}`,
-    )
-    if (!(await place(path, target))) continue
-    await rm(path, { force: true })
-    await symlink(target, path).catch(() => undefined)
-    return target
-  }
-  throw new Error(`No free name for ${basename(path)} in ${folder}`)
+  const target = await moveFile(path, join(folder, basename(path)))
+  await symlink(target, path).catch(() => undefined)
+  return target
 }
 
 /** Puts the file at `target` too; false when something is there already. */

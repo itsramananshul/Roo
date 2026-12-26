@@ -584,6 +584,48 @@ function interruptedRecord(
 }
 
 describe('ChatService resume after restart', () => {
+  it('leaves a note about a cut-off download question in its chat', async () => {
+    const conversationId = crypto.randomUUID()
+    const saved = new Map([
+      [
+        conversationId,
+        {
+          targetType: 'browseros' as const,
+          messages: [
+            {
+              id: 'u1',
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: 'get the installer' }],
+            },
+          ],
+        },
+      ],
+    ])
+    const conversationStore = createConversationStore(saved)
+    const service = createService({
+      runStates: createRunStates([]).store,
+      conversationStore,
+    })
+    const left: boolean[] = []
+    Object.assign(service['deps'].browserMcp, {
+      tellAboutCutOffDownloads: async (
+        tell: (conversationId: string, text: string) => Promise<boolean>,
+      ) => {
+        left.push(await tell(conversationId, 'Roo was asking about a file'))
+        left.push(await tell(crypto.randomUUID(), 'a deleted chat'))
+      },
+    })
+    await service.resumeInterruptedRuns(async () => ({
+      ok: false,
+      reason: 'invalid_request',
+    }))
+    expect(left).toEqual([true, false])
+    expect(conversationStore.save).toHaveBeenCalledTimes(1)
+    const messages = conversationStore.save.mock.calls[0][0].messages
+    expect(messages.map(({ role }) => role)).toEqual(['user', 'assistant'])
+    expect(JSON.stringify(messages[1])).toContain('asking about a file')
+  })
+
   it('resumes an interrupted native run once, with a note, in the same conversation', async () => {
     agentStreamCalls.length = 0
     const agent = createFakeAgent()

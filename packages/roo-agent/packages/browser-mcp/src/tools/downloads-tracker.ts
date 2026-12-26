@@ -10,9 +10,16 @@ import type {
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { getDownloadsDir } from '../documents/read-policy'
+import {
+  type FileIdentity,
+  identityOf,
+  isSameFile,
+  moveDownload,
+  moveFile,
+  setFileAside,
+} from './downloaded-file'
 import { isWebPage } from './framed-addresses'
 import { pageUiOf } from './page-ui-notes'
-import { moveDownload } from './stray-download'
 import { tabHeldByOther } from './tab-guard'
 
 /**
@@ -26,8 +33,9 @@ import { tabHeldByOther } from './tab-guard'
  * `download` tool briefly switches to `allow` + a private folder and switches
  * back. That is browser-wide, so a download of the user or of another agent
  * can land in the private folder too; it is moved to the browser's download
- * folder when it finishes (see putWhereItBelongs). Overrides are per CDP client and Chromium drops them when this
- * connection closes, so the tracker re-enables events after a reconnect.
+ * folder when it finishes (see putWhereItBelongs). Overrides are per CDP
+ * client and Chromium drops them when this connection closes, so the tracker
+ * re-enables events after a reconnect.
  *
  * Many agent runs share this one tracker. Each download remembers the tab it
  * came from (`originTabId`, from the event's frame id), so a run only sees and
@@ -58,6 +66,16 @@ export interface DownloadRecord {
   held?: boolean
   /** Began while `download` saved files in its own folder: is it that call's? */
   captured?: Promise<boolean>
+  /** The file this download wrote, to tell it from another at its path. */
+  file?: FileIdentity
+  /** The user is being asked about it: see setAside(). */
+  aside?: boolean
+  /** Where its file belongs, while it is under the name setAside() gave it. */
+  asideFrom?: string
+  /** The rename that is under way, if any. */
+  moving?: Promise<void>
+  /** From before a restart (restore()): never offered to an agent. */
+  restored?: boolean
   /** Set by release(): nothing else may take it past the browser's warning. */
   mayKeep?: boolean
   finishedAt?: number
@@ -127,6 +145,7 @@ export class DownloadTracker {
   private readonly startListeners = new Set<(record: DownloadRecord) => void>()
   private readonly heldListeners = new Set<(record: DownloadRecord) => void>()
   private readonly heldTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly fileListeners = new Set<(record: DownloadRecord) => void>()
   private readonly listeners = new Set<(record: DownloadRecord) => void>()
   private nextSeq = 1
   private enabledEpoch = -1
@@ -186,23 +205,39 @@ export class DownloadTracker {
     browser.on('downloadProgress', (event: DownloadProgressEvent) => {
       const record = this.records.get(event.guid)
       if (!record) return
-      const { state, filePath } = event
-      const folder = filePath && dirname(resolvePath(filePath))
-      if (state === 'completed' && folder && !this.captureFolders.has(folder)) {
-        const saved = this.ordinaryFolders.get(folder) ?? 0
-        this.ordinaryFolders.set(folder, saved + 1)
-      } else if (state === 'completed' && folder) {
+      if (event.state === 'completed' && event.filePath) {
         // Not finished before it is where it stays, and not held either.
         this.forgetHeldTimer(record.guid)
         record.reported = true
-        this.emit(record)
-        void this.putWhereItBelongs(record, filePath).then((path) =>
-          this.progress(record, { ...event, filePath: path }),
-        )
-        return
+        record.file = identityOf(event.filePath)
+        const folder = dirname(resolvePath(event.filePath))
+        const inCapture = this.captureFolders.has(folder)
+        if (!inCapture) {
+          const saved = this.ordinaryFolders.get(folder) ?? 0
+          this.ordinaryFolders.set(folder, saved + 1)
+        }
+        if (inCapture || record.aside) {
+          this.emit(record)
+          record.moving = this.finishElsewhere(record, event, inCapture)
+          return
+        }
       }
       this.progress(record, event)
     })
+  }
+
+  /** Finishes a download whose file may not stay where the browser saved it. */
+  private async finishElsewhere(
+    record: DownloadRecord,
+    event: DownloadProgressEvent,
+    inCapture: boolean,
+  ): Promise<void> {
+    record.filePath = event.filePath
+    if (inCapture && event.filePath) {
+      record.filePath = await this.putWhereItBelongs(record, event.filePath)
+    }
+    if (record.aside) await this.hide(record)
+    this.progress(record, { ...event, filePath: record.filePath })
   }
 
   private progress(record: DownloadRecord, event: DownloadProgressEvent): void {
@@ -220,6 +255,7 @@ export class DownloadTracker {
     if (event.state !== 'inProgress') record.finishedAt = Date.now()
     this.watchHeld(record)
     this.emit(record)
+    if (record.filePath) this.emitFile(record)
   }
 
   /**
@@ -241,7 +277,9 @@ export class DownloadTracker {
   ): Promise<string> {
     if (await record.captured) return filePath
     try {
-      return await moveDownload(filePath, this.userFolder())
+      const path = await moveDownload(filePath, this.userFolder())
+      record.file = identityOf(path)
+      return path
     } catch {
       // Left where it is; its record says where that is.
       return filePath
@@ -328,29 +366,114 @@ export class DownloadTracker {
   }
 
   /**
-   * Leaves nothing of a download behind: cancels it, or deletes the file if
-   * it finished first. False when the file could not be removed.
+   * Calls `listener` when a download has its file on disk, and again when
+   * Roo gives that file another name.
    */
-  async discard(guid: string): Promise<boolean> {
+  onFile(listener: (record: DownloadRecord) => void): void {
+    this.fileListeners.add(listener)
+  }
+
+  /**
+   * Keeps the file of a download under a name that cannot be opened, from now
+   * or from when it arrives, until putBack() or discard().
+   */
+  async setAside(guid: string): Promise<void> {
     const record = this.records.get(guid)
-    if (!record) return false
+    if (!record) return
+    record.aside = true
+    if (record.state !== 'completed') return
+    record.moving = this.hide(record)
+    await record.moving
+    this.emitFile(record)
+  }
+
+  private async hide(record: DownloadRecord): Promise<void> {
+    const { filePath } = record
+    if (!filePath || record.asideFrom) return
+    if (!isSameFile(filePath, record.file)) return
+    try {
+      record.filePath = await setFileAside(filePath)
+      record.asideFrom = filePath
+    } catch {
+      // It keeps its name; the question is asked all the same.
+    }
+  }
+
+  /** Undoes setAside(). A name taken meanwhile is not replaced. */
+  async putBack(guid: string): Promise<void> {
+    const record = this.records.get(guid)
+    if (!record) return
+    record.aside = false
+    await record.moving
+    const { filePath, asideFrom } = record
+    if (!filePath || !asideFrom || !isSameFile(filePath, record.file)) return
+    record.asideFrom = undefined
+    try {
+      record.filePath = await moveFile(filePath, asideFrom)
+      record.file = identityOf(record.filePath)
+    } catch {
+      // It stays under the other name; its record says which.
+    }
+    this.emitFile(record)
+  }
+
+  /** Brings back a download of an earlier process that was set aside. */
+  restore(
+    download: Pick<
+      DownloadRecord,
+      'guid' | 'url' | 'suggestedFilename' | 'filePath' | 'file' | 'asideFrom'
+    >,
+  ): DownloadRecord {
+    const now = Date.now()
+    const record: DownloadRecord = {
+      ...download,
+      state: 'completed',
+      receivedBytes: download.file?.size ?? 0,
+      totalBytes: download.file?.size ?? 0,
+      startedAt: now,
+      progressAt: now,
+      finishedAt: now,
+      reported: true,
+      aside: true,
+      restored: true,
+      // The page it came from is not known any more.
+      fromWebsite: isWebPage(download.url),
+      seq: 0,
+      claimedBy: new Set(),
+    }
+    this.records.set(record.guid, record)
+    return record
+  }
+
+  /**
+   * Leaves nothing of a download behind: cancels it, or deletes its file if
+   * it finished first. Only the very file it wrote is deleted: `kept` means
+   * that another one is at its path now, or that it could not be removed.
+   */
+  async discard(guid: string): Promise<'removed' | 'kept'> {
+    const record = this.records.get(guid)
+    if (!record) return 'kept'
     record.mayKeep = false
     if (record.state === 'inProgress') {
       await this.cancel(guid).catch(() => {})
       record.held = false
       await this.waitForFinish(guid, undefined, DISCARD_WAIT_MS)
     }
+    await record.moving
+    record.aside = false
     if (record.state === 'completed' && record.filePath) {
-      try {
-        // The exact file the browser reported for this download.
-        await rm(record.filePath, { force: true })
-      } catch {
-        return false
+      if (identityOf(record.filePath)) {
+        if (!isSameFile(record.filePath, record.file)) return 'kept'
+        try {
+          await rm(record.filePath)
+        } catch {
+          return 'kept'
+        }
       }
       record.state = 'canceled'
       record.filePath = undefined
     }
-    return record.state === 'canceled'
+    return record.state === 'canceled' ? 'removed' : 'kept'
   }
 
   /**
@@ -417,7 +540,7 @@ export class DownloadTracker {
   /** Newest first. */
   list(accept?: DownloadFilter): DownloadRecord[] {
     return [...this.records.values()]
-      .filter((record) => !accept || accept(record))
+      .filter((record) => !record.restored && (!accept || accept(record)))
       .sort((a, b) => b.seq - a.seq)
   }
 
@@ -614,12 +737,17 @@ export class DownloadTracker {
     for (const listener of [...this.listeners]) listener(record)
   }
 
+  private emitFile(record: DownloadRecord): void {
+    for (const listener of this.fileListeners) listener(record)
+  }
+
   private trim(): void {
     if (this.records.size <= MAX_RECORDS) return
     const oldest = [...this.records.values()].sort((a, b) => a.seq - b.seq)
     for (const record of oldest) {
       if (this.records.size <= MAX_RECORDS) break
-      if (record.state !== 'inProgress') this.records.delete(record.guid)
+      if (record.state === 'inProgress' || record.aside) continue
+      this.records.delete(record.guid)
     }
   }
 }

@@ -20,6 +20,7 @@ import {
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
+import type { EndedRun } from '../../../src/lib/risky-downloads/download-owners'
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 const OTHER_AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2e'
@@ -104,6 +105,7 @@ function deps(
   const resolveTabIds = mock(async () => new Map<number, number>())
   /** What a page that starts a download after the run would run. */
   const late: Array<(work: () => Promise<void>) => Promise<boolean>> = []
+  const lateModes: string[] = []
   const conversationRuns = new ConversationRuns()
   const service = new ChatService({
     conversationRuns,
@@ -118,11 +120,9 @@ function deps(
       resolveTabIds,
     } as never,
     browserMcp: {
-      watchDownloadsAfter: async (
-        _conversationId: string,
-        reopen: (typeof late)[number],
-      ) => {
-        late.push(reopen)
+      watchDownloadsAfter: async (_conversationId: string, run: EndedRun) => {
+        late.push(run.reopen)
+        lateModes.push(run.accessMode)
       },
       createLease: mock((input: BrowserToolLeaseInput) => {
         const lease = {
@@ -164,6 +164,7 @@ function deps(
     close,
     conversationRuns,
     late,
+    lateModes,
     leases,
     service,
     conversationStore,
@@ -182,6 +183,7 @@ describe('a download after the agent has finished', () => {
         target: { type: 'claude', agentId: AGENT_ID },
         conversationId,
         message: 'get the installer',
+        accessMode: 'manual',
         isScheduledTask: false,
         mode: 'agent',
         origin: 'sidepanel',
@@ -191,6 +193,7 @@ describe('a download after the agent has finished', () => {
     await response.text()
     await Bun.sleep(5)
     expect(fixture.late).toHaveLength(1)
+    expect(fixture.lateModes).toEqual(['manual'])
     const runs = fixture.conversationRuns
     const texts = () =>
       runs
@@ -208,6 +211,7 @@ describe('a download after the agent has finished', () => {
       const run = runs.activeRun(conversationId)
       // An open side panel starts from the saved reply and follows the run.
       expect(texts()).toEqual(['done'])
+      expect(run?.accessMode).toBe('manual')
       expect(run?.tellUser('**Be careful**')).toBe(true)
     })
     shown = await new Response(
