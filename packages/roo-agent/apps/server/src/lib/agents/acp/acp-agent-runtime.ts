@@ -112,10 +112,13 @@ interface ActiveAcpSession {
   idleTimer: ReturnType<typeof setTimeout> | null
   /** Live agent processes of this session, from acpx's spawn/exit hooks. */
   pids: Set<number>
+  /** Aborted when Roo gives up on the agent: acpx starts no process for it. */
+  givenUp: AbortController
   /**
-   * Set while a cancelled turn is still unwinding. The agent may never
-   * acknowledge the cancel; until this settles the session must not be
-   * reused, because acpx queues the next prompt behind the stuck one.
+   * Set while a cancelled turn is still unwinding, or the settings of a turn
+   * are being applied. The agent may never acknowledge the cancel; until this
+   * settles the session must not be reused, because acpx queues the next
+   * request behind the stuck one.
    */
   unwinding?: Promise<void>
 }
@@ -366,6 +369,12 @@ export class AcpAgentRuntime {
         )
       }
       const setup = newSetup()
+      // Stop ends the turn now even when the CLI never finishes starting (also
+      // when it is restarted during the turn); a setup that completes later is
+      // closed rather than kept (see acquireSession).
+      input.abortSignal?.addEventListener('abort', () => abandon(setup), {
+        once: true,
+      })
 
       let session: ActiveAcpSession
       let recovered = false
@@ -399,9 +408,6 @@ export class AcpAgentRuntime {
         await prepare()
         session.hasHistory = false
       }
-      // Stop ends the turn now even when the CLI never finishes starting; a
-      // setup that completes later is closed rather than kept (see
-      // acquireSession), and the busy mark is released below.
       setup.done = (async () => {
         try {
           await prepare()
@@ -409,12 +415,7 @@ export class AcpAgentRuntime {
           await recover(error)
         }
       })()
-      await untilAborted(setup.done, input.abortSignal).catch(
-        (error: unknown) => {
-          if (input.abortSignal?.aborted) abandon(setup)
-          throw error
-        },
-      )
+      await untilAborted(setup.done, input.abortSignal)
       input.onAgentReady?.()
 
       // One UI response spans a possible pre-prompt resume retry. The failed
@@ -762,15 +763,60 @@ export class AcpAgentRuntime {
       resourcesDir: this.resourcesDir,
       rooDir: this.rooDir,
     })
-    const acquired = await this.acquireSession(policy, setup)
-    // Full access is the product default; the narrower modes deliberately
-    // leave the CLI in its own guarded mode instead of granting it.
-    if (policy.fullAccess) {
-      await applyFullAccess(acquired.session.provider, policy)
+    for (let restarts = 0; ; restarts++) {
+      const acquired = await this.acquireSession(policy, setup)
+      const outcome = await this.superviseSettings(
+        policy.sessionKey,
+        acquired,
+        applySettings(acquired.session.provider, policy, input.agent),
+        setup,
+      )
+      if (outcome.kind === 'ready') return acquired
+      if (outcome.kind === 'failed') throw outcome.error
+      if (outcome.kind === 'stopped') {
+        throw new DOMException('ACP setup was stopped', 'AbortError')
+      }
+      if (restarts >= ACP_MAX_SETUP_RESTARTS) {
+        throw new AcpAgentPreparationError(ACP_SETUP_UNRESPONSIVE_MESSAGE)
+      }
     }
-    await applyReasoningEffort(acquired.session.provider, input.agent)
-    await applyRequestedModel(acquired.session.provider, input.agent.modelId)
-    return acquired
+  }
+
+  /**
+   * Keeps an agent that hangs on a turn's settings from holding the chat.
+   *
+   * For a saved session, `startProvider` returns before there is a process:
+   * acpx starts the CLI for the first setting, so one that hangs at start-up
+   * hangs here. The same limits apply as in `startProvider`. Only an agent
+   * that was already running gets a moment to answer after Stop.
+   */
+  private async superviseSettings(
+    sessionKey: string,
+    { session, created }: { session: ActiveAcpSession; created: boolean },
+    settings: Promise<void>,
+    setup?: PendingSetup,
+  ): Promise<SetupOutcome> {
+    const supervise = async () => {
+      const outcome = await settleWithin(
+        settings,
+        this.setupStallMs,
+        setup?.stop.signal,
+      )
+      if (outcome.kind === 'ready' || outcome.kind === 'failed') return outcome
+      const answered =
+        outcome.kind === 'stopped' &&
+        !created &&
+        (await settleWithin(settings, this.cancelGraceMs)).kind !== 'stalled'
+      if (!answered) await this.restartStuckSession(sessionKey, session)
+      return outcome
+    }
+    const supervised = supervise()
+    session.unwinding = supervised.then(() => {})
+    try {
+      return await supervised
+    } finally {
+      session.unwinding = undefined
+    }
   }
 
   async close(
@@ -867,7 +913,7 @@ export class AcpAgentRuntime {
     await this.evicting.get(policy.sessionKey)
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
-    const { provider, pids, hasHistory } = await this.startProvider(
+    const { provider, pids, givenUp, hasHistory } = await this.startProvider(
       policy,
       setup,
     )
@@ -875,6 +921,7 @@ export class AcpAgentRuntime {
     const session: ActiveAcpSession = {
       provider,
       pids,
+      givenUp,
       promptInstructions: policy.promptInstructions,
       policyFingerprint: fingerprint,
       hasHistory,
@@ -915,11 +962,13 @@ export class AcpAgentRuntime {
   ): Promise<{
     provider: AcpxProvider
     pids: Set<number>
+    givenUp: AbortController
     hasHistory: boolean
   }> {
     await this.refreshSavedInstructions(policy)
     for (let restarts = 0; ; restarts++) {
       const pids = new Set<number>()
+      const givenUp = new AbortController()
       const provider = this.createProvider({
         agent: policy.adapter,
         cwd: policy.cwd,
@@ -932,7 +981,7 @@ export class AcpAgentRuntime {
         nonInteractivePermissions: 'deny',
         mcpServers: policy.mcpServers,
         sessionOptions: policy.sessionOptions,
-        processLifecycle: trackPids(pids),
+        processLifecycle: trackPids(pids, givenUp.signal),
       })
       const preparing = provider.prepare()
       const outcome = await settleWithin(
@@ -970,7 +1019,7 @@ export class AcpAgentRuntime {
         // prove it has conversation context; otherwise seed it from SQLite.
         const hasHistory =
           persistedRecord?.messages.some(isAcpUserMessage) ?? false
-        return { provider, pids, hasHistory }
+        return { provider, pids, givenUp, hasHistory }
       } catch (error) {
         await this.stopProvider(provider, pids, 'prepare-failed')
         throw error
@@ -1094,12 +1143,12 @@ export class AcpAgentRuntime {
   }
 
   /**
-   * Ends an agent process that ignored a cancel. Its prompt is stuck inside
-   * acpx, which neither ends the turn nor runs the next one, and closing the
-   * provider does not stop the process while that prompt is open. Killing
-   * the process makes acpx end the prompt as disconnected. The session is
-   * dropped first, so the next turn starts a fresh process that resumes the
-   * saved session record.
+   * Ends an agent process that ignored a cancel, or hangs on a setting. Its
+   * request is stuck inside acpx, which neither ends the turn nor runs the
+   * next one, and closing the provider does not stop the process while that
+   * request is open. Killing the process makes acpx end it as disconnected.
+   * The session is dropped first, so the next turn starts a fresh process
+   * that resumes the saved session record.
    */
   private async restartStuckSession(
     sessionKey: string,
@@ -1109,6 +1158,7 @@ export class AcpAgentRuntime {
       this.sessions.delete(sessionKey)
     }
     clearIdleTimer(session)
+    session.givenUp.abort(new Error('Roo ended this ACP agent'))
     const pids = new Set(session.pids)
     if (pids.size === 0) {
       try {
@@ -1127,7 +1177,7 @@ export class AcpAgentRuntime {
       const kill = session.pids.has(pid) ? killTrackedChild : killOwnChild
       killed = kill(pid) || killed
     }
-    logger.warn('Restarting an ACP agent that ignored a cancel', {
+    logger.warn('Restarting an ACP agent that does not respond', {
       sessionKey,
       killed,
     })
@@ -1431,12 +1481,21 @@ function untilAborted<T>(
   })
 }
 
-/** Lifecycle hooks that keep `pids` to the agent processes still running. */
-function trackPids(pids: Set<number>): AcpProcessLifecycle {
+/**
+ * Lifecycle hooks that keep `pids` to the agent processes still running, and
+ * refuse new ones after `givenUp`: acpx would start another for the next
+ * setting of an agent Roo has just ended.
+ */
+function trackPids(
+  pids: Set<number>,
+  givenUp: AbortSignal,
+): AcpProcessLifecycle {
   return {
+    onBeforeSpawn: () => givenUp.throwIfAborted(),
     onSpawned: ({ pid }) => {
       pids.add(pid)
       liveAgentPids.add(pid)
+      givenUp.throwIfAborted()
     },
     onExit: ({ pid }) => {
       pids.delete(pid)
@@ -1465,12 +1524,13 @@ function settleWithin(
     }
     const onAbort = () => done({ kind: 'stopped' })
     const timer = setTimeout(() => done({ kind: 'stalled' }), ms)
-    if (signal?.aborted) return done({ kind: 'stopped' })
-    signal?.addEventListener('abort', onAbort, { once: true })
+    // Before the early return: work given up on may still fail later.
     work.then(
       () => done({ kind: 'ready' }),
       (error: unknown) => done({ kind: 'failed', error }),
     )
+    if (signal?.aborted) return done({ kind: 'stopped' })
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 }
 
@@ -1684,6 +1744,18 @@ function releaseOnEnd<T>(
       }
     },
   })
+}
+
+async function applySettings(
+  provider: AcpxProvider,
+  policy: AcpAgentPolicy,
+  agent: AcpAgentDefinition,
+): Promise<void> {
+  // Full access is the product default; the narrower modes deliberately
+  // leave the CLI in its own guarded mode instead of granting it.
+  if (policy.fullAccess) await applyFullAccess(provider, policy)
+  await applyReasoningEffort(provider, agent)
+  await applyRequestedModel(provider, agent.modelId)
 }
 
 async function applyFullAccess(
