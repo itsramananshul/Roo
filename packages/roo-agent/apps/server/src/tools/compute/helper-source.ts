@@ -276,6 +276,31 @@ def _parse_relation(text, names=()):
     return _parse(text, names)
 
 
+# Whether the two sides of an equation differ at a sample point.
+def _differs(rel):
+    sympy = _sympy()[0]
+    difference = rel.lhs - rel.rhs
+    letters = sorted(difference.free_symbols, key=str)
+    # A negative one too: sqrt(x^2) = x holds for positive numbers only.
+    for sign in (1, -1):
+        point = {s: sign * sympy.Rational(1237 + 410 * n, 1009) for n, s in enumerate(letters)}
+        try:
+            if abs(sympy.N(difference.subs(point), 30)) > 1e-12:
+                return True
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+# Whether an equation holds everywhere. The sample points come first because
+# simplify can take minutes on a long equation.
+def _always_true(rel):
+    sympy = _sympy()[0]
+    if not isinstance(rel, sympy.Eq):
+        return rel is sympy.true
+    return not _differs(rel) and sympy.simplify(rel.lhs - rel.rhs) == 0
+
+
 def _symbols(names_text):
     sympy = _sympy()[0]
     if not names_text:
@@ -377,9 +402,17 @@ def _sympy_reply(req):
             return _out(value)
         solutions = sympy.solve(relations, syms, dict=True)
         if not solutions:
+            always = {'text': 'True for every value of %s for which both sides are defined.' % (', '.join(s.name for s in syms) or 'the variables'),
+                      'latex': '\\text{true for every value}'}
+            if all(rel is sympy.true for rel in relations):
+                return always
             if len(relations) == 1 and len(syms) == 1:
                 value = sympy.solveset(relations[0], syms[0], domain=sympy.S.Complexes)
+                if value == sympy.S.Complexes and not _differs(relations[0]):
+                    return always
                 return _out(value, extra={'note': 'solve found no closed form; solveset result shown'})
+            if all(_always_true(rel) for rel in relations):
+                return always
             return {'text': 'No solution found.', 'latex': '\\emptyset'}
         lines, latex, numeric = [], [], []
         for sol in solutions:
