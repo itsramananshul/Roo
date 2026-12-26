@@ -1,4 +1,5 @@
 import type { Cookie } from '@roo/cdp-protocol/domains/network'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { wrapUntrusted } from './trust-boundary'
@@ -71,6 +72,26 @@ function formatCookie(cookie: CookieSummary): string {
   return `${cookie.name} domain=${cookie.domain} path=${cookie.path} expires=${cookie.expires} ${cookie.size}B${flags ? ` ${flags}` : ''}${
     cookie.value !== undefined ? ` value=${cookie.value}` : ''
   }`
+}
+
+async function deleteCookies(
+  session: ProtocolApi,
+  targets: readonly Cookie[],
+): Promise<void> {
+  for (const cookie of targets) {
+    await session.Network.deleteCookies({
+      name: cookie.name,
+      domain: cookie.domain,
+      path: cookie.path,
+      ...(cookie.partitionKey && { partitionKey: cookie.partitionKey }),
+    })
+  }
+}
+
+/** Whether a cookie is sent to this host, on any path. */
+function cookieReachesHost(cookie: Cookie, host: string): boolean {
+  const domain = cookie.domain.toLowerCase()
+  return domain.startsWith('.') ? `.${host}`.endsWith(domain) : domain === host
 }
 
 function storageExpression(showValues: boolean): string {
@@ -201,14 +222,7 @@ export const cookies = defineTool({
             cookie.domain.toLowerCase().replace(/^\./, '') ===
               domain.replace(/^\./, '')),
       )
-      for (const cookie of targets) {
-        await session.Network.deleteCookies({
-          name: cookie.name,
-          domain: cookie.domain,
-          path: cookie.path,
-          ...(cookie.partitionKey && { partitionKey: cookie.partitionKey }),
-        })
-      }
+      await deleteCookies(session, targets)
       return textResult(
         targets.length
           ? `Deleted ${targets.length} cookie(s): ${targets.map((c) => `${c.name}@${c.domain}`).join(', ')}`
@@ -230,6 +244,16 @@ export const cookies = defineTool({
     }
     const storageTypes = (args.types ?? ['all']).join(',')
     await session.Storage.clearDataForOrigin({ origin, storageTypes })
+    if (!args.types || args.types.includes('cookies')) {
+      // Chromium leaves cookies set for the whole domain (.example.com) here,
+      // although they are sent to this origin and often hold the sign-in.
+      const host = new URL(origin).hostname
+      const { cookies: all } = await session.Storage.getCookies()
+      await deleteCookies(
+        session,
+        all.filter((cookie) => cookieReachesHost(cookie, host)),
+      )
+    }
     return textResult(`Cleared ${storageTypes} site data for ${origin}.`, {
       page: args.page,
       origin,
