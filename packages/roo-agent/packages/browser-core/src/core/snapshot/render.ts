@@ -3,6 +3,7 @@ import { entryNodeIds, placesOf } from './content'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
 import type { DocumentId, FrameId, RefMap, RefPlace } from './refs'
 import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
+import { formatStates } from './states'
 
 const IFRAME_ROLES: ReadonlySet<string> = new Set(['Iframe', 'iframe'])
 
@@ -151,39 +152,6 @@ function formatLine(
   }
 
   return line
-}
-
-function formatStates(node: AXNode): string[] {
-  const states: string[] = []
-  for (const prop of node.properties ?? []) {
-    const v = prop.value.value
-    switch (prop.name) {
-      case 'checked':
-        // CDP reports checked as a tristate string ("true"/"false"/"mixed").
-        if (v === true || v === 'true') states.push('checked')
-        else if (v === 'mixed') states.push('indeterminate')
-        break
-      case 'disabled':
-        if (v === true) states.push('disabled')
-        break
-      case 'expanded':
-        if (v === true) states.push('expanded')
-        else if (v === false) states.push('collapsed')
-        break
-      case 'required':
-        if (v === true) states.push('required')
-        break
-      case 'selected':
-        if (v === true) states.push('selected')
-        break
-      case 'level':
-        states.push(`level=${v}`)
-        break
-      default:
-        break
-    }
-  }
-  return states
 }
 
 function strVal(value: AXNode['role']): string {
