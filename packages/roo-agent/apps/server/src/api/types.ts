@@ -192,6 +192,8 @@ export type SteerRequest = z.infer<typeof SteerRequestSchema>
 /** Sets or clears the conversation's standing goal without sending a turn. */
 export const GoalRequestSchema = z.object({
   goal: z.union([z.string().trim().min(1).max(4000), z.null()]),
+  /** False in incognito, where the goal must not reach the database. */
+  persist: z.boolean().optional(),
 })
 export type GoalRequest = z.infer<typeof GoalRequestSchema>
 
