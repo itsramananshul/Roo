@@ -29,6 +29,7 @@ import {
   isTurnContinuedMessage,
   resumedRequestOf,
 } from '@/modules/chat/run-resume'
+import { useStayAtBottom } from '@/modules/chat/stay-at-bottom.hooks'
 import { isUndeliveredSteerMessage } from '@/modules/chat/steer-display'
 import { BranchedFromLink } from './BranchedFromLink'
 import { ChatMessageActions } from './ChatMessageActions'
@@ -81,6 +82,7 @@ export const ChatMessages: FC<ChatMessagesProps> = ({
     // transcript follow whatever is added below, the message included.
     void scrollRef.current?.scrollToBottom()
   }, [ownSends])
+  useStayAtBottom(scrollRef)
 
   return (
     <>
