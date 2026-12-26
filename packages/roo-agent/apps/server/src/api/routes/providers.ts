@@ -69,11 +69,10 @@ export function createProvidersRoutes(options: { store?: ProviderStore } = {}) {
         zValidator('param', IdParamSchema),
         zValidator('json', UpsertProviderSchema),
         async (c) => {
-          const provider = await store.upsert({
-            ...c.req.valid('json'),
-            id: c.req.valid('param').providerId,
-          })
-          return c.json({ provider })
+          const id = c.req.valid('param').providerId
+          // The saved row holds the credentials; answer with the public one.
+          await store.upsert({ ...c.req.valid('json'), id })
+          return c.json({ provider: await store.get(id) })
         },
       )
       .delete('/:providerId', zValidator('param', IdParamSchema), async (c) => {
