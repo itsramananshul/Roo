@@ -542,4 +542,19 @@ describe('resolveAcpSpawnCommand (custom)', () => {
     expect(out.argv).toEqual(['/usr/bin/env', 'opencode', 'acp'])
     expect(out.env).toEqual({ PATH: '/opt/homebrew/bin:/usr/bin' })
   })
+
+  it("puts a PATH from the agent's own env before the login-shell PATH", () => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand: 'my-agent acp',
+      env: { PATH: '/usr/bin:/sbin' },
+      platform: 'darwin',
+      spawnEnv: { PATH: '/opt/special/bin:/usr/bin', API_KEY: 'test' },
+      resolveLoginShellPath: () => '/opt/homebrew/bin:/usr/bin',
+    })
+    expect(out.env).toEqual({
+      PATH: '/opt/special/bin:/usr/bin:/opt/homebrew/bin:/sbin',
+      API_KEY: 'test',
+    })
+  })
 })

@@ -237,6 +237,7 @@ function resolveCustomSpawnCommand(
   const spawnEnv = { ...input.spawnEnv }
   // On macOS/Linux, prepend the user's login-shell PATH so a GUI-launched
   // server finds binaries installed via the shell profile (homebrew, nvm, ...).
+  // A PATH in the agent's own env goes before both, so its folders win.
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
   })
@@ -244,7 +245,10 @@ function resolveCustomSpawnCommand(
     const inherited =
       pathValue(inheritedPath(input.env ?? process.env, platform), platform) ??
       ''
-    spawnEnv.PATH = mergePath(loginPath, inherited)
+    spawnEnv.PATH = mergePath(
+      spawnEnv.PATH ?? '',
+      mergePath(loginPath, inherited),
+    )
   }
   // On Windows the command always goes through the --eval environment
   // launcher. Roo's own Bun runs it when Roo ships one, so a native agent
