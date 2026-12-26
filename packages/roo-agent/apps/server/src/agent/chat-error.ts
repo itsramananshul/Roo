@@ -136,6 +136,29 @@ function retryAfterSeconds(error: APICallError): number | undefined {
   return headers['retry-after-ms'] ? Math.ceil(value / 1000) : Math.ceil(value)
 }
 
+function connectionFailed(
+  ctx: ChatErrorContext,
+  details: string | undefined,
+): ChatError {
+  return {
+    code: 'connection_failed',
+    title: 'Connection failed',
+    message:
+      'Could not reach the model provider. Check your network connection and any local provider URL.',
+    retryable: true,
+    provider: ctx.provider,
+    docsUrl: CONNECTION_DOCS_URL,
+    details,
+  }
+}
+
+/** The SDK's message only says that reading failed; its cause says why. */
+function brokenConnectionDetails(error: APICallError): string | undefined {
+  return toDetails(
+    error.cause instanceof Error ? error.cause.message : error.message,
+  )
+}
+
 function fromApiCallError(
   error: APICallError,
   ctx: ChatErrorContext,
@@ -185,6 +208,16 @@ function fromApiCallError(
       break
   }
 
+  // The request was accepted, then the connection broke while the reply was
+  // being read. The SDK marks only network failures as retryable here.
+  if (
+    error.statusCode !== undefined &&
+    error.statusCode < 400 &&
+    error.isRetryable
+  ) {
+    return connectionFailed(ctx, brokenConnectionDetails(error))
+  }
+
   if (error.statusCode !== undefined && error.statusCode >= 500) {
     return {
       ...base,
@@ -212,16 +245,7 @@ function fromMessage(message: string, ctx: ChatErrorContext): ChatError | null {
   const lower = message.toLowerCase()
 
   if (lower.includes('failed to fetch') || lower.includes('fetch failed')) {
-    return {
-      code: 'connection_failed',
-      title: 'Connection failed',
-      message:
-        'Could not reach the model provider. Check your network connection and any local provider URL.',
-      retryable: true,
-      provider: ctx.provider,
-      docsUrl: CONNECTION_DOCS_URL,
-      details: toDetails(message),
-    }
+    return connectionFailed(ctx, toDetails(message))
   }
 
   if (
