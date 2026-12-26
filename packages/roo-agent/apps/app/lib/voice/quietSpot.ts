@@ -124,9 +124,12 @@ export async function cutAtQuietSpot(
       }
       expected = data.timestamp + data.duration
       const samples = new Float32Array(data.numberOfFrames)
-      data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' })
       const { sampleRate } = data
-      data.close()
+      try {
+        data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' })
+      } finally {
+        data.close()
+      }
       if (finder.push(samples, sampleRate)) {
         startNext()
         startedAt = expected
