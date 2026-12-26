@@ -45,6 +45,55 @@ describe('main-content extraction', () => {
     expect(result?.markdown).not.toContain('Kelp forests at night')
   })
 
+  describe('on a page of repeated posts', () => {
+    const filler =
+      'This is an ordinary sentence about kettles and toasters, long enough to count as real text. '
+    const numbers = [1, 2, 3, 4, 5]
+    const text = (i: number) =>
+      `<p>Answer number ${i}. ${filler.repeat(i === 1 ? 5 : 3)}</p>`
+    const read = async (body: string) => {
+      const result = await extractWithDefuddle(
+        `<!doctype html><html><head><title>Kettles</title></head><body><nav><a href="/">Home</a></nav>${body}</body></html>`,
+        'https://forum.example/kettles',
+      )
+      return numbers.filter((i) =>
+        result?.markdown.includes(`Answer number ${i}.`),
+      )
+    }
+
+    it.each([
+      ['div.post', (i: number) => `<div class="post">${text(i)}</div>`],
+      [
+        'article.post',
+        (i: number) => `<article class="post">${text(i)}</article>`,
+      ],
+      [
+        'div.entry-content',
+        (i: number) =>
+          `<div class="entry"><h2>Title ${i}</h2><div class="entry-content">${text(i)}</div></div>`,
+      ],
+    ])('reads every %s, not only the first', async (_name, post) => {
+      const posts = numbers.map(post).join('')
+      expect(
+        await read(`<div id="page"><h1>Kettles</h1>${posts}</div>`),
+      ).toEqual(numbers)
+    })
+
+    it('leaves related articles elsewhere on the page out of an article', async () => {
+      const related = [2, 3, 4]
+        .map(
+          (i) =>
+            `<article class="post"><a href="/${i}">${text(i)}</a></article>`,
+        )
+        .join('')
+      expect(
+        await read(
+          `<div id="page"><article class="post"><h1>Kettles</h1>${text(1).repeat(3)}</article><section class="more">${related}</section></div>`,
+        ),
+      ).toEqual([1])
+    })
+  })
+
   it('falls back to Readability with the same guarantees', () => {
     const result = extractWithReadability(
       fixture('article-consent.html'),
