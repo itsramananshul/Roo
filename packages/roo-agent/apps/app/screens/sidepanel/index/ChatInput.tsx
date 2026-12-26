@@ -224,16 +224,28 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         const spaceIndex = textAfterAt.search(/\s/)
         const filterText =
           spaceIndex === -1 ? textAfterAt : textAfterAt.slice(0, spaceIndex)
-        // Only a space before the caret: the text after it was there already.
-        const wordEnded = /\s/.test(
-          value.slice(state.startPosition + 1, cursorPosition),
-        )
+        // Only up to the caret: the text after it was there already.
+        const typed = value.slice(state.startPosition + 1, cursorPosition)
+        // A word without a pick is an ordinary @ in a sentence. After a pick a
+        // space may still lead to more picks, but the next word is the message.
+        const wroteOn = pickedInMentionRef.current
+          ? /\s\S/.test(typed)
+          : /\s/.test(typed)
+        const startsNextMention = wroteOn && /\s@$/.test(typed)
 
-        if (
+        if (startsNextMention) {
+          pickedInMentionRef.current = false
+          const nextMentionState = {
+            isOpen: true,
+            filterText: '',
+            startPosition: cursorPosition - 1,
+          }
+          mentionStateRef.current = nextMentionState
+          setMentionState(nextMentionState)
+        } else if (
           cursorPosition <= state.startPosition ||
           value[state.startPosition] !== '@' ||
-          // A word ended without a pick: this is an ordinary @ in a sentence.
-          (wordEnded && !pickedInMentionRef.current)
+          wroteOn
         ) {
           const nextMentionState = {
             isOpen: false,
