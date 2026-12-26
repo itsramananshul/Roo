@@ -199,3 +199,95 @@ describe('choosing an option', () => {
     expect(status('1')).toBe('mismatch')
   })
 })
+
+describe('number boxes', () => {
+  const box = field({ inputType: 'number', label: 'Amount' })
+  const written = (raw: string, overrides: Partial<FormField> = {}) =>
+    adaptTextValue(raw, undefined, { ...box, ...overrides })
+
+  it('get the number that was given', () => {
+    for (const [raw, value] of [
+      ['0.125', '0.125'],
+      ['0,125', '0.125'],
+      ['2,5', '2.5'],
+      ['3.9', '3.9'],
+      ['1.000,50', '1000.5'],
+      ['1,000.50', '1000.5'],
+      ['€1.234,50', '1234.5'],
+      ['1 234,5', '1234.5'],
+      ["1'234.50", '1234.5'],
+      ['1.234.567', '1234567'],
+      ['1,00,000', '100000'],
+      ['$45,000', '45000'],
+      ['USD 45,000', '45000'],
+      ['5 years', '5'],
+      ['-5', '-5'],
+      ['-1.5 °C', '-1.5'],
+      ['(500)', '-500'],
+      ['02139', '02139'],
+      ['12345678901234567890', '12345678901234567890'],
+      ['1234 5678 9012', '123456789012'],
+    ]) {
+      expect([raw, written(raw).value, written(raw).error]).toEqual([
+        raw,
+        value,
+        undefined,
+      ])
+    }
+    expect(adaptTextValue('555-123-4567', 'tel', box).value).toBe('5551234567')
+  })
+
+  it('are left when the text holds no single clear number', () => {
+    for (const raw of [
+      '45.000',
+      '3.875',
+      '3,875',
+      '3.875%',
+      '$3.875',
+      '3.875 GPA',
+      '3.9/4.0',
+      '10 to 15',
+      '10-15',
+      '5 ft 10',
+      '03/04/1990',
+      '03.04.1990',
+      '1990-04-03',
+      'SW1A 1AA',
+      'INV2041',
+      '45k',
+      '1.5 million',
+      '<5',
+      'none',
+    ]) {
+      expect([raw, typeof written(raw).error]).toEqual([raw, 'string'])
+    }
+    expect(written('45.000').error).toContain('45 or 45000')
+  })
+
+  it('take an unclear number when the box or the source shows how to read it', () => {
+    expect(written('3.875', { max: 4 }).value).toBe('3.875')
+    expect(written('45.000', { min: 1000 }).value).toBe('45000')
+    expect(written('45.000', { placeholder: 'e.g. 60000' }).value).toBe('45000')
+    const filled = (data: Record<string, unknown>, value?: string) =>
+      buildFillPlan([box], factsFromData(data), {
+        ...(value && { overrides: [{ field: 'Amount', value }] }),
+      }).entries[0].value
+    expect(filled({ amount: '45.000' })).toBeUndefined()
+    expect(filled({ amount: '45.000', grade: '2,5' })).toBe('45000')
+    expect(filled({ amount: '3.875', fee: '$1,200.50' })).toBe('3.875')
+    expect(filled({ amount: '45.000', a: '2,5', b: '2.5' })).toBeUndefined()
+    expect(filled({ amount: 3.875 })).toBe('3.875')
+    expect(filled({ amount: 'x' }, '3.875')).toBe('3.875')
+  })
+
+  it('read the limits of the box from the page', () => {
+    const { document } = parseHTML(
+      '<body><input type="number" name="gpa" min="0" max="4.0"><input name="a"></body>',
+    )
+    const read = new Function(
+      'document',
+      `return (${readFormInPage.toString()})({ maxFields: 9 })`,
+    )(document).fields
+    expect([read[0].min, read[0].max, 'min' in read[1]]).toEqual([0, 4, false])
+  })
+})
