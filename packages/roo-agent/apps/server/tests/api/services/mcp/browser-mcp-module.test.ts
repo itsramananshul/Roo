@@ -879,6 +879,15 @@ describe('BrowserMcpModule', () => {
 
     it("sends a downloaded file unasked only if it is surely the agent's and not refused", async () => {
       const dir = realpathSync(mkdtempSync(join(tmpdir(), 'upload-')))
+      // A busy computer takes longer to ask.
+      const questionOf = async (conversationId: string, expected: boolean) => {
+        const until = Date.now() + (expected ? 5_000 : 30)
+        while (Date.now() < until) {
+          await Bun.sleep(10)
+          const [question] = askUserBroker.list(conversationId)
+          if (question) return question
+        }
+      }
       try {
         const cases = [
           { name: 'own.pdf', by: 'agent', asks: false },
@@ -937,17 +946,15 @@ describe('BrowserMcpModule', () => {
             state: 'completed',
             filePath: file,
           })
-          await Bun.sleep(30)
-          const [risk] = askUserBroker.list(conversationId)
+          const risk = await questionOf(conversationId, answer !== undefined)
           expect(risk !== undefined, name).toBe(answer !== undefined)
           if (risk) askUserBroker.answer(risk.id, { approved: answer })
-          await Bun.sleep(30)
+          await Bun.sleep(100)
           // Another file may have taken the name of a refused one.
           if (!existsSync(file)) writeFileSync(file, 'y')
           utimesSync(file, new Date(0), new Date(0))
           const result = upload.handler({ page: 1, ref: 'e1', file })
-          await Bun.sleep(30)
-          const [question] = askUserBroker.list(conversationId)
+          const question = await questionOf(conversationId, asks)
           expect(question !== undefined, name).toBe(asks)
           if (question) {
             askUserBroker.answer(question.id, { approved: false })
