@@ -44,11 +44,13 @@ export class McpServerRetry {
         await Promise.race([
           check.running,
           new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, MESSAGE_WAIT_MS)
+            timer = setTimeout(() => {
+              check.slow = true
+              resolve()
+            }, MESSAGE_WAIT_MS)
           }),
         ])
         clearTimeout(timer)
-        if (check.running) check.slow = true
       }),
     )
     return missing.filter((url) => this.checks.get(url)?.connected)
