@@ -7,7 +7,8 @@ import { defineExtensionMessaging } from '@webext-core/messaging'
  *     │  runtime message `voice.pushToTalk` { phase }
  *     ▼
  *   background: records the signal for the sender's tab and opens that tab's
- *   panel if it is closed
+ *   panel if it is closed, once the key has been held long enough not to be
+ *   typing (right Option and L types @ on a German keyboard)
  *     │  session storage `voice.pushToTalk` { tabId, phase, seq, at }
  *     │  (pushToTalkSignal.ts)
  *     ▼
@@ -32,6 +33,8 @@ export type PushToTalkPanelState =
   | 'open'
   /** The panel was closed and has been opened; it starts once loaded. */
   | 'opened'
+  /** The panel stays closed: the key was only tapped, or used for typing. */
+  | 'closed'
   /** The panel could not be opened from here; the page shows a hint. */
   | 'unavailable'
 
