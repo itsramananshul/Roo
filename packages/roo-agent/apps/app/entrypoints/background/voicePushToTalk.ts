@@ -2,8 +2,8 @@ import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
 import {
   onVoiceMessage,
   type PushToTalkPanelState,
-  pushToTalkSignalStorage,
 } from '@/lib/voice/hotkeyMessages'
+import { pushToTalkSignalStorage } from '@/lib/voice/pushToTalkSignal'
 
 /**
  * Relays push-to-talk key presses from web pages to the side panel of the tab
