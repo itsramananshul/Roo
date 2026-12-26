@@ -594,25 +594,38 @@ export function detailPairsInPage(spec: {
     )
       ? 1
       : 0
+  // The site's own name, description, address and logo are on every page and
+  // are not the page's: keep them, but under the entity's name.
+  const flattenItem = (item: unknown) => {
+    const type = String((item as { '@type'?: unknown } | null)?.['@type'] ?? '')
+    if (!/BreadcrumbList|WebSite|Organization/.test(type)) {
+      flatten(item, '', 0)
+      return
+    }
+    for (const [key, value] of Object.entries(item as object)) {
+      if (key === '@context') continue
+      const own = /^(?:name|description|url|image)$/.test(key)
+      flatten(value, own ? `${type}.${key}` : key, 1)
+    }
+  }
   const graphOf = (parsed: unknown): unknown[] => {
     if (Array.isArray(parsed)) return parsed
     const graph = (parsed as { '@graph'?: unknown } | null)?.['@graph']
     return Array.isArray(graph) ? graph : [parsed]
   }
   const readJsonLd = () => {
+    const items: unknown[] = []
     for (const script of Array.from(
       document.querySelectorAll('script[type="application/ld+json"]'),
     )) {
       try {
-        const graph = graphOf(JSON.parse(script.textContent ?? ''))
-        const ranked = [...graph].sort(
-          (a, b) => rank(a as object) - rank(b as object),
-        )
-        for (const item of ranked) flatten(item, '', 0)
+        items.push(...graphOf(JSON.parse(script.textContent ?? '')))
       } catch {
         // Malformed JSON-LD is common; ignore it.
       }
     }
+    items.sort((a, b) => rank(a as object) - rank(b as object))
+    for (const item of items) flattenItem(item)
   }
   const readMeta = () => {
     for (const meta of Array.from(document.querySelectorAll('meta[content]'))) {
