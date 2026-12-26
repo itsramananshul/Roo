@@ -305,7 +305,8 @@ describe('OpenCode, which asks only with a plugin', () => {
       `error:${OPENCODE_CANNOT_ASK_MESSAGE}`,
       `error:${OPENCODE_CANNOT_ASK_MESSAGE}`,
     ])
-    expect(starts(missing)).toEqual(['start session/new'])
+    // A new start for each message, since the one before had no answer.
+    expect(starts(missing)).toEqual(['start session/new', 'start session/new'])
     expect(cards(full)).toEqual([0])
     expect(replies(full)).toEqual(['[once]'])
     expect(full.agent[0]?.started?.openCode).not.toContain('opencode-asking')
