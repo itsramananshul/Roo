@@ -8,6 +8,13 @@ import type { InferInsertModel, InferSelectModel } from 'drizzle-orm'
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { providers } from './providers'
 
+/** A run of a daily job: its day on the computer's calendar, and when. */
+export interface DayRun {
+  /** YYYY-MM-DD. */
+  day: string
+  at: number
+}
+
 /**
  * Scheduled jobs, mirroring the shape the extension holds today.
  *
@@ -56,6 +63,11 @@ export const scheduledJobs = sqliteTable(
      * run made that profile the home, or the job is from before this.
      */
     homeSince: integer('home_since'),
+    /**
+     * The local days a daily job last ran on, so that it runs once a day in
+     * whatever time zone the computer is. Null until it runs at its time.
+     */
+    daysRun: text('days_run', { mode: 'json' }).$type<DayRun[]>(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

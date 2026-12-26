@@ -59,7 +59,12 @@ describe('scheduled run retries', () => {
   })
 
   it('carries the occurrence being retried', () => {
-    const policy = { maxRetries: 4, notifyOnFailure: true, dueAt: 1234 }
+    const policy = {
+      maxRetries: 4,
+      notifyOnFailure: true,
+      dueAt: 1234,
+      slot: 'daily-1400-2026-06-10',
+    }
     expect(parseRetryAlarm(retryAlarmName('job:x', 2, policy))).toEqual({
       jobId: 'job:x',
       attempt: 2,

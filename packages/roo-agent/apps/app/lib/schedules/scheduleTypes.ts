@@ -21,6 +21,11 @@ export interface ScheduledJob {
   homeProfileId?: string
   /** When that was; the wait for its next run began then. */
   homeSince?: string
+  /**
+   * The local days a daily job last ran on, and when. Kept by the server;
+   * absent for a job that has not run since its time was set.
+   */
+  daysRun?: Array<{ day: string; at: number }>
 }
 
 export interface ToolCallExecution {
