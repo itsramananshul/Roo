@@ -1,0 +1,126 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import { parseHTML } from 'linkedom'
+
+const dom = parseHTML('<!doctype html><html><body></body></html>')
+Object.assign(globalThis, {
+  window: Object.assign(dom.window, { event: undefined }),
+  document: dom.document,
+  HTMLElement: dom.HTMLElement,
+  HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
+  Node: dom.Node,
+  IS_REACT_ACT_ENVIRONMENT: true,
+})
+
+type PickerProps =
+  import('@/components/elements/tab-picker-popover').TabPickerMentionPopoverProps
+let picker: PickerProps
+mock.module('@/components/elements/tab-picker-popover', () => ({
+  TabPickerPopover: (props: PickerProps) => {
+    picker = props
+    return null
+  },
+}))
+mock.module('./PointAtButton', () => ({ PointAtButton: () => null }))
+mock.module('./VoiceInputButton', () => ({ VoiceInputButton: () => null }))
+
+const { act, createElement, useState } = await import('react')
+const { createRoot } = await import('react-dom/client')
+const { ChatInput } = await import('./ChatInput')
+
+let text = ''
+let caret = 0
+
+function Composer({ draft }: { draft: string }) {
+  const [input, setInput] = useState(draft)
+  text = input
+  return createElement(ChatInput, {
+    input,
+    status: 'ready',
+    onInputChange: setInput,
+    onSubmit: () => {},
+    onStop: () => {},
+    selectedTabs: [],
+    onToggleTab: () => {},
+  })
+}
+
+let root: ReturnType<typeof createRoot>
+
+/** Shows the composer with `draft` in it and the caret at `position`. */
+async function open(draft = '', position = draft.length) {
+  caret = position
+  await act(async () => root.render(createElement(Composer, { draft })))
+}
+
+/** Types `value` at the caret, one character at a time. */
+async function type(value: string) {
+  const field = document.querySelector('textarea') as HTMLTextAreaElement
+  const key = Object.keys(field).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  for (const character of value) {
+    const next = text.slice(0, caret) + character + text.slice(caret)
+    caret += 1
+    Object.defineProperty(field, 'selectionStart', {
+      value: caret,
+      configurable: true,
+    })
+    await act(async () => {
+      const props = (
+        field as unknown as Record<string, { onChange(event: unknown): void }>
+      )[key ?? '']
+      props?.onChange({ target: { value: next } })
+    })
+  }
+}
+
+beforeEach(() => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+})
+afterEach(async () => {
+  await act(async () => root.unmount())
+  document.body.replaceChildren()
+})
+
+describe('typing @ in the composer', () => {
+  it('offers the open tabs', async () => {
+    await open()
+    await type('ask @')
+    expect(picker.isOpen).toBe(true)
+    await type('doc')
+    expect(picker.filterText).toBe('doc')
+  })
+
+  it('lets go of an @ that turned out to be ordinary text', async () => {
+    await open()
+    await type('meet @ 5pm')
+    expect(picker.isOpen).toBe(false)
+    expect(text).toBe('meet @ 5pm')
+  })
+
+  it('offers the open tabs in the middle of a written message', async () => {
+    await open('compare  and tell me', 'compare '.length)
+    await type('@do')
+    expect(picker.isOpen).toBe(true)
+    expect(picker.filterText).toBe('do')
+    await type(' ')
+    expect(picker.isOpen).toBe(false)
+    expect(text).toBe('compare @do  and tell me')
+  })
+
+  it('stays open after a tab was picked, to pick more', async () => {
+    await open()
+    await type('ask @')
+    await act(async () => picker.onToggleTab({ id: 1 } as chrome.tabs.Tab))
+    await type(' ')
+    expect(picker.isOpen).toBe(true)
+  })
+})
