@@ -95,8 +95,17 @@ export function normalizeDomainEntry(raw: string): string | null {
     .replace(/:\d+$/, '')
     .replace(/^\*\./, '')
     .replace(/^\.+|\.+$/g, '')
+  // One spelling per name: pasted text may hold "ü" as "u" plus an accent.
+  value = value.normalize('NFC')
   if (!value || value.length > MAX_DOMAIN_CHARS) return null
-  if (!/^[\p{L}\p{N}-]+(\.[\p{L}\p{N}-]+)*$/u.test(value)) return null
+  // Marks and joiners are part of names in scripts such as Hindi and Thai.
+  if (
+    !/^[\p{L}\p{M}\p{N}\p{Join_C}-]+(\.[\p{L}\p{M}\p{N}\p{Join_C}-]+)*$/u.test(
+      value,
+    )
+  ) {
+    return null
+  }
   return value
 }
 
