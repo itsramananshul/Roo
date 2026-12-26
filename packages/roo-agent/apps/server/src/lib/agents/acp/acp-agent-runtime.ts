@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import {
@@ -866,6 +867,57 @@ export class AcpAgentRuntime {
       }),
     )
     return sessionKeys.length
+  }
+
+  /**
+   * Ends every agent session of a deleted conversation and removes what acpx
+   * saved of them.
+   *
+   * acpx keeps all messages of a session in one file and never deletes it, not
+   * even when the session is discarded. The files are found by name, because
+   * most belong to agents that are not running (evicted, or not used since
+   * Roo started) or that the conversation used before its current one.
+   */
+  async deleteConversation(conversationId: string): Promise<void> {
+    const suffix = `:${conversationId}`
+    const stopSessions = () =>
+      Promise.all(
+        [...this.sessions]
+          .filter(([sessionKey]) => sessionKey.endsWith(suffix))
+          .map(async ([sessionKey, session]) => {
+            this.sessions.delete(sessionKey)
+            clearIdleTimer(session)
+            await this.stopProvider(
+              session.provider,
+              session.pids,
+              'conversation-delete',
+            )
+          }),
+      )
+    const warming = [...this.warming].filter(([key]) => key.endsWith(suffix))
+    for (const [sessionKey, setup] of warming) {
+      this.abandonSetup(sessionKey, setup)
+    }
+    // A session that is still starting or closing would write its file again.
+    await stopSessions()
+    await Promise.all(warming.map(([, setup]) => setup.done))
+    await stopSessions()
+    await Promise.all(
+      [...this.evicting]
+        .filter(([sessionKey]) => sessionKey.endsWith(suffix))
+        .map(([, closing]) => closing),
+    )
+    const directory = join(this.stateDir, 'sessions')
+    const fileSuffix = `${encodeURIComponent(suffix)}.json`
+    const names = await readdir(directory).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    })
+    await Promise.all(
+      names
+        .filter((name) => name.endsWith(fileSuffix))
+        .map((name) => rm(join(directory, name), { force: true })),
+    )
   }
 
   private async acquireSession(

@@ -331,6 +331,32 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.service.isAcpSession(conversationId)).toBe(false)
   })
 
+  it('finishes the cleanup for a CLI without session/close', async () => {
+    const fixture = deps()
+    fixture.close.mockImplementation(async () => {
+      throw new Error('Agent does not support session/close')
+    })
+    const conversationId = crypto.randomUUID()
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'hello',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+
+    expect(await fixture.service.deleteSession(conversationId)).toEqual({
+      deleted: true,
+      sessionCount: 0,
+    })
+    expect(fixture.service.isAcpSession(conversationId)).toBe(false)
+    expect(fixture.leases.every((lease) => lease.revoked)).toBe(true)
+  })
+
   it('returns conflict when the ACP conversation is already running', async () => {
     const fixture = deps({ streamError: new AcpAgentSessionBusyError() })
     const response = await fixture.service.processMessage(
