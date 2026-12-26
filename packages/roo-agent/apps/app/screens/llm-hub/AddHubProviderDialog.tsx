@@ -74,6 +74,9 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
   }, [open, initialValues, form])
 
   const onSubmit = async (values: FormValues) => {
+    // The buttons still work while the dialog fades out. A second click there
+    // must not save again.
+    if (!open) return
     const url = toHubUrl(values.url)
     if (!url) return
 
@@ -85,7 +88,6 @@ export const AddHubProviderDialog: FC<AddHubProviderDialogProps> = ({
       logError(error, { message: 'Failed to save a chat hub provider' })
       return
     }
-    form.reset()
     onOpenChange(false)
   }
 
