@@ -357,3 +357,55 @@ describe('when nobody can answer', () => {
     expect(await here).toBe('cancel')
   })
 })
+
+describe('a question that comes before the report of its call', () => {
+  const folderOnly = request({
+    title: 'rm -rf build',
+    kind: 'execute',
+    rawInput: { command: 'rm -rf build' },
+  })
+  it.each([
+    [
+      'names nothing itself',
+      request({ kind: 'edit' }),
+      report({ rawInput: { path: '/work/garden.txt' } }),
+      '/work/garden.txt',
+    ],
+    [
+      'lacks the folder',
+      folderOnly,
+      report({ rawInput: { command: 'rm -rf build', workdir: '/other' } }),
+      '/other',
+    ],
+  ])('waits a moment for it when it %s', async (_name, raw, known, word) => {
+    const { broker, permissions, begin, answer } = chat()
+    begin()
+    let arrived: typeof known | undefined
+    setTimeout(() => {
+      arrived = known
+    }, 40)
+    const decision = permissions.decide(
+      'session',
+      { sessionId: 's', raw, inferredKind: undefined },
+      {
+        signal: new AbortController().signal,
+        reported: () => arrived,
+        startedInFullAccess: false,
+      },
+    )
+    while (broker.list().length === 0) await Bun.sleep(5)
+    expect(broker.list()[0]?.question).toContain(word)
+    answer(false)
+    await decision
+  })
+
+  it('asks without it when none comes', async () => {
+    const { broker, begin, ask, answer } = chat()
+    begin()
+    const decision = ask(folderOnly, undefined, report({}))
+    while (broker.list().length === 0) await Bun.sleep(5)
+    expect(broker.list()[0]?.question).toContain('rm -rf build')
+    answer(false)
+    expect(await decision).toBe('reject_once')
+  })
+})
