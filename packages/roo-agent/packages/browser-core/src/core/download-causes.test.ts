@@ -372,6 +372,24 @@ describe('a download is unclear', () => {
     expect(await t.download('T1')).toEqual(BY_USER)
   })
 
+  it('when a logpoint of the agent runs, also after a reload', async () => {
+    const t = browser()
+    const breakpoint = 'Debugger.setBreakpointByUrl'
+    await t.agent.send(breakpoint, {}, t.sessionOf('T1'))
+    await Bun.sleep(20)
+    t.follow('T1', FILE, false)
+    expect(await t.download('T1')).toMatchObject(UNCLEAR)
+    t.page(
+      'Page.frameStartedNavigating',
+      { frameId: 'T1', url: 'https://one.example/', navigationType: 'reload' },
+      'T1',
+    )
+    t.commit('T1')
+    await Bun.sleep(20)
+    t.follow('T1', FILE, false)
+    expect(await t.download('T1')).toMatchObject(UNCLEAR)
+  })
+
   it('when the page could not be watched', async () => {
     for (const reports of ['fail', 'hang'] as const) {
       const t = browser({ reports })

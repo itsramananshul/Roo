@@ -26,7 +26,7 @@ import {
   type ToolDefinition,
   type ToolResult,
 } from '@roo/browser-mcp/tools/framework'
-import { keepTabLive } from '@roo/browser-mcp/tools/tab-guard'
+import { keepTabLive, runsOwnScript } from '@roo/browser-mcp/tools/tab-guard'
 import {
   actionCacheRecorder,
   type RequestRecording,
@@ -179,7 +179,12 @@ async function executeWithDownloadCheck(
   // Every command the call sends carries its name, so that a download can be
   // traced back to it (browser-core DownloadCauses).
   const result = await actingFor(
-    { id: caller.id, acting: SCRIPTING_TOOLS.has(call.tool.name) },
+    {
+      id: caller.id,
+      acting:
+        SCRIPTING_TOOLS.has(call.tool.name) ||
+        runsOwnScript(call.tool.name, call.args),
+    },
     () => executeBrowserTool(call),
   )
   const messages = await riskyDownloads.report(caller.id, {

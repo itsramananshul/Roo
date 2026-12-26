@@ -1038,7 +1038,11 @@ describe('BrowserMcpModule', () => {
       if (turn !== 'outside') {
         runs.start(conversationId, 'run-1', turn.accessMode)
       }
-      const { tabs, run: script } = inspect(
+      const {
+        tabs,
+        run: script,
+        console: logs,
+      } = inspect(
         browserMcp.createMcpServer(lease && { leaseToken: lease.token }),
       )._registeredTools
       const result = tabs
@@ -1054,6 +1058,7 @@ describe('BrowserMcpModule', () => {
         session,
         openTab: () =>
           tabs.handler({ action: 'new', url: 'https://files.example/a.pdf' }),
+        console: (args: Record<string, unknown>) => logs.handler(args),
         script: (code: string) =>
           script
             .handler({ code })
@@ -1187,6 +1192,28 @@ describe('BrowserMcpModule', () => {
         { id, acting: true },
       ])
       expect(currentActor()).toBeUndefined()
+    })
+
+    it('counts a logpoint as a script of the agent, and reading not', async () => {
+      const chat = openFile({ accessMode: 'full' }, 'report.pdf')
+      await chat.result
+      const seen: unknown[] = []
+      const { getSession } = chat.session.pages
+      chat.session.pages.getSession = async (pageId) => {
+        seen.push(currentActor()?.acting)
+        return await getSession(pageId)
+      }
+      await chat.console({ action: 'read', page: 2 })
+      expect(new Set(seen)).toEqual(new Set([false]))
+      seen.length = 0
+      await chat.console({
+        action: 'logpoint',
+        page: 2,
+        file: 'app.js',
+        line: 1,
+        expression: 'save()',
+      })
+      expect(new Set(seen)).toEqual(new Set([true]))
     })
 
     it('adds nothing for a harmless file', async () => {
