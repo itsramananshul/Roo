@@ -28,11 +28,19 @@ export interface FrameTarget {
 export class FrameRegistry {
   private readonly oopifSessions = new Map<FrameId, SessionId>()
   private readonly pageSessions = new Map<number, SessionId>()
+  /** Script that frames below a session run before their own; see runFirstInFrames. */
+  private readonly firstScripts = new Map<SessionId, string>()
 
   constructor(private readonly cdp: CdpConnection) {
-    this.cdp.Target.on('attachedToTarget', (params) => {
-      void this.onAttached(params as AttachedParams)
-    })
+    if (this.cdp.onSessionEvent) {
+      this.cdp.onSessionEvent('Target.attachedToTarget', (params, parent) => {
+        void this.onAttached(params as AttachedParams, parent)
+      })
+    } else {
+      this.cdp.Target.on('attachedToTarget', (params) => {
+        void this.onAttached(params as AttachedParams)
+      })
+    }
     this.cdp.Target.on('detachedFromTarget', (params) => {
       this.onDetached(params as DetachedParams)
     })
@@ -50,6 +58,29 @@ export class FrameRegistry {
       waitForDebuggerOnStart: false,
       flatten: true,
     }).catch(() => {})
+  }
+
+  /**
+   * Makes every cross-origin frame of the page, at any depth, run `source`
+   * before its own scripts: a script added to the page's session does not
+   * reach frames in other processes. Call it before the page navigates.
+   */
+  async runFirstInFrames(pageId: number, source: string): Promise<void> {
+    const sessionId = this.pageSessions.get(pageId)
+    if (sessionId === undefined) {
+      throw new Error(`Page ${pageId} has no attached session`)
+    }
+    await this.holdFrames(sessionId, source)
+  }
+
+  /** New frames below `sessionId` wait until onAttached has given them `source`. */
+  private holdFrames(sessionId: SessionId, source: string): Promise<void> {
+    this.firstScripts.set(sessionId, source)
+    return this.cdp.session(sessionId).Target.setAutoAttach({
+      autoAttach: true,
+      waitForDebuggerOnStart: true,
+      flatten: true,
+    })
   }
 
   /**
@@ -78,10 +109,27 @@ export class FrameRegistry {
     return { session: this.cdp.session(pageSessionId), axParams: { frameId } }
   }
 
-  private async onAttached(params: AttachedParams): Promise<void> {
-    if (params.targetInfo?.type !== 'iframe') return
-    this.oopifSessions.set(params.targetInfo.targetId, params.sessionId)
+  private async onAttached(
+    params: AttachedParams,
+    parent?: SessionId,
+  ): Promise<void> {
     const session = this.cdp.session(params.sessionId)
+    if (params.targetInfo?.type !== 'iframe') {
+      // Holding frames holds the page's workers too.
+      if (params.waitingForDebugger) {
+        await session.Runtime.runIfWaitingForDebugger().catch(() => {})
+      }
+      return
+    }
+    this.oopifSessions.set(params.targetInfo.targetId, params.sessionId)
+    const source = parent && this.firstScripts.get(parent)
+    if (source) {
+      // Sent in this order without waiting for replies: a held frame may
+      // answer only once it runs.
+      session.Page.enable().catch(() => {})
+      session.Page.addScriptToEvaluateOnNewDocument({ source }).catch(() => {})
+      this.holdFrames(params.sessionId, source).catch(() => {})
+    }
     if (params.waitingForDebugger) {
       await session.Runtime.runIfWaitingForDebugger().catch(() => {})
     }
@@ -90,6 +138,7 @@ export class FrameRegistry {
   }
 
   private onDetached(params: DetachedParams): void {
+    this.firstScripts.delete(params.sessionId)
     for (const [frameId, sessionId] of this.oopifSessions) {
       if (sessionId === params.sessionId) this.oopifSessions.delete(frameId)
     }

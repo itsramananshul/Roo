@@ -129,3 +129,80 @@ describe('frames from another site', () => {
     expect((await observer.resolveRef(ref)).backendNodeId).toBe(11)
   })
 })
+
+describe('a script that frames run first', () => {
+  /** Records every command per session; frames attach held, as asked for. */
+  function heldFrames() {
+    const log: string[] = []
+    const session = (id: string) =>
+      new Proxy(
+        {},
+        {
+          get: (_target, domain: string) =>
+            new Proxy(
+              {},
+              {
+                get:
+                  (_domain, method: string) =>
+                  async (params?: { source?: string }) => {
+                    log.push(
+                      `${id} ${domain}.${method}${params?.source ? ` ${params.source}` : ''}`,
+                    )
+                  },
+              },
+            ),
+        },
+      ) as ProtocolApi
+    let attached: (params: unknown, parent: string) => void = () => {}
+    const registry = new FrameRegistry({
+      Target: { on: () => {} },
+      session,
+      onSessionEvent: (_event: string, handler: typeof attached) => {
+        attached = handler
+      },
+    } as unknown as CdpConnection)
+    const attach = (parent: string, id: string, type = 'iframe') => {
+      log.length = 0
+      attached(
+        {
+          sessionId: id,
+          targetInfo: { type, targetId: `${id}-target` },
+          waitingForDebugger: true,
+        },
+        parent,
+      )
+      return [...log]
+    }
+    return { registry, session, attach }
+  }
+
+  test('reaches a held frame, and a frame inside it, before they go on', async () => {
+    const { registry, session, attach } = heldFrames()
+    await registry.registerPage(session('page'), 1, 'page')
+    await registry.runFirstInFrames(1, 'mute()')
+    for (const [parent, id] of [
+      ['page', 'player'],
+      ['player', 'advert'],
+    ] as const) {
+      expect(attach(parent, id)).toEqual([
+        `${id} Page.enable`,
+        `${id} Page.addScriptToEvaluateOnNewDocument mute()`,
+        `${id} Target.setAutoAttach`,
+        `${id} Runtime.runIfWaitingForDebugger`,
+      ])
+    }
+  })
+
+  test('lets held workers go on, and leaves the frames of other pages alone', async () => {
+    const { registry, session, attach } = heldFrames()
+    await registry.registerPage(session('page'), 1, 'page')
+    await registry.registerPage(session('other'), 2, 'other')
+    await registry.runFirstInFrames(1, 'mute()')
+    expect(attach('page', 'worker', 'worker')).toEqual([
+      'worker Runtime.runIfWaitingForDebugger',
+    ])
+    expect(attach('other', 'frame')).toEqual([
+      'frame Runtime.runIfWaitingForDebugger',
+    ])
+  })
+})

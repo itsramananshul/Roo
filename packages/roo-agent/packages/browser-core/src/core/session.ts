@@ -85,6 +85,14 @@ export class BrowserSession {
     )
   }
 
+  /**
+   * Runs `source` before any script of the page's cross-origin frames, which a
+   * script added to the page's own session does not reach.
+   */
+  runFirstInCrossOriginFrames(pageId: number, source: string): Promise<void> {
+    return this.frames.runFirstInFrames(pageId, source)
+  }
+
   /** Calls `listener` now if a dialog is open on the page, else when one opens. */
   private watchDialog(pageId: number, listener: () => void): () => void {
     if (this.pageUi.pendingDialog(pageId)) {
