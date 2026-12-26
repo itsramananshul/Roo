@@ -301,3 +301,71 @@ describe('the same buy button on two products', () => {
     ).toEqual([true, false])
   })
 })
+
+describe('the same delete button in a dialog or a small form', () => {
+  const dialog = (text: string, form = false) => {
+    const button = '<button data-ref="d">Delete</button>'
+    return `<main><h1>Files</h1></main><div role="dialog"><p>${text}</p>${form ? `<form>${button}</form>` : button}</div>`
+  }
+
+  it('deletes the next thing a dialog asks about, and each one only once', async () => {
+    for (const form of [false, true]) {
+      const t = open(dialog('Delete report.pdf?', form))
+      expect(await t.click('d')).toBe('ran')
+      t.show(dialog('Delete photo.jpg?', form))
+      expect(await t.click('d')).toBe('ran')
+      expect(await t.click('d')).toBe('refused')
+      t.show(dialog('Delete report.pdf?', form))
+      expect(await t.click('d')).toBe('refused')
+    }
+  })
+
+  it('goes by the row, not the whole dialog, when the dialog holds a list', async () => {
+    const list = (names: string[]) =>
+      `<div role="dialog"><ul>${names.map((name) => `<li>${name} <button data-ref="${name}">Delete</button></li>`).join('')}</ul></div>`
+    const t = open(list(['Ann', 'Bob']))
+    expect(await t.click('Ann')).toBe('ran')
+    expect(await t.click('Bob')).toBe('ran')
+    t.show(list(['Ann']))
+    expect(await t.click('Ann')).toBe('refused')
+  })
+
+  const row = (id: string, action: string, hidden: string, token = 'x') =>
+    `<div><form action="${action}"><input type="hidden" name="csrf_token" value="${token}">${hidden}<button data-ref="${id}">Delete</button></form></div>`
+
+  it('deletes each row by its address or hidden number, once', async () => {
+    const byAddress = (id: string, token?: string) =>
+      row(id, `/users/${id}`, '', token)
+    const byNumber = (id: string, token?: string) =>
+      row(id, '/delete', `<input type="hidden" name="id" value="${id}">`, token)
+    for (const make of [byAddress, byNumber]) {
+      const t = open(make('1') + make('2'))
+      expect(await t.click('1')).toBe('ran')
+      expect(await t.click('2')).toBe('ran')
+      // A new token on the next load is not a new row.
+      t.show(make('1', 'y') + make('2', 'y'))
+      expect(await t.click('1')).toBe('refused')
+      expect(await t.click('2')).toBe('refused')
+    }
+  })
+
+  it('deletes each table row of one large form, once', async () => {
+    const t = open(
+      `<form><table>${['Ann', 'Bob'].map((name) => `<tr><td>${name}</td><td><button data-ref="${name}">Delete</button></td></tr>`).join('')}</table></form>`,
+    )
+    expect(await t.click('Ann')).toBe('ran')
+    expect(await t.click('Bob')).toBe('ran')
+    expect(await t.click('Ann')).toBe('refused')
+  })
+
+  it('never lets changed words in a dialog order or pay again', async () => {
+    for (const label of ['Place order', 'Pay now', 'Confirm', 'Submit']) {
+      const pay = (text: string) =>
+        dialog(text).replace('>Delete<', `>${label}<`)
+      const t = open(pay('Total $20'))
+      expect(await t.click('d')).toBe('ran')
+      t.show(pay('Something went wrong. Total $20'))
+      expect(await t.click('d')).toBe('refused')
+    }
+  })
+})
