@@ -165,16 +165,19 @@ files are never questioned.
 - In **Full access**, the file is downloaded and Roo says in the chat that it may be harmful.
 - A page can start the download only after the agent has finished ("your download starts in 5
   seconds"). Roo still asks or tells you in the same chat.
-- A scheduled task has nobody to ask. In Auto and Manual the file is not kept, and the result says
-  why.
+- A scheduled task runs with Full access: the file is downloaded, and the task's result says that it
+  may be harmful.
+- If you delete the chat, nobody can answer any more. A file that is surely the agent's is then not
+  kept, unless the chat had Full access.
 - Programs you connect to Roo's MCP server yourself have no access mode: the file is downloaded,
   and the program is told to warn you.
 
 This is about files the agent downloads. Roo does not step in when you download something
 yourself, also in a tab the agent is working in: it goes by the click or script that started each
-download. Now and then it can't tell, for example when a page prepares a file for a while after you
-and the agent have both used it. Then the question says so, and the file stays in your download
-folder as it is, whatever you answer. A no only means that the agent may not use it.
+download. A file is only ever removed when you had no part in the page it came from: you neither
+opened that page nor clicked or typed in it. When you and the agent have both been at work in a page,
+Roo often can't tell. Then the question says so, and the file stays in your download folder as it is,
+whatever you answer. A no only means that the agent may not use it.
 
 ## What "Manual" means
 
