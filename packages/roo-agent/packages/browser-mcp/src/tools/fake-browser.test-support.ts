@@ -20,6 +20,8 @@ export interface FakeResponse {
   contentType?: string
   /** Serve this URL's content under another URL (a redirect). */
   redirect?: string
+  /** The address is a file: it downloads and the tab stays where it was. */
+  download?: boolean
 }
 
 export type FakeSite = Record<string, string | FakeResponse>
@@ -344,7 +346,18 @@ export function createFakeBrowser(
       goto: async (url: string) => {
         const page = pages.get(id)
         if (!page) throw new Error(`Unknown page ${id}`)
+        const entry = site[url]
+        if (typeof entry === 'object' && entry.download) {
+          visits.push(url)
+          return {
+            complete: true,
+            readyState: 'complete',
+            url: page.url,
+            download: true,
+          }
+        }
         load(page, url)
+        return undefined
       },
     }),
     cdp: async (method: string, params?: Record<string, unknown>) => {

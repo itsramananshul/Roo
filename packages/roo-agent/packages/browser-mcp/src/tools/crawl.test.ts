@@ -754,6 +754,39 @@ describe('crawl tool', () => {
     expect(browser.pages.size).toBe(0)
   })
 
+  it('list+detail reports a file link instead of using the page before it', async () => {
+    const site = { ...BOOKS }
+    site['https://books.test/catalogue/book-2.html'] = {
+      body: '',
+      download: true,
+    }
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://books.test/catalogue/',
+        mode: 'list+detail',
+        fields: ['title'],
+        detailFields: ['isbn'],
+        concurrency: 1,
+      },
+      { session: createFakeBrowser(site).session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    const json = JSON.parse(
+      readFileSync(
+        data.paths.find((path) => path.endsWith('.json')) as string,
+        'utf-8',
+      ),
+    )
+    expect(json.map((row: { isbn: string }) => row.isbn)).toEqual([
+      '978-0-00-000001-1',
+      '',
+      '978-0-00-000003-3',
+    ])
+    expect(JSON.stringify(data.failures)).toContain('file download')
+  })
+
   it('obeys robots.txt: refuses a disallowed start and skips disallowed pages', async () => {
     const blocked = await executeTool(
       crawl,
