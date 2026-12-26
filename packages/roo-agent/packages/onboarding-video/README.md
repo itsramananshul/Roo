@@ -10,8 +10,8 @@ out at 1920x1080, 30 fps. Drafts render at 1080p (`render:roo`) or 720p
 `--scale=2`, so every mock is drawn at full resolution rather than upscaled;
 use it only for the approved cut. The shipped files are
 `apps/app/public/media/roo-launch.mp4`, `roo-launch-poster.png` and
-`roo-launch.vtt` (captions), which the Settings → Features page ("Why switch
-to Roo") plays.
+`roo-launch.vtt` (captions), which the Settings → What Roo can do page ("Why
+Switch to Roo?") plays.
 
 ```bash
 bun run render:roo          # voice (if chosen) + soundtrack, out/roo-launch.mp4 at 1080p
