@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { updateNoticeStorage } from '@/lib/updates/update-notice-storage'
 import {
   fetchUpdateStatus,
+  installFailedSince,
   noticeFromStatus,
   startUpdateDownload,
   startUpdateInstall,
@@ -15,8 +16,10 @@ const UPDATE_QUERY_KEYS = {
   status: (baseUrl: string) => ['update-status', baseUrl] as const,
 }
 
-/** Poll quickly only while a download is running, to drive the progress bar. */
+/** Poll this quickly only while a download is running, to drive the progress bar. */
 const DOWNLOAD_POLL_MS = 750
+/** While an install is being prepared, to notice when it fails. */
+const INSTALL_POLL_MS = 2000
 
 async function loadStatus(baseUrl: string, refresh: boolean) {
   const status = await fetchUpdateStatus(baseUrl, { refresh })
@@ -35,14 +38,23 @@ export function useUpdates() {
   const queryClient = useQueryClient()
   const key = UPDATE_QUERY_KEYS.status(baseUrl as string)
 
+  const install = useMutation({
+    mutationFn: (options: { force?: boolean } = {}) =>
+      startUpdateInstall(baseUrl as string, options),
+  })
+
+  const installing = (status: UpdateStatus | undefined) =>
+    install.isSuccess && !installFailedSince(status, install.submittedAt)
+
   const statusQuery = useQuery({
     queryKey: key,
     queryFn: () => loadStatus(baseUrl as string, false),
     enabled: Boolean(baseUrl),
-    refetchInterval: (query) =>
-      query.state.data?.download.phase === 'downloading'
-        ? DOWNLOAD_POLL_MS
-        : false,
+    refetchInterval: (query) => {
+      const status = query.state.data
+      if (status?.download.phase === 'downloading') return DOWNLOAD_POLL_MS
+      return installing(status) ? INSTALL_POLL_MS : false
+    },
   })
 
   const check = useMutation({
@@ -58,11 +70,6 @@ export function useUpdates() {
     onSuccess: (status) => queryClient.setQueryData(key, status),
   })
 
-  const install = useMutation({
-    mutationFn: (options: { force?: boolean } = {}) =>
-      startUpdateInstall(baseUrl as string, options),
-  })
-
   return {
     status: statusQuery.data as UpdateStatus | undefined,
     isLoading: urlLoading || statusQuery.isLoading,
@@ -70,6 +77,7 @@ export function useUpdates() {
     check,
     download,
     install,
+    installing: installing(statusQuery.data),
   }
 }
 

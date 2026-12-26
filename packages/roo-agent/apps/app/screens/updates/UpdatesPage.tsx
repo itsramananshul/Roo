@@ -44,7 +44,8 @@ function summary(status: UpdateStatus): string {
  * @public
  */
 export const UpdatesPage: FC = () => {
-  const { status, isLoading, error, check, download, install } = useUpdates()
+  const { status, isLoading, error, check, download, install, installing } =
+    useUpdates()
   // Set by "Download & install": once the verified download is ready, the
   // install starts without a second click, since that is what was asked for.
   const [installWhenReady, setInstallWhenReady] = useState(false)
@@ -166,7 +167,7 @@ export const UpdatesPage: FC = () => {
       {status?.available === true && (
         <ReleaseCard
           status={status}
-          updates={{ download, install }}
+          updates={{ download, install, installing }}
           readyForLatest={readyForLatest}
           onDownloadAndInstall={startDownloadAndInstall}
         />
@@ -177,7 +178,10 @@ export const UpdatesPage: FC = () => {
 
 interface ReleaseCardProps {
   status: UpdateStatus
-  updates: Pick<ReturnType<typeof useUpdates>, 'download' | 'install'>
+  updates: Pick<
+    ReturnType<typeof useUpdates>,
+    'download' | 'install' | 'installing'
+  >
   readyForLatest: boolean
   onDownloadAndInstall: () => void
 }
@@ -185,7 +189,7 @@ interface ReleaseCardProps {
 /** Notes, progress and the install button for the newer release. */
 const ReleaseCard: FC<ReleaseCardProps> = ({
   status,
-  updates: { download, install },
+  updates: { download, install, installing },
   readyForLatest,
   onDownloadAndInstall,
 }) => {
@@ -260,7 +264,7 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
           </p>
         )}
 
-        {install.isSuccess ? (
+        {installing ? (
           <p className="text-sm">
             Installing… Roo will quit and reopen on the new version in a moment.
           </p>

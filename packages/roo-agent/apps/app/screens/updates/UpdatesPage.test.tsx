@@ -16,6 +16,7 @@ mock.module('@/modules/updates/updates.hooks', () => ({
     check: idleMutation,
     download: idleMutation,
     install: idleMutation,
+    installing: false,
   }),
 }))
 
