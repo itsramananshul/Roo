@@ -7,7 +7,8 @@
  * first:
  *
  *   1. every row SQLite itself still shows. These are never replaced below;
- *   2. from the raw pages, rows SQLite could not get to;
+ *   2. from the raw pages, rows SQLite could not get to, also when no table
+ *      leads to their page any more (see keepStrays for deleted ones);
  *   3. of a chat whose text is broken, the messages that are still whole.
  *
  * Rows are checked before they are kept, because a damaged page can hold
@@ -20,13 +21,16 @@ import { type SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import * as schema from '../schema'
 import { lastUserText, wholeMessages } from './cut-messages'
 import { isDamageError } from './damage-check'
+import { IndexWitness } from './index-witness'
 import {
   type CellValue,
   CutText,
+  type IndexContent,
   LOST,
   type PageReader,
   type Row,
   type Schema,
+  type SchemaEntry,
   type TableColumn,
 } from './page-reader'
 import {
@@ -103,6 +107,9 @@ export function salvage(options: SalvageOptions): SalvageResult {
 class Salvage {
   private readonly tables: TargetTable[]
   private readonly trees: Map<string, ReturnType<PageReader['tablePages']>>
+  /** The indexes, and the tables that are stored like one. */
+  private readonly indexes: Map<string, IndexContent>
+  private readonly witnesses: Map<string, IndexWitness>
   /** Tables something is missing from, for the links to them. */
   private readonly lossy = new Set<string>()
   private readonly cutShort = new Set<string>()
@@ -114,12 +121,27 @@ class Salvage {
     const { reader, schema, target, otherLayout } = options
     this.tables = targetTables(target, otherLayout)
     this.complete = !reader.losesTransactions
+    const stored = schema.entries.filter((entry) => entry.rootPage > 0)
+    // Only search indexes have tables without row numbers.
+    const isTable = ({ type, sql }: SchemaEntry) =>
+      type === 'table' && !/WITHOUT ROWID/i.test(sql)
     this.trees = new Map(
-      schema.entries
-        .filter((entry) => entry.type === 'table' && entry.rootPage > 0)
-        // Only search indexes use these; their pages have another format.
-        .filter((entry) => !/WITHOUT ROWID/i.test(entry.sql))
+      stored
+        .filter(isTable)
         .map((entry) => [entry.name, reader.tablePages(entry.rootPage)]),
+    )
+    this.indexes = new Map(
+      stored
+        .filter((entry) => !isTable(entry))
+        .map((entry) => [entry.name, reader.indexContent(entry.rootPage)]),
+    )
+    this.witnesses = new Map(
+      this.tables
+        .filter((table) => table.wanted)
+        .map((table) => [
+          table.name,
+          new IndexWitness(table, this.indexes, target),
+        ]),
     )
   }
 
@@ -133,18 +155,29 @@ class Salvage {
     for (const { name } of missing) this.lose(name)
 
     const known = new Set([
-      ...reader.tablePages(1).pages,
+      ...schema.pages,
       ...[...this.trees.values()].flatMap((tree) => [...tree.pages]),
     ])
     const leaves = [...this.trees.values()].flatMap((tree) => tree.leaves)
     const owners = reader.noteOverflow(leaves, known)
-    const strays = missing.length > 0 ? [...reader.strayLeaves(known)] : []
-    reader.noteOverflow(strays, known, owners)
+    const strays = [...reader.strayLeaves(known)]
+    const strayOwners = reader.noteOverflow(strays, known, owners)
+    // Nothing is broken and yet there are loose pages: some are old.
+    if (strays.length > 0 && missing.length === 0) reader.noteVersions()
+    const ofIndexes = [...this.indexes.values()].flatMap((i) => [...i.pages])
+    if (reader.hasLooseEnds(new Set([...known, ...ofIndexes]))) {
+      this.complete = false
+    }
+    const readFree = () => {
+      const free = reader.freeLeaves(known)
+      reader.noteOverflow(free, known, strayOwners)
+      return free
+    }
 
     target.exec('PRAGMA foreign_keys = OFF')
     target.exec('BEGIN IMMEDIATE')
     try {
-      this.fill(wanted, strays)
+      this.fill(wanted, strays, readFree)
       target.exec('COMMIT')
     } catch (error) {
       target.exec('ROLLBACK')
@@ -158,17 +191,45 @@ class Salvage {
     }
   }
 
-  private fill(wanted: TargetTable[], strays: readonly number[]): void {
+  private fill(
+    wanted: TargetTable[],
+    strays: readonly number[],
+    readFree: () => number[],
+  ): void {
     const chatsFirst = (table: TargetTable) => (table.name === CHATS ? 0 : 1)
     wanted.sort((a, b) => chatsFirst(a) - chatsFirst(b))
     for (const table of wanted) this.keepTable(table)
-    this.keepStrays(strays)
+    this.keepStrays(strays, (...row) => this.mayBeLive(...row))
+    const chats = this.witnesses.get(CHATS)
+    if (chats?.hasMissing()) {
+      // The list of free pages can be old as well.
+      this.keepStrays(
+        readFree(),
+        (table, rowId, values) =>
+          table.name === CHATS && chats.isMissing(rowId, values),
+      )
+    }
+    for (const [name, witness] of this.witnesses) {
+      if (witness.hasMissing()) this.lose(name)
+    }
     this.dropBrokenReferences()
   }
 
   private lose(table: string): void {
     this.complete = false
     this.lossy.add(table)
+  }
+
+  /** Compares a row with what the indexes say about it. */
+  private tick(table: TargetTable, rowId: number, values: Values): void {
+    const witness = this.witnesses.get(table.name)
+    if (!witness) return
+    if ([...values.values()].some(isLost)) {
+      witness.tickKey(rowId, values)
+    } else if (!witness.tick(rowId, values)) {
+      this.complete = false
+      this.options.reader.noteVersions()
+    }
   }
 
   private keepTable(table: TargetTable): void {
@@ -209,9 +270,11 @@ class Salvage {
             met.add(rowId)
             if (table.name === CHATS && !isChatText(values.get('messages'))) {
               rows.addBroken(rowId, values)
+              this.witnesses.get(CHATS)?.tickKey(rowId, values)
               continue
             }
             rows.rowIds.add(rowId)
+            this.tick(table, rowId, values)
             this.keep(table, values, true)
             if (table.name === CHATS) {
               this.shownWhole.add(String(values.get('id')))
@@ -256,8 +319,11 @@ class Salvage {
     }
   }
 
-  /** Rows on pages no table leads to any more, where the table is certain. */
-  private keepStrays(strays: readonly number[]): void {
+  /** Rows on pages no table leads to, where the table is certain. */
+  private keepStrays(
+    strays: readonly number[],
+    isWanted: (table: TargetTable, rowId: number, values: Values) => boolean,
+  ): void {
     const { reader, patience } = this.options
     for (const leaf of strays) {
       if (patience.isOver()) {
@@ -271,10 +337,35 @@ class Salvage {
       })
       const found = recognise(readable, this.tables)
       if (!found) continue
+      const { table, columns } = found
       for (const row of rows) {
-        this.keepRead(found.table, found.columns, row)
+        const values = named(columns, row.read(), row.rowId)
+        if (values && isWanted(table, row.rowId, values)) {
+          this.keepRead(table, columns, row)
+        }
       }
     }
+  }
+
+  /**
+   * Whether a row on a loose page is one the user still has. The page got loose
+   * because the way to it is lost or old, or because the list of free pages is
+   * old and the row was deleted. The indexes tell the two apart. When they
+   * can't, a chat comes back: a deleted one is easily deleted again, a lost one
+   * is lost. Anything else could act by itself, like a deleted task, and only
+   * comes back when its table is broken.
+   */
+  private mayBeLive(
+    table: TargetTable,
+    rowId: number,
+    values: Values,
+  ): boolean {
+    const witness = this.witnesses.get(table.name)
+    if (!witness || witness.names(rowId, values)) return true
+    if (table.name === CHATS) {
+      return !witness.isGone(rowId, values, 'last_messaged_at')
+    }
+    return !witness.isReliable() && !this.trees.get(table.name)?.whole
   }
 
   /** Keeps one row read from its page. False when that was not possible. */
@@ -286,6 +377,7 @@ class Salvage {
   ): boolean {
     const values = named(columns, row.read(), row.rowId)
     const shown = shownRows?.takeBroken(row.rowId, values)
+    if (values && !shown) this.tick(table, row.rowId, values)
     if (table.name !== CHATS) return !!values && this.keep(table, values, false)
     if (values && !shown && ![...values.values()].some(isLost)) {
       if (isChatText(values.get('messages'))) {
@@ -362,7 +454,10 @@ class Salvage {
     const key = JSON.stringify(table.key.map((name) => usable.get(name)))
     const updated = Number(usable.get('updated_at') ?? 0)
     const other = table.kept.get(key)
-    if (other?.isShown && !isShown) return true
+    if (other?.isShown && !isShown) {
+      if (updated > other.updated) this.complete = false
+      return true
+    }
     if (other && other.updated >= updated) return true
     if (table.insert(usable) === 0) {
       this.lose(table.name)

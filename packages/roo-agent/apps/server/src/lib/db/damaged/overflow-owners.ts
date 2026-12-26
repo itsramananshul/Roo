@@ -20,11 +20,15 @@ export class OverflowOwners {
   /** `before` are the owners that come first: rows a table still leads to. */
   constructor(private readonly before?: OverflowOwners) {}
 
+  has(page: number): boolean {
+    return this.uses.has(page) || this.before?.has(page) === true
+  }
+
   /** Returns false when one of the pages already had an owner. */
   add(pages: Iterable<number>, intact: boolean): boolean {
     let isNew = true
     for (const page of pages) {
-      if (this.uses.has(page) || this.before?.uses.has(page)) isNew = false
+      if (this.has(page)) isNew = false
       const uses = this.uses.get(page) ?? { intact: 0, broken: 0 }
       uses[intact ? 'intact' : 'broken'] += 1
       this.uses.set(page, uses)
@@ -34,7 +38,7 @@ export class OverflowOwners {
 
   /** True when a row that leads to the page is the only one that can own it. */
   belongsTo(page: number, row: { intact: boolean }): boolean {
-    if (this.before?.uses.has(page)) return false
+    if (this.before?.has(page)) return false
     const uses = this.uses.get(page) ?? { intact: 0, broken: 0 }
     return row.intact ? uses.intact <= 1 : uses.intact === 0 && uses.broken <= 1
   }

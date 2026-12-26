@@ -98,8 +98,20 @@ export function isDamaged(dbPath: string): boolean {
     )
   } catch (error) {
     if (isDamageError(error)) return !isFromNewerVersion(dbPath, error)
+    if (isBrokenSearchIndex(error)) return true
     throw error
   }
+}
+
+/**
+ * A search index too broken for the check, which then stops and says nothing of
+ * the rest. One from a newer version has a higher number than expected.
+ */
+function isBrokenSearchIndex(error: unknown): boolean {
+  if (sqliteCode(error) === 'SQLITE_CORRUPT_VTAB') return true
+  const message = error instanceof Error ? error.message : ''
+  const format = /fts5 file format \(found (\d+), expected (\d+)/.exec(message)
+  return format !== null && Number(format[1]) < Number(format[2])
 }
 
 function findsDamage(sqlite: Database, check: string): boolean {
@@ -149,7 +161,10 @@ export function openForReading(dbPath: string): Database {
 function isFromNewerVersion(dbPath: string, error: unknown): boolean {
   if (hasNewerFormat(dbPath)) return true
   const message = error instanceof Error ? error.message : ''
-  return message.startsWith('malformed database schema') && schemaIsText(dbPath)
+  // Without a reason, or with a table that is not there, it is not about words
+  // this version does not know: the list contradicts itself.
+  const isUnknown = /^malformed database schema \(.*\) - (?!no such table)/
+  return isUnknown.test(message) && schemaIsText(dbPath)
 }
 
 function hasNewerFormat(dbPath: string): boolean {
