@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { makePrivateFolder } from '@roo/shared/private-folder'
 import { Jimp } from 'jimp'
 import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
 import type { CallBudget } from '../call-budget'
@@ -379,7 +380,7 @@ export async function saveAudio(input: {
   }
   const convert = audioConverter()
   if (!convert) throw new Error('unreachable')
-  const dir = await mkdtemp(join(tmpdir(), 'roo-audio-'))
+  const dir = await makePrivateFolder(join(tmpdir(), 'roo-audio-'))
   try {
     const source = join(dir, 'audio.wav')
     await writeFile(source, wav, { mode: 0o600 })
