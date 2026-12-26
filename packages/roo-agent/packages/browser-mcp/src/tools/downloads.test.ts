@@ -10,7 +10,7 @@ import {
   downloadsOf,
   downloadTiming,
 } from './downloads-tracker'
-import { executeTool } from './framework'
+import { executeTool, pageHoldGuard } from './framework'
 
 type Handler = (event: Record<string, unknown>) => void
 
@@ -213,6 +213,109 @@ describe('download / downloads under a client call budget', () => {
       stillWaiting: true,
       since: 1,
     })
+  })
+})
+
+describe('a download the site takes long to prepare', () => {
+  const saved = { ...pageHoldGuard }
+  afterEach(() => {
+    Object.assign(pageHoldGuard, saved)
+  })
+
+  /** A page that is held, click included, until its server has answered. */
+  function slowSite(browser: ReturnType<typeof fakeBrowser>) {
+    let navigation: { url: string; startedAt: number } | undefined
+    let answer = () => {}
+    let clicks = 0
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const session = {
+      ...sessionWith(browser),
+      pageUi: {
+        supported: true,
+        pendingDialog: () => undefined,
+        pendingNavigation: () => navigation,
+      },
+      input: () => ({
+        click: async () => {
+          clicks++
+          navigation ??= {
+            url: 'https://example.com/export',
+            startedAt: Date.now(),
+          }
+          await answered
+        },
+      }),
+    } as unknown as BrowserSession
+    return {
+      session,
+      clicks: () => clicks,
+      leaveBehind() {
+        navigation = {
+          url: 'https://example.com/',
+          startedAt: Date.now() - 1000,
+        }
+      },
+      sendFile() {
+        navigation = undefined
+        answer()
+        browser.fire('downloadWillBegin', {
+          guid: 'g-export',
+          url: 'https://example.com/export',
+          suggestedFilename: 'export.csv',
+        })
+        browser.fire('downloadProgress', {
+          guid: 'g-export',
+          state: 'completed',
+          receivedBytes: 3,
+          totalBytes: 3,
+          filePath: join(rooDir, 'export.csv'),
+        })
+      },
+    }
+  }
+
+  it('gets the file with one click, past the grace period for a silent server', async () => {
+    pageHoldGuard.navigationGraceMs = 50
+    const site = slowSite(fakeBrowser())
+    setTimeout(() => site.sendFile(), 300)
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session: site.session },
+    )
+    expect(result.structuredContent).toMatchObject({
+      path: join(rooDir, 'export.csv'),
+    })
+    expect(site.clicks()).toBe(1)
+  })
+
+  it('gives the since handle in time while the click is still held', async () => {
+    const site = slowSite(fakeBrowser())
+    const result = await Promise.race([
+      executeTool(
+        download,
+        { page: 1, ref: 'e1' },
+        { session: site.session, callBudgetMs: 30 },
+      ),
+      Bun.sleep(2_000).then(() => undefined),
+    ])
+    expect(result?.structuredContent).toMatchObject({
+      stillWaiting: true,
+      since: expect.any(Number),
+    })
+  })
+
+  it('still hands back a page that was waiting on its server before the call', async () => {
+    pageHoldGuard.navigationGraceMs = 50
+    const site = slowSite(fakeBrowser())
+    site.leaveBehind()
+    const result = await Promise.race([
+      executeTool(download, { page: 1, ref: 'e1' }, { session: site.session }),
+      Bun.sleep(2_000).then(() => undefined),
+    ])
+    expect(result?.structuredContent).toMatchObject({ awaitingServer: true })
   })
 })
 
