@@ -5,7 +5,7 @@ import { z } from 'zod/v4'
 import { encodeForFile } from './file-encoding'
 import {
   resolveWorkspaceWritePath,
-  runFilesystemTool,
+  runFilesystemWrite,
   toModelOutput,
 } from './utils'
 
@@ -20,7 +20,7 @@ export function createWriteTool(cwd: string): Tool {
       content: z.string().describe('Complete file content to write'),
     }),
     execute: (params) =>
-      runFilesystemTool(TOOL_NAME, async () => {
+      runFilesystemWrite(TOOL_NAME, cwd, async () => {
         const resolved = await resolveWorkspaceWritePath(cwd, params.path)
         await mkdir(dirname(resolved), { recursive: true })
         const { bytes, note } = await encodeForFile(resolved, params.content, {

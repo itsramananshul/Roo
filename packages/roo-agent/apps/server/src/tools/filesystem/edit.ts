@@ -7,7 +7,7 @@ import {
   normalizeToLF,
   resolveWorkspacePath,
   restoreLineEndings,
-  runFilesystemTool,
+  runFilesystemWrite,
   stripBom,
   toModelOutput,
 } from './utils'
@@ -115,7 +115,7 @@ export function createEditTool(cwd: string): Tool {
       new_string: z.string().describe('Replacement text'),
     }),
     execute: (params) =>
-      runFilesystemTool(TOOL_NAME, async () => {
+      runFilesystemWrite(TOOL_NAME, cwd, async () => {
         // An empty text matches everywhere, so the search below never ends and
         // takes the whole server with it.
         if (params.old_string === '') {
