@@ -291,6 +291,53 @@ const cases = {
     assert.equal(given.length + handed.length, 1)
     assert.equal(roo.alive('browser').length, 1)
   },
+  async 'a server left behind does not move Roo to another port'(roo) {
+    const first = roo.open({ SERVER_STOP_MS: '1500' })
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    assert.equal(roo.alive('server').length, 1)
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+  },
+  async 'a stuck server left behind is stopped'(roo) {
+    const first = roo.open({ SERVER_IGNORES_STOP: '1' })
+    await roo.started()
+    process.kill(first.pid, 'SIGKILL')
+    await roo.quitBrowser()
+    const [left] = roo.alive('server')
+    roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2, 15000)
+    assert.ok(!isAlive(left))
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+  },
+  async 'two profiles keep their own servers'(roo) {
+    // The default profile's path is the start of this one.
+    const other = { ROO_PROFILE_DIR: path.join(roo.data, 'profile2') }
+    roo.open(other)
+    await roo.started()
+    await delay(2500)
+    const [firstBrowser] = roo.alive('browser')
+    const [firstServer] = roo.alive('server')
+    const second = roo.open()
+    await until('the second server', () => roo.servedPorts().length === 2)
+    await delay(2500)
+    const secondServer = roo.alive('server').find(pid => pid !== firstServer)
+    assert.equal(roo.alive('browser').length, 2)
+    assert.ok(isAlive(firstServer), 'the second profile stopped the server of the first')
+    assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server + 1])
+    // A restarted server comes back on its own profile's port.
+    process.kill(firstServer, 'SIGKILL')
+    await until('the first server again', () => roo.servedPorts().length === 3)
+    assert.equal(roo.servedPorts().at(-1), roo.ports.server)
+    // Quitting one profile stops its own server only.
+    await roo.quitBrowser(roo.alive('browser').find(pid => pid !== firstBrowser))
+    await until('the second launcher to finish', () => !isAlive(second.pid))
+    assert.ok(!isAlive(secondServer))
+    assert.equal(roo.alive('server').length, 1)
+    assert.deepEqual(roo.dialogs(), [])
+  },
 }
 // From before the first launch has started its browser until after its server is up.
 for (const gap of [0, 30, 80, 150, 250, 350, 500, 800]) {
