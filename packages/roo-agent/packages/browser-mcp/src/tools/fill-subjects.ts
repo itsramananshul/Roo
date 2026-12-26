@@ -34,6 +34,10 @@ const OWN_FORM =
 
 export const COMPANY = 'company'
 
+/** What a form asks about the next of kin (NOK). */
+const NOK_DETAIL =
+  'contacts?|names?|full name|phone|telephone|mobile|e ?mail|address|relationship|details'
+
 /** [words, names]. Longer words first; German and French as in the field names. */
 const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   ['(?:father|mother|parents?|brother|sister|son|daughter) in law', 'in-law'],
@@ -67,13 +71,18 @@ const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   ['brothers?|bruders?', 'brother'],
   ['sisters?|schwester', 'sister'],
   ['siblings?|geschwister', 'sibling'],
-  ['next of kin|kin|nok', 'kin'],
+  // NOK is also a currency: "Amount (NOK)".
   [
-    'emergency(?: contacts?)?|notfall(?:kontakt(?:e?s)?|kontakte|nummer|telefon)?|urgence',
+    `next of kin|kin|^nok$|nok(?= (?:${NOK_DETAIL})\\b)|(?<=\\b(?:${NOK_DETAIL}) (?:of )?)nok`,
+    'kin',
+  ],
+  [
+    // "Emergency nurse" is a job.
+    'emergency(?: contacts?)?(?! (?:nurses?|doctors?|physicians?|medicine|medics?|managers?|management|services?|departments?|rooms?|response|responders?|planners?|planning)\\b)|notfall(?:kontakt(?:e?s)?|kontakte|nummer|telefon)?|urgence',
     'emergency',
   ],
   [
-    `(?:referees?|references?|recommenders?|referenz(?:en|person)?)${OWN_FORM}`,
+    `(?:referees?|(?<!for )references?|recommenders?|referenz(?:en|person)?)${OWN_FORM}`,
     'referee',
   ],
   [`(?:referrers?|referred|referrals?)${OWN_FORM}`, 'referrer'],
@@ -97,7 +106,7 @@ const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   [`(?:friends?|freund(?:e?s|in)?)${OWN_FORM}`, 'friend'],
   ['witness|witness(?:s|es)|zeugen?|zeugin', 'witness'],
   [
-    `(?:doctors?|physicians?|gps?|(?:haus)?arzt(?:e?s)?|(?:haus)?arztin)${OWN_FORM}`,
+    `(?:doctors?|physicians?|gp|(?:haus)?arzt(?:e?s)?|(?:haus)?arztin)${OWN_FORM}`,
     'doctor',
   ],
   [`dentists?${OWN_FORM}`, 'dentist'],
@@ -129,6 +138,18 @@ const SUBJECT = new RegExp(
   'g',
 )
 
+const HAS_NOK_DETAIL = new RegExp(`\\b(?:${NOK_DETAIL})\\b`)
+
+/** "Mother and father", "parent or legal guardian": one goes with the other. */
+const JOINED =
+  /^ (?:and|or|und|oder) (?:(?:legal|other|the|an?|your|next of) )*$/
+
+/** "Details of your partner": a heading asks for details like a label does. */
+function sectionPhrase(text: string): { phrase: string } | undefined {
+  const phrase = /\b(?:details|information|info|data)\b/.exec(text)?.[0]
+  return phrase ? { phrase } : undefined
+}
+
 /** Words that say nothing more than the subject itself: "Your emergency contact details". */
 const FILLER =
   /\b(?:contacts?|persons?|people|details?|information|info|data|next|of|the|an?|your|my|our|or|and|legal|in|case|who|is|are|s|no|number|\d)\b/g
@@ -146,11 +167,14 @@ const ORDINAL: Readonly<Record<string, number>> = {
   third: 3,
 }
 
-function subjectText(raw: string): string {
+const PLURAL_ENDING = /\((?:s|en|es|r|n|in)\)/gi
+
+/** A text as compared here: small letters, no possessives, no signs. */
+export function subjectText(raw: string): string {
   return normalizeLabel(
     raw
       .replace(/['’`´]s\b/gi, '')
-      .replace(/\((?:s|en|es|r|n|in)\)/gi, '')
+      .replace(PLURAL_ENDING, '')
       .replace(/[/|]/g, ' or '),
   )
     .replace(/ß/g, 'ss')
@@ -206,6 +230,180 @@ function numberBeside(
   return ORDINAL[before?.[1] ?? '']
 }
 
+/** Every word for another person, for reading texts. */
+export const ROLE_WORDS = PEOPLE.filter(([, name]) => name !== COMPANY)
+  .map(([words]) => words)
+  .join('|')
+const ROLE = new RegExp(`(?<![a-z0-9])(?:${ROLE_WORDS})(?![a-z0-9])`)
+
+/** Details nobody has of their own: "Message to your landlord". */
+const NO_DETAIL: ReadonlySet<Concept> = new Set([
+  'message',
+  'amount',
+  'currency',
+  'invoice-number',
+  'invoice-date',
+  'due-date',
+  'po-number',
+])
+
+/** "Name of your current line manager": words that only belong to the role. */
+const BESIDE_ROLE =
+  / (?:(?:the|an?|your|my|this|his|her|their|both|ihre[rs]?|line|direct|hiring|project|account|office|current|present|new|old|former|previous|last|first|second|third|1st|2nd|3rd|primary|secondary|main|alternate|alternative|other|another|legal|closest|nearest|local|family|biological|adoptive|personal|professional|academic|class|head|senior|general|next|designated|nominated|preferred|minor|youngest|oldest|eldest|\d) )+$/
+
+/**
+ * Whether a label that asks for `detail` asks for the one of the person at
+ * [start, end): "Father's phone" and "Phone of your father" do, "Phone our
+ * agent can call" and "Your name and your partner's name" do not.
+ */
+function asksFor(
+  text: string,
+  start: number,
+  end: number,
+  asked: Asked | undefined,
+): boolean {
+  const before = text.slice(0, start)
+  const after = text.slice(end)
+  // "Father of two" is somebody who fills in the form.
+  if (/^ of (?:two|three|four|five|six|\d)\b/.test(after)) return false
+  if (!asked) return true
+  const first = ` ${before}`.indexOf(` ${asked.phrase} `)
+  if (first < 0) {
+    // The person comes first. "If you are a parent, your name" is no parent's.
+    const next = `${after} `.indexOf(` ${asked.phrase} `)
+    return (
+      next < 0 ||
+      !(
+        /(?:^| )(?:your|my)(?: own)?$/.test(after.slice(0, next)) ||
+        /^(?:your|my) /.test(asked.phrase)
+      )
+    )
+  }
+  const between = ` ${before.slice(first + asked.phrase.length)}`
+    .replace(BESIDE_ROLE, ' ')
+    .replace(/ in case of $/, ' in ')
+    .trim()
+  if (
+    /(?:^| )(?:where|which)$/.test(between) &&
+    /^ (?:lives?|works?|stays?|goes|attends?|is|are|was|were|can be)\b/.test(
+      after,
+    )
+  )
+    return true
+  if (
+    /^ (?:will|can|may|would|should|must|is|are|has|have)\b(?! be (?:reached|contacted))/.test(
+      after,
+    ) ||
+    /^ (?:use|calls?|purposes?|situations?|reasons?|only)\b/.test(after)
+  )
+    return false
+  if (/^(?:in|on)?$/.test(between)) return true
+  if (/\b(?:completing|filling|signing|submitting|applying)\b/.test(between))
+    return false
+  if (/(?:^| )(?<!be )used by$/.test(between)) return true
+  if (/(?:^| )(?:of|of our|des|der|du|de|von|vom)$/.test(between)) return true
+  // "Name of the person we should call in an emergency".
+  const word = text.slice(start, end)
+  if (
+    word.startsWith('emergency') &&
+    /\b(?:persons?|someone|somebody|who|whom|(?<!(?:to|can|may|will|should) )contact)\b/.test(
+      between,
+    )
+  )
+    return true
+  return (
+    /(?:^| )(?:for|about|reach|contact|call)$/.test(between) &&
+    !/^ to\b/.test(after) &&
+    !(asked.concept && NO_DETAIL.has(asked.concept))
+  )
+}
+
+/** Whether a text names somebody and nothing else but `asked`. */
+function namesOnly(text: string, asked = ''): boolean {
+  const rest = text
+    .replace(asked, ' ')
+    .replace(SUBJECT, ' ')
+    .replace(FILLER, ' ')
+  return (
+    ROLE.test(text) &&
+    rest.trim() === '' &&
+    !/^(?:or|and|no|not|our)\b/.test(text)
+  )
+}
+
+/**
+ * "Name (parent)" and "Full name as on the passport, parent": what stands in
+ * brackets or behind the last comma, when it names a person.
+ */
+function splitAsides(raw: string): { main: string; asides: string[] } {
+  const asides: string[] = []
+  const main = raw
+    .replace(PLURAL_ENDING, '')
+    .replace(/[(（]([^()（）]*)[)）]/g, (whole, inner: string) => {
+      if (!ROLE.test(subjectText(inner))) return whole
+      asides.push(inner)
+      return ' '
+    })
+    .replace(/(?<=\S)(?:\s*[,:;]|\s*[–—]|\s-)\s+([^,:;–—]+)$/, (whole, end) => {
+      if (!namesOnly(subjectText(end))) return whole
+      asides.push(end)
+      return ' '
+    })
+  return { main, asides }
+}
+
+type Asked = { concept?: Concept; phrase: string }
+
+/** Adds everybody and everything that `text` is about to `found`. */
+function collect(
+  text: string,
+  found: Pick<About, 'people' | 'things' | 'number'>,
+  /** The known detail of the whole label, if there is one. */
+  phrase: ReturnType<typeof conceptFromText>,
+  /** What the text asks for of a person. */
+  asked: Asked | undefined,
+  path: boolean,
+): void {
+  let end = -1
+  for (const match of text.matchAll(SUBJECT)) {
+    const start = match.index
+    const word = match[0]
+    const index = match.slice(1).findIndex((group) => group !== undefined)
+    const isThing = index >= PEOPLE.length
+    const names = SOURCES[index].slice(1)
+    const list = isThing ? found.things : found.people
+    const isCompanyName = names[0] === COMPANY
+    if (phrase && isCompanyName && !isCompanyDetail(phrase.concept)) continue
+    const link = end < 0 ? '' : text.slice(end, start)
+    // "Name of your child's teacher", "Name of your child's school".
+    const theirs = found.people.length > 0 && link === ' '
+    if (
+      phrase &&
+      !counts(text, start, word, isThing && !path && !theirs, phrase)
+    )
+      continue
+    if (
+      !isThing &&
+      !isCompanyName &&
+      !theirs &&
+      !(list.length > 0 && JOINED.test(link)) &&
+      !asksFor(text, start, start + word.length, asked)
+    )
+      continue
+    const subject = names[0] ? names : [word.replace(/s$/, '')]
+    if (list.length > 0 && JOINED.test(link) && link.startsWith(' or ')) {
+      list[list.length - 1] = [...list[list.length - 1], ...subject]
+    } else if (!list.some((item) => overlaps(item, subject))) {
+      list.push(subject)
+    }
+    end = start + word.length
+    found.number ??= numberBeside(text, start, end)
+  }
+}
+
+/** "How can our agent reach you?" asks the person filling the form. */
+const REACH_YOU = /^(?!.*\bwho\b).*\b(?:reach|call|contact) you\b/
+
 const cache = new Map<string, About>()
 
 /**
@@ -216,36 +414,25 @@ export function aboutOf(raw: string, path = false): About {
   const cacheKey = `${path}|${raw}`
   const known = cache.get(cacheKey)
   if (known) return known
-  const text = subjectText(raw)
   const phrase = conceptFromText(raw)
-  const people: Subject[] = []
-  const things: Subject[] = []
-  let number: number | undefined
-  let end = -1
-  for (const match of text.matchAll(SUBJECT)) {
-    const start = match.index
-    const word = match[0]
-    const index = match.slice(1).findIndex((group) => group !== undefined)
-    const isThing = index >= PEOPLE.length
-    const names = SOURCES[index].slice(1)
-    if (phrase && names[0] === COMPANY && !isCompanyDetail(phrase.concept))
-      continue
-    if (phrase && !counts(text, start, word, isThing && !path, phrase)) continue
-    const subject = names[0] ? names : [word.replace(/s$/, '')]
-    const list = isThing ? things : people
-    const either =
-      end >= 0 &&
-      /^ or (?:(?:legal|other|the|an?|your|next of) )*$/.test(
-        text.slice(end, start),
-      )
-    if (list.length > 0 && either) {
-      list[list.length - 1] = [...list[list.length - 1], ...subject]
-    } else if (!list.some((item) => overlaps(item, subject))) {
-      list.push(subject)
-    }
-    end = start + word.length
-    number ??= numberBeside(text, start, end)
+  const found: Pick<About, 'people' | 'things' | 'number'> = {
+    people: [],
+    things: [],
   }
+  const { main, asides } = splitAsides(raw)
+  const mainText = subjectText(main)
+  collect(mainText, found, phrase, phrase ?? sectionPhrase(mainText), path)
+  // "Name (parent)" asks a parent; "Your name (parent or guardian)" and
+  // "Phone (our agent will call you)" ask the person filling the form.
+  const mine = found.people.length === 0 && /\b(?:your|my)\b/.test(mainText)
+  for (const inner of mine ? [] : asides.map(subjectText)) {
+    if (!namesOnly(inner, phrase?.phrase)) continue
+    if (inner === 'nok' && !HAS_NOK_DETAIL.test(mainText)) continue
+    collect(inner, found, phrase, undefined, path)
+  }
+  if (!phrase && REACH_YOU.test(mainText)) found.people = []
+  const { people, things, number } = found
+  const text = subjectText(raw)
   // "Parent 1 (father)": the closer word counts.
   const exact = people.filter((item) => item.join() !== 'parent')
   const about: About = {
@@ -301,7 +488,9 @@ export function fieldAbout(field: FieldTexts): FieldAbout {
   const label = aboutOf(field.label)
   const codes = [field.name, field.htmlId].map((text) => aboutOf(text))
   const code = codes.find((item) => item.people.length > 0)
-  const own = label.people.length > 0 ? label : code
+  // "Your name" in a box called "parent_name": the parent fills the form.
+  const mine = /^\s*(?:your|my)\s/i.test(field.label)
+  const own = label.people.length > 0 || mine ? label : code
   const section = aboutOf(field.section)
   const asked = conceptFromText(field.label)?.concept
   const people = [...(own?.people ?? [])]
@@ -330,7 +519,11 @@ export function fieldAbout(field: FieldTexts): FieldAbout {
           ? (codes.find((item) => item.things.length > 0)?.things ?? [])
           : []
   const spoken = label.number ?? section.number
-  const number = spoken ?? code?.number ?? label.endNumber ?? code?.endNumber
+  const number =
+    spoken ??
+    (mine ? undefined : code?.number) ??
+    label.endNumber ??
+    (mine ? undefined : code?.endNumber)
   return {
     people,
     things,
