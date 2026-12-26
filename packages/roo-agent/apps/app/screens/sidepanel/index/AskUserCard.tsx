@@ -69,7 +69,7 @@ const KIND_ICON = {
   takeover: Hand,
 } as const
 
-const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
+export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
   const answer = useAnswerQuestion()

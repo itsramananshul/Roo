@@ -726,10 +726,20 @@ export class ConversationRuns {
     return entries.map((entry) => entry.text)
   }
 
-  async stop(conversationId: string): Promise<boolean> {
+  /** `error` is what the run ends with when it was not the user who stopped it. */
+  async stop(conversationId: string, error?: string): Promise<boolean> {
     const record = this.runs.get(conversationId)
     if (record?.status !== 'running') return false
 
+    // The app waits for a scheduled run's answer. A stream that just closed
+    // would look like a broken connection to it, and it would run the task
+    // again.
+    if (!record.panelsVisible) {
+      this.publishChunk(
+        record,
+        error ? { type: 'error', errorText: error } : { type: 'abort' },
+      )
+    }
     const reason = new DOMException('Conversation stopped', 'AbortError')
     record.abortController.abort(reason)
     if (!record.reader) {
@@ -1007,14 +1017,7 @@ export class ConversationRuns {
         const { done, value } = await reader.read()
         if (done) break
         if (value.type === 'error') record.sawErrorChunk = true
-        record.chunks.push(value)
-        for (const subscriber of [...record.subscribers]) {
-          try {
-            subscriber.enqueue(value)
-          } catch {
-            record.subscribers.delete(subscriber)
-          }
-        }
+        this.publishChunk(record, value)
       }
       await this.finish(
         record,
@@ -1031,6 +1034,20 @@ export class ConversationRuns {
       )
     } finally {
       reader.releaseLock()
+    }
+  }
+
+  private publishChunk(
+    record: ConversationRunRecord,
+    chunk: UIMessageChunk,
+  ): void {
+    record.chunks.push(chunk)
+    for (const subscriber of [...record.subscribers]) {
+      try {
+        subscriber.enqueue(chunk)
+      } catch {
+        record.subscribers.delete(subscriber)
+      }
     }
   }
 

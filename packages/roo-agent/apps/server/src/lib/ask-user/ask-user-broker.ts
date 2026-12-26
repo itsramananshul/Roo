@@ -15,7 +15,8 @@
  * The broker is in-memory on purpose: a pending question belongs to a live
  * tool call, and a server restart ends that call anyway. There is no timeout
  * (owner policy: agent work is never cut off by a clock); only an answer or
- * the run's abort signal ends the wait.
+ * the run's abort signal ends the wait. A scheduled run is stopped when nobody
+ * answers for a day (unanswered-runs.ts).
  *
  * Some MCP clients abandon a tool call after a fixed time Roo cannot raise
  * (Codex: 300 s). For them a wait carries a budget: when it runs out the

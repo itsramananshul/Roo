@@ -1,3 +1,5 @@
+import { NOBODY_ANSWERED_TEXT } from '@roo/shared/constants/tool-results'
+import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { logError } from '@/lib/log-error'
 import { onScheduleMessage } from '@/lib/messaging/schedules/scheduleMessages'
 import {
@@ -20,6 +22,7 @@ import {
   WATCH_DELAY_MINUTES,
   watchAlarmName,
 } from '@/lib/schedules/retry'
+import { RunStoppedError } from '@/lib/schedules/runStopped'
 import type {
   ScheduledJob,
   ScheduledJobRun,
@@ -30,6 +33,7 @@ import {
   slotStart,
 } from '@/lib/schedules/slots'
 import { thisWorker } from '@/lib/schedules/thisWorker'
+import { requestConversationStop } from '@/modules/chat/conversation-run-client'
 import type { RunIdentity } from '@/modules/schedules/schedules.api'
 import {
   announceScheduledRuns,
@@ -69,6 +73,9 @@ const runsStartedHere = new Set<string>()
 
 /** The job of each live run, so a cancel can drop that job's pending retries. */
 const runJobIds = new Map<string, string>()
+
+/** The chat of each live run, so a cancel can end the agent working in it. */
+const runConversationIds = new Map<string, string>()
 
 /** One automatic run per job and scheduled occurrence (alarm vs catch-up). */
 const slotClaims = createSlotClaims()
@@ -226,7 +233,8 @@ export const scheduledJobRuns = async () => {
     const next = nextRetryAttempt({
       failedAttempt: attempt,
       maxRetries: latest.maxRetries,
-      cancelled,
+      // It would only ask again, and nobody is there.
+      cancelled: cancelled || errorMessage === NOBODY_ANSWERED_TEXT,
     })
     if (next !== null) {
       // The policy rides along so a retry that finds the server down can
@@ -352,6 +360,7 @@ export const scheduledJobRuns = async () => {
     runsStartedHere.add(jobRun.id)
     runAbortControllers.set(jobRun.id, abortController)
     runJobIds.set(jobRun.id, jobId)
+    runConversationIds.set(jobRun.id, identity.conversationId)
 
     let failure: { message: string; cancelled: boolean } | null = null
     try {
@@ -382,7 +391,8 @@ export const scheduledJobRuns = async () => {
         .catch(() => updateJobRun(jobRun, completed))
         .catch((error) => logError(error))
     } catch (e) {
-      const cancelled = abortController.signal.aborted
+      const cancelled =
+        abortController.signal.aborted || e instanceof RunStoppedError
       const message = cancelled
         ? 'Cancelled by user'
         : e instanceof Error
@@ -398,6 +408,7 @@ export const scheduledJobRuns = async () => {
     } finally {
       runAbortControllers.delete(jobRun.id)
       runJobIds.delete(jobRun.id)
+      runConversationIds.delete(jobRun.id)
       await updateJobLastRunAt(jobId).catch((error) => logError(error))
     }
 
@@ -605,6 +616,18 @@ export const scheduledJobRuns = async () => {
     const jobId = runJobIds.get(data.runId)
     if (jobId) {
       await clearRetryAlarms(jobId).catch((error) => logError(error))
+    }
+    // Closing the stream alone would leave the agent at work, and its question
+    // open.
+    const conversationId = runConversationIds.get(data.runId)
+    if (
+      conversationId &&
+      !(await requestConversationStop(
+        await getAgentServerUrl(),
+        conversationId,
+      ))
+    ) {
+      return { success: false, error: 'The run could not be stopped' }
     }
     controller.abort()
     return { success: true }

@@ -4,6 +4,7 @@ import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
 import { personalizationStorage } from '../personalization/personalizationStorage'
+import { RunStoppedError } from './runStopped'
 import { scheduleSystemPrompt } from './scheduleSystemPrompt'
 import type { ToolCallExecution } from './scheduleTypes'
 
@@ -42,6 +43,7 @@ interface ParsedStreamResult {
   executionLog: string
   toolCalls: ToolCallExecution[]
   error: string | null
+  stopped: boolean
 }
 
 type UIMessageEvent =
@@ -55,6 +57,7 @@ type UIMessageEvent =
   | { type: 'tool-output-available'; toolCallId: string; output: unknown }
   | { type: 'tool-output-error'; toolCallId: string; errorText: string }
   | { type: 'error'; errorText: string }
+  | { type: 'abort' }
   | { type: 'finish'; finishReason: string }
 
 interface StreamParseState {
@@ -64,6 +67,7 @@ interface StreamParseState {
   executionSteps: string[]
   toolCallsMap: Map<string, ToolCallExecution>
   error: string | null
+  stopped: boolean
   receivedFinish: boolean
 }
 
@@ -148,6 +152,7 @@ async function readChatResponse(
 ): Promise<ChatServerResponse> {
   const parsed = await parseUIMessageStream(response)
 
+  if (parsed.stopped && !parsed.error) throw new RunStoppedError()
   if (parsed.error) {
     throw new Error(parsed.error)
   }
@@ -195,6 +200,8 @@ function processEvent(event: UIMessageEvent, state: StreamParseState): void {
     }
   } else if (event.type === 'error') {
     state.error = chatErrorMessage(event.errorText)
+  } else if (event.type === 'abort') {
+    state.stopped = true
   } else if (event.type === 'finish') {
     state.receivedFinish = true
   }
@@ -214,6 +221,7 @@ async function parseUIMessageStream(
     executionSteps: [],
     toolCallsMap: new Map(),
     error: null,
+    stopped: false,
     receivedFinish: false,
   }
 
@@ -241,7 +249,7 @@ async function parseUIMessageStream(
       parser.feed(chunk)
     }
 
-    if (!state.receivedFinish && !state.error) {
+    if (!state.receivedFinish && !state.error && !state.stopped) {
       state.error =
         'Stream ended unexpectedly without completion. The task may have been interrupted.'
     }
@@ -261,6 +269,7 @@ async function parseUIMessageStream(
       executionLog: allSteps.join('\n\n'),
       toolCalls: Array.from(state.toolCallsMap.values()),
       error: state.error,
+      stopped: state.stopped,
     }
   } catch (error) {
     return {
@@ -272,6 +281,7 @@ async function parseUIMessageStream(
         error instanceof Error
           ? error.message
           : String(error || 'Unknown error'),
+      stopped: false,
     }
   }
 }

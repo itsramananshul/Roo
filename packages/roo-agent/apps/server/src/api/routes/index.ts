@@ -287,7 +287,11 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
   app.route('/browser-import', createBrowserImportRoutes())
 
   // Browsing memory and ask-user: extension origin only, see recall-ask-user.ts.
-  return mountRecallAndAskUserRoutes(app, { browserSession })
+  return mountRecallAndAskUserRoutes(app, {
+    browserSession,
+    scheduledRunOf: (conversationId) =>
+      scheduledRunClaims.runIdOfChat(conversationId),
+  })
 }
 
 function oauthRoutes(tokenManager: OAuthTokenManager | null) {

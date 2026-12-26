@@ -1,9 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   type AskUserAnswerBody,
+  type AskUserRequest,
   answerQuestion,
   listPendingQuestions,
 } from './ask-user.api'
+import { questionsOfScheduledRun } from './ask-user.helpers'
 
 /** Query keys for ask_user questions; invalidate through these, never literals. */
 export const ASK_USER_QUERY_KEYS = {
@@ -26,6 +28,15 @@ export function usePendingQuestions(runActive: boolean) {
     refetchInterval: runActive ? ACTIVE_POLL_MS : false,
     refetchOnWindowFocus: true,
   })
+}
+
+/** The questions a scheduled run waits on, while it is running. */
+export function useScheduledRunQuestions(run: {
+  id: string
+  status: string
+}): AskUserRequest[] {
+  const { data } = usePendingQuestions(run.status === 'running')
+  return questionsOfScheduledRun(data ?? [], run.id)
 }
 
 export function useAnswerQuestion() {

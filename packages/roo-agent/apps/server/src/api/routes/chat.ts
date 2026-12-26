@@ -8,6 +8,8 @@ import { clearGoal, hydrateGoal, setGoal } from '../../agent/goals'
 import { SessionStore } from '../../agent/session-store'
 import type { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import { agentErrorLog } from '../../lib/agents/acp/start-failure'
+import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
+import { endUnansweredRuns } from '../../lib/ask-user/unanswered-runs'
 import { SERVER_CREDENTIALED_PROVIDERS } from '../../lib/clients/llm/config'
 import { logger } from '../../lib/logger'
 import { dbProviderStore } from '../../lib/providers/provider-store'
@@ -132,6 +134,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     } finally {
       await deps.acpRuntime?.deleteConversation(conversationId)
     }
+  })
+
+  endUnansweredRuns({
+    broker: askUserBroker,
+    activeRun: (conversationId) => conversationRuns.activeRun(conversationId),
+    stop: (conversationId, error) => service.stop(conversationId, error),
   })
 
   const app = new Hono<Env>()

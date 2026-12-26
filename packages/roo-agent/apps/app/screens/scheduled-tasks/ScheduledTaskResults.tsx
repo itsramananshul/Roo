@@ -22,6 +22,7 @@ import type {
   ScheduledJob,
   ScheduledJobRun,
 } from '@/lib/schedules/scheduleTypes'
+import { useScheduledRunQuestions } from '@/modules/ask-user/ask-user.hooks'
 import {
   useScheduledJobRuns,
   useScheduledJobs,
@@ -70,6 +71,17 @@ const RunChanges: FC<{ diff: string }> = ({ diff }) => (
     </CollapsibleContent>
   </Collapsible>
 )
+
+/** What a running task waits for; opening the run shows the card to answer. */
+const RunQuestion: FC<{ run: ScheduledJobRun }> = ({ run }) => {
+  const [request] = useScheduledRunQuestions(run)
+  if (!request) return null
+  return (
+    <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
+      Waiting for your answer: {request.question}
+    </p>
+  )
+}
 
 export const ScheduledTaskResults: FC<ScheduledTaskResultsProps> = ({
   onViewRun,
@@ -138,6 +150,7 @@ export const ScheduledTaskResults: FC<ScheduledTaskResultsProps> = ({
                     </span>
                   )}
                 </div>
+                {run.status === 'running' && <RunQuestion run={run} />}
                 {run.result && (
                   <p className="line-clamp-2 text-ellipsis text-muted-foreground text-xs">
                     {run.result}

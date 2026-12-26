@@ -211,6 +211,14 @@ export class RunClaims {
     return [...this.live.keys()]
   }
 
+  /** The live run that streams from this chat, if it is a scheduled one's. */
+  runIdOfChat(conversationId: string): string | undefined {
+    for (const { run } of this.live.values()) {
+      if (run.conversationId === conversationId) return run.runId
+    }
+    return undefined
+  }
+
   forgetJob(jobId: string): void {
     this.occurrences.delete(jobId)
   }
