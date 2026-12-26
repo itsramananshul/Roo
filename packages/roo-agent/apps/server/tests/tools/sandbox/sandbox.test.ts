@@ -349,6 +349,40 @@ describe('sandbox_exec', () => {
     20_000,
   )
 
+  // Job control gives the job a process group of its own, as `timeout` does.
+  it.if(!isWindows).each([
+    ['ends on SIGTERM', '', 200],
+    ['ignores SIGTERM', 'trap "" TERM; ', 2_500],
+  ])(
+    'Stop reaches a command in its own process group that %s',
+    async (_name, setup, waitMs) => {
+      const marker = `64.${Math.floor(Math.random() * 1e6)}`
+      const controller = new AbortController()
+      const root = await ensureSandboxWorkspace(conversationId)
+      try {
+        const running = runSandboxCommand({
+          command: `bash -c 'set -m; (${setup}echo > started-${marker}; exec sleep ${marker}) > /dev/null 2>&1 & wait'; echo > next-${marker}`,
+          cwd: root,
+          confine: false,
+          signal: controller.signal,
+        })
+        const deadline = Date.now() + 10_000
+        while (!existsSync(join(root, `started-${marker}`))) {
+          expect(Date.now()).toBeLessThan(deadline)
+          await Bun.sleep(50)
+        }
+        controller.abort()
+        expect(await raceHang(running, 5_000)).not.toBe('hung')
+        await Bun.sleep(waitMs)
+        expect(survivorsOf(marker)).toBe('')
+        expect(existsSync(join(root, `next-${marker}`))).toBe(false)
+      } finally {
+        Bun.spawnSync(['pkill', '-KILL', '-f', `sleep ${marker}`])
+      }
+    },
+    20_000,
+  )
+
   it('caps captured output', async () => {
     const root = await ensureSandboxWorkspace(conversationId)
     const result = await runSandboxCommand({
