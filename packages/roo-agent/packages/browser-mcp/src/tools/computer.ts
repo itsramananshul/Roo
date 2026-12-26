@@ -6,6 +6,7 @@ import {
   typeText,
 } from '@roo/browser-core/core/input/keyboard'
 import {
+  BUTTON_MASK,
   dispatchClick,
   dispatchDrag,
   dispatchHover,
@@ -131,6 +132,8 @@ export function toKeyCombo(keys: string | readonly string[]): string {
 interface PageState {
   scale: number
   cursor: { x: number; y: number }
+  /** The button `mouse_down` pressed and `mouse_up` has not released yet. */
+  held?: MouseButton
 }
 
 const pageStates = new WeakMap<object, Map<number, PageState>>()
@@ -375,6 +378,7 @@ async function mouseAction(
     ? toViewport(args.coordinate, state.scale)
     : state.cursor
   const modifiers = modifierMask(args.keys)
+  const button: MouseButton = args.button ?? 'left'
   switch (args.action) {
     case 'click':
       await withModifiers(session, args.keys, () =>
@@ -382,14 +386,14 @@ async function mouseAction(
           session,
           target.x,
           target.y,
-          (args.button ?? 'left') as MouseButton,
+          button,
           args.clicks ?? 1,
           modifiers,
         ),
       )
       break
     case 'mouse_move':
-      await dispatchHover(session, target.x, target.y)
+      await dispatchHover(session, target.x, target.y, state.held)
       break
     case 'mouse_down':
     case 'mouse_up':
@@ -398,11 +402,12 @@ async function mouseAction(
         type: args.action === 'mouse_down' ? 'mousePressed' : 'mouseReleased',
         x: target.x,
         y: target.y,
-        button: args.button ?? 'left',
-        buttons: args.action === 'mouse_down' ? 1 : 0,
+        button,
+        buttons: args.action === 'mouse_down' ? BUTTON_MASK[button] : 0,
         clickCount: 1,
         modifiers,
       })
+      state.held = args.action === 'mouse_down' ? button : undefined
       break
     case 'scroll':
       await withModifiers(session, args.keys, () =>
@@ -453,7 +458,7 @@ async function runAction(
       const last = points.at(-1)
       if (!first || !last) return errorResult('computer drag: empty path.')
       await withModifiers(session, args.keys, () =>
-        dispatchDrag(session, first, last),
+        dispatchDrag(session, first, last, points.slice(1, -1)),
       )
       state.cursor = last
       return textResult(

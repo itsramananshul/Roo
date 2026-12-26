@@ -30,6 +30,7 @@ describe('computer on a scaled display', () => {
   /** Chrome multiplies a capture by the display scale, on top of clip.scale. */
   function pageAt(ratio: number, css: { width: number; height: number }) {
     const clicks: Array<{ x: number; y: number }> = []
+    const events: Array<Record<string, unknown>> = []
     const session = {
       Page: {
         getLayoutMetrics: async () => ({
@@ -53,6 +54,7 @@ describe('computer on a scaled display', () => {
       Input: {
         dispatchMouseEvent: async (event: { x: number; y: number }) => {
           clicks.push({ x: event.x, y: event.y })
+          events.push({ ...event })
         },
       },
       Runtime: { evaluate: async () => ({ result: {} }) },
@@ -66,7 +68,7 @@ describe('computer on a scaled display', () => {
     }
     const run = (args: Record<string, unknown>) =>
       computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
-    return { run, clicks }
+    return { run, clicks, events }
   }
   type Clip = { width: number; height: number; scale: number }
 
@@ -88,6 +90,39 @@ describe('computer on a scaled display', () => {
       expect(page.clicks.at(-1)).toEqual({ x: 600, y: 400 })
     })
   }
+
+  it('drags through every point of the path', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    const path = [
+      [100, 100],
+      [300, 100],
+      [300, 300],
+    ]
+    await page.run({ action: 'drag', path })
+    const held = page.events.filter((event) => event.buttons === 1)
+    expect(held).toContainEqual(expect.objectContaining({ x: 300, y: 100 }))
+    // Never off the L-shaped path, as a straight line from start to end is.
+    expect(held.every(({ x, y }) => y === 100 || x === 300)).toBe(true)
+  })
+
+  it('reports the button mouse_down holds until mouse_up', async () => {
+    for (const [button, buttons] of [
+      ['left', 1],
+      ['right', 2],
+      ['middle', 4],
+    ] as const) {
+      const page = pageAt(1, { width: 1200, height: 800 })
+      const coordinate = [50, 60]
+      await page.run({ action: 'mouse_down', button, coordinate })
+      expect(page.events.at(-1)).toMatchObject({ button, buttons })
+      await page.run({ action: 'mouse_move', coordinate: [90, 60] })
+      expect(page.events.at(-1)).toMatchObject({ button, buttons })
+      await page.run({ action: 'mouse_up', button, coordinate: [90, 60] })
+      expect(page.events.at(-1)).toMatchObject({ button, buttons: 0 })
+      await page.run({ action: 'mouse_move', coordinate })
+      expect(page.events.at(-1)?.buttons ?? 0).toBe(0)
+    }
+  })
 })
 
 describe('toKeyCombo', () => {
