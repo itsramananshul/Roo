@@ -6,7 +6,17 @@
  * Plain-text helpers shared by the document extractors.
  */
 
-/** Decodes bytes as text, honoring UTF-8 and UTF-16 byte-order marks. */
+import { isUtf8 } from 'node:buffer'
+
+/** A whole UTF-8 character of two bytes or more, in bytes read as Latin-1. */
+const UTF8_CHARACTER =
+  /[\xc2-\xdf][\x80-\xbf]|[\xe0-\xef][\x80-\xbf]{2}|[\xf0-\xf4][\x80-\xbf]{3}/
+
+/**
+ * Decodes bytes as text, honoring UTF-8 and UTF-16 byte-order marks. Bytes
+ * that are not UTF-8 and hold no UTF-8 accent either are read as
+ * Windows-1252, which is what Excel's plain CSV and older Windows files use.
+ */
 export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) {
     return new TextDecoder('utf-16le').decode(bytes.subarray(2))
@@ -14,8 +24,18 @@ export function decodeText(bytes: Uint8Array): string {
   if (bytes[0] === 0xfe && bytes[1] === 0xff) {
     return new TextDecoder('utf-16be').decode(bytes.subarray(2))
   }
+  // A UTF-8 mark is such a character too, so it settles the question.
+  if (!isUtf8(bytes) && !UTF8_CHARACTER.test(latin1(bytes))) {
+    return new TextDecoder('windows-1252').decode(bytes)
+  }
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes)
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+}
+
+function latin1(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.length).toString(
+    'latin1',
+  )
 }
 
 export function decodeXmlEntities(value: string): string {
