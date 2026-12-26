@@ -5,6 +5,7 @@ import { frameDepth } from './screenshot-frame'
 import { type FullPageClip, fullPageClip } from './screenshot-full-page'
 import {
   clipAnnotations,
+  intersectRects,
   parseRect,
   projectAnnotations,
   type RawAnnotation,
@@ -18,6 +19,7 @@ import {
   removeAnnotationOverlay,
 } from './screenshot-overlay'
 import { runExclusiveScreenshotCapture } from './screenshot-queue'
+import { VISIBLE_RECT_FN } from './screenshot-visible-rect'
 import type { RefEntry } from './snapshot/refs'
 
 export type ScreenshotFormat = 'png' | 'jpeg' | 'webp'
@@ -267,23 +269,36 @@ async function projectFrameRect(
       objectGroup,
       objectSessions,
     )
-    if (!offset) return undefined
-    return {
-      x: offset.x + rect.x,
-      y: offset.y + rect.y,
-      width: rect.width,
-      height: rect.height,
-    }
+    // What the frame itself shows: its page may be longer than the frame.
+    const shown = await readElementRect(
+      pageSession,
+      owner.backendNodeId,
+      objectGroup,
+      objectSessions,
+      true,
+    )
+    if (!offset || !shown) return undefined
+    return intersectRects(
+      {
+        x: offset.x + rect.x,
+        y: offset.y + rect.y,
+        width: rect.width,
+        height: rect.height,
+      },
+      shown,
+    )
   } catch {
     return undefined
   }
 }
 
+/** The visible part of an element, in its own frame's viewport. */
 async function readElementRect(
   session: ProtocolApi,
   backendNodeId: number,
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
+  inner = false,
 ): Promise<Rect | undefined> {
   const objectId = await resolveObjectId(
     session,
@@ -294,9 +309,9 @@ async function readElementRect(
   if (!objectId) return undefined
 
   const result = await session.Runtime.callFunctionOn({
-    functionDeclaration:
-      'function(){var r=this.getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height}}',
+    functionDeclaration: VISIBLE_RECT_FN,
     objectId,
+    arguments: [{ value: inner }],
     returnByValue: true,
   })
   const rect = parseRect(result.result?.value)

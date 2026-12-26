@@ -109,7 +109,7 @@ export function parseRect(value: unknown): Rect | undefined {
   return { x, y, width, height }
 }
 
-function intersectRects(left: Rect, right: Rect): Rect | undefined {
+export function intersectRects(left: Rect, right: Rect): Rect | undefined {
   const x1 = Math.max(left.x, right.x)
   const y1 = Math.max(left.y, right.y)
   const x2 = Math.min(left.x + left.width, right.x + right.width)
