@@ -8,6 +8,13 @@
 
 import { parseAmount } from '../documents/invoice'
 import {
+  mayBeChoice,
+  plainText,
+  sameChoice,
+  startsAlike,
+  valueCounts,
+} from './fill-choices'
+import {
   type Concept,
   canonicalSex,
   normalizeLabel,
@@ -388,16 +395,20 @@ export function matchOption(
       !option.disabled &&
       !(option.value === '' && PLACEHOLDER_OPTION.test(option.label.trim())),
   )
+  if (!plainText(raw)) return undefined
+  // The label is what the user sees, so it beats the value behind it.
+  const byValue = usable.filter((option) => valueCounts(raw, option.label))
+  const plain = (text: string) => plainText(text) === plainText(raw)
+  const exact =
+    usable.find((option) => plain(option.label)) ??
+    byValue.find((option) => plain(option.value)) ??
+    usable.find((option) => sameChoice(option.label, raw)) ??
+    byValue.find((option) => sameChoice(option.value, raw))
+  if (exact) return { option: exact, confidence: 1, via: 'exact option' }
+
   const key = normalizeLabel(raw)
   if (!key) return undefined
   const norm = (text: string) => normalizeLabel(text)
-
-  const exact = usable.filter(
-    (option) => norm(option.value) === key || norm(option.label) === key,
-  )
-  if (exact.length >= 1) {
-    return { option: exact[0], confidence: 1, via: 'exact option' }
-  }
 
   const aliasMatch = (
     resolve: (text: string) => string | undefined,
@@ -452,7 +463,7 @@ export function matchOption(
     const hits = usable.filter(
       (option) =>
         parseBoolean(option.label) === asBool ||
-        parseBoolean(option.value) === asBool,
+        (byValue.includes(option) && parseBoolean(option.value) === asBool),
     )
     if (hits.length === 1) {
       return { option: hits[0], confidence: 0.9, via: 'yes/no' }
@@ -470,18 +481,51 @@ export function matchOption(
     }
   }
 
-  const prefix = usable.filter(
+  return matchPart(raw, usable, concept)
+}
+
+/** The only option whose text starts with, or holds, what was asked for. */
+function matchPart(
+  raw: string,
+  usable: readonly ChoiceOption[],
+  concept: Concept | undefined,
+): OptionMatch | undefined {
+  // Lower case first: "JavaScript" is one word, not "Java Script".
+  const norm = (text: string) => normalizeLabel(plainText(text))
+  const key = norm(raw)
+  if (!key) return undefined
+  const month = MONTHS[key]
+  if (month) {
+    // "Sept" for "September".
+    const hits = usable.filter((option) => MONTHS[norm(option.label)] === month)
+    if (hits.length === 1) {
+      return { option: hits[0], confidence: 0.9, via: 'month' }
+    }
+  }
+
+  // Part of the text matches: never another country or region ("Guinea" is
+  // not "Equatorial Guinea"), another sign or another number.
+  const resolve =
+    concept === 'country' || concept === 'nationality'
+      ? resolveCountry
+      : concept === 'address-level1'
+        ? resolveRegion
+        : undefined
+  const near = usable.filter(
     (option) =>
-      norm(option.label).startsWith(key) || key.startsWith(norm(option.label)),
+      mayBeChoice(raw, option.label) &&
+      !(resolve?.(raw) && resolve(option.label)),
   )
-  const prefixHits = prefix.filter((option) => norm(option.label).length > 0)
+  const prefixHits = near.filter((option) => startsAlike(raw, option.label))
   if (prefixHits.length === 1) {
     return { option: prefixHits[0], confidence: 0.7, via: 'prefix' }
   }
-  const contains = usable.filter((option) => {
+  const contains = near.filter((option) => {
     const label = norm(option.label)
     return (
       label.length > 2 &&
+      // One letter says nothing: "C" is not "Objective C".
+      !/^\p{L}$/u.test(key) &&
       (` ${label} `.includes(` ${key} `) || ` ${key} `.includes(` ${label} `))
     )
   })
