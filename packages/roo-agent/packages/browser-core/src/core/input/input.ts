@@ -7,7 +7,8 @@ import {
   readFocusedFieldText,
   selectFieldContents,
 } from './field'
-import { assertTakesFiles } from './fill-target'
+import { assertTakesFiles, holdsFocus, isTypedField } from './fill-target'
+import { ensureInputFocus } from './focus'
 import {
   callOnElement,
   focusElement,
@@ -212,15 +213,7 @@ export class Input {
     opts: FillOptions = {},
   ): Promise<{ x: number; y: number } | undefined> {
     await scrollIntoView(session, backendNodeId)
-
-    // A real click is the most reliable way to focus shadow-DOM/custom inputs.
-    let coords: { x: number; y: number } | undefined
-    try {
-      coords = await getElementCenter(session, backendNodeId)
-      await dispatchClick(session, coords.x, coords.y, 'left', 1, 0)
-    } catch {
-      await focusElement(session, backendNodeId)
-    }
+    const coords = await this.focusForFill(session, backendNodeId)
 
     const keys = await this.pageSession()
     if (opts.clear !== false) {
@@ -248,6 +241,42 @@ export class Input {
     }
     // The Tab key would leave the field and lose the rest of the value.
     await typeText(keys, value, opts.signal, { tabsAsText: true })
+    return coords
+  }
+
+  /**
+   * Puts the keyboard in the field and returns the point it clicked, if any.
+   * A real click is the most reliable way to focus shadow-DOM/custom inputs,
+   * but with something over the field (a sticky bar, a banner) it would press
+   * that instead, so a covered field is focused directly. What lies over an
+   * element that takes no text itself is clicked: that is how it opens its editor.
+   */
+  private async focusForFill(
+    session: ProtocolApi,
+    backendNodeId: number,
+  ): Promise<{ x: number; y: number } | undefined> {
+    let coords: { x: number; y: number }
+    try {
+      coords = await getElementCenter(session, backendNodeId)
+    } catch {
+      await focusElement(session, backendNodeId)
+      return undefined
+    }
+    const cover = await findCoveringElement(session, backendNodeId, coords)
+    if (cover && (await isTypedField(session, backendNodeId))) {
+      await ensureInputFocus(await this.pageSession())
+      await focusElement(session, backendNodeId)
+      // A modal may keep the focus; typing then would go into the modal.
+      if (!(await holdsFocus(session, backendNodeId))) {
+        throw new ElementCoveredError(cover, coords)
+      }
+      return undefined
+    }
+    try {
+      await dispatchClick(session, coords.x, coords.y, 'left', 1, 0)
+    } catch {
+      await focusElement(session, backendNodeId)
+    }
     return coords
   }
 
