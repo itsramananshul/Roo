@@ -91,6 +91,11 @@ export interface MemoryServiceDeps {
   extract?: MemoryExtractor
   /** Source of site playbooks for the active tab's domain. */
   playbooks?: Pick<PlaybookStore, 'siteEntriesForUrl'>
+  /**
+   * Whether the conversation is still in history. Extraction is a slow model
+   * call, so the user may have deleted the chat before its summary is ready.
+   */
+  conversationExists?: (conversationId: string) => Promise<boolean>
 }
 
 export interface MemoryServiceRetrieveOptions {
@@ -374,6 +379,10 @@ export class MemoryService {
     }
   }
 
+  private async conversationStillExists(id: string): Promise<boolean> {
+    return this.deps.conversationExists?.(id) ?? true
+  }
+
   private async sitePlaybooks(url?: string): Promise<SitePlaybookContext[]> {
     if (!url) return []
     try {
@@ -439,7 +448,11 @@ export class MemoryService {
         }
       }
 
-      if (settings.historyEnabled && extraction.summary) {
+      if (
+        settings.historyEnabled &&
+        extraction.summary &&
+        (await this.conversationStillExists(input.conversationId))
+      ) {
         await this.store.upsertSummary({
           conversationId: input.conversationId,
           // Summaries are free text; redact rather than drop them.

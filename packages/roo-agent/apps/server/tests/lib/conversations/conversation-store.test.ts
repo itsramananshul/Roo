@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { UIMessage } from 'ai'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
 import { closeDb, initializeDb } from '../../../src/lib/db'
+import { dbMemoryStore } from '../../../src/lib/memory/memory-store'
 
 describe('DbConversationStore', () => {
   const tempDirs: string[] = []
@@ -47,6 +48,29 @@ describe('DbConversationStore', () => {
     expect(summaries.map((s) => s.id)).toEqual([idFor(2), idFor(1)])
     expect('messages' in summaries[0]).toBe(false)
     expect(summaries[0].lastUserMessage).toBe('second')
+  })
+
+  test('deleting a conversation also forgets its recall summary', async () => {
+    const store = createStore()
+    for (const id of [idFor(1), idFor(2)]) {
+      await store.save({
+        id,
+        messages: [userMessage('u1', 'plan the trip')],
+        targetType: 'browseros',
+      })
+      await dbMemoryStore.upsertSummary({
+        conversationId: id,
+        summary: 'The user is planning a surprise trip to Lisbon.',
+      })
+    }
+
+    expect(await store.delete(idFor(1))).toBe(true)
+
+    const left = await dbMemoryStore.listSummaries()
+    expect(left.map((s) => s.conversationId)).toEqual([idFor(2)])
+    // A later chat must not be told about the deleted one either.
+    const recalled = await dbMemoryStore.retrieve(idFor(3), 'Lisbon trip')
+    expect(recalled.summaries.map((s) => s.conversationId)).toEqual([idFor(2)])
   })
 
   test('save upserts messages while preserving createdAt', async () => {

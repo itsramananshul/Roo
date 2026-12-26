@@ -183,6 +183,23 @@ describe('MemoryService', () => {
     expect(extractorCalls).toBe(2)
   })
 
+  test('a chat deleted while its summary was being written stays forgotten', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store, state } = createStore(candidates)
+    let deleted = false
+    const service = new MemoryService({
+      store,
+      conversationExists: async () => !deleted,
+      extract: async () => {
+        deleted = true
+        return { notes: [], summary: 'Planning a surprise trip.' }
+      },
+    })
+
+    await service.learn(turn(candidates))
+    expect(state.summaries).toEqual([])
+  })
+
   test('a failed extraction never throws into the turn', async () => {
     const candidates = { notes: [], summaries: [] }
     const { store } = createStore(candidates)

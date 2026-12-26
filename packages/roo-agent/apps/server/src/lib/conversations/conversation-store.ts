@@ -7,7 +7,11 @@
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../db'
-import { type ConversationRow, conversations } from '../db/schema'
+import {
+  type ConversationRow,
+  conversationSummaries,
+  conversations,
+} from '../db/schema'
 import { logger } from '../logger'
 import {
   type ConversationSearchHit,
@@ -222,7 +226,13 @@ export class DbConversationStore implements ConversationStore {
         .where(eq(conversations.id, id))
         .get()
       if (!existing) return false
-      this.db.delete(conversations).where(eq(conversations.id, id)).run()
+      this.db.transaction((tx) => {
+        tx.delete(conversations).where(eq(conversations.id, id)).run()
+        // Memory settings promise that a deleted chat is no longer recalled.
+        tx.delete(conversationSummaries)
+          .where(eq(conversationSummaries.conversationId, id))
+          .run()
+      })
       logger.info('Conversation deleted', { conversationId: id })
       return true
     })
