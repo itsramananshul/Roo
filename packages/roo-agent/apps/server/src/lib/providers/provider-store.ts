@@ -213,7 +213,7 @@ async function getSelectedWithCredentials(): Promise<ProviderRow | null> {
   const rows = await getDb().select().from(providers).all()
   const agents = rows
     .filter((row) => row.kind === 'acp')
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .sort((a, b) => a.createdAt - b.createdAt)
   return rows.find((row) => row.kind === 'llm') ?? agents[0] ?? null
 }
 
