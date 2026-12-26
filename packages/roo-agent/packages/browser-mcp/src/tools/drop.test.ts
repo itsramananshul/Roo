@@ -20,8 +20,9 @@ function fakeBrowser(options: FakeOptions = {}) {
   const calls: string[] = []
   let probe:
     | {
-        dragover: boolean
+        overs: number
         accepted: boolean
+        steady: number
         drop: boolean
         files: number
         types: string[]
@@ -47,8 +48,9 @@ function fakeBrowser(options: FakeOptions = {}) {
         calls.push(`drag ${params.type}`)
         if (!probe) return
         if (params.type === 'dragOver') {
-          probe.dragover = true
+          probe.overs++
           probe.accepted = options.accepts ?? true
+          probe.steady++
         }
         if (params.type === 'drop') {
           probe.drop = true
@@ -67,8 +69,9 @@ function fakeBrowser(options: FakeOptions = {}) {
         const fn = params.functionDeclaration
         if (fn.includes('addEventListener')) {
           probe = {
-            dragover: false,
+            overs: 0,
             accepted: false,
+            steady: 0,
             drop: false,
             files: 0,
             types: [],
@@ -103,7 +106,137 @@ function fakeBrowser(options: FakeOptions = {}) {
   return { browser, calls }
 }
 
+class PageElement extends EventTarget {
+  accepts = false
+}
+
+/**
+ * Runs the tool's page functions for real on a small stand-in page. Like the
+ * browser, a dragOver that finds a new element under the pointer reaches the
+ * page as dragenter/dragleave only, and drop goes to the last dragover element.
+ */
+function fakePage(options: {
+  under: (overs: number) => PageElement
+  onDrop?: (element: PageElement, files: string[]) => void
+}) {
+  const calls: string[] = []
+  const win = Object.assign(new EventTarget(), {})
+  const page = { gone: false }
+  const targetNode = {
+    ownerDocument: { defaultView: win },
+  }
+  let current: PageElement | undefined
+  let accepted = false
+  let overs = 0
+  const fire = (type: string, element: PageElement, files: string[]) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), {
+      dataTransfer: { files, types: ['Files'] },
+    })
+    event.composedPath = () => [element, win]
+    if (type === 'dragover' && element.accepts) event.preventDefault()
+    win.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const { browser } = fakeBrowser()
+  const session = {
+    DOM: {
+      scrollIntoViewIfNeeded: async () => ({}),
+      getContentQuads: async () => ({
+        quads: [[0, 0, 100, 0, 100, 50, 0, 50]],
+      }),
+      resolveNode: async () => ({ object: { objectId: 'target' } }),
+      describeNode: async () => ({ node: { backendNodeId: 77 } }),
+      setFileInputFiles: async () => ({}),
+    },
+    Input: {
+      dispatchDragEvent: async (params: {
+        type: string
+        data: { files?: string[] }
+      }) => {
+        calls.push(params.type)
+        const files = params.data.files ?? []
+        if (params.type === 'dragEnter') current = options.under(0)
+        if (params.type === 'dragOver') {
+          const element = options.under(++overs)
+          if (element === current) accepted = fire('dragover', element, files)
+          current = element
+        }
+        if (params.type === 'drop' && current) {
+          if (accepted) fire('drop', current, files)
+          options.onDrop?.(current, files)
+        }
+      },
+    },
+    Runtime: {
+      callFunctionOn: async (params: {
+        functionDeclaration: string
+        arguments?: Array<{ value?: unknown }>
+      }) => {
+        if (page.gone) throw new Error('Cannot find context with specified id')
+        const fn = params.functionDeclaration
+        if (fn.includes("createElement('input')")) {
+          return { result: { objectId: 'input' } }
+        }
+        if (fn.includes('new DataTransfer')) {
+          calls.push('synthetic')
+          return {
+            result: { value: { files: 1, types: ['Files'], handled: false } },
+          }
+        }
+        if (fn.includes('this.remove()')) return { result: {} }
+        const value = new Function(`return (${fn})`)().apply(
+          targetNode,
+          (params.arguments ?? []).map((argument) => argument.value),
+        )
+        return { result: { value } }
+      },
+      releaseObject: async () => ({}),
+    },
+  }
+  Object.assign(browser, {
+    observe: () => ({
+      resolveRef: async () => ({ session, backendNodeId: 5 }),
+    }),
+  })
+  return { browser, calls, page }
+}
+
 describe('drop tool', () => {
+  it('drops on a layer that opens once the drag has begun', async () => {
+    const button = new PageElement()
+    const layer = Object.assign(new PageElement(), { accepts: true })
+    const dropped: PageElement[] = []
+    const { browser, calls } = fakePage({
+      under: (overs) => (overs === 0 ? button : layer),
+      onDrop: (element) => dropped.push(element),
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file },
+      { session: browser },
+    )
+    expect(dropped).toHaveLength(1)
+    expect(dropped[0]).toBe(layer)
+    expect(calls).not.toContain('synthetic')
+    expect(result.structuredContent).toMatchObject({
+      via: 'native',
+      received: { files: 1, handled: true },
+    })
+  })
+
+  it('waits for the layer when the page behind it accepts drags too', async () => {
+    const button = Object.assign(new PageElement(), { accepts: true })
+    const layer = Object.assign(new PageElement(), { accepts: true })
+    const dropped: PageElement[] = []
+    const { browser } = fakePage({
+      under: (overs) => (overs < 2 ? button : layer),
+      onDrop: (element) => dropped.push(element),
+    })
+    await executeTool(drop, { page: 1, ref: 'e4', file }, { session: browser })
+    expect(dropped).toHaveLength(1)
+    expect(dropped[0]).toBe(layer)
+  })
+
   it('builds drag items from text, html and url', () => {
     expect(dataItems({ text: 'a', url: 'https://x.test' })).toEqual([
       { mimeType: 'text/plain', data: 'a' },
@@ -119,7 +252,12 @@ describe('drop tool', () => {
       { session: browser },
     )
     expect(result.isError).toBeFalsy()
-    expect(calls).toEqual(['drag dragEnter', 'drag dragOver', 'drag drop'])
+    expect(calls).toEqual([
+      'drag dragEnter',
+      'drag dragOver',
+      'drag dragOver',
+      'drag drop',
+    ])
     expect(result.structuredContent).toMatchObject({
       via: 'native',
       files: 1,
@@ -136,6 +274,7 @@ describe('drop tool', () => {
     )
     expect(calls).toEqual([
       'drag dragEnter',
+      'drag dragOver',
       'drag dragOver',
       'drag drop',
       'create input',
@@ -156,12 +295,10 @@ describe('drop tool', () => {
       { page: 1, ref: 'e4', text: 'hello' },
       { session: browser },
     )
-    expect(calls.slice(0, 3)).toEqual([
-      'drag dragEnter',
-      'drag dragOver',
-      'drag dragCancel',
-    ])
-    expect(calls).toContain('synthetic drop')
+    expect(calls).not.toContain('drag drop')
+    expect(calls.indexOf('drag dragCancel')).toBeLessThan(
+      calls.indexOf('synthetic drop'),
+    )
     expect((result.content[0] as { text: string }).text).toContain(
       'did not accept a native drag',
     )
