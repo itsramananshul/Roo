@@ -46,8 +46,11 @@ it('never shows the answer of an earlier opening', async () => {
       answer = resolve
     })) as unknown as typeof fetch
   let shown: string[] = []
+  /** Every drawing counts, not only the last one. */
+  let drawn: string[][] = []
   const Question = ({ open }: { open: boolean }) => {
     shown = useWorkingAgentIds(open)
+    drawn.push(shown)
     return null
   }
   const client = new QueryClient({
@@ -74,8 +77,10 @@ it('never shows the answer of an earlier opening', async () => {
   expect(shown).toEqual(['a1'])
 
   await draw(false)
+  drawn = []
   await draw(true)
-  expect(shown).toEqual([])
+  expect(drawn.length).toBeGreaterThan(0)
+  expect(drawn.flat()).toEqual([])
   await reply(new Response('', { status: 500 }))
   expect(shown).toEqual([])
   await act(async () => root.unmount())
