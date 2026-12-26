@@ -2,6 +2,7 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { type CheckOutcome, readChecked, setChecked } from './checked'
+import { type ClickOutcome, clickOutcome } from './disabled-click'
 import {
   type FieldText,
   readFieldText,
@@ -33,7 +34,7 @@ import {
   dispatchScroll,
   type MouseButton,
 } from './mouse'
-import { ElementCoveredError, findCoveringElement } from './occlusion'
+import { ElementCoveredError, findCoveringElement, nodeAt } from './occlusion'
 import { setPickerValue } from './picker-field'
 
 export interface ClickOptions {
@@ -78,9 +79,11 @@ export class Input {
     private readonly pageId: number,
   ) {}
 
-  async click(ref: string, opts: ClickOptions = {}): Promise<void> {
+  async click(ref: string, opts: ClickOptions = {}): Promise<ClickOutcome> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    await this.clickNode(session, backendNodeId, opts)
+    return clickOutcome(session, backendNodeId, () =>
+      this.clickNode(session, backendNodeId, opts),
+    )
   }
 
   async clickBackendNode(
@@ -92,17 +95,26 @@ export class Input {
     )
   }
 
-  async clickAt(x: number, y: number, opts: ClickOptions = {}): Promise<void> {
-    await this.withPageSessionRetry((session) =>
-      dispatchClick(
-        session,
-        x,
-        y,
-        mouseButton(opts.button),
-        opts.clickCount ?? 1,
-        0,
-      ),
-    )
+  async clickAt(
+    x: number,
+    y: number,
+    opts: ClickOptions = {},
+  ): Promise<ClickOutcome> {
+    return this.withPageSessionRetry(async (session) => {
+      const click = () =>
+        dispatchClick(
+          session,
+          x,
+          y,
+          mouseButton(opts.button),
+          opts.clickCount ?? 1,
+          0,
+        )
+      const hit = await nodeAt(session, { x, y })
+      if (hit !== undefined) return clickOutcome(session, hit, click)
+      await click()
+      return { reached: true }
+    })
   }
 
   async hoverAt(x: number, y: number): Promise<void> {

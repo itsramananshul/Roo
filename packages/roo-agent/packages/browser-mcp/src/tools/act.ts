@@ -35,6 +35,8 @@ interface ActEnv {
   signal?: AbortSignal
   /** Lines for the result, about what the action did not get done. */
   notes: string[]
+  /** The click went to a disabled control and the page never heard of it. */
+  unheard?: boolean
 }
 
 // Flat (not discriminated-union) schema: some providers reject nested anyOf JSON Schema. The kind
@@ -207,7 +209,7 @@ async function actOnPage(
       },
       async (lastLook) => {
         const value = await perform(lastLook)
-        return { value, ran: dispatchedBy(value) }
+        return { value, ran: dispatchedBy(value, env) }
       },
     )
     if ('refused' in ledgered) return ledgered.refused
@@ -249,13 +251,15 @@ const LOCAL_CALLER_ID = 'local'
 
 /**
  * Whether an act outcome dispatched its input, for the action ledger: a
- * blocked act or a kind that refused its arguments never did; one that opened
- * a dialog did, but whether it committed hangs on the dialog's answer.
+ * blocked act, a kind that refused its arguments or a click on a disabled
+ * control never did; one that opened a dialog did, but whether it committed
+ * hangs on the dialog's answer.
  */
 function dispatchedBy(
   outcome: ActUiOutcome<ToolResult | undefined>,
+  env: ActEnv,
 ): boolean | 'unconfirmed' {
-  if (outcome.status === 'blocked') return false
+  if (outcome.status === 'blocked' || env.unheard) return false
   if (outcome.status === 'dialog') return 'unconfirmed'
   return !outcome.value?.isError
 }
@@ -472,19 +476,33 @@ async function runKind(
 async function clickRef(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   if (!args.ref) return errorResult('act click: ref is required.')
-  await input.click(args.ref, clickOptions(args))
+  noteUnheard(await input.click(args.ref, clickOptions(args)), env)
   return undefined
+}
+
+/** Says when a click hit a disabled control; see disabled-click.ts. */
+function noteUnheard(
+  outcome: Awaited<ReturnType<InputApi['click']>>,
+  env: ActEnv,
+): void {
+  if (outcome?.reached !== false) return
+  env.unheard = true
+  env.notes.push(
+    'This control is disabled, so the browser did not pass the click on to it. Unless the page changed, nothing happened: do what the page needs first (often a required field or choice) or wait until it is enabled, then click again.',
+  )
 }
 
 async function clickAt(
   args: ActArgs,
   input: InputApi,
+  env: ActEnv,
 ): Promise<ToolResult | undefined> {
   const point = pointFromArgs(args, 'click_at')
   if ('content' in point) return point
-  await input.clickAt(point.x, point.y, clickOptions(args))
+  noteUnheard(await input.clickAt(point.x, point.y, clickOptions(args)), env)
   return undefined
 }
 

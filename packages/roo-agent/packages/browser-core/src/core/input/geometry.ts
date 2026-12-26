@@ -191,3 +191,17 @@ export async function callOnElement(
   })
   return result.result?.value
 }
+
+/** Like callOnElement for an object that stays in the page; its handle, if any. */
+export async function handleFrom(
+  session: ProtocolApi,
+  backendNodeId: number,
+  fn: string,
+): Promise<string | undefined> {
+  const objectId = await resolveObjectId(session, backendNodeId)
+  const result = await session.Runtime.callFunctionOn({
+    functionDeclaration: fn,
+    objectId,
+  })
+  return result.result?.objectId
+}
