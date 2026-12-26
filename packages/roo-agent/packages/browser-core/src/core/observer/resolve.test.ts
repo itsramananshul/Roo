@@ -1,91 +1,108 @@
 import { describe, expect, test } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import type { AXNode } from '../snapshot/ax-types'
-import { RefMap } from '../snapshot/refs'
-import { resolveRefEntry } from './resolve'
+import type { PageManager } from '../pages'
+import type { FrameRegistry } from './frames'
+import { Observer } from './observer'
 
-// Stubs the minimal CDP surface resolveRefEntry uses, so the two-tier logic + nth matching
-// are exercised without a browser. (End-to-end staleness against a live DOM is covered by the
-// integration test in apps/server/tests/browser/browser-core.)
-function stubSession(opts: {
-  live: Set<number>
-  axTree?: AXNode[]
-  releases?: string[]
-}): ProtocolApi {
-  return {
+const DOCUMENT = 1
+
+/** What the browser tells about a page with one Delete button. */
+interface Page {
+  markup: string
+  button: number
+  /** Nodes the page took out that the browser has not cleaned up yet. */
+  detached: number[]
+}
+
+function observe(page: Page): Observer {
+  const session = {
+    Page: {
+      getFrameTree: async () => ({
+        frameTree: {
+          frame: { id: 'main', loaderId: 'loader', url: 'https://a.test/' },
+        },
+      }),
+    },
     DOM: {
-      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) =>
-        opts.live.has(backendNodeId)
-          ? { object: { objectId: `obj-${backendNodeId}` } }
-          : Promise.reject(new Error('No node with given id')),
-    },
-    Accessibility: {
-      getFullAXTree: async () => ({ nodes: opts.axTree ?? [] }),
-    },
-    Runtime: {
-      releaseObject: async ({ objectId }: { objectId: string }) => {
-        opts.releases?.push(objectId)
+      getOuterHTML: async () => ({ outerHTML: page.markup }),
+      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => {
+        if (![DOCUMENT, page.button, ...page.detached].includes(backendNodeId))
+          throw new Error('No node with given id')
+        return { object: { objectId: String(backendNodeId) } }
       },
     },
-  } as unknown as ProtocolApi
-}
-
-function axButton(nodeId: string, name: string, backendId: number): AXNode {
-  return {
-    nodeId,
-    role: { type: 'role', value: 'button' },
-    name: { type: 'computedString', value: name },
-    backendDOMNodeId: backendId,
-  }
-}
-
-describe('resolveRefEntry', () => {
-  test('tier 1 returns the cached backendNodeId when still live', async () => {
-    const releases: string[] = []
-    const refs = new RefMap()
-    const ref = refs.mint({ backendNodeId: 10, role: 'button', name: 'OK' })
-    const resolved = await resolveRefEntry(
-      stubSession({ live: new Set([10]), releases }),
-      refs.get(ref) as never,
-    )
-    expect(resolved.backendNodeId).toBe(10)
-    expect(releases).toEqual(['obj-10'])
-  })
-
-  test('tier 2 re-queries by role+name+nth when the cached node is stale', async () => {
-    const refs = new RefMap()
-    refs.mint({ backendNodeId: 10, role: 'button', name: 'OK' }) // nth 0
-    const second = refs.mint({ backendNodeId: 11, role: 'button', name: 'OK' }) // nth 1
-
-    // 10 and 11 are gone; the DOM now exposes fresh ids 20, 21 in order.
-    const session = stubSession({
-      live: new Set([20, 21]),
-      axTree: [
-        {
-          nodeId: 'root',
-          role: { type: 'role', value: 'RootWebArea' },
-          childIds: ['a', 'b'],
+    Accessibility: {
+      getRootAXNode: async () => ({ node: { backendDOMNodeId: DOCUMENT } }),
+      getFullAXTree: async () => ({
+        nodes: [
+          { nodeId: '1', role: { value: 'RootWebArea' }, childIds: ['2'] },
+          {
+            nodeId: '2',
+            role: { value: 'button' },
+            name: { value: 'Delete' },
+            backendDOMNodeId: page.button,
+          },
+        ],
+      }),
+    },
+    Runtime: {
+      evaluate: async () => ({ result: { value: [] } }),
+      callFunctionOn: async (params: {
+        objectId: string
+        functionDeclaration: string
+      }) => ({
+        result: {
+          value: params.functionDeclaration.includes('isConnected')
+            ? !page.detached.includes(Number(params.objectId))
+            : '',
         },
-        axButton('a', 'OK', 20),
-        axButton('b', 'OK', 21),
-      ],
-    })
+      }),
+      releaseObject: async () => {},
+    },
+  } as unknown as ProtocolApi
+  return new Observer(
+    { getSession: async () => ({ session }) } as unknown as PageManager,
+    {
+      resolveFrameTarget: () => ({ session, axParams: {} }),
+    } as unknown as FrameRegistry,
+    0,
+  )
+}
 
-    const resolved = await resolveRefEntry(session, refs.get(second) as never)
-    // nth 1 must map to the second matching node (21), not the first.
-    expect(resolved.backendNodeId).toBe(21)
-    // cache was refreshed
-    expect(refs.get(second)?.backendNodeId).toBe(21)
+/**
+ * Pages that delete the chosen file and draw themselves again with another one
+ * chosen. Neither the markup nor the accessibility tree tells which one it is.
+ */
+const PAGES: Record<string, string> = {
+  'a hidden radio button':
+    '<style>input{display:none}</style><input type="radio" name="f"><span>monday.zip</span><input type="radio" name="f"><span>tuesday.zip</span>',
+  'a colour from an animation': '<p>monday.zip</p><p>tuesday.zip</p>',
+  'how far a box is scrolled':
+    '<div style="overflow-x:auto"><p>monday.zip</p><p>tuesday.zip</p></div>',
+}
+
+describe('a ref after the page changed', () => {
+  test('still works when its element stayed', async () => {
+    const page: Page = { markup: '<p>0</p>', button: 10, detached: [] }
+    const observer = observe(page)
+    await observer.snapshot()
+    page.markup = '<p>5 new messages</p>'
+    expect((await observer.resolveRef('e1')).backendNodeId).toBe(10)
   })
 
-  test('throws when a stale ref cannot be re-found', async () => {
-    const refs = new RefMap()
-    const ref = refs.mint({ backendNodeId: 10, role: 'button', name: 'Gone' })
-    await expect(
-      resolveRefEntry(
-        stubSession({ live: new Set(), axTree: [] }),
-        refs.get(ref) as never,
-      ),
-    ).rejects.toThrow(/Stale ref/)
-  })
+  for (const [choice, markup] of Object.entries(PAGES)) {
+    for (const detached of [[], [10]]) {
+      const where = detached.length ? 'still in memory' : 'gone'
+      test(`is refused after a redraw when the choice is ${choice}, old button ${where}`, async () => {
+        const page: Page = { markup, button: 10, detached: [] }
+        const observer = observe(page)
+        await observer.snapshot()
+        Object.assign(page, { button: 20, detached })
+        await expect(observer.resolveRef('e1')).rejects.toThrow(/Stale ref/)
+
+        await observer.snapshot()
+        expect((await observer.resolveRef('e2')).backendNodeId).toBe(20)
+      })
+    }
+  }
 })

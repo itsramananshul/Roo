@@ -16,11 +16,14 @@ export async function typeFillText(
   value: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!/[\r\n]/.test(value)) return typeText(keys, value, signal)
+  // The Tab key would leave the field and lose the rest of the value.
+  const type = (text: string) =>
+    typeText(keys, text, signal, { tabsAsText: true })
+  if (!/[\r\n]/.test(value)) return type(value)
   const field =
     (await readFieldText(session, backendNodeId).catch(() => null)) ??
     (await readFocusedFieldText(keys).catch(() => null))
-  if (field?.kind === 'input') return typeText(keys, asOneLine(value), signal)
+  if (field?.kind === 'input') return type(asOneLine(value))
 
   const lineBreak =
     field?.kind === 'textarea'
@@ -28,11 +31,11 @@ export async function typeFillText(
       : field && !(await isCodeEditor(session, backendNodeId))
         ? pressShiftEnter
         : undefined
-  if (!lineBreak) return typeText(keys, value, signal)
+  if (!lineBreak) return type(value)
   for (const [i, line] of value.split(/\r\n?|\n/).entries()) {
     signal?.throwIfAborted()
     if (i > 0) await lineBreak(keys)
-    await typeText(keys, line, signal)
+    await type(line)
   }
 }
 

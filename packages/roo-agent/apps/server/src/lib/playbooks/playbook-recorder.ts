@@ -96,8 +96,9 @@ interface ToolCall {
   state?: string
 }
 
-/** `mcp__roo__act` / `roo_mcp__act` → `act`. */
+/** `mcp__roo__act` / `roo_mcp__act` → `act`. A title in words stays whole. */
 export function normalizeToolName(raw: string): string {
+  if (/\s/.test(raw)) return raw
   const index = raw.lastIndexOf('__')
   return index >= 0 ? raw.slice(index + 2) : raw
 }
@@ -264,6 +265,22 @@ function scalarArgs(input: Record<string, unknown>): string {
 }
 
 /**
+ * A coding agent titles a step with its arguments ("Fetch https://…", or the
+ * command itself), so what scalarArgs hides must not show up in the name.
+ */
+function toolTitle({ name, input }: ToolCall): string {
+  let title = name
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value !== 'string' || /url/i.test(key)) continue
+    if (looksLikeTypedSecret(value)) {
+      title = title.replaceAll(value.trim(), REDACTED)
+    }
+  }
+  title = title.replace(/https?:\/\/[^\s"'`]+/g, redactUrl)
+  return oneLine(redactSecrets(title)).replaceAll('`', "'")
+}
+
+/**
  * The step for one tool call, or null when the call should not appear (a
  * meta tool, or a failed call the run moved past).
  */
@@ -329,7 +346,7 @@ function describeCall(
       }
     default: {
       const args = scalarArgs(input)
-      return step(`Use \`${name}\`${args ? ` (${args})` : ''}`)
+      return step(`Use \`${toolTitle(call)}\`${args ? ` (${args})` : ''}`)
     }
   }
 }

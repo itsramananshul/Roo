@@ -73,6 +73,66 @@ describe('act text-entry readback', () => {
     expect(text).not.toContain('does not match')
   })
 
+  it('does not ask to refill a field the page only formatted', async () => {
+    const readback = async (value: string, held: string) =>
+      textOf(
+        await executeTool(
+          act,
+          { page: 0, kind: 'fill', ref: 'e9', value, diff: 'none' },
+          {
+            session: mockSession({
+              kind: 'input',
+              text: held,
+              length: held.length,
+              secret: false,
+            }),
+          },
+        ),
+      )
+    const phone = await readback('5551234567', '(555) 123-4567')
+    expect(phone).toContain('its own formatting')
+    expect(phone).not.toContain('does not match')
+    // A price a hundred times too high is not formatting.
+    expect(await readback('12.50', '1250')).toContain('does not match')
+    expect(await readback('-5', '5')).toContain('does not match')
+  })
+
+  it('compares sliders and dates by what they hold, not letter by letter', async () => {
+    const readback = async (
+      picker: 'whole' | 'part',
+      held: string,
+      value: string,
+    ) =>
+      textOf(
+        await executeTool(
+          act,
+          { page: 0, kind: 'fill', ref: 'e9', value, diff: 'none' },
+          {
+            session: mockSession({
+              kind: 'input',
+              text: held,
+              length: held.length,
+              secret: false,
+              picker,
+            }),
+          },
+        ),
+      )
+    const complaint = /does not match|made of/
+    expect(await readback('part', '2026-03-04', '2026')).not.toMatch(complaint)
+    expect(await readback('whole', '#ff0000', '#FF0000')).not.toMatch(complaint)
+    expect(await readback('whole', '5', '5.0')).not.toMatch(complaint)
+    // A slider from 0 to 50: filling 55 again would not help.
+    const clamped = await readback('whole', '50', '55')
+    expect(clamped).toContain('made of "55"')
+    expect(clamped).not.toContain('Fill it again')
+    expect(await readback('part', '', '14')).toContain('every part')
+    // A text field that became a date field afterwards and dropped the text.
+    const dropped = await readback('whole', '', '4 March')
+    expect(dropped).toContain('Fill it again')
+    expect(dropped).not.toContain('slider')
+  })
+
   it('reads back the focused field after type', async () => {
     const result = await executeTool(
       act,

@@ -20,11 +20,12 @@ const UNEXPLAINED_ERROR = 'Internal error'
 
 interface ToolCallState {
   blockId: string
+  /** The latest title the agent gave the call. */
   toolName: string
   emittedText: string
   /** The latest full input; it may replace what was streamed so far. */
   input: string
-  /** The latest result detail, set by the terminal update. */
+  /** The latest result; it may arrive before the terminal update. */
   result?: string
   inputClosed: boolean
 }
@@ -67,6 +68,9 @@ const EMPTY_USAGE: LanguageModelV2Usage = {
   outputTokens: undefined,
   totalTokens: undefined,
 }
+
+/** The error text of a failed tool call that came without one. */
+const NO_ERROR_DETAILS = 'No error details were received.'
 
 const STOP_REASON_MAP: Record<string, LanguageModelV2FinishReason> = {
   end_turn: 'stop',
@@ -300,13 +304,21 @@ export class EventTranslator {
         providerExecuted: true,
         dynamic: true,
       } as LanguageModelV2StreamPart)
+    } else {
+      // Claude Code opens a call as "Terminal" and names the command in an
+      // update. The start part cannot be renamed; the final tool-call can.
+      state.toolName = agentTitle(event) ?? state.toolName
     }
 
     const input = toolInputText(event)
     if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
+    // Kept from any update: updates carry only what changed, so the terminal
+    // one often has nothing but a status.
+    const result = toolResultText(event)
+    if (result !== undefined) state.result = result
+
     if (isTerminalToolStatus(event.status)) {
-      state.result = toolResultText(event)
       parts.push(
         ...this.finalizeToolCall(callId, state, event.status === 'failed'),
       )
@@ -358,7 +370,9 @@ export class EventTranslator {
       type: 'tool-result',
       toolCallId: callId,
       toolName: state.toolName,
-      result: state.result ?? state.input,
+      // Never the input: it would be saved, and given to the next agent, as
+      // what the tool returned.
+      result: state.result || (failed ? NO_ERROR_DETAILS : ''),
       ...(failed ? { isError: true } : {}),
     })
     this.toolCalls.delete(callId)
@@ -413,6 +427,16 @@ export class EventTranslator {
 }
 
 type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
+type ToolCallContents = NonNullable<ToolCallEvent['content']>
+
+/** What acpx puts in `title` when the agent sent none. */
+const NO_TITLE = 'tool call'
+
+/** The title the agent itself sent with this event, if any. */
+function agentTitle(event: ToolCallEvent): string | undefined {
+  const title = event.title?.trim()
+  return title && title !== NO_TITLE ? title : undefined
+}
 
 /**
  * acpx sets a tool event's `text` to a display line, "<title> (<status>)"
@@ -420,7 +444,7 @@ type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
  */
 function toolEventDetail(event: ToolCallEvent): string {
   const text = event.text ?? ''
-  const title = event.title?.trim() || 'tool call'
+  const title = event.title?.trim() || NO_TITLE
   const head = event.status ? `${title} (${event.status})` : title
   if (text === head) return ''
   if (text.startsWith(`${head}: `)) return text.slice(head.length + 2)
@@ -450,10 +474,45 @@ function toolInputText(event: ToolCallEvent): string | undefined {
   return detail === '' ? undefined : detail
 }
 
+/**
+ * The result an event reports, '' when it reports an empty one, and undefined
+ * when it reports none.
+ */
 function toolResultText(event: ToolCallEvent): string | undefined {
   if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
+
+  const terminal = isTerminalToolStatus(event.status)
+  const hasInput = !isEmptyValue(event.rawInput)
+  // Until the call ends, content sent with the call or with its input shows
+  // what the tool is about to do: a prompt, a plan, a proposed diff.
+  const describesInput =
+    !terminal && (hasInput || event.tag !== 'tool_call_update')
+  if (event.content && !describesInput) return toolContentText(event.content)
+  if (event.rawOutput !== undefined && event.rawOutput !== null) return ''
+
+  // Without output, acpx's detail summarises the input when there is one.
+  if (!terminal || hasInput) return undefined
   const detail = toolEventDetail(event)
   return detail === '' ? undefined : detail
+}
+
+/**
+ * The text of a tool's content. Read here because acpx's detail holds at most
+ * 500 characters of it.
+ */
+function toolContentText(content: ToolCallContents): string {
+  return content
+    .map((entry) => {
+      if (entry.type === 'diff') return `diff ${entry.path}`
+      if (entry.type !== 'content') return ''
+      const block = entry.content
+      if (block.type === 'text') return block.text
+      if (block.type === 'resource_link') return block.title || block.name
+      if (block.type !== 'resource') return ''
+      return 'text' in block.resource ? block.resource.text : block.resource.uri
+    })
+    .filter((text) => text.trim() !== '')
+    .join('\n')
 }
 
 function isTerminalToolStatus(status: string | undefined): boolean {

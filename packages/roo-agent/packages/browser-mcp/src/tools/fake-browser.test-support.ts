@@ -379,7 +379,10 @@ export function createFakeBrowser(
       },
       click: async (ref: string) => {
         inputCalls.push({ method: 'click', args: [ref] })
-        ;(refElement(pageOf(id), ref) as HTMLElement).click()
+        const target = refElement(pageOf(id), ref) as HTMLButtonElement
+        if (target.disabled) return { reached: false }
+        target.click()
+        return { reached: true }
       },
       clickAt: async (x: number, y: number) => {
         inputCalls.push({ method: 'clickAt', args: [x, y] })

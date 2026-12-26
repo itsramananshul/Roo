@@ -1,6 +1,8 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
+import { type CheckOutcome, readChecked, setChecked } from './checked'
+import { type ClickOutcome, clickOutcome } from './disabled-click'
 import {
   type FieldText,
   isEmptyInput,
@@ -8,8 +10,14 @@ import {
   readFocusedFieldText,
   selectFieldContents,
 } from './field'
-import { assertTakesFiles } from './fill-target'
+import {
+  assertTakesFiles,
+  fieldTakingText,
+  holdsFocus,
+  isTypedField,
+} from './fill-target'
 import { typeFillText } from './fill-text'
+import { ensureInputFocus } from './focus'
 import {
   callOnElement,
   focusElement,
@@ -21,6 +29,7 @@ import {
   scrollIntoView,
 } from './geometry'
 import { clearField, pressCombo, typeText } from './keyboard'
+import { type KeysTarget, takeKeys } from './keys-target'
 import {
   dispatchClick,
   dispatchDrag,
@@ -28,7 +37,8 @@ import {
   dispatchScroll,
   type MouseButton,
 } from './mouse'
-import { ElementCoveredError, findCoveringElement } from './occlusion'
+import { ElementCoveredError, findCoveringElement, nodeAt } from './occlusion'
+import { setPickerValue } from './picker-field'
 
 export interface ClickOptions {
   button?: MouseButton | string
@@ -72,9 +82,11 @@ export class Input {
     private readonly pageId: number,
   ) {}
 
-  async click(ref: string, opts: ClickOptions = {}): Promise<void> {
+  async click(ref: string, opts: ClickOptions = {}): Promise<ClickOutcome> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    await this.clickNode(session, backendNodeId, opts)
+    return clickOutcome(session, backendNodeId, () =>
+      this.clickNode(session, backendNodeId, opts),
+    )
   }
 
   async clickBackendNode(
@@ -86,17 +98,26 @@ export class Input {
     )
   }
 
-  async clickAt(x: number, y: number, opts: ClickOptions = {}): Promise<void> {
-    await this.withPageSessionRetry((session) =>
-      dispatchClick(
-        session,
-        x,
-        y,
-        mouseButton(opts.button),
-        opts.clickCount ?? 1,
-        0,
-      ),
-    )
+  async clickAt(
+    x: number,
+    y: number,
+    opts: ClickOptions = {},
+  ): Promise<ClickOutcome> {
+    return this.withPageSessionRetry(async (session) => {
+      const click = () =>
+        dispatchClick(
+          session,
+          x,
+          y,
+          mouseButton(opts.button),
+          opts.clickCount ?? 1,
+          0,
+        )
+      const hit = await nodeAt(session, { x, y })
+      if (hit !== undefined) return clickOutcome(session, hit, click)
+      await click()
+      return { reached: true }
+    })
   }
 
   async hoverAt(x: number, y: number): Promise<void> {
@@ -187,7 +208,11 @@ export class Input {
     opts: FillOptions = {},
   ): Promise<void> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    await this.fillNode(session, backendNodeId, value, opts)
+    await this.fillNode(session, backendNodeId, value, opts, (field) => {
+      // The ref now stands for the field the page put in its place.
+      const entry = this.observer.lastRefs.get(ref)
+      if (entry) entry.backendNodeId = field
+    })
   }
 
   async fillBackendNode(
@@ -209,19 +234,25 @@ export class Input {
    */
   private async fillNode(
     session: ProtocolApi,
-    backendNodeId: number,
+    clickedNodeId: number,
     value: string,
     opts: FillOptions = {},
+    onReplaced?: (backendNodeId: number) => void,
   ): Promise<{ x: number; y: number } | undefined> {
-    await scrollIntoView(session, backendNodeId)
-
-    // A real click is the most reliable way to focus shadow-DOM/custom inputs.
-    let coords: { x: number; y: number } | undefined
-    try {
-      coords = await getElementCenter(session, backendNodeId)
-      await dispatchClick(session, coords.x, coords.y, 'left', 1, 0)
-    } catch {
-      await focusElement(session, backendNodeId)
+    await scrollIntoView(session, clickedNodeId)
+    const picker = await setPickerValue(session, clickedNodeId, value)
+    if (picker !== undefined) {
+      if (picker !== clickedNodeId) onReplaced?.(picker)
+      return undefined
+    }
+    const coords = await this.focusForFill(session, clickedNodeId)
+    const backendNodeId = await fieldTakingText(session, clickedNodeId)
+    if (backendNodeId !== clickedNodeId) onReplaced?.(backendNodeId)
+    // Pages show a text field with a hint that is a date field while it is used.
+    const late = await setPickerValue(session, backendNodeId, value)
+    if (late !== undefined) {
+      if (late !== backendNodeId) onReplaced?.(late)
+      return coords
     }
 
     const keys = await this.pageSession()
@@ -254,6 +285,45 @@ export class Input {
       }
     }
     await typeFillText(keys, session, backendNodeId, value, opts.signal)
+    // Some turn into one a moment later, and then lose or scramble the keys. A
+    // page may also be done with the field by now, which is no error.
+    await setPickerValue(session, backendNodeId, value).catch(() => undefined)
+    return coords
+  }
+
+  /**
+   * Puts the keyboard in the field and returns the point it clicked, if any.
+   * A real click is the most reliable way to focus shadow-DOM/custom inputs,
+   * but with something over the field (a sticky bar, a banner) it would press
+   * that instead, so a covered field is focused directly. What lies over an
+   * element that takes no text itself is clicked: that is how it opens its editor.
+   */
+  private async focusForFill(
+    session: ProtocolApi,
+    backendNodeId: number,
+  ): Promise<{ x: number; y: number } | undefined> {
+    let coords: { x: number; y: number }
+    try {
+      coords = await getElementCenter(session, backendNodeId)
+    } catch {
+      await focusElement(session, backendNodeId)
+      return undefined
+    }
+    const cover = await findCoveringElement(session, backendNodeId, coords)
+    if (cover && (await isTypedField(session, backendNodeId))) {
+      await ensureInputFocus(await this.pageSession())
+      await focusElement(session, backendNodeId)
+      // A modal may keep the focus; typing then would go into the modal.
+      if (!(await holdsFocus(session, backendNodeId))) {
+        throw new ElementCoveredError(cover, coords)
+      }
+      return undefined
+    }
+    try {
+      await dispatchClick(session, coords.x, coords.y, 'left', 1, 0)
+    } catch {
+      await focusElement(session, backendNodeId)
+    }
     return coords
   }
 
@@ -272,6 +342,19 @@ export class Input {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
     await scrollIntoView(session, backendNodeId)
     await focusElement(session, backendNodeId)
+  }
+
+  /** Points the keyboard at an element for the next `type` or `press`. */
+  async focusForKeys(ref: string): Promise<KeysTarget> {
+    const { session, backendNodeId } = await this.observer.resolveRef(ref)
+    await ensureInputFocus(await this.pageSession())
+    return takeKeys(session, backendNodeId)
+  }
+
+  async focusBackendNodeForKeys(backendNodeId: number): Promise<KeysTarget> {
+    return this.withPageSessionRetry((session) =>
+      takeKeys(session, backendNodeId),
+    )
   }
 
   async type(text: string, signal?: AbortSignal): Promise<void> {
@@ -312,26 +395,24 @@ export class Input {
     return (selected as string | null) ?? null
   }
 
-  async check(ref: string): Promise<boolean> {
-    const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    const checked = await callOnElement(
-      session,
-      backendNodeId,
-      'function(){return this.checked}',
-    )
-    if (!checked) await this.clickNode(session, backendNodeId)
-    return true
+  async check(ref: string): Promise<CheckOutcome> {
+    return this.setCheckedRef(ref, true)
   }
 
-  async uncheck(ref: string): Promise<boolean> {
+  async uncheck(ref: string): Promise<CheckOutcome> {
+    return this.setCheckedRef(ref, false)
+  }
+
+  private async setCheckedRef(
+    ref: string,
+    want: boolean,
+  ): Promise<CheckOutcome> {
     const { session, backendNodeId } = await this.observer.resolveRef(ref)
-    const checked = await callOnElement(
-      session,
-      backendNodeId,
-      'function(){return this.checked}',
+    return setChecked(
+      () => readChecked(session, backendNodeId),
+      () => this.clickNode(session, backendNodeId),
+      want,
     )
-    if (checked) await this.clickNode(session, backendNodeId)
-    return false
   }
 
   async focusBackendNode(backendNodeId: number): Promise<void> {
@@ -341,20 +422,26 @@ export class Input {
     })
   }
 
-  async checkBackendNode(backendNodeId: number): Promise<boolean> {
-    const checked = await this.withPageSessionRetry((session) =>
-      callOnElement(session, backendNodeId, 'function(){return this.checked}'),
-    )
-    if (!checked) await this.clickBackendNode(backendNodeId)
-    return true
+  async checkBackendNode(backendNodeId: number): Promise<CheckOutcome> {
+    return this.setCheckedBackendNode(backendNodeId, true)
   }
 
-  async uncheckBackendNode(backendNodeId: number): Promise<boolean> {
-    const checked = await this.withPageSessionRetry((session) =>
-      callOnElement(session, backendNodeId, 'function(){return this.checked}'),
+  async uncheckBackendNode(backendNodeId: number): Promise<CheckOutcome> {
+    return this.setCheckedBackendNode(backendNodeId, false)
+  }
+
+  private setCheckedBackendNode(
+    backendNodeId: number,
+    want: boolean,
+  ): Promise<CheckOutcome> {
+    return setChecked(
+      () =>
+        this.withPageSessionRetry((session) =>
+          readChecked(session, backendNodeId),
+        ),
+      () => this.clickBackendNode(backendNodeId),
+      want,
     )
-    if (checked) await this.clickBackendNode(backendNodeId)
-    return false
   }
 
   async uploadFile(ref: string, files: string[]): Promise<void>

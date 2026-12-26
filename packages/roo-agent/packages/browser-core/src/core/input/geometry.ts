@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { ensureInputFocus } from './focus'
 
 function quadCenter(q: number[]): { x: number; y: number } {
   const x = ((q[0] ?? 0) + (q[2] ?? 0) + (q[4] ?? 0) + (q[6] ?? 0)) / 4
@@ -141,6 +142,9 @@ export async function focusElement(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<void> {
+  // A page without focus sends its focus events only when the first key comes,
+  // so a dialog that keeps the keyboard to itself would take it back too late.
+  await ensureInputFocus(session)
   // DOM.focus takes the backend id directly. Pushing it to a frontend node id
   // first needs DOM.getDocument on this session, which nothing guarantees:
   // without it every focus failed with "Document needs to be requested first".
@@ -199,4 +203,18 @@ export async function callOnElement(
     ...(args && { arguments: args.map((value) => ({ value })) }),
   })
   return result.result?.value
+}
+
+/** Like callOnElement for an object that stays in the page; its handle, if any. */
+export async function handleFrom(
+  session: ProtocolApi,
+  backendNodeId: number,
+  fn: string,
+): Promise<string | undefined> {
+  const objectId = await resolveObjectId(session, backendNodeId)
+  const result = await session.Runtime.callFunctionOn({
+    functionDeclaration: fn,
+    objectId,
+  })
+  return result.result?.objectId
 }

@@ -75,3 +75,123 @@ describe('act diff control (#2700)', () => {
     expect(text).not.toContain('DIFF_BODY_MARKER')
   })
 })
+
+describe('act type and press with a ref', () => {
+  function keysSession(target: 'element' | 'widget' | 'active' = 'element') {
+    const calls: string[] = []
+    const session = {
+      ...mockSession(DIFF),
+      input: () => ({
+        focusForKeys: async (ref: string) => {
+          calls.push(`focus ${ref}`)
+          return target
+        },
+        type: async (text: string) => calls.push(`type ${text}`),
+        press: async (key: string) => calls.push(`press ${key}`),
+        readField: async () => null,
+        readFocusedField: async () => null,
+      }),
+    } as unknown as BrowserSession
+    const send = (args: Record<string, unknown>) =>
+      executeTool(act, { page: 0, diff: 'none', ...args }, { session })
+    return { calls, send, session }
+  }
+
+  it('sends the keys to that element, not to whatever has focus', async () => {
+    const { calls, send } = keysSession()
+    await send({ kind: 'type', ref: 'e2', text: 'hi' })
+    await send({ kind: 'press', ref: 'e3', key: 'Enter' })
+    await send({ kind: 'type', text: 'more' })
+    expect(calls).toEqual([
+      'focus e2',
+      'type hi',
+      'focus e3',
+      'press Enter',
+      'type more',
+    ])
+  })
+
+  it('says when they went to the focused element instead', async () => {
+    const press = { kind: 'press', ref: 'e3', key: 'Enter' }
+    expect(textOf(await keysSession('active').send(press))).toContain(
+      'e3 cannot take the keyboard',
+    )
+    // A list marks its option: that is where the key was meant to go.
+    expect(textOf(await keysSession('widget').send(press))).toBe('ok (press)')
+  })
+
+  it('sends nothing while a dialog is open', async () => {
+    const { calls, send, session } = keysSession()
+    const dialog = { type: 'alert', message: 'Saved', url: '', openedAt: 0 }
+    Object.assign(session, {
+      pageUi: { supported: true, pendingDialog: () => dialog },
+    })
+    const result = await send({ kind: 'press', ref: 'e3', key: 'Enter' })
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('was not run')
+    expect(calls).toEqual([])
+  })
+
+  it('sends nothing when moving the keyboard opens a dialog', async () => {
+    const { calls, session } = keysSession()
+    let opened = (_dialog: unknown) => {}
+    const input = {
+      // The page checks the field that loses the keyboard, with an alert.
+      focusForKeys: () => {
+        opened({ type: 'alert', message: 'Bad date', url: '', openedAt: 0 })
+        return new Promise(() => {})
+      },
+      press: async () => calls.push('press'),
+    }
+    Object.assign(session, {
+      input: () => input,
+      pageUi: {
+        supported: true,
+        pendingDialog: () => undefined,
+        ensureTargetDiscovery: async () => {},
+        popupCursor: () => 0,
+        popupsSince: () => [],
+        pendingFileChooser: () => undefined,
+        onDialog: (_page: number, listener: (dialog: unknown) => void) => {
+          opened = listener
+          return () => {}
+        },
+      },
+    })
+    const result = await executeTool(
+      act,
+      { page: 0, kind: 'press', ref: 'e3', key: 'Enter', diff: 'none' },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('nothing was sent')
+    expect(calls).toEqual([])
+  })
+})
+
+describe('act check and uncheck', () => {
+  it('says when the control still shows the old state', async () => {
+    const outcomes = {
+      check: { clicked: true, checked: false },
+      uncheck: { clicked: false, checked: null as boolean | null },
+    }
+    const session = {
+      ...mockSession(DIFF),
+      input: () => ({
+        check: async () => outcomes.check,
+        uncheck: async () => outcomes.uncheck,
+      }),
+    } as unknown as BrowserSession
+    const run = async (kind: string) =>
+      executeTool(act, { page: 0, kind, ref: 'e1', diff: 'none' }, { session })
+    const late = await run('check')
+    // Not an error: that would invite the click that turns it back.
+    expect(late.isError).toBeFalsy()
+    expect(textOf(late)).toContain('still shows unchecked')
+    expect(textOf(await run('uncheck'))).toContain('Nothing was clicked')
+    outcomes.uncheck = { clicked: true, checked: true }
+    expect(textOf(await run('uncheck'))).toContain('still shows checked')
+    outcomes.check = { clicked: true, checked: true }
+    expect(textOf(await run('check'))).toBe('ok (check)')
+  })
+})

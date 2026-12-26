@@ -22,6 +22,17 @@ function name(value: string): AXNode['name'] {
 }
 
 describe('renderSnapshot', () => {
+  test('gives a colour input a ref, so it can be filled', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2'] }),
+      // Chromium's own role name; ARIA has none for <input type=color>.
+      ax('2', 'ColorWell', { name: name('Accent'), backendDOMNodeId: 101 }),
+    ]
+    expect(renderSnapshot(nodes, { refs: new RefMap() }).text).toBe(
+      '- ColorWell "Accent" [ref=e1]',
+    )
+  })
+
   test('renders semantic tree with refs only on actionable nodes', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2', '6'] }),
@@ -71,27 +82,6 @@ describe('renderSnapshot', () => {
     expect(renderSnapshot(nodes, { refs: new RefMap() }).text).toBe(
       '- button "Go" [ref=e1]',
     )
-  })
-
-  test('mints distinct nth for duplicate role+name within a frame', () => {
-    const refs = new RefMap()
-    const nodes: AXNode[] = [
-      ax('1', 'RootWebArea', { children: ['2', '3'] }),
-      ax('2', 'button', { name: name('OK'), backendDOMNodeId: 1 }),
-      ax('3', 'button', { name: name('OK'), backendDOMNodeId: 2 }),
-    ]
-    renderSnapshot(nodes, { refs })
-
-    expect(refs.get('e1')).toMatchObject({
-      backendNodeId: 1,
-      nth: 0,
-      name: 'OK',
-    })
-    expect(refs.get('e2')).toMatchObject({
-      backendNodeId: 2,
-      nth: 1,
-      name: 'OK',
-    })
   })
 
   test('reuses refs for same-document backend nodes after insertion', () => {

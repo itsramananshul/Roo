@@ -92,11 +92,11 @@ export class Observer {
       throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
     }
     await this.pages.getSession(this.pageId)
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session } = this.frames.resolveFrameTarget(
       this.pageId,
       entry.frameId,
     )
-    return resolveRefEntry(session, entry, axParams)
+    return resolveRefEntry(session, entry)
   }
 
   /**

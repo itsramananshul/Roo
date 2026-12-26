@@ -10,6 +10,7 @@ import {
   resolveSelectedProvider,
 } from '@/lib/llm-providers/provider-selection'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
+import { PROVIDER_MODEL_STATUS_QUERY_KEY } from '@/modules/agents/scan-refresh.helpers'
 import {
   deleteProvider as deleteProviderRow,
   fetchDefaultProviderId,
@@ -104,6 +105,17 @@ export async function persistDefaultProviderId(
 }
 
 /**
+ * Rereads the list, and which saved models their providers still offer: the
+ * chat chooser marks the others, and a save may have picked another model.
+ */
+function invalidateProviders(queryClient: QueryClient): Promise<void> {
+  void queryClient.invalidateQueries({
+    queryKey: [PROVIDER_MODEL_STATUS_QUERY_KEY],
+  })
+  return queryClient.invalidateQueries({ queryKey: useProvidersQuery.getKey() })
+}
+
+/**
  * Keeps this surface current with provider writes made in another one.
  *
  * Each extension surface has its own query cache, and the rows live on the
@@ -118,7 +130,7 @@ function useProviderRevision(): void {
   useEffect(
     () =>
       watchProviderRevision(() => {
-        queryClient.invalidateQueries({ queryKey: useProvidersQuery.getKey() })
+        invalidateProviders(queryClient)
         queryClient.invalidateQueries({
           queryKey: useDefaultProviderIdQuery.getKey(),
         })
@@ -136,8 +148,7 @@ export function useLlmProviders(): UseLlmProvidersReturn {
   const storedDefaultId = defaultQuery.data ?? null
 
   const providers = providersQuery.data ?? []
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: useProvidersQuery.getKey() })
+  const invalidate = () => invalidateProviders(queryClient)
   const invalidateDefault = () =>
     queryClient.invalidateQueries({
       queryKey: useDefaultProviderIdQuery.getKey(),

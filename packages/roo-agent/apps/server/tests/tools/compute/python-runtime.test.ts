@@ -631,12 +631,45 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(bad.text).toContain('dimensions differ')
   })
 
+  it('reads degrees inside compound units as differences', async () => {
+    const convert = async (expr: string, to: string) => {
+      const { text } = await runMath({ action: 'units', expr, to }, ctx)
+      return Number(/ = ([-+.\de]+)/.exec(text)?.[1])
+    }
+    expect(await convert('4.18 J/(g*degC)', 'J/(g*K)')).toBeCloseTo(4.18, 9)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * (80 degC - 20 degC)', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * 60 degC', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(await convert('0.45 J/g/degC * 50 g * 30 K', 'J')).toBeCloseTo(
+      675,
+      6,
+    )
+    expect(await convert('1.8 / degF', '1/K')).toBeCloseTo(3.24, 9)
+    // A temperature by itself, or times the gas constant, stays absolute.
+    expect(await convert('25 degC', 'K')).toBeCloseTo(298.15, 9)
+    expect(await convert('8.314 J/(mol*K) * 25 degC', 'J/mol')).toBeCloseTo(
+      2478.8191,
+      4,
+    )
+  }, 60_000)
+
   it('looks up CODATA constants', async () => {
     const result = await runMath({ action: 'constant', expr: 'N_A' }, ctx)
     expect(result.text).toContain(
       'Avogadro constant = 6.02214076e+23 mol^-1 (exact)',
     )
   })
+
+  it('keeps very small results', async () => {
+    const evaluate = async (expr: string) =>
+      (await runMath({ action: 'evaluate', expr }, ctx)).text
+    expect(await evaluate('1.6e-19 * 9.11e-31')).toMatch(/1\.45760*e-49/)
+    expect(await evaluate('6.626e-34 * 1.05')).toMatch(/6\.95730*e-34/)
+    expect(await evaluate('0.1 + 0.2')).toContain('3/10')
+  }, 60_000)
 
   it('fits a calibration line and inverts it', async () => {
     const result = await runPlot(
@@ -653,6 +686,42 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(result.text).toMatch(/y = 0\.375 → x = 0\.249\d+/)
     expect(result.images).toHaveLength(1)
   })
+
+  it('fits a line through the origin', async () => {
+    const result = await runPlot(
+      {
+        action: 'fit',
+        x: [0, 1, 2, 3, 4],
+        y: [0.1, 0.9, 2.1, 2.9, 4.1],
+        through_origin: true,
+      },
+      ctx,
+    )
+    expect(result.text).toContain('Equation: y = 1.00667*x')
+    expect(result.images).toHaveLength(1)
+  }, 60_000)
+
+  it('fits data whose best intercept is zero, with the right uncertainty', async () => {
+    const fit = async (args: Record<string, unknown>) =>
+      (await runPlot({ action: 'fit', plot: false, ...args }, ctx)).text
+    expect(await fit({ x: [1, 2, 3, 4], y: [2, 4, 6, 8] })).toMatch(
+      /slope = 2 ± [\s\S]*R² = 1\.000000/,
+    )
+    expect(
+      await fit({
+        x: [0, 1, 2, 3],
+        y: [0, 1, 4, 9],
+        model: 'polynomial',
+      }),
+    ).toMatch(/a2 = 1 ± /)
+    // Textbook formula: 265 for the slope, 0.00725 for the intercept.
+    const small = await fit({
+      x: [1e-5, 2e-5, 3e-5, 4e-5],
+      y: [0.12, 0.24, 0.37, 0.48],
+    })
+    expect(small).toContain('slope = 12100 ± 2.6e+02')
+    expect(small).toMatch(/intercept = \S+ ± 0\.0072 /)
+  }, 60_000)
 
   it('renders an equation with mathtext', async () => {
     const result = await runPlot(

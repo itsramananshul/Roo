@@ -522,6 +522,9 @@ def _sympy_reply(req):
         if req.get('subs'):
             value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
         exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
+        if value.is_Float and abs(exact - value) > abs(value) * 1e-14:
+            # nsimplify turns very small numbers into 0.
+            exact, digits = value, min(digits, 15)
         approx = sympy.N(exact, digits)
         return {'text': '%s = %s' % (sympy.sstr(exact), sympy.sstr(approx)) if approx != exact else sympy.sstr(exact),
                 'latex': sympy.latex(exact) + (' \\approx ' + sympy.latex(approx) if approx != exact else ''),
@@ -664,9 +667,93 @@ def _registry():
     return _ureg
 
 
-def _quantity(text):
+def _is_offset_unit(word):
     ureg = _registry()
-    text = text.strip().replace('^', '**')
+    try:
+        return not ureg._units[ureg.get_name(word)].is_multiplicative
+    except Exception:
+        return False
+
+
+def _is_constant(word):
+    try:
+        name = _registry().get_name(word)
+    except Exception:
+        return False
+    return name.endswith('_constant') or name == 'elementary_charge'
+
+
+# "25 degC" is a temperature, but in J/(g*degC) or degC/W the degree is a
+# temperature difference. pint would read both as a temperature (274.15 K).
+def _temperature_differences(text, per_degree):
+    tokens = re.findall(r'\s+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?|°?[^\W\d]\w*|\*\*|.', text, re.S)
+    at = [i for i, token in enumerate(tokens) if not token.isspace()]
+    words = ['/' if tokens[i] == 'per' else tokens[i] for i in at]
+
+    def word(k):
+        return words[k] if 0 <= k < len(words) else ''
+
+    def is_number(k):
+        return word(k)[:1].isdigit() or (word(k)[:1] == '.' and len(word(k)) > 1)
+
+    def is_name(k):
+        return word(k)[:1] == '°' or word(k)[:1].isalpha() or word(k)[:1] == '_'
+
+    # Where the number in front of the unit starts: 25, or (80 - 20).
+    def number_start(k):
+        if word(k) == '*':
+            k -= 1
+        start = k
+        if word(k) == ')':
+            depth = 1
+            while depth and start > 0:
+                start -= 1
+                depth += {')': 1, '(': -1}.get(word(start), 0)
+                if is_name(start):
+                    return None
+        elif not is_number(k):
+            return None
+        before = start - 1
+        if word(before) in ('+', '-') and word(before - 1) in ('', '(', '*', '/', '**'):
+            start, before = before, before - 1
+        return None if word(before) == '**' else start
+
+    factors = []
+    for k in range(len(words)):
+        if not is_name(k) or not _is_offset_unit(words[k]):
+            continue
+        after = k + 1
+        if word(after) in ('*', '/'):
+            after += 1
+            while word(after) == '(':
+                after += 1
+        start = number_start(k - 1)
+        inside = word(k + 1) == '**' or (is_name(after) and not _is_constant(word(after)))
+        if not inside and start is None:
+            inside = word(k - 1) not in ('', '(', '+', '-')
+        if inside:
+            per_degree = True
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        elif start is not None:
+            left, right = start - 1, k + 1
+            while word(left) == '(' and word(right) == ')':
+                left, right = left - 1, right + 1
+            if word(left) in ('*', '/') or word(right) in ('*', '/'):
+                factors.append((start, k))
+    # c * m * 60 degC: with c per degree, 60 degC is a difference as well.
+    # Otherwise (R * 25 degC) it is a temperature, kept together with its number.
+    for start, k in factors:
+        if per_degree:
+            tokens[at[k]] = 'delta_' + _registry().get_name(words[k])
+        else:
+            tokens[at[start]] = '(' + tokens[at[start]]
+            tokens[at[k]] += ')'
+    return ''.join(tokens)
+
+
+def _quantity(text, per_degree=False):
+    ureg = _registry()
+    text = _temperature_differences(text.strip().replace('^', '**'), per_degree)
     try:
         return ureg.Quantity(text)
     except Exception:
@@ -689,16 +776,20 @@ def _fmt_q(q, spec):
 
 def op_units(req):
     import pint
-    q = _quantity(req['expr'])
-    if not isinstance(q, pint.Quantity):
-        q = _registry().Quantity(q)
     target = (req.get('to') or '').strip()
-    dims = str(q.dimensionality) or 'dimensionless'
+    unit = None
     if target:
         try:
             unit = _registry().parse_units(target.replace('^', '**'))
         except Exception as error:
             raise UserError('unknown unit %r: %s' % (target, error))
+    q = _quantity(req['expr'], 'delta_' in str(unit))
+    if not isinstance(q, pint.Quantity):
+        q = _registry().Quantity(q)
+    dims = str(q.dimensionality) or 'dimensionless'
+    if target:
+        if dims == '[temperature]' and 'delta_' in str(q.units) and _is_offset_unit(str(unit)):
+            unit = _registry().parse_units('delta_' + str(unit))
         try:
             converted = q.to(unit)
         except pint.DimensionalityError:
@@ -965,12 +1056,33 @@ def _fit_model(model, degree):
     raise UserError('unknown model %s' % model)
 
 
-def _initial_guess(model, x, y, degree):
+# Models that are sums of coefficient * known column have an exact solution.
+# curve_fit estimates derivatives with steps in proportion to each coefficient,
+# so a coefficient of about zero gave it no usable uncertainty.
+def _least_squares(model, x, y, sigma, degree):
     import numpy as np
-    if model in ('linear', 'polynomial', 'proportional'):
-        deg = 1 if model != 'polynomial' else degree
-        coeffs = np.polyfit(x, y, deg)
-        return list(coeffs) if model != 'proportional' else [coeffs[0]]
+    if model == 'proportional':
+        columns = x[:, None]
+    elif model == 'logarithmic':
+        columns = np.column_stack([np.ones(len(x)), np.log(x)])
+    else:
+        columns = np.vander(x, (degree if model == 'polynomial' else 1) + 1)
+    weights = 1 / sigma if sigma is not None else np.ones(len(x))
+    columns = columns * weights[:, None]
+    scale = np.sqrt(np.sum(columns ** 2, axis=0))
+    scale[scale == 0] = 1
+    u, s, vt = np.linalg.svd(columns / scale, full_matrices=False)
+    if s[-1] <= s[0] * len(x) * np.finfo(float).eps:
+        raise UserError('these x values do not determine a %s fit; it needs more different x values' % model)
+    params = vt.T @ ((u.T @ (y * weights)) / s) / scale
+    cov = (vt.T / s ** 2) @ vt / np.outer(scale, scale)
+    if sigma is None:
+        cov = cov * np.sum((y - columns @ params) ** 2) / (len(x) - len(params))
+    return params, cov
+
+
+def _initial_guess(model, x, y):
+    import numpy as np
     if model == 'exponential':
         if np.all(y > 0):
             b, ln_a = np.polyfit(x, np.log(y), 1)
@@ -980,11 +1092,6 @@ def _initial_guess(model, x, y, degree):
         if np.all(x > 0) and np.all(y > 0):
             b, ln_a = np.polyfit(np.log(x), np.log(y), 1)
             return [math.exp(ln_a), b]
-        return [1.0, 1.0]
-    if model == 'logarithmic':
-        if np.all(x > 0):
-            b, a = np.polyfit(np.log(x), y, 1)
-            return [a, b]
     return [1.0, 1.0]
 
 
@@ -1033,11 +1140,14 @@ def op_fit(req):
         sigma = np.asarray(_floats(req['yErr'], 'yErr'))
         if len(sigma) != len(y) or np.any(sigma <= 0):
             raise UserError('yErr needs one positive uncertainty per point')
-    p0 = _initial_guess(model, x, y, degree)
-    try:
-        params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
-    except Exception as error:
-        raise UserError('the %s fit did not converge: %s' % (model, error))
+    if model in ('exponential', 'power'):
+        p0 = _initial_guess(model, x, y)
+        try:
+            params, cov = optimize.curve_fit(f, x, y, p0=p0, sigma=sigma, absolute_sigma=sigma is not None, maxfev=20000)
+        except Exception as error:
+            raise UserError('the %s fit did not converge: %s' % (model, error))
+    else:
+        params, cov = _least_squares(model, x, y, sigma, degree)
     errors = np.sqrt(np.clip(np.diag(cov), 0, None)) if np.all(np.isfinite(cov)) else [float('nan')] * len(params)
     fitted = f(x, *params)
     residuals = y - fitted
@@ -1058,21 +1168,22 @@ def op_fit(req):
     if model == 'linear':
         r = stats.pearsonr(x, y)
         lines.append('Pearson r = %.6f' % r.statistic)
-    eq_terms = {
-        'linear': 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-        'proportional': 'y = %.6g x' % params[0],
-        'exponential': 'y = %.6g e^{%.6g x}' % (params[0], params[1]),
-        'power': 'y = %.6g x^{%.6g}' % (params[0], params[1]),
-        'logarithmic': 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1])),
-    }
     if model == 'polynomial':
         terms = []
         for k, value in zip(range(degree, -1, -1), params):
             power = 'x^{%d}' % k if k > 1 else ('x' if k == 1 else '')
             terms.append('%.6g %s' % (value, power))
         latex = 'y = ' + ' + '.join(terms).replace('+ -', '- ')
+    elif model == 'linear':
+        latex = 'y = %.6g x %s %.6g' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
+    elif model == 'proportional':
+        latex = 'y = %.6g x' % params[0]
+    elif model == 'exponential':
+        latex = 'y = %.6g e^{%.6g x}' % (params[0], params[1])
+    elif model == 'power':
+        latex = 'y = %.6g x^{%.6g}' % (params[0], params[1])
     else:
-        latex = eq_terms[model]
+        latex = 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
     latex = latex.strip() + ',\\quad R^2 = %.6f' % r2
     lines.append('Equation: ' + _plain_equation(model, params, degree))
     predictions = []

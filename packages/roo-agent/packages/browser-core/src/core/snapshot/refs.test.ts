@@ -157,39 +157,4 @@ describe('RefMap', () => {
     ).toBe(child)
     expect(main).not.toBe(child)
   })
-
-  test('recomputes duplicate nth metadata for each snapshot', () => {
-    const refs = new RefMap()
-
-    refs.mint({
-      documentId: 'main:loader-1',
-      backendNodeId: 1,
-      role: 'button',
-      name: 'OK',
-    })
-    refs.mint({
-      documentId: 'main:loader-1',
-      backendNodeId: 2,
-      role: 'button',
-      name: 'OK',
-    })
-
-    refs.beginSnapshot()
-
-    const second = refs.mint({
-      documentId: 'main:loader-1',
-      backendNodeId: 2,
-      role: 'button',
-      name: 'OK',
-    })
-    const first = refs.mint({
-      documentId: 'main:loader-1',
-      backendNodeId: 1,
-      role: 'button',
-      name: 'OK',
-    })
-
-    expect(refs.get(second)?.nth).toBe(0)
-    expect(refs.get(first)?.nth).toBe(1)
-  })
 })
