@@ -39,7 +39,10 @@ issues.
 
 - The browser times the runs. At startup, Roo runs an enabled task once to catch up if
   it missed a run while closed: a daily task if it hasn’t run today, others if they
-  haven’t run in the last 24 hours.
+  haven’t run in the last 24 hours. The same goes for a daily task whose time passed while
+  the computer was asleep, also when it wakes up in another time zone. However many days
+  were missed, it is one run. If the task’s next time is at most 30 minutes away, Roo
+  leaves the missed run out and waits for that.
 - A daily task goes by the local time of your computer and runs at most once on each
   local day, also when you travel. If a change of time zone skips its time that day, Roo
   runs it when it notices the change. If it skips the whole rest of the day, the task
