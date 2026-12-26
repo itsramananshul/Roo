@@ -476,7 +476,28 @@ describe('a run whose end was never reported', () => {
     expect((await claims.claim(claim('b', at(1)))).state).toBe('skipped')
     endChat(run, 'completed')
     expect((await claims.claim(claim('b', at(2)))).state).toBe('granted')
-    expect(rows.get(run.runId)?.status).toBe('completed')
+    expect(rows.get(run.runId)).toMatchObject({
+      status: 'completed',
+      result: 'done',
+      finalResult: 'done',
+      executionLog: 'done',
+    })
+  })
+
+  it('keeps the answer of an agent whose profile closed before saying so', async () => {
+    const claims = setUp()
+    const disconnect = open(claims, 'a')
+    const run = claim('a')
+    await claims.claim(run)
+    endChat(run, 'completed')
+    disconnect()
+    await Bun.sleep(GRACE_MS * 3)
+    expect(rows.get(run.runId)).toMatchObject({
+      jobId: JOB,
+      status: 'completed',
+      result: 'done',
+      error: null,
+    })
   })
 
   it('shows a run that failed as failed', async () => {
