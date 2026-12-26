@@ -459,9 +459,14 @@ const SENSITIVE_AUTOCOMPLETE =
 const SENSITIVE_LABEL =
   /\b(?:password|passwort|passcode|passphrase|card number|card no|credit card|debit card|cc number|ccnum|cvv|cvc|cvv2|csc|security code|card verification|expiry|expiration|exp date|exp month|exp year|card holder|cardholder|name on card|one time code|otp|verification code|captcha)\b/
 
+/** Where Latin letters or digits meet another script: "Email|アドレス", "3|日". */
+const SCRIPT_CHANGE =
+  /(?<=[\p{Script=Latin}\p{N}])(?=(?!\p{Script=Latin})\p{L})|(?<=(?!\p{Script=Latin})[\p{L}\p{M}])(?=[\p{Script=Latin}\p{N}])/gu
+
 /**
  * Lowercases, splits camelCase / snake_case / kebab-case, and strips
  * punctuation so "billing-zipCode*" and "Billing ZIP code" compare equal.
+ * Letters of every script stay.
  */
 export function normalizeLabel(raw: string): string {
   return raw
@@ -472,9 +477,12 @@ export function normalizeLabel(raw: string): string {
     .replace(/\((?:required|optional)\)/g, ' ')
     .replace(/#/g, ' number ')
     .replace(/\bno\./g, 'no ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[\uFE00-\uFE0F\u20E3]/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ')
+    .replace(SCRIPT_CHANGE, ' ')
     .replace(/\s+/g, ' ')
     .trim()
+    .normalize('NFC')
 }
 
 export interface ConceptMatch {
