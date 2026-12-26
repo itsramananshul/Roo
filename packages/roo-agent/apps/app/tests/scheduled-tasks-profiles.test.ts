@@ -106,14 +106,17 @@ class Profile {
   notifications = () => this.ask<string[]>('notifications')
   profileId = () => this.ask<string>('profileId')
   advance = (minutes: number) => this.ask<null>('advance', String(minutes))
+  /** Refuses the profile's new requests; it still counts as open. */
+  offline = (on: boolean) => this.ask<null>('offline', on ? 'yes' : 'no')
+  breakChats = () => this.ask<null>('breakChats')
   /** Answers when the run ends, or at once when it was not started. */
   runNow = () =>
     this.ask<{ success: boolean; error?: string }>('runNow', JOB_ID)
   stop = (runId: string) => this.ask<{ success: boolean }>('stop', runId)
 
   /** The pending alarm of that kind, fired as soon as it is there. */
-  async fireNext(kind: 'watch' | 'retry'): Promise<void> {
-    const prefix = `scheduled-${kind}:`
+  async fireNext(kind: 'watch' | 'retry' | 'report'): Promise<void> {
+    const prefix = `scheduled-${kind}`
     const pending = await until(async () =>
       (await this.alarms()).find((name) => name.startsWith(prefix)),
     )
@@ -210,6 +213,7 @@ describe('a scheduled task with two browser profiles open', () => {
     await Bun.sleep(200)
     expect(await chats()).toHaveLength(1)
     await b.fireNext('watch')
+    await until(async () => (await b.alarms()).join().includes('watch'))
     await endChat(0)
     await runsBecome('completed')
     // Told that it is done, the other profile stops asking.
@@ -667,5 +671,112 @@ describe('a run that comes due while the last one is still going', () => {
     await advance(60, a)
     await a.fireDue()
     await chatCount(2)
+  })
+})
+
+describe('a run whose end could not be reported', () => {
+  const hourly = { scheduleType: 'hourly', scheduleInterval: 1 }
+  /** A run that ends while its profile cannot reach the server. */
+  const endUnheard = async (profile: Profile, error?: string) => {
+    await profile.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    await profile.offline(true)
+    await endChat(0, error)
+    // Longer than the profile tries to get back into the chat.
+    await settle()
+  }
+
+  it('is reported again after a moment, with its answer', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await endUnheard(a)
+    expect(await statuses()).toEqual(['running'])
+    await a.offline(false)
+    await a.fireNext('report')
+    await runsBecome('completed')
+    expect((await runs())[0]?.result).toBe('the report')
+    await until(async () => !(await a.alarms()).join().includes('report'))
+  })
+
+  it('is reported after hours of sleep, and the task runs again', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await endUnheard(a)
+    // Still nothing to be heard: it keeps trying.
+    await a.fireNext('report')
+    await settle()
+    await advance(8 * 60, a)
+    await a.offline(false)
+    await a.fireDue()
+    await chatCount(2)
+    await runsBecome('completed', 'running')
+  })
+
+  it('does not hold up the task when it is never reported', async () => {
+    await saveJob(hourly)
+    await saveJob(hourly, 'job-2')
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    // A run next to it that really takes hours.
+    await b.fireDue('job-2')
+    await chatCount(1)
+    await a.fireDue()
+    await chatCount(2)
+    await runsBecome('running', 'running')
+    await a.offline(true)
+    await endChat(1)
+    await settle()
+    for (let hour = 1; hour <= 3; hour++) {
+      await advance(60, a, b)
+      await b.fireDue()
+      await b.fireDue('job-2')
+      await chatCount(2 + hour)
+      await endChat(1 + hour)
+      await until(
+        async () =>
+          (await statuses()).filter((each) => each === 'completed').length ===
+          1 + hour,
+      )
+    }
+    expect(
+      (await statuses()).filter((each) => each === 'running'),
+    ).toHaveLength(1)
+    expect((await chats())[0]?.conversationId).toBeDefined()
+  })
+
+  it('goes on when only the connection to the chat breaks', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    await a.breakChats()
+    await settle()
+    await a.breakChats()
+    await settle()
+    expect(await statuses()).toEqual(['running'])
+    await endChat(0)
+    await runsBecome('completed')
+    expect((await runs())[0]?.result).toBe('the report')
+    expect(await chats()).toHaveLength(1)
+    expect((await a.alarms()).join()).not.toContain('retry')
+  })
+
+  it('retries with the agent that still works when it could not get back', async () => {
+    await saveJob(hourly)
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await runsBecome('running')
+    await a.offline(true)
+    await a.breakChats()
+    await until(async () => (await a.alarms()).join().includes('retry'))
+    await a.offline(false)
+    await a.fireNext('retry')
+    await settle()
+    expect(await statuses()).toEqual(['running'])
+    expect(await chats()).toHaveLength(1)
+    await endChat(0)
+    await runsBecome('completed')
   })
 })

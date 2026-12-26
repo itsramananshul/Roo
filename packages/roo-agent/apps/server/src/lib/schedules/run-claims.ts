@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { ConversationRunSnapshot } from '../../api/services/conversation-runs'
+import type { ScheduledJobRunRow } from '../db/schema'
 import { logger } from '../logger'
 import type { ScheduledJobRunStore } from './run-store'
 import type { ScheduledJobStore } from './schedule-store'
@@ -14,10 +16,13 @@ const RECONNECT_GRACE_MS = 10_000
 const RETRY_GRACE_MS = 30_000
 /** Just after a start, other profiles may still be opening. */
 const STARTUP_MS = 45_000
+/** How long a granted run may take to start its chat. A chat has no limit. */
+const CHAT_START_MS = 2 * 60_000
 const MAX_SLOTS_PER_JOB = 100
 
 const INTERRUPTED_MESSAGE =
   'Interrupted: the browser closed or restarted during this run'
+const UNREPORTED_MESSAGE = 'This run failed, but its error could not be saved'
 
 /** One background worker of one open browser profile. */
 export interface WorkerIdentity {
@@ -73,6 +78,8 @@ export interface RunOutcome {
   profileId: string
   /** Set when the run failed and this profile tries again after that long. */
   retryInMinutes?: number
+  /** The profile gave up on it. Its agent may work on without the profile. */
+  failed?: boolean
 }
 
 interface Occurrence {
@@ -88,6 +95,7 @@ interface LiveRun {
   workerId: string
   jobId: string
   slot?: string
+  grantedAt: number
   /** Until its row says "running" again after an interruption. */
   reopened?: Promise<void>
 }
@@ -111,8 +119,13 @@ const occurrenceKey = (jobId: string, slot: string) => `${jobId} ${slot}`
 interface RunClaimsDeps {
   jobs: Pick<ScheduledJobStore, 'get' | 'adopt' | 'recordSkip'>
   runs: Pick<ScheduledJobRunStore, 'get' | 'upsert'>
-  /** Whether the agent is still at work in a chat, even with nobody reading. */
-  isChatRunning?: (conversationId: string) => boolean
+  /**
+   * How the chat of a run is doing, even with nobody reading it. Undefined
+   * when it has not started.
+   */
+  chatStatus?: (
+    conversationId: string,
+  ) => ConversationRunSnapshot['status'] | undefined
   now?: () => number
   reconnectGraceMs?: number
 }
@@ -128,7 +141,8 @@ interface RunClaimsDeps {
  *
  * A task never has two runs side by side: an occurrence that comes due while
  * the last run is live is skipped for good. A run waiting for the user is live;
- * one that ended, was stopped or lost its worker is not.
+ * one that ended, was stopped or lost its worker is not. The chat decides, not
+ * the report of the profile, which can get lost.
  *
  * Kept in memory on purpose. The chats behind the runs live in this process
  * too, so after a restart there is nothing left to hand over.
@@ -162,7 +176,7 @@ export class RunClaims {
 
   async claim(claim: RunClaim): Promise<ClaimAnswer> {
     const home = await this.homeOf(claim)
-    await this.dropEndedRuns(claim.jobId)
+    await this.closeEndedRuns(claim.jobId)
     // No await from here to the end of the decision, or two could be granted.
     const answer = this.decide(claim, home)
     if (answer.state === 'skipped') await this.recordSkip(claim.jobId)
@@ -174,6 +188,7 @@ export class RunClaims {
       workerId: claim.workerId,
       jobId: claim.jobId,
       slot: claim.slot,
+      grantedAt: this.now(),
     }
     this.live.set(runId, live)
     const worker = this.worker(claim)
@@ -208,11 +223,24 @@ export class RunClaims {
 
   /** Records how a granted run ended. */
   settle(outcome: RunOutcome): void {
+    const live = this.live.get(outcome.runId)
     this.live.delete(outcome.runId)
-    if (!outcome.slot) return
     const slots = this.slotsOf(outcome.jobId)
+    // Whoever does the task next carries on with this agent.
+    const orphaned =
+      outcome.failed && live !== undefined && this.isWorking(live.run)
+    if (!outcome.slot) {
+      if (orphaned) this.keepOrphan(slots, live.run, outcome.profileId)
+      return
+    }
     const known = slots.get(outcome.slot)
     if (known && known.run.runId !== outcome.runId) return
+    // Reported late: a newer occurrence has taken its place.
+    if (known?.state === 'done') return
+    if (known && orphaned) {
+      known.state = 'lost'
+      return
+    }
     const retrying = outcome.retryInMinutes !== undefined
     slots.set(outcome.slot, {
       run: known?.run ?? {
@@ -251,7 +279,7 @@ export class RunClaims {
     if (!claim.slot) {
       if (this.runOf(claim.jobId)) return { state: 'busy' }
       // A run the user starts replaces a retry that is still waiting.
-      if (attempt === 1) this.finishIdle(slots, 'retrying')
+      if (attempt === 1) this.finishIdle(slots, 'retrying', 'running')
       const orphan = this.takeOrphan(slots)
       return { state: 'granted', run: orphan ?? run, resumed: !!orphan }
     }
@@ -267,18 +295,15 @@ export class RunClaims {
     }
     const other = this.runOf(claim.jobId, known?.run.runId)
     if (other) return this.leaveOut(claim.slot, claim, other)
-    if (known?.state === 'lost') {
-      known.state = 'running'
-      known.profileId = claim.profileId
-      return { state: 'granted', run: known.run, resumed: true }
-    }
+    if (known?.state === 'lost') return this.carryOn(known, claim)
     if (known) {
       const due = (known.retryAt ?? 0) + RETRY_GRACE_MS
       if (known.profileId !== claim.profileId && this.now() < due) {
         return { state: 'busy' }
       }
-      run.attempt = known.run.attempt + 1
       this.live.delete(known.run.runId)
+      if (this.isWorking(known.run)) return this.carryOn(known, claim)
+      run.attempt = known.run.attempt + 1
     } else {
       const orphan = this.takeOrphan(slots)
       if (orphan) {
@@ -287,15 +312,25 @@ export class RunClaims {
         return { state: 'granted', run: orphan, resumed: true }
       }
       // A new occurrence replaces whatever is left of the ones before it.
-      this.finishIdle(slots, 'retrying', 'lost')
+      this.finishIdle(slots, 'retrying', 'lost', 'running')
     }
 
     slots.set(claim.slot, { run, profileId: claim.profileId, state: 'running' })
+    this.forgetOldest(slots)
+    return { state: 'granted', run, resumed: false }
+  }
+
+  private carryOn(known: Occurrence, { profileId }: RunClaim): ClaimAnswer {
+    known.state = 'running'
+    known.profileId = profileId
+    return { state: 'granted', run: known.run, resumed: true }
+  }
+
+  private forgetOldest(slots: Map<string, Occurrence>): void {
     for (const [slot, { state }] of slots) {
       if (slots.size <= MAX_SLOTS_PER_JOB) break
       if (state === 'done') slots.delete(slot)
     }
-    return { state: 'granted', run, resumed: false }
   }
 
   /** Skips an occurrence for good, because the given run is still going. */
@@ -311,8 +346,25 @@ export class RunClaims {
   /** The task's live run, other than the given one. */
   private runOf(jobId: string, exceptRunId?: string): LiveRun | undefined {
     return [...this.live.values()].find(
-      (live) => live.jobId === jobId && live.run.runId !== exceptRunId,
+      (live) =>
+        live.jobId === jobId &&
+        live.run.runId !== exceptRunId &&
+        !this.isOver(live),
     )
+  }
+
+  private isWorking(run: RunIdentity): boolean {
+    return this.deps.chatStatus?.(run.conversationId) === 'running'
+  }
+
+  /**
+   * Whether the agent is done, or never began. Asked anew each time, so a chat
+   * that starts very late makes its run count again.
+   */
+  private isOver({ run, grantedAt }: LiveRun): boolean {
+    const status = this.deps.chatStatus?.(run.conversationId)
+    if (status) return status !== 'running'
+    return this.now() - grantedAt > CHAT_START_MS
   }
 
   /**
@@ -323,23 +375,56 @@ export class RunClaims {
     for (const occurrence of slots.values()) {
       if (occurrence.state !== 'lost') continue
       const { run } = occurrence
-      if (!this.deps.isChatRunning?.(run.conversationId)) continue
+      if (!this.isWorking(run)) continue
       occurrence.state = 'done'
       return run
     }
     return undefined
   }
 
+  /** Remembers a run started by the user, which has no occurrence of its own. */
+  private keepOrphan(
+    slots: Map<string, Occurrence>,
+    run: RunIdentity,
+    profileId: string,
+  ): void {
+    slots.set(run.runId, { run, profileId, state: 'lost' })
+  }
+
   /**
-   * The row tells when a run is over even if the report of its end got lost,
-   * which would otherwise hold up the task for as long as the profile is open.
+   * The report of a run's end can get lost, which would otherwise hold up the
+   * task, and show the run as going, for as long as the profile is open.
    */
-  private async dropEndedRuns(jobId: string): Promise<void> {
+  private async closeEndedRuns(jobId: string): Promise<void> {
     for (const [runId, live] of this.live) {
-      if (live.jobId !== jobId) continue
+      if (live.jobId !== jobId || this.isWorking(live.run)) continue
       await live.reopened
       const row = await this.deps.runs.get(runId)
       if (row && row.status !== 'running') this.live.delete(runId)
+      else if (row && this.isOver(live)) await this.closeRow(live, row)
+    }
+  }
+
+  /** Its profile still replaces this if it gets to report the run after all. */
+  private async closeRow(
+    { run }: LiveRun,
+    row: ScheduledJobRunRow,
+  ): Promise<void> {
+    const completed = this.deps.chatStatus?.(run.conversationId) === 'completed'
+    const message = completed ? null : UNREPORTED_MESSAGE
+    try {
+      await this.deps.runs.upsert({
+        ...row,
+        status: completed ? 'completed' : 'failed',
+        completedAt: this.now(),
+        result: message,
+        error: message,
+      })
+    } catch (error) {
+      logger.warn('Could not close an unreported scheduled run', {
+        runId: run.runId,
+        error: error instanceof Error ? error.message : String(error),
+      })
     }
   }
 
@@ -356,10 +441,11 @@ export class RunClaims {
 
   /** The worker that has the run starts its next attempt; its outcome got lost. */
   private isNextAttempt(known: Occurrence, claim: RunClaim): boolean {
-    return (
-      this.live.get(known.run.runId)?.workerId === claim.workerId &&
-      claim.attempt > known.run.attempt
-    )
+    const live = this.live.get(known.run.runId)
+    const same = live
+      ? live.workerId === claim.workerId
+      : known.profileId === claim.profileId
+    return same && claim.attempt > known.run.attempt
   }
 
   private finishIdle(
@@ -474,11 +560,10 @@ export class RunClaims {
       this.live.delete(runId)
       const slots = this.slotsOf(run.jobId)
       const known = run.slot && slots.get(run.slot)
-      if (known && known.run.runId === runId) known.state = 'lost'
-      if (!run.slot) {
-        // Started by the user, so it has no occurrence to be found under.
-        slots.set(runId, { run: run.run, profileId, state: 'lost' })
+      if (known && known.run.runId === runId && known.state !== 'done') {
+        known.state = 'lost'
       }
+      if (!run.slot) this.keepOrphan(slots, run.run, profileId)
       const recorded = this.interruptRow(run).finally(() =>
         this.interruptions.delete(runId),
       )

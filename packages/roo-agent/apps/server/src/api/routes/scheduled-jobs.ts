@@ -77,6 +77,7 @@ const ClaimSchema = RunRefSchema.extend({
 
 const OutcomeSchema = RunRefSchema.extend({
   retryInMinutes: z.number().min(0).optional(),
+  failed: z.boolean().optional(),
 })
 
 type UpsertJob = z.infer<typeof UpsertJobSchema>
