@@ -181,6 +181,7 @@ async function handlePaused(
     method: event.request.method,
     resourceType: event.resourceType,
   })
+  let usedUp = false
   try {
     if (!route) {
       await fetch.continueRequest({ requestId: event.requestId })
@@ -189,7 +190,7 @@ async function handlePaused(
     route.hits++
     if (route.times !== undefined && route.hits >= route.times) {
       state.routes = state.routes.filter((r) => r !== route)
-      void syncInterception(monitor, state).catch(() => {})
+      usedUp = true
     }
     switch (route.effect) {
       case 'block':
@@ -219,6 +220,9 @@ async function handlePaused(
   } catch {
     // The request may have been canceled meanwhile; never leave it paused.
     await fetch.continueRequest({ requestId: event.requestId }).catch(() => {})
+  } finally {
+    // Only after the answer: Fetch.disable lets every paused request through.
+    if (usedUp) await syncInterception(monitor, state).catch(() => {})
   }
 }
 
