@@ -146,6 +146,8 @@ export const server = {
   turns: [] as SentTurn[],
   /** Every other request, as `METHOD /path`. */
   requests: [] as string[],
+  /** What was handed to a live run, in order. */
+  steered: [] as string[],
   /** Saved conversations by id. */
   saved: new Map<string, Record<string, unknown>>(),
   /** Finished or live runs by conversation id, as `/state` reports them. */
@@ -166,6 +168,7 @@ export const server = {
 export async function resetServer() {
   server.turns.length = 0
   server.requests.length = 0
+  server.steered.length = 0
   server.saved.clear()
   server.runs.clear()
   server.answer = () => 'ok'
@@ -273,7 +276,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const run = path.match(/^\/chat\/([^/]+)\/state$/)
   const state = run && server.runs.get(run[1] ?? '')
   if (state) return Response.json(state)
-  if (path.endsWith('/steer')) return Response.json({ steer: null })
+  if (path.endsWith('/steer')) {
+    server.steered.push(((await request.json()) as SentTurn).message)
+    return Response.json({ steer: null })
+  }
   if (path.endsWith('/goal')) return Response.json({ goal: null })
   return Response.json({ error: 'not found' }, { status: 404 })
 }) as typeof fetch
