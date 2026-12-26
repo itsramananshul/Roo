@@ -251,11 +251,14 @@ describe('extractInPage', () => {
   })
 
   describe('auto mode on table rows', () => {
-    const autoRows = (...rows: string[]) => {
-      const html = `<html><body><table><tbody>${rows
+    const bounds = { maxRows: 100, maxCellChars: 100 }
+    const pageOf = (rows: string[]) =>
+      `<html><body><table><tbody>${rows
         .map((row) => `<tr>${row}</tr>`)
         .join('')}</tbody></table></body></html>`
-      const bounds = { maxRows: 100, maxCellChars: 100 }
+
+    const autoRows = (...rows: string[]) => {
+      const html = pageOf(rows)
       const [records] = runExtract({ mode: 'auto', ...bounds }, html).datasets
       const again = runExtract(
         {
@@ -404,6 +407,79 @@ describe('extractInPage', () => {
         user: ['user1', 'user2', 'user3'],
       })
     })
+
+    // The crawl tool takes the fields from the first page and reads every
+    // later page with them.
+    it.each([
+      {
+        name: 'a tall cell',
+        first: ['North', 'South', 'East'].map(
+          (region, n) =>
+            `<td class="region">${region}</td><td class="quarter">Q${n}</td><td class="sales">${n}0</td>`,
+        ),
+        next: [
+          '<td rowspan="2" class="region">West</td><td class="quarter">Q5</td><td class="sales">50</td>',
+          '<td class="quarter">Q6</td><td class="sales">60</td>',
+        ],
+        expected: [
+          { region: 'West', quarter: 'Q5', sales: '50' },
+          { region: '', quarter: 'Q6', sales: '60' },
+        ],
+      },
+      {
+        name: 'a wide cell',
+        first: [1, 2, 3].map(
+          (n) =>
+            `<td class="name">N${n}</td><td class="city">C${n}</td><td class="price">$${n}</td>`,
+        ),
+        next: [
+          '<td class="name">N4</td><td class="city">C4</td><td class="price">$4</td>',
+          '<td class="label" colspan="2">Total</td><td class="price">$10</td>',
+        ],
+        expected: [
+          { name: 'N4', city: 'C4', price: '$4' },
+          { name: '', city: '', price: '$10' },
+        ],
+      },
+      {
+        name: 'one more column',
+        first: [1, 2, 3].map(
+          (n) =>
+            `<td class="name">N${n}</td><td class="price${n === 2 ? ' hot' : ''}">$${n}</td>`,
+        ),
+        next: [
+          '<td class="name">N4</td><td class="badge">new</td><td class="price">$4</td>',
+        ],
+        expected: [{ name: 'N4', price: '$4' }],
+      },
+      {
+        name: 'other highlights and no classes to go by',
+        first: [1, 2, 3].map(
+          (n) => `<td>N${n}</td><td${n === 2 ? ' class="hot"' : ''}>$${n}</td>`,
+        ),
+        next: ['<td class="hot">N4</td><td>$4</td>'],
+        expected: [{ td: 'N4', td_2: '$4' }],
+      },
+    ])(
+      'returns fields that read a next page with $name',
+      ({ first, next, expected }) => {
+        const { records } = autoRows(...first)
+        const [page] = runExtract(
+          {
+            mode: 'records',
+            itemSelector: records.source,
+            fields: records.fields ?? {},
+            ...bounds,
+          },
+          pageOf(next),
+        ).datasets
+        expect(
+          page.rows.map((row) =>
+            Object.fromEntries(row.map((value, i) => [page.header[i], value])),
+          ),
+        ).toEqual(expected)
+      },
+    )
 
     it('leaves out a field when no selector finds its cells', () => {
       const { records, again, crawled } = autoRows(...IRREGULAR_ROWS)

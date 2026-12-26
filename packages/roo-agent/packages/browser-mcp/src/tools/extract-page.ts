@@ -558,10 +558,12 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       .slice(1)
       .filter((name) => cells.every((cell) => cell.classList.contains(name)))
     const steps = [
-      first,
+      // The class comes before the position: the fields are used on other pages
+      // too, where a merged or an added cell moves the cells after it.
       ...(shared.length > 0
         ? [shared.map((name) => `.${escapeIdent(name)}`).join('')]
         : []),
+      first,
       selectorForSignature(mostCommon(cells.map(signatureOf))),
       last,
       // Rows with a wide cell stay empty rather than read the wrong one.
