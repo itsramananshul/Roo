@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { z } from 'zod/v4'
 import {
@@ -8,6 +7,7 @@ import {
 } from '../documents/extract'
 import {
   type ReadableDocumentPath,
+  readDocumentFile,
   resolveReadableDocumentPath,
 } from '../documents/read-policy'
 import { withLineBreaks } from '../documents/tables'
@@ -59,7 +59,7 @@ export async function loadDocument(
     return await cached
   }
   const loading = (async () => {
-    const bytes = new Uint8Array(await readFile(file.path))
+    const bytes = new Uint8Array(await readDocumentFile(file.path))
     const document = await extractDocument(
       { bytes, name: basename(file.path), sourcePath: file.path },
       { signal },

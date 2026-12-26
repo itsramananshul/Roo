@@ -1,8 +1,10 @@
-import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import { Jimp } from 'jimp'
 import { z } from 'zod/v4'
-import { resolveReadableDocumentPath } from '../documents/read-policy'
+import {
+  readDocumentFile,
+  resolveReadableDocumentPath,
+} from '../documents/read-policy'
 import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph } from './bitmap-font'
 import { defineTool, errorResult, type ToolContext } from './framework'
 import {
@@ -433,7 +435,7 @@ async function loadSource(
       )
     }
     return {
-      bytes: await readFile(resolved.path),
+      bytes: await readDocumentFile(resolved.path),
       cssScale: 1,
       label: basename(args.path),
     }

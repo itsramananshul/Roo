@@ -1,10 +1,13 @@
 import { createHash } from 'node:crypto'
-import { chmod, readFile, writeFile } from 'node:fs/promises'
+import { chmod, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
-import { resolveReadableDocumentPath } from '../documents/read-policy'
+import {
+  readDocumentFile,
+  resolveReadableDocumentPath,
+} from '../documents/read-policy'
 import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
 import { type CallBudget, startCallBudget } from './call-budget'
 import { probeChallenge } from './challenge'
@@ -462,7 +465,9 @@ async function loadState(
   }
   let parsed: CrawlState
   try {
-    parsed = JSON.parse(await readFile(path, 'utf-8')) as CrawlState
+    parsed = JSON.parse(
+      (await readDocumentFile(path)).toString('utf-8'),
+    ) as CrawlState
   } catch {
     return {
       error:
