@@ -31,6 +31,8 @@ The first run downloads, and checks against pinned SHA-256 hashes:
 - uv 0.13.10;
 - whisper.cpp build b5907 (`whisper-bin-x64.zip`, CPU) and the
   `ggml-base-q5_1.bin` model (60 MB), voice input's on-device engine;
+- Microsoft's Visual C++ runtime 14.52.37029, which whisper.cpp needs and
+  Windows does not include;
 - Inno Setup 6.7.3, only when no Inno Setup 6 is installed. Its own installer
   then runs with `/PORTABLE=1` into the cache: no uninstaller, no Apps entry,
   no shortcuts.
@@ -139,9 +141,10 @@ In every case, the script checks:
 
 ## What the script does
 
-1. **Downloads.** Fetches and hash-checks 7-Zip, rcedit, uv, whisper.cpp and
-   its model and, when none is installed, Inno Setup. With `-BuildServer` or
-   `-BuildExtension`, it first builds those from this checkout.
+1. **Downloads.** Fetches and hash-checks 7-Zip, rcedit, uv, whisper.cpp,
+   its model, the Visual C++ runtime and, when none is installed, Inno Setup.
+   With `-BuildServer` or `-BuildExtension`, it first builds those from this
+   checkout.
 2. **Extracts.** Unpacks the browser from `chrome.7z` with 7-Zip into
    `build\stage\Roo\browser`.
 3. **Checks the extension catalog and component.** In `chrome.dll`, it checks
@@ -170,7 +173,9 @@ In every case, the script checks:
 9. **Adds the agent server** in `server\resources\bin\roo-server.exe`, with
    its version resource set to the release version.
 10. **Adds `uv.exe`** next to the server, for the Python tools, and
-    **whisper.cpp** with its model, for on-device voice input.
+    **whisper.cpp** with its model and the Visual C++ runtime DLLs, for
+    on-device voice input. `tools\check-dll-imports.py` fails the build if a
+    DLL it needs is neither in its folder nor part of Windows.
 11. **Compiles the launcher** (`launcher\RooLauncher.cs`) into `Roo.exe`. The
     build first checks that the ACP adapters it warms match
     `apps/server/src/lib/agents/host-acp/config.ts`.
