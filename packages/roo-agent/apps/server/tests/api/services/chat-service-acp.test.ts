@@ -85,6 +85,8 @@ function deps(
   }
   const conversationStore = {
     get: mock(async () => null),
+    getAccessMode: async () => undefined,
+    setAccessMode: async () => false,
     save: mock(async () => ({
       id: '',
       targetType: 'claude' as const,
@@ -136,6 +138,13 @@ function deps(
     acpAgentStore: { get: getAgent },
     acpRuntime: acpRuntime as never,
     conversationStore: conversationStore as never,
+    runStates: {
+      get: async () => undefined,
+      begin: async () => {},
+      updateProgress: async () => {},
+      finish: async () => {},
+      delete: async () => {},
+    } as never,
   })
   return {
     calls,

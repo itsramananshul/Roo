@@ -148,7 +148,7 @@ describe.skipIf(process.platform === 'win32')(
           env: { MY_KEY: FAKE_KEY },
           workingDirectory: '/no/such/folder',
         },
-        'working folder no longer exists',
+        'working folder does not exist',
       ],
       [
         'its command, with a missing folder',
@@ -156,7 +156,7 @@ describe.skipIf(process.platform === 'win32')(
           command: `my-agent --api-key ${FAKE_KEY}`,
           workingDirectory: '/no/such/folder',
         },
-        'working folder no longer exists',
+        'working folder does not exist',
       ],
       [
         'its own error output',
@@ -239,9 +239,9 @@ describe.skipIf(process.platform === 'win32')(
         [() => {}, () => renameSync(folder, `${folder}-gone`)],
       )
       dirs.push(`${folder}-gone`)
-      expect(shown).toContain('working folder no longer exists')
+      expect(shown).toContain('working folder does not exist')
       expect(shown).not.toContain(FAKE_KEY)
-      expect(log).toContain('working folder no longer exists')
+      expect(log).toContain('working folder does not exist')
       expect(log).not.toContain(FAKE_KEY)
     })
   },
