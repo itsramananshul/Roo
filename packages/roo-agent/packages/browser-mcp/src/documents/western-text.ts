@@ -395,6 +395,7 @@ const WORD_END = new RegExp(
 
 interface Rule {
   isLetter: boolean
+  isPunctuation: boolean
   clear: RegExp
   possible?: RegExp
 }
@@ -415,6 +416,7 @@ for (const [characters, clear, possible] of RULES) {
     }
     RULE_OF[CHARACTERS.indexOf(character)] = {
       isLetter,
+      isPunctuation: PUNCTUATION.includes(character),
       clear: compile(clear),
       possible: possible && compile(possible),
     }
@@ -457,7 +459,7 @@ export function decodeWesternText(bytes: Uint8Array): string | null {
       }
       previousLetter = i
     }
-    if (PUNCTUATION.includes(text[i])) {
+    if (rule.isPunctuation) {
       needsQuote = true
       if (!isClear || i >= cutAt || !QUOTES.includes(text[i])) continue
       hasQuote = true
