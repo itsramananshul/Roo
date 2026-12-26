@@ -91,6 +91,24 @@ export function toolResultOutputToText(output: ToolResultOutput): string {
   }
 }
 
+/**
+ * Whether an output is the screenshot of OpenAI's own computer tool. Its
+ * adapter needs that shape for the reply to a computer call, so the picture
+ * sits in JSON instead of in a content part.
+ */
+function isComputerScreenshot(output: ToolResultOutput): boolean {
+  if (output.type !== 'json') return false
+  const { value } = output
+  if (!value || typeof value !== 'object' || !('output' in value)) return false
+  const screenshot = value.output
+  return (
+    !!screenshot &&
+    typeof screenshot === 'object' &&
+    'type' in screenshot &&
+    screenshot.type === 'computer_screenshot'
+  )
+}
+
 export function estimateToolResultOutput(output: ToolResultOutput): {
   chars: number
   images: number
@@ -101,6 +119,7 @@ export function estimateToolResultOutput(output: ToolResultOutput): {
       return { chars: textWeight(output.value), images: 0 }
     case 'json':
     case 'error-json':
+      if (isComputerScreenshot(output)) return { chars: 0, images: 1 }
       return {
         chars: textWeight(safeJsonStringify(output.value)),
         images: 0,
