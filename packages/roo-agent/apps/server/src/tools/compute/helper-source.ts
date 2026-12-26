@@ -227,9 +227,26 @@ def _functions_as_variables(text):
     return bare - applied
 
 
+_SIGNS = {'−': '-', '–': '-', '×': '*', '·': '*', '⋅': '*', '∙': '*', '÷': '/', '∕': '/', '⁄': '/',
+          '≤': '<=', '≥': '>=', '≠': '!=', 'π': ' pi '}
+
+
+# The signs of printed math, as in text copied from a web page or a PDF. Python
+# allows most of them in names, so sympy read 2x − 4 as a product of variables.
+def _plain_signs(text):
+    text = re.sub(r'√\s*(?=\()', ' sqrt', text)
+    text = re.sub(r'√\s*(\d+(?:\.\d+)?(?![\d.])|[^\W\d])(?![\w^⁰-⁹]|\s*\*\*)', r' sqrt(\1)', text)
+    if '√' in text:
+        raise UserError('unclear root in %s; write it with parentheses, such as √(2x)' % text.strip())
+    if re.search('[ʰ-ˣⁱ⁺-ⁿ]', text):
+        raise UserError('could not read the raised characters in %s; write powers with ^, such as x^2' % text.strip())
+    text = re.sub('[⁰¹²³⁴-⁹]+', lambda power: '**' + unicodedata.normalize('NFKC', power[0]), text)
+    return ''.join(_SIGNS.get(c, c) for c in text)
+
+
 def _parse(text, names=()):
     sympy, parse_expr, standard, implicit = _sympy()
-    text = text.strip()
+    text = _plain_signs(text).strip()
     if not text:
         raise UserError('empty expression')
     transformations = standard + (_split_names(names),) + implicit
@@ -264,6 +281,7 @@ def _split_equations(text):
 
 def _parse_relation(text, names=()):
     sympy = _sympy()[0]
+    text = _plain_signs(text)
     for op in ('<=', '>=', '!=', '==', '<', '>'):
         if op in text:
             left, right = text.split(op, 1)

@@ -485,6 +485,21 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect((await evaluate('masin(x)')).isError).toBe(true)
   }, 60_000)
 
+  it('reads the signs of printed math', async () => {
+    const evaluate = (expr: string) => firstLine({ action: 'evaluate', expr })
+    expect(
+      await firstLine({ action: 'solve', expr: '2x − 4 = 0', var: 'x' }),
+    ).toBe('x = 2')
+    expect(await firstLine({ action: 'solve', expr: 'x ≤ 3' })).toContain(
+      'x <= 3',
+    )
+    expect(await evaluate('5 − 3 × 4 ÷ 2')).toContain('-1 = ')
+    expect(await evaluate('2π')).toContain('2*pi = 6.28318')
+    expect(await evaluate('3² + √4')).toContain('11 = ')
+    expect(await evaluate('√2x')).toContain('unclear root')
+    expect(await evaluate('e²ˣ')).toContain('raised characters')
+  }, 60_000)
+
   it('says how it read a word, and that I is the imaginary unit', async () => {
     const word = await runMath(
       { action: 'diff', expr: 'rate*t', var: 't' },
