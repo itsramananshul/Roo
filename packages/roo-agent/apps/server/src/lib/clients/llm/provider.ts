@@ -25,6 +25,7 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from './mock-language-model'
+import { normalizeProviderAddress } from './provider-address'
 import type { ResolvedLLMConfig } from './types'
 
 type ProviderFactory = (config: ResolvedLLMConfig) => LanguageModel
@@ -202,5 +203,8 @@ export function createLLMProvider(config: ResolvedLLMConfig): LanguageModel {
   }
   const factory = PROVIDER_FACTORIES[config.provider]
   if (!factory) throw new Error(`Unknown provider: ${config.provider}`)
-  return factory({ ...config, headers: resolveProviderHeaders(config.headers) })
+  return factory({
+    ...normalizeProviderAddress(config),
+    headers: resolveProviderHeaders(config.headers),
+  })
 }
