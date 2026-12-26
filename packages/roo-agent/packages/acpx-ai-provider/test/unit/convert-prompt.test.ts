@@ -174,6 +174,58 @@ describe('tool-result output formatting', () => {
       'Tool: [Tool result (t1): see this: <media:image/png>]',
     )
   })
+
+  // Each agent has its own shape for a picture in a tool result.
+  const PICTURE = 'iVBORw0KGgo'
+  const RESULTS_WITH_A_PICTURE = {
+    'Claude Code': [
+      { type: 'text', text: 'Saved' },
+      {
+        type: 'image',
+        source: { type: 'base64', media_type: 'image/png', data: PICTURE },
+      },
+    ],
+    MCP: {
+      content: [
+        { type: 'text', text: 'Saved' },
+        { type: 'image', data: PICTURE, mimeType: 'image/png' },
+      ],
+    },
+    'data URL': {
+      text: 'Saved',
+      imageUrl: `data:image/png;base64,${PICTURE}`,
+    },
+  }
+
+  for (const [shape, value] of Object.entries(RESULTS_WITH_A_PICTURE)) {
+    test(`a picture in a result is only named (${shape})`, () => {
+      const json = JSON.stringify(value)
+      for (const output of [
+        { type: 'json', value },
+        { type: 'error-json', value },
+        { type: 'text', value: json },
+        { type: 'error-text', value: json },
+      ] as LanguageModelV2ToolResultOutput[]) {
+        const { text, attachments } = toolResult(output)
+        expect(text).toContain('Saved')
+        expect(text).toContain('<media:image/png>')
+        expect(text).not.toContain(PICTURE)
+        expect(attachments).toEqual([])
+      }
+    })
+  }
+
+  test('JSON text without a picture is rendered verbatim', () => {
+    const value = '{ "id": 12345678901234567890,\n  "data": "plain" }'
+    expect(toolResult({ type: 'text', value }).text).toBe(
+      `Tool: [Tool result (t1): ${value}]`,
+    )
+  })
+
+  test('data with a text type is kept', () => {
+    const value = { mimeType: 'text/plain', data: 'the notes' }
+    expect(toolResult({ type: 'json', value }).text).toContain('the notes')
+  })
 })
 
 describe('file attachments', () => {

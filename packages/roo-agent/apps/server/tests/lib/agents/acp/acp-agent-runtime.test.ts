@@ -23,7 +23,7 @@ import type {
   AcpSessionRecord,
 } from 'acpx/runtime'
 import { createFileSessionStore } from 'acpx/runtime'
-import type { UIMessage, UIMessageChunk } from 'ai'
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import { accessModeSection } from '../../../../src/agent/access-mode-rules'
 import { ChatService } from '../../../../src/api/services/chat-service'
 import {
@@ -1126,6 +1126,68 @@ describe('AcpAgentRuntime', () => {
     expect(fixture.acpRuntime.closeCalls).toEqual([
       { reason: 'policy-change', discardPersistentState: false },
     ])
+  })
+
+  it('leaves screenshots out of the history a replacement session gets', async () => {
+    const picture = 'iVBORw0KGgo'.repeat(1000)
+    const acpRuntime = new RecordingAcpRuntime({
+      turns: [
+        [
+          {
+            type: 'tool_call',
+            tag: 'tool_call_update',
+            toolCallId: 'shot',
+            title: 'mcp__roo__screenshot',
+            status: 'completed',
+            text: 'mcp__roo__screenshot (completed)',
+            rawOutput: [
+              { type: 'text', text: 'Screenshot of page 1' },
+              {
+                type: 'image',
+                source: {
+                  type: 'base64',
+                  media_type: 'image/png',
+                  data: picture,
+                },
+              },
+            ],
+          },
+          { type: 'text_delta', text: 'first answer', stream: 'output' },
+        ],
+      ],
+    })
+    const fixture = await runtimeFixture({ runtime: acpRuntime })
+    const request = {
+      agent: fixture.agent,
+      conversationId: 'conversation-screenshots',
+      browserToolLeaseToken: BROWSER_TOOL_LEASE_TOKEN,
+      readOnly: false,
+      messages: [textMessage('user-1', 'user', 'take a screenshot')],
+    }
+    let reply: UIMessage | undefined
+    for await (const message of readUIMessageStream({
+      stream: await fixture.runtime.stream(request),
+    }))
+      reply = message
+    if (!reply) throw new Error('No reply')
+
+    await collect(
+      await fixture.runtime.stream({
+        ...request,
+        agent: { ...fixture.agent, workingDirectory: '/other/workspace' },
+        messages: [
+          ...request.messages,
+          reply,
+          textMessage('user-2', 'user', 'go on'),
+        ],
+      }),
+    )
+
+    const text = acpRuntime.startTurnCalls[1]?.text
+    expect(text).toContain('Screenshot of page 1')
+    expect(text).toContain('first answer')
+    expect(text).toContain('go on')
+    expect(text).not.toContain(picture)
   })
 })
 
