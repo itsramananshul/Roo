@@ -1,8 +1,8 @@
 import { waitForLoad } from '@roo/browser-core/core/navigation'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { formatDialogNote, pageUiOf, raceDialog } from '../tools/page-ui-notes'
 import { selectInControl } from '../tools/select-widget'
-import type { CachedAction } from './cached-action'
 import { captureLocator, type LocatorBundle, liveIdentity } from './locator'
 import type { LocateStrategy, ReplayDriver } from './replay'
 import { LIVE_ROW_FN, type LiveRow, rowTargetsExpression } from './row'
@@ -152,8 +152,9 @@ export function createCdpReplayDriver(
         identity,
       )
     },
-    async perform(action: CachedAction, backendNodeId?: number) {
+    async perform(action, backendNodeId, onInput) {
       const id = backendNodeId as number
+      onInput?.()
       switch (action.kind) {
         case 'navigate':
           await session
@@ -211,5 +212,11 @@ export function createCdpReplayDriver(
       })
     },
     pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    async untilDialog(work) {
+      const race = await raceDialog(pageUiOf(session), pageId, work)
+      return race.kind === 'dialog'
+        ? { dialog: formatDialogNote(race.dialog) }
+        : { value: race.value }
+    },
   }
 }

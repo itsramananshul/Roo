@@ -18,6 +18,7 @@ import { type LiveRow, MAX_ROW_TARGETS, rowLabel } from './row'
  *     miss:   ask `heal` once for the target           -> "healed"
  *             (the entry is rewritten with the healed locator)
  *     no heal available: stop at this step             -> the model takes over
+ *   a dialog opens at any moment: stop, and say whether the step was done
  *
  * The engine talks to the page only through ReplayDriver, so the same code
  * runs against CDP (cdp-driver.ts) and against the fake page in its tests.
@@ -39,7 +40,11 @@ export interface ReplayStepReport {
   via?: LocatedVia
 }
 
-export type ReplayStopReason = 'needs_model' | 'needs_value' | 'failed'
+export type ReplayStopReason =
+  | 'needs_model'
+  | 'needs_value'
+  | 'failed'
+  | 'dialog'
 
 export interface ReplayOutcome {
   steps: ReplayStepReport[]
@@ -49,6 +54,8 @@ export interface ReplayOutcome {
     reason: ReplayStopReason
     detail: string
     action: CachedAction
+    /** For a dialog: the step was already done when it opened. */
+    done?: boolean
   }
 }
 
@@ -69,8 +76,15 @@ export interface ReplayDriver {
   ): Promise<LiveRow>
   /** Elements like the recorded one in rows that say the recorded text. */
   rowTargets(bundle: LocatorBundle): Promise<{ id: number; row: number }[]>
-  /** Performs the action, on `backendNodeId` for targeted kinds. */
-  perform(action: CachedAction, backendNodeId?: number): Promise<void>
+  /**
+   * Performs the action, on `backendNodeId` for targeted kinds. Calls `onInput`
+   * right before it does something to the page; when that throws, nothing is done.
+   */
+  perform(
+    action: CachedAction,
+    backendNodeId?: number,
+    onInput?: () => void,
+  ): Promise<void>
   /** A fresh bundle for an element found by a fallback strategy. */
   capture(
     backendNodeId: number,
@@ -80,6 +94,13 @@ export interface ReplayDriver {
   settle(): Promise<void>
   /** Waits between attempts to find a target that has not rendered yet. */
   pause(ms: number): Promise<void>
+  /**
+   * Runs `work`, but returns as soon as the page has a JavaScript dialog open,
+   * with a description of it. The page answers nothing until then.
+   */
+  untilDialog?<T>(
+    work: () => Promise<T>,
+  ): Promise<{ value: T } | { dialog: string }>
 }
 
 export interface HealedTarget {
@@ -316,14 +337,28 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** Where a replay is, for when a dialog ends it from outside. */
+interface ReplayRun {
+  steps: ReplayStepReport[]
+  index: number
+  /** The current step's input went to the page. */
+  acted: boolean
+  /** The replay has returned; what still runs must not touch the page. */
+  ended: boolean
+}
+
 /** Performs one step and waits for the page to settle; returns the error text on failure. */
 async function performStep(
   driver: ReplayDriver,
+  run: ReplayRun,
   action: CachedAction,
   backendNodeId?: number,
 ): Promise<string | undefined> {
   try {
-    await driver.perform(action, backendNodeId)
+    await driver.perform(action, backendNodeId, () => {
+      if (run.ended) throw new Error('the replay has ended')
+      run.acted = true
+    })
     await driver.settle()
     return undefined
   } catch (error) {
@@ -334,6 +369,7 @@ async function performStep(
 /** Performs a step on the element it was matched to; says why when it did not. */
 async function actOnRow(
   driver: ReplayDriver,
+  run: ReplayRun,
   action: CachedAction,
   backendNodeId: number,
   risky: boolean,
@@ -343,7 +379,7 @@ async function actOnRow(
       ? await rowChanged(driver, action.locator, backendNodeId)
       : undefined
   if (changed) return { reason: 'needs_model', detail: changed }
-  const failed = await performStep(driver, action, backendNodeId)
+  const failed = await performStep(driver, run, action, backendNodeId)
   return failed ? { reason: 'failed', detail: failed } : undefined
 }
 
@@ -392,8 +428,34 @@ export async function replayActions(
   driver: ReplayDriver,
   options: ReplayOptions = {},
 ): Promise<ReplayOutcome> {
-  const steps: ReplayStepReport[] = []
-  const start = Math.max(0, options.startAt ?? 0)
+  const index = Math.max(0, options.startAt ?? 0)
+  const run: ReplayRun = { steps: [], index, acted: false, ended: false }
+  const work = () => replaySteps(actions, driver, options, run)
+  const result = driver.untilDialog
+    ? await driver.untilDialog(work)
+    : { value: await work() }
+  if ('value' in result) return result.value
+  run.ended = true
+  return {
+    steps: [...run.steps],
+    completed: false,
+    stoppedAt: {
+      index: run.index,
+      reason: 'dialog',
+      detail: result.dialog,
+      action: actions[run.index] as CachedAction,
+      done: run.acted,
+    },
+  }
+}
+
+async function replaySteps(
+  actions: readonly CachedAction[],
+  driver: ReplayDriver,
+  options: ReplayOptions,
+  run: ReplayRun,
+): Promise<ReplayOutcome> {
+  const { steps } = run
   const stop = (
     index: number,
     reason: ReplayStopReason,
@@ -409,7 +471,10 @@ export async function replayActions(
     },
   })
 
-  for (let index = start; index < actions.length; index++) {
+  for (let index = run.index; index < actions.length; index++) {
+    if (run.ended) return { steps, completed: false }
+    run.index = index
+    run.acted = false
     const action = actions[index] as CachedAction
     const label = describeAction(action)
     if (lacksValue(action)) {
@@ -421,7 +486,7 @@ export async function replayActions(
     }
 
     if (!TARGETED_KINDS.has(action.kind)) {
-      const failed = await performStep(driver, action)
+      const failed = await performStep(driver, run, action)
       if (failed) return stop(index, 'failed', failed)
       steps.push({ index, label, status: 'hit' })
       continue
@@ -451,7 +516,13 @@ export async function replayActions(
               // nothing says that this row is.
               .then((fresh) => ({ ...fresh, row: action.locator?.row }))
               .catch(() => undefined)
-      const failed = await actOnRow(driver, action, found.backendNodeId, risky)
+      const failed = await actOnRow(
+        driver,
+        run,
+        action,
+        found.backendNodeId,
+        risky,
+      )
       if (failed) return stop(index, failed.reason, failed.detail)
       steps.push({ index, label, status: 'hit', via: found.via })
       if (refreshed) {
@@ -469,7 +540,12 @@ export async function replayActions(
       : undefined
     if (!healed) return stop(index, 'needs_model', found.reason)
     const rewritten: CachedAction = { ...action, locator: healed.locator }
-    const failed = await performStep(driver, rewritten, healed.backendNodeId)
+    const failed = await performStep(
+      driver,
+      run,
+      rewritten,
+      healed.backendNodeId,
+    )
     if (failed) return stop(index, 'failed', failed)
     steps.push({ index, label: describeAction(rewritten), status: 'healed' })
     await options.onUpdate?.(index, rewritten, 'healed')
