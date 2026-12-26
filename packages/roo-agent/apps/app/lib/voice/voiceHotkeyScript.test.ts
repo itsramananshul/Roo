@@ -37,7 +37,7 @@ const input = (type: string, init: Record<string, unknown> = {}) =>
   )
 
 it('tells the panel when the pointer shows a lost release', async () => {
-  const script = (await import('./voice-hotkey.content'))
+  const script = (await import('@/entrypoints/voice-hotkey.content'))
     .default as unknown as { main: () => Promise<void> }
   await script.main()
 
