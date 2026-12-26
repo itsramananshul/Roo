@@ -2041,7 +2041,12 @@ export class ChatService {
 
   private getMemory(): Pick<MemoryService, 'retrieve' | 'learn'> {
     this.memoryService ??=
-      this.deps.memory ?? new MemoryService({ rooId: this.deps.rooId })
+      this.deps.memory ??
+      new MemoryService({
+        rooId: this.deps.rooId,
+        conversationExists: async (id) =>
+          (await this.conversationExists(id)) !== false,
+      })
     return this.memoryService
   }
 
