@@ -17,13 +17,16 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Hono } from 'hono'
 import type { Env } from '../types'
 import { requireTrustedAppOrigin } from '../utils/request-auth'
-import { createAskUserRoutes } from './ask-user'
+import { type AskUserRouteDeps, createAskUserRoutes } from './ask-user'
 import { createBrowsingMemoryRoutes } from './browsing-memory'
 
 // biome-ignore lint/suspicious/noExplicitAny: any schema; only the env is constrained.
 export function mountRecallAndAskUserRoutes<T extends Hono<Env, any, any>>(
   app: T,
-  deps: { browserSession?: BrowserSession | null },
+  deps: {
+    browserSession?: BrowserSession | null
+    scheduledRunOf?: AskUserRouteDeps['scheduledRunOf']
+  },
 ): T {
   app.use('/browsing-memory/*', requireTrustedAppOrigin())
   app.use('/ask-user/*', requireTrustedAppOrigin())
@@ -31,6 +34,9 @@ export function mountRecallAndAskUserRoutes<T extends Hono<Env, any, any>>(
     '/browsing-memory',
     createBrowsingMemoryRoutes({ browserSession: deps.browserSession }),
   )
-  app.route('/ask-user', createAskUserRoutes())
+  app.route(
+    '/ask-user',
+    createAskUserRoutes({ scheduledRunOf: deps.scheduledRunOf }),
+  )
   return app
 }

@@ -2232,8 +2232,8 @@ export class ChatService {
     this.conversationRuns.releasePanelTab(tabId)
   }
 
-  async stop(conversationId: string): Promise<boolean> {
-    const stopped = await this.conversationRuns.stop(conversationId)
+  async stop(conversationId: string, error?: string): Promise<boolean> {
+    const stopped = await this.conversationRuns.stop(conversationId, error)
     // Stop is an explicit "not now": an active goal must not silently resume
     // on the next, possibly unrelated, message. It waits to be resumed.
     if (stopped) pauseGoal(conversationId)

@@ -47,6 +47,16 @@ export function questionsForConversation(
     .sort((a, b) => a.createdAt - b.createdAt)
 }
 
+/** The questions a scheduled run waits on, for its result. Oldest first. */
+export function questionsOfScheduledRun(
+  requests: readonly AskUserRequest[],
+  runId: string,
+): AskUserRequest[] {
+  return requests
+    .filter((request) => request.scheduledRunId === runId)
+    .sort((a, b) => a.createdAt - b.createdAt)
+}
+
 /**
  * Turns a button press (plus the typed text) into the body the server
  * expects, or an error to show on the card. Mirrors the server's

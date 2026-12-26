@@ -11,3 +11,11 @@
  */
 export const STOPPED_TOOL_ERROR_TEXT =
   'Stopped by the user before this tool finished.'
+
+/**
+ * Why the server ended a scheduled run whose question stayed open too long.
+ * It becomes the run's saved result, and the app matches on it: asking again
+ * at once would not help, so such a run is not retried.
+ */
+export const NOBODY_ANSWERED_TEXT =
+  'Nobody answered the task’s question within 24 hours, so the run was ended.'
