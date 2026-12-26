@@ -222,6 +222,19 @@ function fixture(options: {
     }),
   })
   const service = new ChatService({
+    conversationStore: {
+      get: async () => null,
+      getAccessMode: async () => undefined,
+      setAccessMode: async () => false,
+      save: async () => {},
+    } as never,
+    runStates: {
+      get: async () => undefined,
+      begin: async () => {},
+      updateProgress: async () => {},
+      finish: async () => {},
+      delete: async () => {},
+    } as never,
     sessionStore: {
       get: () => session,
       set: () => {},

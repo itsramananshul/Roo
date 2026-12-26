@@ -399,6 +399,12 @@ export class ChatService {
    * in an outdated mode. It is the only copy for an incognito conversation.
    */
   private readonly accessModes = new Map<string, ChatAccessMode>()
+  /**
+   * Conversations whose saved mode could not be read, with the mode their last
+   * message brought. Until it is read, or the user picks one, `accessModes`
+   * holds at most a strict stand-in, which is never saved as the chat's own.
+   */
+  private readonly unreadModes = new Map<string, ChatAccessMode | undefined>()
   /** Moves a live run into a changed access mode (createTurnStream). */
   private readonly accessModeChanges = new Map<string, () => void>()
 
@@ -486,25 +492,52 @@ export class ChatService {
 
   /**
    * The mode a conversation's next step runs in: null when it has none saved
-   * (a chat from an older version), undefined when it is unknown here.
+   * (a chat from an older version), undefined when the conversation is unknown
+   * here, and UNREADABLE_MODE when what is saved could not be read.
    */
-  async getAccessMode(
-    conversationId: string,
-  ): Promise<ChatAccessMode | null | undefined> {
-    return (
-      this.accessModes.get(conversationId) ??
-      (await this.savedAccessMode(conversationId))
-    )
+  async getAccessMode(conversationId: string): Promise<SavedAccessMode> {
+    const known = this.ownAccessMode(conversationId)
+    if (known) return known
+    const saved = await this.savedAccessMode(conversationId)
+    // Picked, or brought by a message, meanwhile.
+    const newer = this.ownAccessMode(conversationId)
+    if (newer) return newer
+    if (saved !== UNREADABLE_MODE) {
+      this.dropStandIn(conversationId)
+    } else if (!this.unreadModes.has(conversationId)) {
+      this.unreadModes.set(conversationId, undefined)
+    }
+    return saved
+  }
+
+  /** The mode this process knows a conversation to have, not a stand-in. */
+  private ownAccessMode(conversationId: string): ChatAccessMode | undefined {
+    return this.unreadModes.has(conversationId)
+      ? undefined
+      : this.accessModes.get(conversationId)
+  }
+
+  /** Forgets a stand-in once the mode can be read, unless a run works in it. */
+  private dropStandIn(conversationId: string): void {
+    if (
+      !this.unreadModes.has(conversationId) ||
+      this.conversationRuns.getSnapshot(conversationId)?.status === 'running'
+    ) {
+      return
+    }
+    this.unreadModes.delete(conversationId)
+    this.accessModes.delete(conversationId)
   }
 
   /**
    * The mode on disk, for a conversation this process has not worked in yet.
    * A run that a restart interrupted has its own record of it, which is all
-   * there is until its first step is saved; the narrower one counts.
+   * there is until its first step is saved; the narrower one counts, so both
+   * have to be read.
    */
   private async savedAccessMode(
     conversationId: string,
-  ): Promise<ChatAccessMode | null | undefined> {
+  ): Promise<SavedAccessMode> {
     const read = async <T>(from: () => Promise<T>) => {
       try {
         return await from()
@@ -513,15 +546,17 @@ export class ChatService {
           conversationId,
           error: error instanceof Error ? error.message : String(error),
         })
-        return undefined
+        return UNREADABLE_MODE
       }
     }
     const saved = await read(() =>
       this.getConversationStore().getAccessMode(conversationId),
     )
-    const interrupted = recordedAccessMode(
-      await read(() => this.getRunStates().get(conversationId)),
-    )
+    const record = await read(() => this.getRunStates().get(conversationId))
+    if (saved === UNREADABLE_MODE || record === UNREADABLE_MODE) {
+      return UNREADABLE_MODE
+    }
+    const interrupted = recordedAccessMode(record)
     return saved && interrupted
       ? narrowerAccessMode(saved, interrupted)
       : (interrupted ?? saved)
@@ -530,14 +565,29 @@ export class ChatService {
   /** Settles the mode of the run a message starts, and saves it at once. */
   private admitAccessMode(
     request: HydratedChatRequest,
-    savedMode: ChatAccessMode | null | undefined,
+    savedMode: SavedAccessMode,
   ): void {
     const { conversationId } = request
     const sent = request.accessMode ?? 'full'
+    const wasUnread = this.unreadModes.has(conversationId)
     // Read again: a pick may have arrived since `savedMode` was read.
-    const known = this.accessModes.get(conversationId) ?? savedMode
-    const mode = known ? narrowerAccessMode(known, sent) : sent
+    const known = this.ownAccessMode(conversationId) ?? savedMode
+    // A scheduled run is a chat of its own, with no earlier mode to respect,
+    // and nobody is there to be asked.
+    if (known === UNREADABLE_MODE && !request.isScheduledTask) {
+      this.standInForMode(conversationId, sent)
+      return
+    }
+    const own = known === UNREADABLE_MODE ? undefined : known
+    const mode = own ? narrowerAccessMode(own, sent) : sent
     this.accessModes.set(conversationId, mode)
+    if (wasUnread && own && mode !== own) {
+      // The view could not read the mode either, so what it sent may be a
+      // guess: the run keeps to it, the chat keeps its own.
+      this.unreadModes.set(conversationId, sent)
+      return
+    }
+    this.unreadModes.delete(conversationId)
     if (mode === savedMode || !shouldPersist(request)) return
     // Not left to the run's first save: a run that ends before it would leave
     // the chat with the wider mode it had.
@@ -553,6 +603,15 @@ export class ChatService {
       )
   }
 
+  /** Has a conversation ask before it acts while its mode is not known. */
+  private standInForMode(
+    conversationId: string,
+    sent: ChatAccessMode | undefined,
+  ): void {
+    this.unreadModes.set(conversationId, sent)
+    this.accessModes.set(conversationId, 'manual')
+  }
+
   /**
    * The user picked a conversation's access mode. A live run goes on in it
    * from its next step. False when the conversation is unknown (nothing was
@@ -566,6 +625,7 @@ export class ChatService {
     // Before any write, so a slow or failing disk cannot delay the change, and
     // a run being resumed right now starts in it.
     this.accessModes.set(conversationId, accessMode)
+    this.unreadModes.delete(conversationId)
     // The tool call under way finishes in the turn it began in, so it hears of
     // the change through its lease.
     for (const lease of [
@@ -2663,6 +2723,7 @@ export class ChatService {
     this.answering.delete(conversationId)
     this.stoppedMessages.delete(conversationId)
     this.accessModes.delete(conversationId)
+    this.unreadModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     // A deleted conversation must not be resumed after a restart.
     await this.getRunStates()
@@ -3012,6 +3073,10 @@ export class ChatService {
         userRequest: resumption?.userRequest ?? asked.text,
         request: {
           ...sanitizeRunRequest(request),
+          // Not the stand-in, or a resume would take it for the chat's mode.
+          ...(this.unreadModes.has(request.conversationId) && {
+            accessMode: this.unreadModes.get(request.conversationId),
+          }),
           // What a resume looks for in the saved history is the user's message.
           messageId: resumption?.requestId ?? asked.id,
           ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
@@ -3438,10 +3503,14 @@ export class ChatService {
         // Nothing may wait between this check and the start of the run: a pick
         // made while runs are being resumed is newer than what was saved.
         if (!this.accessModes.has(record.conversationId)) {
-          this.accessModes.set(
-            record.conversationId,
-            mode ?? request.accessMode ?? 'full',
-          )
+          if (mode === UNREADABLE_MODE) {
+            this.standInForMode(record.conversationId, request.accessMode)
+          } else {
+            this.accessModes.set(
+              record.conversationId,
+              mode ?? request.accessMode ?? 'full',
+            )
+          }
         }
         await this.startRun(request, undefined, {
           resumeCount: resumesInARow(record),
@@ -3753,7 +3822,10 @@ export class ChatService {
         ...input,
         messages,
         ...(removed && { removes: [...removed] }),
-        accessMode: this.accessModes.get(input.id) ?? input.accessMode,
+        // A mode that could not be read stays as it is.
+        accessMode: this.unreadModes.has(input.id)
+          ? undefined
+          : (this.accessModes.get(input.id) ?? input.accessMode),
       })
       if (this.removedMessages.get(input.id) === removed) {
         this.removedMessages.delete(input.id)
@@ -4043,6 +4115,15 @@ function unreadableChatError(): ChatRequestError {
     error.message,
   )
 }
+
+/** The mode of a chat whose record could not be read: not known, not none. */
+export const UNREADABLE_MODE = 'unreadable'
+
+type SavedAccessMode =
+  | ChatAccessMode
+  | null
+  | undefined
+  | typeof UNREADABLE_MODE
 
 /** Before a read or save that failed is tried again. */
 const SHORT_WAITS_MS = [10, 100]

@@ -171,7 +171,18 @@ function openChat(urls: string[] = []) {
   cleanups.push(() => sessions.delete(conversationId))
   const service = new ChatService({
     sessionStore: sessions,
-    conversationStore: { get: async () => null, save: async () => {} } as never,
+    conversationStore: {
+      get: async () => null,
+      getAccessMode: async () => undefined,
+      save: async () => {},
+    } as never,
+    runStates: {
+      get: async () => undefined,
+      begin: async () => {},
+      updateProgress: async () => {},
+      finish: async () => {},
+      delete: async () => {},
+    } as never,
     browser: {
       resolveTabIds: mock(
         async (ids: number[]) => new Map(ids.map((id) => [id, id])),
