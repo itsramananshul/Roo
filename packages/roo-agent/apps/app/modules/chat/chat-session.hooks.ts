@@ -1772,6 +1772,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     releasePanelTab(previousConversationId)
   }
 
+  const resetConversationRef = useRef(resetConversation)
+  useEffect(() => {
+    resetConversationRef.current = resetConversation
+  })
+
+  /**
+   * Starts a new chat if this view still shows a conversation that was just
+   * deleted. Left open, it would come back with only the messages sent next.
+   * The delete may be answered long after it was asked for, when the user has
+   * opened another conversation, so this looks at what is shown now.
+   */
+  const leaveDeletedConversation = (id: string) => {
+    if (openingConversationRef.current !== undefined) return
+    if (conversationIdRef.current === id) resetConversationRef.current()
+  }
+
   return {
     accessMode,
     setAccessMode,
@@ -1804,6 +1820,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     handleSelectProvider,
     getActionForMessage,
     resetConversation,
+    leaveDeletedConversation,
     steerMessage,
     reviseSteerMessage,
     pendingSteers,

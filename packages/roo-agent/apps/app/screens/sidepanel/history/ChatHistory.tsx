@@ -1,4 +1,5 @@
 import { type FC, useMemo } from 'react'
+import { toast } from 'sonner'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
 import { useChatTargetSelection } from '@/modules/chat/use-chat-target-selection'
@@ -25,9 +26,16 @@ export const ChatHistory: FC = () => {
   } = useServerConversations()
   const { data: runningConversationIds = [] } = useRunningConversations()
   const { chatTargets } = useChatTargetSelection()
-  const deleteConversation = useDeleteServerConversation()
-  const { conversationId: activeConversationId, openConversation } =
-    useChatSessionContext()
+  const {
+    conversationId: activeConversationId,
+    openConversation,
+    leaveDeletedConversation,
+  } = useChatSessionContext()
+
+  const deleteConversation = useDeleteServerConversation({
+    onDeleted: leaveDeletedConversation,
+    onFailed: () => toast.error('Couldn’t delete this conversation.'),
+  })
 
   const conversations = useMemo<HistoryConversation[]>(
     () =>
