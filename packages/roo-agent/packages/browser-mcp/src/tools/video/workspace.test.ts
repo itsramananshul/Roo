@@ -100,6 +100,9 @@ function browser(input: { shown: boolean; failNewPage?: boolean }) {
         log.push(`close ${pageId}`)
       },
     },
+    runFirstInCrossOriginFrames: async (pageId: number, source: string) => {
+      log.push(`frames ${pageId} ${source === MUTE_MEDIA_SCRIPT}`)
+    },
   } as unknown as BrowserSession
   const ctx: ToolContext = { session }
   return { ctx, log, userTab: pageSession(1) }
@@ -121,9 +124,10 @@ describe('VideoWorkspace', () => {
     // The copy's own element, not the user's (paused at 0 there).
     expect(target.item.currentTime).toBe(0)
     // Opened blank, muted before any page script, then navigated.
-    expect(log.slice(0, 3)).toEqual([
+    expect(log.slice(0, 4)).toEqual([
       'new about:blank background=true',
       'script 7 true',
+      'frames 7 true',
       'navigate 7 https://example.com/watch',
     ])
     // One copy per call.

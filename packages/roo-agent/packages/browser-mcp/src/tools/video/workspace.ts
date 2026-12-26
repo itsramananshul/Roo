@@ -137,6 +137,8 @@ export async function openMutedTab(
     await session.Page.addScriptToEvaluateOnNewDocument({
       source: MUTE_MEDIA_SCRIPT,
     })
+    // An embedded player from another site is not reached by the line above.
+    await ctx.session.runFirstInCrossOriginFrames(pageId, MUTE_MEDIA_SCRIPT)
     const navigation = await session.Page.navigate({ url })
     if (navigation.errorText) {
       throw new Error(`the page did not open again (${navigation.errorText})`)
