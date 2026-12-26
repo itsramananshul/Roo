@@ -429,7 +429,7 @@ export class OAuthTokenManager {
   private async executeRefresh(
     provider: string,
     tokens: StoredOAuthTokens,
-  ): Promise<StoredOAuthTokens> {
+  ): Promise<StoredOAuthTokens | null> {
     if (!tokens.refreshToken) {
       this.store.deleteTokens(this.rooId, provider)
       throw new Error(
@@ -453,6 +453,12 @@ export class OAuthTokenManager {
         refresh_token: tokens.refreshToken,
       }),
     })
+    const body = await response.text()
+
+    // The user may have signed in again or disconnected meanwhile. This answer
+    // is about the old sign-in, so it must not replace or bring back anything.
+    const current = this.store.getTokens(this.rooId, provider)
+    if (current?.accessToken !== tokens.accessToken) return current
 
     if (!response.ok) {
       logger.error('OAuth token refresh failed', {
@@ -462,7 +468,7 @@ export class OAuthTokenManager {
       const providerName = providerConfig.name
       // Only the provider saying so ends the saved sign-in. A busy server, a
       // firewall's block page or a timeout says nothing about it.
-      if (!rejectsRefreshToken(response.status, await response.text())) {
+      if (!rejectsRefreshToken(response.status, body)) {
         throw new Error(
           `${providerName} could not renew the sign-in right now (status ${response.status}). Try again in a moment. If this keeps happening, sign in to ${providerName} again.`,
         )
@@ -471,7 +477,7 @@ export class OAuthTokenManager {
       throw new Error(`${providerName} session expired. Please re-login.`)
     }
 
-    const data = (await response.json()) as OAuthTokenResponse
+    const data = JSON.parse(body) as OAuthTokenResponse
     const { accountId, email } = parseAccessTokenClaims(data.access_token)
 
     const refreshed: StoredOAuthTokens = {
