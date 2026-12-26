@@ -96,7 +96,7 @@ export function createProviderRoutes(deps: ProviderRouteDeps = {}) {
         responseTime: result.responseTime,
       })
 
-      return c.json(result, result.success ? 200 : 400)
+      return c.json(result, result.success || result.waiting ? 200 : 400)
     },
   )
 }
