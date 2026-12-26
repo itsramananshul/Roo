@@ -1,4 +1,5 @@
 import type { AXNode } from '@roo/browser-core/core/snapshot/ax-types'
+import type { RefEntry } from '@roo/browser-core/core/snapshot/refs'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 
 /**
@@ -100,6 +101,16 @@ export function matchesIdentity(
   if (bundle.role && live.role && bundle.role !== live.role) return false
   if (!bundle.name) return true
   return normalize(bundle.name) === normalize(live.name)
+}
+
+/**
+ * The identity of a snapshot ref. A name that Roo took from the element's text
+ * is left out: a replay compares with the accessible name, which is empty then.
+ */
+export function refIdentity(
+  entry: Pick<RefEntry, 'role' | 'name' | 'nameFromText'>,
+): { role: string; name: string } {
+  return { role: entry.role, name: entry.nameFromText ? '' : entry.name }
 }
 
 /** One-line human description of the target, for steps and errors. */

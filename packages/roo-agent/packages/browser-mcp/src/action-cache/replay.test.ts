@@ -9,6 +9,7 @@ import {
   LOCATOR_FN,
   type LocatorBundle,
   matchesIdentity,
+  refIdentity,
   urlMatches,
   urlPatternOf,
 } from './locator'
@@ -134,6 +135,16 @@ describe('cache key', () => {
 })
 
 describe('locator helpers', () => {
+  it('records no name for a ref named after its text, so a replay still matches', () => {
+    const recorded = refIdentity({
+      role: 'generic',
+      name: 'Archive',
+      nameFromText: true,
+    })
+    expect(matchesIdentity(recorded, { role: 'generic', name: '' })).toBe(true)
+    expect(refIdentity({ role: 'button', name: 'Save' }).name).toBe('Save')
+  })
+
   it('turns ids in a URL into wildcards and matches other records', () => {
     expect(urlPatternOf('https://x.test/orders/8812/edit?tab=1#a')).toBe(
       'https://x.test/orders/*/edit',
