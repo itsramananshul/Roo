@@ -32,6 +32,7 @@ import {
 import { lineParts } from './fill-line-parts'
 import { mayGoOn } from './fill-number-signs'
 import { type NumberStyle, numberStyleOf } from './fill-numbers'
+import { askedConcept } from './fill-questions'
 import {
   type About,
   aboutOf,
@@ -465,6 +466,8 @@ export function factsFromText(text: string): Fact[] {
 export function factConcept(key: string): Concept | undefined {
   const auto = conceptFromAutocomplete(key)
   if (auto && /^[a-z0-9-]+$/.test(key.trim())) return auto
+  // "Years at current address: 5" is no address.
+  if (askedConcept(key) === 'other') return undefined
   const leaf = conceptFromText(key.split('.').pop() ?? key)?.concept
   const whole = conceptFromText(key.replace(/\./g, ' '))?.concept
   // "company.name" is the company's name.
@@ -743,7 +746,8 @@ export function fieldConcept(field: FormField): FieldConcept | undefined {
   ]
   for (const [text, weight, via] of sources) {
     if (!text) continue
-    const hit = conceptFromText(text)
+    const hit = via === 'label' ? askedConcept(text) : conceptFromText(text)
+    if (hit === 'other') return undefined
     if (hit) {
       return {
         concept: hit.concept,
@@ -823,13 +827,16 @@ function findFact(
   const candidates = facts.filter((fact) =>
     sameSubject(about, aboutOf(fact.key, true), concept !== undefined),
   )
+  const otherQuestion = !concept && askedConcept(field.label) === 'other'
   // "Name" can ask for a person's or a company's name; so can "company.name".
   const otherDetail = (fact: Fact) => {
     const kinds = [concept?.concept, factConcept(fact.key)]
     return (
       (kinds.includes('name') && kinds.includes('organization')) ||
       // A box for the area code may sit behind the label "Phone".
-      (isPhonePart(kinds[0]) && kinds[1] === 'tel')
+      (isPhonePart(kinds[0]) && kinds[1] === 'tel') ||
+      // The address does not answer "Years at current address".
+      (otherQuestion && kinds[1] !== undefined)
     )
   }
   const direct =
@@ -880,6 +887,7 @@ function findFact(
   // Loose: every word of a short fact key appears in the field label.
   const label = ` ${labels[0] ?? ''} `
   const loose = candidates.find((fact) => {
+    if (otherDetail(fact)) return false
     const words = normalizeLabel(fact.key)
       .split(' ')
       .filter((word) => word.length > 2)
