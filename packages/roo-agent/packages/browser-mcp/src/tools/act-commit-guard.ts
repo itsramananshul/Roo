@@ -1,3 +1,4 @@
+import { documentPoint } from '@roo/browser-core/core/input/geometry'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import {
@@ -425,8 +426,7 @@ async function runProbe(
     if (args.x === undefined || args.y === undefined) return null
     const { session: cdp } = await session.pages.getSession(page)
     const hit = await cdp.DOM.getNodeForLocation({
-      x: Math.round(args.x),
-      y: Math.round(args.y),
+      ...(await documentPoint(cdp, { x: args.x, y: args.y })),
       includeUserAgentShadowDOM: false,
       ignorePointerEventsNone: false,
     })
