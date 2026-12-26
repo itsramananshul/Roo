@@ -55,19 +55,25 @@ A hidden PowerShell helper takes over:
 
 1. It checks that the downloaded setup program is Roo's (its product name is "Roo"). Any
    other file stops here, and Roo keeps running.
-2. It closes Roo's windows the way you would, waits up to 60 seconds for everything running
-   from Roo's install folder to exit, then stops what is left.
-3. It runs the setup program silently as a per-user install into the same folder. The setup
-   program rolls itself back if it fails.
+2. It asks Roo to quit, waits up to 60 seconds for everything running from Roo's install
+   folder to exit, then stops what is left.
+3. It runs the setup program silently into the same folder. The setup program keeps the old
+   version until the new one is complete, so for a while both are on the disk.
 4. It checks that the installed `Roo.exe` reports the new version, then reopens Roo.
 
-If the update fails after Roo was closed, the helper reopens the installed Roo. Besides the
-SHA-256, the Windows path runs no signature check of its own.
+An update needs about 800 MB of free space. Roo checks this before it downloads and again
+before it closes, and tells you how much is missing.
+
+If the update fails after Roo was closed, the helper reopens the installed Roo. If it is cut
+off, for example by a shutdown, Roo goes back to the old version the next time you start it.
+A Roo that is installed for all users can't do that by itself: it asks you to run the
+installer again. Besides the SHA-256, the Windows path runs no signature check of its own.
 
 ## Where downloads go
 
 Installers are downloaded into `~/Library/Application Support/Roo/updates` on macOS and
-`%LOCALAPPDATA%\Roo\updates` on Windows. The last install's outcome and log are written next
+`%LOCALAPPDATA%\Roo\updates` on Windows. A new download deletes the installers of earlier
+updates. The last install's outcome and log are written next
 to them.
 
 For maintainers, the release checklist (asset names, version stamping, publishing) is the
