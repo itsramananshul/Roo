@@ -23,6 +23,7 @@ import {
 import {
   convertToModelMessages,
   createUIMessageStream,
+  type FileUIPart,
   type ModelMessage,
   stepCountIs,
   streamText,
@@ -30,6 +31,10 @@ import {
   type UIMessageChunk,
   type UIMessageStreamWriter,
 } from 'ai'
+import {
+  formatAttachmentsForPrompt,
+  prepareAttachments,
+} from '../../../agent/attachments'
 import { partsOf } from '../../../agent/message-validation'
 import { latestUserTurn } from '../../../agent/steering'
 import { getDataDir } from '../../data-dir'
@@ -593,7 +598,10 @@ export class AcpAgentRuntime {
       resume ??
       (session.hasHistory ? latestUserTurn(input.messages) : turn.chat)
     const modelMessages = await convertHistory(
-      withInstructions(messages, session.promptInstructions),
+      withInstructions(
+        await this.withReadableImages(sessionKey, messages, input.abortSignal),
+        session.promptInstructions,
+      ),
     )
     let turnError: unknown
     // Aborted by the stall watchdog only; Stop arrives on the turn's signal.
@@ -642,6 +650,37 @@ export class AcpAgentRuntime {
       return { attempt, turnError }
     } finally {
       session.unwinding = undefined
+    }
+  }
+
+  /**
+   * The messages with their pictures as recognized text, for an agent that
+   * takes no pictures: acpx refuses its whole prompt over a single one.
+   */
+  private async withReadableImages(
+    sessionKey: string,
+    messages: UIMessage[],
+    signal: AbortSignal | undefined,
+  ): Promise<UIMessage[]> {
+    if (!messages.some((message) => partsOf(message).some(isImagePart))) {
+      return messages
+    }
+    const record = await createFileSessionStore({
+      stateDir: this.stateDir,
+    }).load(sessionKey)
+    if (!record || record.agentCapabilities?.promptCapabilities?.image) {
+      return messages
+    }
+    try {
+      const readable: UIMessage[] = []
+      for (const message of messages) {
+        readable.push(await withImagesAsText(message, signal))
+      }
+      return readable
+    } catch (error) {
+      // Stopped while reading them: the prompt is not sent any more.
+      if (signal?.aborted) return messages
+      throw error
     }
   }
 
@@ -1765,6 +1804,34 @@ async function convertHistory(messages: UIMessage[]): Promise<ModelMessage[]> {
     // new request usable even when the old transcript cannot be replayed.
     logger.warn('Continuing ACP turn without incompatible saved history')
     return convertToModelMessages(latest)
+  }
+}
+
+function isImagePart(part: UIMessage['parts'][number]): part is FileUIPart {
+  return part.type === 'file' && part.mediaType.startsWith('image/')
+}
+
+async function withImagesAsText(
+  message: UIMessage,
+  signal: AbortSignal | undefined,
+): Promise<UIMessage> {
+  const parts = partsOf(message)
+  const images = parts.filter(isImagePart)
+  if (images.length === 0) return message
+  const prepared = await prepareAttachments(
+    images.map(({ filename, mediaType, url }) => ({
+      name: filename,
+      mediaType,
+      data: url,
+    })),
+    { imagesSupported: false, signal },
+  )
+  return {
+    ...message,
+    parts: [
+      ...parts.filter((part) => !isImagePart(part)),
+      { type: 'text', text: formatAttachmentsForPrompt(prepared) },
+    ],
   }
 }
 
