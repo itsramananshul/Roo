@@ -44,7 +44,7 @@ function stepLabel(step: DemonstrationStepInput, action: CachedAction): string {
   // redacted: then the generated label (with [ask the user]) wins so the
   // secret cannot survive in the text.
   if (action.secret || !step.label?.trim()) return generated
-  return step.label.replace(/\s+/g, ' ').trim().slice(0, 300)
+  return step.label.replace(/\s+/g, ' ').trim()
 }
 
 /** Markdown for the playbook: where it starts, then the numbered steps. */
