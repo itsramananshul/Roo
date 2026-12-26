@@ -23,7 +23,12 @@ function open(body: string) {
   const show = (html: string) => {
     const doc = fake.pages.get(page)?.document as Document
     doc.body.innerHTML = html
+    // linkedom does not set `checked` from the attribute, as a browser does.
+    for (const box of doc.querySelectorAll('input')) {
+      box.checked = box.hasAttribute('checked')
+    }
   }
+  show(body)
   return { click, show, ledger }
 }
 
@@ -142,5 +147,72 @@ describe('a real repeat never looks new', () => {
     expect(
       await ledger.start({ ...note, startedAt: Date.now() }, { once: true }),
     ).toMatchObject({ key: old.key })
+  })
+})
+
+describe('a message or a selection outside a form', () => {
+  const composer = (text: string, search = '') =>
+    `<main><input type="search" value="${search}"><div><div contenteditable="true">${text}</div><button aria-label="Send" data-ref="s"></button></div></main>`
+
+  it('sends a second, different message, and each one only once', async () => {
+    const t = open(composer('Hi Anna, see you at 5'))
+    expect(await t.click('s')).toBe('ran')
+    expect(await t.click('s')).toBe('refused')
+    t.show(composer('Bring the tickets please'))
+    expect(await t.click('s')).toBe('ran')
+    t.show(composer('Hi Anna, see you at 5', 'anna'))
+    expect(await t.click('s')).toBe('refused')
+  })
+
+  it('never lets a changed field order or pay again', async () => {
+    const pay = (label: string, note: string) =>
+      `<main><textarea>${note}</textarea><button data-ref="b">${label}</button></main>`
+    for (const label of ['Place order', 'Pay now', 'Submit order', 'Confirm']) {
+      const t = open(pay(label, ''))
+      expect(await t.click('b')).toBe('ran')
+      t.show(pay(label, 'Ring twice'))
+      expect(await t.click('b')).toBe('refused')
+    }
+  })
+
+  const mail = (names: string[], ticked: string[]) =>
+    `<main><div><button data-ref="d">Delete</button></div><ul>${names
+      .map(
+        (name) =>
+          `<li><input type="checkbox"${ticked.includes(name) ? ' checked' : ''}>${name}</li>`,
+      )
+      .join('')}</ul></main>`
+
+  it('deletes the next ticked mail, and each one only once', async () => {
+    const t = open(mail(['Ann', 'Bob', 'Cy'], ['Ann']))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+    t.show(mail(['Bob', 'Cy'], ['Bob']))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+  })
+
+  it('knows ticks made of other elements, as mail sites have them', async () => {
+    const rows = (ticked: string) =>
+      `<main><div role="button" data-ref="d">Delete</div><table>${['Ann', 'Bob']
+        .map(
+          (name) =>
+            `<tr><td><div role="checkbox" aria-checked="${name === ticked}"></div></td><td>${name}</td></tr>`,
+        )
+        .join('')}</table></main>`
+    const t = open(rows('Ann'))
+    expect(await t.click('d')).toBe('ran')
+    t.show(rows('Bob'))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+  })
+
+  it('does not delete again when the ticks are gone or the mail changed', async () => {
+    const t = open(mail(['Ann', 'Bob'], ['Ann']))
+    expect(await t.click('d')).toBe('ran')
+    t.show(mail(['Ann', 'Bob'], []))
+    expect(await t.click('d')).toBe('refused')
+    t.show(mail(['Ann - failed', 'Bob'], ['Ann - failed']))
+    expect(await t.click('d')).toBe('refused')
   })
 })
