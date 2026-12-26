@@ -49,11 +49,18 @@ export interface UpdateNotice {
   checkedAt: string
 }
 
+/** Closing Roo for the install would, or may, stop running downloads. */
+export class RunningDownloadsError extends Error {}
+
 async function readError(response: Response): Promise<Error> {
-  const body = (await response.json().catch(() => ({}))) as { error?: string }
-  return new Error(
-    body.error ?? `Request failed with status ${response.status}`,
-  )
+  const body = (await response.json().catch(() => ({}))) as {
+    error?: string
+    downloads?: boolean
+  }
+  const message = body.error ?? `Request failed with status ${response.status}`
+  return body.downloads
+    ? new RunningDownloadsError(message)
+    : new Error(message)
 }
 
 export async function fetchUpdateStatus(
@@ -76,23 +83,15 @@ export async function startUpdateDownload(
   return (await response.json()) as UpdateStatus
 }
 
-/** Closing Roo for the install would stop the browser's running downloads. */
-export class RunningDownloadsError extends Error {
-  constructor(count: number) {
-    super(
-      count === 1
-        ? 'A download is still running and would stop. Let it finish, then install.'
-        : `${count} downloads are still running and would stop. Let them finish, then install.`,
-    )
-  }
-}
-
 export async function startUpdateInstall(
   baseUrl: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; stopDownloads?: boolean } = {},
 ): Promise<{ started: true; platform: 'darwin' | 'win32' }> {
-  const query = options.force ? '?force=1' : ''
-  const response = await fetch(`${baseUrl}/updates/install${query}`, {
+  const query = new URLSearchParams({
+    ...(options.stopDownloads && { downloads: 'stop' }),
+    ...(options.force && { force: '1' }),
+  })
+  const response = await fetch(`${baseUrl}/updates/install?${query}`, {
     method: 'POST',
   })
   if (!response.ok) throw await readError(response)
