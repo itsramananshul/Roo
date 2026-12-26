@@ -1,13 +1,13 @@
 import YAML from 'yaml'
 
 import type { McpServerSpec } from '../types'
+import { editEntry } from './keep'
 import { buildEntryValue, type ResolvedShapes, transformKey } from './shape'
+import { yamlText } from './yaml-text'
 
 /**
- * YAML config emitter. Uses the `yaml` package which round-trips
- * comments and formatting through a Document API. We keep the whole
- * file as a Document object so hand-authored comments upstream survive
- * our edits.
+ * YAML config emitter. Only the lines of the server's own entry change;
+ * everything around them stays as the user wrote it.
  */
 
 function parseDoc(raw: string): YAML.Document {
@@ -33,16 +33,8 @@ export function yamlAdd(
   spec: McpServerSpec,
   shapes: ResolvedShapes,
 ): string {
-  const doc = parseDoc(raw)
   const key = transformKey(name, shapes.stdio)
-  const value = buildEntryValue(spec, shapes)
-  const container = doc.get(shapes.topLevelKey)
-  if (YAML.isMap(container)) {
-    container.set(key, value)
-  } else {
-    doc.set(shapes.topLevelKey, { [key]: value })
-  }
-  return String(doc)
+  return editEntry(raw, shapes, key, buildEntryValue(spec, shapes), yamlText)
 }
 
 export function yamlRemove(
@@ -50,13 +42,6 @@ export function yamlRemove(
   name: string,
   shapes: ResolvedShapes,
 ): string {
-  if (!raw.trim()) return raw
-  const doc = parseDoc(raw)
   const key = transformKey(name, shapes.stdio)
-  const container = doc.get(shapes.topLevelKey)
-  if (YAML.isMap(container)) {
-    container.delete(key)
-    if (container.items.length === 0) doc.delete(shapes.topLevelKey)
-  }
-  return String(doc)
+  return editEntry(raw, shapes, key, undefined, yamlText)
 }

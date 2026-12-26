@@ -14,6 +14,8 @@ import { InvalidServerSpecError } from '../errors'
 import type { AgentScope, McpServerSpec } from '../types'
 
 export interface ResolvedShapes {
+  /** Name of the program, for messages. */
+  program: string
   topLevelKey: string
   stdio: StdioShape
   http?: HttpShape
@@ -30,12 +32,14 @@ export function resolveShapes(
 ): ResolvedShapes {
   if (scope === 'project' && client.project) {
     return {
+      program: client.displayName,
       topLevelKey: client.project.stdio.topLevelKey,
       stdio: client.project.stdio,
       http: client.project.http,
     }
   }
   return {
+    program: client.displayName,
     topLevelKey: client.stdio.topLevelKey,
     stdio: client.stdio,
     http: client.http,
