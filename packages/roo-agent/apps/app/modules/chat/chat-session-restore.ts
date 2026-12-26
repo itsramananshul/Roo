@@ -1,6 +1,9 @@
 import type { UIMessage } from 'ai'
 import type { ServerConversation } from '../conversations/conversations.hooks'
-import type { SidepanelChatTarget } from './sidepanel-chat-targets'
+import type {
+  ChatTargetRef,
+  SidepanelChatTarget,
+} from './sidepanel-chat-targets'
 
 export interface RestoredServerConversation {
   id: string
@@ -108,4 +111,21 @@ export function resolveRestoredChatTarget(
   return selected?.kind === 'llm'
     ? selected
     : targets.find((target) => target.kind === 'llm')
+}
+
+/**
+ * Who a conversation belongs to, whether or not it still exists. A native chat
+ * that never recorded its provider belongs to the one it resumes on.
+ */
+export function conversationOwner(
+  conversation: RestoredServerConversation,
+  resumesOn: SidepanelChatTarget | undefined,
+): ChatTargetRef | undefined {
+  if (conversation.targetType && conversation.targetType !== 'browseros') {
+    return { kind: 'acp', id: conversation.agentId ?? '' }
+  }
+  if (conversation.providerId) {
+    return { kind: 'llm', id: conversation.providerId }
+  }
+  return resumesOn
 }
