@@ -9,6 +9,7 @@ import {
   forgetMcpTransport,
   type McpTransportType,
 } from '../lib/mcp-transport-detect'
+import { createMcpFetch } from './mcp-fetch'
 
 export interface McpServerSpec {
   name: string
@@ -123,6 +124,7 @@ export async function connectMcpClient(
         type: spec.transport === 'sse' ? 'sse' : 'http',
         url: spec.url,
         headers: spec.headers,
+        fetch: createMcpFetch(),
       },
     })
     const client = await Promise.race([
