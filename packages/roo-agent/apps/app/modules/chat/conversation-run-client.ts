@@ -13,6 +13,8 @@ export interface ConversationRunState {
     agentId?: string
     providerId?: string
   }
+  /** The run came from an incognito window: the chat must never be saved. */
+  incognito?: boolean
 }
 
 export async function fetchConversationRunState(
