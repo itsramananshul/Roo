@@ -7,6 +7,7 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
+import { expandHome } from '../../expand-home'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
@@ -239,10 +240,13 @@ function resolveCustomSpawnCommand(
   if (!command) {
     throw new Error('Custom ACP agent is missing a launch command')
   }
-  const argv = splitCommandLine(command)
-  if (argv.length === 0) {
+  const [program, ...args] = splitCommandLine(command)
+  if (program === undefined) {
     throw new Error('Custom ACP agent command is empty')
   }
+  // No shell runs the command, so `~` is expanded here. Only for the program:
+  // an argument may mean another computer's home, as in `ssh host ~/agent`.
+  const argv = [expandHome(program), ...args]
   // Run the user's command as given; the child inherits process.env, and the
   // custom env is returned beside the argv.
   const baseArgv =

@@ -5,6 +5,7 @@
  */
 
 import { existsSync, statSync } from 'node:fs'
+import { expandHome } from '../../expand-home'
 
 /** Exit codes of `env` and of shells for a command they could not run. */
 const COMMAND_NOT_RUNNABLE = 126
@@ -66,7 +67,8 @@ export function knownStartFailure(
   const exited = (code: number) => chain.some((e) => e.exitCode === code)
 
   // A missing folder fails exactly like a missing program.
-  const folderProblem = describeFolderProblem(workingDirectory?.trim())
+  const folder = workingDirectory?.trim()
+  const folderProblem = describeFolderProblem(folder && expandHome(folder))
   if (folderProblem) {
     return `${agentName} could not start because its working folder ${folderProblem}. Choose another folder for it, then ${retry}.`
   }

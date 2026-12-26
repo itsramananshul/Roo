@@ -12,8 +12,8 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { join, relative } from 'node:path'
 import { createAcpxProvider } from '@roo/acpx-ai-provider'
 import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
 import { describeStartFailure } from '../../../../src/lib/agents/acp/start-failure'
@@ -181,6 +181,17 @@ describe.skipIf(process.platform === 'win32')('describeStartFailure', () => {
         workingDirectory: '/no/such/folder',
       }),
     ).toContain('its working folder does not exist')
+  })
+
+  it('does not call a folder given with ~ missing when it exists', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-start-failure-'))
+    dirs.push(dir)
+    expect(
+      describeStartFailure(new Error('Internal error'), {
+        agentName: 'My Agent',
+        workingDirectory: `~/${relative(homedir(), dir)}`,
+      }),
+    ).toStartWith('My Agent could not start.')
   })
 
   it('knows the Windows wording for a missing command', () => {
