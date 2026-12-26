@@ -250,6 +250,10 @@ async function runInPage<T>(
  */
 export interface RequestActivity {
   inFlight(): number
+  /** Addresses of the requests in flight. */
+  urls(): string[]
+  /** Drops what an earlier page had in flight, before a navigation. */
+  forget(): void
   lastActivityAt(): number
   dispose(): void
 }
@@ -259,19 +263,23 @@ export interface RequestActivity {
  * cannot observe the page (test fakes); the scroll wait then relies on the
  * quiet window alone.
  */
-async function watchRequests(
+export async function watchRequests(
   ctx: ToolContext,
   pageId: number,
 ): Promise<RequestActivity | undefined> {
   try {
     const monitor = await getPageMonitor(ctx.session, pageId)
-    const pending = new Set<string>()
+    const pending = new Map<string, string>()
     let last = Date.now()
     const offs = [
       monitor.on('Network.requestWillBeSent', (raw) => {
-        const event = raw as { requestId: string; type?: string }
+        const event = raw as {
+          requestId: string
+          type?: string
+          request?: { url?: string }
+        }
         if (!event.type || !DATA_REQUEST_TYPES.has(event.type)) return
-        pending.add(event.requestId)
+        pending.set(event.requestId, event.request?.url ?? '')
         last = Date.now()
       }),
       ...['Network.loadingFinished', 'Network.loadingFailed'].map((name) =>
@@ -285,6 +293,8 @@ async function watchRequests(
     await enableNetworkDomain(monitor)
     return {
       inFlight: () => pending.size,
+      urls: () => [...pending.values()],
+      forget: () => pending.clear(),
       lastActivityAt: () => last,
       dispose: () => {
         for (const off of offs) off()
@@ -331,7 +341,7 @@ export async function grewAfterScroll(
   pass: (scroll: boolean) => Promise<{ height: number }>,
   height: number,
   scrolledAt: number,
-  requests: RequestActivity | undefined,
+  requests: Omit<RequestActivity, 'urls' | 'forget'> | undefined,
   ctx: Pick<ToolContext, 'signal'>,
   now: () => number = Date.now,
   clock: () => number = Date.now,
