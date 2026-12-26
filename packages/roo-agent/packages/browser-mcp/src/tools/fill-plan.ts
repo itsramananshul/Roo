@@ -217,8 +217,15 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((cells) => cells.some((value) => value.trim() !== ''))
 }
 
-/** One data row (1-based, after the header) of a CSV table as facts. */
-export function factsFromCsvRow(text: string, row: number): Fact[] {
+/**
+ * One data row (1-based, after the header) of a CSV table as facts. Cells that
+ * show one of `formulas` instead of its result say nothing.
+ */
+export function factsFromCsvRow(
+  text: string,
+  row: number,
+  formulas?: ReadonlySet<string>,
+): Fact[] {
   const rows = parseCsv(text)
   const header = rows[0]
   const values = rows[row]
@@ -227,11 +234,11 @@ export function factsFromCsvRow(text: string, row: number): Fact[] {
       `row ${row} does not exist (the table has ${Math.max(0, rows.length - 1)} data row(s)).`,
     )
   }
-  return header.flatMap((key, index) => {
+  return header.flatMap((label, index) => {
+    const key = label.trim()
     const value = (values[index] ?? '').trim()
-    return key.trim() && value
-      ? [{ key: key.trim(), value, confidence: 1, origin: `row ${row}` }]
-      : []
+    if (!key || !value || formulas?.has(key) || formulas?.has(value)) return []
+    return [{ key, value, confidence: 1, origin: `row ${row}` }]
   })
 }
 
