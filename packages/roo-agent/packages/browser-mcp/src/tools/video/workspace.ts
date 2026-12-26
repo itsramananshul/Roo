@@ -34,6 +34,8 @@ import { MUTE_MEDIA_SCRIPT } from './page-scripts'
 export const WORKSPACE_LIMITS = {
   /** How long a copy may take to load and show its player. */
   COPY_LOAD_MS: 20_000,
+  /** The same video's length may differ this much between two loads. */
+  SAME_LENGTH_SECONDS: 0.5,
   POLL_MS: 250,
 } as const
 
@@ -72,10 +74,43 @@ export function chooseWorkplace(input: {
     : 'copy'
 }
 
+/** The file's name in its address, without query (signed links change that). */
+function fileName(src: string): string | undefined {
+  return src.split(/[?#]/, 1)[0]?.split('/').pop()
+}
+
+/**
+ * Whether the player in the copy shows something else: a feed's next clip, an
+ * advert. Only what both players know is compared, so one that has not loaded
+ * yet is not ruled out.
+ */
+export function showsOtherVideo(original: MediaItem, copy: MediaItem): boolean {
+  if (copy.tag !== original.tag) return true
+  if (original.source === 'url' && copy.source === 'url') {
+    if (original.src === copy.src) return false
+    if (fileName(original.src) !== fileName(copy.src)) return true
+  }
+  if (original.duration !== null && copy.duration !== null) {
+    if (original.duration === 'live' || copy.duration === 'live') {
+      if (original.duration !== copy.duration) return true
+    } else if (
+      Math.abs(original.duration - copy.duration) >
+      WORKSPACE_LIMITS.SAME_LENGTH_SECONDS
+    ) {
+      return true
+    }
+  }
+  // A stream changes its resolution as it plays, not its shape.
+  const shape = (item: MediaItem) =>
+    item.videoHeight > 0 ? item.videoWidth / item.videoHeight : 0
+  const [was, is] = [shape(original), shape(copy)]
+  return was > 0 && is > 0 && Math.abs(is / was - 1) > 0.05
+}
+
 /**
  * The element in the copy that is the one the agent asked about: same file
  * URL first, then the same position when the page has the same players, then
- * the copy's main player.
+ * the copy's main player. Players that show another video are left out.
  */
 export function matchMediaItem(
   original: MediaItem,
@@ -85,9 +120,10 @@ export function matchMediaItem(
     const same = copy.find((item) => item.src === original.src)
     if (same) return same
   }
-  const sameSlot = copy[original.index]
-  if (sameSlot && sameSlot.tag === original.tag) return sameSlot
-  const main = defaultMediaIndex(copy)
+  const possible = copy.filter((item) => !showsOtherVideo(original, item))
+  const sameSlot = possible.find((item) => item.index === original.index)
+  if (sameSlot) return sameSlot
+  const main = defaultMediaIndex(possible)
   return main === undefined ? undefined : copy[main]
 }
 
@@ -160,21 +196,33 @@ export async function openMutedTab(
   }
 }
 
-/** Waits for the copy to list a player matching `original`. */
+/**
+ * Waits for the copy to list a player matching `original` and loads it.
+ * 'other' when the copy only showed another video. `readOriginal` reads the
+ * original player again: the length of some live streams keeps growing.
+ */
 async function findInCopy(
   ctx: ToolContext,
   session: ProtocolApi,
   original: MediaItem,
-): Promise<MediaItem | undefined> {
+  readOriginal: () => Promise<MediaItem | undefined>,
+): Promise<{ item: MediaItem; note?: string } | 'other' | undefined> {
   const deadline = Date.now() + WORKSPACE_LIMITS.COPY_LOAD_MS
+  let wanted = original
   for (;;) {
     throwIfAborted(ctx.signal)
     const page = await readPageMedia(session).catch(() => undefined)
-    const match = page ? matchMediaItem(original, page.media) : undefined
+    const match = page ? matchMediaItem(wanted, page.media) : undefined
     if (match && (match.source !== 'none' || Date.now() > deadline)) {
-      return match
+      const loaded = await ensureMediaLoaded(session, match)
+      // Its length and shape are known only now.
+      if (!showsOtherVideo(wanted, loaded.item)) return loaded
     }
-    if (Date.now() > deadline) return undefined
+    const now = await readOriginal().catch(() => undefined)
+    if (now && now.src === original.src && now.duration !== original.duration) {
+      wanted = { ...original, duration: null }
+    }
+    if (Date.now() > deadline) return page?.media.length ? 'other' : undefined
     await abortableDelay(WORKSPACE_LIMITS.POLL_MS * 2, ctx.signal)
   }
 }
@@ -222,9 +270,16 @@ export class VideoWorkspace {
         const copy = await openMutedTab(this.ctx, this.pageUrl)
         this.copyPageId = copy.pageId
         this.releaseCopy = copy.release
-        const found = await findInCopy(this.ctx, copy.session, this.item)
-        if (found) {
-          const loaded = await ensureMediaLoaded(copy.session, found)
+        const loaded = await findInCopy(
+          this.ctx,
+          copy.session,
+          this.item,
+          async () =>
+            (await readPageMedia(this.readSession)).media[this.item.index],
+        )
+        if (loaded === 'other') {
+          failure = 'the page showed a different video when opened again'
+        } else if (loaded) {
           if (loaded.item.readyState > 0 || loaded.item.source === 'none') {
             return {
               session: copy.session,

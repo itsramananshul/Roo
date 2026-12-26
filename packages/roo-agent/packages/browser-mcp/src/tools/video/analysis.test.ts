@@ -87,6 +87,27 @@ describe('workspace', () => {
     expect(matchMediaItem(lone, [item({ index: 0 })])?.index).toBe(0)
     expect(matchMediaItem(lone, [])).toBeUndefined()
   })
+
+  it('takes no player in the copy that shows another video', () => {
+    const stream = item({ source: 'mse', src: 'blob:x', duration: 12 })
+    const inCopy = (overrides: Partial<MediaItem>) =>
+      matchMediaItem(stream, [
+        item({ source: 'mse', src: 'blob:y', duration: 12, ...overrides }),
+      ])
+    expect(inCopy({ duration: 8 })).toBeUndefined()
+    expect(inCopy({ duration: 'live' })).toBeUndefined()
+    expect(inCopy({ videoWidth: 360, videoHeight: 640 })).toBeUndefined()
+    // Another quality of the same video, or one that has not loaded yet.
+    expect(
+      inCopy({ duration: 12.1, videoWidth: 426, videoHeight: 240 }),
+    ).toBeDefined()
+    expect(inCopy({ duration: null, videoWidth: 0 })).toBeDefined()
+
+    const file = item({ src: 'https://a.example.com/talk.mp4?sign=1' })
+    const files = (src: string) => matchMediaItem(file, [item({ src })])
+    expect(files('https://b.example.com/talk.mp4?sign=2')).toBeDefined()
+    expect(files('https://a.example.com/advert.mp4')).toBeUndefined()
+  })
 })
 
 describe('slides', () => {
