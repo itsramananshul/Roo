@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import {
@@ -449,6 +449,24 @@ describe('resolveAcpSpawnCommand (custom)', () => {
     })
     expect(out.source).toBe('custom')
     expect(out.argv).toEqual(['npx', '-y', '@scope/my-agent-acp', '--stdio'])
+  })
+
+  it.each([
+    '~/.local/bin/my-agent --stdio ~/notes',
+    '"~/.local/bin/my-agent" --stdio ~/notes',
+  ])('finds the program in the home folder: %s', (customCommand) => {
+    const out = resolveAcpSpawnCommand({
+      agentType: 'custom',
+      customCommand,
+      platform: 'darwin',
+      resolveLoginShellPath: noLoginPath,
+    })
+    // An argument stays as typed: `ssh host ~/agent` means the other home.
+    expect(out.argv).toEqual([
+      join(homedir(), '.local', 'bin', 'my-agent'),
+      '--stdio',
+      '~/notes',
+    ])
   })
 
   it('injects custom env at the process-launch boundary', () => {

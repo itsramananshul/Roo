@@ -35,6 +35,7 @@ import {
   withBrowserOutputFileAccess,
   writeTempToolOutputFile,
 } from '@roo/browser-mcp/output-file'
+import { expandHome } from '../lib/expand-home'
 
 export interface RawAttachment {
   /** Optional display name, used in the prompt and the skipped list. */
@@ -266,7 +267,11 @@ export function scopeDocumentReads(
   access: BrowserOutputFileAccess | undefined,
   scope: { readOnly: boolean; workspaceDir?: string },
 ): void {
-  setDocumentReadScope(access, scope)
+  const { workspaceDir } = scope
+  setDocumentReadScope(access, {
+    ...scope,
+    workspaceDir: workspaceDir && expandHome(workspaceDir),
+  })
 }
 
 /** A picture that a vision model is sent as it is. */
