@@ -28,9 +28,11 @@ const FEATURE_CONFIG: { [K in Feature]: FeatureConfig } = {
   [Feature.ALPHA_FEATURES_SUPPORT]: { requiresAlphaFlag: true },
   [Feature.NEWTAB_CHAT_SUPPORT]: { minRooVersion: '0.40.0.0' },
   [Feature.VERTICAL_TABS_SUPPORT]: { minRooVersion: '0.42.0.0' },
-  [Feature.CHATGPT_PRO_SUPPORT]: { minServerVersion: '0.0.77' },
-  [Feature.GITHUB_COPILOT_SUPPORT]: { minServerVersion: '0.0.77' },
-  [Feature.QWEN_CODE_SUPPORT]: { minServerVersion: '0.0.77' },
+  // The server ships with the app and is never older. Its version setting stays
+  // empty, so a minimum server version would hide these sign-ins for everyone.
+  [Feature.CHATGPT_PRO_SUPPORT]: {},
+  [Feature.GITHUB_COPILOT_SUPPORT]: {},
+  [Feature.QWEN_CODE_SUPPORT]: {},
   [Feature.AGENT_HARNESS_SUPPORT]: { minRooVersion: '0.46.0.0' },
 }
 
