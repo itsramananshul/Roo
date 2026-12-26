@@ -24,9 +24,12 @@
  * - `switch-account`: one turn per listed scenario on account "A", a warm-up,
  *   then two turns after the user signed in to account "B". Each turn gets
  *   the whole chat.
+ * - `image`: a new session gets a chat with a picture in an earlier message
+ *   and in the new one. `promptImages` counts the pictures in each prompt.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
+ * `PROBE_IMAGES=1` makes the agent accept pictures.
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
@@ -84,6 +87,7 @@ const runtime = new AcpAgentRuntime({
           `FAKE_ACP_ACCOUNT=${accountFile}`,
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
+          `FAKE_ACP_IMAGES=${process.env.PROBE_IMAGES ?? ''}`,
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -119,6 +123,7 @@ async function turn(
     limitMs?: number
     accessMode?: ChatAccessMode
     earlier?: string[]
+    image?: string
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
@@ -128,7 +133,18 @@ async function turn(
     (said): UIMessage => ({
       id: crypto.randomUUID(),
       role: 'user',
-      parts: [{ type: 'text', text: said }],
+      parts: [
+        { type: 'text', text: said },
+        ...(options.image
+          ? [
+              {
+                type: 'file' as const,
+                mediaType: 'image/png',
+                url: options.image,
+              },
+            ]
+          : []),
+      ],
     }),
   )
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
@@ -206,6 +222,10 @@ try {
       }
       turns.push(await turn(text, { earlier: said.slice(0, index) }))
     }
+  } else if (plan === 'image') {
+    const image =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+    turns.push(await turn('what is this', { earlier: ['look'], image }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -230,6 +250,7 @@ const requests = (existsSync(log) ? readFileSync(log, 'utf8') : '')
         pid: number
         systemPrompt?: string
         promptText?: string
+        images?: number
       },
   )
 const pids = [...new Set(requests.map((request) => request.pid))]
@@ -275,6 +296,6 @@ const taskkills = (
   })
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptImages: requests.filter((r) => r.method === 'session/prompt').map((r) => r.images ?? 0), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
 )
 process.exit(0)
