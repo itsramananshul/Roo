@@ -132,7 +132,7 @@ import {
   type ConversationTabGroupPresentation,
   type SteerChannel,
 } from './conversation-runs'
-import { earlierChatText, withEarlierChat } from './earlier-chat'
+import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
@@ -953,21 +953,25 @@ export class ChatService {
     return true
   }
 
-  /** What was said in the conversation before `owner` took it over. */
-  private async earlierChat(
+  /**
+   * The messages for an agent, with what was said by the ones before it that
+   * are gone. `history` is what the agent has itself.
+   */
+  private async promptWithEarlierChat(
     conversationId: string,
     owner: string,
-  ): Promise<string | undefined> {
-    const others = (this.sharedHistory.get(conversationId) ?? []).filter(
-      (message) => savedBy(message) !== owner,
-    )
+    history: UIMessage[],
+    messages: UIMessage[],
+  ): Promise<UIMessage[]> {
+    const transcript = this.fullTranscript(conversationId, history)
     const gone = new Map<string, boolean>()
-    for (const other of new Set(others.map((message) => savedBy(message)))) {
-      if (other) gone.set(other, await this.isAgentGone(other))
+    for (const other of new Set(transcript.map(savedBy))) {
+      if (other && other !== owner) {
+        gone.set(other, await this.isAgentGone(other))
+      }
     }
-    return earlierChatText(
-      others.filter((message) => gone.get(savedBy(message) ?? '')),
-    )
+    const earlier = transcript.filter((each) => gone.get(savedBy(each) ?? ''))
+    return withEarlierChat(messages, transcript, new Set(earlier))
   }
 
   /**
@@ -1485,7 +1489,10 @@ export class ChatService {
       }),
       toolNames,
     )
-    const promptUiMessages: UIMessage[] = withEarlierChat(
+    const promptUiMessages = await this.promptWithEarlierChat(
+      request.conversationId,
+      historyOwner('browseros'),
+      session.agent.messages,
       withUndeliveredPromptText(stripReasoningParts(replayable)).map(
         (message) =>
           message.id === wrappedUserMessageId && message.role === 'user'
@@ -1498,7 +1505,6 @@ export class ChatService {
               }
             : message,
       ),
-      await this.earlierChat(request.conversationId, historyOwner('browseros')),
     )
 
     // Publish canonical display history before model work can call loopback MCP
@@ -1814,7 +1820,10 @@ export class ChatService {
     this.acpConversationAgents.set(request.conversationId, agent.id)
     // The goal outcome is read only from replies after this message.
     this.acpTurnStarts.set(request.conversationId, messageId)
-    const promptMessages = withEarlierChat(
+    const promptMessages = await this.promptWithEarlierChat(
+      request.conversationId,
+      agent.id,
+      history,
       withUndeliveredPromptText(history).map((message) =>
         message.id === messageId
           ? {
@@ -1823,7 +1832,6 @@ export class ChatService {
             }
           : message,
       ),
-      await this.earlierChat(request.conversationId, agent.id),
     )
     const checkpointBase = [...history]
     let turnSettled = false

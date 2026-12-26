@@ -13,43 +13,90 @@
  */
 
 import type { UIMessage } from 'ai'
+import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
+import {
+  isUndeliveredSteer,
+  withUndeliveredPromptText,
+} from '../../agent/steering'
+import {
+  internalNoteRequest,
+  isInternalNote,
+} from '../../lib/conversations/conversation-store'
 
 /** The newest part of a long chat is what a follow-up is about. */
 const MAX_EARLIER_CHAT_CHARS = 40_000
 
+/**
+ * What was really said in a message. Roo writes some user messages itself, to
+ * go on with a goal or an interrupted run; those are not the user's words. One
+ * may carry a request that was never saved anywhere else.
+ */
 function wordsOf(message: UIMessage): string {
-  return message.parts
+  if (isInternalNote(message)) return internalNoteRequest(message) ?? ''
+  const text = message.parts
     .flatMap((part) => (part.type === 'text' ? [part.text] : []))
     .join('\n')
     .trim()
+  return message.role === 'user' && text.endsWith(GOAL_CONTINUE_MESSAGE)
+    ? text.slice(0, -GOAL_CONTINUE_MESSAGE.length).trim()
+    : text
 }
 
-/** The words of `messages` as background for a prompt, or undefined for none. */
-export function earlierChatText(messages: UIMessage[]): string | undefined {
-  const lines = messages.flatMap((message) => {
-    const words = wordsOf(message)
-    if (!words) return []
-    return [`${message.role === 'user' ? 'User' : 'Assistant'}: ${words}`]
-  })
-  if (lines.length === 0) return undefined
-  const text = lines.join('\n\n')
-  const shown =
-    text.length > MAX_EARLIER_CHAT_CHARS
-      ? `[…]\n${text.slice(-MAX_EARLIER_CHAT_CHARS)}`
-      : text
-  return `[Earlier in this chat the user talked to another agent, which is no longer available. You continue the chat. This is what was said; it is background, not something to do again.]\n${shown}\n[End of the earlier chat]`
+/** The words of `messages`, one paragraph each; empty for none. */
+function chatText(messages: UIMessage[]): string {
+  return withUndeliveredPromptText(messages)
+    .flatMap((message) => {
+      const words = wordsOf(message)
+      if (!words) return []
+      return [`${message.role === 'user' ? 'User' : 'Assistant'}: ${words}`]
+    })
+    .join('\n\n')
 }
 
-/** Puts the earlier chat in front of the first thing the agent was asked. */
+function asBackground(text: string): string {
+  return `[Earlier in this chat the user talked to another agent or model. You continue the chat. This is what was said; it is background, not something to do again.]\n${text}\n[End of the earlier chat]`
+}
+
+/**
+ * Adds to an agent's own `messages` what `earlier` ones said, each part in
+ * front of the next thing the agent itself was asked. `transcript` is the whole
+ * chat, which gives the order. A message the agent has itself is not repeated.
+ */
 export function withEarlierChat(
   messages: UIMessage[],
-  earlier: string | undefined,
+  transcript: UIMessage[],
+  earlier: ReadonlySet<UIMessage>,
 ): UIMessage[] {
-  const index = messages.findIndex((message) => message.role === 'user')
-  const first = messages[index]
-  if (!earlier || !first) return messages
-  return messages.with(index, {
-    ...first,
-    parts: [{ type: 'text', text: earlier }, ...first.parts],
+  const own = new Map(messages.map((message) => [message.id, message]))
+  const parts: Array<{ before: string; text: string }> = []
+  let said: UIMessage[] = []
+  for (const message of transcript) {
+    const ownMessage = own.get(message.id)
+    if (!ownMessage) {
+      if (earlier.has(message)) said.push(message)
+      continue
+    }
+    // A running CLI agent is only sent the newest request, never a note about
+    // one that did not reach it.
+    if (message.role !== 'user' || isUndeliveredSteer(message)) continue
+    const text = chatText(said)
+    if (text) parts.push({ before: message.id, text })
+    said = []
+  }
+
+  const shown = new Map<string, string>()
+  let room = MAX_EARLIER_CHAT_CHARS
+  for (const { before, text } of parts.reverse()) {
+    if (room <= 0) break
+    shown.set(before, text.length > room ? `[…]\n${text.slice(-room)}` : text)
+    room -= text.length
+  }
+  return messages.map((message) => {
+    const text = shown.get(message.id)
+    if (!text) return message
+    return {
+      ...message,
+      parts: [{ type: 'text', text: asBackground(text) }, ...message.parts],
+    }
   })
 }

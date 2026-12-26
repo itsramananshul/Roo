@@ -449,11 +449,21 @@ function withMessageIds(messages: UIMessage[]): UIMessage[] {
   )
 }
 
-function isInternalNote(message: UIMessage): boolean {
+/** A user message the server wrote to go on with a run, not the user. */
+export function isInternalNote(message: UIMessage): boolean {
   const metadata = message.metadata as
     | { runResumed?: unknown; turnContinued?: unknown }
     | undefined
   return metadata?.runResumed === true || metadata?.turnContinued === true
+}
+
+/** The request a resume note carries because it never reached the history. */
+export function internalNoteRequest(message: UIMessage): string | undefined {
+  const request = (message.metadata as { request?: unknown } | undefined)
+    ?.request
+  return typeof request === 'string' && request.trim()
+    ? request.trim()
+    : undefined
 }
 
 function extractLastUserText(messages: UIMessage[]): string | undefined {
@@ -464,10 +474,8 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     // after a provider error are not what the user said; a resume note may
     // carry the request that never reached the history.
     if (isInternalNote(message)) {
-      const request = (message.metadata as { request?: unknown }).request
-      if (typeof request === 'string' && request.trim()) {
-        return request.trim().slice(0, MAX_SNIPPET_CHARS)
-      }
+      const request = internalNoteRequest(message)
+      if (request) return request.slice(0, MAX_SNIPPET_CHARS)
       continue
     }
     const text = message.parts
