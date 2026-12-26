@@ -130,3 +130,43 @@ export async function fetchProviderModelIds(
       : idsFrom(body.data, (entry) => entry.id)
   return { status: 'refreshed', modelIds }
 }
+
+/**
+ * OpenRouter suffixes that only choose how a request is routed. They work on
+ * any model and never appear in the list, unlike `:free`, `:batch` or `:tee`,
+ * which are models of their own there.
+ */
+const OPENROUTER_ROUTING_SUFFIXES = /(?::(?:nitro|floor|exacto|online))+$/
+
+/**
+ * Whether a saved model id is in the list its provider publishes, allowing for
+ * the other spellings that provider accepts for the same model.
+ */
+export function isModelListed(
+  type: string,
+  modelId: string,
+  modelIds: string[],
+): boolean {
+  if (modelIds.includes(modelId)) return true
+  switch (type) {
+    case 'ollama': {
+      // A name without a tag means `:latest`.
+      const untagged = modelId.replace(/:latest$/, '')
+      return modelIds.some((id) => id.replace(/:latest$/, '') === untagged)
+    }
+    case 'openrouter':
+      return modelIds.includes(modelId.replace(OPENROUTER_ROUTING_SUFFIXES, ''))
+    case 'google':
+      return modelIds.includes(modelId.replace(/^models\//, ''))
+    case 'anthropic':
+      // `claude-haiku-4-5` points to `claude-haiku-4-5-20251001`, and only the
+      // dated id is listed.
+      return modelIds.some(
+        (id) =>
+          id.startsWith(`${modelId}-`) &&
+          /^\d{8}$/.test(id.slice(modelId.length + 1)),
+      )
+    default:
+      return false
+  }
+}

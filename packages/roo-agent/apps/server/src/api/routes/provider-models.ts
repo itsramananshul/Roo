@@ -8,6 +8,7 @@ import { Hono } from 'hono'
 import { logger } from '../../lib/logger'
 import {
   fetchProviderModelIds,
+  isModelListed,
   type ProviderModelList,
 } from '../../lib/providers/provider-models'
 import {
@@ -89,7 +90,7 @@ export function createProviderModelRoutes(
               status: 'refreshed',
               modelCount: result.modelIds.length,
               selectedModelListed: row.modelId
-                ? result.modelIds.includes(row.modelId)
+                ? isModelListed(row.type, row.modelId, result.modelIds)
                 : null,
             }
           } catch (error) {
