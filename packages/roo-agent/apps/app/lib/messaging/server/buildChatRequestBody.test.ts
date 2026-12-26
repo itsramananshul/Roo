@@ -99,4 +99,19 @@ describe('buildChatRequestBody', () => {
     expect('mode' in body).toBe(false)
     expect(body.accessMode).toBe('auto')
   })
+
+  // Azure forces reasoning on a model confirmed to reason, and a deployment of
+  // gpt-4o refuses it. A deployment name the catalogue lacks confirms nothing.
+  it('says a model reasons only when the catalogue does', () => {
+    const answer = (modelId: string) =>
+      buildChatRequestBody({
+        conversationId: '6ff46e3b-e45a-40a4-9157-ca520e800f43',
+        provider: { ...provider, type: 'azure', modelId },
+      }).supportsReasoning
+
+    expect(answer('gpt-5')).toBe(true)
+    expect(answer('phi-4')).toBe(false)
+    expect(answer('gpt-4o')).toBeUndefined()
+    expect(answer('my-deployment')).toBeUndefined()
+  })
 })
