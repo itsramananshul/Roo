@@ -84,6 +84,52 @@ describe('ACP tool calls in the UI stream', () => {
     expect(types).toContain('tool-input-error')
   })
 
+  it('shows a step as running until its result arrives', async () => {
+    const translator = new EventTranslator({ generateId: () => 'id' })
+    const step = (fields: Record<string, unknown>) => ({
+      type: 'tool_call',
+      tag: 'tool_call_update',
+      toolCallId: 'c4',
+      title: 'Terminal',
+      text: 'Terminal',
+      ...fields,
+    })
+    const events = [
+      step({ tag: 'tool_call', status: 'pending', rawInput: {} }),
+      step({ rawInput: { command: 'sleep 9' } }),
+      step({ rawInput: { command: 'sleep 9', timeout: 1 } }),
+      step({ status: 'completed', rawOutput: 'done' }),
+    ]
+    const parts: unknown[] = [{ type: 'stream-start', warnings: [] }]
+    for (const event of events)
+      parts.push(...translator.translate(event as never))
+    parts.push({
+      type: 'finish',
+      finishReason: 'stop',
+      usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+    })
+    const result = streamText({
+      model: v2ModelEmitting(parts) as never,
+      prompt: 'go',
+    })
+    const seen: unknown[] = []
+    for await (const message of readUIMessageStream({
+      stream: result.toUIMessageStream(),
+    })) {
+      const steps = message.parts.filter((part) => part.type === 'dynamic-tool')
+      expect(steps.length).toBeLessThanOrEqual(1)
+      const step = steps[0]
+      if (!step || step.state === 'input-streaming') continue
+      const now = [step.state, step.input]
+      if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now)
+    }
+    expect(seen).toEqual([
+      ['input-available', { command: 'sleep 9' }],
+      ['input-available', { command: 'sleep 9', timeout: 1 }],
+      ['output-available', { command: 'sleep 9', timeout: 1 }],
+    ])
+  })
+
   it('saves one finished step per agent tool call, as the real translator emits it', async () => {
     const translator = new EventTranslator({ generateId: () => 'id' })
     const events = [

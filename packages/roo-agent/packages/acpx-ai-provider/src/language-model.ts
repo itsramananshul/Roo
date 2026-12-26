@@ -210,7 +210,16 @@ function applyPart(part: LanguageModelV2StreamPart, acc: Accumulator): void {
     case 'reasoning-end':
       flushBuffer(acc.reasoningBuffers, part.id, 'reasoning', acc)
       return
-    case 'tool-call':
+    case 'tool-call': {
+      // A call whose input changed while it ran is reported again.
+      const earlier = acc.content.findLast(
+        (entry) =>
+          'toolCallId' in entry && entry.toolCallId === part.toolCallId,
+      )
+      if (earlier?.type === 'tool-call') {
+        earlier.input = part.input
+        return
+      }
       acc.content.push({
         type: 'tool-call',
         toolCallId: part.toolCallId,
@@ -219,6 +228,7 @@ function applyPart(part: LanguageModelV2StreamPart, acc: Accumulator): void {
         providerExecuted: part.providerExecuted,
       })
       return
+    }
     case 'tool-result':
       acc.content.push({
         type: 'tool-result',

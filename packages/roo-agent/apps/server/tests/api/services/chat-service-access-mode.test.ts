@@ -549,6 +549,22 @@ describe('changing the access mode while a CLI agent works', () => {
     await done
   })
 
+  it('does not take more input for the step under way for a new step', async () => {
+    const server = startServer()
+    const done = server.send('audit the page', 'full')
+    const first = await server.turn(0)
+    first.emit(openTool('a'))
+    await settle()
+    await server.service.setAccessMode(conversationId, 'auto')
+    first.emit(openTool('a'))
+    await settle()
+    expect(first.input.abortSignal?.aborted).toBe(false)
+
+    first.emit(closeTool('a'))
+    ;(await server.turn(1)).reply('done')
+    await done
+  })
+
   it('reaches the tool call under way, in this chat only', async () => {
     const server = startServer()
     const other = conversationId

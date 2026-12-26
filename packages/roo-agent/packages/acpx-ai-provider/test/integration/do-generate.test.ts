@@ -81,6 +81,29 @@ describe('doGenerate', () => {
     ])
   })
 
+  test('lists a call once, with its last input', async () => {
+    const input = { command: 'ls' }
+    const call = { toolCallId: 'c1', title: 'Terminal' }
+    const runtime = new MockAcpRuntime({
+      turnScripts: [
+        {
+          events: [
+            acpEvent.toolCall({ ...call, rawInput: input }),
+            acpEvent.toolCall({ ...call, rawInput: { ...input, timeout: 1 } }),
+            acpEvent.toolCall({ ...call, status: 'completed', rawOutput: 'a' }),
+          ],
+          result: acpResult.completed('tool_calls'),
+        },
+      ],
+    })
+    const provider = createAcpxProvider({ agent: 'claude', runtime })
+    const result = await provider.languageModel().doGenerate(baseCall)
+    expect(result.content).toMatchObject([
+      { type: 'tool-call', input: '{"command":"ls","timeout":1}' },
+      { type: 'tool-result', result: 'a' },
+    ])
+  })
+
   test('surfaces usage on the result', async () => {
     const runtime = new MockAcpRuntime({
       turnScripts: [
