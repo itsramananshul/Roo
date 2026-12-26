@@ -71,6 +71,31 @@ function buildToolResultMediaLabel(parts: UserMediaPart[]): string {
   return 'Attached files from tool result:'
 }
 
+/**
+ * Whether a user message only carries the files of a tool result (as built
+ * below), also after its files were replaced by placeholders.
+ */
+export function isToolResultMediaMessage(message: ModelMessage): boolean {
+  if (message.role !== 'user' || typeof message.content === 'string') {
+    return false
+  }
+  return (
+    message.content.some(
+      (part) => part.type === 'text' && TOOL_MEDIA_LABEL.test(part.text),
+    ) &&
+    message.content.every(
+      (part) =>
+        part.type !== 'text' ||
+        TOOL_MEDIA_LABEL.test(part.text) ||
+        /^\[(Image|File)(: .*)?\]$/.test(part.text),
+    )
+  )
+}
+
+/** What buildToolResultMediaLabel writes. */
+const TOOL_MEDIA_LABEL =
+  /^Attached (image\(s\)|file\(s\)|files) from tool result:$/
+
 function toolResultContentPartToUserMedia(
   part: ToolResultContentPart,
 ): UserMediaPart | null {

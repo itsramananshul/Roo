@@ -629,6 +629,77 @@ describe('createCompactionPrepareStep: context retention', () => {
     expect(text.startsWith('xxxx')).toBe(true)
   })
 
+  /** Runs a turn whose steps each read a 30,000 character page. */
+  async function runLongTurn(
+    history: ModelMessage[],
+    options: { turnMessages?: number; steerAt?: number } = {},
+  ): Promise<ModelMessage[]> {
+    const step = createCompactionPrepareStep({
+      contextWindow,
+      turnMessages: () => options.turnMessages ?? 1,
+    })
+    let messages = history
+    for (let i = 0; i < 40; i++) {
+      const steps: StepWithUsage[] = i === 0 ? [] : [{}]
+      if (i === options.steerAt)
+        messages = [...messages, userMsg('Never open the billing page')]
+      messages = (await step({ messages, steps })).messages
+      messages = [
+        ...messages,
+        {
+          role: 'assistant',
+          content: [
+            {
+              type: 'tool-call',
+              toolCallId: `call_${i}`,
+              toolName: 'navigate',
+              input: {},
+            },
+          ],
+        },
+        toolResult('navigate', repeat('x', 30_000), `call_${i}`),
+      ]
+    }
+    return messages
+  }
+
+  it('keeps the current task and later instructions, not only the first message', async () => {
+    const messages = await runLongTurn(
+      [
+        userMsg('What is the capital of France?'),
+        assistantMsg('Paris.'),
+        userMsg('CURRENT TASK'),
+      ],
+      { steerAt: 5 },
+    )
+
+    expect(messages.slice(0, 5).map(({ role }) => role)).toEqual([
+      'user',
+      'assistant',
+      'user',
+      'user',
+      'assistant',
+    ])
+    expect(messages[2]).toEqual(userMsg('CURRENT TASK'))
+    expect(messages[3]).toEqual(userMsg('Never open the billing page'))
+  })
+
+  it('keeps the task a turn goes on from', async () => {
+    const messages = await runLongTurn(
+      [
+        userMsg('What is the capital of France?'),
+        assistantMsg('Paris.'),
+        userMsg('CURRENT TASK'),
+        assistantMsg('Read the first page.'),
+        userMsg('Your reply was cut off. Go on.'),
+      ],
+      { turnMessages: 2 },
+    )
+
+    expect(messages).toContainEqual(userMsg('CURRENT TASK'))
+    expect(messages).toContainEqual(userMsg('Your reply was cut off. Go on.'))
+  })
+
   it('leaves a compacted transcript alone on the next step', async () => {
     const messages = buildLongRun()
     const once = await prepareStep({ messages, steps: NO_STEPS })

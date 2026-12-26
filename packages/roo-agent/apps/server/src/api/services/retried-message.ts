@@ -107,6 +107,25 @@ function takenOverBy(message: UIMessage): string | undefined {
   return (message.metadata as TakesOverMetadata | undefined)?.takesOver
 }
 
+/**
+ * How many user messages at the end of a chat the last one works on: itself,
+ * and those from the request it goes on from.
+ */
+export function countTurnMessages(messages: readonly UIMessage[]): number {
+  let start = messages.findLastIndex((message) => message.role === 'user')
+  for (;;) {
+    const from = messages[start] && takenOverBy(messages[start])
+    if (from === undefined) break
+    const earlier = messages
+      .slice(0, start)
+      .findLastIndex((message) => holdsRequest(message, from))
+    if (earlier < 0) break
+    start = earlier
+  }
+  return messages.slice(start).filter((message) => message.role === 'user')
+    .length
+}
+
 /** Whether the agent's work from here on belongs to this message. */
 function opensTurn(message: UIMessage): boolean {
   return asksSomething(message) || takenOverBy(message) !== undefined

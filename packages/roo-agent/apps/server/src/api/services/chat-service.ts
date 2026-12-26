@@ -158,6 +158,7 @@ import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
 import {
   continueMessage,
+  countTurnMessages,
   handOverMessage,
   holdsRequest,
   isReply,
@@ -2548,6 +2549,9 @@ export class ChatService {
           }
         : message,
     )
+
+    // What the turn works on must outlive compaction, also when it only goes on.
+    session.agent.turnMessages = countTurnMessages(promptUiMessages)
 
     // Publish canonical display history before model work can call loopback MCP
     // or a second panel hydrates this server-owned run.

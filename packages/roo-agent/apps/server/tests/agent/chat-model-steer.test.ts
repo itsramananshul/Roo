@@ -164,6 +164,7 @@ function fixture(options: {
   const session: Record<string, unknown> & { steered?: string[] } = {}
   const agent = {
     messages: [...(options.history ?? [])] as UIMessage[],
+    turnMessages: 0,
     toolNames: new Set(['wait_for_page']),
     appendUserMessage(text: string, files: UIMessage['parts'] = []) {
       this.messages.push({
@@ -457,6 +458,8 @@ describe.skipIf(!isolated)('model-path steer now', () => {
       ),
     ).toHaveLength(1)
     expect(promptTexts(second).at(-1)).toContain('use the cheaper one')
+    // The turn still works on the first message too, so it must not lose it.
+    expect(f.agent.turnMessages).toBe(2)
 
     const history = f.agent.messages
     expect(history.map((message) => message.role)).toEqual([

@@ -20,6 +20,7 @@ import {
   getCurrentTokenCount,
   type StepWithUsage,
 } from './compaction/tokens'
+import { isToolResultMediaMessage } from './message-normalization'
 
 export type { StepWithUsage }
 export { estimateTokens, estimateTotalTokens, getCurrentTokenCount }
@@ -32,6 +33,11 @@ export interface CompactionConfig {
    * the fixed allowance guessed far too low.
    */
   overheadTokens?: number
+  /**
+   * How many user messages at the end of a turn's first prompt it works on:
+   * its own and those it goes on from (after a provider error, a "steer now").
+   */
+  turnMessages?: () => number
 }
 
 export interface CompactionBudget {
@@ -88,8 +94,35 @@ export function computeBudget(
 }
 
 /**
- * Drops the oldest whole turns until the transcript fits, keeping the opening
- * user message and a protected recent tail.
+ * Where each group of user messages starts. Two in a row count as one, because
+ * they are joined before the next step.
+ */
+function userTurnStarts(messages: ModelMessage[]): number[] {
+  return messages.flatMap((message, index) =>
+    message.role === 'user' && messages[index - 1]?.role !== 'user'
+      ? [index]
+      : [],
+  )
+}
+
+/** The place of a user message in a pruned copy, which keeps all of them. */
+function indexAfterPruning(
+  messages: ModelMessage[],
+  pruned: ModelMessage[],
+  index: number,
+): number {
+  let before = messages
+    .slice(0, index)
+    .filter((message) => message.role === 'user').length
+  return Math.max(
+    0,
+    pruned.findIndex((message) => message.role === 'user' && before-- === 0),
+  )
+}
+
+/**
+ * Drops the oldest whole turns until the transcript fits, keeping what the
+ * user asked for and a protected recent tail.
  *
  * Tool exchanges are the run's working memory: which refs it read, what a page
  * returned, what it already clicked. Clearing them (as an older fallback did)
@@ -97,41 +130,95 @@ export function computeBudget(
  * splits a tool call from its results and never removes the tail. It drops
  * from the oldest end only, which is the part the model no longer needs.
  *
- * Per-message estimates are summed rather than measured across the whole list,
- * which rounds up on every message. Erring high is the safe direction here.
+ * The user messages of the current turn (the one that opened it at `turnStart`
+ * and instructions sent while it runs) are never dropped. The chat's opening
+ * message stays too unless it is huge; a line says when all between is gone, or
+ * the old request would read like one to work on.
  */
 function dropOldestTurns(
   messages: ModelMessage[],
   threshold: number,
   overhead: number,
+  turnStart: number,
 ): ModelMessage[] {
   if (messages.length <= 2) return messages
 
+  const budget = threshold - overhead
+  const opening = messages[0]
+  const kept = new Set<number>()
+  if (turnStart === 0 || estimateTokens([opening]) <= budget / 2) kept.add(0)
+  kept.add(turnStart)
+  // Newest first, and not without end: a run can go on for hundreds of notes.
+  let room = budget / 4
+  for (let i = messages.length - 1; i > turnStart; i--) {
+    const message = messages[i]
+    if (message.role !== 'user' || isToolResultMediaMessage(message)) continue
+    room -= estimateTokens([message])
+    if (room < 0) break
+    kept.add(i)
+  }
+  if (kept.has(0)) {
+    const start = recentTailStart(messages, budget, kept, 0)
+    if (start <= 1) return messages
+    if (start < turnStart) return [opening, ...messages.slice(start)]
+  }
+  const start = recentTailStart(messages, budget, kept, turnStart)
+  const current = messages.filter(
+    (_, index) => index >= start || (index > 0 && kept.has(index)),
+  )
+  if (!kept.has(0)) return current
+  return turnStart > 1 ? [opening, LEFT_OUT, ...current] : [opening, ...current]
+}
+
+/** Stands for the replies and steps between the opening message and now. */
+const LEFT_OUT: ModelMessage = {
+  role: 'assistant',
+  content: [
+    {
+      type: 'text',
+      text: '[My replies and steps since the message above were left out to save space. What follows is the current request.]',
+    },
+  ],
+}
+
+/**
+ * Where the longest recent tail that fits starts, after `anchor`. The messages
+ * in `kept` stay in any case, so they are paid for first.
+ *
+ * Per-message estimates are summed rather than measured across the whole list,
+ * which rounds up on every message. Erring high is the safe direction here.
+ */
+function recentTailStart(
+  messages: ModelMessage[],
+  available: number,
+  kept: ReadonlySet<number>,
+  anchor: number,
+): number {
   const costs = messages.map((message) => estimateTokens([message]))
-  let budget = threshold - overhead - costs[0]
+  let budget = available
+  for (const index of kept) budget -= costs[index]
   let start = messages.length
 
-  for (let i = messages.length - 1; i >= 1; i--) {
-    if (costs[i] > budget) break
-    budget -= costs[i]
+  for (let i = messages.length - 1; i > anchor; i--) {
+    const cost = kept.has(i) ? 0 : costs[i]
+    if (cost > budget) break
+    budget -= cost
     start = i
   }
 
   // A tool result without its call is a broken transcript, so a window that
   // starts on one is pulled back to the assistant message that issued it. If
   // that call does not fit, the whole group is dropped instead.
-  if (start > 1 && messages[start]?.role === 'tool') {
+  if (start > anchor + 1 && messages[start]?.role === 'tool') {
     let callIndex = start - 1
-    while (callIndex >= 1 && messages[callIndex]?.role === 'tool')
+    while (callIndex > anchor && messages[callIndex]?.role === 'tool')
       callIndex -= 1
     const callCost = costs[callIndex] ?? 0
     if (callCost <= budget) {
       start = callIndex
-      budget -= callCost
     } else {
-      let end = start
-      while (end < messages.length && messages[end]?.role === 'tool') end += 1
-      start = end
+      while (start < messages.length && messages[start]?.role === 'tool')
+        start += 1
     }
   }
 
@@ -141,12 +228,10 @@ function dropOldestTurns(
     // opening request. A trailing tool result is walked back to the call that
     // issued it, so the tail is never an orphaned result, even when that call
     // sits right after the opening message.
-    let tailStart = messages.length - 1
-    while (tailStart > 1 && messages[tailStart]?.role === 'tool') tailStart -= 1
-    return [messages[0], ...messages.slice(tailStart)]
+    start = messages.length - 1
+    while (start > anchor + 1 && messages[start]?.role === 'tool') start -= 1
   }
-  if (start <= 1) return messages
-  return [messages[0], ...messages.slice(start)]
+  return start
 }
 
 /** Tool results never trimmed below this many characters. */
@@ -266,6 +351,12 @@ export function createCompactionPrepareStep(
     keepRecentMessages: keepRecent,
   })
 
+  // Which group of user messages opened the current turn. A turn's first step
+  // ends on them; its later steps start from what this callback returned.
+  let currentTurn = 0
+  const turnOf = (messages: ModelMessage[], index: number) =>
+    userTurnStarts(messages).filter((start) => start <= index).length - 1
+
   return async ({
     messages,
     steps,
@@ -273,6 +364,17 @@ export function createCompactionPrepareStep(
     messages: ModelMessage[]
     steps: ReadonlyArray<StepWithUsage>
   }): Promise<{ messages: ModelMessage[] }> => {
+    if (steps.length === 0) {
+      const requests = messages.flatMap((message, index) =>
+        message.role === 'user' && !isToolResultMediaMessage(message)
+          ? [index]
+          : [],
+      )
+      const count = Math.max(1, userConfig?.turnMessages?.() ?? 1)
+      currentTurn = turnOf(messages, requests.at(-count) ?? 0)
+    }
+    const turnStart = userTurnStarts(messages)[currentTurn] ?? 0
+
     // Two readings of the same prompt. The SDK carries the messages this
     // callback returns into the next step (`stepMessagesForNextStep` in AI SDK
     // v7), so the last step's reported usage describes the prompt these
@@ -307,6 +409,7 @@ export function createCompactionPrepareStep(
       emptyMessages: 'remove',
     })
 
+    const opener = indexAfterPruning(messages, compacted, turnStart)
     const compactedTokens = estimateTotalTokens(compacted, overhead)
     if (compactedTokens <= budget) {
       logger.info('Compacted context', {
@@ -317,6 +420,7 @@ export function createCompactionPrepareStep(
         before: messages.length,
         after: compacted.length,
       })
+      currentTurn = turnOf(compacted, opener)
       return { messages: compacted }
     }
 
@@ -326,7 +430,8 @@ export function createCompactionPrepareStep(
     // using.
     // Only reached when pruning alone does not fit, and it drops the fewest
     // oldest messages that make the rest fit.
-    const dropped = dropOldestTurns(compacted, budget, overhead)
+    const dropped = dropOldestTurns(compacted, budget, overhead, opener)
+    currentTurn = turnOf(dropped, dropped.indexOf(compacted[opener]))
     // A single result bigger than what is left (a long page snapshot on an
     // 8K model) cannot be dropped without losing the step it belongs to, so
     // it is shortened instead.
