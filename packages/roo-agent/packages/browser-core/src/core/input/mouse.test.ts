@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { dispatchDrag } from './mouse'
+import { dispatchDrag, dispatchScroll } from './mouse'
 
 interface MouseEvent {
   type: string
@@ -92,5 +92,41 @@ describe('dispatchDrag', () => {
     expect(
       events.filter((event) => event.type === 'mouseReleased'),
     ).toHaveLength(1)
+  })
+})
+
+describe('dispatchScroll', () => {
+  /** Like Chrome: the wheel is acknowledged at once, the page moves later. */
+  function scrollingPage(evaluate: (moved: () => void) => Promise<unknown>) {
+    const page = { y: 0 }
+    let wheel = 0
+    const session = {
+      Input: {
+        dispatchMouseEvent: async (event: { deltaY: number }) => {
+          wheel = event.deltaY
+        },
+      },
+      Runtime: {
+        evaluate: () =>
+          evaluate(() => {
+            page.y += wheel
+          }),
+      },
+    } as unknown as ProtocolApi
+    return { page, session }
+  }
+
+  it('returns once the page has moved', async () => {
+    const { page, session } = scrollingPage(async (moved) => {
+      await Bun.sleep(5)
+      moved()
+    })
+    await dispatchScroll(session, 10, 10, 0, 300)
+    expect(page.y).toBe(300)
+  })
+
+  it('does not hang on a page that draws nothing', async () => {
+    const { session } = scrollingPage(() => new Promise(() => {}))
+    await dispatchScroll(session, 10, 10, 0, 300)
   })
 })
