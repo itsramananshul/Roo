@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { runLimited } from '../../../src/tools/compute/confine'
+import { directPython } from '../../../src/tools/compute/python-runtime'
 
 const isWindows = process.platform === 'win32'
 
@@ -22,5 +25,30 @@ describe('runLimited on Windows', () => {
       env: {},
     })
     expect(result.stdout.trim()).toBe('console')
+  })
+})
+
+describe('directPython', () => {
+  // Scripts\\python.exe is a small launcher whose child is the real Python:
+  // measuring it let a program use any amount of memory.
+  it('starts the interpreter behind the launcher on Windows', async () => {
+    const envDir = await mkdtemp(join(tmpdir(), 'direct-python-'))
+    const python = join(envDir, 'Scripts', 'python.exe')
+    try {
+      await writeFile(
+        join(envDir, 'pyvenv.cfg'),
+        'home = C:\\Roo data\\cpython-3.12\r\nuv = 0.13.10\r\n',
+      )
+      expect(await directPython({ envDir, python }, 'win32')).toEqual({
+        command: 'C:\\Roo data\\cpython-3.12\\python.exe',
+        env: { __PYVENV_LAUNCHER__: python },
+      })
+      expect(await directPython({ envDir, python }, 'darwin')).toEqual({
+        command: python,
+        env: {},
+      })
+    } finally {
+      await rm(envDir, { recursive: true, force: true })
+    }
   })
 })

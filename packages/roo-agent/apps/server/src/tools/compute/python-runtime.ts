@@ -34,7 +34,7 @@ import {
   writeFile,
 } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, win32 } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
 import {
   buildComputeProfile,
@@ -157,6 +157,32 @@ export function venvPython(
   return platform === 'win32'
     ? join(envDir, 'Scripts', 'python.exe')
     : join(envDir, 'bin', 'python')
+}
+
+/**
+ * The interpreter to start when the process itself is measured. On Windows the
+ * venv's python.exe only starts the real interpreter as a child, so a memory
+ * limit on it never applied; this starts the real one (named in pyvenv.cfg)
+ * with the variable that launcher uses to say which environment it is for.
+ */
+export async function directPython(
+  runtime: Pick<PythonRuntime, 'envDir' | 'python'>,
+  platform: NodeJS.Platform = process.platform,
+): Promise<{ command: string; env: Record<string, string> }> {
+  if (platform === 'win32') {
+    const config = await readFile(
+      join(runtime.envDir, 'pyvenv.cfg'),
+      'utf-8',
+    ).catch(() => '')
+    const home = /^home\s*=\s*(.+?)\s*$/m.exec(config)?.[1]
+    if (home) {
+      return {
+        command: win32.join(home, 'python.exe'),
+        env: { __PYVENV_LAUNCHER__: runtime.python },
+      }
+    }
+  }
+  return { command: runtime.python, env: {} }
 }
 
 function envPaths(runtimeDir: string) {
