@@ -56,20 +56,31 @@ const message: UIMessage = {
 function hangingProviders() {
   const closed: string[] = []
   const finishers: Array<() => void> = []
-  const create = (_settings: AcpxProviderSettings) =>
-    ({
+  let reportStarted: () => void = () => {}
+  const firstStart = new Promise<void>((resolve) => {
+    reportStarted = resolve
+  })
+  const lifecycles: Array<AcpxProviderSettings['processLifecycle']> = []
+  const create = (settings: AcpxProviderSettings) => {
+    lifecycles.push(settings.processLifecycle)
+    return {
       prepare: () =>
         new Promise<void>((resolve) => {
           finishers.push(resolve)
+          reportStarted()
         }),
       close: async (reason: string) => {
         closed.push(reason)
       },
       runtime: {},
-    }) as unknown as AcpxProvider
+    } as unknown as AcpxProvider
+  }
   return {
     create,
     closed,
+    lifecycles,
+    /** Settles once the first CLI is starting. */
+    started: () => firstStart,
     finishAll: () => {
       for (const finish of finishers.splice(0)) finish()
     },
@@ -111,7 +122,8 @@ describe('AcpAgentRuntime setup and Stop', () => {
       messages: [message],
       abortSignal: stop.signal,
     })
-    setTimeout(() => stop.abort(new DOMException('Stopped', 'AbortError')), 50)
+    await within(providers.started())
+    stop.abort(new DOMException('Stopped', 'AbortError'))
     const error = await within(
       first.then(
         () => undefined,
@@ -158,7 +170,7 @@ describe('AcpAgentRuntime setup and Stop', () => {
       readOnly: false,
     })
     warm.catch(() => undefined)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    await within(providers.started())
     const stop = new AbortController()
     const turn = runtime.stream({
       agent,
@@ -173,5 +185,27 @@ describe('AcpAgentRuntime setup and Stop', () => {
     providers.finishAll()
     await expect(within(warm)).rejects.toMatchObject({ name: 'AbortError' })
     expect(providers.closed).toContain('abandoned')
+  })
+
+  it('closing a conversation ends an agent that is still starting for it', async () => {
+    const { runtime, providers } = await fixture()
+    const warm = runtime.warm({
+      agent,
+      conversationId: 'c3',
+      browserToolLeaseToken: 'lease',
+      readOnly: false,
+    })
+    warm.catch(() => undefined)
+    await within(providers.started())
+
+    await expect(
+      runtime.close(agent.id, 'c3', { discardPersistentState: true }),
+    ).resolves.toBe(true)
+    await expect(within(warm)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(providers.closed).toEqual(['abandoned'])
+
+    // acpx may only get to its process now; nothing else would end it.
+    const lifecycle = providers.lifecycles[0]
+    expect(() => lifecycle?.onBeforeSpawn?.({} as never)).toThrow()
   })
 })

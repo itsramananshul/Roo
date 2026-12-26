@@ -87,6 +87,10 @@ function deps(
       updatedAt: 1,
     })),
   }
+  const getAgent = mock(async (id: string) =>
+    options.agent === undefined ? { ...acpAgent(), id } : options.agent,
+  )
+  const resolveTabIds = mock(async () => new Map<number, number>())
   const service = new ChatService({
     sessionStore: {
       get: () => undefined,
@@ -96,7 +100,7 @@ function deps(
       count: () => 0,
     } as never,
     browser: {
-      resolveTabIds: mock(async () => new Map<number, number>()),
+      resolveTabIds,
     } as never,
     browserMcp: {
       createLease: mock((input: { readOnly?: boolean }) => {
@@ -119,15 +123,20 @@ function deps(
       }),
     } as never,
     serverPort: 9100,
-    acpAgentStore: {
-      get: mock(async (id: string) =>
-        options.agent === undefined ? { ...acpAgent(), id } : options.agent,
-      ),
-    },
+    acpAgentStore: { get: getAgent },
     acpRuntime: acpRuntime as never,
     conversationStore: conversationStore as never,
   })
-  return { calls, close, leases, service, conversationStore, warmCalls }
+  return {
+    calls,
+    close,
+    leases,
+    service,
+    conversationStore,
+    getAgent,
+    resolveTabIds,
+    warmCalls,
+  }
 }
 
 describe('ChatService ACP dispatch', () => {
@@ -355,6 +364,116 @@ describe('ChatService ACP dispatch', () => {
     })
     expect(fixture.service.isAcpSession(conversationId)).toBe(false)
     expect(fixture.leases.every((lease) => lease.revoked)).toBe(true)
+  })
+
+  it('ends the agent of a chat that is deleted before its first message', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+    })
+
+    expect(fixture.service.isAcpSession(conversationId)).toBe(true)
+    await expect(
+      fixture.service.deleteSession(conversationId),
+    ).resolves.toMatchObject({ deleted: true })
+
+    expect(fixture.close).toHaveBeenCalledTimes(1)
+    expect(fixture.close).toHaveBeenCalledWith(AGENT_ID, conversationId, {
+      discardPersistentState: true,
+    })
+    expect(fixture.leases.every((lease) => lease.revoked)).toBe(true)
+    expect(fixture.service.isAcpSession(conversationId)).toBe(false)
+  })
+
+  it('ends every agent that was picked in a deleted chat', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+    })
+    await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: OTHER_AGENT_ID },
+        conversationId,
+        message: 'first message',
+        isScheduledTask: false,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+
+    // An agent may not support forgetting a session; the other still ends.
+    fixture.close.mockImplementationOnce(async () => {
+      throw new Error('Agent does not support session/close')
+    })
+    await expect(
+      fixture.service.deleteSession(conversationId),
+    ).resolves.toMatchObject({ deleted: true })
+
+    expect(fixture.leases.every((lease) => lease.revoked)).toBe(true)
+    expect(fixture.close).toHaveBeenCalledTimes(2)
+    for (const agentId of [AGENT_ID, OTHER_AGENT_ID]) {
+      expect(fixture.close).toHaveBeenCalledWith(agentId, conversationId, {
+        discardPersistentState: true,
+      })
+    }
+  })
+
+  it('does not start an agent for a chat deleted while it was looked up', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    let deleted: Promise<unknown> | undefined
+    fixture.resolveTabIds.mockImplementationOnce(async () => {
+      deleted = fixture.service.deleteSession(conversationId)
+      await deleted
+      return new Map<number, number>()
+    })
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+      browserContext: { activeTab: { id: 1 } },
+    })
+
+    expect(deleted).toBeDefined()
+    expect(fixture.warmCalls).toHaveLength(0)
+    expect(fixture.leases).toHaveLength(0)
+  })
+
+  it('does not start an agent for a chat deleted while its agent is read', async () => {
+    const fixture = deps()
+    const conversationId = crypto.randomUUID()
+    fixture.getAgent.mockImplementationOnce(async () => {
+      await fixture.service.deleteSession(conversationId)
+      return acpAgent()
+    })
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+    })
+
+    expect(fixture.warmCalls).toHaveLength(0)
+    expect(fixture.leases).toHaveLength(0)
+    expect(fixture.service.isAcpSession(conversationId)).toBe(false)
+  })
+
+  it('does not count an agent that cannot be warmed as part of the chat', async () => {
+    const fixture = deps({ agent: null })
+    const conversationId = crypto.randomUUID()
+    await fixture.service.warmAcp({
+      target: { type: 'claude', agentId: AGENT_ID },
+      conversationId,
+      mode: 'agent',
+    })
+
+    expect(fixture.service.isAcpSession(conversationId)).toBe(false)
   })
 
   it('returns conflict when the ACP conversation is already running', async () => {
