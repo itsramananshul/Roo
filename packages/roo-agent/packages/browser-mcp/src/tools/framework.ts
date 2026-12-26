@@ -41,6 +41,12 @@ export interface ToolContext {
   defaultTabGroupId?: string
   signal?: AbortSignal
   /**
+   * The user's Stop for the whole run. Work handed back to the agent goes on
+   * after its call has ended (parked-work.ts), and this ends it. `signal`
+   * cannot: it also fires when the call's request is closed after its reply.
+   */
+  stopSignal?: AbortSignal
+  /**
    * The calling MCP client abandons a tool call after about this long (the
    * `/mcp?call_budget_ms=` value; see call-budget.ts). Tools that can run
    * long hand back partial progress and a continuation before it runs out.
@@ -623,6 +629,7 @@ async function runHandler(
                   version: resumed?.version ?? version,
                 },
                 acts,
+                ctx.stopSignal,
               ),
           },
     )
