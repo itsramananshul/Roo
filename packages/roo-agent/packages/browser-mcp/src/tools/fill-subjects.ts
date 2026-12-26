@@ -48,7 +48,7 @@ const PEOPLE: ReadonlyArray<readonly [string, ...string[]]> = [
   ['(?:step|foster) ?fathers?|stiefvaters?', 'stepfather'],
   ['(?:step|foster) ?mothers?|stiefmutter', 'stepmother'],
   ['fathers?|dads?|vaters?|pere', 'father'],
-  ['mothers?|mums?|moms?|mutter|mere', 'mother'],
+  ['mothers?(?! tongue)|mums?|moms?|mutter|mere', 'mother'],
   [`(?:parents?|eltern|elternteils?)${OWN_FORM}`, 'parent'],
   [
     `(?:guardians?|erziehungsberechtigter?n?|vormunde?s?|tuteurs?)${OWN_FORM}`,
@@ -237,7 +237,7 @@ export const ROLE_WORDS = PEOPLE.filter(([, name]) => name !== COMPANY)
 const ROLE = new RegExp(`(?<![a-z0-9])(?:${ROLE_WORDS})(?![a-z0-9])`)
 
 /** Details nobody has of their own: "Message to your landlord". */
-const NO_DETAIL: ReadonlySet<Concept> = new Set([
+export const NO_DETAIL: ReadonlySet<Concept> = new Set([
   'message',
   'amount',
   'currency',
