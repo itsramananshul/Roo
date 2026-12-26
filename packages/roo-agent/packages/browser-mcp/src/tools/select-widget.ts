@@ -1,3 +1,4 @@
+import { actingOnPage } from '@roo/browser-core/core/actor'
 import {
   focusElement,
   getElementCenter,
@@ -415,9 +416,9 @@ async function selectNative(
 ): Promise<SelectOutcome> {
   const choice = resolveChoice(info.options ?? [], value)
   if ('ok' in choice) return choice
-  const selected = (await callOn(session, backendNodeId, SELECT_INDEX_FN, [
-    choice.index,
-  ])) as string | null
+  const selected = (await actingOnPage(() =>
+    callOn(session, backendNodeId, SELECT_INDEX_FN, [choice.index]),
+  )) as string | null
   return {
     ok: true,
     selected: selected ?? info.options?.[choice.index]?.label ?? value,

@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingOnPage } from '../actor'
 import { focusedElementHandle } from './field'
 
 /**
@@ -39,12 +40,14 @@ export async function pasteIntoCodeEditor(
   if (!/\n\s*\S/.test(lines)) return false
   const objectId = await focusedElementHandle(session).catch(() => undefined)
   if (!objectId) return false
-  const pasted = await session.Runtime.callFunctionOn({
-    functionDeclaration: PASTE_FN,
-    objectId,
-    arguments: [{ value: lines }],
-    awaitPromise: true,
-    returnByValue: true,
-  })
+  const pasted = await actingOnPage(() =>
+    session.Runtime.callFunctionOn({
+      functionDeclaration: PASTE_FN,
+      objectId,
+      arguments: [{ value: lines }],
+      awaitPromise: true,
+      returnByValue: true,
+    }),
+  )
   return pasted.result?.value === true
 }

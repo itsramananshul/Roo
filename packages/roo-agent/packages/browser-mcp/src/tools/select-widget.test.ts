@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { actingFor, currentActor } from '@roo/browser-core/core/actor'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { parseHTML } from 'linkedom'
 import { selectRefusal } from './act'
@@ -614,7 +615,10 @@ describe('a native select that takes several choices', () => {
           option.selected = i === index
         }
       },
-      dispatchEvent() {},
+      byAgent: false,
+      dispatchEvent() {
+        this.byAgent = currentActor()?.acting === true
+      },
     }
     const session = {
       DOM: { resolveNode: async () => ({ object: { objectId: 's' } }) },
@@ -630,8 +634,11 @@ describe('a native select that takes several choices', () => {
       },
     } as unknown as ProtocolApi
     const press = async () => {}
-    const outcome = await selectInControl(session, { press }, 1, 'Blue')
+    const outcome = await actingFor({ id: 'agent', acting: false }, () =>
+      selectInControl(session, { press }, 1, 'Blue'),
+    )
     expect(outcome).toMatchObject({ ok: true, selected: 'Blue' })
+    expect(element.byAgent).toBe(true)
     expect(element.selectedOptions.map((option) => option.label)).toEqual([
       'Red',
       'Green',
