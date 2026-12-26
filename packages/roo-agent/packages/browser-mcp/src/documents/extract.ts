@@ -32,6 +32,7 @@ import {
   normalizeMediaType,
   sniffImageMediaType,
 } from './formats'
+import { htmlToText } from './html'
 import { type ImageDimensions, readImageDimensions } from './image'
 import {
   MAX_OCR_PDF_PAGES,
@@ -42,7 +43,7 @@ import {
 } from './ocr'
 import { extractDocx, extractPptx, extractXlsx } from './office'
 import { findScannedPages, readPdfTextLayer } from './pdf'
-import { decodeText, htmlToText, normalizeWhitespace } from './text'
+import { decodeText, normalizeWhitespace } from './text'
 
 /** Largest file the reader will load into memory. */
 export const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024

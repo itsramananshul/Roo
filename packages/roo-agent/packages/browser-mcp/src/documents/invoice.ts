@@ -13,6 +13,8 @@
  * it knows what to verify against the raw text.
  */
 
+import { withLineBreaks } from './tables'
+
 export interface InvoiceDate {
   /** The date as written. */
   raw: string
@@ -134,7 +136,7 @@ const AMOUNT_PATTERN =
   /\(?-?(?:[A-Z]{3}\s?|US\$|[A-Z]{1,2}\$|[$€£₹¥₩₺₽₪₦₱฿])?\s?-?\d{1,3}(?:[,.\s '’]\d{3})*(?:[.,]\d{1,2})?\)?(?!\d)|\(?-?(?:[A-Z]{3}\s?|[$€£₹¥])?\s?-?\d+(?:[.,]\d{1,2})?\)?(?!\d)/g
 
 export function parseInvoiceText(text: string): ParsedInvoice {
-  const lines = text
+  const lines = withLineBreaks(text)
     .replace(/\r\n?/g, '\n')
     .split('\n')
     .map((line) => line.replace(/ /g, ' ').trimEnd())
