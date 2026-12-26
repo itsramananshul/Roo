@@ -118,6 +118,8 @@ export interface ReplayOptions {
 const STRATEGIES: readonly LocateStrategy[] = ['css', 'xpath', 'text']
 const DEFAULT_LOCATE_ATTEMPTS = 8
 const DEFAULT_PAUSE_MS = 250
+/** Time for a list to redraw after its element was scrolled into view. */
+const REDRAW_MS = 50
 
 type Identity = { role: string; name: string }
 
@@ -165,7 +167,7 @@ async function wrongRow(
       ? 'the row this element is in could not be read'
       : undefined
   }
-  if (live.pinned === 'id') return undefined
+  if (live.pinned === 'id' && found.alone) return undefined
   const control = bundle.name || bundle.text || ''
   // Found by its text, or as one of several, it is not at the recorded place.
   const placed = found.alone && found.via !== 'text'
@@ -177,9 +179,34 @@ async function wrongRow(
     if (!live.text || !risky) return undefined
     return `this step was recorded without noting which row it is for, and ${now}; use the row the task means`
   }
-  if (live.same && placed) return undefined
+  if (risky && live.blank) return 'nothing in its text tells the rows apart'
+  if (live.same && placed) {
+    if (!risky) return undefined
+    const targets = await driver.rowTargets(bundle)
+    return new Set(targets.map((target) => target.row)).size > 1
+      ? 'another row says the same'
+      : undefined
+  }
   if (live.pinned === 'attribute' && found.alone && !risky) return undefined
   return now
+}
+
+/**
+ * Looks at the row once more right before a risky step: a list that redraws,
+ * or scrolls the element into view, can put another row into the same element.
+ */
+async function rowChanged(
+  driver: ReplayDriver,
+  bundle: LocatorBundle,
+  backendNodeId: number,
+): Promise<string | undefined> {
+  await driver.pause(REDRAW_MS)
+  const live = await driver
+    .row(backendNodeId, bundle.css, bundle.row)
+    .catch(() => undefined)
+  if (live?.same || live?.pinned === 'id') return undefined
+  if (live && !bundle.row && !live.text) return undefined
+  return 'the list changed just before this step; use the row the task means'
 }
 
 /** The target in the one row that says the recorded text, wherever it is. */
@@ -304,6 +331,22 @@ async function performStep(
   }
 }
 
+/** Performs a step on the element it was matched to; says why when it did not. */
+async function actOnRow(
+  driver: ReplayDriver,
+  action: CachedAction,
+  backendNodeId: number,
+  risky: boolean,
+): Promise<{ reason: ReplayStopReason; detail: string } | undefined> {
+  const changed =
+    risky && action.locator
+      ? await rowChanged(driver, action.locator, backendNodeId)
+      : undefined
+  if (changed) return { reason: 'needs_model', detail: changed }
+  const failed = await performStep(driver, action, backendNodeId)
+  return failed ? { reason: 'failed', detail: failed } : undefined
+}
+
 /** A step that types a value the cache does not hold (never stored, or a secret). */
 function lacksValue(action: CachedAction): boolean {
   const needsValue =
@@ -387,12 +430,13 @@ export async function replayActions(
     if (!action.locator) {
       return stop(index, 'needs_model', 'the step has no recorded target')
     }
+    const risky = isRisky(actions, index, options.commits ?? (() => true))
     const found = await locate(
       driver,
       action.locator,
       options.locateAttempts,
       options.pauseMs,
-      isRisky(actions, index, options.commits ?? (() => true)),
+      risky,
     )
     if (found.ok) {
       // Found through a fallback: rewrite the selectors so the next run hits
@@ -407,8 +451,8 @@ export async function replayActions(
               // nothing says that this row is.
               .then((fresh) => ({ ...fresh, row: action.locator?.row }))
               .catch(() => undefined)
-      const failed = await performStep(driver, action, found.backendNodeId)
-      if (failed) return stop(index, 'failed', failed)
+      const failed = await actOnRow(driver, action, found.backendNodeId, risky)
+      if (failed) return stop(index, failed.reason, failed.detail)
       steps.push({ index, label, status: 'hit', via: found.via })
       if (refreshed) {
         await options.onUpdate?.(
