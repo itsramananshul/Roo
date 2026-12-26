@@ -36,10 +36,16 @@ export async function testProviderConnection(
 
     // AI SDK reports provider failures through onError while textStream ends cleanly.
     let capturedError: unknown = null
+    // An aborted stream also ends cleanly, so the timeout is checked by hand.
+    const timeout = AbortSignal.timeout(TIMEOUTS.TEST_PROVIDER)
+    let answered = false
     const stream = runStreamText({
       model,
       messages: [{ role: 'user', content: TEST_PROMPT }],
-      abortSignal: AbortSignal.timeout(TIMEOUTS.TEST_PROVIDER),
+      abortSignal: timeout,
+      onChunk: () => {
+        answered = true
+      },
       onError: ({ error }) => {
         capturedError = error
       },
@@ -50,6 +56,11 @@ export async function testProviderConnection(
     }
     if (capturedError) throw capturedError
     const text = chunks.join('')
+    if (timeout.aborted && !answered && !text) {
+      throw new Error(
+        `The provider did not answer within ${TIMEOUTS.TEST_PROVIDER / 1000} seconds.`,
+      )
+    }
     const responseTime = Math.round(performance.now() - startTime)
 
     if (text) {
