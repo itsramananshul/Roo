@@ -7,6 +7,7 @@ import {
   compareReadBack,
   type FormField,
   factsFromData,
+  factsFromText,
   fieldConcept,
 } from './fill-plan'
 import { adaptTextValue, matchOption } from './fill-values'
@@ -436,5 +437,312 @@ describe('labels in other scripts', () => {
     expect(entry('1')).toMatchObject({ value: '1人', confidence: 0.9 })
     expect(entry('11').value).toBe('11人')
     expect(picked('10', '10万', '5万')).toBeUndefined()
+  })
+})
+
+describe('fields about someone or something else', () => {
+  const me = {
+    name: 'Ada Lovelace',
+    email: 'ada@example.com',
+    phone: '+1 555 123 4567',
+    city: 'London',
+    address: '12 Hill Street',
+    'date of birth': '1990-04-03',
+  }
+  const planOf = (
+    fields: Array<Partial<FormField>>,
+    facts: ReturnType<typeof factsFromData>,
+  ) =>
+    buildFillPlan(
+      fields.map((item, index) => field({ id: `f${index + 1}`, ...item })),
+      facts,
+    ).entries
+  /** What each field would be filled with, or undefined when it is left. */
+  const filled = (
+    fields: Array<Partial<FormField>>,
+    data: Record<string, unknown>,
+  ) => planOf(fields, factsFromData(data)).map((entry) => entry.value)
+  const left = (fields: Array<Partial<FormField>>) =>
+    expect(
+      fields.map((item, index) => [item, filled(fields, me)[index]]),
+    ).toEqual(fields.map((item) => [item, undefined]))
+
+  it('do not take the own details, whatever the label calls them', () => {
+    left(
+      [
+        "Father's name",
+        'Fathers Name',
+        'Mothers name',
+        'Husbands name',
+        'Guardians name',
+        "Stepfather's name",
+        'Nominee name',
+        'Guarantor name',
+        'Co-applicant name',
+        'Sponsor email',
+        'GP name',
+        'GP phone',
+        "Friend's email",
+        'Name of relative',
+        'Name des Vaters',
+        'Vorname des Kindes',
+        'Notfallkontakt Telefon',
+        "Mother's maiden name",
+        'Emergency contact phone',
+        'Next of kin address',
+        'Parent/Guardian email',
+        'Name(s) of witness(es)',
+        'School name',
+        'University email',
+        'Project name',
+        'Bank name',
+        'City of birth',
+        'Country of birth',
+        'Previous address',
+        "Child's date of birth",
+      ].map((label) => ({ label })),
+    )
+    left([{ label: 'Referee email', inputType: 'email' }])
+  })
+
+  it('do not take them when only the name, the id or the section says so', () => {
+    left(
+      [
+        'emergency_contact_name',
+        'father_name',
+        'spouse[name]',
+        'referee1_name',
+        'event_name',
+      ].map((name) => ({ label: 'Name', name })),
+    )
+    left([
+      { label: 'Phone', name: 'emergency_phone' },
+      { label: 'Email', htmlId: 'guardianEmail' },
+    ])
+    left(
+      [
+        'Emergency contact',
+        'Parent or guardian',
+        'Parents',
+        'Partner',
+        'Wife',
+        'Your child',
+        'Dependants',
+        'Landlord',
+        'Witness',
+        'Doctor',
+        'Spouses details',
+        'School details',
+      ].flatMap((section) => [
+        { label: 'Name', section },
+        { label: 'Email', section },
+      ]),
+    )
+  })
+
+  it('take the facts about them, which never land in the own fields', () => {
+    const data = {
+      emergencyContact: { name: 'Grace Hopper', phone: '+1 555 000 1111' },
+      "father's name": 'George',
+      wife: { email: 'w@example.com' },
+      guardian: { name: 'Jane' },
+    }
+    const fields = [
+      { label: 'Name' },
+      { label: 'Your phone number' },
+      { label: 'Name', section: 'Emergency contact' },
+      { label: 'Phone number', name: 'emergency_phone' },
+      { label: 'Emergency contact phone' },
+      { label: 'Fathers name' },
+      { label: 'Spouse email' },
+      { label: 'Parent/guardian name' },
+    ]
+    const theirs = [
+      'Grace Hopper',
+      '+1 555 000 1111',
+      '+1 555 000 1111',
+      'George',
+      'w@example.com',
+      'Jane',
+    ]
+    expect(filled(fields, { ...data, ...me })).toEqual([
+      'Ada Lovelace',
+      '+1 555 123 4567',
+      ...theirs,
+    ])
+    expect(filled(fields, data)).toEqual([undefined, undefined, ...theirs])
+  })
+
+  it('take a bare name only where a name is asked for', () => {
+    const data = { 'emergency contact': 'Grace Hopper', father: 'George' }
+    const labels = [
+      'Emergency contact name',
+      'Emergency contact phone',
+      'Emergency contact email',
+      'Emergency contact address',
+      'Relationship to emergency contact',
+      "Father's name",
+      "Father's occupation",
+      "Father's date of birth",
+      "Father's phone",
+      "Father's place of work",
+    ]
+    expect(
+      filled(
+        labels.map((label) => ({ label })),
+        data,
+      ),
+    ).toEqual(
+      labels.map((label) =>
+        label === 'Emergency contact name'
+          ? 'Grace Hopper'
+          : label === "Father's name"
+            ? 'George'
+            : undefined,
+      ),
+    )
+    expect(
+      filled([{ label: 'Emergency contact name' }], {
+        'emergency contact': '+1 555 000 1111',
+      }),
+    ).toEqual([undefined])
+    expect(filled([{ label: 'Number of children' }], { children: 2 })).toEqual([
+      '2',
+    ])
+  })
+
+  it('keep several people apart', () => {
+    const both = {
+      emergencyContacts: [
+        { name: 'Grace', phone: '111 111 1111' },
+        { name: 'Alan', phone: '222 222 2222' },
+      ],
+      referees: [
+        { name: 'Edsger', email: 'e@example.com' },
+        { name: 'Barbara', email: 'b@example.com' },
+      ],
+    }
+    const pair = (one: Partial<FormField>, two: Partial<FormField>) =>
+      filled([one, two], both)
+    const names = ['Grace', 'Alan']
+    const box = (label: string, section: string, name = '') => ({
+      label,
+      section,
+      name,
+    })
+    expect(
+      pair(
+        box('Name', 'Emergency contact 1'),
+        box('Name', 'Emergency contact 2'),
+      ),
+    ).toEqual(names)
+    expect(
+      pair(
+        box('Phone', 'Emergency contact 1'),
+        box('Phone', '2. Second emergency contact'),
+      ),
+    ).toEqual(['111 111 1111', '222 222 2222'])
+    expect(
+      pair({ label: 'Referee 1 email' }, { label: 'Referee 2 email' }),
+    ).toEqual(['e@example.com', 'b@example.com'])
+    expect(
+      pair(
+        { label: 'Emergency contact name 1' },
+        { label: 'Emergency contact name 2' },
+      ),
+    ).toEqual(names)
+    // Counted from 0 in the code of the page, or not counted at all.
+    expect(
+      pair(
+        box('Name', '', 'emergency_contacts[0][name]'),
+        box('Name', '', 'emergency_contacts[1][name]'),
+      ),
+    ).toEqual(names)
+    expect(
+      pair(
+        box('Name', 'Emergency contacts'),
+        box('Name', 'Emergency contacts'),
+      ),
+    ).toEqual(names)
+    // One contact is not both.
+    expect(
+      filled([{ label: 'Referee 1 name' }, { label: 'Referee 2 name' }], {
+        referee: { name: 'Edsger' },
+      }),
+    ).toEqual(['Edsger', undefined])
+  })
+
+  it('tell the husband from the wife', () => {
+    expect(
+      filled(
+        [
+          { label: "Husband's name" },
+          { label: "Wife's name" },
+          { label: 'Spouse name' },
+        ],
+        { husband: { name: 'Bob' } },
+      ),
+    ).toEqual(['Bob', undefined, 'Bob'])
+  })
+
+  it('stay out of the own details in a text', () => {
+    const own = [
+      { label: 'Full name' },
+      { label: 'Email', inputType: 'email' },
+      { label: 'Phone', inputType: 'tel' },
+    ]
+    const fromText = (text: string, fields = own) =>
+      planOf(fields, factsFromText(text)).map((entry) => entry.value)
+    const theirs = `Emergency contact phone: +1 555 000 1111
+Referee email: grace@example.com`
+    expect(fromText(theirs)).toEqual([undefined, undefined, undefined])
+    const parts = `Emergency contact:
+Name: Grace Hopper
+Phone: +1 555 000 1111
+
+REFEREES
+
+Dr Alan Turing, alan@example.com
+
+Prof Barbara Liskov, phone +1 555 000 2222`
+    expect(fromText(parts)).toEqual([undefined, undefined, undefined])
+    expect(
+      fromText(parts, [
+        { label: 'Emergency contact name' },
+        { label: 'Emergency contact phone' },
+      ] as typeof own),
+    ).toEqual(['Grace Hopper', '+1 555 000 1111'])
+    expect(
+      fromText(
+        `${parts}\n\nCONTACT\nAda Lovelace\nada@example.com\nMobile +1 555 123 4567\n${theirs}`,
+      ),
+    ).toEqual([undefined, 'ada@example.com', '+1 555 123 4567'])
+  })
+
+  it('leaves the usual labels as they were', () => {
+    expect(
+      filled(
+        [
+          { label: 'Full name' },
+          { label: 'Contact email address' },
+          { label: 'Date of birth (YYYY-MM-DD)' },
+          { label: 'City', section: 'School application' },
+          { label: 'Email', section: 'Partner registration' },
+          { label: 'Email', name: 'event_registration[email]' },
+          { label: 'Email address for project updates' },
+          { label: 'Address', section: 'Event details and delivery' },
+        ],
+        me,
+      ),
+    ).toEqual([
+      'Ada Lovelace',
+      'ada@example.com',
+      '1990-04-03',
+      'London',
+      'ada@example.com',
+      'ada@example.com',
+      'ada@example.com',
+      '12 Hill Street',
+    ])
   })
 })
