@@ -31,8 +31,12 @@ export function endsWithQuestion(reply: string): boolean {
   return last !== undefined && ASKS.test(last)
 }
 
-/** Endings where the provider stopped the reply, not the agent. */
-const CUT_SHORT = new Set(['length', 'content-filter', 'error'])
+/**
+ * Endings where the task was not finished by the agent. "other" is any reason
+ * the provider has no name for: an external agent's refusal or turn limit, or a
+ * reply that broke off without one.
+ */
+const CUT_SHORT = new Set(['length', 'content-filter', 'error', 'other'])
 
 /** Follows a turn's chunks to tell whether it left the task open. */
 class TurnEnding {
