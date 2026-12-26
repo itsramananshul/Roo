@@ -164,8 +164,6 @@ function actActions(call: ObservedCall): CachedAction[] | null {
   const kind = str(args.kind) ?? ''
   if (IGNORED_ACT_KINDS.has(kind)) return []
   if (UNCACHEABLE_ACT_KINDS.has(kind) || args.mark !== undefined) return null
-  if (kind === 'press') return [{ kind: 'press', key: str(args.key) ?? '' }]
-  if (kind === 'type') return [{ kind: 'type', value: str(args.text) ?? '' }]
 
   const locators = asRecord(asRecord(call.structured).locators) as Record<
     string,
@@ -182,6 +180,14 @@ function actActions(call: ObservedCall): CachedAction[] | null {
   }
   const ref = str(args.ref)
   const locator = ref ? locators[ref] : undefined
+  if (kind === 'press' || kind === 'type') {
+    const keys: CachedAction =
+      kind === 'press'
+        ? { kind, key: str(args.key) ?? '' }
+        : { kind, value: str(args.text) ?? '' }
+    // Without a locator the keys went to whatever had focus, as in a replay.
+    return locator ? [{ kind: 'focus', locator }, keys] : [keys]
+  }
   if (!locator) return null
   return targetedAction(kind, locator, args)
 }

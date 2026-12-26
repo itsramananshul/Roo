@@ -54,6 +54,13 @@ export async function fieldReadback(
     }
     return lines
   }
+  // Focus inside a frame from another site cannot be read from the page, but
+  // the field the text was sent to can.
+  const { ref } = args
+  if (args.kind === 'type' && ref) {
+    const field = await bounded(() => input.readField(ref))
+    if (field) return [formatFieldReadback(ref, field)]
+  }
   const read = await bounded(() => input.readFocusedField())
   return read ? [formatFieldReadback(undefined, read)] : []
 }
