@@ -253,7 +253,7 @@ export function adaptTextValue(
   field: FieldShape,
   dateOrder?: DateOrder,
   /** How the source writes numbers, for a number box. */
-  numbers: Pick<NumberHints, 'plain' | 'source' | 'labels'> = {},
+  numbers: Pick<NumberHints, 'plain' | 'source' | 'labels' | 'unclear'> = {},
 ): AdaptedValue {
   const value = raw.replace(/\s+/g, ' ').trim()
   const type = field.inputType

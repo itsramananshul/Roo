@@ -434,9 +434,51 @@ describe('number boxes', () => {
     }
   })
 
+  it('are left for unit prices and rates in short documents', () => {
+    const read = (labels: string[], text: string) =>
+      buildFillPlan(
+        labels.map((label, index) =>
+          field({ id: `f${index + 1}`, label, inputType: 'number' }),
+        ),
+        factsFromText(text),
+      ).entries.map((entry) => entry.value)
+    for (const [labels, text, values] of [
+      [
+        ['Prezzo unitario', 'Importo'],
+        'Prezzo unitario: 12,500 €\nQuantità: 10\nImporto: 125,000 €',
+        [undefined, undefined],
+      ],
+      [
+        ['Stukprijs', 'Tarifa', 'Cena jednostkowa'],
+        'Stukprijs: 12,500 €\nTarifa: 12,500 €\nCena jednostkowa: 12,500 zł',
+        [undefined, undefined, undefined],
+      ],
+      [
+        ['EUR/HUF', 'FX', 'Conversion', 'Tipo de cambio'],
+        'EUR/HUF: 392.500 HUF\nFX: 392.500 HUF\nConversion: 392.500 HUF\nTipo de cambio: 392.500 HUF',
+        [undefined, undefined, undefined, undefined],
+      ],
+      // Three decimals in the price, so perhaps in the total as well.
+      [
+        ['Unit price', 'Total'],
+        'Unit price: €12.500\nQuantity: 10\nTotal: €125.000',
+        [undefined, undefined],
+      ],
+      [['Total'], 'Screws M6 10 x €12.500\nTotal: €125.000', [undefined]],
+      [['Total'], '€12.500\nTotal: €125.000', [undefined]],
+      [['Salary'], 'Diesel 1,899 €\nSalary: 45.000 €', ['45000']],
+      [
+        ['Kaltmiete', 'Summe'],
+        'Kaltmiete: 12.500 €\nSumme: 18.900 €',
+        ['12500', '18900'],
+      ],
+    ] as const)
+      expect([text, read([...labels], text)]).toEqual([text, [...values]])
+  })
+
   it('are left when only a small example or limit speaks for decimals', () => {
     for (const [label, value] of [
-      ['Betrag', '12.500'],
+      ['Betrag', '12.500 €'],
       ['Quantity', '1.500'],
       ['Salary', '45,000'],
       ['Meter reading', '13.450'],

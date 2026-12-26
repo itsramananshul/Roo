@@ -236,61 +236,104 @@ describe('amounts with a sign and a currency', () => {
     })
   })
 
-  it('read three digits behind the only mark of an amount as thousands', () => {
+  it('read "18.900 €" as thousands where the label names a whole amount', () => {
     for (const [text, value] of [
       ['18.900 €', 18900],
       ['€12.500', 12500],
-      ['€ 12,500', 12500],
       ['EUR 125.000', 125000],
-      ['₩18,900', 18900],
       ['₩18.900', 18900],
-      ['KRW 1,500', 1500],
-      ['12,500 kr', 12500],
       ['12.500 kr', 12500],
+      ['12.500 zł', 12500],
       ['-18.900 €', -18900],
       ['(18.900 €)', -18900],
-      ['18.900- €', -18900],
-      ['Rs. 12,500', 12500],
-      ['12.500 zł', 12500],
       ['45.500 € per year', 45500],
       ['45.500 €/Jahr', 45500],
-      ['1.250.000 €', 1250000],
+      ['45.500 € brutto', 45500],
     ] as const)
-      expect([text, read(text)]).toEqual([text, value])
+      expect([text, read(text, ['Balance'])]).toEqual([text, value])
+    for (const label of [
+      ...['Salary', 'Expected annual salary (EUR)', 'Wages', 'Net income'],
+      ...[
+        'Monthly rent',
+        'Total',
+        'Total amount',
+        'Total price',
+        'Budget 2027',
+      ],
+      ...['Jahresgehalt', 'Bruttojahresgehalt', 'Kaltmiete', 'Gesamtsumme'],
+      ...['Salario bruto', 'Alquiler', 'Importe total', 'Presupuesto'],
+      ...['Salaire annuel', 'Loyer', 'Montant total', 'Solde'],
+    ])
+      expect([label, read('12.500 €', [label])]).toEqual([label, 12500])
   })
 
-  it('leave such an amount when it may have three decimals', () => {
+  it('leave such an amount under every other label', () => {
+    for (const label of [
+      ...['Amount', 'Price', 'Deposit', 'Fee', 'Diesel', 'Share price', 'NAV'],
+      ...['Betrag', 'Preis', 'Einzelpreis', 'Stundenlohn', 'Verrechnungssatz'],
+      ...['Prezzo unitario', 'Stukprijs', 'Stykpris', 'Cena jednostkowa'],
+      ...['Importe unitario', 'Tarifa', 'Montant unitaire', 'Preço unitário'],
+      // An unknown word next to a known one.
+      ...['Unit total', 'Total per unit', 'Total unitario', 'Budget price'],
+      ...['Hourly wage', 'Income per share', 'Salary rate', 'Rent per m²'],
+      ...['Total (KWD)', 'Total exchange rate', 'Total VAT'],
+      // Exchange rates.
+      ...['EUR/HUF', 'EUR to SEK', 'FX', 'Conversion', 'Exchange rate'],
+      ...['Tipo de cambio', 'Taux de change', 'Kurz', 'Växelkurs'],
+      ...['Total EUR/HUF', 'Total €/HUF', 'Balance EUR HUF'],
+    ])
+      for (const text of ['12.500 €', '392.500 HUF', '€12.500'])
+        expect([label, text, read(text, [label])]).toEqual([
+          label,
+          text,
+          'left',
+        ])
+    // One label of the two is not enough.
+    expect(read('12.500 €', ['Total', 'Unit total'])).toBe('left')
+    expect(read('12.500 €')).toBe('left')
+  })
+
+  it('leave an amount that may have three decimals under any label', () => {
     for (const text of [
-      ...['€1.899', '1,899 €', '1.500 kr', '12.500', '85,000', '2,400'],
+      ...['€1.899', '1.500 kr', '12.500', '85,000', '2,400'],
       ...['12.500 €/l', '12.500 € / kWh', '€12.500 per litre', '12.500 €/kg'],
       ...['12.500 € pro Stück', '€12.500 per hour', '12.500 € je MWh'],
-      // The point is the decimal mark of these.
+      // The point is the decimal mark of these, the comma that of the euro.
       ...['$12.500', '£12.500', 'USD 12.500', 'CHF 12.500', 'Rs. 12.500'],
+      ...['12,500 €', '€ 12,500', '12,500 kr', '12,500 zł', '12,500 Kč'],
+      ...['CHF 12,500', '125,000 €', '392,500 HUF'],
       ...['12.500 KWD', 'BHD 12.500', '12,500 TND', 'KD 12.500', '₿12.500'],
     ])
-      expect([text, read(text)]).toEqual([text, 'left'])
-    for (const label of [
-      ...['Price per litre', 'Preis je kWh', 'Unit price', 'Einzelpreis'],
-      ...[
-        'Diesel',
-        'Hourly rate',
-        'Stundenlohn',
-        'Exchange rate',
-        'Share price',
-      ],
-      ...['Strompreis', 'Amount (KWD)', 'Tarif', 'Arbeitspreis'],
-    ])
-      expect([label, read('12.500 €', [label])]).toEqual([label, 'left'])
-    // "12,500 €" can be a price with three decimals, a budget cannot.
-    expect(read('12,500 €', ['Price'])).toBe('left')
-    expect(read('12,500 €', ['Budget'])).toBe(12500)
-    expect(read('12.500 €', ['Price'])).toBe(12500)
+      for (const label of ['Total', 'Salary', 'Importo'])
+        expect([label, text, read(text, [label])]).toEqual([
+          label,
+          text,
+          'left',
+        ])
     // The document and the box come first.
-    const said = (hints: object) =>
-      'error' in readNumber('12.500 €', { labels: ['Amount'], ...hints })
-    expect(said({ source: 'point' })).toBe(true)
-    expect(said({ max: 999 })).toBe(true)
-    expect(said({ source: 'comma', placeholder: '100.00' })).toBe(false)
+    const left = (hints: object, labels = ['Total']) =>
+      'error' in readNumber('12.500 €', { labels, ...hints })
+    expect(left({ source: 'point' })).toBe(true)
+    expect(left({ max: 999 })).toBe(true)
+    expect(left({ source: 'comma', placeholder: '100.00' })).toBe(false)
+    // A total can be made of unit prices, a salary cannot.
+    expect(left({ unclear: true })).toBe(true)
+    expect(left({ unclear: true }, ['Salary'])).toBe(false)
+  })
+
+  it('read won, which have no decimals, with a comma', () => {
+    for (const label of ['Price', 'Total', 'Price per litre'])
+      for (const [text, value] of [
+        ['₩18,900', 18900],
+        ['₩1,899', 1899],
+        ['KRW 1,500', 1500],
+      ] as const)
+        expect([label, text, read(text, [label])]).toEqual([label, text, value])
+    for (const label of ['JPY/KRW', '1 JPY in KRW', 'Exchange rate', 'Kurs'])
+      expect([label, read('9,125 KRW', [label])]).toEqual([label, 'left'])
+    expect(readNumber('₩18,900', { source: 'comma' })).toHaveProperty('error')
+    // They say nothing about the euros beside them.
+    expect(numberStyleOf([{ key: 'Total', value: '₩18,900' }])).toBeUndefined()
   })
 
   it('show the number style of their document', () => {
