@@ -24,6 +24,7 @@ import { realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname } from 'node:path'
 import { trackProcessTree } from '../../lib/process-tree/process-tree'
+import { endWhenRooQuits } from '../../lib/process-tree/running-commands'
 import { SANDBOX_EXEC_PATH, sandboxConfinementSupported } from '../sandbox/exec'
 
 export { sandboxConfinementSupported }
@@ -303,6 +304,7 @@ export async function runLimited(
   let aborted = false
   let peakSampled = 0
   const tree = trackProcessTree(proc)
+  const ended = endWhenRooQuits(tree, proc.pid)
   const stopped = Promise.withResolvers<void>()
   const kill = () => {
     tree.kill()
@@ -357,6 +359,7 @@ export async function runLimited(
   // The program may have left children behind (a C program that forks);
   // they must not outlive the test.
   tree.kill()
+  ended()
   tree.release()
   await watchdog
   const wallMs = performance.now() - started
