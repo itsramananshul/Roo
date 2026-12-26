@@ -1096,6 +1096,7 @@ Prof Barbara Liskov, phone +1 555 000 2222`
     for (const text of [
       'manager\n'.repeat(25_000),
       `a${' \t'.repeat(100_000)}b`,
+      `Invoice\nTotal: 12,50\n${'123 '.repeat(100_000)}`,
     ]) {
       const start = performance.now()
       factsFromText(text)
