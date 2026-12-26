@@ -158,11 +158,17 @@ export function createPlaybookRunTool(
         : ''
       // A cached run replays without re-planning; without one, this run is
       // recorded so the next one can (see lib/action-cache).
-      const cacheScope = playbookScope(playbook.id, playbook.steps)
-      const cached = (
-        await actionCache.entries(cacheScope.scope, cacheScope.version)
-      ).length
-      if (!cached) recording?.begin(cacheScope)
+      // Only a skill is a task: a site playbook is guidance for many tasks, so
+      // what one run did there must not be repeated in the next.
+      const cacheScope =
+        playbook.kind === 'skill'
+          ? playbookScope(playbook.id, playbook.steps)
+          : undefined
+      const cached = cacheScope
+        ? (await actionCache.entries(cacheScope.scope, cacheScope.version))
+            .length
+        : 0
+      if (cacheScope && !cached) recording?.begin(cacheScope)
       const cacheNote = cached
         ? `\n\nThis playbook has ${cached} cached actions. Call playbook_replay with name "${playbook.name}" and the page first; it runs them without re-planning and tells you if a step needs you.`
         : ''
