@@ -6,7 +6,7 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 The pill under the composer sets how much the agent may do in this conversation. The default
 is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
 asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
-in a tab, changes something on the browser's settings or extensions pages, or
+in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages, or
 [runs a script of its own](#the-agents-own-scripts). In **Manual**, the agent also asks in the chat
 before it changes anything.
 
@@ -30,6 +30,7 @@ For a **native model agent** (a provider you added in Roo):
 |---|---|---|---|
 | Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only after your go-ahead |
 | Roo's own pages and local files, opened or read in a tab | Yes | Only after you say yes | Only after you say yes |
+| Files on your computer, uploaded or dropped into a website | Yes | Only after you say yes | Only after you say yes |
 | Browser settings and extensions pages (`chrome://…`) | Yes | Reads freely; changes only after you say yes | Reads freely; changes only after you say yes |
 | The agent's own scripts (`run`) | Yes | Only after you say yes | Only after you say yes |
 | Server tools (playbooks, page watches, sandbox files) | Yes | Yes | Yes; changes only after your go-ahead |
@@ -65,28 +66,44 @@ For a **CLI agent** (Claude Code, Codex, OpenCode…):
 
 ## Roo's own pages and local files
 
-Roo's own pages (its settings, the assistant, the new tab page) can change how Roo works, and a
-`file://` address can show any file your account can read. So in **Auto** and **Manual**, Roo
+Roo's own pages (its settings, the assistant) can change how Roo works, and a `file://` address
+can show any file your account can read. So in **Auto** and **Manual**, Roo
 shows a question in the chat before the agent opens or reads one, however it gets there: an
 address, a link, a script, a redirect or a tab that is already open.
 
 - Nothing happens until you say yes. After a no, or without an answer, it does not happen and
   the agent is told so.
 - A yes to a file covers that file, and a yes to Roo's own pages covers all of them, until the
-  agent finishes its current run.
+  agent has finished its reply. Your next message starts afresh.
+- A file shown in a frame of another page counts as a file of its own, and gets its own question.
 - Files you attached and files in the folder you picked for the agent need no question.
-- The browser's own settings and extensions pages (`chrome://settings`, `chrome://extensions`)
-  open and can be read without a question. Roo asks before the agent clicks, types or runs a
+- The new tab page and the browser's own settings and extensions pages (`chrome://settings`,
+  `chrome://extensions`) open and can be read without a question. Roo asks before the agent clicks, types or runs a
   script in one.
 - In **Full access** nothing is asked. Switching to it while a question is open answers that
   question with yes.
+
+## Files the agent uploads
+
+A website can read every file it is given. So in **Auto** and **Manual**, Roo asks before the
+agent uploads a file from your computer, picks it in a file dialog or drops it on a page. The
+question names the files and the website, once for all the files of one step (a very long list
+takes more than one). A yes covers those files on that website until the agent has finished its
+reply; a yes to opening a file is not a yes to uploading it.
+
+These need no question:
+
+- files you attached to the chat. Large pictures are made smaller when you attach them, so Roo
+  does not recognise the original and asks;
+- files the agent made or downloaded itself since your last message;
+- files in the folder you picked for the agent.
 
 ## The agent's own scripts
 
 With the `run` tool the agent can write a script that drives the browser. Such a script runs
 inside Roo itself, so it could also read and change your files, start programs and use the keys
 saved in Roo. In **Auto** and **Manual**, Roo therefore asks before the first one. A yes covers
-the scripts of the current run, and a yes to scripts is not a yes to a file or a page of Roo's
+its scripts until it has finished its reply, and a yes to scripts is not a yes to a file or a page of Roo's
 that you refused. After a no the agent goes on with its other browser tools, which cover
 clicking, typing, reading and extracting without a script. Scripts that run only inside a web
 page need no question, because a page cannot reach your computer.
