@@ -785,6 +785,40 @@ export class ChatService {
     }
   }
 
+  /**
+   * Keeps a message in the chat that left the queue for a turn that could not
+   * start, for example because the CLI is still winding down the last one.
+   * Try again then sends it, and not what it replaced.
+   */
+  private async keepUnstartedMessage(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    updateMessages: UpdateMessages,
+  ): Promise<void> {
+    const { conversationId } = request
+    const message: UIMessage = {
+      id: request.messageId ?? crypto.randomUUID(),
+      role: 'user',
+      ...this.messageMetadata(request),
+      parts: [{ type: 'text', text: request.message }],
+    }
+    const history = this.liveHistory(request, isAcp)
+    if (!history) {
+      // No agent holds the chat now; the next turn adds it.
+      this.undeliveredSteers.set(conversationId, [
+        ...(this.undeliveredSteers.get(conversationId) ?? []),
+        message,
+      ])
+      return
+    }
+    if (!history.some(({ id }) => id === message.id)) history.push(message)
+    updateMessages(history, true)
+    const saved = this.savedAs.get(conversationId)
+    if (saved && shouldPersist(request)) {
+      await this.persistConversation({ ...saved, messages: [...history] })
+    }
+  }
+
   /** Hands pending undelivered notes to the turn that is starting. */
   private takeUndeliveredSteers(conversationId: string): UIMessage[] {
     const pending = this.undeliveredSteers.get(conversationId) ?? []
@@ -965,7 +999,12 @@ export class ChatService {
                 .join('\n\n')
             }
           },
-        )
+        ).catch(async (error) => {
+          if (following.fromUser) {
+            await this.keepUnstartedMessage(current, isAcp, updateMessages)
+          }
+          throw error
+        })
       },
       (error) => (error instanceof Error ? error.message : String(error)),
       {
