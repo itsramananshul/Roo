@@ -53,6 +53,8 @@ function fakePage(url: string, elements: FakeElement[]) {
       performed.push(`${action.kind}:${id ?? action.url ?? action.key}`)
       if (action.kind === 'navigate' && action.url) page.url = action.url
     },
+    row: async () => ({ same: false }),
+    rowTargets: async () => [],
     capture: async (id, identity) => {
       const el = page.elements.find((each) => each.id === id) as FakeElement
       return {
