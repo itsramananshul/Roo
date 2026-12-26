@@ -2,6 +2,7 @@ import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from './observer/observer'
 import { frameDepth } from './screenshot-frame'
+import { type FullPageClip, fullPageClip } from './screenshot-full-page'
 import {
   clipAnnotations,
   parseRect,
@@ -48,6 +49,8 @@ export interface ScreenshotCaptureResult {
   data: string
   mimeType: string
   annotations: ScreenshotAnnotation[]
+  /** Set when a full page was too long to capture at its normal size. */
+  shrunk?: FullPageClip['shrunk']
 }
 
 export interface CaptureInput {
@@ -79,6 +82,8 @@ async function capturePlainScreenshot(
 ): Promise<ScreenshotCaptureResult> {
   const format = options.format ?? 'png'
   const fullPage = options.fullPage ?? false
+  const whole = fullPage ? await fullPageClip(pageSession) : undefined
+  const clip = fullPage ? whole?.clip : options.clip
 
   const result = await pageSession.Page.captureScreenshot({
     format,
@@ -86,13 +91,14 @@ async function capturePlainScreenshot(
     ...(format !== 'png' &&
       options.quality !== undefined && { quality: options.quality }),
     captureBeyondViewport: fullPage,
-    ...(!fullPage && options.clip && { clip: options.clip }),
+    ...(clip && { clip }),
   })
 
   return {
     data: result.data,
     mimeType: `image/${format}`,
     annotations: [],
+    ...(whole?.shrunk && { shrunk: whole.shrunk }),
   }
 }
 
@@ -139,13 +145,15 @@ async function captureAnnotatedScreenshot({
       overlayInjected = true
     }
 
+    const whole = fullPage ? await fullPageClip(pageSession) : undefined
+    const clip = fullPage ? whole?.clip : options.clip
     const result = await pageSession.Page.captureScreenshot({
       format,
       fromSurface: true,
       ...(format !== 'png' &&
         options.quality !== undefined && { quality: options.quality }),
       captureBeyondViewport: fullPage,
-      ...(!fullPage && options.clip && { clip: options.clip }),
+      ...(clip && { clip }),
     })
     return {
       data: result.data,
@@ -153,8 +161,9 @@ async function captureAnnotatedScreenshot({
       annotations: projectAnnotations(
         annotations,
         scroll,
-        fullPage ? undefined : options.clip?.scale,
+        fullPage ? whole?.cssScale : options.clip?.scale,
       ),
+      ...(whole?.shrunk && { shrunk: whole.shrunk }),
     }
   } finally {
     if (overlayInjected) {

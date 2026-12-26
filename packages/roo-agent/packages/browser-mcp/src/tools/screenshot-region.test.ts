@@ -142,3 +142,28 @@ describe('screenshot region zoom', () => {
     }
   })
 })
+
+describe('full-page screenshot of a very long page', () => {
+  it('says that the picture is smaller than the page', async () => {
+    const shrunk = { pageWidth: 1200, pageHeight: 40_000, scale: 0.19975 }
+    const browser = {
+      screenshot: async () => ({
+        data: 'aGVsbG8=',
+        mimeType: 'image/jpeg',
+        annotations: [],
+        shrunk,
+      }),
+      pages: { getInfo: () => undefined },
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      screenshot,
+      { page: 1, fullPage: true },
+      { session: browser },
+    )
+    expect(result.content[1]).toMatchObject({
+      type: 'text',
+      text: expect.stringContaining('1200x40000 CSS px'),
+    })
+    expect(result.structuredContent).toMatchObject({ shrunk })
+  })
+})

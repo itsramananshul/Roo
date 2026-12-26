@@ -1,4 +1,7 @@
-import type { ScreenshotCaptureOptions } from '@roo/browser-core/core/screenshot'
+import type {
+  ScreenshotCaptureOptions,
+  ScreenshotCaptureResult,
+} from '@roo/browser-core/core/screenshot'
 import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -136,6 +139,13 @@ export async function buildRegionClip(
   }
 }
 
+/** Tells the agent why small text in a very long page may be unreadable. */
+function shrunkNote(
+  shrunk: NonNullable<ScreenshotCaptureResult['shrunk']>,
+): string {
+  return `The page is ${shrunk.pageWidth}x${shrunk.pageHeight} CSS px, too long to capture at full size, so this image shows all of it at ${Math.floor(shrunk.scale * 100)}%. For small text, scroll there and take a normal screenshot or use region.`
+}
+
 export const screenshot = defineTool({
   name: 'screenshot',
   description:
@@ -205,12 +215,16 @@ export const screenshot = defineTool({
               },
             ]
           : []),
+        ...(result.shrunk
+          ? [{ type: 'text' as const, text: shrunkNote(result.shrunk) }]
+          : []),
       ],
       structuredContent: {
         page: args.page,
         format: args.format,
         bytes: Buffer.from(result.data, 'base64').length,
         ...(layoutUnknown && { layoutUnknown: true }),
+        ...(result.shrunk && { shrunk: result.shrunk }),
         ...(result.annotations.length > 0 && {
           annotations: result.annotations,
         }),
