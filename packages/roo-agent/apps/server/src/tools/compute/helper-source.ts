@@ -14,7 +14,7 @@
 export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
 
 export const COMPUTE_HELPER = String.raw`
-import json, math, os, re, sys, contextlib
+import builtins, contextlib, io, json, math, os, re, sys, tokenize, unicodedata
 
 MARKER = '@@ROO-COMPUTE-REPLY@@'
 
@@ -28,28 +28,230 @@ class UserError(Exception):
 def _sympy():
     import sympy
     from sympy.parsing.sympy_parser import (
-        parse_expr, standard_transformations,
-        implicit_multiplication_application, convert_xor)
-    return sympy, parse_expr, standard_transformations + (implicit_multiplication_application, convert_xor)
+        parse_expr, standard_transformations, implicit_multiplication,
+        implicit_application, function_exponentiation, convert_xor)
+    return sympy, parse_expr, standard_transformations, (
+        implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
 
 
 def _locals(sympy, names=()):
     local = {'e': sympy.E, 'E': sympy.E, 'pi': sympy.pi, 'oo': sympy.oo, 'inf': sympy.oo,
              'i': sympy.I, 'I': sympy.I, 'ln': sympy.log, 'Matrix': sympy.Matrix}
+    # Names sympy lacks; without them log10(100) is read as l*o*g*10*100.
+    local.update({'log10': lambda x: sympy.log(x, 10), 'log2': lambda x: sympy.log(x, 2)})
+    for name in ('sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'coth', 'sech', 'csch'):
+        local['arc' + name] = getattr(sympy, 'a' + name)
     for name in names:
         local[name] = sympy.Symbol(name)
     return local
 
 
+# How the words of this request were read, for the note under the answer.
+_readings = {'name': [], 'product': [], 'constant': []}
+
+
+def _note_reading(kind, word):
+    if word not in _readings[kind]:
+        _readings[kind].append(word)
+
+
+def _reading_notes(action):
+    notes = []
+    if _readings['name']:
+        notes.append('read as one variable each: %s (write * between letters for a product)' % ', '.join(_readings['name']))
+    if _readings['product']:
+        notes.append('read as a product of single letters: %s' % ', '.join(_readings['product']))
+    if action == 'solve' and _readings['constant']:
+        meaning = {'E': 'E was read as the number 2.718...', 'I': 'I was read as the imaginary unit'}
+        notes.append('%s; if it is a variable, give it another name, such as %s_0' % (
+            ' and '.join(meaning[c] for c in _readings['constant']), _readings['constant'][0]))
+    return notes
+
+
+# "time", "Vin" and "area" look like words; "mgh", "ikx" and "kxe" do not.
+# Letters that also make sense as a product ("mad", "kit", "kaxy") stay one.
+def _looks_like_word(word):
+    if not (word.isupper() or word[1:].islower()):
+        return any(len(run) > 2 and _looks_like_word(run) for run in re.findall('[A-Z]?[a-z]+', word))
+    lower = word.lower()
+    if len(word) < 3 or (word.isupper() and len(word) == 3):
+        return False
+    algebra = any(c in 'xyz' for c in lower)
+    if not re.search('[^aeiou][aeiou]+[^aeiou]', lower):
+        vowels = sum(c in 'aeiou' for c in lower)
+        return (len(word) > 3 and vowels > 1 and not algebra and lower[0] != 'i'
+                and any(c in 'eo' for c in lower) and ''.join(sorted(lower)) != lower)
+    if any(c in 'eo' for c in lower):
+        return True
+    if 'i' in lower:
+        return not word.isupper() and not algebra and (len(word) > 3 or word[0].isupper())
+    if word[0].isupper() and re.search('[^aeiou][aeiou]+[^aeiou]', word[1:]):
+        return True
+    return not algebra and (len(word) > 4 or len(set(lower)) < len(word))
+
+
+def _is_letter_name(word):
+    if len(word) == 1 or word in ('hbar', 'ell'):
+        return True
+    try:
+        return bool(unicodedata.lookup('GREEK SMALL LETTER ' + word))
+    except KeyError:
+        return False
+
+
+# The variables an unknown word stands for. exponent has the letters of the
+# power that follows it, if any: "kxe^x" is k*x*e^x, "time^2" is a square.
+def _split_word(word, local, names, exponent=()):
+    if word in local or '_' in word or _is_letter_name(word):
+        return [word]
+    parts = re.findall(r'[^\W\d]+\d*', word)
+    if len(parts) > 1:
+        return [name for part in parts[:-1] for name in _split_word(part, local, names)] + _split_word(parts[-1], local, names, exponent)
+    letters = word.rstrip('0123456789')
+    digits = word[len(letters):]
+    if digits:
+        # A number belongs to the letter in front of it: Gm1 is G*m1.
+        if _is_letter_name(letters) or re.search('[^aeiou][aeiou]+[^aeiou]', letters.lower()):
+            return [word]
+        return _split_word(letters[:-1], local, names) + [letters[-1] + digits]
+    if all(c in names for c in word):
+        return list(word)
+    if re.fullmatch('pi[^aeiou]{1,2}', word):
+        return ['pi'] + list(word[2:])
+    if word[-1] == 'e' and exponent and any(c in exponent or c in 'xyz' for c in word[:-1]):
+        return _split_word(word[:-1], local, names) + ['e']
+    if _looks_like_word(word):
+        _note_reading('name', word)
+        return [word]
+    if re.search('[^aeiou][aeiou]+[^aeiou]', word.lower()):
+        _note_reading('product', word)
+    return list(word)
+
+
+_FUNCTIONS = '(?:arc|a)?(?:sin|cos|tan)h?|sqrt|exp|ln|log10|log2|log'
+
+
+# Replaces sympy's own splitting, which turns every name it does not know into
+# single letters: x1 + x2 became 3*x and time became t*I*m*e.
+def _split_names(names):
+    def split(tokens, local, known):
+        sympy = _sympy()[0]
+        result, at = [], 0
+        while at < len(tokens):
+            token = tokens[at]
+            # sympy has marked every unknown name as Symbol('name') by now, or as
+            # Function('name') before a parenthesis; one written out has a STRING.
+            quoted = tokens[at + 2] if at + 2 < len(tokens) else (None, '')
+            if token[1] not in ('Symbol', 'Function') or quoted[0] != tokenize.NAME or quoted[1][:1] not in ('"', "'"):
+                if token[1] in ('E', 'I') and local.get(token[1]) in (sympy.E, sympy.I) and tokens[at - 1][1] != '.':
+                    _note_reading('constant', token[1])
+                result.append(token)
+                at += 1
+                continue
+            word = quoted[1][1:-1]
+            if not re.sub('[0-9]', '', word).isalpha() and '_' not in word:
+                raise UserError('could not read %s; write powers with ^, such as x^2' % word)
+            called = token[1] == 'Function'
+            after = tokens[at + 4:]
+            at += 4
+            glued = re.fullmatch('(?:[a-z]?(%s)([0-9]+[a-z]*|[xyz]))+' % _FUNCTIONS, word)
+            if glued and not called:
+                raise UserError('unclear name %s: write %s(%s) for the function, or use another name for a variable' % (word, glued[1], glued[2]))
+            before = re.fullmatch('([^_]+?)(%s)' % _FUNCTIONS, word) if called else None
+            if before and re.match('a(?!rc)', before[2]):
+                raise UserError('unclear name %s: write * or a space before the function' % word)
+            if before:
+                pieces = _split_word(before[1], local, names) + [before[2]]
+            else:
+                pieces = _split_word(word, local, names, _power_letters(after))
+            if pieces == [word]:
+                if called and word.isalpha() and _looks_like_word(word) and not _is_letter_name(word):
+                    raise UserError('unknown function %s' % word)
+                result.extend([(tokenize.NAME, 'Symbol' if any(c.isdigit() for c in word) else token[1]),
+                               (tokenize.OP, '('), (tokenize.NAME, repr(word)), (tokenize.OP, ')')])
+                continue
+            for piece in pieces:
+                if piece in local or (before and piece == before[2]):
+                    if piece in ('E', 'I') and piece not in names:
+                        _note_reading('constant', piece)
+                    result.append((tokenize.NAME, piece))
+                else:
+                    result.extend([(tokenize.NAME, 'Symbol'), (tokenize.OP, '('), (tokenize.NAME, repr(piece)), (tokenize.OP, ')')])
+        return result
+    return split
+
+
+def _power_letters(tokens):
+    if not tokens or tokens[0][1] not in ('^', '**'):
+        return set()
+    letters, depth = set(), 0
+    for kind, text in tokens[1:]:
+        if text == '(':
+            depth += 1
+        elif text == ')':
+            depth -= 1
+            if depth <= 0:
+                break
+        elif kind == tokenize.NAME and text not in ('Symbol', 'Function', 'Integer', 'Float'):
+            letters.update(c for c in text if c.isalpha())
+            if depth == 0:
+                break
+    return letters
+
+
+def _is_value(value):
+    sympy = _sympy()[0]
+    if isinstance(value, (list, tuple, set)):
+        return all(_is_value(item) for item in value)
+    return isinstance(value, (sympy.Basic, sympy.MatrixBase, bool, int, float, complex))
+
+
+# Functions that are used as variables: N*k, gamma*2, S = 2*pi*r*h.
+def _functions_as_variables(text):
+    sympy = _sympy()[0]
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except Exception:
+        return set()
+    bare, applied = set(), set()
+    for token, following in zip(tokens, tokens[1:]):
+        word = token.string
+        if token.type != tokenize.NAME:
+            continue
+        known = getattr(sympy, word) if word in sympy.__all__ else getattr(builtins, word, None)
+        elementary = isinstance(known, type) and issubclass(known, sympy.Function) and word not in ('beta', 'gamma', 'zeta')
+        if known is None or isinstance(known, sympy.Basic) or elementary:
+            continue
+        used = following.string in ('(', '.') or following.type in (tokenize.NAME, tokenize.NUMBER)
+        (applied if used else bare).add(word)
+    return bare - applied
+
+
 def _parse(text, names=()):
-    sympy, parse_expr, transformations = _sympy()
+    sympy, parse_expr, standard, implicit = _sympy()
     text = text.strip()
     if not text:
         raise UserError('empty expression')
+    transformations = standard + (_split_names(names),) + implicit
+    local = _locals(sympy, names)
+    value = failure = None
     try:
-        return parse_expr(text, local_dict=_locals(sympy, names), transformations=transformations)
+        value = parse_expr(text, local_dict=local, transformations=transformations)
+        if _is_value(value):
+            return value
+    except UserError:
+        raise
     except Exception as error:
-        raise UserError('could not parse %r: %s' % (text, error))
+        failure = error
+    variables = _functions_as_variables(text)
+    if variables:
+        try:
+            return parse_expr(text, local_dict={**local, **{name: sympy.Symbol(name) for name in variables}}, transformations=transformations)
+        except Exception as error:
+            failure = failure or error
+    if failure:
+        raise UserError('could not parse %r: %s' % (text, failure))
+    return value
 
 
 def _split_equations(text):
@@ -121,6 +323,17 @@ def _numeric(value, digits=15):
 
 
 def op_sympy(req):
+    for words in _readings.values():
+        words.clear()
+    reply = _sympy_reply(req)
+    notes = [reply['note']] if reply.get('note') else []
+    notes += _reading_notes(req['action'])
+    if notes:
+        reply['note'] = '; '.join(notes)
+    return reply
+
+
+def _sympy_reply(req):
     sympy = _sympy()[0]
     action = req['action']
     expr_text = req.get('expr') or ''
@@ -138,7 +351,8 @@ def op_sympy(req):
         value = sympy.factor(_parse(expr_text, names))
         return _out(value)
     if action == 'evaluate':
-        value = _parse(expr_text, names)
+        # A name that is given a value is a variable, also e, i or N.
+        value = _parse(expr_text, names + list(req.get('subs') or {}))
         if req.get('subs'):
             value = value.subs({sympy.Symbol(k): _parse(str(v)) for k, v in req['subs'].items()})
         exact = sympy.nsimplify(value) if value.is_Float else sympy.simplify(value)
