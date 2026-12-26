@@ -76,6 +76,64 @@ describe('ChatError legacy string handling', () => {
   })
 })
 
+describe('ChatError links in the message', () => {
+  const USAGE_LIMIT =
+    "You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 3:08 AM."
+
+  const hrefs = (html: string) =>
+    [...html.matchAll(/<a [^>]*href="([^"]*)"/g)].map((match) => match[1])
+  const messageText = (html: string) =>
+    html
+      .match(/<p[^>]*>(.*?)<\/p>/s)?.[1]
+      ?.replace(/<[^>]+>/g, '')
+      .replaceAll('&#x27;', "'")
+
+  it('keeps the whole sentence and links every address in it', () => {
+    const html = renderError(new Error(USAGE_LIMIT))
+
+    expect(messageText(html)).toBe(USAGE_LIMIT)
+    expect(hrefs(html)).toEqual([
+      'https://chatgpt.com/explore/pro',
+      'https://chatgpt.com/settings/usage',
+    ])
+  })
+
+  it('links an address that ends the message', () => {
+    const text =
+      'To use Codex with your ChatGPT plan, upgrade to Plus: https://chatgpt.com/explore/plus'
+    const html = renderError(new Error(text))
+
+    expect(messageText(html)).toBe(text)
+    expect(hrefs(html)).toEqual(['https://chatgpt.com/explore/plus'])
+  })
+
+  it('links addresses in a message from the server', () => {
+    const html = renderError(envelopeError({ message: USAGE_LIMIT }))
+
+    expect(messageText(html)).toBe(USAGE_LIMIT)
+    expect(hrefs(html)).toHaveLength(2)
+  })
+
+  it('leaves the punctuation after an address out of the link', () => {
+    for (const [text, href] of [
+      ['See https://example.com/a?b=1.', 'https://example.com/a?b=1'],
+      ['See [https://example.com/a].', 'https://example.com/a'],
+      ['See https://example.com/a_(b).', 'https://example.com/a_(b)'],
+    ] as const) {
+      const html = renderError(new Error(text))
+
+      expect(messageText(html)).toBe(text)
+      expect(hrefs(html)).toEqual([href])
+    }
+  })
+
+  it('links web addresses only', () => {
+    const html = renderError(new Error('Failed: javascript:alert(1) https://'))
+
+    expect(hrefs(html)).toEqual([])
+  })
+})
+
 describe('ChatError envelope handling', () => {
   it('renders the real reason for a provider refusal and hides retry', () => {
     const html = renderError(
