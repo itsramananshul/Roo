@@ -120,7 +120,9 @@ export class PythonKernel {
         extra: { MPLCONFIGDIR: mplConfig, MPLBACKEND: 'Agg' },
       }),
       stdio: ['pipe', 'pipe', 'pipe', 'pipe'],
-      detached: true,
+      // As in runLimited: a detached process opens windows on Windows.
+      detached: process.platform !== 'win32',
+      windowsHide: true,
     })
     this.proc = proc
     const appendRaw = (chunk: Buffer) => {
