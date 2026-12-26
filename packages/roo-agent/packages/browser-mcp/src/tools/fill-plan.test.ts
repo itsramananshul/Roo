@@ -464,6 +464,105 @@ describe('number boxes', () => {
     }
   })
 
+  /** What a number box gets from a whole text. */
+  const fromText = (
+    label: string,
+    text: string,
+    overrides: Partial<FormField> = {},
+  ) =>
+    buildFillPlan(
+      [field({ inputType: 'number', label, ...overrides })],
+      factsFromText(text),
+    ).entries[0]
+
+  it('are left when a range goes on in the next line', () => {
+    for (const [label, value, next] of [
+      ['Salary', '$80,000-', '$95,000 per year'],
+      ['Budget', '5.000,00-', '8.000,00 €'],
+      ['Budget', '5.000,00 €-', '8.000,00 €'],
+      ['Price', '€50-', '€60'],
+      ['Price', '€50 -', '€60'],
+      ['Price', '€50.00–', '€60.00'],
+      ['Price', '€50.00 —', '€60.00'],
+      ['Price', '€50.00−', '€60.00'],
+      ['Price', '50.00 EUR-', 'EUR 60.00'],
+      ['Price', 'kr 50.00-', 'kr 60.00'],
+      ['Weight', '72.5-', '75 kg'],
+      ['GPA', '3.5-', '4.0'],
+      ['Price', '$.50-', '$.75'],
+      ['Price', '$50.00-', '~$60.00'],
+      ['Price', '$50.00-', '~ 60'],
+    ])
+      for (const gap of ['\n', '\n\n', '\r\n', '\n\f', '\nPage 2 of 3\n'])
+        for (const word of ['', 'to ', 'bis ', '- ', 'up to ']) {
+          const text = `Offer\n${label}: ${value}${gap}${word}${next}\nPlace: Bonn`
+          const { action, reason } = fromText(label, text)
+          expect([text, action]).toEqual([text, 'skip'])
+          expect(reason).toContain(value.slice(0, 3))
+          expect(reason).toContain(next)
+        }
+    expect(fromText('Price', 'Price: $50.00-\nnet per month').action).toBe(
+      'skip',
+    )
+    // The dash may also be missing.
+    expect(fromText('Salary', 'Salary: $80,000\nto $95,000').action).toBe(
+      'skip',
+    )
+    // In a table read cell by cell the balance may just as well follow.
+    expect(fromText('Credit', 'Credit: 50.00-\n1,200.00').action).toBe('skip')
+    // A text box takes the line as it is.
+    expect(
+      fromText('Salary', 'Salary: $80,000-\n$95,000', { inputType: 'text' })
+        .value,
+    ).toBe('$80,000-')
+  })
+
+  it('keep the minus or the cents when the next line is something else', () => {
+    for (const [label, text, value] of [
+      ['Credit', 'Credit: 50.00-\nBalance: 1,200.00', '-50'],
+      ['Credit', 'Credit: 50.00-\n\nBalance: 1,200.00', '-50'],
+      ['Credit', 'Credit: 50.00-', '-50'],
+      ['Credit', 'Credit: 50.00-\nEUR account\n12', '-50'],
+      ['Total', 'Gutschrift\nTotal: 1.250,00- EUR\nDatum: 03.11.2026', '-1250'],
+      ['Total', 'Gutschrift\nTotal: 1.250,00- EUR\n1.200,00 EUR', '-1250'],
+      ['Miete', 'Miete: 850,-\n3 Zimmer', '850'],
+      ['Preis', 'Preis: 12.-\n15.-', '12.00'],
+      ['Price', 'Price: $50\n$60', '50'],
+      ['Price', 'Price: $50\nTo order: 5', '50'],
+    ])
+      expect([text, fromText(label, text).value]).toEqual([text, value])
+  })
+
+  it('get no minus from behind when they take no negative numbers', () => {
+    for (const min of [0, 1])
+      for (const value of ['50.00-', '$12.50-', '1.250,00- EUR', '$(50.00)']) {
+        const { action, reason } = fromText('Credit', `Credit: ${value}`, {
+          min,
+        })
+        expect([value, action]).toEqual([value, 'skip'])
+        expect(reason).toContain(value)
+      }
+    expect(fromText('Credit', 'Credit: 50.00-', { min: -100 }).value).toBe(
+      '-50',
+    )
+  })
+
+  it('take the dash of a list for no minus', () => {
+    for (const text of [
+      'Fees: - $50 registration\n- $20 materials',
+      'Fees: - $50\n- $20',
+      'Fees: - 50.00 € per head',
+    ])
+      expect([text, fromText('Fees', text).action]).toEqual([text, 'skip'])
+    for (const [text, value] of [
+      ['Fees: - $50.00', '-50'],
+      ['Fees: - 50,00 EUR', '-50'],
+      ['Fees: -$50.00 refund', '-50'],
+      ['Fees: - 72.5 kg', '-72.5'],
+    ])
+      expect([text, fromText('Fees', text).value]).toEqual([text, value])
+  })
+
   it('compare a negative number with the limits as a negative one', () => {
     expect(written('-45.000', { min: -100000, max: -1000 }).value).toBe(
       '-45000',

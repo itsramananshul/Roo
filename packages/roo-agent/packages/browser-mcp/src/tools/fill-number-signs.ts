@@ -29,6 +29,10 @@ export const GLUED_MARK = new RegExp(
   `\\p{L}[.,]$(?<!(?<!\\p{L})(?:${CODES}|${SHORT}|no|nr|ca|approx|vol|pos|art|fig|max|min)\\.)`,
   'iu',
 )
+const CURRENCY_AFTER = new RegExp(`^ ?${AFTER}(?!\\p{L})`, 'iu')
+/** What follows a number and its currency. */
+export const withoutCurrency = (after: string): string =>
+  after.replace(CURRENCY_AFTER, '')
 const ONLY_CURRENCY = new RegExp(`^(?:${BEFORE})?$`, 'iu')
 /** "RS-485" and "FR-75001" are no amounts, "Rs.-500" and "kr-500" are. */
 const LIKE_AN_ID = /^(?:RS|KR|FR)$/
@@ -78,6 +82,35 @@ export function plainText(raw: string): string {
   return /^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$/.test(whole)
     ? text.slice(0, start) + whole.replaceAll(mark, '') + rest
     : text
+}
+
+const DASH = '[-‐‑‒–—―]'
+const OPEN_END = new RegExp(`${DASH}$`)
+const LIST_ENTRY = new RegExp(`^${DASH} `)
+const RANGE_WORD = '(?:(?:up )?to|until|till|through|bis(?: zu)?)'
+const NUMBER_START = `(?:(?:ca|approx|max)\\.? )?[~≈(+]* ?(?:(?:${BEFORE}|R) ?)?[(+]*[.,]?\\d`
+const STARTS_WITH_NUMBER = new RegExp(
+  `^(?:(?:${RANGE_WORD}|and|or|und|oder) )?(?:${DASH} ?)?${NUMBER_START}`,
+  'iu',
+)
+const STARTS_WITH_END = new RegExp(`^${RANGE_WORD} ${NUMBER_START}`, 'iu')
+
+/**
+ * Whether a value may go on in the next line: "$80,000-" before "$95,000".
+ * In a table read cell by cell a credit of "50.00-" can stand before its
+ * balance in the same way. Nothing tells the two apart, so both count.
+ */
+export function mayGoOn(value: string, next: string): boolean {
+  const text = plainText(value)
+  const line = plainText(next)
+  return (
+    // A line that starts with a small letter goes on with the last one.
+    (OPEN_END.test(text) &&
+      (STARTS_WITH_NUMBER.test(line) || /^\p{Ll}/u.test(line))) ||
+    (/\d/.test(text) && STARTS_WITH_END.test(line)) ||
+    // "Fees: - $50", "- $20"
+    (LIST_ENTRY.test(text) && LIST_ENTRY.test(line))
+  )
 }
 
 /** The sign of a number with no dash of its own before it. */

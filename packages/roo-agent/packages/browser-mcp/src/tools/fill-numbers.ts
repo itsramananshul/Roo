@@ -15,6 +15,7 @@ import {
   GLUED_MARK,
   isNegative,
   plainText,
+  withoutCurrency,
 } from './fill-number-signs'
 
 /** Which character a source uses as its decimal mark. */
@@ -164,6 +165,26 @@ function hasFineDecimals(
   )
 }
 
+/** Whether a number is negative, or why that is not clear. */
+function readSign(
+  before: string,
+  after: string,
+  number: string,
+  hints: NumberHints,
+): boolean | string {
+  const said = (hints.labels ?? []).map(labelText)
+  const noAmount = said.some((label) => NO_AMOUNT_LABEL.test(label))
+  const negative = isNegative(before, after, number, noAmount)
+  // "- $50 registration" is an entry of a list, "- 72.5 kg" is not.
+  const words = withoutCurrency(after).replace(MEASURE_UNIT, '')
+  if (negative === undefined || (/^- /.test(before) && /\p{L}{2}/u.test(words)))
+    return 'is not one plain number'
+  // "50.00-" may be the start of a range after all.
+  if (negative && !before.includes('-') && Number(hints.min) >= 0)
+    return 'looks negative, and the field takes no negative numbers'
+  return negative
+}
+
 /** The value for a number box, or why there is none. */
 export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
   const text = plainText(raw)
@@ -187,15 +208,8 @@ export function readNumber(raw: string, hints: NumberHints = {}): ReadNumber {
   ) {
     return { error: `"${raw}" is not one plain number` }
   }
-  const said = (hints.labels ?? []).map(labelText)
-  const negative = isNegative(
-    before,
-    after,
-    match[0],
-    said.some((label) => NO_AMOUNT_LABEL.test(label)),
-  )
-  if (negative === undefined)
-    return { error: `"${raw}" is not one plain number` }
+  const negative = readSign(before, after, match[0], hints)
+  if (typeof negative === 'string') return { error: `"${raw}" ${negative}` }
   const signed = (value: string) => ({
     // Drop "1234.50" to "1234.5"; digits past a double's reach stay.
     value: `${negative && Number(value) !== 0 ? '-' : ''}${value.length <= 15 ? String(Number(value)) : value}`,
