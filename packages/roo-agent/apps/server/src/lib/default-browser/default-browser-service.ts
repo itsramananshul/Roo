@@ -135,8 +135,17 @@ const WINDOWS_REGISTRATIONS = [
   },
 ] as const
 
-const USER_CHOICE_KEY =
-  'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
+const HTTPS_ASSOCIATION_KEY =
+  'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https'
+
+/**
+ * Where Windows keeps the browser the user picked, the one it follows first:
+ * newer Windows 11 builds use UserChoiceLatest and leave the old key stale.
+ */
+const USER_CHOICE_KEYS = [
+  `${HTTPS_ASSOCIATION_KEY}\\UserChoiceLatest\\ProgId`,
+  `${HTTPS_ASSOCIATION_KEY}\\UserChoice`,
+]
 
 /** Friendly names for the ProgIDs other browsers register. */
 const WINDOWS_PROG_ID_NAMES: Array<[RegExp, string]> = [
@@ -339,6 +348,16 @@ export class DefaultBrowserService {
     return null
   }
 
+  /** The ProgID Windows opens https links with; null when none was picked. */
+  private async windowsUserChoice(): Promise<string | null> {
+    for (const key of USER_CHOICE_KEYS) {
+      const { stdout } = await this.run('reg', ['query', key, '/v', 'ProgId'])
+      const progId = parseRegValue(stdout, 'ProgId')
+      if (progId) return progId
+    }
+    return null
+  }
+
   private async windowsStatus(): Promise<DefaultBrowserStatus> {
     const installDir = this.windowsInstallDir()
     if (!installDir || (await this.windowsSettingsParameter()) === null) {
@@ -350,13 +369,7 @@ export class DefaultBrowserService {
           'Roo is not registered as a browser on this PC. Reinstall Roo with its installer, then try again.',
       }
     }
-    const choice = await this.run('reg', [
-      'query',
-      USER_CHOICE_KEY,
-      '/v',
-      'ProgId',
-    ])
-    const progId = parseRegValue(choice.stdout, 'ProgId')
+    const progId = await this.windowsUserChoice()
     return {
       supported: true,
       isDefault: progId !== null && isRooProgId(progId),
