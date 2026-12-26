@@ -15,9 +15,9 @@ ROO_STRING_REPLACEMENTS = (
     (r"Google LLC. All rights reserved.", "The Roo Authors. All rights reserved."),
     (r"The Chromium Authors", "Roo"),
     (r"Google Chrome", "Roo"),
-    (r"(Google)(?! Play)", "Roo"),
+    # A bare "Google" names Google itself (Google Account, "sent to Google").
     (r"Chromium", "Roo"),
-    (r"Chrome", "Roo"),
+    (r"Chrome(?! Web Store)", "Roo"),
 )
 
 BROWSEROS_PRODUCT = ProductDescriptor.define(
