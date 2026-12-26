@@ -410,7 +410,12 @@ describe('extractInPage', () => {
 
     // The crawl tool takes the fields from the first page and reads every
     // later page with them.
-    it.each([
+    const nextPages: Array<{
+      name: string
+      first: string[]
+      next: string[]
+      expected: Array<Record<string, string>>
+    }> = [
       {
         name: 'a tall cell',
         first: ['North', 'South', 'East'].map(
@@ -460,7 +465,8 @@ describe('extractInPage', () => {
         next: ['<td class="hot">N4</td><td>$4</td>'],
         expected: [{ td: 'N4', td_2: '$4' }],
       },
-    ])(
+    ]
+    it.each(nextPages)(
       'returns fields that read a next page with $name',
       ({ first, next, expected }) => {
         const { records } = autoRows(...first)
