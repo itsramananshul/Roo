@@ -2373,6 +2373,8 @@ function applyRequestGoal(request: HydratedChatRequest): void {
   if (request.goal === null) {
     clearGoal(request.conversationId)
   } else if (typeof request.goal === 'string' && request.goal.length > 0) {
-    setGoal(request.conversationId, request.goal)
+    setGoal(request.conversationId, request.goal, {
+      persist: shouldPersist(request),
+    })
   }
 }

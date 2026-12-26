@@ -396,13 +396,13 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     async (c) => {
       const { conversationId } = c.req.valid('param')
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
-      const { goal } = c.req.valid('json')
+      const { goal, persist } = c.req.valid('json')
       await hydrateGoal(conversationId)
       if (goal === null) {
         clearGoal(conversationId)
         return c.json({ goal: null })
       }
-      const state = setGoal(conversationId, goal)
+      const state = setGoal(conversationId, goal, { persist })
       return c.json({ goal: state })
     },
   )

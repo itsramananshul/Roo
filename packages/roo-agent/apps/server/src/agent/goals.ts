@@ -34,6 +34,8 @@ export interface GoalState {
 }
 
 const states = new Map<string, GoalState>()
+/** Incognito conversations: their goals live in memory only. */
+const unsaved = new Set<string>()
 
 /** Text the run loop sends to resume an unfinished goal. */
 export const GOAL_CONTINUE_MESSAGE =
@@ -48,7 +50,12 @@ export function activeGoal(conversationId: string): GoalState | undefined {
   return goal?.status === 'active' ? goal : undefined
 }
 
-export function setGoal(conversationId: string, text: string): GoalState {
+export function setGoal(
+  conversationId: string,
+  text: string,
+  options: { persist?: boolean } = {},
+): GoalState {
+  if (options.persist === false) unsaved.add(conversationId)
   const goal: GoalState = {
     conversationId,
     text,
@@ -61,6 +68,7 @@ export function setGoal(conversationId: string, text: string): GoalState {
 
 export function clearGoal(conversationId: string): void {
   states.delete(conversationId)
+  unsaved.delete(conversationId)
   void deleteGoalRow(conversationId)
 }
 
@@ -130,6 +138,7 @@ export async function hydrateGoal(
 }
 
 async function persistGoal(goal: GoalState): Promise<void> {
+  if (unsaved.has(goal.conversationId)) return
   try {
     const now = Date.now()
     await getDb()
