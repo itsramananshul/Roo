@@ -13,6 +13,9 @@ export interface Extracted {
   description?: string
 }
 
+/** Below this, a generic extractor's output is treated as a miss. */
+export const MIN_USEFUL_CHARS = 200
+
 /**
  * Inline `data:` URIs (base64 images, tracking pixels) can be hundreds of KB
  * and carry no readable content. Keep the alt text only.
@@ -187,7 +190,9 @@ export async function extractWithDefuddle(
   })
   let markdown = dropDataUris(result.content ?? '')
   if (!markdown) return null
-  if (!result.extractorType) {
+  // A miss stays short, so that the caller turns to the next extractor: a lone
+  // card must not grow into a list that passes for the article.
+  if (!result.extractorType && markdown.length >= MIN_USEFUL_CHARS) {
     markdown = (await readWholeList(html, url, lists, markdown)) ?? markdown
   }
   return {
