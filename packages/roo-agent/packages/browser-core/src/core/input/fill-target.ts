@@ -70,18 +70,23 @@ const REFUSES_TEXT_FN = `function(){
   return field.readOnly?'read-only':null;
 }`
 
-/** What has the keyboard in the document `this` was taken out of, or null. */
-const NOW_FOCUSED_FN = `function(){
+/**
+ * The field that has the keyboard in the document `this` was taken out of, or
+ * null. Any other element does not count: a space typed at a button presses it.
+ */
+const FOCUSED_FIELD_FN = `function(){
   var doc=this.ownerDocument,el=doc.activeElement;
   while(el&&el.shadowRoot&&el.shadowRoot.activeElement) el=el.shadowRoot.activeElement;
-  return el===doc.body||el===doc.documentElement?null:el;
+  if(!el||el===doc.body||el===doc.documentElement) return null;
+  if(el.localName==='input') return /^(checkbox|radio|button|submit|reset|file|image)$/.test(el.type)?null:el;
+  return el.localName==='textarea'||el.isContentEditable?el:null;
 }`
 
-async function nowFocused(
+async function focusedField(
   session: ProtocolApi,
   goneNodeId: number,
 ): Promise<number | undefined> {
-  const objectId = await handleFrom(session, goneNodeId, NOW_FOCUSED_FN)
+  const objectId = await handleFrom(session, goneNodeId, FOCUSED_FIELD_FN)
   if (!objectId) return undefined
   return (await session.DOM.describeNode({ objectId })).node.backendNodeId
 }
@@ -119,7 +124,7 @@ export async function fieldTakingText(
     refusal = await callOnElement(session, field, REFUSES_TEXT_FN)
     if (!refusal) return field
     const next =
-      refusal === 'gone' ? await nowFocused(session, field) : undefined
+      refusal === 'gone' ? await focusedField(session, field) : undefined
     if (next === undefined) {
       await new Promise((resolve) => setTimeout(resolve, LIFT_MS))
     } else {
