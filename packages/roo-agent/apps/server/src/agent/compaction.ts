@@ -20,7 +20,6 @@ import {
   getCurrentTokenCount,
   type StepWithUsage,
 } from './compaction/tokens'
-import { isSmallContextWindow } from './small-context'
 
 export type { StepWithUsage }
 export { estimateTokens, estimateTotalTokens, getCurrentTokenCount }
@@ -29,7 +28,8 @@ export interface CompactionConfig {
   contextWindow: number
   /**
    * Estimated tokens of the system prompt and tool schemas actually sent.
-   * Used for small windows, where the fixed allowance guessed far too low.
+   * Given for a request fitted to its window (see small-context.ts), where
+   * the fixed allowance guessed far too low.
    */
   overheadTokens?: number
 }
@@ -69,11 +69,7 @@ export function computeBudget(
   // where the 40% allowance assumed 3,276; and holding half the window back
   // for one step's reply left the page nothing. Budget from what is actually
   // sent, and hold back an eighth for the reply.
-  if (
-    measuredOverhead !== undefined &&
-    Number.isFinite(measuredOverhead) &&
-    isSmallContextWindow(window)
-  ) {
+  if (measuredOverhead !== undefined && Number.isFinite(measuredOverhead)) {
     return {
       contextWindow: window,
       threshold: window - Math.max(512, Math.floor(window / 8)),
