@@ -1,14 +1,43 @@
-import { parse } from 'jsonc-parser'
+import { type ParseError, parse, printParseErrorCode } from 'jsonc-parser'
 
 import type { McpServerSpec } from '../types'
+import { type ConfigDamage, damageAt } from './damage'
 import { jsonText } from './json-text'
-import { editEntry } from './keep'
+import { editEntry, isRecord } from './keep'
 import { type ResolvedShapes, transformKey } from './shape'
 
 /**
  * JSON / JSONC config emitter. Only the text of the server's own entry
  * changes; everything around it stays as the user wrote it.
  */
+
+/**
+ * jsonc-parser repairs as it reads: it takes a file that was cut off for a
+ * whole one, and an edit then lands in the middle of what is left.
+ */
+export function jsonDamage(raw: string): ConfigDamage | null {
+  // A byte order mark is fine; a space keeps every position the same.
+  const text = raw.replace(/^\uFEFF/, ' ')
+  if (!text.trim()) return null
+  const errors: ParseError[] = []
+  const value: unknown = parse(text, errors, {
+    allowTrailingComma: true,
+    allowEmptyContent: true,
+  })
+  const first = errors[0]
+  if (first) return damageAt(text, first.offset, damageKind(first, text))
+  if (value === undefined) return null // Only comments.
+  return isRecord(value) ? null : { line: 1, kind: 'it does not hold settings' }
+}
+
+function damageKind({ error, offset }: ParseError, text: string): string {
+  if (printParseErrorCode(error) === 'UnexpectedEndOfString') {
+    return 'a quote is not closed'
+  }
+  return text.slice(offset).trim()
+    ? 'it is not valid JSON'
+    : 'it ends too early'
+}
 
 export function jsonRead(raw: string, shapes: ResolvedShapes): string[] {
   if (!raw.trim()) return []

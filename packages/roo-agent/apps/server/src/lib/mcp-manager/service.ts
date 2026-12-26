@@ -19,6 +19,7 @@ import {
   type AgentInfo,
   AgentNotInstalledError,
   AgentNotSupportedError,
+  ConfigDamagedError,
   detectInstalledAgents,
   ForeignEntryError,
   isAgentSupported,
@@ -287,6 +288,9 @@ export function humaniseInstallError(err: unknown): {
         "Cannot replace a user-edited entry. Please remove Roo from this agent's config manually and try again.",
       status: 409,
     }
+  }
+  if (err instanceof ConfigDamagedError) {
+    return { message: err.message, status: 409 }
   }
   if (err instanceof AgentNotInstalledError) {
     return {

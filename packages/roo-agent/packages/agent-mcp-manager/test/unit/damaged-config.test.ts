@@ -64,4 +64,41 @@ describe('a damaged config', () => {
       expect(cause).toBeUndefined()
     }
   })
+
+  const cutOff = '{\n  "mcpServers": {\n    "roo": {},\n    "o": {"k": "FAKEKEY'
+  test.each([
+    ['cut off inside a value', cutOff, 4],
+    ['cut off between values', '{\n  "a": "FAKEKEY",\n  "b": {}', 3],
+    ['a comma missing', '{\n  "a": "FAKEKEY"\n  "b": 1\n}', 3],
+    ['text after its end', '{"a": 1}\nFAKEKEY', 2],
+    ['no settings in it', '["FAKEKEY"]', 1],
+  ])('JSON with %s is refused without quoting it', async (_, text, line) => {
+    const { configPath, failures } = await failuresOn(
+      'cursor',
+      'config.json',
+      text,
+    )
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(ConfigDamagedError)
+      const { message } = failure as Error
+      expect(message).toContain(`${configPath} is damaged at line ${line}`)
+      expect(message).not.toContain('FAKEKEY')
+    }
+  })
+
+  test.each([
+    ['comments and trailing commas', '// mine\n{ /* x */ "a": 1, }\n'],
+    ['only a comment', '// mine\n'],
+    ['a byte order mark', '\uFEFF{"a": 1}'],
+    ['nothing', '\n'],
+  ])('JSON with %s is not damaged', async (_, text) => {
+    const configPath = join(root, 'config.json')
+    await writeFile(configPath, text)
+    await bind(join(root, 'workspace')).link({
+      server: SERVER,
+      agent: 'cursor',
+      configPath,
+    })
+    expect(await readFile(configPath, 'utf8')).toContain(SERVER.spec.url)
+  })
 })

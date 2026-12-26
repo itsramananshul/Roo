@@ -1,7 +1,7 @@
 import type { ClientConfig } from '../_catalog/types'
 import type { AgentScope, McpServerSpec } from '../types'
 import type { ConfigDamage } from './damage'
-import { jsonAdd, jsonRead, jsonRemove } from './json'
+import { jsonAdd, jsonDamage, jsonRead, jsonRemove } from './json'
 import { resolveShapes } from './shape'
 import { tomlAdd, tomlDamage, tomlRead, tomlRemove } from './toml'
 import { yamlAdd, yamlDamage, yamlRead, yamlRemove } from './yaml'
@@ -52,7 +52,7 @@ export function getEmitter(
   }
   // json and jsonc share the same emitter (jsonc-parser handles both).
   return {
-    damage: () => null,
+    damage: jsonDamage,
     read: (raw) => jsonRead(raw, shapes),
     add: (raw, name, spec, switchOn) =>
       jsonAdd(raw, name, spec, shapes, switchOn),

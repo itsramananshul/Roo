@@ -16,6 +16,7 @@ import {
 } from '@roo/agent-mcp-manager'
 import {
   cleanupNonCuratedLinks,
+  humaniseInstallError,
   installInto,
   listAgents,
   resetMcpManagerForTesting,
@@ -183,6 +184,30 @@ describe('listAgents', () => {
     expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
       installed: true,
       linked: true,
+    })
+  })
+})
+
+describe('a config that was cut off', () => {
+  it('is left as it is, with a plain message', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      await writeFile(claudeConfigPath, '{}')
+      await installInto('claude-code', 'http://127.0.0.1:9100/mcp')
+      const whole = await readFile(claudeConfigPath, 'utf8')
+      const cutOff = `${whole.trimEnd().slice(0, -1)},"env":{"K":"FAKEKEY`
+      await writeFile(claudeConfigPath, cutOff)
+      for (const action of [
+        () => installInto('claude-code', 'http://127.0.0.1:9105/mcp'),
+        () => uninstallFrom('claude-code'),
+      ]) {
+        const { message, status } = humaniseInstallError(
+          await action().catch((err: unknown) => err),
+        )
+        expect(status).toBe(409)
+        expect(message).toContain(`${claudeConfigPath} is damaged at line`)
+        expect(message).not.toContain('FAKEKEY')
+        expect(await readFile(claudeConfigPath, 'utf8')).toBe(cutOff)
+      }
     })
   })
 })
