@@ -1100,6 +1100,10 @@ describe('Try again of a message the server already answered', () => {
 })
 
 describe('Try again of a message that something else followed', () => {
+  const half = (): LanguageModelV3StreamPart[] => [
+    { type: 'text-start', id: 't' },
+    { type: 'text-delta', id: 't', delta: 'half' },
+  ]
   const again = { messageId: 'm1', retry: true }
 
   /** "Steer now" replaces the request before the agent says a word. */
@@ -1127,6 +1131,55 @@ describe('Try again of a message that something else followed', () => {
     expect(transcript(f.rows.get(id))).toEqual([
       'user: ORDER-PIZZA',
       'user: no, ORDER-SUSHI',
+      'assistant: sushi ordered',
+    ])
+  })
+
+  it('keeps what replaced the request when its turn cannot start', async () => {
+    const before = await pizzaThenSushi({ busy: true })
+    const kept = ['user: ORDER-PIZZA', 'user: no, ORDER-SUSHI']
+    expect(transcript(before.f.rows.get(before.id))).toEqual(kept)
+    const shown = await before.f.service.getRunSnapshot(before.id)
+    expect(shown?.status).toBe('failed')
+    expect(transcript(shown)).toEqual(kept)
+
+    const after = fixture(structuredClone(before.f.rows))
+    for (const f of [before.f, after]) {
+      acpOutcome = { text: 'sushi ordered' }
+      await (await f.acp(before.id, 'ORDER-PIZZA', again)).text()
+      expect(transcript(f.rows.get(before.id))).toEqual([
+        ...kept,
+        'assistant: sushi ordered',
+      ])
+      const sent = JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)
+      expect(sent).toContain('ORDER-SUSHI')
+      expect(sent).not.toContain('ORDER-PIZZA')
+    }
+  })
+
+  it('keeps it too when a model provider cannot start its turn', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    nativeHold = true
+    script = half
+    const going = f.native(id, 'ORDER-PIZZA', { messageId: 'm1' })
+    await Bun.sleep(20)
+    f.runs.enqueueSteer(id, 'no, ORDER-SUSHI')
+    cannotStart = true
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    await going
+    const kept = [
+      'user: ORDER-PIZZA',
+      'assistant: half',
+      'user: no, ORDER-SUSHI',
+    ]
+    expect(transcript(f.rows.get(id))).toEqual(kept)
+    cannotStart = false
+    nativeHold = false
+    script = () => reply('sushi ordered')
+    await f.native(id, 'ORDER-PIZZA', again)
+    expect(transcript(f.rows.get(id))).toEqual([
+      ...kept,
       'assistant: sushi ordered',
     ])
   })
