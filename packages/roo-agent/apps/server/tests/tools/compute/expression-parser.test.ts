@@ -49,6 +49,13 @@ it('the helper hands no text to Python to run', () => {
   expect(COMPUTE_HELPER).not.toMatch(/\bparse_expr\b|\beval\(|\bexec\(/)
 })
 
+it('solves in numbers only after unknown functions were refused', () => {
+  // sympy's nsolve writes the equations as Python; _nsolve checks them first.
+  expect(COMPUTE_HELPER.match(/\w*(?:\(\))?\.nsolve\(/g)).toEqual([
+    '_sympy().nsolve(',
+  ])
+})
+
 describe.skipIf(!available)('expressions', () => {
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'roo-expression-'))
