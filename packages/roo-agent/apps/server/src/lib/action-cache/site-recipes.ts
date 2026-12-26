@@ -242,8 +242,72 @@ export function needsTypedValue(action: CachedAction): boolean {
   )
 }
 
-const SUBMIT_NAME =
-  /(?<![\p{L}\p{N}])(send|submit|post|pay|buy|order|confirm|delete|remove|book|checkout|check out|place order|purchase|publish|transfer)(?![\p{L}\p{N}])/iu
+/**
+ * What a button that sends, buys, deletes or signs up says, per language.
+ * Better one too many: replay then stops early and the model takes that step.
+ */
+const SUBMIT_WORDS = [
+  // English
+  'send|submit|post|repost|tweet|publish|reply|comment|share|transfer|donate',
+  'pay|buy|order|purchase|checkout|check out|book|reserve|place bid',
+  'complete (?:booking|reservation|order|purchase|payment)',
+  'confirm|register|sign[ -]?up|create account|subscribe|unsubscribe',
+  'cancel subscription|delete|remove|discard|(?:move to|empty) trash',
+  // Spanish, Portuguese
+  'enviar|publicar|responder|comentar|compartir|compartilhar|partilhar|postar',
+  'comprar|pagar|realizar pedido|hacer pedido|tramitar pedido|fazer pedido',
+  'finalizar (?:compra|pedido)|reservar|donar|doar|transferir|confirmar',
+  'registrarse|regístrate|cadastrar|suscribirse|suscribirme|inscrever-se',
+  'assinar|eliminar|borrar|excluir|apagar|remover|descartar',
+  // French
+  'envoyer|publier|poster|répondre|commenter|partager|acheter|payer',
+  "commander|valider|réserver|confirmer|s'inscrire|s'abonner|se désabonner",
+  'supprimer|faire un don',
+  // German
+  'senden|absenden|abschicken|verschicken|posten|veröffentlichen|antworten',
+  'kommentieren|teilen|kaufen|bezahlen|zahlen|bestellen|buchen|reservieren',
+  'spenden|überweisen|bestätigen|registrieren|abonnieren|kündigen|löschen',
+  'entfernen|verwerfen',
+  // Italian
+  'invia|pubblica|rispondi|commenta|condividi|acquista|compra|paga',
+  'ordina ora|effettua ordine|prenota|dona|conferma|registrati|iscriviti',
+  'abbonati|elimina|rimuovi',
+  // Dutch
+  'verzenden|versturen|verstuur|plaatsen|beantwoorden|delen|kopen|betalen',
+  'reserveren|boeken|bevestigen|registreren|abonneren|verwijderen',
+  // Swedish, Danish, Norwegian
+  'skicka|publicera|svara|svar|köp|køb|kjøp|betala|betal|beställ|bestil',
+  'bestill|boka|bekräfta|bekræft|bekreft|radera|ta bort|slet|slett',
+  // Polish, Czech
+  'wyślij|opublikuj|odpowiedz|udostępnij|kup|kupuję|zapłać|zamów|zamawiam',
+  'zarezerwuj|potwierdź|zarejestruj się|subskrybuj|usuń',
+  'odeslat|odpovědět|koupit|zaplatit|objednat|potvrdit|smazat|odstranit',
+  // Turkish, Indonesian, Vietnamese
+  'gönder|yayınla|yanıtla|paylaş|satın al|öde|sipariş ver|onayla|sil',
+  'kirim|balas|bagikan|beli|bayar|pesan sekarang|konfirmasi|hapus',
+  'gửi|đăng|trả lời|mua|mua ngay|thanh toán|đặt hàng|xác nhận|xóa|xoá',
+  // Russian, Ukrainian
+  'отправить|опубликовать|ответить|поделиться|купить|оплатить|заказать',
+  'оформить заказ|забронировать|подтвердить|зарегистрироваться|подписаться',
+  'отписаться|удалить|надіслати|відправити|опублікувати|відповісти|купити',
+  'сплатити|замовити|підтвердити|видалити',
+  // Arabic, Hebrew, Hindi
+  'إرسال|ارسال|نشر|رد|شراء|اشتر الآن|دفع|ادفع|طلب|حجز|تأكيد|اشتراك|حذف',
+  'שלח|שליחה|פרסם|השב|קנה|קנה עכשיו|שלם|תשלום|הזמן|אישור|מחק|מחיקה',
+  'भेजें|पोस्ट करें|जवाब दें|खरीदें|अभी खरीदें|भुगतान करें|पुष्टि करें|हटाएं',
+].join('|')
+/** Languages written without spaces, or with endings: found anywhere. */
+const SUBMIT_PARTS = [
+  '送信|投稿|返信|購入|買う|注文|支払|予約|確定|登録|申し込|削除|振込',
+  '发送|發送|提交|发布|發佈|發布|发表|發表|回复|回覆|购买|購買|付款|支付',
+  '下单|下單|预订|預訂|确认|確認|注册|註冊|订阅|訂閱|转账|轉帳|删除|刪除',
+  '보내기|전송|게시|답장|답글|구매|결제|주문|예약|송금|확인|가입|구독|삭제',
+  'ส่ง|โพสต์|ตอบกลับ|ซื้อ|ชำระเงิน|จอง|ยืนยัน|ลบ',
+].join('|')
+const SUBMIT_NAME = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?:${SUBMIT_WORDS})(?![\\p{L}\\p{N}])|${SUBMIT_PARTS}`,
+  'iu',
+)
 const SUBMIT_ROLES = new Set(['button', 'link', 'menuitem'])
 const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
 
@@ -265,7 +329,8 @@ export function isSubmitLikeStep(action: CachedAction): boolean {
   const role = locator.role.toLowerCase()
   const tag = locator.tag?.toLowerCase() ?? ''
   if (!SUBMIT_ROLES.has(role) && !SUBMIT_TAGS.has(tag)) return false
-  return SUBMIT_NAME.test(`${locator.name} ${locator.text ?? ''}`)
+  const name = `${locator.name} ${locator.text ?? ''}`
+  return SUBMIT_NAME.test(name.normalize('NFKC').replace(/’/g, "'"))
 }
 
 /** One step as a person reads it, with a placeholder for text not kept. */
