@@ -5,7 +5,6 @@ import {
   RuntimeMessageType,
   sendRuntimeMessage,
 } from '@/lib/messaging/runtime/runtimeMessages'
-import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
 
 const MAX_SELECTED_TEXT_LENGTH = 5000
 
@@ -57,43 +56,26 @@ function readPageSnapshot(): PageSnapshot {
 export default defineContentScript({
   matches: ['*://*/*'],
   runAt: 'document_idle',
-  async main() {
-    // Registered before the tab-id lookup: a page read needs no tab id, and
-    // this is the only content script running on every site.
+  main() {
     onRuntimeMessage(RuntimeMessageType.getPageContext, () =>
       readPageSnapshot(),
     )
 
-    const response = await sendRuntimeMessage(RuntimeMessageType.getTabId)
-    const tabId: number | undefined = response?.tabId
-    if (!tabId) return
-
-    const key = String(tabId)
-
     document.addEventListener('mouseup', () => {
       const text = window.getSelection()?.toString().trim()
 
-      if (text && text.length > 0) {
-        selectedTextStorage.getValue().then((map) => {
-          selectedTextStorage.setValue({
-            ...map,
-            [key]: {
+      // The background keeps it: pages cannot reach session storage. Fails
+      // only when the extension was reloaded and this script is orphaned.
+      sendRuntimeMessage(
+        RuntimeMessageType.selectedText,
+        text
+          ? {
               text: text.slice(0, MAX_SELECTED_TEXT_LENGTH),
               pageUrl: window.location.href,
               pageTitle: document.title,
-              tabId,
-              timestamp: Date.now(),
-            },
-          })
-        })
-      } else {
-        selectedTextStorage.getValue().then((map) => {
-          if (map[key]) {
-            const { [key]: _, ...rest } = map
-            selectedTextStorage.setValue(rest)
-          }
-        })
-      }
+            }
+          : null,
+      ).catch(() => undefined)
     })
   },
 })

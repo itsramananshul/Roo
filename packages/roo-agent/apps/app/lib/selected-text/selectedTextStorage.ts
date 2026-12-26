@@ -8,7 +8,14 @@ export interface SelectedTextData {
   timestamp: number
 }
 
-/** Map of tabId → selected text. Each tab's selection is independent. */
+/**
+ * Map of tabId → selected text. Each tab's selection is independent.
+ *
+ * In memory only: this is text from the user's pages, Incognito ones included,
+ * and a tab id means nothing after a restart. Web pages may not read session
+ * storage, so the content script must never import this; it sends its selection
+ * to the background instead.
+ */
 export const selectedTextStorage = storage.defineItem<
   Record<string, SelectedTextData>
->('local:selectedTextMap', { defaultValue: {} })
+>('session:selectedTextMap', { defaultValue: {} })

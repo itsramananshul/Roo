@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import type {
-  RuntimeStopAgentData,
-  RuntimeTabIdResponse,
-} from './runtimeMessages'
+import type { RuntimeStopAgentData } from './runtimeMessages'
 
 const readAgentFile = (path: string) =>
   readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8')
@@ -12,7 +9,7 @@ describe('runtime message protocol', () => {
   it('uses namespaced typed message names instead of legacy raw types', () => {
     const source = readAgentFile('lib/messaging/runtime/runtimeMessages.ts')
 
-    expect(source).toContain("getTabId: 'runtime.getTabId'")
+    expect(source).toContain("selectedText: 'runtime.selectedText'")
     expect(source).toContain("stopAgent: 'runtime.stopAgent'")
     expect(source).toContain("getPageContext: 'runtime.getPageContext'")
     expect(source).not.toContain("'get-tab-id'")
@@ -41,12 +38,10 @@ describe('runtime message protocol', () => {
     expect(source).not.toContain("message?.type === 'stop-agent'")
   })
 
-  it('keeps the stop-agent and tab-id payload contracts explicit', () => {
+  it('keeps the stop-agent payload contract explicit', () => {
     const stopAgent = {
       conversationId: 'conversation-1',
     } satisfies RuntimeStopAgentData
-    const tabId = { tabId: 123 } satisfies RuntimeTabIdResponse
     expect(stopAgent.conversationId).toBe('conversation-1')
-    expect(tabId.tabId).toBe(123)
   })
 })
