@@ -3,6 +3,7 @@ import {
   chmodSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -279,6 +280,77 @@ describe('findConfiguredAgent', () => {
         agent({ type: 'custom', customConfig: { command: 'gemini --acp' } }),
       ]),
     ).toBeFalsy()
+  })
+})
+
+describe('a CLI that hides its ACP subcommand from --help', () => {
+  const generalHelp = [
+    'Usage: agent [options] [command] [prompt...]',
+    '',
+    'Commands:',
+    '  login       Log in to Cursor',
+  ]
+  const acpHelp = [
+    'Usage: agent acp [options]',
+    '',
+    'Start the Cursor Agent as an ACP (Agent Client Protocol) server',
+  ]
+
+  /** Scans a folder holding only a `cursor-agent` that logs how it is run. */
+  async function scanCursor(folder: string, answerToAcpHelp: string[]) {
+    const dir = join(root, folder)
+    mkdirSync(dir)
+    const log = join(dir, 'runs.log')
+    const print = (lines: string[]) =>
+      lines.map((line) => `echo "${line}"`).join('; ')
+    fakeCli(
+      dir,
+      'cursor-agent',
+      [
+        `echo "$*" >> "${log}"`,
+        'case "$*" in',
+        '  --version) echo "2026.12.23-045d656" ;;',
+        `  --help) ${print(generalHelp)} ;;`,
+        `  "acp --help") ${print(answerToAcpHelp)} ;;`,
+        'esac',
+      ].join('\n'),
+    )
+    const store = new MemoryStore()
+    const result = await scanAndAddAgents({
+      store,
+      detect: () =>
+        detectInstalledClis({
+          environment: { ...environment(), searchPath: dir, launchPath: dir },
+        }),
+    })
+    const runs = readFileSync(log, 'utf8').trim().split('\n')
+    return { store, result, runs }
+  }
+
+  it('adds Cursor Agent when `acp --help` answers for the subcommand', async () => {
+    const { store, result, runs } = await scanCursor('cursor-acp', acpHelp)
+    expect(result.found).toEqual([
+      expect.objectContaining({
+        kind: 'cursor',
+        version: '2026.12.23-045d656',
+        acpCommand: 'cursor-agent acp',
+      }),
+    ])
+    expect(result.found[0]?.unavailableReason).toBeUndefined()
+    expect(result.added.map((item) => item.name)).toEqual(['Cursor Agent'])
+    expect(store.agents[0]?.customConfig?.command).toBe('cursor-agent acp')
+    // Only asked for help: the agent itself was never started.
+    expect(runs).toEqual(['--version', '--help', 'acp --help'])
+  })
+
+  it('skips a version without the subcommand, which repeats its general help', async () => {
+    const { store, result } = await scanCursor('cursor-old', generalHelp)
+    expect(result.found[0]).toMatchObject({
+      kind: 'cursor',
+      unavailableReason: '`cursor-agent --help` lists no ACP mode',
+    })
+    expect(result.added).toEqual([])
+    expect(store.agents).toEqual([])
   })
 })
 

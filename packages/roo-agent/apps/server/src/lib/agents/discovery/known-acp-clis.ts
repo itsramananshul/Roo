@@ -17,14 +17,19 @@
  * - Everything else becomes a `custom` agent whose command is the CLI plus its
  *   ACP mode. The flag or subcommand that starts ACP has changed between
  *   releases of several CLIs, so each lists candidates and the scan keeps the
- *   first one the installed binary's own `--help` advertises. A CLI whose help
- *   advertises none is reported but never added: guessing a launch command
- *   would save an agent that cannot answer.
+ *   first one the installed binary's own `--help` advertises (or, for one the
+ *   CLI hides there, `<subcommand> --help`). A CLI whose help advertises none
+ *   is reported but never added: guessing a launch command would save an agent
+ *   that cannot answer.
  */
 
 export type AcpInvocation =
-  /** `<bin> <name>`, advertised as a subcommand line in the help text. */
-  | { kind: 'subcommand'; name: string }
+  /**
+   * `<bin> <name>`, advertised as a subcommand line in the help text. With
+   * `hidden`, the CLI has it but leaves it out of that list, so the scan also
+   * asks for the subcommand's own help.
+   */
+  | { kind: 'subcommand'; name: string; hidden?: true }
   /** `<bin> <flag>`, advertised verbatim in the help text. */
   | { kind: 'flag'; flag: string }
 
@@ -109,7 +114,7 @@ export const KNOWN_ACP_CLIS: readonly KnownAcpCli[] = [
     launch: {
       type: 'custom',
       invocations: [
-        { kind: 'subcommand', name: 'acp' },
+        { kind: 'subcommand', name: 'acp', hidden: true },
         { kind: 'flag', flag: '--acp' },
       ],
     },

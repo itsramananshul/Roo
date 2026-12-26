@@ -293,6 +293,29 @@ export function helpAdvertises(help: string, invocation: AcpInvocation) {
   )
 }
 
+/**
+ * The first subcommand the CLI hides from `--help` but answers for itself.
+ * `<bin> <name> --help` then opens with `Usage: <program> <name>`; a version
+ * without the subcommand repeats its general usage, which does not name it.
+ */
+async function findHiddenInvocation(
+  invocations: readonly AcpInvocation[],
+  runHelp: (subcommand: string) => Promise<CommandRunResult>,
+): Promise<AcpInvocation | undefined> {
+  for (const invocation of invocations) {
+    if (invocation.kind !== 'subcommand' || !invocation.hidden) continue
+    const help = await runHelp(invocation.name)
+    const text = `${help.stdout}\n${help.stderr}`.replace(ANSI_PATTERN, '')
+    // The program can be two words (`cursor agent`), but never a placeholder.
+    const usage = new RegExp(
+      `^usage:[ \\t]+([^\\s[<]+[ \\t]+)+${escapeRegExp(invocation.name)}(\\s|$)`,
+      'im',
+    )
+    if (usage.test(text)) return invocation
+  }
+  return undefined
+}
+
 function invocationArgs(invocation: AcpInvocation): string {
   return invocation.kind === 'flag' ? invocation.flag : invocation.name
 }
@@ -346,7 +369,12 @@ export async function detectInstalledClis(
       const invocation = cli.launch.invocations.find((candidate) =>
         helpAdvertises(helpText, candidate),
       )
-      if (!invocation) {
+      const acpMode =
+        invocation ??
+        (await findHiddenInvocation(cli.launch.invocations, (subcommand) =>
+          run(path, [subcommand, '--help'], environment.env),
+        ))
+      if (!acpMode) {
         return {
           ...base,
           launch: null,
@@ -358,7 +386,7 @@ export async function detectInstalledClis(
         ...base,
         launch: {
           agentType: 'custom',
-          command: `${program} ${invocationArgs(invocation)}`,
+          command: `${program} ${invocationArgs(acpMode)}`,
         },
       }
     }),
