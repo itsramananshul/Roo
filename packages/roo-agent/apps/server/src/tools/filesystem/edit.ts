@@ -83,6 +83,14 @@ export function createEditTool(cwd: string): Tool {
     }),
     execute: (params) =>
       runFilesystemTool(TOOL_NAME, async () => {
+        // An empty text matches everywhere, so the search below never ends and
+        // takes the whole server with it.
+        if (params.old_string === '') {
+          return {
+            text: 'old_string is empty. Give the text to replace, or use filesystem_write to create a file or replace all of it.',
+            isError: true,
+          }
+        }
         const resolved = await resolveWorkspacePath(cwd, params.path)
         const raw = await readFile(resolved, 'utf-8')
 
