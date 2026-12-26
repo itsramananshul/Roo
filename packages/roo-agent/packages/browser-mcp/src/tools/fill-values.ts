@@ -19,6 +19,7 @@ import {
   normalizeLabel,
   parseBoolean,
   resolveCountry,
+  resolveNationality,
   resolveRegion,
 } from './fill-concepts'
 import { type NumberHints, readNumber } from './fill-numbers'
@@ -441,7 +442,7 @@ export function matchOption(
   }
 
   if (concept === 'country' || concept === 'nationality') {
-    const hit = aliasMatch(resolveCountry, 'country name/code')
+    const hit = aliasMatch(resolveNationality, 'country name/code')
     if (hit) return hit
   }
   if (concept === 'address-level1') {
@@ -568,7 +569,7 @@ function matchPart(
   // not "Equatorial Guinea"), another sign or another number.
   const resolve =
     concept === 'country' || concept === 'nationality'
-      ? resolveCountry
+      ? resolveNationality
       : concept === 'address-level1'
         ? resolveRegion
         : undefined

@@ -782,5 +782,8 @@ export function findOptionInPage(
   return new Set(near.map(textOf)).size === 1 ? near[0] : null
 }
 
-/** findOptionInPage with its helper, as one function CDP can call. */
-export const FIND_OPTION_SOURCE = `function(text){return (${findOptionInPage.toString()}).call(this,text,(${startsWithChoice.toString()}))}`
+/**
+ * findOptionInPage with its helper, as one function CDP can call. With `whole`
+ * an option that only starts with the text does not count.
+ */
+export const FIND_OPTION_SOURCE = `function(text,whole){return (${findOptionInPage.toString()}).call(this,text,whole?()=>false:(${startsWithChoice.toString()}))}`
