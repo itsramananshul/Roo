@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -70,5 +70,18 @@ describe('/chat access mode routes', () => {
       (await call('PUT', { accessMode: 'full' }, undefined, page)).status,
     ).toBe(403)
     expect(await (await call('GET')).json()).toEqual({ accessMode: null })
+  })
+
+  it('says so when the mode cannot be read, instead of naming one', async () => {
+    const { call } = await setup()
+    const spy = spyOn(
+      DbConversationStore.prototype,
+      'getAccessMode',
+    ).mockRejectedValue(new Error('database is locked'))
+    const response = await call('GET')
+    spy.mockRestore()
+    expect(response.status).toBe(503)
+    expect(await response.json()).not.toHaveProperty('accessMode')
+    expect((await call('GET')).status).toBe(200)
   })
 })

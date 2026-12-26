@@ -295,6 +295,11 @@ describe('ChatService access mode', () => {
       } as never,
       browserMcp: browserMcp as never,
       serverPort: 32123,
+      conversationStore: { getAccessMode: async () => undefined } as never,
+      runStates: {
+        get: async () => undefined,
+        finish: async () => {},
+      } as never,
     })
     for (const accessMode of ['manual', 'full', 'auto'] as const) {
       const response = await service.processMessage(
