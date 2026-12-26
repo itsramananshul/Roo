@@ -7,6 +7,7 @@ import {
   readFocusedFieldText,
   selectFieldContents,
 } from './field'
+import { assertTakesFiles } from './fill-target'
 import {
   callOnElement,
   focusElement,
@@ -352,6 +353,7 @@ export class Input {
   async uploadFile(target: string | number, files: string[]): Promise<void> {
     if (typeof target === 'string') {
       const { session, backendNodeId } = await this.observer.resolveRef(target)
+      await assertTakesFiles(session, backendNodeId, files.length)
       await session.DOM.setFileInputFiles({ files, backendNodeId })
       return
     }
