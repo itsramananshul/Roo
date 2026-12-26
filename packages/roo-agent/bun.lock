@@ -306,6 +306,9 @@
   "trustedDependencies": [
     "esbuild",
   ],
+  "patchedDependencies": {
+    "acpx@0.19.3": "patches/acpx@0.19.3.patch",
+  },
   "overrides": {
     "@vitejs/plugin-react": "^5.0.0",
     "dompurify": "^3.4.12",

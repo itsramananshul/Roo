@@ -35,6 +35,7 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 - Stripped explicit `.ts` extensions from internal relative imports across `src/` and `test/` (`from './x.ts'` becomes `from './x'`). Required because the consuming `apps/server` typechecks under `moduleResolution: bundler` without `allowImportingTsExtensions`, and it deep-checks the imported source; explicit `.ts` specifiers would trip TS5097. Matches the extensionless-import convention already used by the sibling `agent-mcp-manager` package.
 - Verified clean against the repo's Biome config; `biome check` reports no changes (no reformatting was needed).
 - Not vendored: `test/e2e/` (spawns real Claude/Codex/Gemini agents) and `bunup.config.ts` (no build step here; the package exports raw TS source).
+- The output of commands that an agent reports only in `_meta` (Codex) is the result of the tool call. This needs `patches/acpx@0.19.3.patch`.
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
 - ACP `messageId` boundaries produce separate AI SDK text/reasoning blocks. Missing IDs continue the current block; a newly identified message separates preceding untagged text. Text is preserved verbatim, and generated block IDs avoid collisions across tools and text/reasoning transitions.
