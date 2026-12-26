@@ -1,10 +1,11 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   fetchDefaultBrowserStatus,
   type MakeDefaultResult,
   makeRooDefaultBrowser,
 } from '@/lib/default-browser/default-browser'
+import { watchWindowFocus } from '@/lib/default-browser/window-focus'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
 /**
@@ -29,11 +30,18 @@ export function useDefaultBrowser() {
     },
   })
 
+  // The choice is made outside Roo, possibly long after WATCH_FOR_MS.
+  const { refetch } = statusQuery
+  useEffect(() => {
+    if (!baseUrl) return
+    return watchWindowFocus(window, () => void refetch())
+  }, [baseUrl, refetch])
+
   const makeDefault = useMutation<MakeDefaultResult>({
     mutationFn: () => makeRooDefaultBrowser(baseUrl as string),
     onSuccess: (result) => {
       if (result.outcome !== 'already-default') setWatchingSince(Date.now())
-      void statusQuery.refetch()
+      void refetch()
     },
   })
 
