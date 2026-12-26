@@ -77,6 +77,42 @@ export async function isPointOnScreen(
   )
 }
 
+/** Centre of the part of the element inside the viewport, or null when none is. */
+async function visibleCenter(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<{ x: number; y: number } | null> {
+  const view = await viewportOf(session)
+  if (!view) return null
+  const { quads } = await session.DOM.getContentQuads({ backendNodeId })
+  const q = quads?.[0] as unknown as number[] | undefined
+  if (!q || q.length < 8) return null
+  const xs = [q[0], q[2], q[4], q[6]] as number[]
+  const ys = [q[1], q[3], q[5], q[7]] as number[]
+  const left = Math.max(view.left, Math.min(...xs))
+  const right = Math.min(view.right, Math.max(...xs))
+  const top = Math.max(view.top, Math.min(...ys))
+  const bottom = Math.min(view.bottom, Math.max(...ys))
+  if (right - left < 1 || bottom - top < 1) return null
+  return { x: (left + right) / 2, y: (top + bottom) / 2 }
+}
+
+/**
+ * A point of the element that is on screen, scrolling it into view only when
+ * no part of it is. A wheel event at the centre of a list taller than the
+ * window, or further down the page, is outside the viewport and scrolls nothing.
+ */
+export async function pointOnScreen(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<{ x: number; y: number }> {
+  const visible = () => visibleCenter(session, backendNodeId).catch(() => null)
+  const now = await visible()
+  if (now) return now
+  await scrollIntoView(session, backendNodeId)
+  return (await visible()) ?? getElementCenter(session, backendNodeId)
+}
+
 export async function scrollIntoView(
   session: ProtocolApi,
   backendNodeId: number,
