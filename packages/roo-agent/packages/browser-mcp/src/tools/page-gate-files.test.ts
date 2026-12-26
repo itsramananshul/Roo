@@ -17,6 +17,8 @@ interface FakeFrame {
   origin?: string
   /** It has a process, and so a session, of its own. */
   separate?: boolean
+  /** Its upload field is not in the page: a script made it for the button. */
+  loose?: boolean
 }
 
 const PAGE: FakeFrame = { id: 'target-1', url: `https://${SHOP}/order` }
@@ -30,6 +32,8 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
   let loads = 0
   const uploads: { session: string; files: string[] }[] = []
   const events: string[] = []
+  /** Elements whose document the page or frame has left behind. */
+  const gone = new Set<number>()
   const sessionOf = (index: number) =>
     all[index].separate ? all[index].id : 'session-1'
 
@@ -80,7 +84,7 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
         return {
           strings: all.map(({ id }) => id),
           documents: all.flatMap((frame, index) =>
-            frame === root || children.includes(frame)
+            !frame.loose && (frame === root || children.includes(frame))
               ? [{ frameId: index, nodes: { backendNodeId: [index] } }]
               : [],
           ),
@@ -88,17 +92,34 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
       case 'DOM.describeNode':
         // A holder for dropped files is made in the document of the target.
         return {
-          node: { backendNodeId: Number(params.nodeId ?? params.objectId) },
+          node: {
+            backendNodeId: Number.parseInt(
+              String(params.nodeId ?? params.objectId),
+              10,
+            ),
+          },
         }
-      case 'DOM.resolveNode':
-        return { object: { objectId: String(params.backendNodeId) } }
+      case 'DOM.resolveNode': {
+        const { backendNodeId, executionContextId = backendNodeId } = params
+        if (gone.has(Number(backendNodeId))) throw new Error('No node')
+        // An element of another document can be looked at from this one.
+        return {
+          object: { objectId: `${backendNodeId}@${executionContextId}` },
+        }
+      }
       case 'DOM.getContentQuads':
         return { quads: [[0, 0, 10, 0, 10, 10, 0, 10]] }
       case 'Runtime.callFunctionOn':
+        if (String(params.functionDeclaration).includes('ownerDocument===')) {
+          const [element, world] = String(params.objectId).split('@')
+          return { result: { value: element === world } }
+        }
         return params.returnByValue
           ? { result: { value: { files: 1, types: ['Files'] } } }
           : { result: { objectId: params.objectId } }
       case 'DOM.setFileInputFiles':
+        // The browser says nothing about a field that is gone.
+        if (gone.has(Number(params.backendNodeId))) return {}
         uploads.push({ session: sessionId, files: params.files as string[] })
         return {}
       case 'Input.dispatchDragEvent': {
@@ -184,6 +205,7 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
     /** The page or its frame goes on to another address. */
     move(index: number, url: string) {
       loads += 1
+      gone.add(index)
       all[index].url = url
       if (index === 0) info.url = url
     },
@@ -191,17 +213,23 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
 }
 
 /** Remembers who would get the files; `yes` allows it. */
-function fakeGate(yes: boolean, onAsk: () => void = () => {}) {
+function fakeGate(
+  yes: boolean,
+  onAsk: () => void = () => {},
+  /** The real path of a file by the time of the yes. */
+  realPath: (file: string) => string = (file) => file,
+) {
   const asked: { files: readonly string[]; to: FileReceiver }[] = []
   const gate: PageGate = {
     guards: () => false,
     admit: async () => undefined,
     admitCode: async () => undefined,
+    admitShown: async () => ({ refused: [] }),
     admitFiles: async (files, { receiver }) => {
       asked.push({ files, to: receiver })
       onAsk()
       if (!yes) throw new PageGateRefusal('no to sending')
-      return undefined
+      return { files: files.map(realPath) }
     },
   }
   return { gate, asked }
@@ -320,24 +348,94 @@ describe('page gate for files', () => {
     }
   })
 
-  it('asks again when the frame moves to another site meanwhile', async () => {
-    for (const [name, args] of WAYS) {
-      const browser = fakeBrowser([
-        { id: 'frame-1', url: `https://${UPLOADS}/` },
-      ])
-      let moved = false
-      const { gate, asked } = fakeGate(true, () => {
-        if (!moved) browser.move(1, 'https://other.example/')
-        moved = true
-      })
-      await executeTool(toolNamed(name), args(1, [FILE]), {
+  it('names the page whose button uses a field outside of it', async () => {
+    const frames = [
+      { id: 'frame-1', url: `https://${SHOP}/chat`, loose: true },
+      { id: 'frame-2', url: `https://${UPLOADS}/form`, loose: true },
+    ]
+    for (const [index, expected] of [
+      [0, { site: SHOP, document: 'target-1 load-0' }],
+      [1, { site: SHOP, document: 'frame-1 load-0' }],
+      [2, { site: UPLOADS, inside: SHOP, document: 'frame-2 load-0' }],
+    ] as const) {
+      for (const [name, args] of WAYS) {
+        const browser = fakeBrowser(frames, { ...PAGE, loose: true })
+        const { gate, asked } = fakeGate(false)
+        await executeTool(toolNamed(name), args(index, [FILE]), {
+          session: browser.session,
+          pageGate: gate,
+        })
+        expect(asked[0]?.to, `${name} ${index}`).toEqual(expected)
+      }
+    }
+  })
+
+  it('says that nothing was sent when the frame has moved on', async () => {
+    for (const url of ['https://other.example/', `https://${UPLOADS}/next`]) {
+      for (const [name, args] of WAYS) {
+        const browser = fakeBrowser([
+          { id: 'frame-1', url: `https://${UPLOADS}/` },
+        ])
+        const { gate, asked } = fakeGate(true, () => browser.move(1, url))
+        const result = await executeTool(toolNamed(name), args(1, [FILE]), {
+          session: browser.session,
+          pageGate: gate,
+        })
+        expect(result.isError, name).toBe(true)
+        expect(textOf(result), name).toContain('Nothing was uploaded')
+        expect(asked, name).toHaveLength(1)
+        expect(browser.uploads, name).toEqual([])
+      }
+    }
+  })
+
+  it('says so without a gate as well', async () => {
+    const browser = fakeBrowser([{ id: 'frame-1', url: `https://${UPLOADS}/` }])
+    await browser.session.input(1).click('b1')
+    browser.move(1, 'https://other.example/')
+    const chosen = await executeTool(
+      toolNamed('file_chooser'),
+      { action: 'choose', page: 1, file: FILE },
+      { session: browser.session },
+    )
+    expect(chosen.isError).toBe(true)
+    expect(textOf(chosen)).toContain('nothing was sent')
+    expect(browser.uploads).toEqual([])
+  })
+
+  it('sends the file that was allowed, not what a link leads to', async () => {
+    const real = `${import.meta.dir}/page-gate.ts`
+    const put = `{ files: ['${FILE}'], backendNodeId: 0 }`
+    const drag = `{ type: 'drop', data: { files: ['${FILE}'] } }`
+    const calls = [
+      ...WAYS.map(
+        ([name, args]) => [toolNamed(name), args(0, [FILE])] as const,
+      ),
+      ...[
+        `await browser.input(1).uploadFile('e0', ['${FILE}'])`,
+        `await browser.cdp('DOM.setFileInputFiles', ${put}, 'session-1')`,
+        `await browser.connection.rawSend('DOM.setFileInputFiles', ${put}, 'session-1')`,
+        `const { session } = await browser.pages.getSession(1); await session.DOM.setFileInputFiles(${put})`,
+        `await browser.cdp('Input.dispatchDragEvent', ${drag}, 'session-1')`,
+      ].map((code) => [run, { code }] as const),
+    ]
+    for (const [tool, args] of calls) {
+      const browser = fakeBrowser()
+      const { gate } = fakeGate(
+        true,
+        () => {},
+        () => real,
+      )
+      const result = await executeTool(tool, args, {
         session: browser.session,
         pageGate: gate,
       })
-      expect(
-        asked.slice(0, 2).map(({ to }) => to.site),
-        name,
-      ).toEqual([UPLOADS, 'other.example'])
+      const label = `${tool.name} ${JSON.stringify(args)}`
+      expect(result.isError, label).toBeFalsy()
+      expect(browser.uploads.length, label).toBeGreaterThan(0)
+      for (const { files } of browser.uploads) {
+        expect(files, label).toEqual([real])
+      }
     }
   })
 
