@@ -1,2 +1,5 @@
 third_party/bin/* filter=lfs diff=lfs merge=lfs -text
 third_party/bin/rcedit-x64.exe filter=lfs diff=lfs merge=lfs -text
+
+# Bun cannot apply a patch whose lines end in CR LF.
+patches/*.patch text eol=lf
