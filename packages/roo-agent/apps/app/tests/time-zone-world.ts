@@ -12,6 +12,10 @@ export type Step =
   | { do: 'start' }
   /** Saves the task as the Scheduled tasks page does. */
   | { do: 'save'; job: Partial<ScheduledJob> }
+  /** Changes the task as the Scheduled tasks page does. */
+  | { do: 'edit'; job: Partial<ScheduledJob> }
+  /** Closes Roo and its server and opens them again. */
+  | { do: 'reopen' }
   /** Sets the clock by its local time, without any alarm going off. */
   | { do: 'clock'; to: string }
   /** The computer now is in this time zone. */
@@ -154,14 +158,22 @@ const [{ initializeDb }, { RunClaims }, stores, runStore, jobs, runs, hono] =
       .concat(import('hono')),
   )
 initializeDb({ dbPath: process.argv[2] ?? '' })
-const claims = new RunClaims({
-  jobs: stores.dbScheduledJobStore,
-  runs: runStore.dbScheduledJobRunStore,
-  reconnectGraceMs: 3_600_000,
-})
+const newServer = () => {
+  const claims = new RunClaims({
+    jobs: stores.dbScheduledJobStore,
+    runs: runStore.dbScheduledJobRunStore,
+    reconnectGraceMs: 3_600_000,
+  })
+  const routes = new hono.Hono()
+  routes.route('/scheduled-jobs', jobs.createScheduledJobRoutes({ claims }))
+  routes.route(
+    '/scheduled-job-runs',
+    runs.createScheduledJobRunRoutes({ claims }),
+  )
+  return routes
+}
+let schedules = newServer()
 const app = new hono.Hono()
-app.route('/scheduled-jobs', jobs.createScheduledJobRoutes({ claims }))
-app.route('/scheduled-job-runs', runs.createScheduledJobRunRoutes({ claims }))
 const pad = (value: number) => String(value).padStart(2, '0')
 app.post('/chat', () => {
   const at = new Date()
@@ -178,6 +190,8 @@ app.post('/chat', () => {
     { headers: { 'Content-Type': 'text/event-stream' } },
   )
 })
+
+app.all('*', (c: { req: { raw: Request } }) => schedules.fetch(c.req.raw))
 
 let online = true
 /** Requests under way, to know when the background has nothing left to do. */
@@ -199,16 +213,41 @@ async function idle(): Promise<void> {
   }
 }
 
-const { scheduledJobRuns } = await import(
-  '@/entrypoints/background/scheduledJobRuns'
-)
-const { createAlarmFromJob } = await import(
+const BACKGROUND = '@/entrypoints/background/scheduledJobRuns'
+const { scheduledJobRuns } = await import(BACKGROUND)
+const { clearJobAlarm, createAlarmFromJob } = await import(
   '@/lib/schedules/createAlarmFromJob'
 )
-const { listScheduledJobRuns, putScheduledJob } = await import(
-  '@/modules/schedules/schedules.api'
-)
+const { listScheduledJobRuns, listScheduledJobs, putScheduledJob } =
+  await import('@/modules/schedules/schedules.api')
 await scheduledJobRuns()
+
+/** A new background and server that only know what was saved. */
+async function reopen(): Promise<void> {
+  alarmListeners.length = 0
+  startupListeners.length = 0
+  schedules = newServer()
+  for (const path of Object.keys(require.cache)) {
+    if (/background\/scheduledJob\w+\.ts$|scheduleMessages\.ts$/.test(path)) {
+      delete require.cache[path]
+    }
+  }
+  const fresh = await import(BACKGROUND)
+  if (fresh.scheduledJobRuns === scheduledJobRuns) {
+    throw new Error('The background was not started anew')
+  }
+  await fresh.scheduledJobRuns()
+}
+
+async function edit(jobId: string, changes: Partial<ScheduledJob>) {
+  const job = (await listScheduledJobs()).find(({ id }) => id === jobId)
+  if (!job) throw new Error('No task to edit')
+  const at = new Date().toISOString()
+  const edited = { ...job, ...changes, homeSince: at, updatedAt: at }
+  await putScheduledJob(edited)
+  if (edited.enabled) await createAlarmFromJob(edited)
+  else await clearJobAlarm(jobId)
+}
 
 /** Lets the clock run to `end`; what went off meanwhile does so at the end. */
 async function pass(end: number, awake: boolean): Promise<void> {
@@ -250,7 +289,9 @@ async function take(step: Step, jobId: string): Promise<void> {
   if (step.do === 'sleep') {
     await pass(now + step.hours * 3_600_000, false)
   }
-  if (step.do === 'start') {
+  if (step.do === 'edit') await edit(jobId, step.job)
+  if (step.do === 'reopen') await reopen()
+  if (step.do === 'start' || step.do === 'reopen') {
     await Promise.all([
       ringOverdue(),
       ...startupListeners.map((listener) => listener()),
