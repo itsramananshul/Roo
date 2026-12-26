@@ -4,6 +4,8 @@ import { hc } from 'hono/client'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
+const PAIRING_POLL_MS = 2_000
+
 const REMOTE_QUERY_KEYS = {
   status: (baseUrl: string) => ['remote-status', baseUrl] as const,
 }
@@ -33,6 +35,10 @@ export function useRemote() {
       return (await response.json()) as RemoteStatus
     },
     enabled,
+    // While a code is on screen: a phone uses it up, or it expires, without
+    // anything happening on this page.
+    refetchInterval: (query) =>
+      query.state.data?.pairing ? PAIRING_POLL_MS : false,
   })
 
   const invalidate = () =>
