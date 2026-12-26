@@ -171,6 +171,49 @@ describe('markdown blocks', () => {
     expect(types).toEqual(['bullets', 'paragraph', 'bullets', 'numbered'])
   })
 
+  it.each([
+    'Set MAX_FILE_SIZE and user_id in config_file_name',
+    'mail a_b@x.com or c_d@x.com',
+    'https://example.com/my_long_page_name.html',
+    'https://example.com/_next_/a*b*c?x=_y_',
+    'edit __init__.py and src/__tests__/a_test.ts',
+    '5*3 and 4*2',
+    '2*(3+4) and (a+b)*2, width*height and a*b',
+    '2**3 and 2**4',
+    'Name: ________ Date: ____',
+  ])('keeps the underscores and asterisks of %s', (text) => {
+    expect(parseInline(text)).toEqual([{ text }])
+  })
+
+  it('still reads emphasis next to names, sums and links', () => {
+    expect(parseInline('foo_bar at [x](https://a.com/b_c)')).toEqual([
+      { text: 'foo_bar at ' },
+      { text: 'x', link: 'https://a.com/b_c' },
+    ])
+    expect(parseInline('_set user_id_, __all of it__: *5*3 is 15*')).toEqual([
+      { text: 'set user_id', italic: true },
+      { text: ', ' },
+      { text: 'all of it', bold: true },
+      { text: ': ' },
+      { text: '5*3 is 15', italic: true },
+    ])
+    expect(parseInline('**Key**word, 共**5**个*重点*内容')).toEqual([
+      { text: 'Key', bold: true },
+      { text: 'word, 共' },
+      { text: '5', bold: true },
+      { text: '个' },
+      { text: '重点', italic: true },
+      { text: '内容' },
+    ])
+    expect(parseInline('***a*** *b **c** d*')).toEqual([
+      { text: 'a', bold: true, italic: true },
+      { text: ' ' },
+      { text: 'b ', italic: true },
+      { text: 'c', bold: true, italic: true },
+      { text: ' d', italic: true },
+    ])
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
