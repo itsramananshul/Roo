@@ -383,6 +383,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // their transcript with it was loaded. Outlives a visit to another chat.
   const steeredConversationsRef = useRef(new Set<string>())
   const conversationIdRef = useRef(conversationId)
+  /** The conversations this view started, as opposed to opened. */
+  const startedHereRef = useRef(new Set<string>([conversationId]))
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
   const attachmentRef = useRef<PanelConversationAttachment | undefined>(
@@ -437,7 +439,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     useChatAccessMode({
       conversationId,
       conversationIdRef,
-      messagesRef,
+      startedHereRef,
       initialAccessMode: options?.initialAccessMode,
     })
   const accessModeForSendRef = useRef(accessModeForSend)
@@ -903,6 +905,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         if (conversationIdRef.current !== id) return
         const nextId = crypto.randomUUID()
         viewGenerationRef.current += 1
+        startedHereRef.current.add(nextId)
         conversationIdRef.current = nextId
         viewTransitionRef.current = detachView().then(() => {
           if (conversationIdRef.current !== nextId) return
@@ -1415,6 +1418,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     discardServerSession(previousConversationId)
     const nextId = crypto.randomUUID()
     viewGenerationRef.current += 1
+    startedHereRef.current.add(nextId)
     conversationIdRef.current = nextId
     viewTransitionRef.current = detachView().then(() => {
       if (conversationIdRef.current !== nextId) return
