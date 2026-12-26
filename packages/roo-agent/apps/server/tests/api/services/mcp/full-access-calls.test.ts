@@ -21,6 +21,16 @@ const module = new BrowserMcpModule({
     pages: {
       getInfo: () => ({ pageId: 1, url: 'https://shop.example' }),
       getTabId: () => undefined,
+      getSession: async () => ({
+        session: {
+          Page: {
+            getNavigationHistory: async () => ({
+              currentIndex: 0,
+              entries: [{ id: 0, url: 'https://shop.example' }],
+            }),
+          },
+        },
+      }),
     },
   } as unknown as BrowserSession,
   conversationRuns: {
