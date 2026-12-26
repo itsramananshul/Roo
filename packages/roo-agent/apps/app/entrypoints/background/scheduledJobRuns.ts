@@ -32,6 +32,7 @@ import {
 import { thisWorker } from '@/lib/schedules/thisWorker'
 import type { RunIdentity } from '@/modules/schedules/schedules.api'
 import {
+  announceScheduledRuns,
   claimScheduledRun,
   listRunsWithLiveIdsOrNull,
   listScheduledJobRunsOrNull,
@@ -429,6 +430,16 @@ export const scheduledJobRuns = async () => {
     })
   }
 
+  const announceRuns = async (jobs: ScheduledJob[], now: Date) => {
+    const upcoming = jobs.flatMap((job) => {
+      const slot = scheduledSlot(job, now)
+      return slot === null ? [] : [{ jobId: job.id, slot }]
+    })
+    await thisWorker()
+      .then((worker) => announceScheduledRuns(worker, upcoming))
+      .catch((error) => logError(error))
+  }
+
   let runningMissedJobs = false
 
   const runMissedJobs = async () => {
@@ -441,14 +452,22 @@ export const scheduledJobRuns = async () => {
       if (loadedJobs === null || runs === null) return
 
       const now = new Date()
+      const missed = loadedJobs.filter(
+        (job) => job.enabled && missedRunDue(job, runs, now),
+      )
+      if (missed.length === 0) return
 
-      for (const job of loadedJobs) {
-        if (!job.enabled || !missedRunDue(job, runs, now)) continue
+      // The last one can be hours away. Without this, another open profile
+      // would do it by then, without the apps connected here.
+      await announceRuns(missed, now)
+      for (const job of missed) {
+        // One that was deleted meanwhile must not keep the rest from running.
         await executeScheduledJob(job.id, {
           trigger: 'missed',
           dueAt: new Date(),
-        })
+        }).catch((error) => logError(error))
       }
+      await announceRuns([], now)
     } finally {
       runningMissedJobs = false
     }

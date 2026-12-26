@@ -200,4 +200,38 @@ describe('scheduled run claims', () => {
     expect(answer.state).toBe('granted')
     expect(home as string | null).toBe('a')
   })
+
+  it('keeps announced runs for the home profile until it gets to them', async () => {
+    const claims = setUp()
+    const disconnect = open(claims, 'a', true)
+    open(claims, 'b', true)
+    const runs = [{ jobId: JOB, slot: 'daily-1' }]
+    const other = () => claims.claim(claim('b', { patient: false }))
+    // An older task has no home yet; announcing it gives it one.
+    await claims.announce(claim('a', { ownSetup: true }), runs)
+    expect(home as string | null).toBe('a')
+    expect((await other()).state).toBe('busy')
+    expect((await claims.claim(claim('a'))).state).toBe('granted')
+
+    await claims.announce(claim('a'), [{ jobId: JOB, slot: 'daily-2' }])
+    const second = claim('b', { slot: 'daily-2', patient: false })
+    expect((await claims.claim(second)).state).toBe('busy')
+    await claims.announce(claim('a'), [])
+    expect((await claims.claim(second)).state).toBe('granted')
+
+    await claims.announce(claim('a'), [{ jobId: JOB, slot: 'daily-3' }])
+    disconnect()
+    await Bun.sleep(GRACE_MS * 2)
+    expect((await claims.claim(claim('b', { slot: 'daily-3' }))).state).toBe(
+      'granted',
+    )
+  })
+
+  it('does not hold back the home profile for one that announced its runs', async () => {
+    home = 'a'
+    const claims = setUp()
+    open(claims, 'b')
+    await claims.announce(claim('b'), [{ jobId: JOB, slot: 'daily-1' }])
+    expect((await claims.claim(claim('a'))).state).toBe('granted')
+  })
 })

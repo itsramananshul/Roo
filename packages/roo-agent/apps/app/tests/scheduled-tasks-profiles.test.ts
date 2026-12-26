@@ -359,6 +359,61 @@ describe('a scheduled task with two browser profiles open', () => {
   })
 })
 
+describe('several missed tasks of one profile', () => {
+  /** `a` catches up on two tasks made in it; `b` is refused the second once. */
+  async function catchUp(): Promise<{ a: Profile; b: Profile }> {
+    const a = await Profile.open('a', ['gmail'])
+    const b = await Profile.open('b')
+    const homeProfileId = await a.profileId()
+    await saveJob({ homeProfileId }, 'job-1')
+    await saveJob({ homeProfileId }, 'job-2')
+    await call('/test/backdate', 'POST')
+    await a.startup()
+    await chatCount(1)
+    await b.fireDue('job-2')
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    return { a, b }
+  }
+  const apps = async () => (await chats()).map((chat) => chat.apps)
+
+  it('all run there, however long the first one takes', async () => {
+    const { b } = await catchUp()
+    await b.fireNext('watch')
+    await until(async () => (await b.alarms()).join().includes('watch'))
+    expect(await apps()).toEqual([['gmail']])
+
+    await endChat(0)
+    await chatCount(2)
+    await endChat(1)
+    await runsBecome('completed', 'completed')
+    expect(await apps()).toEqual([['gmail'], ['gmail']])
+    await b.fireNext('watch')
+    await Bun.sleep(200)
+    expect((await b.alarms()).join()).not.toContain('watch')
+    expect(await chats()).toHaveLength(2)
+  })
+
+  it('go on after one of them was deleted meanwhile', async () => {
+    const a = await Profile.open('a', ['gmail'])
+    for (const id of ['job-1', 'job-2', 'job-3']) await saveJob({}, id)
+    await call('/test/backdate', 'POST')
+    await a.startup()
+    await chatCount(1)
+    await call('/scheduled-jobs/job-2', 'DELETE')
+    await endChat(0)
+    await chatCount(2)
+  })
+
+  it('are done by another one when that profile closes', async () => {
+    const { a, b } = await catchUp()
+    await a.close()
+    await until(async () => (await statuses()).join() === 'failed')
+    await b.fireNext('watch')
+    await chatCount(2)
+    expect(await apps()).toEqual([['gmail'], []])
+  })
+})
+
 describe('a run whose browser profile is gone', () => {
   it('stops showing as running, and a live one keeps going', async () => {
     await saveJob({}, 'job-1')
