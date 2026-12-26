@@ -521,6 +521,8 @@ const EXACT_ONLY = new Set([
   'ext',
 ])
 
+export const isExactOnly = (phrase: string) => EXACT_ONLY.has(phrase)
+
 /** Autocomplete tokens that mark a credential or payment field: never filled. */
 const SENSITIVE_AUTOCOMPLETE =
   /^(?:current-password|new-password|one-time-code|cc-[a-z-]+|webauthn)$/
