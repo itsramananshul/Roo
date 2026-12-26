@@ -96,6 +96,79 @@ describe('PageManager', () => {
     ])
   })
 
+  describe('when the window a chat works in is closed', () => {
+    const regular = { browserContextId: 'Work', browserProfileId: 'Work' }
+    const privately = { browserContextId: 'Work' }
+    const otherProfile = { browserContextId: 'Home', browserProfileId: 'Home' }
+
+    function browserWith(
+      windows: Array<{ windowId: number; windowType?: string }>,
+    ) {
+      const open = new Map(
+        windows.map((window) => [
+          window.windowId,
+          { windowType: 'normal', ...window },
+        ]),
+      )
+      let nextTab = 100
+      const newTab = (windowId: number) => ({
+        ...tab(`target-${nextTab}`, 'https://a.example'),
+        ...open.get(windowId),
+        tabId: nextTab++,
+      })
+      const tabs = windows.map((window) => newTab(window.windowId))
+      const cdp = {
+        Browser: {
+          getTabs: async () => ({ tabs }),
+          getWindows: async () => ({ windows: [...open.values()] }),
+          createTab: async ({ windowId }: { windowId: number }) => {
+            if (!open.has(windowId)) {
+              throw new Error('CDP error: Browser window not found')
+            }
+            const created = newTab(windowId)
+            tabs.push(created)
+            return { tab: created }
+          },
+          getTabInfo: async ({ tabId }: { tabId: number }) => ({
+            tab: tabs.find((entry) => entry.tabId === tabId),
+          }),
+        },
+        connectionEpoch: () => 1,
+        isConnected: () => true,
+      } as unknown as CdpConnection
+      return { pages: new PageManager(cdp), open }
+    }
+
+    it.each([
+      ['regular', regular, 4],
+      ['private', privately, 3],
+    ])('opens tabs in another %s window', async (_kind, owner, expected) => {
+      const { pages, open } = browserWith([
+        { windowId: 1, ...owner },
+        { windowId: 2, ...otherProfile },
+        { windowId: 5, windowType: 'popup', ...owner },
+        { windowId: 3, ...privately },
+        { windowId: 4, ...regular },
+      ])
+      await pages.list()
+      open.delete(1)
+      const page = await pages.newPage('https://a.example', { windowId: 1 })
+      expect(pages.getInfo(page)?.windowId).toBe(expected)
+    })
+
+    it('never moves a private chat into a normal window', async () => {
+      const { pages, open } = browserWith([
+        { windowId: 1, ...privately },
+        { windowId: 2, ...regular },
+      ])
+      await pages.list()
+      open.delete(1)
+      await expect(
+        pages.newPage('https://a.example', { windowId: 1 }),
+      ).rejects.toThrow('window this chat was using is closed')
+    })
+  })
+
   it('projects protocol tabs into the owned page model', async () => {
     const getTabsCalls: unknown[][] = []
     const cdp = {
