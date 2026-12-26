@@ -13,6 +13,7 @@ import {
   dispatchScroll,
   type MouseButton,
 } from '@roo/browser-core/core/input/mouse'
+import { chromeClip, pageZoom } from '@roo/browser-core/core/page-clip'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -161,7 +162,9 @@ async function viewportOf(session: ProtocolApi) {
     height: view.clientHeight,
     pageX: view.pageX,
     pageY: view.pageY,
-    // Device pixels per CSS pixel: 1.5 on a Windows display at 150%, 2 on Retina.
+    zoom: pageZoom(metrics),
+    // Screen pixels per page pixel: the display's scale (1.5 on a Windows
+    // display at 150%, 2 on Retina) times the page's zoom.
     ratio: metrics.visualViewport.clientWidth / view.clientWidth || 1,
   }
 }
@@ -169,13 +172,13 @@ async function viewportOf(session: ProtocolApi) {
 async function capture(
   session: ProtocolApi,
   clip: { x: number; y: number; width: number; height: number },
+  /** Picture pixels per page pixel. */
   scale: number,
-  ratio: number,
+  { ratio, zoom }: { ratio: number; zoom: number },
 ): Promise<string> {
   const { data } = await session.Page.captureScreenshot({
     format: 'png',
-    // Chrome multiplies the clip by the display's scale as well.
-    clip: { ...clip, scale: scale / ratio },
+    clip: chromeClip({ ...clip, zoom, scale: scale / ratio }),
     captureBeyondViewport: false,
   })
   return data
@@ -319,7 +322,7 @@ async function screenshot(
     session,
     { x: view.pageX, y: view.pageY, width: view.width, height: view.height },
     scale,
-    view.ratio,
+    view,
   )
   const { width, height } = readImageDimensions(
     Buffer.from(data, 'base64'),
@@ -359,7 +362,7 @@ async function zoom(
     session,
     { x: view.pageX + from.x, y: view.pageY + from.y, width, height },
     scale,
-    view.ratio,
+    view,
   )
   // Zooming does not change the coordinate space: keep using the full screenshot's pixels.
   return imageResult(
