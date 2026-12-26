@@ -95,6 +95,17 @@ function restoreRooDir(previous: string | undefined): void {
 }
 
 describe('evaluate tool', () => {
+  it('returns null as null', async () => {
+    const result = await executeTool(
+      evaluate,
+      { page: 1, code: 'return document.querySelector("#gone")' },
+      { session: sessionWithEvaluateValue(null) },
+    )
+    expect(textOf(result)).toContain('null')
+    expect(textOf(result)).not.toContain('undefined')
+    expect(result.structuredContent).toMatchObject({ value: null })
+  })
+
   it('keeps small values inline with the existing structured value', async () => {
     const result = await executeTool(
       evaluate,
