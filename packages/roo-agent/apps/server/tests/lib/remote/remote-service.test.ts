@@ -154,6 +154,17 @@ describe('RemoteService', () => {
     expect(await service.authenticate(`Bearer ${paired.token}`)).toBeNull()
   })
 
+  test('a call checked just before the phone was removed is cut too', async () => {
+    const { service } = createService(true)
+    const { code } = await service.createPairingCode()
+    const paired = await service.claimPairing(code, 'Phone')
+    const device = await service.authenticate(`Bearer ${paired?.token}`)
+    if (!device) throw new Error('pairing failed')
+
+    await service.revoke(device.id)
+    expect(service.revocationSignal(device.id).aborted).toBe(true)
+  })
+
   test('reports one URL per LAN address with a loopback fallback', async () => {
     const { service } = createService(true)
     expect((await service.getStatus()).lanUrls).toEqual([
