@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { PageWatchRow } from '../../../src/lib/db/schema'
+import { BrowserUnavailableError } from '../../../src/lib/watches/page-text'
 import {
   checkWatch,
   compareSnapshot,
@@ -135,6 +136,22 @@ describe('checkWatch', () => {
       error: 'net down',
     })
     expect(recorded).toHaveLength(1)
+  })
+
+  it('leaves the watch as it was when the browser could not read the page', async () => {
+    const { store, recorded } = recordingStore()
+    const result = await checkWatch(watch(), {
+      store,
+      readText: async () => {
+        throw new BrowserUnavailableError('No window is open')
+      },
+      now: () => 42,
+    })
+    expect(result).toEqual({
+      outcome: { ok: false, checkedAt: 42, error: 'No window is open' },
+      check: null,
+    })
+    expect(recorded).toHaveLength(0)
   })
 
   it('shares one in-flight check per watch', async () => {

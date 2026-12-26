@@ -76,8 +76,8 @@ Each watch card has a pause/resume switch, **Check now**, a delete button and
 - The local server looks for due watches every minute and runs them one at a time. A
   check opens the page in a background tab of your browser, waits for it to load, reads
   visible text and closes the tab. This also works with signed-in pages.
-- When no browser is connected, Roo falls back to a plain download without cookies or
-  JavaScript.
+- When no normal (non-private) browser window is open, due checks wait and run once one
+  is open again.
 - The first check records a baseline. A different text fingerprint on a later check
   produces a line-by-line diff. Roo keeps the last 50 checks per watch.
 

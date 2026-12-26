@@ -90,7 +90,7 @@ const ChangesQuerySchema = z.union([
 
 export interface WatchRoutesOptions {
   store?: PageWatchStore
-  /** The browser used by check-now; without one it falls back to fetch. */
+  /** The browser used by check-now; a server without one uses fetch. */
   browserSession?: BrowserSession | null
   /** Injectable check for tests. Defaults to checkWatch with the store above. */
   check?: typeof checkWatch
