@@ -10,6 +10,7 @@ import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
   CLAUDE,
   connected,
+  holdReply,
   mountSession,
   OPENAI,
   resetServer,
@@ -28,6 +29,20 @@ function said(role: 'user' | 'assistant', text: string, id?: string) {
     role,
     parts: [{ type: 'text', text }],
   } as UIMessage
+}
+
+/** What the server says of a conversation's latest run. */
+function runIs(
+  conversationId: string,
+  status: 'running' | 'completed' | 'failed',
+  ...messages: UIMessage[]
+) {
+  server.runs.set(conversationId, {
+    conversationId,
+    runId: 'run-1',
+    status,
+    messages,
+  })
 }
 
 describe('a chat in the side panel', () => {
@@ -247,6 +262,91 @@ describe('an error in the chat', () => {
       'assistant: answer',
     ])
     expect(panel.session().chatError).toBeUndefined()
+    await panel.unmount()
+  })
+})
+
+describe('messages waiting for a working agent', () => {
+  const id = '00000000-0000-4000-8000-00000000000e'
+
+  it('stay with their chat when another one is opened', async () => {
+    savedConversation({ id, targetType: 'browseros' }, 'old', 'answer')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    expect(panel.session().pendingSteers).toHaveLength(1)
+    await panel.run((s) => s.openConversation(id))
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    expect(panel.session().pendingSteers).toEqual([])
+    await panel.unmount()
+  })
+
+  it('are shown in their place after coming back to their chat', async () => {
+    savedConversation({ id, targetType: 'browseros' }, 'old', 'answer')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    const chat = panel.session().conversationId
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    await panel.run((s) => s.openConversation(id))
+    await panel.settle()
+
+    savedConversation({ id: chat, targetType: 'browseros' }, 'hello')
+    runIs(chat, 'running', said('user', 'hello'))
+    let finish = () => {}
+    server.follow = () => {
+      const stream = new TransformStream<Uint8Array, Uint8Array>()
+      const writer = stream.writable.getWriter()
+      const send = (chunk: object) =>
+        writer.write(
+          new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n\n`),
+        )
+      void send({ type: 'start', messageId: 'r1' })
+      void send({ type: 'text-start', id: 't' })
+      void send({ type: 'text-delta', id: 't', delta: 'one two' })
+      finish = () => {
+        void send({ type: 'text-end', id: 't' })
+        void send({ type: 'finish' })
+        void writer.close()
+      }
+      return new Response(stream.readable, {
+        headers: { 'Content-Type': 'text/event-stream' },
+      })
+    }
+    await panel.run((s) => s.openConversation(chat))
+    await panel.settle()
+    expect(panel.session().status).toBe('streaming')
+
+    runIs(
+      chat,
+      'completed',
+      said('user', 'hello'),
+      said('assistant', 'one', 'r1'),
+      said('user', 'and this'),
+      said('assistant', 'two'),
+    )
+    await panel.run(() => finish())
+    await panel.settle()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: hello',
+      'assistant: one',
+      'user: and this',
+      'assistant: two',
+    ])
+    await panel.unmount()
+  })
+
+  it('stay behind when another agent is picked for a new chat', async () => {
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    const claude = panel.session().providers.find((p) => p.id === CLAUDE.id)
+    await panel.run((s) => claude && s.handleSelectProvider(claude))
+    expect(panel.session().messages).toEqual([])
+    expect(panel.session().pendingSteers).toEqual([])
     await panel.unmount()
   })
 })

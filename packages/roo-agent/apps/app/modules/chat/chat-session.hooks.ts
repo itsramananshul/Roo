@@ -375,6 +375,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     conversationId: string
     target: NonNullable<ConversationRunState['target']>
   }>()
+  // Conversations this panel sent a message to while the agent worked, until
+  // their transcript with it was loaded. Outlives a visit to another chat.
+  const steeredConversationsRef = useRef(new Set<string>())
   const conversationIdRef = useRef(conversationId)
   const optionsRef = useRef(options)
   const panelTabRef = useRef<Promise<number | undefined> | undefined>(undefined)
@@ -883,6 +886,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           messagesRef.current = []
           setMessages([])
           setConversationId(nextId)
+          clearError()
+          pendingSteersRef.current = []
+          setPendingSteersState([])
           // The next chat is a new one: it runs on the agent for new chats.
           clearConversationTarget()
           setAcpModelId(undefined)
@@ -1097,8 +1103,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = conversation.messages
         setConversationId(id)
         setMessages(conversation.messages)
-        // An error belongs to the conversation it happened in.
+        // Errors and waiting messages belong to the conversation left behind.
         clearError()
+        setPendingSteers(() => [])
         // Its runs routed to this tab show here again, even if this panel
         // left it earlier.
         attachmentRef.current?.follow(id)
@@ -1393,6 +1400,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       setMessages([])
       clearError()
     })
+    setPendingSteers(() => [])
     setSentActions(new Map())
     setAcpModelId(undefined)
     setRestoredConversationId(null)
@@ -1516,6 +1524,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           },
         )
         if (response.ok) {
+          steeredConversationsRef.current.add(conversation)
           const body = (await response.json().catch(() => ({}))) as {
             steer?: PendingSteer | null
           }
@@ -1739,7 +1748,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   settleRunViewRef.current = async () => {
     const id = conversationIdRef.current
     void refreshGoal()
-    if (pendingSteersRef.current.length === 0) return
+    if (
+      pendingSteersRef.current.length === 0 &&
+      !steeredConversationsRef.current.has(id)
+    )
+      return
     try {
       const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
       const state = await fetchConversationRunState(serverUrl, id)
@@ -1748,6 +1761,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // attachment shows it, and without one this view follows it itself. A
       // finished one has them in its history.
       if (state.status !== 'running') {
+        steeredConversationsRef.current.delete(id)
         messagesRef.current = state.messages
         setMessages(state.messages)
       } else if (
@@ -1841,7 +1855,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // conversation happened to be pinned to.
     clearConversationTarget()
     setGoalView(null)
-    setPendingSteers(() => [])
     // This tab now owns a different conversation. Detaching it on the server
     // stops a heartbeat from routing the tab back to the old one; other tabs
     // keep their own conversations.
