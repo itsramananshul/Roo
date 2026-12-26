@@ -242,6 +242,7 @@ function fixture(
         return structuredClone(rows.get(id)) ?? null
       },
       save: async (input: SaveConversationInput) => {
+        if (savesFail) throw new Error('database or disk is full')
         const kept = new Set([
           ...input.messages.map((each) => each.id),
           ...(input.removes ?? []),
@@ -350,6 +351,8 @@ let readFails = false
 /** The same for some reads only, by their number. */
 let failsRead: (read: number) => boolean = () => false
 let reads = 0
+/** Makes saving a conversation fail. */
+let savesFail = false
 /** Makes reading the records of interrupted runs fail. */
 let recordsFail = false
 /** Makes removing the record of the next run that ends fail once. */
@@ -393,6 +396,7 @@ beforeEach(() => {
   readFails = false
   failsRead = () => false
   reads = 0
+  savesFail = false
   readsToFail = 0
   recordsFail = false
   finishFails = false
@@ -2269,6 +2273,70 @@ const SAVED = [
   'user: and the hotel?',
   'assistant: Booked',
 ]
+
+describe('a message that could not be saved', () => {
+  for (const [first, second] of [
+    ['native', 'acp'],
+    ['acp', 'native'],
+  ] as const) {
+    for (const how of ['answered', 'stopped', 'failed']) {
+      it(`is in the chat once another agent goes on (${first}, ${how})`, async () => {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        f.rows.set(id, savedRow(first, id))
+        await sendTo(f, first, id, 'hello')
+        const before = transcript(f.rows.get(id))
+
+        savesFail = true
+        if (how === 'failed') {
+          script = () => [{ type: 'error', error: new Error('no') }]
+          acpOutcome = { error: 'no' }
+        }
+        if (how === 'stopped') {
+          nativeHold = true
+          script = () => []
+          acpOutcome = { hold: true }
+        }
+        const sent = sendTo(f, first, id, 'MINE')
+        if (how === 'stopped') {
+          await Bun.sleep(20)
+          await f.service.stop(id)
+        }
+        await sent
+        // Longer than the save is tried again.
+        await Bun.sleep(150)
+        expect(transcript(f.rows.get(id))).toEqual(before)
+        savesFail = false
+        nativeHold = false
+        script = () => reply('ok')
+        acpOutcome = { text: 'ok' }
+
+        await sendTo(f, second, id, 'NEXT')
+        const after = transcript(f.rows.get(id))
+        expect(after.slice(0, before.length + 1)).toEqual([
+          ...before,
+          'user: MINE',
+        ])
+        expect(after.slice(-2)).toEqual(['user: NEXT', 'assistant: ok'])
+        expect(after).toHaveLength(before.length + (how === 'answered' ? 4 : 3))
+        await sendTo(f, first, id, 'BACK')
+        expect(transcript(f.rows.get(id)).slice(0, -2)).toEqual(after)
+      })
+    }
+  }
+
+  it('does not come back when the user deleted the chat', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    savesFail = true
+    await sendTo(f, 'acp', id, 'MINE')
+    await f.service.deleteConversation(id)
+    await Bun.sleep(150)
+    savesFail = false
+    await sendTo(f, 'native', id, 'NEXT')
+    expect(transcript(f.rows.get(id))).toEqual(['user: NEXT', 'assistant: ok'])
+  })
+})
 
 describe('a saved conversation that can only sometimes be read', () => {
   const ends = {
