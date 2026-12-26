@@ -41,10 +41,14 @@
  *   versions up to 0.0.200 did. `promptModes` lists the CLI mode each prompt
  *   ran in. `PROBE_AGENT` is the agent's type, `PROBE_MODES` the agent's
  *   `FAKE_ACP_MODES`.
+ * - `incognito`: a warm-up and two turns that must not be saved. The agent's
+ *   process is closed after each turn, so the second one resumes the session.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
- * `PROBE_IMAGES=1` makes the agent accept pictures.
+ * `PROBE_IMAGES=1` makes the agent accept pictures; `PROBE_INCOGNITO=1` makes
+ * the chat of `image` one that must not be saved.
+ * `savedFiles` counts the session files left on disk.
  * `PROBE_INIT` and `PROBE_CHILD` are passed to the agent as `FAKE_ACP_INIT`
  * and `FAKE_ACP_CHILD`; `orphans` counts the agents' child processes left. On exit the probe
  * reports which agent processes were still alive (before it kills them).
@@ -56,6 +60,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -97,6 +102,7 @@ const options: AcpAgentRuntimeOptions = {
   stallTimeoutMs: env('PROBE_STALL_MS', 60_000),
   cancelGraceMs: env('PROBE_GRACE_MS', 1_000),
   setupStallMs: env('PROBE_SETUP_MS', 60_000),
+  maxIdleSessions: plan === 'incognito' ? 0 : undefined,
   createProvider: (settings) =>
     createAcpxProvider({
       ...settings,
@@ -167,6 +173,7 @@ async function turn(
     reasoningEffort?: string
     earlier?: UIMessage[]
     image?: string
+    persist?: boolean
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
@@ -198,6 +205,7 @@ async function turn(
       readOnly: false,
       accessMode: options.accessMode,
       messages: [...(options.earlier ?? []), userMessage(text, options.image)],
+      persist: options.persist,
       abortSignal: controller.signal,
     })
     .catch((cause: unknown) => {
@@ -300,6 +308,7 @@ try {
       await turn('what is this', {
         earlier: [userMessage('look', image)],
         image,
+        persist: process.env.PROBE_INCOGNITO !== '1',
       }),
     )
   } else if (plan === 'drop-model') {
@@ -326,6 +335,16 @@ try {
     turns.push(
       await turn('two', { earlier: ['one'].map((said) => userMessage(said)) }),
     )
+  } else if (plan === 'incognito') {
+    await runtime.warm({
+      agent,
+      conversationId: 'c1',
+      browserToolLeaseToken: 'lease',
+      readOnly: false,
+      persist: false,
+    })
+    turns.push(await turn('one', { persist: false }))
+    turns.push(await turn('two', { persist: false }))
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan === 'watch') {
@@ -397,8 +416,10 @@ const taskkills = (
     const pid = Number(call.split(' ').at(-1))
     return call.replace(String(pid), pids.includes(pid) ? '<agent>' : '<other>')
   })
+const sessionsDir = join(dir, 'state', 'sessions')
+const savedFiles = existsSync(sessionsDir) ? readdirSync(sessionsDir).length : 0
 rmSync(dir, { recursive: true, force: true })
 process.stdout.write(
-  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptImages: requests.filter((r) => r.method === 'session/prompt').map((r) => r.images ?? 0), promptModes: requests.filter((r) => r.method === 'session/prompt').map((r) => r.mode), ranOn: requests.filter((r) => r.method === 'session/prompt').map((r) => `${r.model}/${r.effort}`), launches: pids.length, alive: alive.length, orphans, taskkills, error })}\n`,
+  `${JSON.stringify({ turns, requests: requests.map((r) => r.method), systemPrompts: requests.filter((r) => /^session\/(new|load|resume)$/.test(r.method)).map((r) => r.systemPrompt ?? ''), promptTexts: requests.filter((r) => r.method === 'session/prompt').map((r) => r.promptText ?? ''), promptImages: requests.filter((r) => r.method === 'session/prompt').map((r) => r.images ?? 0), promptModes: requests.filter((r) => r.method === 'session/prompt').map((r) => r.mode), ranOn: requests.filter((r) => r.method === 'session/prompt').map((r) => `${r.model}/${r.effort}`), launches: pids.length, alive: alive.length, orphans, savedFiles, taskkills, error })}\n`,
 )
 process.exit(0)
