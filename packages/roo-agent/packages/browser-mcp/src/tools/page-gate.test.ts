@@ -298,11 +298,15 @@ function fakeBrowser(first = WEB) {
       },
       // The page's own session stands in for frames it has not attached to.
       frameSession: async () => pageApi(pageId),
+      ownFrameSession: () => pageApi(pageId),
     }),
     input: (pageId: number) => ({
       click: async () => clicks.push(urlOf(pageId)),
       scroll: async () => {},
     }),
+    runFirstInCrossOriginFrames: async (pageId: number) => {
+      clicks.push(urlOf(pageId))
+    },
     screenshot: async (pageId: number) => {
       reads.push(urlOf(pageId))
       return `picture of ${urlOf(pageId)}`
@@ -1046,8 +1050,7 @@ describe('page gate', () => {
 
   it('runs a script only after a yes to scripts', async () => {
     const browser = fakeBrowser()
-    const ran = globalThis as { scriptRan?: boolean }
-    const code = 'globalThis.scriptRan = true; return 1'
+    const code = 'await browser.input(1).click("e1")'
     const refused = await executeTool(
       run,
       { code },
@@ -1057,12 +1060,32 @@ describe('page gate', () => {
       },
     )
     expect(textOf(refused)).toContain('no to scripts')
-    expect(ran.scriptRan).toBeUndefined()
+    expect(browser.clicks).toEqual([])
 
     const free = await executeTool(run, { code }, { session: browser.session })
     expect(free.isError).toBeUndefined()
-    expect(ran.scriptRan).toBe(true)
-    delete ran.scriptRan
+    expect(browser.clicks).toEqual([WEB])
+  })
+
+  it("gives tools the connection of a frame's own process at once", async () => {
+    const readFrame = defineTool({
+      name: 'read',
+      description: '',
+      input: z.object({ page: z.number() }),
+      annotations: { readOnlyHint: true },
+      handler: async (args, ctx) => {
+        const frame = ctx.session.observe(args.page).ownFrameSession('frame')
+        const answer = await frame?.Runtime.evaluate({ expression: '1' })
+        return textResult(String(answer?.result.value))
+      },
+    })
+    const { session } = fakeBrowser()
+    const result = await executeTool(
+      readFrame,
+      { page: 1 },
+      { session, pageGate: fakeGate().gate },
+    )
+    expect(textOf(result)).toContain(`text of ${WEB}`)
   })
 
   it('names the page around a frame that loads while a call runs', async () => {
@@ -1150,6 +1173,13 @@ describe('page gate', () => {
           code: `const { session } = await browser.pages.getSession(1); await session.Runtime.evaluate({ expression: '1' })`,
         },
       ],
+      [
+        run,
+        {
+          code: `const session = await browser.observe(1).ownFrameSession('frame'); await session.Runtime.evaluate({ expression: '1' })`,
+        },
+      ],
+      [run, { code: `await browser.runFirstInCrossOriginFrames(1, '1')` }],
       [navigate, { page: 1, url: 'javascript:void 0' }],
     ] as const) {
       const result = await executeTool(def, args, {
