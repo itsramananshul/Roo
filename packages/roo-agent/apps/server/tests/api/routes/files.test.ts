@@ -15,7 +15,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createFilesRoutes } from '../../../src/api/routes/files'
+import { createFilesRoutes, isOtherShare } from '../../../src/api/routes/files'
 
 let root = ''
 let outputDir = ''
@@ -170,6 +170,37 @@ describe('GET /files/raw', () => {
       `/raw?path=${encodeURIComponent(join(outputDir, 'nope.pdf'))}`,
     )
     expect(missing.status).toBe(404)
+  })
+})
+
+describe('on Windows', () => {
+  it('refuses a share on another computer without looking it up', async () => {
+    const windows = createFilesRoutes({
+      getOutputDir: async () => outputDir,
+      platform: 'win32',
+    })
+    for (const path of [
+      '/\\host/share/x.png',
+      '//host/share/x.png',
+      '/\\?/UNC/host/share/x.png',
+    ]) {
+      const raw = await windows.request(`/raw?path=${encodeURIComponent(path)}`)
+      expect(raw.status).toBe(403)
+      const reveal = await windows.request('/reveal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      })
+      expect(reveal.status).toBe(403)
+    }
+  })
+
+  it('still serves an output folder that is itself on a share', () => {
+    const root = '\\\\nas\\home\\me\\output'
+    expect(isOtherShare(`${root}\\report.pdf`, root)).toBe(false)
+    expect(isOtherShare('//NAS/home/me/output/report.pdf', root)).toBe(false)
+    expect(isOtherShare('\\\\other\\home\\report.pdf', root)).toBe(true)
+    expect(isOtherShare('C:\\out\\report.pdf', root)).toBe(false)
   })
 })
 

@@ -195,6 +195,22 @@ describe('local URLs', () => {
     expect(toLocalPath('tmp/a.csv')).toBeNull()
     expect(toLocalPath('//host/share.csv')).toBeNull()
   })
+
+  it('never names a file on another computer', () => {
+    const base = 'http://127.0.0.1:9100'
+    for (const path of [
+      '/\\host/share/x.png',
+      '\\\\host\\share\\x.png',
+      'file:////host/share/x.png',
+      'file:///%5Chost/share/x.png',
+      'file:///\\host/share/x.png',
+    ]) {
+      expect(toLocalPath(path)).toBeNull()
+      expect(findTextPreviewTargets(`See ${path} or \`${path}\`.`)).toEqual([])
+      expect(findTextPreviewTargets(`![x](${path})`)).toEqual([])
+      expect(resolveLocalHref(path, base)).toBe(path)
+    }
+  })
 })
 
 describe('parseDelimited', () => {
