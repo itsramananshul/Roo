@@ -62,6 +62,8 @@ export interface FormField extends FieldShape {
   readOnly: boolean
   /** Current value; checkboxes report "true"/"false", radios the checked option value. */
   value: string
+  /** Full length of the value when `value` holds only its start. */
+  valueLength?: number
   options?: FormOption[]
   /** "password" | "card" | "file" | "captcha": a field that must never be filled. */
   sensitive?: string
@@ -901,6 +903,13 @@ function readBackStatus(
   }
   const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
   if (squash(actual) === squash(expected)) return { status: 'ok', actual }
+  // A long value was read back cut short: compare its start and its length.
+  if (
+    field.valueLength === expected.length &&
+    expected.startsWith(actual.slice(0, -1))
+  ) {
+    return { status: 'ok', actual }
+  }
   const digits = expected.replace(/\D/g, '')
   const reformatted =
     squash(actual).toLowerCase() === squash(expected).toLowerCase() ||
