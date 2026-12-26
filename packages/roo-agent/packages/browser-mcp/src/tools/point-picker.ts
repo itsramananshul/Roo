@@ -1,3 +1,4 @@
+import { chromeClip } from '@roo/browser-core/core/page-clip'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { axIdentity } from '../action-cache/locator'
@@ -226,7 +227,10 @@ async function describePick(
       scale: 1,
     })
     if (typeof clip !== 'string') {
-      const shot = await session.Page.captureScreenshot({ format: 'png', clip })
+      const shot = await session.Page.captureScreenshot({
+        format: 'png',
+        clip: chromeClip(clip),
+      })
       if (shot.data) crop = { data: shot.data, mimeType: 'image/png' }
     }
   }

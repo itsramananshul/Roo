@@ -27,8 +27,17 @@ describe('computer coordinates', () => {
 })
 
 describe('computer on a scaled display', () => {
-  /** Chrome multiplies a capture by the display scale, on top of clip.scale. */
-  function pageAt(ratio: number, css: { width: number; height: number }) {
+  /**
+   * Chrome multiplies a capture by the display scale, on top of clip.scale,
+   * and measures the clip without the page's own zoom.
+   */
+  function pageAt(
+    display: number,
+    css: { width: number; height: number },
+    zoom = 1,
+  ) {
+    const ratio = display * zoom
+    const clips: Clip[] = []
     const clicks: Array<{ x: number; y: number }> = []
     const events: Array<Record<string, unknown>> = []
     const session = {
@@ -40,14 +49,16 @@ describe('computer on a scaled display', () => {
             clientHeight: css.height,
             pageX: 0,
             pageY: 0,
+            zoom,
           },
         }),
         captureScreenshot: async ({ clip }: { clip: Clip }) => {
+          clips.push(clip)
           const png = Buffer.alloc(33)
           png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
           png.write('IHDR', 12, 'latin1')
-          png.writeUInt32BE(Math.round(clip.width * clip.scale * ratio), 16)
-          png.writeUInt32BE(Math.round(clip.height * clip.scale * ratio), 20)
+          png.writeUInt32BE(Math.round(clip.width * clip.scale * display), 16)
+          png.writeUInt32BE(Math.round(clip.height * clip.scale * display), 20)
           return { data: png.toString('base64') }
         },
       },
@@ -68,7 +79,7 @@ describe('computer on a scaled display', () => {
     }
     const run = (args: Record<string, unknown>) =>
       computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
-    return { run, clicks, events }
+    return { run, clicks, clips, events }
   }
   type Clip = { width: number; height: number; scale: number }
 
@@ -123,6 +134,27 @@ describe('computer on a scaled display', () => {
       expect(page.events.at(-1)?.buttons ?? 0).toBe(0)
     }
   })
+
+  for (const [display, zoom] of [
+    [1, 0.67],
+    [1, 1.5],
+    [1.25, 0.8],
+    [1.5, 1.5],
+    [2, 0.67],
+  ] as const) {
+    it(`shows the whole page and clicks right on a ${display}x display with the page at ${zoom}x`, async () => {
+      const css = { width: 900, height: 600 }
+      const page = pageAt(display, css, zoom)
+      const shot = (await page.run({ action: 'screenshot' })) as {
+        structuredContent: { width: number; height: number }
+      }
+      // The same picture size as without zoom, showing the whole page.
+      expect(shot.structuredContent).toMatchObject(css)
+      expect(page.clips[0]?.width).toBeCloseTo(css.width * zoom)
+      await page.run({ action: 'click', coordinate: [450, 300] })
+      expect(page.clicks.at(-1)).toEqual({ x: 450, y: 300 })
+    })
+  }
 })
 
 describe('toKeyCombo', () => {

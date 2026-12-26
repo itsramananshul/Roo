@@ -1,6 +1,6 @@
-import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from './observer/observer'
+import { chromeClip, type PageClip, pictureScale } from './page-clip'
 import { frameDepth } from './screenshot-frame'
 import { type FullPageClip, fullPageClip } from './screenshot-full-page'
 import {
@@ -27,7 +27,8 @@ export interface ScreenshotCaptureOptions {
   quality?: number
   fullPage?: boolean
   annotate?: boolean
-  clip?: Viewport
+  /** The part to capture, in page pixels. Not used with fullPage. */
+  clip?: PageClip
 }
 
 export interface ScreenshotAnnotationBox {
@@ -49,6 +50,8 @@ export interface ScreenshotCaptureResult {
   data: string
   mimeType: string
   annotations: ScreenshotAnnotation[]
+  /** The size in CSS pixels of the page a full-page capture shows, if known. */
+  page?: FullPageClip['page']
   /** Set when a full page was too long to capture at its normal size. */
   shrunk?: FullPageClip['shrunk']
 }
@@ -76,6 +79,14 @@ export async function captureScreenshotWithAnnotations({
   )
 }
 
+function captureClip(
+  options: ScreenshotCaptureOptions,
+  whole: FullPageClip | undefined,
+) {
+  if (options.fullPage) return whole?.clip
+  return options.clip && chromeClip(options.clip)
+}
+
 async function capturePlainScreenshot(
   pageSession: ProtocolApi,
   options: ScreenshotCaptureOptions,
@@ -83,7 +94,7 @@ async function capturePlainScreenshot(
   const format = options.format ?? 'png'
   const fullPage = options.fullPage ?? false
   const whole = fullPage ? await fullPageClip(pageSession) : undefined
-  const clip = fullPage ? whole?.clip : options.clip
+  const clip = captureClip(options, whole)
 
   const result = await pageSession.Page.captureScreenshot({
     format,
@@ -98,6 +109,7 @@ async function capturePlainScreenshot(
     data: result.data,
     mimeType: `image/${format}`,
     annotations: [],
+    ...(whole && { page: whole.page }),
     ...(whole?.shrunk && { shrunk: whole.shrunk }),
   }
 }
@@ -146,7 +158,7 @@ async function captureAnnotatedScreenshot({
     }
 
     const whole = fullPage ? await fullPageClip(pageSession) : undefined
-    const clip = fullPage ? whole?.clip : options.clip
+    const clip = captureClip(options, whole)
     const result = await pageSession.Page.captureScreenshot({
       format,
       fromSurface: true,
@@ -161,8 +173,9 @@ async function captureAnnotatedScreenshot({
       annotations: projectAnnotations(
         annotations,
         scroll,
-        fullPage ? whole?.cssScale : options.clip?.scale,
+        fullPage ? whole?.cssScale : options.clip && pictureScale(options.clip),
       ),
+      ...(whole && { page: whole.page }),
       ...(whole?.shrunk && { shrunk: whole.shrunk }),
     }
   } finally {

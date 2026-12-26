@@ -1,5 +1,6 @@
 import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pageZoom, pictureScale } from './page-clip'
 
 /**
  * Longest side, in device pixels, of a full-page capture. Two limits meet here:
@@ -17,7 +18,10 @@ const MAX_CAPTURE_SIDE_PX = 7_990
 export const fullPageTiming = { layoutProbeMs: 3_000 }
 
 export interface FullPageClip {
-  clip: Viewport
+  /** Undefined when Chromium's own full-page capture takes the whole page. */
+  clip?: Viewport
+  /** The page in CSS pixels, as it was before the capture. */
+  page: { width: number; height: number }
   /** Image pixels, before screen density, that one CSS pixel takes. */
   cssScale: number
   /** Set when the page is captured smaller than it is on screen. */
@@ -25,8 +29,8 @@ export interface FullPageClip {
 }
 
 /**
- * The clip that captures the whole page, or undefined when Chromium's own
- * full-page capture does that.
+ * How to capture the whole page, or undefined when the page does not report
+ * its size.
  *
  * A clip is measured in screen units: device pixels without the screen's
  * density, but with the page zoom. Chromium's own full-page capture takes the
@@ -41,16 +45,12 @@ export async function fullPageClip(
   const longest = Math.max(width, height) * density
   if (!(longest > 0 && longest < Infinity)) return undefined
   const scale = Math.min(1, MAX_CAPTURE_SIDE_PX / longest)
-  if (scale === 1 && zoom === 1) return undefined
   return {
-    clip: {
-      x: 0,
-      y: 0,
-      width,
-      height,
-      scale,
-    },
-    cssScale: zoom * scale,
+    ...((scale !== 1 || zoom !== 1) && {
+      clip: { x: 0, y: 0, width, height, scale },
+    }),
+    page: { width: cssContentSize.width, height: cssContentSize.height },
+    cssScale: pictureScale({ scale, zoom }),
     ...(scale < 1 && {
       shrunk: {
         pageWidth: cssContentSize.width,
@@ -63,9 +63,10 @@ export async function fullPageClip(
 
 /** The page in screen units, its zoom, and the density of its pictures. */
 async function measure(session: ProtocolApi) {
+  const metrics = await session.Page.getLayoutMetrics()
   const { contentSize, cssContentSize, visualViewport, cssVisualViewport } =
-    await session.Page.getLayoutMetrics()
-  const zoom = cssVisualViewport.zoom ?? 1
+    metrics
+  const zoom = pageZoom(metrics)
   // contentSize is in pixels of the real screen, also while a phone is
   // emulated. The picture then has the phone's density, which only
   // devicePixelRatio (density times zoom) tells.

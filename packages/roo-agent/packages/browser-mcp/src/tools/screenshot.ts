@@ -1,11 +1,13 @@
+import { type PageClip, pageZoom } from '@roo/browser-core/core/page-clip'
 import type {
   ScreenshotCaptureOptions,
   ScreenshotCaptureResult,
 } from '@roo/browser-core/core/screenshot'
-import type { Viewport } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
+import { readImageDimensions } from '../documents/image'
 import { defineTool, errorResult } from './framework'
+import { pagePixelsNote } from './page-pixels-note'
 
 const DEFAULT_SCREENSHOT_FORMAT = 'jpeg'
 const DEFAULT_SCREENSHOT_QUALITY = 80
@@ -77,22 +79,23 @@ async function layoutMetricsWithin(
 async function buildScreenshotClip(
   session: ProtocolApi,
   target?: ScreenshotSize,
-): Promise<Viewport | undefined> {
+): Promise<PageClip | undefined> {
   const metrics = await layoutMetricsWithin(
     session,
     screenshotTiming.layoutProbeMs,
   )
   if (!metrics) return undefined
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
+  const zoom = pageZoom(metrics)
   // Capture the user's CSS viewport without resizing the page. No default cap
   // means scale 1 preserves native device density (2x on Retina).
   const scale = Math.min(
     1,
     target?.width !== undefined && viewport.clientWidth > 0
-      ? target.width / viewport.clientWidth
+      ? target.width / (viewport.clientWidth * zoom)
       : 1,
     target?.height !== undefined && viewport.clientHeight > 0
-      ? target.height / viewport.clientHeight
+      ? target.height / (viewport.clientHeight * zoom)
       : 1,
   )
 
@@ -102,6 +105,7 @@ async function buildScreenshotClip(
     width: viewport.clientWidth,
     height: viewport.clientHeight,
     scale,
+    ...(zoom !== 1 && { zoom }),
   }
 }
 
@@ -113,9 +117,10 @@ async function buildScreenshotClip(
 export async function buildRegionClip(
   session: ProtocolApi,
   region: ScreenshotRegion,
-): Promise<Viewport | string> {
+): Promise<PageClip | string> {
   const metrics = await session.Page.getLayoutMetrics()
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
+  const zoom = pageZoom(metrics)
   const left = Math.max(0, region.x)
   const top = Math.max(0, region.y)
   const right = Math.min(viewport.clientWidth, region.x + region.width)
@@ -127,8 +132,8 @@ export async function buildRegionClip(
   const height = bottom - top
   const scale = Math.min(
     region.scale ?? DEFAULT_REGION_SCALE,
-    MAX_REGION_OUTPUT_CSS_PX / width,
-    MAX_REGION_OUTPUT_CSS_PX / height,
+    MAX_REGION_OUTPUT_CSS_PX / (width * zoom),
+    MAX_REGION_OUTPUT_CSS_PX / (height * zoom),
   )
   return {
     x: viewport.pageX + left,
@@ -136,7 +141,22 @@ export async function buildRegionClip(
     width,
     height,
     scale,
+    ...(zoom !== 1 && { zoom }),
   }
+}
+
+/** The text that says how to turn this picture's pixels into page pixels. */
+function captureNote(
+  region: ScreenshotRegion | undefined,
+  clip: PageClip | undefined,
+  { page }: ScreenshotCaptureResult,
+  image: Uint8Array,
+): string | undefined {
+  const shown = page ?? clip
+  const size = shown && readImageDimensions(image)
+  if (!size) return undefined
+  if (page) return pagePixelsNote(size, page, 'fullPage')
+  return pagePixelsNote(size, shown, region ?? 'viewport')
 }
 
 /** Tells the agent why small text in a very long page may be unreadable. */
@@ -170,7 +190,7 @@ export const screenshot = defineTool({
       region: screenshotRegion
         .optional()
         .describe(
-          'Zoom into part of the viewport to read small text or charts: x, y, width, height in CSS px from the top-left of the visible page (as in a normal screenshot), magnified by scale (default 2). Not with fullPage or annotate.',
+          'Zoom into part of the viewport to read small text or charts: x, y, width, height in CSS px from the top-left of the visible page, magnified by scale (default 2). Not with fullPage or annotate.',
         ),
     })
     .strict(),
@@ -204,6 +224,8 @@ export const screenshot = defineTool({
     }
 
     const result = await ctx.session.screenshot(args.page, captureOptions)
+    const bytes = Buffer.from(result.data, 'base64')
+    const note = captureNote(args.region, captureOptions.clip, result, bytes)
     return {
       content: [
         { type: 'image', data: result.data, mimeType: result.mimeType },
@@ -218,11 +240,12 @@ export const screenshot = defineTool({
         ...(result.shrunk
           ? [{ type: 'text' as const, text: shrunkNote(result.shrunk) }]
           : []),
+        ...(note ? [{ type: 'text' as const, text: note }] : []),
       ],
       structuredContent: {
         page: args.page,
         format: args.format,
-        bytes: Buffer.from(result.data, 'base64').length,
+        bytes: bytes.length,
         ...(layoutUnknown && { layoutUnknown: true }),
         ...(result.shrunk && { shrunk: result.shrunk }),
         ...(result.annotations.length > 0 && {
