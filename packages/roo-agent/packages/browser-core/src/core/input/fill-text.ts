@@ -1,5 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { FrameId } from '../connection'
 import { pasteIntoCodeEditor } from './code-editor'
+import { ownWorldHandle } from './element-origin'
 import { enterText } from './enter-text'
 import { readFieldText, readFocusedFieldText } from './field'
 import { callOnElement, resolveObjectId } from './geometry'
@@ -48,10 +50,14 @@ export async function typeFillText(
 export async function enterPassword(
   session: ProtocolApi,
   backendNodeId: number,
+  frameId: FrameId | undefined,
   value: string,
   replace: boolean,
 ): Promise<void> {
-  const field = await resolveObjectId(session, backendNodeId)
+  // The page's own world only for a field in a frame that is not known.
+  const field = await ownWorldHandle(session, backendNodeId, frameId).catch(
+    () => resolveObjectId(session, backendNodeId),
+  )
   const text = asOneLine(value)
   if ((await enterText(session, field, text, { replace })) === 'no focus') {
     throw new Error(

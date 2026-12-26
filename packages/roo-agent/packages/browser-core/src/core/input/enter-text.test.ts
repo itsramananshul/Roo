@@ -24,6 +24,31 @@ describe('filling a password while a frame takes the keyboard', () => {
   })
 })
 
+describe('filling a password in a page with scripts of its own', () => {
+  it('does not wait for a timer the page has replaced', async () => {
+    const { fields, input } = pageWithFrame({
+      type: 'password',
+      stopsTimers: true,
+    })
+    const filling = input.fill('e1', 'Fake-1').then(() => 'done')
+    expect(await Promise.race([filling, Bun.sleep(2_000)])).toBe('done')
+    expect(values(fields)).toEqual(['Fake-1'])
+  })
+
+  it('leaves the text to a page that enters it on beforeinput', async () => {
+    const { fields, input } = pageWithFrame({ type: 'password' })
+    const [field] = fields
+    if (!field) throw new Error('field missing')
+    field.onEvent = ({ type, data }) => {
+      if (type !== 'beforeinput') return true
+      field.value += data?.toUpperCase()
+      return false
+    }
+    await input.fill('e1', 'abc')
+    expect(values(fields)).toEqual(['ABC'])
+  })
+})
+
 describe('filling a code', () => {
   const anySite = () => {}
 

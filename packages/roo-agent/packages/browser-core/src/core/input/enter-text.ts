@@ -14,8 +14,9 @@ export type EnterOutcome = 'filled' | 'went on' | 'changed' | 'no focus'
  * Enters secret text without the keyboard. Keys go to whatever has the focus,
  * and a frame from another site can take that between two of them. This runs in
  * the document of `this`, and `execCommand` only writes into that document. The
- * page gets the events of typing, and every character has its own turn, because
- * a row of boxes for single digits moves the focus on after each one.
+ * page gets the events of typing (`execCommand` sends no `beforeinput` itself),
+ * and every character has its own turn, because a row of boxes for single digits
+ * moves the focus on after each one.
  */
 const ENTER_TEXT_FN = `async function(keys,replace,boxes){
   const doc=this.ownerDocument,used=[];
@@ -50,7 +51,8 @@ const ENTER_TEXT_FN = `async function(keys,replace,boxes){
     }
     const press=(type,more)=>(isText(active())?active():field).dispatchEvent(new KeyboardEvent(type,{...key,...more,bubbles:true,cancelable:true,composed:true}));
     const char=key.key.codePointAt(0);
-    if(press('keydown')&&press('keypress',{keyCode:char,charCode:char})) doc.execCommand('insertText',false,key.key);
+    const goesIn=()=>(isText(active())?active():field).dispatchEvent(new InputEvent('beforeinput',{data:key.key,inputType:'insertText',bubbles:true,cancelable:true,composed:true}));
+    if(press('keydown')&&press('keypress',{keyCode:char,charCode:char})&&goesIn()) doc.execCommand('insertText',false,key.key);
     press('keyup');
     for(let i=0;i<5;i++) await null;
     entered=holds();

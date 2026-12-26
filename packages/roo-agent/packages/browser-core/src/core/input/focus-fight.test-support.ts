@@ -3,8 +3,14 @@ import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
 import { Input } from './input'
 
-class FakeKeyboardEvent {
-  constructor(readonly type: string) {}
+class FakeEvent {
+  readonly data?: string
+  constructor(
+    readonly type: string,
+    init?: { data?: string },
+  ) {
+    this.data = init?.data
+  }
 }
 
 class FakeField {
@@ -18,6 +24,8 @@ class FakeField {
   value = ''
   selected = false
   onInput: () => void = () => {}
+  /** The page's listener; false when it cancels the event. */
+  onEvent: (event: FakeEvent) => boolean = () => true
 
   constructor(
     readonly ownerDocument: FakeDocument,
@@ -27,7 +35,7 @@ class FakeField {
   matches = () => false
   getRootNode = () => this.ownerDocument
   contains = (other: unknown) => other === this
-  dispatchEvent = () => true
+  dispatchEvent = (event: FakeEvent) => this.onEvent(event)
   focus() {
     this.ownerDocument.activeElement = this
   }
@@ -52,14 +60,16 @@ interface FakeDocument {
 
 /**
  * A page with one field, or a row of boxes, and next to it a frame from another
- * site. With `steals` the frame takes the keyboard back whenever it can. Keys go
- * to what has the focus and scripts run for real, both as in the browser.
+ * site. With `steals` the frame takes the keyboard back whenever it can. With
+ * `stopsTimers` the page has its own setTimeout, which never fires. Keys go to
+ * what has the focus and scripts run for real, both as in the browser.
  */
 export function pageWithFrame(
   opts: {
     type?: string
     boxes?: number
     steals?: boolean
+    stopsTimers?: boolean
     origin?: string
   } = {},
 ) {
@@ -80,7 +90,10 @@ export function pageWithFrame(
   const steal = () => {
     if (opts.steals) doc.activeElement = frame
   }
-  const handles = new Map<string, unknown>([['field', fields[0]]])
+  const handles = new Map<string, unknown>([
+    ['field', fields[0]],
+    ["field in the page's own world", fields[0]],
+  ])
   const alive = () => {
     if (page.gone) throw new Error('CDP error: No node with given id found')
   }
@@ -94,9 +107,12 @@ export function pageWithFrame(
       getContentQuads: async () => ({
         quads: [[0, 0, 100, 0, 100, 20, 0, 20]],
       }),
-      resolveNode: async () => {
+      resolveNode: async (node: { executionContextId?: number }) => {
         alive()
-        return { object: { objectId: 'field' } }
+        const objectId = node.executionContextId
+          ? 'field'
+          : "field in the page's own world"
+        return { object: { objectId } }
       },
     },
     Runtime: {
@@ -108,10 +124,13 @@ export function pageWithFrame(
         returnByValue?: boolean
       }) => {
         alive()
+        const isStopped = opts.stopsTimers && call.objectId !== 'field'
         const fn = new Function(
           'KeyboardEvent',
+          'InputEvent',
+          'setTimeout',
           `return ${call.functionDeclaration}`,
-        )(FakeKeyboardEvent)
+        )(FakeEvent, FakeEvent, isStopped ? () => 0 : setTimeout)
         const stealing = setInterval(steal, 1)
         const value = await fn.apply(
           handles.get(call.objectId),

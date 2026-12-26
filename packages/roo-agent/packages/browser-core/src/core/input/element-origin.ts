@@ -17,16 +17,16 @@ export function elementOrigin(
 }
 
 /**
- * Hands `use` the element's origin and a handle that stays with that very
- * document. Both come from a script world of Roo's own, where the page cannot
- * change the answer, and which the browser gives only elements of that frame.
+ * A handle of an element in a script world of Roo's own: a script run on it
+ * gets the browser's own functions, not what the page put in their place. The
+ * handle stays with the element's document. Without `frameId` the element has
+ * to be in the main frame, as the browser gives a world only its own elements.
  */
-export async function withElementOrigin<T>(
+export async function ownWorldHandle(
   session: ProtocolApi,
   backendNodeId: number,
   frameId: FrameId | undefined,
-  use: (origin: string, objectId: string) => T | Promise<T>,
-): Promise<T> {
+): Promise<string> {
   const world = await session.Page.createIsolatedWorld({
     frameId: frameId ?? (await session.Page.getFrameTree()).frameTree.frame.id,
     worldName: WORLD,
@@ -37,6 +37,17 @@ export async function withElementOrigin<T>(
   })
   const objectId = resolved.object.objectId
   if (!objectId) throw new Error('the element is gone; take a new snapshot.')
+  return objectId
+}
+
+/** Hands `use` the element's origin and its handle; see ownWorldHandle. */
+export async function withElementOrigin<T>(
+  session: ProtocolApi,
+  backendNodeId: number,
+  frameId: FrameId | undefined,
+  use: (origin: string, objectId: string) => T | Promise<T>,
+): Promise<T> {
+  const objectId = await ownWorldHandle(session, backendNodeId, frameId)
   try {
     const read = await session.Runtime.callFunctionOn({
       functionDeclaration:
