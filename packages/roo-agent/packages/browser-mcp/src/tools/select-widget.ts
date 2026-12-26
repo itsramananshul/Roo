@@ -21,7 +21,7 @@ import {
 /**
  * Widget-aware `act kind=select`.
  *
- * A native `<select>` is set directly (selectedIndex plus input/change
+ * A native `<select>` is set directly (its option plus input/change
  * events). Anything else is treated as a custom widget, the way Radix,
  * Headless UI and MUI build them: a `combobox`/`button` that opens a popup
  * whose choices are `role=option` nodes, often portalled to the end of
@@ -66,8 +66,9 @@ const INSPECT_FN = `function(){
   return out;
 }`
 
+/** A list that takes several choices keeps the ones it has: selectedIndex would clear them. */
 const SELECT_INDEX_FN = `function(i){
-  this.selectedIndex=i;
+  if(this.multiple&&this.options[i]) this.options[i].selected=true; else this.selectedIndex=i;
   this.dispatchEvent(new Event('input',{bubbles:true}));
   this.dispatchEvent(new Event('change',{bubbles:true}));
   var o=this.options[i];return o?(o.label||o.textContent||'').trim():null;
