@@ -247,13 +247,19 @@ function trackBrowserSessionPages(
   // ConversationRuns.markWorkingTabs); pages merely listed do not. Reading a
   // tab another agent is working in leaves its glow with that agent: with
   // several runs at once, one tab must never be claimed by two glows.
-  // Presentation only: a failure here must never fail the tool call.
+  // The run's own tabs count as used by it here too: a `run` script names its
+  // pages nowhere else, and a tab it works in must not go idle.
+  // A failure here must never fail the tool call.
   const markWorking = (pageId: unknown) => {
     if (typeof pageId !== 'number') return
     try {
       const tabId = session.pages.getTabId(pageId)
       if (tabId === undefined) return
-      if (caller && tabOwnershipOf(session).heldByOther(tabId, caller)) return
+      if (caller) {
+        const ownership = tabOwnershipOf(session)
+        if (ownership.heldByOther(tabId, caller)) return
+        ownership.touch(tabId, caller.id)
+      }
       run.markWorkingTabs([tabId])
     } catch {}
   }

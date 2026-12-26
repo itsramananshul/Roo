@@ -562,7 +562,7 @@ export async function executeTool(
     const refusal = await checkTabDrive(session, caller, args.page)
     if (refusal) return errorResult(`${def.name}: ${refusal}`)
   }
-  noteTabUse(session, caller, args.page)
+  noteTabUse(session, caller, args)
   const claimPopups = await watchOwnPopups(session, caller, def.name, args.page)
   try {
     return await runTool(def, args, {
@@ -571,7 +571,7 @@ export async function executeTool(
     })
   } finally {
     // Again now: the call itself may have been a long one.
-    noteTabUse(session, caller, args.page)
+    noteTabUse(session, caller, args)
     await claimPopups?.()
   }
 }
