@@ -28,6 +28,7 @@ import {
   readdir,
   rmdir,
   unlink,
+  utimes,
   writeFile,
 } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -47,9 +48,6 @@ const HEADER = 'name,url,username,password,note'
  */
 const MAX_FILE_BYTES = 145 * 1024
 const MAX_ROWS_PER_FILE = 3000
-
-/** A file system may round the time of a new file up. */
-const MAX_AHEAD_MS = 5_000
 
 function csvField(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value
@@ -193,17 +191,24 @@ export class PasswordExportFiles {
     // This process knows its own exports, so its number is a reused one.
     if (pid === process.pid || (pid && hasEnded(pid))) return false
     // The number may be another program's by now, so age decides in the end.
+    const dated = files.length > 0 ? files : [directory]
     const written = await Promise.all(
-      (files.length > 0 ? files : [directory]).map((path) =>
+      dated.map((path) =>
         lstat(path).then(
           (info) => info.mtimeMs,
           () => 0,
         ),
       ),
     )
-    // A date ahead of the clock means the clock was set back since.
-    const age = Date.now() - Math.max(...written)
-    return age > -MAX_AHEAD_MS && age < this.ttlMs
+    const now = new Date()
+    const age = now.getTime() - Math.max(...written)
+    if (age < 0) {
+      // The clock was set back since, so the age is unknown: it counts from now.
+      await Promise.all(
+        dated.map((path) => utimes(path, now, now).catch(() => {})),
+      )
+    }
+    return age < this.ttlMs
   }
 
   private expireLater(directory: string, files: string[]): void {
