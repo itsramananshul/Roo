@@ -2,10 +2,13 @@ import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
+import { searchPageLines } from './page-line-search'
 import { wrapUntrusted } from './trust-boundary'
 
 const DEFAULT_LIMIT = 50
 const LINE_TRUNCATION_MARKER = '... [truncated]'
+const INCOMPLETE_NOTE =
+  'The search is incomplete: this pattern is too slow for some lines, so they were not checked and there may be more matches. Use a simpler pattern, without a repeat inside a repeat such as (\\w+\\s?)+.'
 const REF_SUFFIX_PATTERN = / \[ref=e\d+\]$/
 
 export const grep = defineTool({
@@ -44,16 +47,21 @@ export const grep = defineTool({
     }
 
     const limit = clampLimit(args.limit)
-    const matches = haystack
-      .split('\n')
-      .filter((line) => regex.test(line))
-      .slice(0, limit)
+    const { matches, complete } = await searchPageLines(
+      regex,
+      haystack.split('\n'),
+      limit,
+      { signal: ctx.signal },
+    )
+    const incomplete = complete ? {} : { incomplete: true }
+    const note = complete ? [] : [INCOMPLETE_NOTE]
     if (matches.length === 0) {
-      return textResult('no matches', {
+      return textResult(complete ? 'no matches' : INCOMPLETE_NOTE, {
         page: args.page,
         over: args.over,
         count: 0,
         matches: [],
+        ...incomplete,
       })
     }
 
@@ -82,12 +90,14 @@ export const grep = defineTool({
           [
             wrapUntrusted(inlineText, origin),
             `Grep output truncated for ${matches.length} match(es). Full matches (${fullMatchesText.length} chars) saved to: ${path}`,
+            ...note,
           ].join('\n\n'),
           {
             page: args.page,
             over: args.over,
             count: matches.length,
             matches: renderedMatches,
+            ...incomplete,
             contentLength: fullMatchesText.length,
             writtenToFile: true,
             path,
@@ -99,12 +109,14 @@ export const grep = defineTool({
           [
             wrapUntrusted(inlineText, origin),
             `Grep output truncated for ${matches.length} match(es). Full matches (${fullMatchesText.length} chars) could not be saved to a Roo output file: ${saveError}`,
+            ...note,
           ].join('\n\n'),
           {
             page: args.page,
             over: args.over,
             count: matches.length,
             matches: renderedMatches,
+            ...incomplete,
             contentLength: fullMatchesText.length,
             writtenToFile: false,
             outputWriteFailed: true,
@@ -114,12 +126,16 @@ export const grep = defineTool({
       }
     }
 
-    return textResult(wrapUntrusted(renderedText, origin), {
-      page: args.page,
-      over: args.over,
-      count: matches.length,
-      matches: renderedMatches,
-    })
+    return textResult(
+      [wrapUntrusted(renderedText, origin), ...note].join('\n\n'),
+      {
+        page: args.page,
+        over: args.over,
+        count: matches.length,
+        matches: renderedMatches,
+        ...incomplete,
+      },
+    )
   },
 })
 
