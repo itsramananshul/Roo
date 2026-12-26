@@ -165,4 +165,16 @@ describe('PageAccess', () => {
       }),
     ).rejects.toThrow(/not answered yet/)
   })
+
+  it('keeps a question open for the calls that still wait on it', async () => {
+    const cancelled = new AbortController()
+    const first = gate().admit(HOSTS, { signal: cancelled.signal })
+    first.catch(() => {})
+    const second = gate().admit(HOSTS)
+    await Bun.sleep(5)
+    cancelled.abort()
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    await answer(true)
+    await second
+  })
 })
