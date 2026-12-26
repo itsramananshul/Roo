@@ -1,8 +1,9 @@
 import { createContext, type FC, type ReactNode, useContext } from 'react'
 import { useSyncRemoteIntegrations } from '@/modules/mcp/sync-remote-integrations.hooks'
 import { type ChatSessionOptions, useChatSession } from './chat-session.hooks'
+import { useOwnSends } from './own-sends.hooks'
 
-type ChatSessionContextValue = ReturnType<typeof useChatSession>
+type ChatSessionContextValue = ReturnType<typeof useOwnSends>
 
 const ChatSessionContext = createContext<ChatSessionContextValue | null>(null)
 
@@ -10,10 +11,12 @@ export const ChatSessionProvider: FC<
   { children: ReactNode } & ChatSessionOptions
 > = ({ children, ...options }) => {
   const { hasSynced } = useSyncRemoteIntegrations()
-  const session = useChatSession({
-    ...options,
-    isIntegrationsSynced: hasSynced,
-  })
+  const session = useOwnSends(
+    useChatSession({
+      ...options,
+      isIntegrationsSynced: hasSynced,
+    }),
+  )
   return (
     <ChatSessionContext.Provider value={session}>
       {children}
