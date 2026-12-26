@@ -1,0 +1,101 @@
+import { describe, expect, it } from 'bun:test'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { Observer } from '../observer/observer'
+import type { PageManager } from '../pages'
+import { Input } from './input'
+
+/**
+ * One field that has the focus, behind a fake CDP session. `keydown` stands for
+ * the page's own key handler: it sees every key press before the field does and
+ * cancels it by returning false.
+ */
+function fakeField(
+  kind: 'input' | 'textarea' | 'contenteditable',
+  keydown: (key: string, shift: boolean, field: { text: string }) => unknown,
+) {
+  const field = { text: '' }
+  const session = {
+    DOM: {
+      scrollIntoViewIfNeeded: async () => ({}),
+      getContentQuads: async () => ({
+        quads: [[0, 0, 100, 0, 100, 20, 0, 20]],
+      }),
+      resolveNode: async () => ({ object: { objectId: 'field' } }),
+    },
+    Runtime: {
+      callFunctionOn: async ({
+        functionDeclaration: fn,
+      }: {
+        functionDeclaration: string
+      }) => {
+        if (fn.includes('selectNodeContents'))
+          return { result: { value: kind } }
+        if (fn.includes("kind:'contenteditable'")) {
+          const { text } = field
+          return {
+            result: {
+              value: { kind, text, length: text.length, secret: false },
+            },
+          }
+        }
+        if (fn.includes('this.textContent'))
+          return { result: { value: field.text } }
+        return { result: {} }
+      },
+    },
+    Input: {
+      dispatchMouseEvent: async () => ({}),
+      insertText: async ({ text }: { text: string }) => {
+        field.text += text
+      },
+      dispatchKeyEvent: async (e: {
+        type: string
+        key: string
+        text?: string
+        modifiers?: number
+      }) => {
+        if (e.type === 'keyDown') {
+          const goesOn = keydown(e.key, e.modifiers === 8, field) !== false
+          if (!goesOn) return
+          if (e.key === 'Backspace') field.text = ''
+        }
+        if (e.type !== 'keyUp' && e.text) {
+          const isBreak = e.text === '\r'
+          if (!isBreak || kind !== 'input')
+            field.text += isBreak ? '\n' : e.text
+        }
+      },
+    },
+  } as unknown as ProtocolApi
+  const observer = {
+    resolveRef: async () => ({ session, backendNodeId: 7 }),
+  } as unknown as Observer
+  const pages = {
+    getSession: async () => ({ session }),
+  } as unknown as PageManager
+  return { field, input: new Input(observer, pages, 1) }
+}
+
+describe('Input.fill with line breaks in a one-line field', () => {
+  function formField() {
+    const submitted: string[] = []
+    const fake = fakeField('input', (key, _shift, field) => {
+      if (key === 'Enter') submitted.push(field.text)
+    })
+    return { ...fake, submitted }
+  }
+
+  it('does not submit the form for a break at the end', async () => {
+    const { field, input, submitted } = formField()
+    await input.fill('e1', 'ann@x.com\r\n')
+    expect(submitted).toEqual([])
+    expect(field.text).toBe('ann@x.com')
+  })
+
+  it('puts a space where the value breaks', async () => {
+    const { field, input, submitted } = formField()
+    await input.fill('e1', '12 Main St\nSpringfield')
+    expect(submitted).toEqual([])
+    expect(field.text).toBe('12 Main St Springfield')
+  })
+})
