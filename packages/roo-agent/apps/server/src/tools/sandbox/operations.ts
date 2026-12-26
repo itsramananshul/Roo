@@ -10,9 +10,11 @@
 import { homedir } from 'node:os'
 import { isAbsolute, resolve, win32 } from 'node:path'
 import { z } from 'zod/v4'
+import { describeOpened } from '../../lib/process-tree/process-tree'
 import { resolveWorkspacePathFromRoot } from '../filesystem/path-boundary'
 import { truncateTail } from '../filesystem/utils'
 import {
+  type BackgroundProcesses,
   fullAccessEnv,
   MACOS_TEMP_WRITE_DIRS,
   runSandboxCommand,
@@ -228,12 +230,31 @@ function section(label: string, output: string): string {
 }
 
 /** Hand-back for a command whose background processes outlived it. */
-export function backgroundNote(group: number): string {
-  const stop =
-    process.platform === 'win32'
-      ? `taskkill /pid ${group} /T /F`
-      : `kill -TERM -${group}`
-  return `The command finished, but processes it started in the background are still running and kept its output open (process group ${group}). Output they write from now on is not captured. To stop them: ${stop}. To keep a background process's output, redirect it to a file (for example: cmd > out.log 2>&1 &) and read the file.`
+export function backgroundNote(background: BackgroundProcesses): string {
+  const windows = 'pids' in background
+  // Programs opened for the user get no stop command: it would lose their
+  // unsaved work.
+  if (windows && background.opened.length > 0) {
+    const open = `The command finished. Still open: ${describeOpened(background.opened)}. What it writes from now on is not captured.`
+    if (background.pids.length === 0) return open
+    return `${open}\n${backgroundNote({ ...background, opened: [] })}`
+  }
+  const which = windows
+    ? background.pids.length > 0
+      ? ` (process ${background.pids.join(', ')})`
+      : ''
+    : ` (process group ${background.group})`
+  // Windows gives the number of an ended process to the next one, so only a
+  // process that was already running now is stopped, whatever has its number.
+  const stop = windows
+    ? background.pids.length > 0
+      ? `powershell -NoProfile -Command "Get-Process -Id ${background.pids.join(',')} -ErrorAction SilentlyContinue | Where-Object { $_.StartTime.ToFileTimeUtc() -le ${background.startedBefore} } | Stop-Process -Force"`
+      : undefined
+    : `kill -TERM -${background.group}`
+  const redirect = windows
+    ? 'start /b cmd > out.log 2>&1'
+    : 'cmd > out.log 2>&1 &'
+  return `The command finished, but processes it started in the background are still running and kept its output open${which}. Output they write from now on is not captured.${stop ? ` To stop them: ${stop}.` : ''} To keep a background process's output, redirect it to a file (for example: ${redirect}) and read the file.`
 }
 
 export async function runSandboxExec(
@@ -285,9 +306,7 @@ export async function runSandboxExec(
     result.droppedBytes > 0
       ? `(${result.droppedBytes} earlier output bytes were dropped by the capture limit)`
       : '',
-    result.backgroundGroup !== undefined
-      ? backgroundNote(result.backgroundGroup)
-      : '',
+    result.background ? backgroundNote(result.background) : '',
     `Workspace: ${root}`,
   ].filter(Boolean)
   return {
