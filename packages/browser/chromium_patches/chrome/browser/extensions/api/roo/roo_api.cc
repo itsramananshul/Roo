@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/extensions/api/roo/roo_api.cc b/chrome/browser/extensions/api/roo/roo_api.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e28849081c0763a
+index 0000000000000000000000000000000000000000..2971f665f88bf145b358e5788450ffbdc496cc37
 --- /dev/null
 +++ b/chrome/browser/extensions/api/roo/roo_api.cc
-@@ -0,0 +1,386 @@
+@@ -0,0 +1,411 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -27,6 +27,8 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +#include "chrome/browser/infobars/confirm_infobar_creator.h"
 +#include "chrome/browser/platform_util.h"
 +#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/themes/theme_service.h"
++#include "chrome/browser/themes/theme_service_factory.h"
 +#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 +#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
 +#include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
@@ -34,6 +36,7 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +#include "chrome/browser/ui/toasts/api/toast_id.h"
 +#include "chrome/browser/ui/toasts/toast_controller.h"
 +#include "chrome/common/extensions/api/roo.h"
++#include "chrome/common/pref_names.h"
 +#include "components/infobars/content/content_infobar_manager.h"
 +#include "components/infobars/core/infobar.h"
 +#include "components/infobars/core/infobar_delegate.h"
@@ -50,6 +53,17 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +namespace api {
 +
 +namespace {
++
++// The browser's own Mode (Settings > Appearance), so that choosing a mode in
++// Roo can switch the tabs, toolbar and chrome:// pages too. It is the only
++// preference outside roo.* that the extension may use.
++bool IsBrowserMode(const std::string& pref_name) {
++  return pref_name == ::prefs::kBrowserColorScheme;
++}
++
++bool IsExposedPref(const std::string& pref_name) {
++  return pref_name.starts_with("roo.") || IsBrowserMode(pref_name);
++}
 +
 +PrefService* FindPrefService(const std::string& pref_name, Profile* profile) {
 +  PrefService* local_state = g_browser_process->local_state();
@@ -90,8 +104,8 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +      roo::GetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
-+  // Only roo.* preferences are exposed.
-+  if (!params->name.starts_with("roo.")) {
++  // Only roo.* preferences and the browser's Mode are exposed.
++  if (!IsExposedPref(params->name)) {
 +    return RespondNow(Error("Only roo.* preferences can be read"));
 +  }
 +
@@ -121,8 +135,8 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +      roo::SetPref::Params::Create(args());
 +  EXTENSION_FUNCTION_VALIDATE(params);
 +
-+  // Security: only allow modifying roo.* prefs
-+  if (!params->name.starts_with("roo.")) {
++  // Security: only allow modifying roo.* prefs and the browser's Mode.
++  if (!IsExposedPref(params->name)) {
 +    return RespondNow(Error("Only roo.* preferences can be modified"));
 +  }
 +
@@ -146,7 +160,18 @@ index 0000000000000000000000000000000000000000..9a1c518065848b5e8c22f4c05e288490
 +                            params->name));
 +  }
 +
-+  prefs->Set(params->name, params->value);
++  if (IsBrowserMode(params->name)) {
++    const int mode = params->value.GetInt();
++    if (mode < 0 ||
++        mode > static_cast<int>(ThemeService::BrowserColorScheme::kMaxValue)) {
++      return RespondNow(Error("Unknown browser mode"));
++    }
++    // The same call chrome://settings/appearance makes.
++    ThemeServiceFactory::GetForProfile(profile)->SetBrowserColorScheme(
++        static_cast<ThemeService::BrowserColorScheme>(mode));
++  } else {
++    prefs->Set(params->name, params->value);
++  }
 +
 +  return RespondNow(ArgumentList(roo::SetPref::Results::Create(true)));
 +}
