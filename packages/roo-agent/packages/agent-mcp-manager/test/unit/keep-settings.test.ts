@@ -215,7 +215,7 @@ describe('JSON settings', () => {
 
   test('OpenCode placeholders without quotes stay as they are', () => {
     const raw =
-      '{\n  "port": {env:PORT},\n  "mcp": {\n    "x": {file:./x.json}\n  }\n}\n'
+      '{\n  "port": {env:PORT},\n  "mcp": {\n    "x": {file:{env:HOME}/x.json}\n  }\n}\n'
     const added = emitter.add(raw, 'Roo', http(PORT_A))
     expect(isLeftOf(raw, added)).toBe(true)
     expect(emitter.remove(added, 'Roo')).toBe(raw)
