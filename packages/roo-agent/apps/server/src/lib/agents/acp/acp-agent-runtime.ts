@@ -5,6 +5,7 @@
  */
 
 import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -339,10 +340,18 @@ export class AcpAgentRuntime {
   private workspaceReady?: Promise<string>
 
   // Materialize the single shared ACP workspace (CLAUDE.md / AGENTS.md) once and
-  // reuse it for every conversation.
-  private ensureWorkspace(): Promise<string> {
-    this.workspaceReady ??= ensureAcpWorkspace(this.rooDir)
-    return this.workspaceReady
+  // reuse it for every conversation. A failed attempt is not kept, and a
+  // workspace removed while Roo runs is made again: no agent starts without it.
+  private async ensureWorkspace(): Promise<void> {
+    const ready = this.workspaceReady
+    if (ready && !existsSync(await ready) && this.workspaceReady === ready) {
+      this.workspaceReady = undefined
+    }
+    this.workspaceReady ??= ensureAcpWorkspace(this.rooDir).catch((error) => {
+      this.workspaceReady = undefined
+      throw error
+    })
+    await this.workspaceReady
   }
 
   constructor(options: AcpAgentRuntimeOptions) {
