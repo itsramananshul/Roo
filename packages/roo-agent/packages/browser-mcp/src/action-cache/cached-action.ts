@@ -53,6 +53,8 @@ export interface CachedAction {
   secret?: boolean
   url?: string
   key?: string
+  /** For fill: adds to what the field holds instead of replacing it. */
+  append?: boolean
   /**
    * For focus: only gives the element the keyboard for the typing or key press
    * that follows. What has it already keeps it, so the target may be a wrapper
@@ -71,7 +73,9 @@ export function describeAction(action: CachedAction): string {
     case 'click':
       return `Click ${target}`
     case 'fill':
-      return `Type "${value}" into ${target}`
+      return action.append
+        ? `Add "${value}" to ${target}`
+        : `Type "${value}" into ${target}`
     case 'type':
       return `Type "${value}"`
     case 'select':
