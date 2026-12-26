@@ -762,6 +762,14 @@ function actFailure(
   if (value.error === 'no-frame') {
     return `${what} has no on-screen frame to ${args.action}. Nothing was done.`
   }
+  if (value.error === 'covered') {
+    const at = value.at as { x: number; y: number }
+    const app = value.app as AppEntry | null | undefined
+    const onTop = value.now
+      ? `${app && blockedApp(app) ? app.name : hitDescription(value.now as RawAxNode, app)} is at ${at.x},${at.y} instead`
+      : `${at.x},${at.y} is off screen`
+    return `Could not ${args.action} ${what}: ${onTop}. The element is scrolled out of view or covered. Nothing was clicked; scroll it into view or move what covers it, then call tree again.`
+  }
   if (value.error === 'no-option' || value.error === 'disabled') {
     const options = Array.isArray(value.options)
       ? (value.options as string[])
@@ -1045,7 +1053,7 @@ function describeAct(
     case 'click':
       return args.action === 'press'
         ? `Pressed ${what}: it has no AXPress, so clicked its centre at ${at?.x},${at?.y}`
-        : `Clicked ${what} at ${at?.x},${at?.y}${args.clicks && args.clicks > 1 ? ` (${args.clicks} clicks)` : ''}${args.button === 'right' ? ' (right button)' : ''}`
+        : `Clicked ${what} at ${at?.x},${at?.y}${args.clicks && args.clicks > 1 ? ` (${args.clicks} clicks)` : ''}${args.button === 'right' ? ' (right button)' : ''}${value.frontmost === false ? ` (${target.appName} did not come to the front; check that it worked)` : ''}`
     case 'set_value': {
       const after = typeof value.after === 'string' ? value.after : null
       return `Set ${what} to ${JSON.stringify((args.text ?? '').slice(0, 80))}${after !== null && after !== args.text ? ` (the field now reads ${JSON.stringify(after.slice(0, 80))})` : ''}`
