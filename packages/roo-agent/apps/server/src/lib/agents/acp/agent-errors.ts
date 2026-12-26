@@ -15,6 +15,8 @@ import { RooAgentError } from './roo-agent-error'
 
 /** How much of the agents' words is remembered. The newest always is. */
 const MAX_REMEMBERED_CHARS = 1_000_000
+/** How much of one text is cut into parts, which is slow for a huge one. */
+const MAX_CUT_CHARS = 50_000
 
 /** What the errors of the libraries, the system and the agents carry. */
 export interface ErrorPart {
@@ -28,7 +30,8 @@ export interface ErrorPart {
 }
 
 const marked = new WeakSet<object>()
-const words = new Set<string>()
+/** What agents said, oldest first, with its telling parts once needed. */
+const words = new Map<string, string[] | undefined>()
 let wordChars = 0
 
 /** Marks an error of an agent, with its causes, and remembers its words. */
@@ -117,9 +120,9 @@ function remember(value: unknown): void {
 
 function rememberText(text: string): void {
   if (words.delete(text)) wordChars -= text.length
-  words.add(text)
+  words.set(text, undefined)
   wordChars += text.length
-  for (const oldest of words) {
+  for (const oldest of words.keys()) {
     if (wordChars <= MAX_REMEMBERED_CHARS || oldest === text) return
     words.delete(oldest)
     wordChars -= oldest.length
@@ -129,18 +132,25 @@ function rememberText(text: string): void {
 /** Whether a text is one an agent said, or shares a telling part with one. */
 function quotesAgent(text: string, counts = (_: string) => true): boolean {
   if (words.has(text)) return true
-  const telling = (whole: string) =>
-    whole.split(/[^\w-]+/).filter((word) => isTelling(word) && counts(word))
-  const own = telling(text)
-  for (const said of words) {
+  const own = tellingWords(text).filter(counts)
+  for (const [said, known] of words) {
     if (own.some((word) => said.includes(word))) return true
-    if (telling(said).some((word) => text.includes(word))) return true
-    for (const line of said.split('\n')) {
-      const part = line.trim()
-      if (isTelling(part) && counts(part) && text.includes(part)) return true
-    }
+    const parts = known ?? tellingParts(said)
+    if (!known) words.set(said, parts)
+    if (parts.some((part) => text.includes(part) && counts(part))) return true
   }
   return false
+}
+
+/** The lines and words of what an agent said that another text can hold. */
+function tellingParts(said: string): string[] {
+  const text = said.slice(0, MAX_CUT_CHARS)
+  const lines = text.split('\n').map((line) => line.trim())
+  return [...new Set([...lines.filter(isTelling), ...tellingWords(text)])]
+}
+
+function tellingWords(text: string): string[] {
+  return text.split(/[^\w-]+/).filter(isTelling)
 }
 
 /** Whether a text says where it is from: long, or like a key. */
