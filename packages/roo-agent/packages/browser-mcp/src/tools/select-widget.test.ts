@@ -41,6 +41,34 @@ describe('matchOption', () => {
     })
   })
 
+  it('does not take a label that only holds the text inside a word', () => {
+    for (const [value, ...labels] of [
+      ['Oman', 'Canada', 'Romania'],
+      ['US', 'Australia', 'Canada', 'United States'],
+      ['Male', 'Female', 'Man', 'Other'],
+      ['Kansas', 'Alaska', 'Arkansas'],
+      ['5', '10', '15', '1.5 kg', '2,500'],
+      ['José', 'Joséphine'],
+    ] as [string, ...string[]][]) {
+      const options = labels.map((label) => ({ label }))
+      expect(matchOption(options, value)).toEqual({ kind: 'none' })
+    }
+  })
+
+  it('takes whole words and numbers next to other text', () => {
+    for (const [value, label] of [
+      ['5', 'Pack of 5'],
+      ['5', '5, 10 or 15 days'],
+      ['C++', 'C++ (GCC)'],
+      ['Tokyo', '東京 (Tokyo)'],
+    ] as [string, string][]) {
+      expect(matchOption([{ label: 'Other' }, { label }], value)).toEqual({
+        kind: 'match',
+        index: 1,
+      })
+    }
+  })
+
   it('reports several partial matches as ambiguous', () => {
     expect(matchOption(COUNTRIES, 'United')).toEqual({
       kind: 'ambiguous',
