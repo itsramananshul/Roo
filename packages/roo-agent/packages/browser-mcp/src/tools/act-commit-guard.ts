@@ -492,10 +492,10 @@ function unnotedRefusal(
       ]
     : [
         `act ${kind} was not run: Roo could not write down "${target.label}" on ${target.site} first, and without that note a retry could do it twice.`,
-        'Nothing was clicked or sent. Try again in a moment; repeat: true does not help.',
+        'Nothing was clicked or sent. Try again in a moment.',
         user.attended === false
-          ? 'If it keeps failing, stop and report this step as blocked.'
-          : 'If it keeps failing, tell the user that Roo cannot save files in its data folder (the disk may be full) and let them do this step.',
+          ? 'If it keeps failing, stop and report this step as blocked: nobody is watching this run to ask, and repeat: true does not help.'
+          : 'If it keeps failing, tell the user with the ask_user tool that Roo cannot save files in its data folder (the disk may be full) and ask whether to do this step anyway. Only if they say yes, call act again with repeat: true.',
       ]
   return {
     ...errorResult(text.join(' ')),
@@ -507,7 +507,7 @@ function unnotedRefusal(
   }
 }
 
-/** For the model, when Full access ran an action whose note is not on disk. */
+/** For the model, when an action ran whose note is not on disk. */
 function unsavedNotice(target: CommitTarget): string {
   return `Roo could not save its note of "${target.label}" on ${target.site} (its data folder cannot be written to; the disk may be full). Go on with the work. Say at the end that the note could not be saved.`
 }
@@ -541,8 +541,9 @@ export function failedBeforeDispatch(error: unknown): boolean {
 /**
  * Runs `work` (one act action) under the ledger:
  *   repeat found or notes lost, and not `repeat` → refusal
- *   "started" could not be written → refusal; in Full access it is kept in
- *     memory instead, the work runs and `unsaved` says so for the model
+ *   "started" could not be written → refusal; in Full access, and with
+ *     `repeat` when a user is there to say yes, it is kept in memory instead,
+ *     the work runs and `unsaved` says so for the model
  *   otherwise → work → "done" / "unknown" / removed
  * `work` never runs after a refusal. It reports whether it ran (`ran: false`
  * for a validation error or a page that refused the act before any input). An
@@ -566,7 +567,11 @@ export async function runLedgered<T>(
         kind: options.kind,
         startedAt: Date.now(),
       },
-      { once: !options.repeat, orInMemory: options.fullAccess },
+      {
+        once: !options.repeat,
+        orInMemory:
+          options.fullAccess || (options.repeat && options.attended !== false),
+      },
     )
     if (prior === 'in-memory') {
       unsaved = unsavedNotice(target)

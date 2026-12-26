@@ -8,7 +8,8 @@
  *          │     ├─ already noted ─► refuse, unless repeat: true
  *          │     ├─ notes lost ────► refuse, unless repeat: true
  *          │     └─ not saved ─────► refuse: a retry could do it twice
- *          │                         (Full access: keep it in memory, go on)
+ *          │                         (Full access, or the user said yes: keep
+ *          │                         it in memory, go on)
  *          ├─► run the action
  *          └─► settle(done | unknown), or discard when it provably never ran
  *
