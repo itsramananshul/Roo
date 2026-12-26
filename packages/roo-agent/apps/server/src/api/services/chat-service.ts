@@ -163,6 +163,7 @@ import {
   ConversationRuns,
   type ConversationTabGroupPresentation,
   noticeMessage,
+  noticesIn,
   type RunNotice,
   type StartConversationRunInput,
   type SteerChannel,
@@ -1834,6 +1835,7 @@ export class ChatService {
    * Takes the user message a failed, output-free turn left at the end of the
    * native session's history, so re-running that turn does not add it twice.
    * Thoughts the turn had before it failed go too: they are no answer yet.
+   * What Roo itself said meanwhile is kept for the reply of the next attempt.
    * False when the history does not end on exactly that message.
    */
   private dropUnansweredUserMessage(request: HydratedChatRequest): boolean {
@@ -1846,6 +1848,10 @@ export class ChatService {
     const last = messages[index]
     if (last?.role !== 'user') return false
     if (typedText(last) !== request.message) return false
+    this.conversationRuns.keepNotices(
+      request.conversationId,
+      messages.slice(index + 1).flatMap(noticesIn),
+    )
     session.agent.messages = messages.slice(0, index)
     return true
   }

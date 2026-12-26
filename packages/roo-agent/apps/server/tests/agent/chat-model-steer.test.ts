@@ -342,6 +342,26 @@ describe.skipIf(!isolated)('model-path steering', () => {
     ])
   })
 
+  it('keeps what Roo said during an attempt that failed before its answer', async () => {
+    const { agent, conversationId, prompts, runs, send } = fixture({
+      script: (call) => {
+        if (call > 0) return textParts('4,212 euros')
+        runs.activeRun(conversationId)?.tellUser('Careful')
+        return [{ type: 'error', error: new Error('Overloaded') }]
+      },
+    })
+
+    await send('What is the total?', { selectedText: 'TOTAL DUE 4,212' })
+
+    expect(promptTexts(prompts[1]).join()).toContain('TOTAL DUE 4,212')
+    expect(agent.messages.map((message) => message.role)).toEqual([
+      'user',
+      'assistant',
+    ])
+    expect(textOf(agent.messages[1])).toContain('4,212 euros')
+    expect(textOf(agent.messages[1]).split('Careful')).toHaveLength(2)
+  })
+
   it('puts a steer after the latest message of the current turn, exactly once, in the prompt and in history', async () => {
     let conversationId = ''
     let runs!: ConversationRuns
