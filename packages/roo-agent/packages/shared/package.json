@@ -46,6 +46,10 @@
       "types": "./src/data-dir.ts",
       "default": "./src/data-dir.ts"
     },
+    "./no-links": {
+      "types": "./src/no-links.ts",
+      "default": "./src/no-links.ts"
+    },
     "./env/roo-env": {
       "types": "./src/env/roo-env.ts",
       "default": "./src/env/roo-env.ts"

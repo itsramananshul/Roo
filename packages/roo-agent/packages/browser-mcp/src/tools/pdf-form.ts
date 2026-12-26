@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import {
   PDFButton,
@@ -13,7 +12,10 @@ import {
   PDFTextField,
 } from 'pdf-lib'
 import { z } from 'zod/v4'
-import { resolveReadableDocumentPath } from '../documents/read-policy'
+import {
+  readDocumentFile,
+  resolveReadableDocumentPath,
+} from '../documents/read-policy'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
 
@@ -234,7 +236,7 @@ async function loadPdf(inputPath: string): Promise<PDFDocument> {
   if (info.size > MAX_PDF_BYTES) {
     throw new Error(`PDF is larger than ${MAX_PDF_BYTES / 1024 / 1024} MB.`)
   }
-  const bytes = await readFile(path)
+  const bytes = await readDocumentFile(path)
   try {
     return await PDFDocument.load(bytes, { updateMetadata: false })
   } catch (error) {

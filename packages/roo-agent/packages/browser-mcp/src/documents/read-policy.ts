@@ -23,11 +23,12 @@
  * Roo's own state directory is never readable except its tool output.
  */
 
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { stateDirs } from '@roo/shared/data-dir'
+import { withoutLinks } from '@roo/shared/no-links'
 import { getToolOutputDir } from '../tool-output-dir'
 import {
   type BrowserOutputFileAccess,
@@ -181,4 +182,12 @@ export async function resolveReadableDocumentPath(
   throw new Error(
     `That file is outside the readable locations: files returned by tools in this conversation, ${scope?.workspaceDir ? 'the selected workspace, ' : ''}and the Downloads folder.`,
   )
+}
+
+/**
+ * Reads the file at a path from resolveReadableDocumentPath(). Such a path
+ * holds no links, so one found now was put there after the check: refused.
+ */
+export async function readDocumentFile(path: string): Promise<Buffer> {
+  return await readFile(path, { flag: withoutLinks('r') })
 }
