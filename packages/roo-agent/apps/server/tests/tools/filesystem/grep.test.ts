@@ -390,4 +390,15 @@ describe('filesystem_grep', () => {
     expect(await search.test([MINIFIED])).toBeNull()
     expect(await search.test(['const a = require', 'b'])).toEqual([true, false])
   }, 20_000)
+
+  it('stops searching long lines once the time for slow files is used up', async () => {
+    using search = new LongLineSearch(
+      new RegExp(SLOW_PATTERN),
+      undefined,
+      10_000,
+      500,
+    )
+    expect(await search.test([MINIFIED])).toBeNull()
+    expect(await search.test(['const a = require'])).toBeNull()
+  }, 20_000)
 })
