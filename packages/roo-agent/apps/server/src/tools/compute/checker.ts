@@ -254,12 +254,21 @@ interface TestOutcome {
   lines: string[]
 }
 
-function missingToolchain(language: CheckLanguage): string {
+export function missingToolchain(
+  language: CheckLanguage,
+  platform: NodeJS.Platform = process.platform,
+): string {
   switch (language) {
     case 'c':
     case 'cpp':
+      if (platform === 'win32') {
+        return `${language === 'c' ? 'C' : 'C++'} is not available in code_check on Windows. Nothing was run.`
+      }
       return `${language === 'c' ? 'C' : 'C++'} is unavailable on this Mac: no clang found (Apple's command line tools are not installed; the user can install them with "xcode-select --install"). Nothing was run.`
     case 'java':
+      if (platform === 'win32') {
+        return 'Java is unavailable: JAVA_HOME does not name a JDK. Nothing was run; the user would need to install a JDK (for example Temurin) and set JAVA_HOME.'
+      }
       return 'Java is unavailable on this Mac: no JDK is installed (macOS only has the java launcher stub). Nothing was run; the user would need to install a JDK (for example Temurin, or "brew install openjdk").'
     default:
       return `${language} is unavailable: Bun was not found. Nothing was run.`
