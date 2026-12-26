@@ -437,6 +437,11 @@ const HELPER_CODES: Record<string, LocalTranscriptionErrorCode> = {
   unavailable: 'unsupported_os',
 }
 
+/** macOS 13 to 25 fetches a language's model when Dictation is turned on. */
+function dictationModelMessage(locale = 'your language'): string {
+  return `The on-device dictation model for ${locale} isn’t installed. Turn on Dictation for this language in System Settings → Keyboard.`
+}
+
 /** When a word was said, in seconds from the start of the audio. */
 export interface WordTiming {
   text: string
@@ -636,12 +641,17 @@ export class LocalTranscriptionService {
     const download = this.downloadFor(language, locale)
     let modelStatus = oneOf(out.modelStatus, MODEL_VALUES, 'unknown')
     if (download.state === 'downloading') modelStatus = 'downloading'
-    const available = out.available === true && modelStatus !== 'unsupported'
+    // Roo can't download a model for SFSpeechRecognizer; only macOS can.
+    const needsDictation =
+      out.engine === 'sf-speech' && modelStatus === 'not-installed'
+    const available =
+      out.available === true && modelStatus !== 'unsupported' && !needsDictation
     return {
       available,
       ...(!available && {
-        reason:
-          out.available === true
+        reason: needsDictation
+          ? dictationModelMessage(locale ?? language)
+          : out.available === true
             ? `This Mac has no on-device speech model for ${language ?? 'your language'}.`
             : 'On-device speech recognition isn’t available on this Mac.',
       }),
@@ -968,6 +978,14 @@ export class LocalTranscriptionService {
         const helperCode =
           typeof result?.code === 'string' ? result.code : 'failed'
         const code = HELPER_CODES[helperCode] ?? 'local_error'
+        if (code === 'model_not_installed' && result?.engine === 'sf-speech') {
+          throw new LocalTranscriptionError(
+            'locale_unsupported',
+            dictationModelMessage(
+              typeof result.locale === 'string' ? result.locale : language,
+            ),
+          )
+        }
         if (code === 'model_not_installed') {
           // Start the one-time download now so the next try works.
           const download = this.prepare(language)
