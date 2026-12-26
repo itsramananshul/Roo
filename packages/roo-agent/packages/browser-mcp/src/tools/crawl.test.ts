@@ -287,7 +287,7 @@ describe('crawl planning helpers', () => {
 
   it('detects sign-in walls conservatively', () => {
     const base = {
-      startUrl: 'https://a.test/list',
+      requestedUrl: 'https://a.test/list',
       title: 'List',
       password: false,
       itemCount: 0,
@@ -309,6 +309,22 @@ describe('crawl planning helpers', () => {
     expect(
       detectLoginWall({ ...base, url: 'https://a.test/list' }),
     ).toBeUndefined()
+  })
+
+  it('takes a page asked for by its own address for no sign-in redirect', () => {
+    const wall = (requestedUrl: string, url: string) =>
+      detectLoginWall({
+        requestedUrl,
+        url,
+        title: 'Docs',
+        password: false,
+        itemCount: 1,
+      })
+    const page = 'https://a.test/docs/auth/overview'
+    expect(wall(page, page)).toBeUndefined()
+    expect(wall(page, 'https://a.test/en/docs/auth/overview/')).toBeUndefined()
+    expect(wall(page, 'https://a.test/login')).toContain('(/login)')
+    expect(wall(page, 'https://a.test/auth/login')).toContain('(/auth/login)')
   })
 
   it('dedupes by item URL ignoring tracking parameters, then by values', () => {
@@ -836,6 +852,26 @@ describe('crawl tool', () => {
     const data = result.structuredContent as Structured
     expect(data.stopReason).toBe('login')
     expect(textOf(result)).toContain('sign-in page (/login)')
+  })
+
+  it('reads ordinary pages with /auth/ or /login in their address', async () => {
+    const page = (title: string) =>
+      `<html><head><title>${title}</title></head><body><h1>${title}</h1></body></html>`
+    const urls = ['start', 'auth/overview', 'cli/login', 'storage'].map(
+      (path) => `https://d.test/docs/${path}`,
+    )
+    const browser = createFakeBrowser({
+      'https://d.test/sitemap.xml': `<urlset>${urls.map((url) => `<url><loc>${url}</loc></url>`).join('')}</urlset>`,
+      ...Object.fromEntries(urls.map((url) => [url, page(url)])),
+    })
+    const result = await executeTool(
+      crawl,
+      { url: 'https://d.test/docs/', mode: 'sitemap' },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    expect(data.items).toBe(4)
   })
 
   it('sitemap mode visits the section from sitemap.xml, one record per page', async () => {

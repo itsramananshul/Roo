@@ -610,28 +610,35 @@ export function parseSitemap(xml: string): {
 // Walls
 
 export interface WallSignals {
+  /** Where the page ended up. */
   url: string
-  startUrl: string
+  /** The address the crawl asked for. */
+  requestedUrl: string
   title: string
   password: boolean
   itemCount: number
   status?: number
 }
 
+const SIGN_IN_SEGMENT =
+  /\/(login|log-in|signin|sign-in|sign_in|auth|sso|session\/new|account\/login|users\/sign_in)(?=[/.]|$)/gi
+
+function signInSegments(url: string): string[] {
+  try {
+    return [...new URL(url).pathname.matchAll(SIGN_IN_SEGMENT)].map((match) =>
+      match[1].toLowerCase(),
+    )
+  } catch {
+    return []
+  }
+}
+
 /** A sign-in wall the crawl should stop at, or undefined. Conservative on purpose. */
 export function detectLoginWall(signals: WallSignals): string | undefined {
-  const loginPath =
-    /\/(?:login|log-in|signin|sign-in|sign_in|auth|sso|session\/new|account\/login|users\/sign_in)(?:[/?#.]|$)/i
-  let path = ''
-  let startPath = ''
-  try {
-    path = new URL(signals.url).pathname
-    startPath = new URL(signals.startUrl).pathname
-  } catch {
-    // keep empty paths
-  }
-  if (loginPath.test(path) && !loginPath.test(startPath)) {
-    return `redirected to a sign-in page (${path})`
+  // A page asked for as /docs/auth/overview is no redirect to a sign-in page.
+  const requested = signInSegments(signals.requestedUrl)
+  if (signInSegments(signals.url).some((name) => !requested.includes(name))) {
+    return `redirected to a sign-in page (${new URL(signals.url).pathname})`
   }
   if (signals.itemCount === 0 && signals.password) {
     return 'the page shows a sign-in form instead of content'

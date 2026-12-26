@@ -484,6 +484,9 @@ async function saveState(state: CrawlState, path: string): Promise<void> {
 // ---------------------------------------------------------------------------
 // Runner
 
+/** A visited page's status with the address the crawl asked for. */
+type VisitedPage = PageStatus & { requestedUrl: string }
+
 interface Worker {
   page: number
   busy: boolean
@@ -756,7 +759,7 @@ class CrawlRunner {
     if (start > now) await abortableDelay(start - now, this.signal)
   }
 
-  private async visit(worker: Worker, url: string): Promise<PageStatus> {
+  private async visit(worker: Worker, url: string): Promise<VisitedPage> {
     await this.politeGate()
     throwIfAborted(this.signal)
     worker.requests?.forget()
@@ -773,10 +776,11 @@ class CrawlRunner {
     }
     this.pagesThisCall += 1
     this.state.pagesVisited += 1
-    return await this.evaluate<PageStatus>(
+    const status = await this.evaluate<PageStatus>(
       worker.page,
       `(${pageStatusInPage.toString()})()`,
     )
+    return { ...status, requestedUrl: url }
   }
 
   /** Stops the whole crawl on a captcha, sign-in wall or rate limit. */
@@ -787,7 +791,7 @@ class CrawlRunner {
   private async httpFailure(
     worker: Worker,
     entry: FrontierEntry,
-    status: PageStatus,
+    status: VisitedPage,
   ): Promise<boolean> {
     const code = status.status
     if (code === undefined || code < 400 || code === 429 || code === 503)
@@ -799,7 +803,7 @@ class CrawlRunner {
 
   private async checkWalls(
     worker: Worker,
-    status: PageStatus,
+    status: VisitedPage,
     itemCount: number,
   ): Promise<void> {
     const challenge = await probeChallenge(
@@ -815,7 +819,7 @@ class CrawlRunner {
     }
     const login = detectLoginWall({
       url: status.url,
-      startUrl: this.config.startUrl,
+      requestedUrl: status.requestedUrl,
       title: status.title,
       password: status.password,
       itemCount,
@@ -1224,7 +1228,10 @@ class CrawlRunner {
     )
   }
 
-  private async inferSchema(worker: Worker, status: PageStatus): Promise<void> {
+  private async inferSchema(
+    worker: Worker,
+    status: VisitedPage,
+  ): Promise<void> {
     const inference = await this.evaluate<SchemaInference>(
       worker.page,
       `(${inferSchemaInPage.toString()})((${extractInPage.toString()}), ${JSON.stringify(
@@ -1352,7 +1359,7 @@ class CrawlRunner {
     worker: Worker,
     entry: FrontierEntry,
   ): Promise<
-    { values: Record<string, string>; status: PageStatus } | undefined
+    { values: Record<string, string>; status: VisitedPage } | undefined
   > {
     const status = await this.visit(worker, entry.url)
     if (await this.httpFailure(worker, entry, status)) return undefined
