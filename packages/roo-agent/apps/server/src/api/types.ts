@@ -58,7 +58,8 @@ const ChatInputSchema = z.object({
   isScheduledTask: z.boolean().optional().default(false),
   userWorkingDir: z.string().min(1).optional(),
   supportsImages: z.boolean().optional().default(true),
-  supportsReasoning: z.boolean().optional().default(true),
+  /** Absent when the client does not know, as for a scheduled task. */
+  supportsReasoning: z.boolean().optional(),
   /**
    * @deprecated There is one mode. Still accepted so older clients, stored
    * actions and scheduled jobs that send `chat` keep working; every turn runs
