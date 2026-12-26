@@ -1,4 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { actingOnPage } from '../actor'
 import { getKeyInfo } from './keyboard'
 
 /**
@@ -79,12 +80,14 @@ export async function enterText(
     const { code, keyCode, shift = false } = getKeyInfo(key)
     return { key, code, keyCode: keyCode ?? 0, shiftKey: shift }
   })
-  const typed = await session.Runtime.callFunctionOn({
-    functionDeclaration: ENTER_TEXT_FN,
-    objectId: field,
-    arguments: [{ value: keys }, { value: replace }, { value: boxes }],
-    awaitPromise: true,
-  })
+  const typed = await actingOnPage(() =>
+    session.Runtime.callFunctionOn({
+      functionDeclaration: ENTER_TEXT_FN,
+      objectId: field,
+      arguments: [{ value: keys }, { value: replace }, { value: boxes }],
+      awaitPromise: true,
+    }),
+  )
   if (typed.exceptionDetails) throw new Error('the page broke off the filling.')
   if (!typed.result.objectId) return typed.result.value as EnterOutcome
   // The field held all of the text. Without an answer the page has left since.
