@@ -216,3 +216,88 @@ describe('a message or a selection outside a form', () => {
     expect(await t.click('d')).toBe('refused')
   })
 })
+
+describe('the same buy button on two products', () => {
+  const ORIGIN = 'https://shop.example'
+  /** Clicks "Buy now" on each page in turn, in one tab. */
+  async function buy(pages: Array<[path: string, body: string]>) {
+    const site = Object.fromEntries(
+      pages.map(([path, body]) => [
+        ORIGIN + path,
+        `<html><body>${body}</body></html>`,
+      ]),
+    )
+    const fake = createFakeBrowser(site)
+    const actionLedger = new MemoryActionLedger()
+    const page = fake.open(ORIGIN + pages[0]?.[0])
+    const ran: boolean[] = []
+    for (const [path] of pages) {
+      await fake.session.nav(page).goto(ORIGIN + path)
+      const before = fake.inputCalls.length
+      await executeTool(
+        act,
+        { page, diff: 'none', kind: 'click', ref: 'b' },
+        { session: fake.session, actionLedger },
+      )
+      ran.push(fake.inputCalls.length > before)
+    }
+    return ran
+  }
+  const button = '<button data-ref="b">Buy now</button>'
+  const form = (hidden = '') => `<form>${hidden}${button}</form>`
+  const product = (id: number) =>
+    form(`<input type="hidden" name="product" value="${id}">`)
+
+  it('buys each of them once, told apart by the address', async () => {
+    expect(
+      await buy([
+        ['/item?id=1', button],
+        ['/item?id=2', button],
+        ['/item?utm_source=mail&id=1', button],
+        ['/cartoons?id=1', button],
+        ['/cartoons?id=2', button],
+      ]),
+    ).toEqual([true, true, false, true, true])
+    expect(
+      await buy([
+        ['/products/shoes', form()],
+        ['/products/hat', form()],
+        ['/products/shoes?from=cart', form()],
+      ]),
+    ).toEqual([true, true, false])
+  })
+
+  it('buys each of them once, told apart by a hidden product number', async () => {
+    expect(
+      await buy([
+        ['/p/1', product(1)],
+        ['/p/2', product(2)],
+        ['/deals', product(1)],
+      ]),
+    ).toEqual([true, true, false])
+  })
+
+  it('does not take a new session or checkout number for a new product', async () => {
+    const token = (value: string) =>
+      form(`<input type="hidden" name="csrf" value="${value}">`)
+    expect(
+      await buy([
+        ['/deal?session=1', token('a')],
+        ['/deal?session=2', token('b')],
+      ]),
+    ).toEqual([true, false])
+    expect(
+      await buy([
+        ['/checkout?id=1', button],
+        ['/checkout?id=2', button],
+      ]),
+    ).toEqual([true, false])
+    const pay = button.replace('Buy now', 'Place order')
+    expect(
+      await buy([
+        ['/order?id=1', pay],
+        ['/order?id=2', pay],
+      ]),
+    ).toEqual([true, false])
+  })
+})
