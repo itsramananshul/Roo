@@ -1,7 +1,8 @@
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
 import { describeOtherEncoding } from './file-encoding'
+import { withoutLinks, writeWithoutLinks } from './no-links'
 import {
   detectLineEnding,
   normalizeToLF,
@@ -125,7 +126,7 @@ export function createEditTool(cwd: string): Tool {
           }
         }
         const resolved = await resolveWorkspacePath(cwd, params.path)
-        const bytes = await readFile(resolved)
+        const bytes = await readFile(resolved, { flag: withoutLinks('r') })
         const raw = bytes.toString('utf-8')
         // Reading turns each byte that is not UTF-8 into a replacement mark,
         // and writing would put those marks into the file for good.
@@ -173,7 +174,7 @@ export function createEditTool(cwd: string): Tool {
 
         let finalContent = replaceSpan(noBom, span, newNorm)
         if (hasBom) finalContent = `\uFEFF${finalContent}`
-        await writeFile(resolved, finalContent, 'utf-8')
+        await writeWithoutLinks(resolved, finalContent)
 
         const diff = generateDiff(params.old_string, params.new_string)
         return { text: `Applied edit to ${params.path}\n\n${diff}` }

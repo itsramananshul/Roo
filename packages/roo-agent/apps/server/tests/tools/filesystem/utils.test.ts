@@ -430,6 +430,36 @@ describe('filesystem path boundaries', () => {
     ).rejects.toThrow('outside the selected workspace')
   })
 
+  it('follows links to a missing file step by step', async () => {
+    const root = await realpath(tmpDir)
+    await mkdir(join(root, 'docs/deep'), { recursive: true })
+    // The ".." counts from docs/deep, where the link before it leads.
+    await symlink('docs/deep', join(root, 'short'))
+    await symlink('short/../second', join(root, 'first'))
+    await symlink(join(root, 'final.md'), join(root, 'docs/second'))
+
+    expect(await resolveWorkspaceWritePath(root, 'first')).toBe(
+      join(root, 'final.md'),
+    )
+  })
+
+  it('refuses a chain of links whose missing end is outside', async () => {
+    const root = await realpath(tmpDir)
+    const end = join(await realpath(outsideDir), 'new.txt')
+    await symlink('second', join(root, 'first'))
+    await symlink(end, join(root, 'second'))
+
+    await expect(resolveWorkspaceWritePath(root, 'first')).rejects.toThrow(
+      `Path is a link to ${end}, which is outside the selected workspace.`,
+    )
+  })
+
+  it('refuses links that lead in a circle', async () => {
+    await symlink('second', join(tmpDir, 'first'))
+    await symlink('first', join(tmpDir, 'second'))
+    await expect(resolveWorkspaceWritePath(tmpDir, 'first')).rejects.toThrow()
+  })
+
   it('accepts Roo tool output paths under the dedicated output directory', async () => {
     const outputDir = await getToolOutputDir()
     const outputPath = join(outputDir, 'snapshot.md')

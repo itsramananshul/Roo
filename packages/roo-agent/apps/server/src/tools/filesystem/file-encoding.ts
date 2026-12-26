@@ -5,6 +5,7 @@
  */
 import { isAscii, isUtf8 } from 'node:buffer'
 import { open, readFile, stat } from 'node:fs/promises'
+import { withoutLinks } from './no-links'
 
 const BYTE_ORDER_MARK = '\uFEFF'
 const GAP = '\uFFFD'
@@ -43,13 +44,15 @@ export interface EncodedText {
  * `content` as bytes to write or append to the file at `path`: in UTF-16 or
  * with a byte-order mark if the file has that, else in UTF-8. Throws when the
  * result would lose letters of the file; `shownPath` names it in the message.
+ * Links are refused as in no-links.ts, unless `followLinks` (full access).
  */
 export async function encodeForFile(
   path: string,
   content: string,
-  options: { append?: boolean; shownPath: string },
+  options: { append?: boolean; followLinks?: boolean; shownPath: string },
 ): Promise<EncodedText> {
-  const start = await readStart(path)
+  const flag = options.followLinks ? 'r' : withoutLinks('r')
+  const start = await readStart(path, flag)
   const utf16 = markedUtf16(start)
   if (options.append) {
     if (utf16) return encodeUtf16(content, utf16)
@@ -59,7 +62,11 @@ export async function encodeForFile(
       )
     }
     const bytes = Buffer.from(content, 'utf-8')
-    if (start.length > 0 && !isAscii(bytes) && !isUtf8(await readFile(path))) {
+    if (
+      start.length > 0 &&
+      !isAscii(bytes) &&
+      !isUtf8(await readFile(path, { flag }))
+    ) {
       throw new Error(
         `${options.shownPath} is not UTF-8 text, so nothing was written: accents and symbols added to it would be unreadable. Append plain letters only, or write a new file, which is saved as UTF-8.`,
       )
@@ -68,7 +75,7 @@ export async function encodeForFile(
   }
 
   if (content.includes(GAP) && start.length > 0) {
-    const old = await readFile(path)
+    const old = await readFile(path, { flag })
     if (!isIntact(old, utf16)) {
       throw new Error(
         `${options.shownPath} is ${describeOtherEncoding(old)}, and this content has "${GAP}" where its letters could not be read. Writing it would destroy them, so nothing was written. Write a new copy under another name instead, which is saved as UTF-8.`,
@@ -104,7 +111,10 @@ function isIntact(bytes: Uint8Array, utf16: Utf16 | null): boolean {
 }
 
 /** The first bytes of a file; none for a new or unreadable one. */
-async function readStart(path: string): Promise<Uint8Array> {
+async function readStart(
+  path: string,
+  flag: string | number,
+): Promise<Uint8Array> {
   const none = new Uint8Array()
   // Opening a pipe would wait for its other end.
   const isFile = await stat(path).then(
@@ -112,7 +122,7 @@ async function readStart(path: string): Promise<Uint8Array> {
     () => false,
   )
   if (!isFile) return none
-  const file = await open(path).catch(() => null)
+  const file = await open(path, flag).catch(() => null)
   if (!file) return none
   try {
     const { buffer, bytesRead } = await file.read(new Uint8Array(4), 0, 4, 0)

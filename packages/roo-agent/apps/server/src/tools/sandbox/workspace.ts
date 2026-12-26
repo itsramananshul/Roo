@@ -9,8 +9,7 @@
 
 import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
-import {
-  appendFile,
+import fs, {
   chmod,
   lstat,
   mkdir,
@@ -20,13 +19,14 @@ import {
   stat,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, parse, relative } from 'node:path'
+import { basename, dirname, join, parse, relative } from 'node:path'
 import { getDataDir } from '../../lib/data-dir'
 import { encodeForFile } from '../filesystem/file-encoding'
+import { makeFolderWithoutLinks, withoutLinks } from '../filesystem/no-links'
 import {
   assertStorableName,
   resolveWorkspacePathFromRoot,
-  resolveWorkspaceWritePath,
+  resolveWorkspaceWritePathFromRoot,
 } from '../filesystem/path-boundary'
 
 export const SANDBOX_DIR_NAME = 'sandbox'
@@ -55,8 +55,11 @@ export async function ensureSandboxWorkspace(
   if (!info.isDirectory() || info.isSymbolicLink()) {
     throw new Error('Sandbox workspace must be a real directory.')
   }
-  await chmod(path, SANDBOX_DIR_MODE)
-  return await realpath(path)
+  // The conversation's Python may delete this very folder and put a link in
+  // its place, even right after the check, but cannot touch the ones above.
+  if (process.platform === 'darwin') await fs.lchmod(path, SANDBOX_DIR_MODE)
+  else await chmod(path, SANDBOX_DIR_MODE)
+  return join(await realpath(dirname(path)), basename(path))
 }
 
 /** Overrides workspace-only path resolution (full access); see operations.ts. */
@@ -79,15 +82,21 @@ export async function sandboxWrite(
   }
   const resolved = resolvePath
     ? await resolvePath(root, path)
-    : await resolveWorkspaceWritePath(root, path)
+    : await resolveWorkspaceWritePathFromRoot(root, path)
   assertStorableName(parse(resolved).root, resolved)
-  await mkdir(dirname(resolved), { recursive: true })
+  // Full access may go anywhere, so there links are followed.
+  const followLinks = resolvePath !== undefined
+  if (followLinks) await mkdir(dirname(resolved), { recursive: true })
+  else await makeFolderWithoutLinks(dirname(resolved))
   const { bytes, note } = await encodeForFile(resolved, content, {
     append,
+    followLinks,
     shownPath: path,
   })
-  if (append) await appendFile(resolved, bytes)
-  else await writeFile(resolved, bytes)
+  const mode = append ? 'a' : 'w'
+  await writeFile(resolved, bytes, {
+    flag: followLinks ? mode : withoutLinks(mode),
+  })
   const shown = resolvePath ? resolved : relative(root, resolved) || path
   return `${append ? 'Appended' : 'Wrote'} ${bytes.byteLength} bytes to ${shown}${note}`
 }
