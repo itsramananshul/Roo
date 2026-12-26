@@ -97,6 +97,29 @@ const { scheduledJobRuns } = await import(
   '@/entrypoints/background/scheduledJobRuns'
 )
 
+/** Pauses or resumes a task the way the Scheduled tasks page does. */
+async function toggleJob(jobId: string, enabled: boolean): Promise<void> {
+  const { QueryClient, QueryClientProvider } = await import(
+    '@tanstack/react-query'
+  )
+  const { createElement } = await import('react')
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { useScheduledJobs, useScheduledJobsQuery } = await import(
+    '@/modules/schedules/schedules.hooks'
+  )
+  const client = new QueryClient()
+  await client.fetchQuery(useScheduledJobsQuery.getFetchOptions())
+  let toggle: ReturnType<typeof useScheduledJobs>['toggleJob'] | undefined
+  const Page = () => {
+    toggle = useScheduledJobs().toggleJob
+    return null
+  }
+  renderToStaticMarkup(
+    createElement(QueryClientProvider, { client }, createElement(Page)),
+  )
+  await toggle?.(jobId, enabled)
+}
+
 void createConversationPanelBroker().start()
 await scheduledJobRuns()
 
@@ -113,6 +136,8 @@ process.on(
     if (message.op === 'startup') {
       for (const listener of startupListeners) void listener()
     }
+    if (message.op === 'pause') await toggleJob(message.name ?? '', false)
+    if (message.op === 'resume') await toggleJob(message.name ?? '', true)
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications
     if (message.op === 'profileId') {

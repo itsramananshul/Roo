@@ -45,7 +45,7 @@ export const scheduledJobs = sqliteTable(
       .notNull()
       .default(true),
     /**
-     * The browser profile the job was last saved in. Its connected apps and
+     * The browser profile the job was last added, edited or switched on in. Its connected apps and
      * personalization are what the job was made with, so it runs there when
      * that profile is open. Null on jobs from before this was recorded.
      */
