@@ -7,6 +7,7 @@
 import { beforeEach, describe, expect, it } from 'bun:test'
 import {
   browserState,
+  connected,
   holdReply,
   mountSession,
   resetServer,
@@ -286,6 +287,167 @@ describe('the access mode of a chat', () => {
     expect(chat.session().accessMode).toBe('manual')
     expect(sentModes()).toEqual(['manual'])
     await chat.unmount()
+  })
+
+  describe('for someone who picked a stricter mode, then Full access again', () => {
+    /** Leaves the panel in a chat of his, as he finds it before a new one. */
+    async function pickedAndBack(strict: Mode) {
+      saveChat(A, 'full')
+      const panel = await openChat(A)
+      await panel.run((s) => s.setAccessMode(strict))
+      await panel.run((s) => s.setAccessMode('full'))
+      return panel
+    }
+
+    /** What the button says before, while and after a message is sent. */
+    async function sendWatched(
+      panel: Awaited<ReturnType<typeof mountSession>>,
+      text = 'hello',
+    ) {
+      const shown = [panel.session().accessMode]
+      onTurn = async () => {
+        shown.push(panel.session().accessMode)
+      }
+      await panel.run((s) => s.sendMessage({ text }))
+      await panel.settle()
+      return [...shown, panel.session().accessMode]
+    }
+
+    for (const strict of ['auto', 'manual'] as const) {
+      it(`sends a new conversation in the mode shown (${strict})`, async () => {
+        const panel = await pickedAndBack(strict)
+        await panel.run((s) => s.resetConversation())
+        await panel.settle()
+        expect(await sendWatched(panel)).toEqual(['full', 'full', 'full'])
+        expect(await sendWatched(panel, 'more')).toEqual([
+          'full',
+          'full',
+          'full',
+        ])
+        expect(sentModes()).toEqual(['full', 'full'])
+        await panel.unmount()
+      })
+
+      it(`sends the first message after a restart in the mode shown (${strict})`, async () => {
+        await (await pickedAndBack(strict)).unmount()
+        const panel = await mountSession()
+        expect(await sendWatched(panel)).toEqual(['full', 'full', 'full'])
+        expect(sentModes()).toEqual(['full'])
+        await panel.unmount()
+      })
+    }
+
+    it('sends the mode shown when the message follows the new conversation at once', async () => {
+      const panel = await pickedAndBack('manual')
+      await panel.run((s) => {
+        s.resetConversation()
+        panel.session().sendMessage({ text: 'hello' })
+      })
+      await panel.settle()
+      expect(sentModes()).toEqual(['full'])
+      expect(panel.session().accessMode).toBe('full')
+      await panel.unmount()
+    })
+
+    it('sends the mode shown when the server cannot be asked', async () => {
+      const panel = await pickedAndBack('manual')
+      await panel.run((s) => s.resetConversation())
+      refuseMode = true
+      expect(await sendWatched(panel)).toEqual(['full', 'full', 'full'])
+      expect(sentModes()).toEqual(['full'])
+      await panel.unmount()
+    })
+
+    it('sends Try again in a new chat in the mode shown', async () => {
+      const panel = await pickedAndBack('manual')
+      await panel.run((s) => s.resetConversation())
+      server.answer = () => ({ status: 500, error: 'broken' })
+      expect(await sendWatched(panel)).toEqual(['full', 'full', 'full'])
+      server.answer = () => 'ok'
+      await panel.run((s) => s.retryLastTurn())
+      expect(sentModes()).toEqual(['full', 'full'])
+      await panel.unmount()
+    })
+
+    it('runs "Up next" messages of a new chat in the mode shown', async () => {
+      const panel = await pickedAndBack('manual')
+      await panel.run((s) => s.resetConversation())
+      server.answer = () => holdReply()
+      expect(await sendWatched(panel)).toEqual(['full', 'full', 'full'])
+      await panel.run((s) => s.steerMessage({ text: 'and then' }))
+      expect(panel.session().accessMode).toBe('full')
+      // The server runs them in the mode it keeps for the chat.
+      expect(modes.get(panel.session().conversationId)).toBe('full')
+      await panel.unmount()
+    })
+
+    it('sends the mode shown in a second window', async () => {
+      const here = await pickedAndBack('manual')
+      const there = await mountSession()
+      expect(await sendWatched(there)).toEqual(['full', 'full', 'full'])
+      await here.run((s) => s.resetConversation())
+      expect(await sendWatched(here)).toEqual(['full', 'full', 'full'])
+      expect(sentModes()).toEqual(['full', 'full'])
+      await here.unmount()
+      await there.unmount()
+    })
+
+    it('sends the mode shown in the full-page chat', async () => {
+      await (await pickedAndBack('manual')).unmount()
+      // From the home page, which hands its mode over, and opened directly.
+      for (const initialAccessMode of ['full', undefined] as const) {
+        const chat = await mountSession({ origin: 'newtab', initialAccessMode })
+        expect(await sendWatched(chat)).toEqual(['full', 'full', 'full'])
+        await chat.unmount()
+      }
+      expect(sentModes()).toEqual(['full', 'full'])
+    })
+
+    it('sends a message that had to wait in the mode shown', async () => {
+      await (await pickedAndBack('manual')).unmount()
+      connected.loading = true
+      const panel = await mountSession()
+      await panel.run((s) => s.sendMessage({ text: 'hello' }))
+      expect(sentModes()).toEqual([])
+      connected.loading = false
+      // Any render reads the list that has loaded now.
+      await panel.run((s) => s.setMemoryEnabled(false))
+      await panel.settle()
+      expect(sentModes()).toEqual(['full'])
+      expect(panel.session().accessMode).toBe('full')
+      await panel.unmount()
+    })
+  })
+
+  it('keeps a mode picked in an empty chat when another is picked elsewhere', async () => {
+    const empty = await mountSession()
+    await empty.run((s) => s.setAccessMode('manual'))
+    saveChat(A, 'manual')
+    const other = await openChat(A)
+    await other.run((s) => s.setAccessMode('full'))
+    await empty.settle()
+    expect(empty.session().accessMode).toBe('manual')
+    await empty.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(sentModes()).toEqual(['manual'])
+    expect(empty.session().accessMode).toBe('manual')
+    await empty.unmount()
+    await other.unmount()
+  })
+
+  it('sends an empty chat without a pick in the mode it changes to', async () => {
+    saveChat(A, 'full')
+    const other = await openChat(A)
+    await other.run((s) => s.setAccessMode('manual'))
+    const empty = await mountSession()
+    expect(empty.session().accessMode).toBe('manual')
+    await other.run((s) => s.setAccessMode('full'))
+    await empty.settle()
+    expect(empty.session().accessMode).toBe('full')
+    await empty.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(sentModes()).toEqual(['full'])
+    expect(empty.session().accessMode).toBe('full')
+    await empty.unmount()
+    await other.unmount()
   })
 
   it('leaves nothing on disk in incognito', async () => {
