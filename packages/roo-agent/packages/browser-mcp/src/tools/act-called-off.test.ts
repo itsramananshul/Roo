@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { act } from './act'
+import { ACCESS_MODE_CHANGED_CODE } from './act-commit-guard'
 import { MemoryActionLedger } from './action-ledger'
 import { createFakeBrowser } from './fake-browser.test-support'
 import { executeTool, type ToolContext } from './framework'
@@ -79,9 +80,31 @@ describe('an order that waits for its note', () => {
     expect(t.clicks()).toBe(1)
   })
 
+  it('asks when the access mode became stricter meanwhile', async () => {
+    const t = setup()
+    let stricter: string | undefined
+    const stricterAccessMode = () => stricter
+    const order = t.order({ fullAccess: true, stricterAccessMode })
+    await t.waiting
+    stricter = 'manual'
+    t.write()
+    const result = await order
+    expect(result.isError).toBe(true)
+    expect(result.structuredContent).toMatchObject({
+      code: ACCESS_MODE_CHANGED_CODE,
+      label: 'Place order',
+    })
+    expect(JSON.stringify(result.content)).toContain('ask_user')
+    expect(t.clicks()).toBe(0)
+    expect(t.ledger.entries()).toEqual([])
+    // Once the user said yes, the same click goes through.
+    expect((await t.order({ fullAccess: false })).isError).toBeFalsy()
+    expect(t.clicks()).toBe(1)
+  })
+
   it('is placed when nothing changed', async () => {
     const t = setup()
-    const order = t.order()
+    const order = t.order({ stricterAccessMode: () => undefined })
     await t.waiting
     t.write()
     expect((await order).isError).toBeFalsy()

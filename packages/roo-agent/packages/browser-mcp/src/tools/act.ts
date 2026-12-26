@@ -6,6 +6,7 @@ import { type ActUiOutcome, runWithBrowserUi } from './act-browser-ui'
 import {
   probeCommitTarget,
   runLedgered,
+  stricterModeRefusal,
   tabClosedRefusal,
 } from './act-commit-guard'
 import { fieldReadback } from './act-field-readback'
@@ -190,10 +191,15 @@ async function actOnPage(
         attended: ctx.attended,
         fullAccess: ctx.fullAccess,
         signal: ctx.signal,
-        calledOff: async () =>
-          (await ctx.session.pages.refresh(args.page))
-            ? undefined
-            : tabClosedRefusal(args.kind, commit),
+        calledOff: async () => {
+          if (!(await ctx.session.pages.refresh(args.page))) {
+            return tabClosedRefusal(args.kind, commit)
+          }
+          const mode = ctx.stricterAccessMode?.()
+          return mode
+            ? stricterModeRefusal(args.kind, commit, mode, ctx.attended)
+            : undefined
+        },
       },
       async (lastLook) => {
         const value = await perform(lastLook)
