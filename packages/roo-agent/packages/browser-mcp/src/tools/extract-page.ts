@@ -88,26 +88,34 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return clip(element.getAttribute(attr) ?? '')
   }
 
+  const isCell = (element: Element) =>
+    element.tagName === 'TD' || element.tagName === 'TH'
+  const cellsOf = (tr: Element) => Array.from(tr.children).filter(isCell)
+
   /** Expands colspan/rowspan into a rectangular grid so columns line up. */
-  const gridFromRows = (rows: Element[][]): string[][] => {
-    const grid: string[][] = []
-    const pending: Array<{ text: string; left: number } | undefined> = []
+  const gridFromRows = <T>(
+    rows: Element[][],
+    read: (cell: Element) => T,
+    empty: T,
+  ): T[][] => {
+    const grid: T[][] = []
+    const pending: Array<{ value: T; left: number } | undefined> = []
     rows.forEach((cells, rowIndex) => {
-      const row: string[] = []
+      const row: T[] = []
       grid[rowIndex] = row
       let column = 0
       const fillPending = () => {
         while (pending[column] && (pending[column]?.left ?? 0) > 0) {
           const span = pending[column]
           if (!span) break
-          row[column] = span.text
+          row[column] = span.value
           span.left -= 1
           column += 1
         }
       }
       for (const cell of cells) {
         fillPending()
-        const text = textOf(cell)
+        const value = read(cell)
         const colspan = Math.min(
           Math.max(Number(cell.getAttribute('colspan')) || 1, 1),
           100,
@@ -117,15 +125,15 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
           1000,
         )
         for (let offset = 0; offset < colspan; offset++) {
-          row[column] = text
+          row[column] = value
           pending[column] =
-            rowspan > 1 ? { text, left: rowspan - 1 } : undefined
+            rowspan > 1 ? { value, left: rowspan - 1 } : undefined
           column += 1
         }
       }
       fillPending()
       for (let index = 0; index < row.length; index++) {
-        if (row[index] === undefined) row[index] = ''
+        if (row[index] === undefined) row[index] = empty
       }
     })
     return grid
@@ -183,11 +191,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
     if (trs.length === 0) return undefined
     const grid = gridFromRows(
-      trs.map(({ tr }) =>
-        Array.from(tr.children).filter(
-          (cell) => cell.tagName === 'TD' || cell.tagName === 'TH',
-        ),
-      ),
+      trs.map(({ tr }) => cellsOf(tr)),
+      textOf,
+      '',
     )
     let headerCount = trs.filter(({ inHead }) => inHead).length
     if (headerCount === 0) {
@@ -323,6 +329,32 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const [tag, ...classes] = signature.split('.')
     return [tag, ...classes.map(escapeIdent)].join('.')
   }
+  const cellColumns = new Map<Element, number>()
+  /** The column a table cell starts in, from 1, counting merged cells. */
+  const columnOf = (cell: Element): number => {
+    if (!cellColumns.has(cell)) {
+      const rows = Array.from(cell.parentElement?.parentElement?.children ?? [])
+      const grid = gridFromRows<Element | undefined>(
+        rows.filter((row) => row.tagName === 'TR').map(cellsOf),
+        (each) => each,
+        undefined,
+      )
+      for (const row of grid) {
+        row.forEach((each, index) => {
+          if (each && !cellColumns.has(each)) cellColumns.set(each, index + 1)
+        })
+      }
+    }
+    return cellColumns.get(cell) ?? 1
+  }
+  /**
+   * One step from an item down to a value. What a table cell means is told by
+   * its column, not by its class, which often only marks a value (up, down).
+   */
+  const stepTo = (child: Element): string =>
+    isCell(child)
+      ? `:nth-child(${columnOf(child)} of td, th)`
+      : selectorForSignature(signatureOf(child))
   const cssPath = (element: Element): string => {
     const parts: string[] = []
     let current: Element | null = element
@@ -361,10 +393,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     attr?: string
     label: string
     value: string
+    /** The table column it is in, when the item is a table row. */
+    column?: number
   }
 
   const leavesOf = (item: Element): Leaf[] => {
     const leaves: Leaf[] = []
+    let column: number | undefined
     const seen = new Map<string, number>()
     const add = (leaf: Omit<Leaf, 'key'>) => {
       const base = `${leaf.selector}@${leaf.attr ?? 'text'}`
@@ -373,7 +408,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       // Repeated identical paths inside one item (two <span>s) cannot be
       // re-selected with querySelector, so only the first is a column.
       if (count > 1) return
-      leaves.push({ ...leaf, key: base })
+      leaves.push({ ...leaf, key: base, ...(column && { column }) })
     }
     /** Text, link and image values a single element contributes. */
     const valuesOf = (child: Element, selector: string, label: string) => {
@@ -400,7 +435,8 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       for (const child of Array.from(element.children)) {
         if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
         if (child.getAttribute('aria-hidden') === 'true') continue
-        const childPath = [...path, selectorForSignature(signatureOf(child))]
+        if (element === item && isCell(child)) column = columnOf(child)
+        const childPath = [...path, stepTo(child)]
         const label =
           Array.from(child.classList)[0] || child.tagName.toLowerCase()
         const text = valuesOf(child, childPath.join(' > '), label)
@@ -473,7 +509,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return best
   }
 
-  /** Columns are leaf paths present in at least 40% of items, in first-seen order. */
+  /** Columns are leaf paths present in at least 40% of items, in table or first-seen order. */
   const recordsFromGroup = (group: ItemGroup): ExtractedDataset => {
     const perItem = group.items.map(leavesOf)
     const counts = new Map<string, number>()
@@ -482,9 +518,11 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       counts.set(leaf.key, (counts.get(leaf.key) ?? 0) + 1)
       if (!firstLeaf.has(leaf.key)) firstLeaf.set(leaf.key, leaf)
     }
+    const tableColumn = (key: string) => firstLeaf.get(key)?.column ?? 0
     const threshold = Math.max(2, Math.ceil(group.items.length * 0.4))
     const keys = [...firstLeaf.keys()]
       .filter((key) => (counts.get(key) ?? 0) >= threshold)
+      .sort((a, b) => tableColumn(a) - tableColumn(b))
       .slice(0, MAX_AUTO_COLUMNS)
     const usedNames = new Map<string, number>()
     const fields: Record<string, ExtractFieldSpec> = {}
