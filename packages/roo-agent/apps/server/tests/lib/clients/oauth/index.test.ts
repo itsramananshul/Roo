@@ -156,6 +156,62 @@ describe('OAuth client setup', () => {
     },
   )
 
+  describe('when the sign-in changes while an old one is being renewed', () => {
+    const refused = () =>
+      Response.json({ error: 'invalid_grant' }, { status: 400 })
+    const renewed = () =>
+      Response.json({
+        access_token: 'renewed-old-access',
+        refresh_token: 'renewed-old-refresh',
+        expires_in: 3600,
+      })
+
+    /** Starts a renewal, runs `change` before the answer, then answers. */
+    async function renewDuring(answer: Response, change: () => void) {
+      let respond: (response: Response) => void = () => {}
+      const fetchSpy = spyOn(globalThis, 'fetch').mockReturnValue(
+        new Promise<Response>((resolve) => {
+          respond = resolve
+        }) as never,
+      )
+      try {
+        const renewal = getOAuthTokenManager()?.refreshIfExpired('qwen-code')
+        change()
+        respond(answer)
+        return await renewal
+      } finally {
+        fetchSpy.mockRestore()
+      }
+    }
+
+    it.each([
+      ['refused', refused],
+      ['accepted', renewed],
+    ])('keeps a newer sign-in when the renewal is %s', async (_, answer) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const tokens = await renewDuring(answer(), () =>
+        manager.storeTokens('qwen-code', {
+          accessToken: 'new-access',
+          refreshToken: 'new-refresh',
+          expiresIn: 3600,
+        }),
+      )
+      expect(tokens?.accessToken).toBe('new-access')
+      expect(manager.getTokens('qwen-code')?.refreshToken).toBe('new-refresh')
+    })
+
+    it('stays disconnected when the renewal is accepted', async () => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const tokens = await renewDuring(renewed(), () =>
+        manager.deleteTokens('qwen-code'),
+      )
+      expect(tokens).toBeNull()
+      expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+    })
+  })
+
   it('stops and clears the current process token manager', () => {
     const handle = initializeTestDb()
     const firstManager = initializeOAuth(handle.db, 'roo-1')
