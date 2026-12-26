@@ -170,6 +170,20 @@ describe('pdf_form', () => {
     expect(text).toContain('"locked" is read-only')
   })
 
+  it('refuses a checkbox value it does not understand instead of unticking', async () => {
+    const fill = (agree: string) =>
+      executeTool(
+        pdf_form,
+        { action: 'fill', path: formPath, values: { agree } },
+        { session },
+      )
+    const unclear = await fill('I agree')
+    expect(unclear.isError).toBe(true)
+    expect(textOf(unclear)).toContain('use true or false')
+    expect((await fill('Yes')).isError).toBeFalsy()
+    expect((await fill('Off')).isError).toBeFalsy()
+  })
+
   it('rejects relative paths and non-PDF files', async () => {
     const relative = await executeTool(
       pdf_form,
