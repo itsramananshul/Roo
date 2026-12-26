@@ -65,6 +65,40 @@ describe('a damaged config', () => {
     }
   })
 
+  test.each([
+    ['a value', 'a: 1\nb: *FAKEKEY\n', 2],
+    ['a merge', 'a: 1\nb: 2\nc:\n  <<: *FAKEKEY\n', 4],
+    ['a name set further down', 'a: *FAKEKEY\nb: &FAKEKEY 1\n', 1],
+  ])(
+    'YAML with an unknown *name as %s is refused without quoting it',
+    async (_, text, line) => {
+      const { configPath, failures } = await failuresOn(
+        'goose',
+        'config.yaml',
+        text,
+      )
+      for (const failure of failures) {
+        expect(failure).toBeInstanceOf(ConfigDamagedError)
+        const { message, stack } = failure as Error
+        expect(message).toContain(`${configPath} is damaged at line ${line}`)
+        expect(`${message}${stack}`).not.toContain('FAKEKEY')
+      }
+    },
+  )
+
+  test('YAML with a known *name is not damaged', async () => {
+    const configPath = join(root, 'config.yaml')
+    await writeFile(configPath, 'a: &x\n  k: 1\nb:\n  <<: *x\nc: *x\n')
+    await bind(join(root, 'workspace')).link({
+      server: SERVER,
+      agent: 'goose',
+      configPath,
+    })
+    const after = await readFile(configPath, 'utf8')
+    expect(after).toContain('<<: *x')
+    expect(after).toContain(SERVER.spec.url)
+  })
+
   const cutOff = '{\n  "mcpServers": {\n    "roo": {},\n    "o": {"k": "FAKEKEY'
   test.each([
     ['cut off inside a value', cutOff, 4],
