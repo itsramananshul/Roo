@@ -1,4 +1,5 @@
 import { errorResult, type ToolResult } from '@roo/browser-mcp/tools/framework'
+import { runsOwnScript } from '@roo/browser-mcp/tools/tab-guard'
 import type { BrowserToolGuard } from '../browser-tool-dispatch'
 
 /** Enforces read-only mode even if a caller invokes a registered tool directly. */
@@ -17,6 +18,11 @@ export function guardReadOnlyCall(
   args: Record<string, unknown>,
 ): ToolResult | null {
   if (!readOnly) return null
+  if (runsOwnScript(toolName, args)) {
+    return errorResult(
+      `${toolName}: action="${args.action}" is unavailable in read-only mode, because it runs a script in the page.`,
+    )
+  }
   if (toolName !== 'tabs') {
     return annotations?.readOnlyHint
       ? null

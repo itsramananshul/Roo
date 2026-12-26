@@ -110,7 +110,7 @@ Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It
 
 | Tool | What it does | Access |
 |---|---|---|
-| `console` | Read a page's console messages, uncaught exceptions and browser log entries. Add logpoints (log an expression at a source line, source maps honoured) without pausing the page. | Read-only |
+| `console` | Read a page's console messages, uncaught exceptions and browser log entries. Add logpoints (log an expression at a source line, source maps honoured) without pausing the page. | Read-only, except adding a logpoint |
 | `network` | Capture a page's network requests, read response bodies, or export a HAR file. Authorization and cookie headers are always redacted. | Read-only |
 | `network_route` | Block, stub (fulfil) or rewrite the headers of matching requests in one page, take the page offline and back, or replay a captured same-origin request from the page with your cookies. | Changes state |
 | `performance` | Record a performance trace (reload or around actions) and get FCP, LCP, CLS, long tasks with total blocking time and render-blocking requests; the full trace opens in DevTools. `audit` runs Lighthouse-style accessibility and SEO checks (alt text, names, labels, contrast, headings, zoom, title, description, robots, canonical, structured data). | Changes state |
