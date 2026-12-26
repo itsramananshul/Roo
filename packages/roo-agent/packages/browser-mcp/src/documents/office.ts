@@ -13,12 +13,17 @@
  */
 
 import JSZip from 'jszip'
-import { decodeXmlEntities, normalizeWhitespace } from './text'
+import { layOutTables, normalizeTables } from './tables'
+import { decodeXmlEntities } from './text'
+import { type DateStyles, dateText, parseDateStyles } from './xlsx-dates'
+import { formulaReader } from './xlsx-formulas'
 
 export interface OfficeText {
   text: string
   /** Slides for PPTX, sheets for XLSX; undefined for DOCX. */
   parts?: number
+  /** Formulas that stand in the text of an XLSX because the file has no result for them. */
+  formulas?: ReadonlySet<string>
 }
 
 export async function extractDocx(bytes: Uint8Array): Promise<OfficeText> {
@@ -37,7 +42,7 @@ export async function extractPptx(bytes: Uint8Array): Promise<OfficeText> {
   for (const [index, path] of slides.entries()) {
     const xml = await zip.file(path)?.async('string')
     if (!xml) continue
-    const text = drawingXmlToText(xml)
+    const text = markupToText(xml)
     parts.push(`--- Slide ${index + 1} ---\n${text}`)
   }
   return { text: parts.join('\n\n'), parts: slides.length }
@@ -47,16 +52,25 @@ export async function extractXlsx(bytes: Uint8Array): Promise<OfficeText> {
   const zip = await JSZip.loadAsync(bytes)
   const sharedXml = await zip.file('xl/sharedStrings.xml')?.async('string')
   const sharedStrings = sharedXml ? parseSharedStrings(sharedXml) : []
+  const dates = parseDateStyles(
+    await zip.file('xl/styles.xml')?.async('string'),
+    await zip.file('xl/workbook.xml')?.async('string'),
+  )
   const sheets = await listSheets(zip)
   const parts: string[] = []
+  const formulas = new Set<string>()
   for (const sheet of sheets) {
     const xml = await zip.file(sheet.path)?.async('string')
     if (!xml) continue
-    const rows = parseWorksheet(xml, sharedStrings)
+    const rows = parseWorksheet(xml, sharedStrings, dates, formulas)
     const csv = rows.map((row) => row.map(csvCell).join(',')).join('\n')
     parts.push(`--- Sheet: ${sheet.name} ---\n${csv}`)
   }
-  return { text: parts.join('\n\n'), parts: sheets.length }
+  return {
+    text: parts.join('\n\n'),
+    parts: sheets.length,
+    ...(formulas.size > 0 && { formulas }),
+  }
 }
 
 function trailingNumber(path: string): number {
@@ -130,10 +144,17 @@ const MAX_COLUMNS = 200
 
 /**
  * Rows of cell text. Cells are placed by their `r` reference so sparse rows
- * keep their columns aligned; formulas contribute their cached value.
+ * keep their columns aligned; formulas contribute their cached value, or
+ * themselves when the file has none (those are added to `formulas`).
  */
-function parseWorksheet(xml: string, sharedStrings: string[]): string[][] {
+function parseWorksheet(
+  xml: string,
+  sharedStrings: string[],
+  dates: DateStyles,
+  formulas: Set<string>,
+): string[][] {
   const rows: string[][] = []
+  const readFormula = formulaReader()
   for (const row of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const cells: string[] = []
     let nextColumn = 0
@@ -148,56 +169,94 @@ function parseWorksheet(xml: string, sharedStrings: string[]): string[][] {
       nextColumn = position + 1
       if (position >= MAX_COLUMNS) continue
       while (cells.length < position) cells.push('')
-      cells[position] = cellValue(attributes, body, sharedStrings)
+      const formula = readFormula(body, reference)
+      if (formula && !hasResult(attributes, body)) {
+        cells[position] = formula
+        formulas.add(formula)
+      } else {
+        cells[position] = cellValue(attributes, body, sharedStrings, dates)
+      }
     }
     if (cells.some((value) => value.trim().length > 0)) rows.push(cells)
   }
   return rows
 }
 
-/** Display text of one `<c>` cell: shared string, inline string, boolean or raw value. */
+/**
+ * Whether a formula cell holds its result. Some programs write an empty value
+ * for a formula nobody has calculated yet; only a text result can be empty.
+ */
+function hasResult(attributes: string, body: string): boolean {
+  if (/<v>[^<]*\S[^<]*<\/v>/.test(body)) return true
+  return /\bt="str"/.test(attributes) && /<v\s*\/>|<v>/.test(body)
+}
+
+/**
+ * Display text of one `<c>` cell: shared string, inline string, boolean, date
+ * or raw value.
+ */
 function cellValue(
   attributes: string,
   body: string,
   sharedStrings: readonly string[],
+  dates: DateStyles,
 ): string {
   const type = /\bt="([^"]*)"/.exec(attributes)?.[1]
   const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1]
   if (type === 's') return sharedStrings[Number(raw ?? -1)] ?? ''
   if (type === 'inlineStr') return runText(body)
   if (type === 'b') return raw === '1' ? 'TRUE' : raw === '0' ? 'FALSE' : ''
-  return decodeXmlEntities(raw ?? '')
+  if (raw === undefined) return ''
+  if (type === undefined || type === 'n') {
+    const style = Number(/\bs="(\d+)"/.exec(attributes)?.[1] ?? 0)
+    const date = dateText(raw, style, dates)
+    if (date !== undefined) return date
+  }
+  return decodeXmlEntities(raw)
 }
 
 function csvCell(value: string): string {
   return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
 }
 
-/** WordprocessingML to text: paragraphs become lines, table cells tab-separated. */
+/** WordprocessingML to text. */
 function wordXmlToText(xml: string): string {
-  const text = xml
-    .replace(/<w:tab\b[^>]*\/>/g, '\t')
-    .replace(/<w:(?:br|cr)\b[^>]*\/>/g, '\n')
-    .replace(/<\/w:p>/g, '\n')
-    .replace(/<\/w:tc>/g, '\t')
-    .replace(/<\/w:tr>/g, '\n')
-    .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(
-    decodeXmlEntities(text)
-      .split('\n')
-      .map((line) => line.replace(/\t+$/, ''))
-      .join('\n'),
+  return markupToText(
+    xml
+      .replace(/<w:instrText\b[\s\S]*?<\/w:instrText>/g, '')
+      // Where a paragraph has its tab stops, not a tab in its text.
+      .replace(/<w:tabs>[\s\S]*?<\/w:tabs>/g, '')
+      .replace(/<w:tab\b[^>]*\/>/g, '\t')
+      .replace(/<w:cr\b[^>]*\/>/g, '\n')
+      .replace(
+        /<w:tc\b[^>]*>(?:\s*(?:<w:tcPr\s*\/>|<w:tcPr\b[^>]*>([\s\S]*?)<\/w:tcPr>))?/g,
+        (_cell, properties = '') => {
+          const span = /<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(properties)?.[1]
+          return `<td colspan="${span ?? 1}">`
+        },
+      ),
   )
 }
 
-/** DrawingML (slides) to text: each `<a:p>` becomes a line. */
-function drawingXmlToText(xml: string): string {
-  const text = xml
-    .replace(/<a:br\b[^>]*\/>/g, '\n')
-    .replace(/<\/a:p>/g, '\n')
-    .replace(/<\/a:tc>/g, '\t')
-    .replace(/<\/a:tr>/g, '\n')
-    .replace(/<[^>]+>/g, '')
-  return normalizeWhitespace(decodeXmlEntities(text))
+/**
+ * The text of the markup that Word (`w:`) and slides (`a:`) lay out alike: a
+ * line for each paragraph and table row, an empty line after a table. A cell
+ * that belongs to a merged one is there, but empty.
+ */
+function markupToText(xml: string): string {
+  return normalizeTables(
+    decodeXmlEntities(
+      layOutTables(
+        xml
+          .replace(/<(\/?)[wa]:tbl(?=[\s>])[^>]*>/g, '<$1table>')
+          .replace(/<(\/?)[wa]:tr(?=[\s>])[^>]*>/g, '<$1tr>')
+          .replace(/<(\/?)[wa]:tc(?=[\s>])[^>]*>/g, '<$1td>'),
+        (part) =>
+          part
+            .replace(/<[wa]:br\b[^>]*\/>/g, '\n')
+            .replace(/<[wa]:p\b[^>]*\/>|<\/[wa]:p>/g, '\n')
+            .replace(/<[^>]+>/g, ''),
+      ),
+    ),
+  )
 }

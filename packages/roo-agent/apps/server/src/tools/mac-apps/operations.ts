@@ -193,8 +193,14 @@ export interface MacAppsContext {
   signal?: AbortSignal
   /** The user's latest request text (for destructive consent). */
   userRequest: () => string
-  /** Asks the user to approve; undefined when no approval channel exists. */
-  requestApproval?: (question: string, signal?: AbortSignal) => Promise<boolean>
+  /**
+   * Asks the user to approve; undefined when no approval channel exists.
+   * `{ handBack }` is neither yes nor no: do nothing and tell the agent this.
+   */
+  requestApproval?: (
+    question: string,
+    signal?: AbortSignal,
+  ) => Promise<boolean | { handBack: string }>
   /** Test seams. */
   run?: ScriptRunner
   session?: MacAppsSession
@@ -503,6 +509,8 @@ export async function runMacApps(
         `Allow Roo to use ${JSON.stringify(label)} in ${appName}? It may permanently ${kind === 'empty-trash' ? 'empty the Trash' : kind}.`,
         ctx.signal,
       )
+      if (typeof approved === 'object')
+        return { ok: false, result: ok(approved.handBack) }
       if (approved)
         return { ok: true, note: ' (destructive; approved by the user)' }
       return {
@@ -757,10 +765,20 @@ function actFailure(
   if (value.error === 'stale') return staleText(ref, value)
   if (value.refused === 'secure') return SECURE_FIELD_MESSAGE
   if (value.error === 'ax') {
-    return `Could not ${args.action} ${what}: ${axErrorText(value.code)}. Nothing was done.`
+    // -25200 and -25204 do not say whether the app acted on it.
+    const unsure = value.code === -25200 || value.code === -25204
+    return `Could not ${args.action} ${what}: ${axErrorText(value.code)}. ${unsure ? 'Call tree to check whether it had an effect.' : 'Nothing was done.'}`
   }
   if (value.error === 'no-frame') {
     return `${what} has no on-screen frame to ${args.action}. Nothing was done.`
+  }
+  if (value.error === 'covered') {
+    const at = value.at as { x: number; y: number }
+    const app = value.app as AppEntry | null | undefined
+    const onTop = value.now
+      ? `${app && blockedApp(app) ? app.name : hitDescription(value.now as RawAxNode, app)} is at ${at.x},${at.y} instead`
+      : `${at.x},${at.y} is off screen`
+    return `Could not ${args.action} ${what}: ${onTop}. The element is scrolled out of view or covered. Nothing was clicked; scroll it into view or move what covers it, then call tree again.`
   }
   if (value.error === 'no-option' || value.error === 'disabled') {
     const options = Array.isArray(value.options)
@@ -797,7 +815,11 @@ async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
   if (!out.ok) return fail(failureText(out))
   const failure = actFailure(kit, args.ref, target, out.value)
   if (failure) return fail(failure)
-  return ok(describeAct(args, args.ref, target, out.value) + allowed.note)
+  return ok(
+    describeAct(args, args.ref, target, out.value) +
+      allowed.note +
+      unansweredNote(out.value),
+  )
 }
 
 type KeySpec = { code?: number; char?: string; modifiers: string[] }
@@ -948,7 +970,9 @@ async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
     )
   if (typeof value.error === 'string')
     return fail(`mac_apps menu failed: ${value.error}.`)
-  return ok(`Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}.`)
+  return ok(
+    `Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}${unansweredNote(value)}.`,
+  )
 }
 
 /** Longest a single wait_for call watches before handing back to the agent. */
@@ -1031,6 +1055,13 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
   }
 }
 
+/** For a press the app received but did not answer in time. */
+function unansweredNote(value: Record<string, unknown>): string {
+  return value.unanswered === true
+    ? ' (the app has not answered yet, often because this opened a dialog; call tree to check before doing it again)'
+    : ''
+}
+
 function describeAct(
   args: MacAppsInput,
   ref: string,
@@ -1045,7 +1076,7 @@ function describeAct(
     case 'click':
       return args.action === 'press'
         ? `Pressed ${what}: it has no AXPress, so clicked its centre at ${at?.x},${at?.y}`
-        : `Clicked ${what} at ${at?.x},${at?.y}${args.clicks && args.clicks > 1 ? ` (${args.clicks} clicks)` : ''}${args.button === 'right' ? ' (right button)' : ''}`
+        : `Clicked ${what} at ${at?.x},${at?.y}${args.clicks && args.clicks > 1 ? ` (${args.clicks} clicks)` : ''}${args.button === 'right' ? ' (right button)' : ''}${value.frontmost === false ? ` (${target.appName} did not come to the front; check that it worked)` : ''}`
     case 'set_value': {
       const after = typeof value.after === 'string' ? value.after : null
       return `Set ${what} to ${JSON.stringify((args.text ?? '').slice(0, 80))}${after !== null && after !== args.text ? ` (the field now reads ${JSON.stringify(after.slice(0, 80))})` : ''}`
@@ -1339,6 +1370,9 @@ async function screenshot(
     if (!original) {
       return fail('screencapture wrote no image. Nothing was captured.')
     }
+    // sips -Z also enlarges, and then the reported size would be wrong.
+    const longEdge = Math.max(original.width, original.height)
+    const shrink = longEdge > MAX_SHOT_EDGE
     const resized = await exec(
       '/usr/bin/sips',
       [
@@ -1348,8 +1382,7 @@ async function screenshot(
         '-s',
         'formatOptions',
         '80',
-        '-Z',
-        String(MAX_SHOT_EDGE),
+        ...(shrink ? ['-Z', String(MAX_SHOT_EDGE)] : []),
         png,
         '--out',
         jpg,
@@ -1362,8 +1395,7 @@ async function screenshot(
       )
     }
     await chmod(jpg, 0o600)
-    const longEdge = Math.max(original.width, original.height)
-    const factor = longEdge > MAX_SHOT_EDGE ? MAX_SHOT_EDGE / longEdge : 1
+    const factor = shrink ? MAX_SHOT_EDGE / longEdge : 1
     const width = Math.round(original.width * factor)
     const height = Math.round(original.height * factor)
     const bounds = shot.bounds.w

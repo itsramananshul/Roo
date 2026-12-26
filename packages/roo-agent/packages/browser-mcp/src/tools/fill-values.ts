@@ -19,9 +19,11 @@ import {
   normalizeLabel,
   parseBoolean,
   resolveCountry,
+  resolveNationality,
   resolveRegion,
 } from './fill-concepts'
 import { type NumberHints, readNumber } from './fill-numbers'
+import { phoneVariants } from './fill-phones'
 
 export type DateOrder = 'dmy' | 'mdy' | 'ymd'
 
@@ -84,6 +86,24 @@ function expandYear(raw: string): number {
   return value < 30 ? 2000 + value : 1900 + value
 }
 
+/** "3:30 PM", "9 p.m.", "3:30:00 PM", and the start of "3:30 - 4:30 PM". */
+const HALF_DAY_TIME =
+  /(?<!\d)(\d{1,2})(?:[:.](\d{2}))?(?::\d{2}(?:\.\d+)?)?(?:\s*(?:[-–—]|to)\s*(\d{1,2})(?:[:.]\d{2})?)?\s*([ap])\.?\s?m\b/i
+
+/** The first time of day in what follows a date, as "HH:MM". */
+function timeOf(rest = ''): string | undefined {
+  const plain = /(\d{1,2}):(\d{2})/.exec(rest)
+  const half = HALF_DAY_TIME.exec(rest)
+  const hour = Number(half?.[1])
+  if (half && hour <= 12 && !(plain && plain.index < half.index)) {
+    let afternoon = half[4].toLowerCase() === 'p'
+    // "11:30 - 1 PM" starts in the morning.
+    if (half[3] && Number(half[3]) % 12 < hour % 12) afternoon = !afternoon
+    return `${pad((hour % 12) + (afternoon ? 12 : 0))}:${half[2] ?? '00'}`
+  }
+  return plain ? `${plain[1].padStart(2, '0')}:${plain[2]}` : undefined
+}
+
 /**
  * Parses the common written date shapes. Numeric day/month order is decided
  * by a value over 12, a "." separator (European convention), or `order`;
@@ -94,11 +114,6 @@ export function parseDate(
   order?: DateOrder,
 ): ParsedDate | undefined {
   const text = raw.trim()
-  const timeOf = (rest: string | undefined) => {
-    const match = /(\d{1,2}):(\d{2})/.exec(rest ?? '')
-    return match ? `${match[1].padStart(2, '0')}:${match[2]}` : undefined
-  }
-
   const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ,]+(.*))?$/.exec(text)
   if (iso) {
     const date = validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))
@@ -234,14 +249,6 @@ function patternAccepts(pattern: string | undefined, value: string): boolean {
   }
 }
 
-/** Phone variants from most to least faithful; the first a pattern accepts wins. */
-function phoneVariants(value: string): string[] {
-  const trimmed = value.trim()
-  const compact = trimmed.replace(/[\s().-]/g, '')
-  const digits = trimmed.replace(/\D/g, '')
-  return [...new Set([trimmed, compact, digits])]
-}
-
 /**
  * Adapts a text value for a text-like control: date/number/tel/email inputs
  * get their canonical forms, patterns and maxlength are respected by trying
@@ -263,8 +270,12 @@ export function adaptTextValue(
   }
   if (type === 'number' || type === 'range') {
     // The dashes and spaces of a phone number are not signs or separators.
-    if (concept === 'tel' && /\d/.test(value))
-      return { value: value.replace(/\D/g, ''), confidence: 0.9 }
+    if ((concept === 'tel' || concept === 'fax') && /\d/.test(value)) {
+      const digits = phoneVariants(value).find((text) => /^\d+$/.test(text))
+      return digits
+        ? { value: digits, confidence: 0.9 }
+        : { value, confidence: 0, error: `"${value}" is not one phone number` }
+    }
     const read = readNumber(value, {
       ...numbers,
       min: field.min,
@@ -283,7 +294,8 @@ export function adaptTextValue(
   // A text area shows line breaks, so the paragraphs of a letter stay.
   const text =
     field.kind === 'textarea' ? raw.replace(/\r\n?/g, '\n').trim() : value
-  return adaptConstrained(text, type === 'tel' || concept === 'tel', field)
+  const phone = type === 'tel' || concept === 'tel' || concept === 'fax'
+  return adaptConstrained(text, phone, field)
 }
 
 const DATE_INPUTS = new Set(['date', 'month', 'datetime-local'])
@@ -441,7 +453,7 @@ export function matchOption(
   }
 
   if (concept === 'country' || concept === 'nationality') {
-    const hit = aliasMatch(resolveCountry, 'country name/code')
+    const hit = aliasMatch(resolveNationality, 'country name/code')
     if (hit) return hit
   }
   if (concept === 'address-level1') {
@@ -568,7 +580,7 @@ function matchPart(
   // not "Equatorial Guinea"), another sign or another number.
   const resolve =
     concept === 'country' || concept === 'nationality'
-      ? resolveCountry
+      ? resolveNationality
       : concept === 'address-level1'
         ? resolveRegion
         : undefined
@@ -627,6 +639,46 @@ const POSTAL_PATTERNS: readonly RegExp[] = [
   /\b(\d{3}-?\d{3}|\d{4,6})\b/,
 ]
 
+/** Ends in a province code or a Canadian postcode: "ON", "Toronto ON M5X 1A9". */
+const CANADIAN_PART =
+  /(?:(?:^|\s)(?:AB|BC|MB|NB|NL|NS|NT|NU|ON|PE|QC|SK|YT)|\b[A-Z]\d[A-Z]\s?\d[A-Z]\d)$/
+
+/**
+ * What the last part of an address is. "CO", "DE" and "Georgia" are states as
+ * well as countries: the way the rest is written tells which. When it does
+ * not ("Atlanta, Georgia"), neither is claimed.
+ */
+function lastPartOf(
+  parts: readonly string[],
+): 'country' | 'region' | 'unclear' | undefined {
+  const last = parts[parts.length - 1]
+  if (parts.length < 2 || !resolveCountry(last)) return undefined
+  if (!resolveRegion(last)) return 'country'
+  const before = parts[parts.length - 2]
+  // "Toronto, ON, CA" is Canada, but "Ontario, CA" and "LA, CA" are California.
+  if (resolveCountry(last) === 'CA' && CANADIAN_PART.test(before))
+    return 'country'
+  // "10115 Berlin, DE", "1012 AB Amsterdam, NL", "Bangalore 560001, IN".
+  if (parts.length > 2 && /^(?:[A-Z]{1,2}-)?\d{4,6}\s/.test(before))
+    return 'country'
+  if (/(?<!\d)\d{6}(?!\d)/.test(before)) return 'country'
+  const rest = parts.slice(0, -1)
+  // "12 Oak St" and "PO Box 9", but "Hauptstr. 5".
+  if (
+    rest.some((part) => /^(?:\d+[a-z]?\s+\D|p\.?\s?o\.?\s?box\b)/i.test(part))
+  )
+    return 'region'
+  if (rest.some((part) => /^\D+\s\d+\s?[a-z]?$/i.test(part))) return 'country'
+  return 'unclear'
+}
+
+/** Takes a country, or a state that may be read as one, off the end. */
+function takeCountry(parts: string[]): ParsedAddress {
+  const kind = lastPartOf(parts)
+  const last = kind && parts.pop()
+  return kind === 'country' || kind === 'region' ? { [kind]: last } : {}
+}
+
 /**
  * Splits a one-line or multi-line postal address into parts. Best effort:
  * the plan reports these derived parts with reduced confidence.
@@ -636,13 +688,8 @@ export function parseAddress(raw: string): ParsedAddress {
     .split(/\n|,|;/)
     .map((part) => part.trim())
     .filter(Boolean)
-  const result: ParsedAddress = {}
+  const result = takeCountry(parts)
   if (parts.length === 0) return result
-  const last = parts[parts.length - 1]
-  if (parts.length > 1 && resolveCountry(last)) {
-    result.country = last
-    parts.pop()
-  }
   // Walk from the end: the postal code and city usually share the last part.
   for (let index = parts.length - 1; index >= 1; index--) {
     const part = parts[index]
@@ -667,7 +714,7 @@ export function parseAddress(raw: string): ParsedAddress {
   }
   if (!result.city && parts.length > 1) {
     const candidate = parts[parts.length - 1]
-    if (resolveRegion(candidate) && parts.length > 2) {
+    if (!result.region && resolveRegion(candidate) && parts.length > 2) {
       result.region = candidate
       parts.pop()
     }

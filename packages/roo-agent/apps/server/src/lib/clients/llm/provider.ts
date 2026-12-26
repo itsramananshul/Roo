@@ -17,13 +17,15 @@ import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { LanguageModel } from 'ai'
 import { createOpenRouterCompatibleFetch } from '../../openrouter-fetch'
-import { createCodexFetch } from '../oauth/codex-fetch'
+import { CODEX_SDK_BASE_URL, createCodexFetch } from '../oauth/codex-fetch'
 import { createCopilotFetch } from '../oauth/copilot-fetch'
+import { resolveAzureBaseUrl } from './azure-endpoint'
 import { resolveProviderHeaders } from './headers'
 import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from './mock-language-model'
+import { normalizeProviderAddress } from './provider-address'
 import type { ResolvedLLMConfig } from './types'
 
 type ProviderFactory = (config: ResolvedLLMConfig) => LanguageModel
@@ -84,7 +86,9 @@ function createAzureModel(config: ResolvedLLMConfig): LanguageModel {
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.resourceName && { resourceName: config.resourceName }),
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAzureBaseUrl(config.baseUrl),
+    }),
   })(config.model)
 }
 
@@ -172,6 +176,7 @@ function createChatGPTProModel(config: ResolvedLLMConfig): LanguageModel {
   // Managed OAuth provider: user custom headers are deliberately not forwarded.
   return createOpenAI({
     apiKey: config.apiKey,
+    baseURL: CODEX_SDK_BASE_URL,
     fetch: createCodexFetch(config.accountId) as typeof globalThis.fetch,
   }).responses(config.model)
 }
@@ -198,5 +203,8 @@ export function createLLMProvider(config: ResolvedLLMConfig): LanguageModel {
   }
   const factory = PROVIDER_FACTORIES[config.provider]
   if (!factory) throw new Error(`Unknown provider: ${config.provider}`)
-  return factory({ ...config, headers: resolveProviderHeaders(config.headers) })
+  return factory({
+    ...normalizeProviderAddress(config),
+    headers: resolveProviderHeaders(config.headers),
+  })
 }

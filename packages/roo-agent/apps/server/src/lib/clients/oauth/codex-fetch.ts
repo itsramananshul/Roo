@@ -8,6 +8,14 @@ import { logger } from '../../logger'
 
 const CODEX_API_ENDPOINT = 'https://chatgpt.com/backend-api/codex/responses'
 
+/**
+ * Pass this as the OpenAI SDK's `baseURL` wherever `createCodexFetch` is used.
+ * Without it the SDK takes the address from the OPENAI_BASE_URL environment
+ * variable, and the ChatGPT sign-in token goes to that server. Requests to this
+ * address are rewritten to CODEX_API_ENDPOINT.
+ */
+export const CODEX_SDK_BASE_URL = 'https://api.openai.com/v1'
+
 export function createCodexFetch(accountId?: string) {
   return (input: RequestInfo | URL, init?: RequestInit) => {
     let inputUrl: string

@@ -30,11 +30,13 @@ import {
 } from '@roo/browser-mcp/documents/extract'
 import { normalizeMediaType } from '@roo/browser-mcp/documents/formats'
 import { setDocumentReadScope } from '@roo/browser-mcp/documents/read-policy'
+import { withLineBreaks } from '@roo/browser-mcp/documents/tables'
 import {
   type BrowserOutputFileAccess,
   withBrowserOutputFileAccess,
   writeTempToolOutputFile,
 } from '@roo/browser-mcp/output-file'
+import { expandHome } from '../lib/expand-home'
 
 export interface RawAttachment {
   /** Optional display name, used in the prompt and the skipped list. */
@@ -151,7 +153,7 @@ export async function prepareAttachments(
     const limit = Math.min(MAX_DOCUMENT_CHARS, remaining)
     const details = documentDetails(extracted)
     const body = await inlineDocument(
-      documentText(extracted),
+      withLineBreaks(documentText(extracted)),
       limit,
       details,
       options.outputFileAccess,
@@ -266,7 +268,16 @@ export function scopeDocumentReads(
   access: BrowserOutputFileAccess | undefined,
   scope: { readOnly: boolean; workspaceDir?: string },
 ): void {
-  setDocumentReadScope(access, scope)
+  const { workspaceDir } = scope
+  setDocumentReadScope(access, {
+    ...scope,
+    workspaceDir: workspaceDir && expandHome(workspaceDir),
+  })
+}
+
+/** A picture that a vision model is sent as it is. */
+export function isVisionImage(attachment: RawAttachment): boolean {
+  return VISION_IMAGE_TYPES.has(attachmentMediaType(attachment))
 }
 
 /** The claimed media type, falling back to the data URL header when the claim is generic. */

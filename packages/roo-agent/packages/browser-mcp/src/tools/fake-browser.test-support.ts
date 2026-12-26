@@ -2,7 +2,8 @@
  * Test support for `crawl`, `fill_from_document` and `act`: a small fake of
  * the BrowserSession surface those tools use, backed by linkedom documents.
  * Snapshot refs are `data-ref` attributes (observe().resolveRef finds them),
- * and a `data-at="x,y"` attribute is what DOM.getNodeForLocation hits.
+ * and a `data-at="x,y"` attribute (from the top of the document, as CDP counts)
+ * is what DOM.getNodeForLocation hits.
  *
  * Expressions and function declarations are executed from their source text,
  * as CDP would, with DOM globals bound to the page's document, so the
@@ -29,6 +30,10 @@ export interface FakePage {
   status: number
   document: Document
   window: Window & typeof globalThis
+  /** Focus emulation is on: the background page counts as shown. */
+  shown?: boolean
+  /** How far the page is scrolled; not at all when absent. */
+  scroll?: { x: number; y: number }
 }
 
 export interface FakeBrowser {
@@ -51,12 +56,14 @@ function locationOf(url: string): {
   href: string
   origin: string
   pathname: string
+  search: string
 } {
   try {
     const parsed = new URL(url)
-    return { href: url, origin: parsed.origin, pathname: parsed.pathname }
+    const { origin, pathname, search } = parsed
+    return { href: url, origin, pathname, search }
   } catch {
-    return { href: url, origin: '', pathname: '' }
+    return { href: url, origin: '', pathname: '', search: '' }
   }
 }
 
@@ -232,6 +239,19 @@ export function createFakeBrowser(
       releaseObjectGroup: async () => ({}),
       releaseObject: async () => ({}),
     },
+    Emulation: {
+      setFocusEmulationEnabled: async (params: { enabled: boolean }) => {
+        page.shown = params.enabled
+      },
+    },
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: {
+          pageX: page.scroll?.x ?? 0,
+          pageY: page.scroll?.y ?? 0,
+        },
+      }),
+    },
     DOM: {
       describeNode: async (params: { objectId: string }) => {
         const node = objects.get(params.objectId)
@@ -368,7 +388,10 @@ export function createFakeBrowser(
       },
       click: async (ref: string) => {
         inputCalls.push({ method: 'click', args: [ref] })
-        ;(refElement(pageOf(id), ref) as HTMLElement).click()
+        const target = refElement(pageOf(id), ref) as HTMLButtonElement
+        if (target.disabled) return { reached: false }
+        target.click()
+        return { reached: true }
       },
       clickAt: async (x: number, y: number) => {
         inputCalls.push({ method: 'clickAt', args: [x, y] })

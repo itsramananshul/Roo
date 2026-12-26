@@ -249,6 +249,43 @@ describe('playbook recorder', () => {
     expect(recorded.steps).not.toContain('hunter2')
   })
 
+  test("redacts secrets in the title of a coding agent's step", () => {
+    const steps = [
+      {
+        toolName: 'Fetch https://api.example/me?token=abc123secret',
+        input: { url: 'https://api.example/me?token=abc123secret' },
+      },
+      { toolName: 'Search "Tr0ub4dor&3"', input: { query: 'Tr0ub4dor&3' } },
+      {
+        toolName: 'echo `date`\ncurl -H "x-api-key: sk-ant-REDACTED"',
+        input: {
+          command: 'echo `date`\ncurl -H "x-api-key: sk-ant-REDACTED"\n',
+        },
+      },
+    ]
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Go' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: steps.map((step, index) => ({
+          type: 'dynamic-tool',
+          toolCallId: `s${index}`,
+          state: 'output-available',
+          output: 'ok',
+          ...step,
+        })),
+      },
+    ] as unknown as UIMessage[])
+    expect(recorded.steps).toContain(
+      [
+        '1. Use `Fetch https://api.example/me?token=[redacted]` (url="https://api.example/me?token=[redacted]")',
+        '2. Use `Search "[redacted]"` (query=[redacted])',
+        '3. Use `[redacted]` (command=[redacted])',
+      ].join('\n'),
+    )
+  })
+
   test('a run with no actions still yields a usable playbook', () => {
     const recorded = recordPlaybookFromMessages([
       { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
@@ -307,6 +344,16 @@ describe('playbook recorder', () => {
     })
     expect(recorded.ok && recorded.playbook.name).toBe(
       'Search GitHub for bun issues',
+    )
+  })
+
+  test('records a chat with messages of an older version, without parts', () => {
+    const old = [
+      { id: 'old-u', role: 'user', content: 'hi' },
+      { id: 'old-a', role: 'assistant', content: 'hello' },
+    ] as never[]
+    expect(recordPlaybookFromMessages([...old, ...NATIVE_RUN])).toEqual(
+      recordPlaybookFromMessages(NATIVE_RUN),
     )
   })
 })

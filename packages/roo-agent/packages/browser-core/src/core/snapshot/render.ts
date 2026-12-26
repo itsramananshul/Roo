@@ -1,12 +1,19 @@
 import type { AXNode } from './ax-types'
 import { HIDDEN_VALUE_TEXT, isHiddenValue } from './hidden-values'
 import type { DocumentId, FrameId, RefMap } from './refs'
-import { INTERACTIVE_ROLES, ROOT_ROLES, SKIP_ROLES, VALUE_ROLES } from './roles'
+import {
+  IFRAME_ROLES,
+  INTERACTIVE_ROLES,
+  POSSIBLE_FRAME_ROLES,
+  ROOT_ROLES,
+  SKIP_ROLES,
+  VALUE_ROLES,
+} from './roles'
 
-const IFRAME_ROLES: ReadonlySet<string> = new Set(['Iframe', 'iframe'])
+const MAX_TEXT_NAME_CHARS = 100
 
 export interface IframeStitch {
-  /** The iframe element, used to resolve its child frameId for stitching. */
+  /** The element that is, or may be, a frame; used to look up its child frameId. */
   backendNodeId: number
   /** Index of the `- iframe` line within this render's output, for splicing child content. */
   lineIndex: number
@@ -23,6 +30,7 @@ export interface RenderOptions {
   /** Shared across all frames of a page so refs form one global namespace. */
   refs: RefMap
   frameId?: FrameId
+  frameSession?: string
   documentId?: DocumentId
   /** backendNodeId → reasons, from the DOM cursor-augmentation pass. */
   cursorHits?: Map<number, string[]>
@@ -42,17 +50,27 @@ export function renderSnapshot(
   const lines: string[] = []
   const iframes: IframeStitch[] = []
 
+  const isCursorHit = (node: AXNode): boolean =>
+    node.backendDOMNodeId !== undefined &&
+    (opts.cursorHits?.has(node.backendDOMNodeId) ?? false)
+
+  const stitchBelowLastLine = (node: AXNode, depth: number): void => {
+    if (node.backendDOMNodeId === undefined) return
+    iframes.push({
+      backendNodeId: node.backendDOMNodeId,
+      lineIndex: lines.length - 1,
+      depth,
+    })
+  }
+
   const visit = (nodeId: string, depth: number): void => {
     const node = byId.get(nodeId)
     if (!node) return
 
     const role = node.ignored ? undefined : strVal(node.role)
     const name = strVal(node.name)
-    const isCursorHit =
-      node.backendDOMNodeId !== undefined &&
-      (opts.cursorHits?.has(node.backendDOMNodeId) ?? false)
 
-    if (isDropped(role, name, isCursorHit)) {
+    if (isDropped(role, name, isCursorHit(node))) {
       for (const childId of node.childIds ?? []) visit(childId, depth)
       return
     }
@@ -61,23 +79,60 @@ export function renderSnapshot(
       let line = `${'  '.repeat(base + depth)}- iframe`
       if (name) line += ` ${JSON.stringify(name)}`
       lines.push(line)
-      if (node.backendDOMNodeId !== undefined) {
-        iframes.push({
-          backendNodeId: node.backendDOMNodeId,
-          lineIndex: lines.length - 1,
-          depth: base + depth,
-        })
-      }
+      stitchBelowLastLine(node, base + depth)
       return
     }
 
-    lines.push(formatLine(node, role as string, name, base + depth, opts))
-    for (const childId of node.childIds ?? []) visit(childId, depth + 1)
+    // Chromium names no plain <div>, <li> or <tr>, however clickable it is.
+    const textName =
+      !name && isCursorHit(node) && !INTERACTIVE_ROLES.has(role as string)
+        ? textInside(node, byId, isCursorHit)
+        : ''
+    lines.push(
+      formatLine(
+        node,
+        role as string,
+        { name: name || textName, nameFromText: textName !== '' },
+        base + depth,
+        opts,
+      ),
+    )
+    const childIds = (node.childIds ?? []).filter((id) => byId.has(id))
+    if (childIds.length === 0 && POSSIBLE_FRAME_ROLES.has(role as string)) {
+      stitchBelowLastLine(node, base + depth)
+    }
+    for (const childId of childIds) visit(childId, depth + 1)
   }
 
   for (const rootId of entryNodeIds(nodes)) visit(rootId, 0)
 
   return { text: lines.join('\n'), iframes }
+}
+
+/** Text inside a clickable box, without that of controls listed under it. */
+function textInside(
+  box: AXNode,
+  byId: ReadonlyMap<string, AXNode>,
+  isCursorHit: (node: AXNode) => boolean,
+): string {
+  let text = ''
+  const collect = (nodeId: string): void => {
+    const node = byId.get(nodeId)
+    if (!node || text.length > MAX_TEXT_NAME_CHARS) return
+    const role = node.ignored ? '' : strVal(node.role)
+    if (role === 'StaticText') {
+      const part = strVal(node.name).replace(/\s+/g, ' ').trim()
+      text = `${text} ${isHiddenValue(part) ? HIDDEN_VALUE_TEXT : part}`.trim()
+      return
+    }
+    if (role === 'ListMarker' || INTERACTIVE_ROLES.has(role)) return
+    if (role && !SKIP_ROLES.has(role) && isCursorHit(node)) return
+    for (const childId of node.childIds ?? []) collect(childId)
+  }
+  for (const childId of box.childIds ?? []) collect(childId)
+  return text.length > MAX_TEXT_NAME_CHARS
+    ? `${text.slice(0, MAX_TEXT_NAME_CHARS - 1).trimEnd()}…`
+    : text
 }
 
 /** Where to begin the walk: document roots if present, else the first node. */
@@ -106,7 +161,7 @@ function isDropped(
 function formatLine(
   node: AXNode,
   role: string,
-  name: string,
+  { name, nameFromText }: { name: string; nameFromText: boolean },
   depth: number,
   opts: RenderOptions,
 ): string {
@@ -129,8 +184,10 @@ function formatLine(
       backendNodeId: backendNodeId as number,
       role,
       name,
+      nameFromText,
       documentId: opts.documentId,
       frameId: opts.frameId,
+      frameSession: opts.frameSession,
     })
     line += ` [ref=${ref}]`
   }

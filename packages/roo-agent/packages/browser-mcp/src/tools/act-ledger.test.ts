@@ -147,6 +147,19 @@ describe('act with an action ledger', () => {
     expect(t.clicks()).toBe(1)
   })
 
+  it('does not count a click on a button that was still disabled', async () => {
+    const t = setup()
+    const button = t.doc().querySelector('[data-ref="e1"]') as HTMLButtonElement
+    button.disabled = true
+    const early = await t.run({ kind: 'click', ref: 'e1' })
+    expect(textOf(early)).toContain('This control is disabled')
+    expect(t.ledger?.entries()).toHaveLength(0)
+    button.disabled = false
+    const real = await t.run({ kind: 'click', ref: 'e1' })
+    expect(textOf(real)).toBe('ok (click)')
+    expect(t.ledger?.entries()[0]?.status).toBe('done')
+  })
+
   it('runs a repeat: true call and records it afresh', async () => {
     const t = setup()
     await t.run({ kind: 'click', ref: 'e1' })
@@ -256,6 +269,22 @@ describe('act with an action ledger', () => {
     await t.run({ kind: 'click_at', x: 1, y: 1 })
     await t.run({ kind: 'click_at', x: 1, y: 1 })
     expect(t.clicks()).toBe(3)
+  })
+
+  it('guards the button under the pointer on a scrolled page', async () => {
+    const t = setup()
+    const page = t.fake.pages.get(t.page)
+    if (!page) throw new Error('expected a page')
+    page.scroll = { x: 0, y: 30 }
+    await t.run({ kind: 'click_at', x: 40, y: 20 })
+    const again = await t.run({ kind: 'click_at', x: 40, y: 20 })
+    expect(again.isError).toBe(true)
+    expect(textOf(again)).toContain('repeat of "Place order"')
+    // The window's 40,50 is another part of the page now.
+    await t.run({ kind: 'click_at', x: 40, y: 50 })
+    expect(
+      (await t.run({ kind: 'click_at', x: 40, y: 50 })).isError,
+    ).toBeFalsy()
   })
 
   it('guards Enter that submits a form', async () => {

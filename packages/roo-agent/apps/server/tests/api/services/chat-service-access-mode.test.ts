@@ -8,7 +8,15 @@
  * reaches its next step. Only the CLI itself is a fake.
  */
 
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -16,7 +24,10 @@ import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { createUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
 import { accessModeRules } from '../../../src/agent/access-mode-rules'
 import { clearGoal, setGoal } from '../../../src/agent/goals'
-import { ChatService } from '../../../src/api/services/chat-service'
+import {
+  ChatService,
+  UNREADABLE_MODE,
+} from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 import type {
   BrowserToolLeaseInput,
@@ -307,6 +318,143 @@ async function interruptedRun(
 const savedMode = async () =>
   (await new DbConversationStore().get(conversationId))?.accessMode
 
+describe('an access mode that cannot be read', () => {
+  /** Makes reading the mode fail, until the returned function is called. */
+  function unreadable(what: 'chat' | 'run' = 'chat') {
+    const fail = () => Promise.reject(new Error('database is locked'))
+    const spy =
+      what === 'chat'
+        ? spyOn(DbConversationStore.prototype, 'getAccessMode')
+        : spyOn(DbRunStateStore.prototype, 'get')
+    spy.mockImplementation(fail)
+    return () => spy.mockRestore()
+  }
+  const savedChat = (accessMode: ChatAccessMode) =>
+    new DbConversationStore().save({
+      id: conversationId,
+      messages: [
+        { id: 'u', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      ],
+      targetType: 'claude',
+      agentId: AGENT_ID,
+      accessMode,
+    })
+
+  for (const what of ['chat', 'run'] as const) {
+    it(`has the agent ask, and stays as it was (${what})`, async () => {
+      await savedChat('auto')
+      const server = startServer()
+      const readable = unreadable(what)
+      try {
+        expect(await server.service.getAccessMode(conversationId)).toBe(
+          UNREADABLE_MODE,
+        )
+        const done = server.send('hello', 'full')
+        const turn = await server.turn(0)
+        expect(turn.input.accessMode).toBe('manual')
+        expect(turn.leaseMode).toBe('manual')
+        turn.reply('hi')
+        await done
+      } finally {
+        readable()
+      }
+      expect(await savedMode()).toBe('auto')
+      expect(await server.service.getAccessMode(conversationId)).toBe('auto')
+
+      const next = server.send('more', 'full')
+      const turn = await server.turn(1)
+      expect(turn.input.accessMode).toBe('auto')
+      turn.reply('ok')
+      await next
+      expect(await savedMode()).toBe('auto')
+    })
+  }
+
+  it('gives way to a pick, also while the agent works', async () => {
+    await savedChat('auto')
+    const server = startServer()
+    const readable = unreadable()
+    try {
+      const done = server.send('hello', 'full')
+      const first = await server.turn(0)
+      expect(first.input.accessMode).toBe('manual')
+      await server.service.setAccessMode(conversationId, 'full')
+      const second = await server.turn(1)
+      expect(second.input.accessMode).toBe('full')
+      second.reply('hi')
+      await done
+      expect(await server.service.getAccessMode(conversationId)).toBe('full')
+    } finally {
+      readable()
+    }
+    expect(await savedMode()).toBe('full')
+  })
+
+  it('is not replaced by what a view sent that could not read it', async () => {
+    await savedChat('full')
+    const server = startServer()
+    const readable = unreadable()
+    expect(await server.service.getAccessMode(conversationId)).toBe(
+      UNREADABLE_MODE,
+    )
+    readable()
+    const done = server.send('hello', 'manual')
+    const turn = await server.turn(0)
+    expect(turn.input.accessMode).toBe('manual')
+    turn.reply('hi')
+    await done
+    expect(await savedMode()).toBe('full')
+    expect(await server.service.getAccessMode(conversationId)).toBe('full')
+  })
+
+  it('is used again by a run that a restart interrupts', async () => {
+    await savedChat('auto')
+    const readable = unreadable()
+    const server = startServer()
+    void server.send('hello', 'full').catch(() => undefined)
+    await server.turn(0)
+    readable()
+
+    const restarted = startServer()
+    await restarted.service.resumeInterruptedRuns(hydrate)
+    const resumed = await restarted.turn(0)
+    expect(resumed.input.accessMode).toBe('auto')
+    resumed.reply('done')
+    await settle()
+    expect(await savedMode()).toBe('auto')
+  })
+
+  it('has a resumed run ask too', async () => {
+    await interruptedRun('full', 'full')
+    const readable = unreadable()
+    try {
+      const server = startServer()
+      await server.service.resumeInterruptedRuns(hydrate)
+      const resumed = await server.turn(0)
+      expect(resumed.input.accessMode).toBe('manual')
+      resumed.reply('done')
+      await settle()
+    } finally {
+      readable()
+    }
+    expect(await savedMode()).toBe('full')
+  })
+
+  it('does not hold up a scheduled run, which nobody watches', async () => {
+    const readable = unreadable()
+    try {
+      const server = startServer()
+      const done = server.send('hello', 'full', { isScheduledTask: true })
+      const turn = await server.turn(0)
+      expect(turn.input.accessMode).toBe('full')
+      turn.reply('hi')
+      await done
+    } finally {
+      readable()
+    }
+  })
+})
+
 describe('only a pick loosens the access mode of a chat', () => {
   it('not a follow-up run, nor its resume after a restart', async () => {
     const server = startServer()
@@ -527,7 +675,7 @@ describe('changing the access mode while a CLI agent works', () => {
       saved?.messages.find((message) =>
         JSON.stringify(message.parts).includes('changed the access mode'),
       )?.metadata,
-    ).toEqual({ accessModeChanged: true })
+    ).toMatchObject({ accessModeChanged: true })
     expect(saved?.lastUserMessage).toBe('audit the page')
   })
 
@@ -546,6 +694,22 @@ describe('changing the access mode while a CLI agent works', () => {
     expect(first.input.abortSignal?.aborted).toBe(true)
     expect(second.input.accessMode).toBe('auto')
     second.reply('done')
+    await done
+  })
+
+  it('does not take more input for the step under way for a new step', async () => {
+    const server = startServer()
+    const done = server.send('audit the page', 'full')
+    const first = await server.turn(0)
+    first.emit(openTool('a'))
+    await settle()
+    await server.service.setAccessMode(conversationId, 'auto')
+    first.emit(openTool('a'))
+    await settle()
+    expect(first.input.abortSignal?.aborted).toBe(false)
+
+    first.emit(closeTool('a'))
+    ;(await server.turn(1)).reply('done')
     await done
   })
 

@@ -589,11 +589,28 @@ export async function installPythonPackages(
   }
 }
 
+/** The workspaces being seeded right now. */
+const seeding = new Map<string, Promise<string>>()
+
 /**
  * Gives a workspace its own matplotlib config dir seeded with the runtime's
- * font cache (kernels cannot write the shared one).
+ * font cache (kernels cannot write the shared one). Calls that arrive together
+ * share one copy: two at once would write the same file and fail.
  */
-export async function seedWorkspaceCaches(
+export function seedWorkspaceCaches(
+  workspace: string,
+  runtime: PythonRuntime,
+): Promise<string> {
+  const running = seeding.get(workspace)
+  if (running) return running
+  const seed = copyWorkspaceCaches(workspace, runtime).finally(() => {
+    seeding.delete(workspace)
+  })
+  seeding.set(workspace, seed)
+  return seed
+}
+
+async function copyWorkspaceCaches(
   workspace: string,
   runtime: PythonRuntime,
 ): Promise<string> {

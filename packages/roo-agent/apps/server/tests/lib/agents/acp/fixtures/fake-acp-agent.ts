@@ -14,14 +14,25 @@
  * - `silent`: nothing at all; a `session/cancel` ends it as `cancelled`.
  * - `stuck`: one text chunk, then nothing, and `session/cancel` is ignored.
  * - `exit`: one text chunk, then the process exits with code 3.
+ * - `limit:N`: an error for a prompt longer than N characters, else `reply`.
  * - `tool`: opens a tool call and stays silent while it "runs"; a cancel
  *   ends it as `cancelled`.
+ * - `fail-details`: a bare "Internal error" with the reason in its data, as
+ *   agents built on the ACP SDK answer when something unexpected goes wrong.
+ * - `late-update`: a finished tool call, then an update to it without a
+ *   status, as Claude Code's PostToolUse hook sends; then silent.
+ * - `usage-limit`, `signed-out`: the prompt fails that way while the process runs on
+ *   account "A", else one text chunk naming the account.
+ * - `overloaded`: the prompt fails for a reason that is not the account's.
+ * `FAKE_ACP_ACCOUNT` is a file with the account's name. It is read once, at
+ * launch: like Codex, the agent keeps its account until the process ends.
  * `FAKE_ACP_INIT=hang` never answers `initialize` (a CLI stuck at start-up,
  * for example on a login prompt); `hang:N` does so only in the first N
  * launches (counted from the log), so a restarted agent starts normally.
  * `FAKE_ACP_CHILD=<tag>` starts a long-lived child process (`sleep <tag>`)
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
+ * `FAKE_ACP_IMAGES=1` accepts pictures in prompts; without it, it does not.
  * Prompts are counted across restarts of the process when `FAKE_ACP_LOG` is
  * set (from the prompts already logged), so a restarted agent goes on to the
  * next scenario. Every message it receives is appended to `FAKE_ACP_LOG` as
@@ -55,6 +66,14 @@ if (process.env.FAKE_ACP_CHILD) {
   })
   if (logPath) appendFileSync(`${logPath}.children`, `${child.pid}\n`)
 }
+const account = process.env.FAKE_ACP_ACCOUNT
+  ? readFileSync(process.env.FAKE_ACP_ACCOUNT, 'utf8')
+  : ''
+const failures: Record<string, { code: number; message: string }> = {
+  'usage-limit': { code: -32003, message: "You've hit your usage limit." },
+  'signed-out': { code: -32000, message: 'Authentication required' },
+  overloaded: { code: -32603, message: 'Selected model is at capacity.' },
+}
 let sessions = 0
 const pending = new Map<string, number | string>()
 
@@ -83,9 +102,28 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   const scenario =
     scenarios[Math.min(prompts - 1, scenarios.length - 1)] ?? 'reply'
   const turn = `turn ${prompts}`
-  switch (scenario) {
+  const [name, limit] = scenario.split(':')
+  const blocks = params.prompt as { text?: string }[]
+  const length = blocks.reduce((sum, { text = '' }) => sum + text.length, 0)
+  if (name === 'limit' && length > Number(limit)) {
+    const error = { code: -32603, message: 'Internal error' }
+    send({ jsonrpc: '2.0', id, error })
+    return
+  }
+  switch (name) {
+    case 'limit':
     case 'reply':
       say(sessionId, `${turn}: done`)
+      send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
+      return
+    case 'usage-limit':
+    case 'signed-out':
+    case 'overloaded':
+      if (account === 'A' || name === 'overloaded') {
+        send({ jsonrpc: '2.0', id, error: failures[name] })
+        return
+      }
+      say(sessionId, `answered by ${account}`)
       send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
       return
     case 'silent':
@@ -108,6 +146,43 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
       })
       pending.set(sessionId, id)
       return
+    case 'fail-details':
+      send({
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32603,
+          message: 'Internal error',
+          data: {
+            details: 'Input exceeds the maximum length of 1048576 characters.',
+          },
+        },
+      })
+      return
+    case 'late-update': {
+      const toolCallId = `tool-${prompts}`
+      update(sessionId, {
+        sessionUpdate: 'tool_call',
+        toolCallId,
+        title: 'Terminal',
+        kind: 'execute',
+        status: 'pending',
+        rawInput: { command: 'ls' },
+      })
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        status: 'completed',
+        rawOutput: 'a',
+      })
+      update(sessionId, {
+        sessionUpdate: 'tool_call_update',
+        toolCallId,
+        _meta: { claudeCode: { toolName: 'Bash', toolResponse: {} } },
+      })
+      pending.set(sessionId, id)
+      return
+    }
   }
 }
 
@@ -116,7 +191,12 @@ function handle(method: string): unknown {
     case 'initialize':
       return {
         protocolVersion: 1,
-        agentCapabilities: { loadSession: true },
+        agentCapabilities: {
+          loadSession: true,
+          ...(process.env.FAKE_ACP_IMAGES === '1'
+            ? { promptCapabilities: { image: true } }
+            : {}),
+        },
         authMethods: [],
       }
     case 'session/new':
@@ -166,6 +246,9 @@ process.stdin.on('data', (chunk: string) => {
           )
             ?.map((block) => block.text ?? '')
             .join(''),
+          images: (
+            message.params?.prompt as { type?: string }[] | undefined
+          )?.filter((block) => block.type === 'image').length,
         })}\n`,
       )
     }

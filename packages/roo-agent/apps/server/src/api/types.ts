@@ -36,6 +36,8 @@ const PreviousConversationSchema = z
       z.object({
         role: z.enum(['user', 'assistant']),
         content: z.string(),
+        /** The id the client shows it under. */
+        id: z.string().trim().min(1).max(200).optional(),
       }),
     ),
     z.string(),
@@ -88,6 +90,11 @@ const ChatInputSchema = z.object({
    * so it replaces the unanswered one instead of joining it.
    */
   retry: z.boolean().optional(),
+  /**
+   * The id the client shows this message under. The conversation keeps it, so
+   * both sides can tell this message from another one with the same words.
+   */
+  messageId: z.string().trim().min(1).max(200).optional(),
   selectedText: z.string().optional(),
   selectedTextSource: z
     .object({

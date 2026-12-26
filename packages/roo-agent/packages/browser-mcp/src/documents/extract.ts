@@ -32,6 +32,7 @@ import {
   normalizeMediaType,
   sniffImageMediaType,
 } from './formats'
+import { htmlToText } from './html'
 import { type ImageDimensions, readImageDimensions } from './image'
 import {
   MAX_OCR_PDF_PAGES,
@@ -42,7 +43,7 @@ import {
 } from './ocr'
 import { extractDocx, extractPptx, extractXlsx } from './office'
 import { findScannedPages, readPdfTextLayer } from './pdf'
-import { decodeText, htmlToText, normalizeWhitespace } from './text'
+import { decodeText, normalizeWhitespace } from './text'
 
 /** Largest file the reader will load into memory. */
 export const MAX_DOCUMENT_BYTES = 50 * 1024 * 1024
@@ -68,6 +69,8 @@ export interface ExtractedDocument {
   /** PDF pages, PPTX slides or XLSX sheets. */
   pageCount?: number
   image?: ImageDimensions
+  /** XLSX: formulas shown in the text for lack of a result; they are no values. */
+  formulas?: ReadonlySet<string>
   ocr: OcrReport
   /** Short caveats for the model, e.g. that OCR stopped at the page cap. */
   notes: string[]
@@ -126,6 +129,7 @@ export async function extractDocument(
       return {
         ...base,
         text: result.text,
+        formulas: result.formulas,
         pageCount: result.parts,
         ocr: notNeeded,
       }

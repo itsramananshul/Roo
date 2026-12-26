@@ -4,6 +4,10 @@
  */
 
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { AgentProbeRequest } from 'acp-probe'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 
 interface CapturedCall {
@@ -19,10 +23,15 @@ let lastCall: CapturedCall | null = null
 let nextResult: unknown = null
 /** When set, the fake probe runs this instead of returning at once. */
 let runChild: ((argv: readonly string[]) => Promise<void>) | null = null
+/** Whether the real acp-probe starts the command. */
+let startsForReal = false
+
+const { probeAgent: realProbeAgent } = await import('acp-probe')
 
 mock.module('acp-probe', () => ({
   probeAgent: async (input: CapturedCall) => {
     lastCall = input
+    if (startsForReal) return realProbeAgent(input as AgentProbeRequest)
     if (runChild && input.argv) await runChild(input.argv)
     return nextResult
   },
@@ -40,6 +49,7 @@ beforeEach(() => {
   lastCall = null
   nextResult = null
   runChild = null
+  startsForReal = false
   delete process.env.ROO_ACPX_PROBE_TIMEOUT_MS
 })
 
@@ -121,6 +131,12 @@ describe('probeAcpAgent — input shape', () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.cwd).toBe(os.homedir())
+  })
+
+  it('expands ~ in the working folder', async () => {
+    nextResult = baseProbeResult()
+    await probeAcpAgent({ type: 'custom', command: 'my-agent', cwd: '~/proj' })
+    expect(lastCall?.cwd).toBe(join(homedir(), 'proj'))
   })
 
   it('passes a custom agent env beside the command, never inside it', async () => {
@@ -515,4 +531,136 @@ describe('probeAcpAgent — normalisation', () => {
     expect(out.error?.code).toBe('auth_required')
     expect(out.error?.acpErrorCode).toBe(-32603)
   })
+
+  it.each([
+    ['env: x: No such file or directory\n', 'The agent was not found'],
+    ['env: x: Permission denied\n', 'The agent could not start because its'],
+  ])('knows why without an exit code: %s', async (stderr, expected) => {
+    nextResult = baseProbeResult({
+      error: { code: 'unknown', message: 'ACP connection closed', stderr },
+    })
+    const out = await probeAcpAgent({ type: 'custom', command: 'x' })
+    expect(out.error?.message).toStartWith(expected)
+  })
+
+  it('knows the Windows wording for a missing command', async () => {
+    nextResult = baseProbeResult({
+      error: {
+        code: 'agent_crashed',
+        message:
+          'Agent exited (code=1, signal=null) before responding to initialize',
+        stderr:
+          "'x' is not recognized as an internal or external command,\r\noperable program or batch file.",
+      },
+    })
+    const out = await probeAcpAgent({ type: 'custom', command: 'x' })
+    expect(out.error?.message).toStartWith('The agent was not found')
+  })
 })
+
+const FAKE_KEY = 'fake-key-0123456789'
+
+/** Fails before or after `initialize`, the way its argument says. */
+const FAILING_AGENT = `
+const mode = process.argv[2]
+const say = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n')
+if (mode === 'signed-out') { console.error('Please log in'); process.exit(1) }
+if (mode === 'crash') { console.error('boom ' + process.env.KEY); process.exit(1) }
+if (mode === 'quit') process.exit(0)
+const errors = {
+  login: { code: -32000, message: 'Authentication required' },
+  limit: { code: -32603, message: 'Internal error', data: { details: "You've hit your usage limit." } },
+  other: { code: -32602, message: 'No model is configured' },
+}
+for await (const line of require('node:readline').createInterface({ input: process.stdin })) {
+  const r = JSON.parse(line)
+  if (r.method === 'initialize') say({ id: r.id, result: { protocolVersion: mode === 'newer' ? 2 : 1, agentCapabilities: {} } })
+  else if (r.method === 'session/new') {
+    if (mode === 'drop') process.exit(1)
+    say({ id: r.id, error: errors[mode] })
+  }
+}
+`
+
+describe.skipIf(process.platform === 'win32')(
+  'probeAcpAgent — why an agent did not start',
+  () => {
+    /** Starts `command` the way the Test connection button does. */
+    async function failure(command: string, cwd?: string) {
+      startsForReal = true
+      const result = await probeAcpAgent({
+        type: 'custom',
+        command,
+        cwd,
+        env: { KEY: FAKE_KEY },
+        signal: new AbortController().signal,
+      })
+      return result.error?.message
+    }
+
+    async function agentFailure(mode: string, cwd?: string) {
+      const dir = mkdtempSync(join(tmpdir(), 'roo-probe-failure-'))
+      try {
+        const script = join(dir, 'agent.js')
+        writeFileSync(script, FAILING_AGENT)
+        return await failure(`"${process.execPath}" "${script}" ${mode}`, cwd)
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    }
+
+    it('says that a mistyped command was not found', async () => {
+      expect(await failure('no-such-agent-xyz acp')).toBe(
+        'The agent was not found on this computer. Install it, or check the command in its settings, then try again.',
+      )
+    })
+
+    it('says that a file which is not a program cannot be run', async () => {
+      expect(await failure('/etc/hosts')).toBe(
+        'The agent could not start because its command is not a program that can be run. Check the command in its settings, then try again.',
+      )
+    })
+
+    it('blames a missing working folder, not the shell', async () => {
+      expect(await agentFailure('crash', '/no/such/folder')).toBe(
+        'The agent could not start because its working folder does not exist. Choose another folder for it, then try again.',
+      )
+    })
+
+    it('blames a working folder that is a file', async () => {
+      expect(await agentFailure('crash', '/etc/hosts')).toBe(
+        'The agent could not start because its working folder is a file, not a folder. Choose another folder for it, then try again.',
+      )
+    })
+
+    it('does not blame the shell for a working folder it may not enter', async () => {
+      const locked = mkdtempSync(join(tmpdir(), 'roo-probe-failure-'))
+      chmodSync(locked, 0o000)
+      try {
+        expect(await agentFailure('crash', locked)).toStartWith(
+          'The agent could not start.',
+        )
+      } finally {
+        chmodSync(locked, 0o700)
+        rmSync(locked, { recursive: true, force: true })
+      }
+    })
+
+    it.each([
+      ['signed-out', 'The agent is signed out.'],
+      ['login', 'The agent is signed out.'],
+      ['limit', 'The agent says its usage limit is reached.'],
+      ['crash', 'The agent closed while it was starting.'],
+      ['quit', 'The agent closed while it was starting.'],
+      ['drop', 'The agent closed while it was starting.'],
+      // What the agent answered, or what is wrong with its version.
+      ['other', 'No model is configured'],
+      ['newer', 'Agent advertised protocol version 2'],
+    ])('%s: %s', async (mode, expected) => {
+      const message = await agentFailure(mode)
+      expect(message).toStartWith(expected)
+      expect(message).not.toContain(FAKE_KEY)
+      expect(message).not.toContain('send your message')
+    })
+  },
+)

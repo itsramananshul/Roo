@@ -56,8 +56,9 @@ const normalize = (text: string) =>
 
 /**
  * Picks the option for `value`: an exact value or label first, then a
- * case/whitespace-insensitive label, then a unique label containing it. Two
- * or more equally good matches are ambiguous rather than "the first one".
+ * case/whitespace-insensitive label, then a unique label containing it as
+ * whole words ("States" is in "United States", "Oman" is not in "Romania").
+ * Two or more equally good matches are ambiguous rather than "the first one".
  */
 export function matchOption(
   options: readonly SelectChoice[],
@@ -69,7 +70,7 @@ export function matchOption(
   const tiers: Array<(option: SelectChoice) => boolean> = [
     (option) => option.value === value || option.label === value,
     (option) => normalize(option.label) === normalize(value),
-    (option) => normalize(option.label).includes(normalize(value)),
+    (option) => hasWords(normalize(option.label), normalize(value)),
   ]
   for (const tier of tiers) {
     const indexes = options
@@ -188,11 +189,16 @@ function sameWords(a: string, b: string): boolean {
   )
 }
 
+/** Also keeps numbers whole: "5" is neither in "15" nor in "1.5". */
 function hasWords(text: string, words: string): boolean {
   if (!words) return false
   const literal = words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const edge = '[\\p{L}\\p{N}]'
-  return new RegExp(`(?<!${edge})${literal}(?!${edge})`, 'u').test(text)
+  const edge = '[\\p{L}\\p{M}\\p{N}]'
+  const before = /^\p{N}/u.test(words)
+    ? `(?<!${edge}|\\p{N}[.,])`
+    : `(?<!${edge})`
+  const after = /\p{N}$/u.test(words) ? `(?!${edge}|[.,]\\p{N})` : `(?!${edge})`
+  return new RegExp(`${before}${literal}${after}`, 'u').test(text)
 }
 
 function listLabels(options: readonly SelectChoice[]): string[] {

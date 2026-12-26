@@ -12,7 +12,8 @@
  * kept instead of being dropped.
  */
 
-import type { ModelMessage, UIMessage } from 'ai'
+import type { ModelMessage, UIMessage, UIMessageChunk } from 'ai'
+import { isReadablePart, partsOf } from './message-validation'
 
 /**
  * Appends freshly delivered instructions to a model step's prompt.
@@ -47,10 +48,10 @@ export function appendSteerModelMessages(
  * user message that opened the current turn (`anchorId`), so they stay in the
  * turn they belong to. Without an anchor they follow the latest user message.
  */
-export function insertSteerMessages<T extends { role: string; id?: string }>(
+export function insertSteerMessages<T extends { role: string; id?: string }, S>(
   messages: T[],
-  steered: readonly string[],
-  make: (text: string) => T,
+  steered: readonly S[],
+  make: (steer: S) => T,
   anchorId?: string,
 ): T[] {
   if (steered.length === 0) return messages
@@ -70,7 +71,7 @@ export function insertSteerMessages<T extends { role: string; id?: string }>(
   }
   return [
     ...messages.slice(0, insertAt),
-    ...steered.map((text) => make(text)),
+    ...steered.map(make),
     ...messages.slice(insertAt),
   ]
 }
@@ -103,7 +104,108 @@ export function undeliveredSteerMessage(id: string, text: string): UIMessage {
   }
 }
 
-/** Appends pending undelivered entries that the list does not hold yet. */
+/** Why a request got no answer, as its agent is told the next time. */
+const UNANSWERED_NOTES = {
+  stoppedBeforeStart:
+    '[Not started: the user stopped this before you began. Do not act on it unless the user asks for it, for example by writing "go on".',
+  stoppedBeforeAnswer:
+    '[Stopped: the user stopped this before you answered. Do not act on it unless the user asks for it, for example by writing "go on".',
+  refusedBeforeStart:
+    '[Not delivered: this message of the user did not reach you before. It is a normal request; act on it together with what follows.',
+} as const
+
+export type UnansweredReason = keyof typeof UNANSWERED_NOTES
+
+/** Metadata on a request that got no answer, by the reason. */
+export type UnansweredMetadata = Partial<Record<UnansweredReason, true>> & {
+  /** Names of the files sent with it, which may not have reached the agent. */
+  files?: string[]
+}
+
+export function unansweredReason(
+  message: UIMessage,
+): UnansweredReason | undefined {
+  if (message.role !== 'user') return undefined
+  const metadata = message.metadata as UnansweredMetadata | null | undefined
+  return (Object.keys(UNANSWERED_NOTES) as UnansweredReason[]).find(
+    (reason) => metadata?.[reason] === true,
+  )
+}
+
+export function asUnanswered(
+  message: UIMessage,
+  reason: UnansweredReason,
+  files: readonly string[] = [],
+): UIMessage {
+  const {
+    stoppedBeforeStart: _start,
+    stoppedBeforeAnswer: _answer,
+    refusedBeforeStart: _refused,
+    ...metadata
+  } = (message.metadata ?? {}) as UnansweredMetadata
+  return {
+    ...message,
+    metadata: {
+      ...metadata,
+      [reason]: true,
+      ...(files.length > 0 && { files: [...files] }),
+    } satisfies UnansweredMetadata,
+  }
+}
+
+function unansweredNote(message: UIMessage, reason: UnansweredReason): string {
+  const { files } = message.metadata as UnansweredMetadata
+  const named = files?.length
+    ? ` Files sent with it: ${files.map((name) => JSON.stringify(name)).join(', ')}. If you need one that you were not given, ask the user to attach it again.`
+    : ''
+  return `${UNANSWERED_NOTES[reason]}${named}]`
+}
+
+/** Whether its agent still has to hear why this message got no answer. */
+function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
+  const message = messages[index]
+  const reason = message && unansweredReason(message)
+  if (!reason) return false
+  const after = messages.slice(index + 1)
+  if (reason === 'stoppedBeforeStart') return true
+  // Its first words may arrive just after the Stop.
+  if (reason === 'stoppedBeforeAnswer') return !after[0] || !isAnswer(after[0])
+  // It was passed on with the next message that got an answer.
+  return !after.some(isAnswer)
+}
+
+/**
+ * Whether an agent said or did something in a message, not only thought. One
+ * that cannot be read did.
+ */
+export function isAnswer(message: UIMessage): boolean {
+  return (
+    message.role === 'assistant' &&
+    (!Array.isArray(message.parts) ||
+      message.parts.some(
+        (part) =>
+          !isReadablePart(part) ||
+          (part.type === 'text' && part.text.trim() !== '') ||
+          part.type === 'file' ||
+          part.type === 'dynamic-tool' ||
+          part.type.startsWith('tool-'),
+      ))
+  )
+}
+
+/** The same for a piece of a reply that is still being written. */
+export function isAnswerChunk(chunk: UIMessageChunk): boolean {
+  return (
+    (chunk.type === 'text-delta' && chunk.delta.trim() !== '') ||
+    chunk.type === 'file' ||
+    chunk.type.startsWith('tool-')
+  )
+}
+
+/**
+ * Appends pending undelivered entries that the list does not hold yet. One that
+ * was saved when it was sent, and got no answer, is marked where it is.
+ */
 export function mergeUndeliveredSteers(
   messages: UIMessage[],
   pending: readonly UIMessage[],
@@ -111,7 +213,19 @@ export function mergeUndeliveredSteers(
   if (pending.length === 0) return messages
   const present = new Set(messages.map((message) => message.id))
   const missing = pending.filter((message) => !present.has(message.id))
-  return missing.length > 0 ? [...messages, ...missing] : messages
+  const marked = new Map(
+    pending.filter(unansweredReason).map((message) => [message.id, message]),
+  )
+  const known = messages.some((message) => marked.has(message.id))
+    ? messages.map((message) => {
+        const mark = marked.get(message.id)
+        const reason = mark && unansweredReason(mark)
+        if (!reason) return message
+        const { files } = mark.metadata as UnansweredMetadata
+        return asUnanswered(message, reason, files)
+      })
+    : messages
+  return missing.length > 0 ? [...known, ...missing] : known
 }
 
 /**
@@ -124,22 +238,59 @@ export function promptTextForUndeliveredSteer(text: string): string {
 }
 
 /**
- * Rewrites undelivered entries into their prompt form; everything else is
- * returned untouched. The caller restores the raw text by id afterwards.
+ * Rewrites undelivered entries, and requests that got no answer, into their
+ * prompt form; everything else is returned untouched. The caller restores
+ * the raw text by id afterwards.
  */
 export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
-  return messages.map((message) =>
-    isUndeliveredSteer(message)
-      ? {
-          ...message,
-          parts: message.parts.map((part) =>
-            part.type === 'text'
-              ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
-              : part,
-          ),
-        }
-      : message,
-  )
+  return messages.map((message, index) => {
+    if (isUndeliveredSteer(message)) {
+      return {
+        ...message,
+        parts: partsOf(message).map((part) =>
+          part.type === 'text'
+            ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
+            : part,
+        ),
+      }
+    }
+    const reason = unansweredReason(message)
+    if (reason && isUnexplained(messages, index)) {
+      return {
+        ...message,
+        parts: [
+          { type: 'text', text: unansweredNote(message, reason) },
+          ...partsOf(message),
+        ],
+      }
+    }
+    return message
+  })
+}
+
+/**
+ * What an agent that knows the chat up to its last reply still has to hear: the
+ * latest message, behind those right before it that it did not get or answer.
+ */
+export function latestUserTurn(messages: readonly UIMessage[]): UIMessage[] {
+  const last = messages.findLastIndex((message) => message.role === 'user')
+  if (last < 0) return []
+  const isUnheard = (message: UIMessage) =>
+    message.role === 'assistant'
+      ? !isAnswer(message)
+      : isUndeliveredSteer(message) || unansweredReason(message) !== undefined
+  const first =
+    messages.slice(0, last).findLastIndex((message) => !isUnheard(message)) + 1
+  return [
+    {
+      ...messages[last],
+      parts: messages
+        .slice(first, last + 1)
+        .flatMap((message) =>
+          message.role === 'user' ? partsOf(message) : [],
+        ),
+    },
+  ]
 }
 
 /** Durable history must end on an assistant reply, ignoring undelivered notes. */

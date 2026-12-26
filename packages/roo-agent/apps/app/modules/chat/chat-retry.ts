@@ -6,63 +6,62 @@
 
 import type { UIMessage } from 'ai'
 import type { ConversationRunState } from './conversation-run-client'
+import { partsOf } from './message-parts'
 import {
   isRunAbandonedMessage,
-  isRunResumedMessage,
-  isTurnContinuedMessage,
+  isServerNote,
+  resumedRequestIdOf,
   resumedRequestOf,
 } from './run-resume'
 import { isUndeliveredSteerMessage } from './steer-display'
 
 type Message = Pick<UIMessage, 'id' | 'role' | 'metadata' | 'parts'>
 
-/** Something the user asked: not a server note, nor text never delivered. */
+/**
+ * Something the user asked: not a server note, nor text never delivered. A
+ * resume note counts when it stands for a message that was never saved.
+ */
 function isRequest(message: Message): boolean {
-  return (
-    message.role === 'user' &&
-    !isUndeliveredSteerMessage(message) &&
-    !isRunResumedMessage(message) &&
-    !isTurnContinuedMessage(message)
-  )
+  if (message.role !== 'user' || isUndeliveredSteerMessage(message))
+    return false
+  return !isServerNote(message) || resumedRequestOf(message) !== undefined
 }
 
-function typedText(message: Message): string {
-  return message.parts
-    .map((part) => (part.type === 'text' ? part.text : ''))
-    .join('')
-    .trim()
+export interface ShownRequest {
+  id: string
+  text: string
 }
 
-/** What this panel last asked, whichever id the message has by now. */
-export function lastRequestText(shown: readonly Message[]): string | undefined {
-  const request = shown.findLast(isRequest)
-  return request && typedText(request)
+/** What this panel last asked. */
+export function lastRequest(
+  shown: readonly Message[],
+): ShownRequest | undefined {
+  const message = shown.findLast(isRequest)
+  if (!message) return undefined
+  return {
+    id: resumedRequestIdOf(message) ?? message.id,
+    text:
+      resumedRequestOf(message) ??
+      partsOf(message)
+        .map((part) => (part.type === 'text' ? part.text : ''))
+        .join(''),
+  }
 }
 
 /**
  * Where the server's transcript has the request this panel last made, or -1.
- * The server gives a message its own id, so it is found by its text, but only
- * after the last message both sides know: the same words asked earlier in the
- * conversation are another request.
+ * Only the id tells: another view may have asked the same words meanwhile.
  */
 function lastRequestIndex(
   shown: readonly Message[],
   server: readonly Message[],
 ): number {
-  const asked = shown.findLastIndex(isRequest)
-  const request = shown[asked]
-  if (!request) return -1
-  const sameId = server.findIndex((message) => message.id === request.id)
-  if (sameId >= 0) return sameId
-  const earlier = new Set(shown.slice(0, asked).map((message) => message.id))
-  const known = server.findLastIndex((message) => earlier.has(message.id))
-  const text = typedText(request)
+  const id = lastRequest(shown)?.id
   return server.findIndex(
-    (message, index) =>
-      index > known &&
-      (isRequest(message)
-        ? typedText(message) === text
-        : resumedRequestOf(message)?.trim() === text),
+    (message) =>
+      message.role === 'user' &&
+      (message.id === id ||
+        (id !== undefined && resumedRequestIdOf(message) === id)),
   )
 }
 
@@ -109,21 +108,54 @@ export function savedAnswer(
 }
 
 /**
- * The transcript with notes the failed run never delivered placed before its
- * message, where the server has them once that message is sent again. Try
- * again sends the last message, which must be the one that failed.
+ * Whether a reply says or does anything. A turn can fail before it does. One
+ * that cannot be read did.
  */
-export function withRetriedMessageLast(messages: UIMessage[]): UIMessage[] {
-  const end = messages.findLastIndex(
-    (message) => !isUndeliveredSteerMessage(message),
+function isReply(message: Message): boolean {
+  if (message.role !== 'assistant') return false
+  const parts = partsOf(message)
+  return (
+    parts.length !== message.parts?.length ||
+    parts.some(
+      (part) =>
+        part.type !== 'step-start' &&
+        (part.type !== 'text' || part.text.trim() !== ''),
+    )
   )
-  const notes = messages.slice(end + 1)
+}
+
+/**
+ * The transcript as the server has it once the last request is tried again.
+ *
+ * If the agent had begun to answer, that stays and a note says that it went
+ * on from there. Otherwise the message is sent anew, after the notes that the
+ * failed run never delivered.
+ */
+export function withRetriedTurn(messages: UIMessage[]): UIMessage[] {
   const failed = messages.findLastIndex(isRequest)
-  if (notes.length === 0 || failed < 0) return messages
+  if (failed < 0) return messages
+  const after = messages.slice(failed + 1)
+  if (after.some(isReply)) {
+    const last = messages.findLast(
+      (message) => !isUndeliveredSteerMessage(message),
+    )
+    return [
+      // A note that got no answer is replaced by this one.
+      ...messages.filter(
+        (message) => message !== last || !isServerNote(message),
+      ),
+      {
+        id: crypto.randomUUID(),
+        role: 'user',
+        metadata: { turnContinued: true },
+        parts: [{ type: 'text', text: 'Try again' }],
+      },
+    ]
+  }
   return [
     ...messages.slice(0, failed),
-    ...notes,
-    ...messages.slice(failed, end + 1),
+    ...after.filter((message) => message.role === 'user'),
+    ...messages.slice(failed, failed + 1),
   ]
 }
 

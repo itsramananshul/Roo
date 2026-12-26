@@ -1,9 +1,11 @@
 import { isUtf8 } from 'node:buffer'
 import { constants } from 'node:fs'
 import { open, stat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { decodeText } from '@roo/browser-mcp/documents/text'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
+import { LONG_LINE_LENGTH, LongLineSearch } from './long-line-search'
 import {
   DEFAULT_GREP_LIMIT,
   GREP_MAX_LINE_LENGTH,
@@ -14,6 +16,7 @@ import {
   toModelOutput,
   truncateLine,
   walkFiles,
+  workspacePrefix,
 } from './utils'
 
 const TOOL_NAME = 'filesystem_grep'
@@ -89,21 +92,60 @@ function fileNote(what: string, files: string[]): string {
   return `\n\n(${what}: ${named}${more > 0 ? ` and ${more} more` : ''}.)`
 }
 
-function searchFileLines(
+/**
+ * Looks for the pattern in the file's long lines. `searched` is false when
+ * that took too long; then only the other lines count.
+ */
+async function findLongMatches(
+  lines: string[],
+  longLines: LongLineSearch,
+): Promise<{ matches: Set<number>; searched: boolean }> {
+  const matches = new Set<number>()
+  const candidates: string[] = []
+  const indices: number[] = []
+  for (const [index, line] of lines.entries()) {
+    if (line.length <= LONG_LINE_LENGTH) continue
+    for (const candidate of spellings(line)) {
+      candidates.push(candidate)
+      indices.push(index)
+    }
+  }
+  if (candidates.length === 0) return { matches, searched: true }
+  const found = await longLines.test(candidates)
+  found?.forEach((isMatch, i) => {
+    if (isMatch) matches.add(indices[i])
+  })
+  return { matches, searched: found !== null }
+}
+
+/**
+ * With Windows line breaks each line still ends in \r. `foo$` must match
+ * without it, and a search for \r itself must still find it.
+ */
+function spellings(line: string): string[] {
+  const bare = withoutCarriageReturn(line)
+  return bare === line ? [line] : [bare, line]
+}
+
+async function searchFileLines(
   filePath: string,
   lines: string[],
   regex: RegExp,
   context: number,
   maxMatches: number,
-): GrepMatch[] {
+  longLines: LongLineSearch,
+  tooSlow: string[],
+): Promise<GrepMatch[]> {
+  const long = await findLongMatches(lines, longLines)
+  if (!long.searched) tooSlow.push(filePath)
+
   const matchIndices: number[] = []
   for (let i = 0; i < lines.length && matchIndices.length < maxMatches; i++) {
-    // With Windows line breaks each line still ends in \r. `foo$` must match
-    // without it, and a search for \r itself must still find it.
-    const line = withoutCarriageReturn(lines[i])
-    if (regex.test(line) || (line !== lines[i] && regex.test(lines[i]))) {
-      matchIndices.push(i)
-    }
+    const isMatch =
+      lines[i].length > LONG_LINE_LENGTH
+        ? long.matches.has(i)
+        : spellings(lines[i]).some((line) => regex.test(line))
+    if (isMatch) matchIndices.push(i)
   }
 
   if (matchIndices.length === 0) return []
@@ -158,7 +200,7 @@ function formatMatches(matches: GrepMatch[], context: number): string {
 export function createGrepTool(cwd: string): Tool {
   return tool({
     description:
-      'Search file contents using a regular expression. Returns matching lines with file paths and line numbers. Searches recursively, skipping binary files and common build directories (node_modules, .git, dist, etc.).',
+      'Search file contents using a regular expression. Returns matching lines with file paths, relative to the selected workspace, and line numbers. Searches recursively, skipping binary files and common build directories (node_modules, .git, dist, etc.).',
     inputSchema: z.object({
       pattern: z
         .string()
@@ -189,7 +231,7 @@ export function createGrepTool(cwd: string): Tool {
         .optional()
         .describe(`Maximum matches to return (default: ${DEFAULT_GREP_LIMIT})`),
     }),
-    execute: (params) =>
+    execute: (params, options) =>
       // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: grep tool has many output mode and filtering branches
       runFilesystemTool(TOOL_NAME, async () => {
         const searchPath = await resolveWorkspacePath(cwd, params.path || '.')
@@ -228,12 +270,15 @@ export function createGrepTool(cwd: string): Tool {
             isError: true,
           }
         }
+        const signal = options?.abortSignal
+        using longLines = new LongLineSearch(regex, signal)
         const allMatches: GrepMatch[] = []
         let totalMatchCount = 0
         const skipped: string[] = []
         const unopened: string[] = []
         const notUtf8 = new Set<string>()
         const notEditable: string[] = []
+        const tooSlow: string[] = []
 
         if (pathStat.isFile()) {
           const content = await readGrepFileContent(
@@ -249,25 +294,32 @@ export function createGrepTool(cwd: string): Tool {
           }
           const lines = content.split('\n')
           const relPath = params.path || searchPath
-          const fileMatches = searchFileLines(
+          const fileMatches = await searchFileLines(
             relPath,
             lines,
             regex,
             context,
             limit,
+            longLines,
+            tooSlow,
           )
           allMatches.push(...fileMatches)
           totalMatchCount = fileMatches.filter((m) => m.isMatch).length
           if (notUtf8.has(searchPath)) notEditable.push(relPath)
         } else {
-          const isCovered = (relPath: string) =>
-            !isBinaryPath(relPath) && (globMatcher?.match(relPath) ?? true)
-          const files = walkFiles(searchPath, searchPath, (relPath) => {
-            if (isCovered(relPath)) unopened.push(relPath)
+          const prefix = await workspacePrefix(cwd, searchPath)
+          const isCovered = (path: string) =>
+            !isBinaryPath(path) &&
+            (!globMatcher ||
+              globMatcher.match(path) ||
+              globMatcher.match(join(prefix, path)))
+          const files = walkFiles(searchPath, searchPath, (path) => {
+            if (isCovered(path)) unopened.push(join(prefix, path))
           })
           for await (const file of files) {
-            const relPath = file.path
-            if (!isCovered(relPath)) continue
+            if (signal?.aborted) break
+            if (!isCovered(file.path)) continue
+            const relPath = join(prefix, file.path)
 
             const content = await readGrepFileContent(
               file.realPath,
@@ -288,12 +340,14 @@ export function createGrepTool(cwd: string): Tool {
             const remaining = limit - totalMatchCount
             if (remaining <= 0) break
 
-            const fileMatches = searchFileLines(
+            const fileMatches = await searchFileLines(
               relPath,
               lines,
               regex,
               context,
               remaining,
+              longLines,
+              tooSlow,
             )
             const matchCount = fileMatches.filter((m) => m.isMatch).length
             totalMatchCount += matchCount
@@ -307,7 +361,12 @@ export function createGrepTool(cwd: string): Tool {
         }
 
         const notes =
-          skippedNote(skipped) + skippedNote(unopened, 'could not be opened')
+          skippedNote(skipped) +
+          skippedNote(unopened, 'could not be opened') +
+          fileNote(
+            'Very long lines not searched, this pattern takes too long on them; try a simpler one or literal=true',
+            tooSlow,
+          )
         if (allMatches.length === 0) {
           return { text: `No matches found.${notes}` }
         }

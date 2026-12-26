@@ -4,6 +4,9 @@
  * and provider's model list. Kept free of React so the summary is testable.
  */
 
+/** Latest provider model-list refresh, read by the chat chooser. */
+export const PROVIDER_MODEL_STATUS_QUERY_KEY = 'provider-model-status'
+
 export interface ScanRefreshAgentScan {
   found: Array<{ kind: string; name: string; alreadyConfigured: boolean }>
   added: Array<{ kind: string; name: string; agentId: string }>

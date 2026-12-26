@@ -172,6 +172,38 @@ describe('typed text and submit steps', () => {
   })
 })
 
+describe('submit steps on sites in any language', () => {
+  const click = (name: string, role = 'button') => ({
+    kind: 'click' as const,
+    locator: locator({ name, role }),
+  })
+
+  it('knows every button that sends, buys, deletes or signs up', () => {
+    const names = [
+      ...['Reply', 'Subscribe', 'Agree and subscribe', 'Sign up', 'Sign-up'],
+      ...['Unsubscribe', 'Cancel subscription', 'Complete booking'],
+      ...['Complete reservation', 'Place bid', 'Share', 'Comment', 'Discard'],
+      ...['Move to trash', 'Empty trash', 'Create account', 'Donate'],
+      ...['Enviar', 'Comprar ahora', 'Eliminar', 'Responder', 'Excluir'],
+      ...['Senden', 'Jetzt kaufen', 'Löschen', 'Lo\u0308schen', 'Bestätigen'],
+      ...['Envoyer', 'Acheter', "S'abonner", 'S’inscrire', 'Répondre'],
+      ...['Invia', 'Acquista ora', 'Verzenden', 'Wyślij', 'Gönder'],
+      ...['送信', '送信する', '购买', '立即購買', '보내기', '결제하기'],
+      ...['Отправить', 'Удалить', 'Надіслати', 'إرسال', 'שליחה', 'भेजें'],
+    ]
+    expect(names.filter((name) => !isSubmitLikeStep(click(name)))).toEqual([])
+  })
+
+  it('still replays the buttons that only look around', () => {
+    const names = [
+      ...['Search', 'Next', 'Filter', 'Shared with me', 'Comments', 'Replies'],
+      ...['Buscar', 'Siguiente', 'Suchen', 'Weiter', 'Rechercher', 'Suivant'],
+      ...['Cerca', 'Zoeken', 'Szukaj', 'Ara', '検索', '搜索', '검색', 'Поиск'],
+    ]
+    expect(names.filter((name) => isSubmitLikeStep(click(name)))).toEqual([])
+  })
+})
+
 describe('SiteRecipeRecorder', () => {
   it('saves typed text the request did not ask for as a placeholder', async () => {
     const cache = createMemoryActionCacheStore()

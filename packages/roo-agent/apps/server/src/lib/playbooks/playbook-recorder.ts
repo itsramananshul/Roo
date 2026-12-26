@@ -7,18 +7,21 @@
  * person can edit and an agent can follow later.
  *
  * Input is the stored conversation (AI SDK UIMessages). Tool calls appear as
- * `tool-<name>` parts for native agents and `dynamic-tool` parts (often with
- * an MCP prefix such as `mcp__roo__act`) for ACP agents; both are
- * normalised to the bare browser tool name. Element refs ("e12") mean nothing
- * outside the run, so the recorder reads the snapshot lines the run itself
- * saw (`- textbox "Email" [ref=e12]`) and names elements by role and label.
+ * `tool-<name>` parts for native agents and `dynamic-tool` parts (titled
+ * "roo: act", or with an MCP prefix such as `mcp__roo__act`) for ACP agents;
+ * all are normalised to the bare browser tool name. Element refs ("e12") mean
+ * nothing outside the run, so the recorder reads the snapshot lines the run
+ * itself saw (`- textbox "Email" [ref=e12]`) and names elements by role and
+ * label.
  *
  * Everything that leaves here is credential-safe: values typed into password,
  * code or card fields are replaced, anything the credential guard recognises
  * is redacted, and sensitive URL parameters are blanked.
  */
 
+import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
+import { partsOf } from '../../agent/message-validation'
 import {
   type ConversationStore,
   DbConversationStore,
@@ -94,8 +97,9 @@ interface ToolCall {
   state?: string
 }
 
-/** `mcp__roo__act` / `roo_mcp__act` → `act`. */
+/** `mcp__roo__act` / `roo_mcp__act` → `act`. A title in words stays whole. */
 export function normalizeToolName(raw: string): string {
+  if (/\s/.test(raw)) return raw
   const index = raw.lastIndexOf('__')
   return index >= 0 ? raw.slice(index + 2) : raw
 }
@@ -116,11 +120,22 @@ function toolCallFromPart(part: UIMessage['parts'][number]): ToolCall | null {
     rawName = type.slice('tool-'.length)
   }
   if (!rawName) return null
+  const { name, input } = unwrapRooToolCall(rawName, asRecord(record.input))
   return {
-    name: normalizeToolName(rawName),
-    input: asRecord(record.input),
+    name: normalizeToolName(name),
+    input,
     output: record.output,
     state: typeof record.state === 'string' ? record.state : undefined,
+  }
+}
+
+/** An ACP agent's tool result is stored as JSON text; anything else as it is. */
+function parsedOutput(output: unknown): unknown {
+  if (typeof output !== 'string' || !/^\s*[[{]/.test(output)) return output
+  try {
+    return JSON.parse(output)
+  } catch {
+    return output
   }
 }
 
@@ -139,7 +154,7 @@ function outputText(output: unknown): string {
       for (const item of Object.values(value)) visit(item, depth + 1)
     }
   }
-  visit(output, 0)
+  visit(parsedOutput(output), 0)
   return chunks.join('\n').slice(0, MAX_OUTPUT_SCAN_CHARS)
 }
 
@@ -251,6 +266,22 @@ function scalarArgs(input: Record<string, unknown>): string {
 }
 
 /**
+ * A coding agent titles a step with its arguments ("Fetch https://…", or the
+ * command itself), so what scalarArgs hides must not show up in the name.
+ */
+function toolTitle({ name, input }: ToolCall): string {
+  let title = name
+  for (const [key, value] of Object.entries(input)) {
+    if (typeof value !== 'string' || /url/i.test(key)) continue
+    if (looksLikeTypedSecret(value)) {
+      title = title.replaceAll(value.trim(), REDACTED)
+    }
+  }
+  title = title.replace(/https?:\/\/[^\s"'`]+/g, redactUrl)
+  return oneLine(redactSecrets(title)).replaceAll('`', "'")
+}
+
+/**
  * The step for one tool call, or null when the call should not appear (a
  * meta tool, or a failed call the run moved past).
  */
@@ -316,7 +347,7 @@ function describeCall(
       }
     default: {
       const args = scalarArgs(input)
-      return step(`Use \`${name}\`${args ? ` (${args})` : ''}`)
+      return step(`Use \`${toolTitle(call)}\`${args ? ` (${args})` : ''}`)
     }
   }
 }
@@ -434,7 +465,7 @@ function describeAct(
 }
 
 function messageText(message: UIMessage): string {
-  return message.parts
+  return partsOf(message)
     .map((part) => (part.type === 'text' ? part.text : ''))
     .filter(Boolean)
     .join('\n')
@@ -519,7 +550,7 @@ function recordAssistantMessage(
   message: UIMessage,
   state: RecorderState,
 ): void {
-  for (const part of message.parts) {
+  for (const part of partsOf(message)) {
     if (part.type === 'text' && part.text.trim()) {
       state.outcome = part.text.trim()
       continue

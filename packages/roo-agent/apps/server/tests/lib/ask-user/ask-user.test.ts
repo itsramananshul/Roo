@@ -10,6 +10,7 @@ import { createAskUserRoutes } from '../../../src/api/routes/ask-user'
 import {
   AskUserBroker,
   type AskUserRequest,
+  MAX_ASK_ANSWER_CHARS,
   validateAnswer,
 } from '../../../src/lib/ask-user/ask-user-broker'
 import { createAskUserToolFactory } from '../../../src/lib/ask-user/ask-user-tool'
@@ -262,5 +263,32 @@ describe('/ask-user routes', () => {
     expect((await post({ approved: true })).status).toBe(200)
     expect(await answer).toEqual({ kind: 'approval', approved: true })
     expect((await post({ approved: true })).status).toBe(404)
+  })
+
+  it('says why an answer is too long and keeps the question open', async () => {
+    const broker = new AskUserBroker()
+    const app = createAskUserRoutes({ broker })
+    const { request, answer } = broker.ask({
+      kind: 'question',
+      question: 'Paste the text',
+    })
+    const post = (text: string) =>
+      app.request(`/${request.id}/answer`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ text }),
+      })
+
+    const refused = await post('a'.repeat(MAX_ASK_ANSWER_CHARS + 1))
+    expect(refused.status).toBe(400)
+    // The panel shows `error` only when it is plain text.
+    expect(await refused.json()).toEqual({
+      error: 'Too long: an answer can have up to 4,000 characters',
+    })
+    expect(broker.list()).toHaveLength(1)
+
+    const longest = 'a'.repeat(MAX_ASK_ANSWER_CHARS)
+    expect((await post(longest)).status).toBe(200)
+    expect(await answer).toEqual({ kind: 'question', answer: longest })
   })
 })

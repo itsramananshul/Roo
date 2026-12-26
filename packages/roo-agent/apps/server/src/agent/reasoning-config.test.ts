@@ -163,10 +163,27 @@ describe('buildAgentReasoningConfig', () => {
     ).toEqual({})
   })
 
-  test('OPENROUTER and openai-compatible get no agent-level reasoning options', () => {
+  test('OPENROUTER forwards a configured effort', () => {
+    for (const reasoningEffort of ['none', 'minimal', 'high', 'max']) {
+      expect(
+        buildAgentReasoningConfig(
+          cfg({ provider: LLM_PROVIDERS.OPENROUTER, reasoningEffort }),
+        ),
+      ).toEqual({
+        providerOptions: {
+          openrouter: { reasoning: { effort: reasoningEffort } },
+        },
+      })
+    }
+  })
+
+  test('OPENROUTER without an effort leaves the model default', () => {
     expect(
       buildAgentReasoningConfig(cfg({ provider: LLM_PROVIDERS.OPENROUTER })),
     ).toEqual({})
+  })
+
+  test('openai-compatible gets no agent-level reasoning options', () => {
     expect(
       buildAgentReasoningConfig(
         cfg({ provider: LLM_PROVIDERS.OPENAI_COMPATIBLE }),
@@ -181,10 +198,16 @@ describe('buildAgentReasoningConfig', () => {
       LLM_PROVIDERS.GOOGLE,
       LLM_PROVIDERS.ANTHROPIC,
       LLM_PROVIDERS.BEDROCK,
+      LLM_PROVIDERS.OPENROUTER,
     ]) {
       expect(
         buildAgentReasoningConfig(
-          cfg({ provider, supportsReasoning: false, model: 'gpt-5' }),
+          cfg({
+            provider,
+            supportsReasoning: false,
+            model: 'gpt-5',
+            reasoningEffort: 'high',
+          }),
         ),
       ).toEqual({})
     }

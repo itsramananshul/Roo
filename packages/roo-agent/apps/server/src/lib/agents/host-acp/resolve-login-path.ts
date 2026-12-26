@@ -61,15 +61,22 @@ async function readLoginShellPath(
   options: LoadLoginShellPathOptions,
 ): Promise<string | null> {
   const shell = options.env?.SHELL ?? process.env.SHELL ?? '/bin/bash'
-  const { stdout } = await (options.run ?? runProgram)(
-    shell,
-    ['-lc', `printf '${MARK}%s${MARK}' "$PATH"`],
-    { timeoutMs: SHELL_TIMEOUT_MS },
-  )
-  // A profile may print its own text (a greeting, a version notice) around
-  // the PATH; only what is between the marks counts. With `set -x` it prints
-  // this command, marks included, on stderr.
-  return stdout.split(MARK)[1]?.trim() || null
+  // Interactive as well, like a new terminal window: nvm, fnm and others add
+  // their folder to .zshrc or .bashrc, which `-lc` does not read. Such a file
+  // may expect a real terminal and hang or leave, so then ask without it.
+  for (const flags of ['-lic', '-lc']) {
+    const { stdout } = await (options.run ?? runProgram)(
+      shell,
+      [flags, `printf '${MARK}%s${MARK}' "$PATH"`],
+      { timeoutMs: SHELL_TIMEOUT_MS },
+    )
+    // A profile may print its own text (a greeting, a version notice) around
+    // the PATH; only what is between the marks counts. With `set -x` it prints
+    // this command, marks included, on stderr.
+    const path = stdout.split(MARK)[1]?.trim()
+    if (path) return path
+  }
+  return null
 }
 
 /** Prepend the login-shell PATH to the inherited PATH, de-duplicated. */

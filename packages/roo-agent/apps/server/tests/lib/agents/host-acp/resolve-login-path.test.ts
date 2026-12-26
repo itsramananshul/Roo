@@ -118,6 +118,44 @@ describe('loadLoginShellPath', () => {
     },
   )
 
+  // nvm, fnm and others add their folder to .zshrc or .bashrc, which only an
+  // interactive shell reads; many a .bashrc also stops early in any other.
+  it.each(shells)('reads what %s adds for a terminal window', async (shell) => {
+    const home = mkdtempSync(join(tmpdir(), 'roo-login-path-'))
+    const saved = { HOME: process.env.HOME, ZDOTDIR: process.env.ZDOTDIR }
+    try {
+      for (const profile of ['.profile', '.zprofile']) {
+        writeFileSync(join(home, profile), 'PATH=/login/bin:/usr/bin:/bin\n')
+      }
+      writeFileSync(join(home, '.zshrc'), 'PATH=/nvm/bin:$PATH\n')
+      writeFileSync(
+        join(home, '.bash_profile'),
+        '. ~/.profile\ncase $- in *i*) PATH=/nvm/bin:$PATH ;; esac\n',
+      )
+      process.env.HOME = home
+      process.env.ZDOTDIR = home
+      expect(await loadLoginShellPath({ env: { SHELL: shell } })).toBe(
+        '/nvm/bin:/login/bin:/usr/bin:/bin',
+      )
+    } finally {
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(home, { recursive: true })
+    }
+  })
+
+  it('falls back to a plain login shell when an interactive one fails', async () => {
+    const run = async (_shell: string, args: string[]) =>
+      args[0]?.includes('i')
+        ? { exitCode: null, stdout: 'starting tmux', stderr: '' }
+        : stubRun('/login/bin').run('')
+    expect(await loadLoginShellPath({ platform: 'darwin', run })).toBe(
+      '/login/bin',
+    )
+  })
+
   it('returns undefined when the login shell fails', async () => {
     const run = async () => {
       throw new Error('boom')

@@ -101,6 +101,127 @@ describe('rankCandidates', () => {
   })
 })
 
+function namesFor(query: string, controls: Array<[string, string]>): string[] {
+  const listed = controls.map(([role, name], order) => ({
+    ref: `e${order}`,
+    role,
+    name,
+    order,
+  }))
+  return rankCandidates(query, listed, 5).map((found) => found.name)
+}
+
+describe('a control that has exactly the asked name', () => {
+  it.each([
+    ['switch account', 'button', 'Account', 'button', 'Switch account'],
+    ['select all', 'tab', 'All', 'checkbox', 'Select all'],
+    ['show password', 'textbox', 'Password', 'button', 'Show password'],
+    ['click show more', 'button', 'More', 'button', 'Show more'],
+    ['where to buy', 'button', 'Buy', 'link', 'Where to buy'],
+    ['box office', 'textbox', 'Office', 'link', 'Box office'],
+    ['the box office link', 'textbox', 'Office', 'link', 'Box office'],
+    [
+      'Add to cart button',
+      'button',
+      'Add protection plan to cart',
+      'button',
+      'Add to cart',
+    ],
+    ['Add to list', 'button', 'Add to Wish List', 'button', 'Add to list'],
+    ['C# course', 'link', 'C++ course', 'link', 'C# course'],
+  ])('"%s" is not %s "%s"', (query, otherRole, other, role, name) => {
+    expect(
+      namesFor(query, [
+        [otherRole, other],
+        [role, name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still prefers the asked kind of control', () => {
+    expect(
+      namesFor('account field', [
+        ['link', 'Account'],
+        ['textbox', 'Account number'],
+      ])[0],
+    ).toBe('Account number')
+  })
+})
+
+describe('a query made only of small words or control words', () => {
+  const fields: Array<[string, string]> = [
+    ['textbox', 'From'],
+    ['textbox', 'To'],
+    ['button', 'Select'],
+  ]
+
+  it.each([
+    ['to field', 'To'],
+    ['To', 'To'],
+    ['Select', 'Select'],
+    ['select button', 'Select'],
+  ])('"%s" finds "%s"', (query, name) => {
+    expect(namesFor(query, fields)[0]).toBe(name)
+  })
+
+  it('uses the words when they are only a part of the name', () => {
+    expect(
+      namesFor('the to field', [
+        ['textbox', 'Where from?'],
+        ['textbox', 'Where to?'],
+      ])[0],
+    ).toBe('Where to?')
+    expect(namesFor('Select', [['button', 'Select size']])).toEqual([
+      'Select size',
+    ])
+  })
+
+  it('finds one-letter options and signs', () => {
+    const options: Array<[string, string]> = [
+      ['radio', 'B'],
+      ['radio', 'A'],
+      ['button', '+'],
+    ]
+    expect(namesFor('option A', options)[0]).toBe('A')
+    expect(namesFor('A', options)).toEqual(['A'])
+    expect(namesFor('+', options)).toEqual(['+'])
+  })
+
+  it('still lists every control of a kind', () => {
+    expect(
+      namesFor('the checkbox', [
+        ['link', 'Checkbox demo'],
+        ['checkbox', 'Remember me'],
+        ['checkbox', 'Send news'],
+      ]).slice(0, 2),
+    ).toEqual(['Remember me', 'Send news'])
+  })
+})
+
+describe('names with a capital letter inside', () => {
+  it.each([
+    ['paypal', 'Pay with card', 'PayPal'],
+    ['paypal', 'Pay with card', 'Pay with PayPal'],
+    ['PayPal', 'Pay with card', 'Pay with Paypal'],
+    ['paypal button', 'Pay with card', 'Pay with PayPal'],
+    ['javascript', 'Java', 'JavaScript course'],
+    ['iphone', 'Phone cases', 'iPhone 17'],
+  ])('"%s" is not "%s"', (query, other, name) => {
+    expect(
+      namesFor(query, [
+        ['button', other],
+        ['button', name],
+      ])[0],
+    ).toBe(name)
+  })
+
+  it('still matches the parts', () => {
+    expect(namesFor('search', [['button', 'searchToggle']])).toEqual([
+      'searchToggle',
+    ])
+  })
+})
+
 describe('suggestAction', () => {
   it('picks fill, select, check and click by role', () => {
     expect(suggestAction({ ref: 'e4', role: 'textbox' }, 2).args).toEqual({
@@ -293,6 +414,137 @@ describe('find tool', () => {
       candidates: Array<{ ref: string }>
     }
     expect(data.candidates[0]?.ref).toBe('e9')
+  })
+
+  describe('product cards built from plain blocks', () => {
+    const names = [
+      'Blue mug',
+      'Green bowl',
+      'White plate',
+      'Glass jug',
+      'Steel fork',
+      'Wood spoon',
+      'Red kettle',
+      'Black pan',
+    ]
+    type Block = {
+      backendNodeId: number
+      nodeType?: number
+      nodeName?: string
+      nodeValue?: string
+      attributes?: string[]
+      children?: Block[]
+    }
+
+    function shopSession(
+      card: (name: string, button: Block, block: BlockMaker) => Block,
+      frameId?: string,
+    ): BrowserSession {
+      let id = 1000
+      const block: BlockMaker = (className, ...children) => ({
+        backendNodeId: id++,
+        nodeName: 'DIV',
+        attributes: ['class', className],
+        children: children.map((child) =>
+          typeof child === 'string'
+            ? { backendNodeId: id++, nodeType: 3, nodeValue: child }
+            : child,
+        ),
+      })
+      const cards = names.map((name, index) =>
+        card(
+          name,
+          { ...block('', 'Add to cart'), backendNodeId: 100 + index },
+          block,
+        ),
+      )
+      const byRef = new Map(
+        names.map((_, index) => [
+          `e${index + 1}`,
+          {
+            ref: `e${index + 1}`,
+            backendNodeId: 100 + index,
+            role: 'button',
+            name: 'Add to cart',
+            nth: index,
+            frameId,
+          },
+        ]),
+      )
+      const session = {
+        DOM: {
+          getDocument: async () => ({
+            root: frameId ? block('') : block('grid', ...cards),
+          }),
+          resolveNode: async ({
+            backendNodeId,
+          }: {
+            backendNodeId: number
+          }) => ({ object: { objectId: `${backendNodeId - 100}` } }),
+        },
+        Runtime: {
+          callFunctionOn: async ({
+            arguments: args,
+          }: {
+            arguments: Array<{ objectId: string }>
+          }) => ({
+            result: {
+              value: args.map(({ objectId }) => ({
+                containerText: `${names[Number(objectId)]} $9`,
+              })),
+            },
+          }),
+          releaseObjectGroup: async () => ({}),
+        },
+      }
+      return {
+        observe: () => ({
+          snapshot: async () => ({
+            text: [...byRef.keys()]
+              .map((ref) => `- button "Add to cart" [ref=${ref}]`)
+              .join('\n'),
+            refs: { byRef },
+            url: 'https://shop.test/',
+          }),
+          ...(frameId && { frameSession: async () => session }),
+        }),
+        pages: {
+          getSession: async () => ({ session }),
+          getInfo: () => ({ url: 'https://shop.test/' }),
+        },
+      } as unknown as BrowserSession
+    }
+    type BlockMaker = (
+      className: string,
+      ...children: Array<Block | string>
+    ) => Block
+
+    async function firstFor(session: BrowserSession) {
+      const result = await executeTool(
+        find,
+        { page: 3, query: 'add red kettle to cart' },
+        { session },
+      )
+      return (
+        result.structuredContent as { candidates: Array<{ ref: string }> }
+      ).candidates[0]?.ref
+    }
+
+    it.each([
+      ['product-card', 'card-footer'],
+      ['ProductCard', 'flex flex-row'],
+      ['item', 'price-row'],
+    ])('finds the button in the asked "%s"', async (outer, inner) => {
+      const session = shopSession((name, button, block) =>
+        block(outer, block('', name), block(inner, '$9', button)),
+      )
+      expect(await firstFor(session)).toBe('e7')
+    })
+
+    it('finds it inside a frame too', async () => {
+      const session = shopSession((_, button) => button, 'frame-1')
+      expect(await firstFor(session)).toBe('e7')
+    })
   })
 
   it('finds an icon-only button by the icon it shows', async () => {

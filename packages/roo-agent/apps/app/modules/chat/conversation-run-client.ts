@@ -5,12 +5,16 @@ export interface ConversationRunState {
   runId: string
   status: 'running' | 'completed' | 'aborted' | 'failed'
   messages: UIMessage[]
+  /** Where the run's stream goes on from `messages`; pass it on to join. */
+  replayFrom?: number
   /** What the run went to. Absent from an older server. */
   target?: {
     type: 'browseros' | 'claude' | 'codex' | 'custom'
     agentId?: string
     providerId?: string
   }
+  /** The run came from an incognito window: the chat must never be saved. */
+  incognito?: boolean
 }
 
 export async function fetchConversationRunState(
@@ -37,9 +41,12 @@ export function conversationReconnectUrl(
   serverUrl: string,
   conversationId: string,
   runId?: string,
+  replayFrom?: number,
 ): string {
   const url = `${serverUrl}/chat/${encodeURIComponent(conversationId)}/stream`
-  return runId ? `${url}?runId=${encodeURIComponent(runId)}` : url
+  if (!runId) return url
+  const from = replayFrom ? `&from=${replayFrom}` : ''
+  return `${url}?runId=${encodeURIComponent(runId)}${from}`
 }
 
 function isConversationRunState(value: unknown): value is ConversationRunState {

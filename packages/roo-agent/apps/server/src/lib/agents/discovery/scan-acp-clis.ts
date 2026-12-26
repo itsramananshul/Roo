@@ -24,7 +24,7 @@
 import { spawn } from 'node:child_process'
 import { accessSync, constants, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { AcpAgentDefinition } from '../agent-types'
 import { splitCommandLine } from '../host-acp/parse-command'
 import { loadLoginShellPath, mergePath } from '../host-acp/resolve-login-path'
@@ -65,9 +65,9 @@ export interface ScanEnvironment {
   /** Every directory searched, in order. */
   searchPath: string
   /**
-   * The PATH a launched agent sees (login shell + inherited). A CLI found here
-   * is saved by bare name; one found only in an extra installer directory is
-   * saved by absolute path so it still launches.
+   * The PATH a launched agent sees (login shell + inherited). A CLI found first
+   * here is saved by bare name; one behind another program of that name, or only
+   * in an extra installer directory, by absolute path so it still launches.
    */
   launchPath: string
   platform: NodeJS.Platform
@@ -123,8 +123,7 @@ export interface ScanResult {
 
 /**
  * Directories CLI installers commonly write to without a guarantee that the
- * shell profile (or only an interactive `.zshrc`, which `-lc` does not read)
- * puts them on PATH.
+ * shell profile puts them on PATH.
  */
 export function installerDirs(home: string): string[] {
   return [
@@ -175,29 +174,37 @@ function pathEntries(path: string, platform: NodeJS.Platform): string[] {
   return path.split(delimiter).filter(Boolean)
 }
 
+/** Every executable named `bin` on `searchPath`, in order. */
+function* findExecutables(
+  bin: string,
+  searchPath: string,
+  platform: NodeJS.Platform,
+): Generator<string, undefined> {
+  const names =
+    platform === 'win32'
+      ? [`${bin}.exe`, `${bin}.cmd`, `${bin}.bat`, bin]
+      : [bin]
+  for (const entry of new Set(pathEntries(searchPath, platform))) {
+    for (const name of names) {
+      const candidate = join(entry, name)
+      try {
+        if (!statSync(candidate).isFile()) continue
+        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
+        yield candidate
+      } catch {
+        // Not here, or not executable; keep looking.
+      }
+    }
+  }
+}
+
 /** First executable named `bin` on `searchPath`, or null. */
 export function findExecutable(
   bin: string,
   searchPath: string,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const names =
-    platform === 'win32'
-      ? [`${bin}.exe`, `${bin}.cmd`, `${bin}.bat`, bin]
-      : [bin]
-  for (const entry of pathEntries(searchPath, platform)) {
-    for (const name of names) {
-      const candidate = join(entry, name)
-      try {
-        if (!statSync(candidate).isFile()) continue
-        if (platform !== 'win32') accessSync(candidate, constants.X_OK)
-        return candidate
-      } catch {
-        // Not here, or not executable; keep looking.
-      }
-    }
-  }
-  return null
+  return findExecutables(bin, searchPath, platform).next().value ?? null
 }
 
 /**
@@ -277,8 +284,12 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-/** Whether a CLI's help text advertises this ACP invocation. */
-export function helpAdvertises(help: string, invocation: AcpInvocation) {
+/** Whether the help text of the CLI `bin` advertises this ACP invocation. */
+export function helpAdvertises(
+  help: string,
+  invocation: AcpInvocation,
+  bin: string,
+) {
   const text = help.replace(ANSI_PATTERN, '')
   if (invocation.kind === 'flag') {
     // `--acp` must not match inside `--experimental-acp` or `--acp-port`.
@@ -287,10 +298,35 @@ export function helpAdvertises(help: string, invocation: AcpInvocation) {
       'm',
     ).test(text)
   }
-  // A subcommand is listed at the start of an indented help line.
-  return new RegExp(`^\\s+${escapeRegExp(invocation.name)}(\\s|,|$)`, 'm').test(
-    text,
-  )
+  // A subcommand is listed at the start of an indented help line, by some CLIs
+  // (OpenCode 1.x) with the program name in front: `  opencode acp  start ...`.
+  return new RegExp(
+    `^\\s+(${escapeRegExp(bin)}[ \\t]+)?${escapeRegExp(invocation.name)}(\\s|,|$)`,
+    'm',
+  ).test(text)
+}
+
+/**
+ * The first subcommand the CLI hides from `--help` but answers for itself.
+ * `<bin> <name> --help` then opens with `Usage: <program> <name>`; a version
+ * without the subcommand repeats its general usage, which does not name it.
+ */
+async function findHiddenInvocation(
+  invocations: readonly AcpInvocation[],
+  runHelp: (subcommand: string) => Promise<CommandRunResult>,
+): Promise<AcpInvocation | undefined> {
+  for (const invocation of invocations) {
+    if (invocation.kind !== 'subcommand' || !invocation.hidden) continue
+    const help = await runHelp(invocation.name)
+    const text = `${help.stdout}\n${help.stderr}`.replace(ANSI_PATTERN, '')
+    // The program can be two words (`cursor agent`), but never a placeholder.
+    const usage = new RegExp(
+      `^usage:[ \\t]+([^\\s[<]+[ \\t]+)+${escapeRegExp(invocation.name)}(\\s|$)`,
+      'im',
+    )
+    if (usage.test(text)) return invocation
+  }
+  return undefined
 }
 
 function invocationArgs(invocation: AcpInvocation): string {
@@ -316,74 +352,153 @@ export async function detectInstalledClis(
   const environment = options.environment ?? (await resolveScanEnvironment())
   const run = options.runCommand ?? runProbeCommand
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
-  const launchDirs = new Set(
-    pathEntries(environment.launchPath, environment.platform),
+  const detected = await Promise.all(
+    catalog.map((cli) => detectCli(cli, environment, run)),
   )
-
-  const located = catalog.flatMap((cli) => {
-    for (const bin of cli.bins) {
-      const path = findExecutable(
-        bin,
-        environment.searchPath,
-        environment.platform,
-      )
-      if (path) return [{ cli, bin, path }]
-    }
-    return []
-  })
-
-  return Promise.all(
-    located.map(async ({ cli, bin, path }): Promise<DetectedCli> => {
-      const version = parseVersion(
-        await run(path, ['--version'], environment.env),
-      )
-      const base = { kind: cli.kind, name: cli.name, path, version }
-      if (cli.launch.type === 'builtin') {
-        return { ...base, launch: { agentType: cli.launch.agentType } }
-      }
-      const help = await run(path, ['--help'], environment.env)
-      const helpText = `${help.stdout}\n${help.stderr}`
-      const invocation = cli.launch.invocations.find((candidate) =>
-        helpAdvertises(helpText, candidate),
-      )
-      if (!invocation) {
-        return {
-          ...base,
-          launch: null,
-          unavailableReason: `\`${bin} --help\` lists no ACP mode`,
-        }
-      }
-      const program = launchDirs.has(dirname(path)) ? bin : quoteIfNeeded(path)
-      return {
-        ...base,
-        launch: {
-          agentType: 'custom',
-          command: `${program} ${invocationArgs(invocation)}`,
-        },
-      }
-    }),
-  )
+  return detected.filter((cli) => cli !== null)
 }
 
-function commandProgram(command: string): string | null {
+/**
+ * The first copy of the CLI that Roo can launch. An old version or an
+ * unrelated program of the same name can come first on the PATH, so the ones
+ * behind it are tried too. When none works, the first is reported.
+ */
+async function detectCli(
+  cli: KnownAcpCli,
+  environment: ScanEnvironment,
+  run: RunCommandFn,
+): Promise<DetectedCli | null> {
+  const { searchPath, platform } = environment
+  let unavailable: DetectedCli | null = null
+  for (const bin of cli.bins) {
+    for (const path of findExecutables(bin, searchPath, platform)) {
+      const detected = await probeCli(cli, bin, path, environment, run)
+      if (detected.launch) return detected
+      unavailable ??= detected
+    }
+  }
+  return unavailable
+}
+
+async function probeCli(
+  cli: KnownAcpCli,
+  bin: string,
+  path: string,
+  environment: ScanEnvironment,
+  run: RunCommandFn,
+): Promise<DetectedCli> {
+  const version = parseVersion(await run(path, ['--version'], environment.env))
+  const base = { kind: cli.kind, name: cli.name, path, version }
+  if (cli.launch.type === 'builtin') {
+    return { ...base, launch: { agentType: cli.launch.agentType } }
+  }
+  const help = await run(path, ['--help'], environment.env)
+  const helpText = `${help.stdout}\n${help.stderr}`
+  const invocation = cli.launch.invocations.find((candidate) =>
+    helpAdvertises(helpText, candidate, bin),
+  )
+  const acpMode =
+    invocation ??
+    (await findHiddenInvocation(cli.launch.invocations, (subcommand) =>
+      run(path, [subcommand, '--help'], environment.env),
+    ))
+  if (!acpMode) {
+    return {
+      ...base,
+      launch: null,
+      unavailableReason: `\`${bin} --help\` lists no ACP mode`,
+    }
+  }
+  // The bare name starts the first match on the launcher's PATH. Any other
+  // copy is saved by its full path.
+  const { launchPath, platform } = environment
+  const program =
+    path === findExecutable(bin, launchPath, platform)
+      ? bin
+      : quoteIfNeeded(path)
+  return {
+    ...base,
+    launch: {
+      agentType: 'custom',
+      command: `${program} ${invocationArgs(acpMode)}`,
+    },
+  }
+}
+
+const ENV_ASSIGNMENT = /^[A-Za-z_]\w*=/
+
+/** Programs that download and run the package named in their arguments. */
+const PACKAGE_RUNNERS = ['npx', 'pnpx', 'bunx', 'uvx']
+
+/** Package managers that do the same through a subcommand. */
+const PACKAGE_RUNNER_SUBCOMMANDS = new Map<string, readonly string[]>([
+  ['npm', ['exec', 'x']],
+  ['pnpm', ['dlx', 'exec']],
+  ['yarn', ['dlx', 'exec']],
+  ['bun', ['x']],
+])
+
+/** Options whose value is the next word, not the program to run. */
+const ENV_VALUE_OPTIONS = ['-u', '--unset', '-C', '--chdir', '-P']
+const RUNNER_VALUE_OPTIONS = ['-p', '--package', '--from']
+
+function skipOptions(words: string[], valueOptions: readonly string[]) {
+  let index = 0
+  while (words[index]?.startsWith('-')) {
+    index += valueOptions.includes(words[index] ?? '') ? 2 : 1
+  }
+  return words.slice(index)
+}
+
+/**
+ * The words of a saved command from the program it really runs, looking through
+ * `env` and package runners: `env A=1 npx -y opencode-ai@latest acp` gives
+ * `opencode-ai acp`. Empty when the command names no program.
+ */
+function effectiveCommand(command: string): string[] {
+  let words: string[]
   try {
-    const program = splitCommandLine(command)[0]
-    if (!program) return null
-    // Saved commands may hold POSIX or Windows paths whatever the host is.
-    const name = program.split(/[\\/]/).pop() ?? program
-    return name.replace(/\.(exe|cmd|bat)$/i, '').toLowerCase()
+    words = splitCommandLine(command)
   } catch {
-    return null
+    return []
+  }
+  for (;;) {
+    while (ENV_ASSIGNMENT.test(words[0] ?? '')) words = words.slice(1)
+    const [program, ...args] = words
+    if (!program) return []
+    // Saved commands may hold POSIX or Windows paths whatever the host is.
+    const name = (program.split(/[\\/]/).pop() ?? program)
+      .replace(/\.(exe|cmd|bat)$/i, '')
+      .toLowerCase()
+    if (name === 'env') {
+      words = skipOptions(args, ENV_VALUE_OPTIONS)
+      continue
+    }
+    const viaSubcommand = PACKAGE_RUNNER_SUBCOMMANDS.get(name)?.includes(
+      args[0] ?? '',
+    )
+    if (!viaSubcommand && !PACKAGE_RUNNERS.includes(name)) {
+      return [name, ...args]
+    }
+    const [spec, ...rest] = skipOptions(
+      viaSubcommand ? args.slice(1) : args,
+      RUNNER_VALUE_OPTIONS,
+    )
+    // `@scope/name@version` without the version.
+    return spec ? [spec.replace(/(.)@[^/]*$/, '$1'), ...rest] : []
   }
 }
 
 /**
  * The saved agent that already runs this CLI: a built-in agent of the same
- * type, or a custom agent whose command runs the same binary or its adapter
- * package, or that carries its brand icon.
+ * type, or a custom agent whose command runs the same binary, its package or
+ * its adapter package, or that carries its brand icon.
  */
 export function findConfiguredAgent(
-  cli: Pick<KnownAcpCli, 'kind' | 'bins' | 'launch' | 'adapterHints'>,
+  cli: Pick<
+    KnownAcpCli,
+    'kind' | 'bins' | 'launch' | 'adapterHints' | 'savedAs'
+  >,
   agents: readonly AcpAgentDefinition[],
 ): AcpAgentDefinition | undefined {
   return agents.find((agent) => {
@@ -393,8 +508,11 @@ export function findConfiguredAgent(
     if (agent.type !== 'custom' || !agent.customConfig) return false
     const { command, icon } = agent.customConfig
     if (icon === cli.kind) return true
-    const program = commandProgram(command)
-    if (program && cli.bins.includes(program)) return true
+    const words = effectiveCommand(command)
+    if (cli.bins.includes(words[0] ?? '')) return true
+    // Compared word by word, as a name can be two of them (`agent acp`).
+    const saved = `${words.join(' ')} `
+    if (cli.savedAs?.some((name) => saved.startsWith(`${name} `))) return true
     return (cli.adapterHints ?? []).some((hint) => command.includes(hint))
   })
 }

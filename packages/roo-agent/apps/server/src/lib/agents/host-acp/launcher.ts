@@ -7,10 +7,15 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
+import { expandHome } from '../../expand-home'
 import { resolveBundledBun, withBundledBunAcpAdapterEnv } from './bundled-bun'
 import { withBundledNativeBinaryPath } from './bundled-native-binary'
 import { HOST_ACP_ADAPTER_CONFIG, type HostAcpAdapter } from './config'
-import { loadInstalledCliVersion, resolveInstalledCli } from './installed-cli'
+import {
+  installedCliSearchPath,
+  loadInstalledCliVersion,
+  resolveInstalledCli,
+} from './installed-cli'
 import { splitCommandLine } from './parse-command'
 import {
   loadLoginShellPath,
@@ -132,6 +137,15 @@ export function resolveAcpSpawnCommand(
               bunPath,
               rooDir: input.rooDir,
               env: input.env,
+              // The user's CLI can be a script that needs programs from
+              // their PATH, which an app started from Finder does not have.
+              searchPath: installedCli
+                ? installedCliSearchPath({
+                    env: input.env,
+                    platform,
+                    resolveLoginShellPath: input.resolveLoginShellPath,
+                  })
+                : undefined,
               platform,
             }),
             platform,
@@ -226,10 +240,13 @@ function resolveCustomSpawnCommand(
   if (!command) {
     throw new Error('Custom ACP agent is missing a launch command')
   }
-  const argv = splitCommandLine(command)
-  if (argv.length === 0) {
+  const [program, ...args] = splitCommandLine(command)
+  if (program === undefined) {
     throw new Error('Custom ACP agent command is empty')
   }
+  // No shell runs the command, so `~` is expanded here. Only for the program:
+  // an argument may mean another computer's home, as in `ssh host ~/agent`.
+  const argv = [expandHome(program), ...args]
   // Run the user's command as given; the child inherits process.env, and the
   // custom env is returned beside the argv.
   const baseArgv =
@@ -237,6 +254,7 @@ function resolveCustomSpawnCommand(
   const spawnEnv = { ...input.spawnEnv }
   // On macOS/Linux, prepend the user's login-shell PATH so a GUI-launched
   // server finds binaries installed via the shell profile (homebrew, nvm, ...).
+  // A PATH in the agent's own env goes before both, so its folders win.
   const loginPath = (input.resolveLoginShellPath ?? resolveLoginShellPath)({
     platform,
   })
@@ -244,7 +262,10 @@ function resolveCustomSpawnCommand(
     const inherited =
       pathValue(inheritedPath(input.env ?? process.env, platform), platform) ??
       ''
-    spawnEnv.PATH = mergePath(loginPath, inherited)
+    spawnEnv.PATH = mergePath(
+      spawnEnv.PATH ?? '',
+      mergePath(loginPath, inherited),
+    )
   }
   // On Windows the command always goes through the --eval environment
   // launcher. Roo's own Bun runs it when Roo ships one, so a native agent
@@ -260,7 +281,7 @@ function resolveCustomSpawnCommand(
   if (platform !== 'win32') {
     return {
       // `env` resolves the command on the PATH given here.
-      argv: hasEnv ? ['/usr/bin/env', ...baseArgv] : baseArgv,
+      argv: hasEnv ? ['/usr/bin/env', ...envOperands(baseArgv)] : baseArgv,
       source: 'custom',
       ...(hasEnv ? { env: spawnEnv } : {}),
     }
@@ -338,6 +359,28 @@ const ENVIRONMENT_LAUNCHER_SOURCE = [
   "for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))",
 ].join(';')
 
+/** A leading `NAME=value` word. A path such as `/my=dir/agent` is not one. */
+const ENV_ASSIGNMENT = /^[^/=]+=/
+
+/**
+ * `argv` as `env` must get it. `env` takes every leading word with a "=" for a
+ * value to set, a program path too, and prints the whole environment when no
+ * program is left. `nice -n 0` changes nothing, runs its first word whatever
+ * it holds, and exits like `env` when that program cannot be started.
+ */
+function envOperands(argv: string[]): string[] {
+  const first = argv.findIndex((word) => !ENV_ASSIGNMENT.test(word))
+  const program = first === -1 ? argv.length - 1 : first
+  if (!argv[program]?.includes('=')) return argv
+  return [
+    ...argv.slice(0, program),
+    '/usr/bin/nice',
+    '-n',
+    '0',
+    ...argv.slice(program),
+  ]
+}
+
 function withSpawnEnvironment(
   argv: string[],
   env: Record<string, string>,
@@ -350,7 +393,11 @@ function withSpawnEnvironment(
   )
   if (entries.length === 0 && !windowsVerbatimArguments) return argv
   if (platform !== 'win32') {
-    return ['env', ...entries.map(([key, value]) => `${key}=${value}`), ...argv]
+    return [
+      'env',
+      ...entries.map(([key, value]) => `${key}=${value}`),
+      ...envOperands(argv),
+    ]
   }
   const payload = Buffer.from(
     JSON.stringify({ argv, env, windowsVerbatimArguments }),

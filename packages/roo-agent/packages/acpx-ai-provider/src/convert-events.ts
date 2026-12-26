@@ -13,16 +13,25 @@ import { fromRuntimeError } from './errors'
 
 type TextStream = 'output' | 'thought'
 type BlockKind = TextStream | null
+type TextDeltaEvent = Extract<AcpRuntimeEvent, { type: 'text_delta' }>
+
+/** JSON-RPC's text for an error that does not say what went wrong. */
+const UNEXPLAINED_ERROR = 'Internal error'
 
 interface ToolCallState {
   blockId: string
+  /** The latest title the agent gave the call. */
   toolName: string
+  /** What the call was last reported with; unset until it has started. */
+  called?: { toolName: string; input: string }
   emittedText: string
   /** The latest full input; it may replace what was streamed so far. */
   input: string
-  /** The latest result detail, set by the terminal update. */
+  /** The latest result; it may arrive before the terminal update. */
   result?: string
   inputClosed: boolean
+  /** The latest content, when it holds a picture. */
+  pictureResult?: PictureResult
 }
 
 export type UsageUpdateEvent = Extract<AcpRuntimeEvent, { type: 'status' }> & {
@@ -43,6 +52,13 @@ export interface EventTranslatorOptions {
    * throw or block.
    */
   onAvailableCommands?: (commands: AcpRuntimeAvailableCommand[]) => void
+  /**
+   * For Codex. Its adapter reports a failed turn (a usage limit, a refused
+   * model) twice: as message text without a message ID, then as the turn's
+   * error. Codex's own replies always have an ID, so text without one is held
+   * until the turn goes on or ends, and left out when it is the failure.
+   */
+  holdUntaggedText?: boolean
 }
 
 export interface FinishOptions {
@@ -56,6 +72,9 @@ const EMPTY_USAGE: LanguageModelV2Usage = {
   outputTokens: undefined,
   totalTokens: undefined,
 }
+
+/** The error text of a failed tool call that came without one. */
+const NO_ERROR_DETAILS = 'No error details were received.'
 
 const STOP_REASON_MAP: Record<string, LanguageModelV2FinishReason> = {
   end_turn: 'stop',
@@ -75,8 +94,9 @@ const STOP_REASON_MAP: Record<string, LanguageModelV2FinishReason> = {
  *  1. Call `translate(event)` for each runtime event, enqueuing the
  *     returned parts.
  *  2. After the runtime turn ends (via `turn.events` iterator
- *     completion), call `flush()` to close any open block and then
- *     `finish(result)` to emit the terminal `finish` part.
+ *     completion), pass the result through `resolveFailure(result)`, call
+ *     `flush()` to close any open block and then `finish(result)` to emit
+ *     the terminal `finish` part.
  */
 export class EventTranslator {
   private readonly generateId: () => string
@@ -84,24 +104,34 @@ export class EventTranslator {
   private readonly onAvailableCommands?: (
     commands: AcpRuntimeAvailableCommand[],
   ) => void
+  private readonly holdUntaggedText: boolean
+  private heldText: TextDeltaEvent | undefined
   private currentBlock: BlockKind = null
   private currentBlockId: string | null = null
   private currentMessageId: string | null = null
   private readonly toolCalls = new Map<string, ToolCallState>()
+  private readonly finishedToolCalls = new Set<string>()
   private lastUsageEvent: UsageUpdateEvent | undefined
 
   constructor(opts: EventTranslatorOptions) {
     this.generateId = opts.generateId
     this.onUsageUpdate = opts.onUsageUpdate
     this.onAvailableCommands = opts.onAvailableCommands
+    this.holdUntaggedText = opts.holdUntaggedText ?? false
   }
 
   translate(event: AcpRuntimeEvent): LanguageModelV2StreamPart[] {
     switch (event.type) {
-      case 'text_delta':
-        return this.handleTextDelta(event)
+      case 'text_delta': {
+        const parts = this.releaseHeldText()
+        if (this.isFailureCandidate(event)) this.heldText = event
+        else parts.push(...this.handleTextDelta(event))
+        return parts
+      }
       case 'tool_call':
-        return this.handleToolCall(event)
+        // A failed turn may still close its open steps after the failure text.
+        if (event.tag === 'tool_call_update') return this.handleToolCall(event)
+        return [...this.releaseHeldText(), ...this.handleToolCall(event)]
       case 'status':
         return this.handleStatus(event)
       case 'error':
@@ -111,8 +141,21 @@ export class EventTranslator {
     }
   }
 
+  /**
+   * Drops held text that is the turn's failure, so it is only reported as the
+   * error. An error that does not say what went wrong takes the text over.
+   */
+  resolveFailure(result: AcpRuntimeTurnResult): AcpRuntimeTurnResult {
+    if (result.status !== 'failed' || !this.heldText) return result
+    const reason = this.heldText.text.trim()
+    const message = result.error.message.trim()
+    if (message !== reason && message !== UNEXPLAINED_ERROR) return result
+    this.heldText = undefined
+    return { ...result, error: { ...result.error, message: reason } }
+  }
+
   flush(): LanguageModelV2StreamPart[] {
-    const parts: LanguageModelV2StreamPart[] = []
+    const parts = this.releaseHeldText()
     parts.push(...this.closeCurrentBlock())
     for (const [, state] of this.toolCalls) {
       if (!state.inputClosed) {
@@ -174,9 +217,22 @@ export class EventTranslator {
     }
   }
 
-  private handleTextDelta(
-    event: Extract<AcpRuntimeEvent, { type: 'text_delta' }>,
-  ): LanguageModelV2StreamPart[] {
+  private isFailureCandidate(event: TextDeltaEvent): boolean {
+    return (
+      this.holdUntaggedText &&
+      !event.messageId &&
+      event.stream !== 'thought' &&
+      event.text.trim() !== ''
+    )
+  }
+
+  private releaseHeldText(): LanguageModelV2StreamPart[] {
+    const held = this.heldText
+    this.heldText = undefined
+    return held ? this.handleTextDelta(held) : []
+  }
+
+  private handleTextDelta(event: TextDeltaEvent): LanguageModelV2StreamPart[] {
     const target: TextStream = event.stream === 'thought' ? 'thought' : 'output'
     const parts: LanguageModelV2StreamPart[] = []
 
@@ -228,10 +284,21 @@ export class EventTranslator {
     const callId = event.toolCallId
     if (!callId) return []
 
+    let state = this.toolCalls.get(callId)
+    // An agent can still send an update after a call finished: Claude Code's
+    // PostToolUse hook does, without a title or status. It must not open the
+    // call again. Only a new `tool_call` may reuse the id.
+    if (
+      !state &&
+      event.tag === 'tool_call_update' &&
+      this.finishedToolCalls.has(callId)
+    ) {
+      return []
+    }
+
     const parts: LanguageModelV2StreamPart[] = []
     parts.push(...this.closeCurrentBlock())
 
-    let state = this.toolCalls.get(callId)
     if (!state) {
       const toolName = event.title?.trim() || 'tool'
       state = {
@@ -253,16 +320,27 @@ export class EventTranslator {
         providerExecuted: true,
         dynamic: true,
       } as LanguageModelV2StreamPart)
+    } else {
+      // Claude Code opens a call as "Terminal" and names the command in an
+      // update. The start part cannot be renamed; the final tool-call can.
+      state.toolName = agentTitle(event) ?? state.toolName
     }
 
+    if (event.content) state.pictureResult = toPictureResult(event.content)
     const input = toolInputText(event)
     if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
+    // Kept from any update: updates carry only what changed, so the terminal
+    // one often has nothing but a status.
+    const result = toolResultText(event)
+    if (result !== undefined) state.result = result
+
     if (isTerminalToolStatus(event.status)) {
-      state.result = toolResultText(event)
       parts.push(
         ...this.finalizeToolCall(callId, state, event.status === 'failed'),
       )
+    } else if (state.called || hasStarted(event)) {
+      parts.push(...this.callTool(callId, state))
     }
     return parts
   }
@@ -276,7 +354,8 @@ export class EventTranslator {
 
     // Deltas can only append. When the input is replaced rather than
     // extended, the final tool-call carries the new input instead.
-    if (!text.startsWith(state.emittedText)) return []
+    // The same goes for input that changes after the call was reported.
+    if (state.inputClosed || !text.startsWith(state.emittedText)) return []
     const delta = text.slice(state.emittedText.length)
     if (!delta) return []
 
@@ -284,11 +363,17 @@ export class EventTranslator {
     return [{ type: 'tool-input-delta', id: state.blockId, delta }]
   }
 
-  private finalizeToolCall(
+  /**
+   * Reports the call, which shows its step as running. Reporting it again
+   * replaces its name and input, so that happens only when one changed.
+   */
+  private callTool(
     callId: string,
     state: ToolCallState,
-    failed: boolean,
   ): LanguageModelV2StreamPart[] {
+    const { called, toolName, input } = state
+    if (called?.toolName === toolName && called.input === input) return []
+    state.called = { toolName, input }
     const parts: LanguageModelV2StreamPart[] = []
     if (!state.inputClosed) {
       parts.push({ type: 'tool-input-end', id: state.blockId })
@@ -297,8 +382,8 @@ export class EventTranslator {
     parts.push({
       type: 'tool-call',
       toolCallId: callId,
-      toolName: state.toolName,
-      input: asJsonInput(state.input),
+      toolName,
+      input: asJsonInput(input),
       providerExecuted: true,
       // The agent ran this tool itself; the AI SDK has no definition for it.
       // Without `dynamic` it reported every call as a failed, unknown tool
@@ -307,14 +392,30 @@ export class EventTranslator {
       // the AI SDK's v2 adapter passes it through unchanged.
       dynamic: true,
     } as LanguageModelV2StreamPart)
+    return parts
+  }
+
+  private finalizeToolCall(
+    callId: string,
+    state: ToolCallState,
+    failed: boolean,
+  ): LanguageModelV2StreamPart[] {
+    const parts = this.callTool(callId, state)
     parts.push({
       type: 'tool-result',
       toolCallId: callId,
       toolName: state.toolName,
-      result: state.result ?? state.input,
+      // Never the input: it would be saved, and given to the next agent, as
+      // what the tool returned.
+      result: state.result || (failed ? NO_ERROR_DETAILS : ''),
       ...(failed ? { isError: true } : {}),
+      // Errors are shown as text, so a failed call keeps the text result.
+      ...(!failed && state.pictureResult
+        ? { result: state.pictureResult }
+        : {}),
     })
     this.toolCalls.delete(callId)
+    this.finishedToolCalls.add(callId)
     return parts
   }
 
@@ -366,6 +467,16 @@ export class EventTranslator {
 }
 
 type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
+type ToolCallContents = NonNullable<ToolCallEvent['content']>
+
+/** What acpx puts in `title` when the agent sent none. */
+const NO_TITLE = 'tool call'
+
+/** The title the agent itself sent with this event, if any. */
+function agentTitle(event: ToolCallEvent): string | undefined {
+  const title = event.title?.trim()
+  return title && title !== NO_TITLE ? title : undefined
+}
 
 /**
  * acpx sets a tool event's `text` to a display line, "<title> (<status>)"
@@ -373,7 +484,7 @@ type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
  */
 function toolEventDetail(event: ToolCallEvent): string {
   const text = event.text ?? ''
-  const title = event.title?.trim() || 'tool call'
+  const title = event.title?.trim() || NO_TITLE
   const head = event.status ? `${title} (${event.status})` : title
   if (text === head) return ''
   if (text.startsWith(`${head}: `)) return text.slice(head.length + 2)
@@ -403,14 +514,79 @@ function toolInputText(event: ToolCallEvent): string | undefined {
   return detail === '' ? undefined : detail
 }
 
+/**
+ * The result an event reports, '' when it reports an empty one, and undefined
+ * when it reports none.
+ */
 function toolResultText(event: ToolCallEvent): string | undefined {
   if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
+
+  const terminal = isTerminalToolStatus(event.status)
+  const hasInput = !isEmptyValue(event.rawInput)
+  // Until the call ends, content sent with the call or with its input shows
+  // what the tool is about to do: a prompt, a plan, a proposed diff.
+  const describesInput =
+    !terminal && (hasInput || event.tag !== 'tool_call_update')
+  if (event.content && !describesInput) return toolContentText(event.content)
+  if (event.rawOutput !== undefined && event.rawOutput !== null) return ''
+
+  // Without output, acpx's detail summarises the input when there is one.
+  if (!terminal || hasInput) return undefined
   const detail = toolEventDetail(event)
   return detail === '' ? undefined : detail
 }
 
+/**
+ * The text of a tool's content. Read here because acpx's detail holds at most
+ * 500 characters of it.
+ */
+function toolContentText(content: ToolCallContents): string {
+  return content
+    .map((entry) => {
+      if (entry.type === 'diff') return `diff ${entry.path}`
+      if (entry.type !== 'content') return ''
+      const block = entry.content
+      if (block.type === 'text') return block.text
+      if (block.type === 'resource_link') return block.title || block.name
+      if (block.type !== 'resource') return ''
+      return 'text' in block.resource ? block.resource.text : block.resource.uri
+    })
+    .filter((text) => text.trim() !== '')
+    .join('\n')
+}
+
 function isTerminalToolStatus(status: string | undefined): boolean {
   return status === 'completed' || status === 'failed'
+}
+
+/**
+ * Whether an unfinished call is running. Not every agent says so: Claude Code
+ * keeps a call `pending` until its result, but sends the input before it
+ * starts. A pending call without input is still being written.
+ */
+function hasStarted(event: ToolCallEvent): boolean {
+  return event.status === 'in_progress' || !isEmptyValue(event.rawInput)
+}
+
+type ToolContent = NonNullable<ToolCallEvent['content']>
+
+/** The shape of an MCP tool result. */
+interface PictureResult {
+  content: unknown[]
+}
+
+/**
+ * The content of a tool call as MCP blocks, when it holds a picture. The chat
+ * reads pictures from this shape: the run timeline shows them, and older ones
+ * are dropped from memory. rawOutput has them in the agent's own format.
+ */
+function toPictureResult(content: ToolContent): PictureResult | undefined {
+  const blocks = content.map((item) =>
+    item.type === 'content' ? item.content : item,
+  )
+  return blocks.some((block) => block.type === 'image')
+    ? { content: blocks }
+    : undefined
 }
 
 function mapFinishReason(

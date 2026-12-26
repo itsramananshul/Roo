@@ -5,13 +5,18 @@
  */
 
 import { beforeEach, describe, expect, it } from 'bun:test'
+import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessage } from 'ai'
+import { createElement } from 'react'
+import { toast } from 'sonner'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
+  browserState,
   CLAUDE,
   connected,
   holdReply,
   mountSession,
+  mountTree,
   OPENAI,
   resetServer,
   routeRunToPanel,
@@ -294,7 +299,8 @@ describe('messages waiting for a working agent', () => {
     await panel.settle()
 
     savedConversation({ id: chat, targetType: 'browseros' }, 'hello')
-    runIs(chat, 'running', said('user', 'hello'))
+    const hello = said('user', 'hello')
+    runIs(chat, 'running', hello)
     let finish = () => {}
     server.follow = () => {
       const stream = new TransformStream<Uint8Array, Uint8Array>()
@@ -322,7 +328,7 @@ describe('messages waiting for a working agent', () => {
     runIs(
       chat,
       'completed',
-      said('user', 'hello'),
+      hello,
       said('assistant', 'one', 'r1'),
       said('user', 'and this'),
       said('assistant', 'two'),
@@ -337,6 +343,80 @@ describe('messages waiting for a working agent', () => {
     ])
     await panel.unmount()
   })
+
+  it('go to the chat they were written in on Retry, not to the open one', async () => {
+    /** Presses Retry in the newest notice. */
+    const retry = () => {
+      const notice = toast.getHistory().at(-1)
+      const action = notice && 'action' in notice ? notice.action : undefined
+      if (!action || typeof action !== 'object' || !('onClick' in action)) {
+        throw new Error('no Retry')
+      }
+      action.onClick({} as never)
+    }
+    savedConversation({ id, targetType: 'browseros' }, 'old', 'answer')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    const chat = panel.session().conversationId
+    const steers = () =>
+      server.requests.filter((request) => request.endsWith('/steer'))
+    server.steerStatus = 500
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    await panel.run((s) => s.openConversation(id))
+    await panel.settle()
+
+    server.steerStatus = 200
+    await panel.run(retry)
+    expect(steers()).toEqual(Array(2).fill(`POST /chat/${chat}/steer`))
+    expect(server.steered).toEqual(['and this'])
+    expect(panel.session().pendingSteers).toEqual([])
+
+    // Its run is over: it is offered again, and sent once that chat is open.
+    server.steerStatus = 409
+    server.answer = () => 'ok'
+    await panel.run(retry)
+    expect(steers()).toHaveLength(3)
+    expect(server.turns).toHaveLength(1)
+    savedConversation({ id: chat, targetType: 'browseros' }, 'hello', 'hi')
+    await panel.run((s) => s.openConversation(chat))
+    await panel.settle()
+    await panel.run(retry)
+    expect(server.turns).toHaveLength(2)
+    expect(server.turns[1]).toMatchObject({
+      conversationId: chat,
+      message: 'and this',
+    })
+    await panel.unmount()
+  })
+
+  it('stay on screen when they cannot be sent, until Retry', async () => {
+    const { Toaster } = await import('@/components/ui/sonner')
+    toast.dismiss()
+    const notices = await mountTree(createElement(Toaster))
+    const shown = () => document.body.textContent?.includes('and this')
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    server.steerStatus = 500
+    await panel.run((s) => s.steerMessage({ text: 'and this' }))
+    await panel.settle(200)
+    expect(shown()).toBe(true)
+    // Other notices close after four seconds.
+    await panel.settle(4600)
+    expect(shown()).toBe(true)
+
+    server.steerStatus = 200
+    const retry = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Retry',
+    )
+    await panel.run(() => retry?.click())
+    await panel.settle(400)
+    expect(server.steered).toEqual(['and this'])
+    expect(shown()).toBe(false)
+    await panel.unmount()
+    await notices.unmount()
+  }, 10_000)
 
   it('stay behind when another agent is picked for a new chat', async () => {
     server.answer = holdReply
@@ -378,6 +458,9 @@ describe('Try again after the connection was lost', () => {
       server.requests.filter((each) => each.endsWith('/steer'))
     return { panel, id: panel.session().conversationId, steers }
   }
+  /** The message this panel sent, as the server has it. */
+  const asked = () =>
+    said('user', 'book the table', server.turns[0]?.messageId ?? 'none')
   const refuse = () => ({
     status: 409,
     error: 'An agent turn is already running',
@@ -385,7 +468,7 @@ describe('Try again after the connection was lost', () => {
 
   it('does not give a run that kept going the same message again', async () => {
     const { panel, id, steers } = await loseConnection()
-    runIs(id, 'running', said('user', 'book the table'))
+    runIs(id, 'running', asked())
     server.follow = holdReply
     server.answer = refuse
     await panel.run((s) => s.retryLastTurn())
@@ -401,12 +484,7 @@ describe('Try again after the connection was lost', () => {
 
   it('does not either once that run took a queued message', async () => {
     const { panel, id, steers } = await loseConnection()
-    runIs(
-      id,
-      'running',
-      said('user', 'book the table'),
-      said('user', 'for two people'),
-    )
+    runIs(id, 'running', asked(), said('user', 'for two people'))
     server.answer = refuse
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
@@ -427,12 +505,7 @@ describe('Try again after the connection was lost', () => {
 
   it('shows the reply when the run finished meanwhile', async () => {
     const { panel, id } = await loseConnection()
-    runIs(
-      id,
-      'completed',
-      said('user', 'book the table'),
-      said('assistant', 'Booked'),
-    )
+    runIs(id, 'completed', asked(), said('assistant', 'Booked'))
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
     expect(server.turns).toHaveLength(1)
@@ -451,6 +524,8 @@ describe('Try again after the connection was lost', () => {
       'book the table',
       'Booked',
     )
+    const saved = server.saved.get(id) as { messages: UIMessage[] }
+    saved.messages[0] = asked()
     await panel.run((s) => s.retryLastTurn())
     await panel.settle()
     expect(server.turns).toHaveLength(1)
@@ -482,6 +557,163 @@ describe('Try again after the connection was lost', () => {
     ])
     await panel.unmount()
   })
+
+  it('sends it even if another view asked the same words in that run', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'look for a table' }))
+    const id = panel.session().conversationId
+    const known = panel.session().messages
+    server.answer = brokenStream
+    await panel.run((s) => s.sendMessage({ text: 'continue' }))
+    // The phone's "continue" ran; this one never got to the server.
+    runIs(
+      id,
+      'completed',
+      ...known,
+      said('user', 'continue'),
+      said('assistant', 'the old answer'),
+    )
+    server.answer = () => 'done'
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.turns.map((turn) => turn.message)).toEqual([
+      'look for a table',
+      'continue',
+      'continue',
+    ])
+    expect(server.turns[2]?.messageId).toBe(server.turns[1]?.messageId ?? '')
+    expect(shownTexts(panel.session().messages).slice(-2)).toEqual([
+      'user: continue',
+      'assistant: done',
+    ])
+    await panel.unmount()
+  })
+
+  it('hands it to a live run that only has the same words from elsewhere', async () => {
+    const { panel, id, steers } = await loseConnection()
+    runIs(id, 'running', said('user', 'book the table'))
+    server.answer = refuse
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(steers()).toHaveLength(1)
+    await panel.unmount()
+  })
+
+  it('does not queue it again while another panel is preparing the retry', async () => {
+    const panel = await mountSession()
+    server.answer = () => ({ status: 500, error: 'boom' })
+    await panel.run((s) => s.sendMessage({ text: 'book the table' }))
+    // The state comes only once that run is prepared: later than this panel
+    // waits before it sends.
+    server.delay = (request) => (request.endsWith('/state') ? 3_300 : 0)
+    server.answer = () => {
+      runIs(
+        panel.session().conversationId,
+        'running',
+        said('user', 'book the table', server.turns[0]?.messageId),
+      )
+      return refuse()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle(3_500)
+    expect(server.turns).toHaveLength(2)
+    expect(server.steered).toEqual([])
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+    ])
+    await panel.unmount()
+  }, 15_000)
+
+  it('hands over the message itself when a part of its reply is shown', async () => {
+    server.answer = () =>
+      new Response(
+        [
+          { type: 'start', messageId: 'r' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'looking' },
+          { type: 'error', errorText: 'boom' },
+        ]
+          .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+          .join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book the table' }))
+    // Another view's run is going that never saw this message.
+    const other = said('user', 'something else')
+    server.answer = () => {
+      runIs(panel.session().conversationId, 'running', other)
+      return refuse()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(server.steered).toEqual(['book the table'])
+    await panel.unmount()
+  })
+
+  it('asks a joined run only for what the panel does not show yet', async () => {
+    const { panel, id } = await loseConnection()
+    runIs(
+      id,
+      'running',
+      asked(),
+      said('assistant', 'booked'),
+      said('user', 'for two'),
+    )
+    Object.assign(server.runs.get(id) ?? {}, { replayFrom: 6 })
+    const joined: Array<string | null> = []
+    server.follow = (url) => {
+      joined.push(url.searchParams.get('from'))
+      return holdReply()
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(joined).toEqual(['6'])
+    await panel.unmount()
+  })
+
+  it('shows that it is working while the server does not answer', async () => {
+    const { panel } = await loseConnection()
+    server.delay = (request) => (request.startsWith('GET ') ? 60_000 : 0)
+    server.answer = () => 'Booked'
+    const started = Date.now()
+    let retrying: Promise<void> | undefined
+    await panel.run((s) => {
+      retrying = s.retryLastTurn()
+    })
+    expect(panel.session().status).toBe('submitted')
+    expect(panel.session().chatError).toBeUndefined()
+    expect(shownTexts(panel.session().messages)).toContain(
+      'user: book the table',
+    )
+    await panel.run(() => retrying)
+    expect(Date.now() - started).toBeLessThan(4_000)
+    expect(server.turns).toHaveLength(2)
+    expect(panel.session().status).toBe('ready')
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: book the table',
+      'assistant: Booked',
+    ])
+    await panel.unmount()
+  }, 10_000)
+
+  it('can be stopped while it waits, and offered again', async () => {
+    const { panel } = await loseConnection()
+    server.delay = (request) => (request.startsWith('GET ') ? 60_000 : 0)
+    let retrying: Promise<void> | undefined
+    await panel.run((s) => {
+      retrying = s.retryLastTurn()
+    })
+    await panel.run((s) => s.stop())
+    expect(panel.session().status).not.toBe('submitted')
+    expect(panel.session().chatError).toBeDefined()
+    await panel.run(() => retrying)
+    expect(server.turns).toHaveLength(1)
+    expect(shownTexts(panel.session().messages)).toContain(
+      'user: book the table',
+    )
+    await panel.unmount()
+  }, 10_000)
 })
 
 describe('tabs attached to a message', () => {
@@ -574,6 +806,34 @@ describe('Try again', () => {
     ])
     await panel.unmount()
   })
+  it('shows an error when the chat cannot be read, and works after it', async () => {
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'order it' }))
+    const unreadable = {
+      code: 'unknown',
+      title: 'Couldn’t open this chat',
+      message: 'Please try again.',
+      retryable: true,
+    }
+    server.answer = () => Response.json({ error: unreadable }, { status: 503 })
+    for (let times = 0; times < 2; times++) {
+      await panel.run((s) => s.retryLastTurn())
+      const message = panel.session().chatError?.message ?? ''
+      expect(parseChatErrorEnvelope(message)).toMatchObject(unreadable)
+      expect(shownTexts(panel.session().messages)).toEqual(['user: order it'])
+    }
+    server.answer = () => 'ordered'
+    await panel.run((s) => s.retryLastTurn())
+    expect(panel.session().chatError).toBeUndefined()
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: order it',
+      'assistant: ordered',
+    ])
+    expect(new Set(server.turns.map((turn) => turn.messageId)).size).toBe(1)
+    await panel.unmount()
+  })
+
   it('sends the message that failed, not one that was waiting', async () => {
     let fail = () => {}
     server.answer = () =>
@@ -599,7 +859,7 @@ describe('Try again', () => {
     runIs(
       panel.session().conversationId,
       'failed',
-      said('user', 'book a table'),
+      said('user', 'book a table', server.turns[0]?.messageId),
       {
         ...said('user', 'for two people'),
         metadata: { undeliveredSteer: true },
@@ -612,7 +872,16 @@ describe('Try again', () => {
       'user: for two people',
     ])
 
-    server.answer = () => 'booked'
+    server.answer = () => {
+      runIs(
+        panel.session().conversationId,
+        'completed',
+        said('user', 'for two people'),
+        said('user', 'book a table', server.turns[0]?.messageId),
+        said('assistant', 'booked'),
+      )
+      return 'booked'
+    }
     await panel.run((s) => s.retryLastTurn())
     expect(server.turns.map((turn) => turn.message)).toEqual([
       'book a table',
@@ -623,6 +892,145 @@ describe('Try again', () => {
       'user: for two people',
       'user: book a table',
       'assistant: booked',
+    ])
+    await panel.unmount()
+  })
+
+  it('goes on from the partial reply and shows what the server saves', async () => {
+    server.answer = () =>
+      new Response(
+        [
+          { type: 'start', messageId: 'r' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'looking' },
+          { type: 'error', errorText: 'boom' },
+        ]
+          .map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`)
+          .join(''),
+        { headers: { 'Content-Type': 'text/event-stream' } },
+      )
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book' }))
+    const id = panel.session().conversationId
+    const messageId = server.turns[0]?.messageId
+    const failed = [
+      said('user', 'book', messageId),
+      said('assistant', 'looking', 'r'),
+    ]
+    runIs(id, 'failed', ...failed)
+    server.answer = holdReply
+    await panel.run((s) => {
+      void s.retryLastTurn()
+    })
+    await panel.settle()
+
+    expect(server.turns[1]).toMatchObject({
+      message: 'book',
+      messageId,
+      retry: true,
+    })
+    const flags = panel
+      .session()
+      .messages.map(
+        (each) =>
+          (each.metadata as { turnContinued?: boolean })?.turnContinued ??
+          false,
+      )
+    expect(flags).toEqual([false, false, true, false])
+    const texts = shownTexts(panel.session().messages)
+    expect([texts[0], texts[1], texts[3]]).toEqual([
+      'user: book',
+      'assistant: looking',
+      'assistant: working',
+    ])
+    await panel.unmount()
+  })
+
+  it('shows the transcript the server saved once the retry is over', async () => {
+    server.answer = () => ({ status: 500, error: 'boom' })
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'book' }))
+    const id = panel.session().conversationId
+    const saved = [
+      said('user', 'book', server.turns[0]?.messageId),
+      said('assistant', 'looking'),
+      { ...said('user', 'go on'), metadata: { turnContinued: true } },
+      said('assistant', 'booked'),
+    ]
+    server.answer = () => {
+      runIs(id, 'completed', ...saved)
+      return 'booked'
+    }
+    await panel.run((s) => s.retryLastTurn())
+    await panel.settle()
+    expect(panel.session().messages).toEqual(saved)
+    await panel.unmount()
+  })
+})
+
+describe('an open chat deleted while another one is loading', () => {
+  const open = '00000000-0000-4000-8000-0000000000a1'
+  const other = '00000000-0000-4000-8000-0000000000a2'
+
+  async function deleteWhileLoading() {
+    savedConversation({ id: open, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(undefined, `/?conversationId=${open}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(open)
+    server.delay = (request) =>
+      request === `GET /conversations/${other}` ? 150 : 0
+    await panel.run((s) => s.openConversation(other))
+    await panel.run((s) => s.leaveDeletedConversation(open))
+    return panel
+  }
+
+  it('is not left on screen when that one cannot be loaded', async () => {
+    const panel = await deleteWhileLoading()
+    await panel.settle(250)
+    expect(panel.session().conversationId).not.toBe(open)
+    expect(panel.session().messages).toEqual([])
+    await panel.unmount()
+  })
+
+  it('makes way for the other one when that loads', async () => {
+    savedConversation({ id: other, targetType: 'browseros' }, 'new', 'one')
+    const panel = await deleteWhileLoading()
+    await panel.settle(250)
+    expect(panel.session().conversationId).toBe(other)
+    expect(panel.session().messages).toHaveLength(2)
+    await panel.unmount()
+  })
+})
+
+describe('an incognito chat', () => {
+  it('sends what was said before along, without the message itself', async () => {
+    browserState.incognito = true
+    const panel = await mountSession()
+    await panel.settle()
+    const before = () =>
+      (
+        server.turns.at(-1) as {
+          previousConversation?: { id: string; content: string }[]
+        }
+      ).previousConversation?.map(({ id, content }): (string | undefined)[] => [
+        id,
+        content,
+      ])
+    await panel.run((s) => s.sendMessage({ text: 'first' }))
+    expect(before()).toBeUndefined()
+    const [asked, answer] = panel.session().messages
+    server.answer = () => ({ status: 500, error: 'boom' })
+    await panel.run((s) => s.sendMessage({ text: 'second' }))
+    const earlier = [
+      [asked?.id, 'first'],
+      [answer?.id, 'ok'],
+    ]
+    expect(before()).toEqual(earlier)
+    // The server finds the message in there.
+    await panel.run((s) => s.retryLastTurn())
+    expect(before()).toEqual([
+      ...earlier,
+      [server.turns[1]?.messageId, 'second'],
     ])
     await panel.unmount()
   })

@@ -1,5 +1,6 @@
 import { platform } from 'node:os'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { pasteIntoCodeEditor } from './code-editor'
 
 // Meta (Cmd) on macOS, Control on everything else.
 const PLATFORM_MODIFIER = platform() === 'darwin' ? 4 : 2
@@ -7,6 +8,8 @@ const PLATFORM_MODIFIER = platform() === 'darwin' ? 4 : 2
 export interface KeyInfo {
   code: string
   keyCode: number | undefined
+  /** The character needs Shift on this key ("?" is Shift and "/"). */
+  shift?: boolean
 }
 
 const KEY_MAP: Record<string, KeyInfo> = {
@@ -42,6 +45,37 @@ const KEY_MAP: Record<string, KeyInfo> = {
   F10: { code: 'F10', keyCode: 121 },
   F11: { code: 'F11', keyCode: 122 },
   F12: { code: 'F12', keyCode: 123 },
+}
+
+/**
+ * Punctuation keys of a US keyboard: code, key code, the character and the one
+ * with Shift. Fields that take only numbers often check the key code (190 for a
+ * dot, 189 for a dash), so a key without one is refused there.
+ */
+const PUNCTUATION_KEYS: ReadonlyArray<[string, number, string, string]> = [
+  ['Semicolon', 186, ';', ':'],
+  ['Equal', 187, '=', '+'],
+  ['Comma', 188, ',', '<'],
+  ['Minus', 189, '-', '_'],
+  ['Period', 190, '.', '>'],
+  ['Slash', 191, '/', '?'],
+  ['Backquote', 192, '`', '~'],
+  ['BracketLeft', 219, '[', '{'],
+  ['Backslash', 220, '\\', '|'],
+  ['BracketRight', 221, ']', '}'],
+  ['Quote', 222, "'", '"'],
+]
+const PUNCTUATION = new Map<string, KeyInfo>()
+for (const [code, keyCode, plain, shifted] of PUNCTUATION_KEYS) {
+  PUNCTUATION.set(plain, { code, keyCode })
+  PUNCTUATION.set(shifted, { code, keyCode, shift: true })
+}
+for (const [digit, char] of [...')!@#$%^&*('].entries()) {
+  PUNCTUATION.set(char, {
+    code: `Digit${digit}`,
+    keyCode: 48 + digit,
+    shift: true,
+  })
 }
 
 const KEY_ALIASES: Record<string, string> = {
@@ -115,6 +149,8 @@ export function getKeyInfo(key: string): KeyInfo {
       return { code: `Key${key}`, keyCode: key.charCodeAt(0) }
     if (key >= '0' && key <= '9')
       return { code: `Digit${key}`, keyCode: key.charCodeAt(0) }
+    const punctuation = PUNCTUATION.get(key)
+    if (punctuation) return punctuation
   }
   return { code: key, keyCode: undefined }
 }
@@ -125,39 +161,61 @@ export function modifierBitmask(modifiers: string[]): number {
   return mask
 }
 
-/**
- * Types literal text character-by-character, emitting keydown/char/keyup so frameworks observe it.
- * Stops between characters once `signal` aborts: the tool call that started the typing has
- * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
- */
+/** Types literal text with key presses. Several lines go into a code editor in one piece. */
 export async function typeText(
   session: ProtocolApi,
   text: string,
   signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted()
+  if (await pasteIntoCodeEditor(session, text)) return
+  await pressKeysFor(session, text, signal)
+}
+
+/**
+ * Types literal text character-by-character, emitting keydown/keypress/keyup so frameworks
+ * observe it. The character travels on the keydown, as for a real key: a page that cancels the
+ * keydown (an editor inserting its own line on Enter) then gets no character either, while a
+ * `char` event of its own is typed regardless. Characters without a key on a US keyboard (an
+ * accent, an emoji) keep that separate event: a page can only cancel their keydown by mistake.
+ * Stops between characters once `signal` aborts: the tool call that started the typing has
+ * been stopped or abandoned, and typing on unseen would interleave with the next call's text.
+ * A tab is the Tab key, which moves on to the next field or cell; with `tabsAsText` it goes into
+ * the field like any other character.
+ */
+export async function pressKeysFor(
+  session: ProtocolApi,
+  text: string,
+  signal?: AbortSignal,
+  opts: { tabsAsText?: boolean } = {},
+): Promise<void> {
   // "\r" alone is Enter's text, so "\r\n" would otherwise type two new lines.
   for (const char of text.replace(/\r\n?/g, '\n')) {
     signal?.throwIfAborted()
+    if (char === '\t' && opts.tabsAsText) {
+      await session.Input.insertText({ text: char })
+      continue
+    }
     const isNewline = char === '\n'
     const key = isNewline ? 'Enter' : char
     const info = getKeyInfo(key)
+    const hasKey = info.keyCode !== undefined
+    const text = isNewline ? '\r' : char
+    const event = {
+      key,
+      code: info.code,
+      windowsVirtualKeyCode: info.keyCode,
+      ...(info.shift && { modifiers: MODIFIER_BIT.Shift }),
+    }
     await session.Input.dispatchKeyEvent({
       type: 'keyDown',
-      key,
-      code: info.code,
-      windowsVirtualKeyCode: info.keyCode,
+      ...event,
+      ...(hasKey && { text }),
     })
-    await session.Input.dispatchKeyEvent({
-      type: 'char',
-      text: isNewline ? '\r' : char,
-      key,
-    })
-    await session.Input.dispatchKeyEvent({
-      type: 'keyUp',
-      key,
-      code: info.code,
-      windowsVirtualKeyCode: info.keyCode,
-    })
+    if (!hasKey) {
+      await session.Input.dispatchKeyEvent({ type: 'char', text, key })
+    }
+    await session.Input.dispatchKeyEvent({ type: 'keyUp', ...event })
   }
 }
 
@@ -245,12 +303,15 @@ export async function pressCombo(
     (m) => m === 'Control' || m === 'Alt' || m === 'Meta',
   )
   const text = suppressChar ? '' : getCharText(mainKey)
+  // "?" alone is Shift and "/"; a combo names its own modifiers.
+  const mainModifiers =
+    mainInfo.shift && modBitmask === 0 ? MODIFIER_BIT.Shift : modBitmask
 
   await session.Input.dispatchKeyEvent({
     type: 'keyDown',
     key: mainKey,
     code: mainInfo.code,
-    modifiers: modBitmask,
+    modifiers: mainModifiers,
     windowsVirtualKeyCode: mainInfo.keyCode,
     ...(text && { text }),
     ...(selectAll && { commands: ['selectAll'] }),
@@ -259,7 +320,7 @@ export async function pressCombo(
     type: 'keyUp',
     key: mainKey,
     code: mainInfo.code,
-    modifiers: modBitmask,
+    modifiers: mainModifiers,
     windowsVirtualKeyCode: mainInfo.keyCode,
   })
 

@@ -8,7 +8,7 @@ import { pickElement, point, pointTiming } from './point'
  * delivered by `emit`, and every call is logged so the test can check the
  * picker was switched on and off.
  */
-function fakeTab() {
+function fakeTab(zoom = 1) {
   const calls: Array<{ method: string; params: Record<string, unknown> }> = []
   const handlers = new Map<string, Set<(params: unknown) => void>>()
   const answers: Record<string, (params: Record<string, unknown>) => unknown> =
@@ -65,6 +65,7 @@ function fakeTab() {
           clientWidth: 800,
           clientHeight: 600,
         },
+        cssVisualViewport: { zoom },
       }),
       'Page.captureScreenshot': () => ({ data: 'UE5H' }),
       'Runtime.evaluate': ({ expression }) =>
@@ -99,7 +100,6 @@ function fakeTab() {
         backendNodeId: 40,
         role: 'button',
         name: 'Sign in',
-        nth: 0,
         frameId: undefined,
       },
     ],
@@ -186,6 +186,24 @@ describe('pickElement', () => {
       .map((call) => call.params.mode)
     expect(modes.at(-1)).toBe('none')
     expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+
+  it('shows the picked element on a zoomed page too', async () => {
+    const tab = fakeTab(1.25)
+    const picking = pickElement(tab.session, 1)
+    await tab.until(() => methods(tab.calls).includes('Overlay.setInspectMode'))
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 41 })
+    await picking
+    const shot = tab.calls.find(
+      (call) => call.method === 'Page.captureScreenshot',
+    )
+    expect(shot?.params.clip).toEqual({
+      x: 10,
+      y: 147.5,
+      width: 105,
+      height: 55,
+      scale: 1,
+    })
   })
 
   it('reports cancelled when the user presses Esc', async () => {

@@ -34,7 +34,12 @@ None incorporated. This is a clean-room provider built on the acpx runtime; its 
 
 - Stripped explicit `.ts` extensions from internal relative imports across `src/` and `test/` (`from './x.ts'` becomes `from './x'`). Required because the consuming `apps/server` typechecks under `moduleResolution: bundler` without `allowImportingTsExtensions`, and it deep-checks the imported source; explicit `.ts` specifiers would trip TS5097. Matches the extensionless-import convention already used by the sibling `agent-mcp-manager` package.
 - Verified clean against the repo's Biome config; `biome check` reports no changes (no reformatting was needed).
+- A tool call is reported as soon as it runs, instead of together with its result, so its step shows as running. It counts as running once its status is `in_progress` or its input has arrived, and is reported again when that input changes.
 - Not vendored: `test/e2e/` (spawns real Claude/Codex/Gemini agents) and `bunup.config.ts` (no build step here; the package exports raw TS source).
 - AI SDK v7 file-data normalization and inline text/JSON attachments; these are not present in the upstream source reviewed above.
+- The final `tool-call` and `tool-result` carry the latest title the agent gave the call, not the first one. Claude Code opens a call with a placeholder ("Terminal") and sends the real title in an update.
 - Optional persistent-state deletion on `close()` and structured argv in agent-registry overrides.
+- A tool call's input is never reported as its result. A result may arrive in any update, since the terminal one carries only what changed; a call without one gets an empty result, or a plain error text when it failed.
 - ACP `messageId` boundaries produce separate AI SDK text/reasoning blocks. Missing IDs continue the current block; a newly identified message separates preceding untagged text. Text is preserved verbatim, and generated block IDs avoid collisions across tools and text/reasoning transitions.
+- For the `codex` agent, text without a `messageId` is held until the turn goes on or ends. When the turn fails with it, it is only reported as the error: codex-acp sends a failure as message text and as the error. An error that only says "Internal error" takes the held text as its message.
+- A `tool_call_update` that arrives after its call finished is ignored instead of opening the call again. Claude Code sends one from its PostToolUse hook, without a title or status.

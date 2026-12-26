@@ -610,6 +610,97 @@ describe('crawl tool', () => {
     expect(data.fillRate.date).toBe(1)
   })
 
+  it('loads all of an infinite-scroll page, whose tab must count as shown', async () => {
+    const url = 'https://scroll.test/'
+    const cards = (from: number) =>
+      [0, 1, 2]
+        .map((i) => product(from + i, `Item ${from + i}`, `$${from + i}`, '4'))
+        .join('')
+    const browser = createFakeBrowser(
+      { [url]: `<main id="results">${cards(1)}</main>` },
+      {
+        [url]: (page: FakePage) => {
+          const list = page.document.querySelector('#results') as Element
+          // Chromium sends no scroll events in a hidden tab.
+          Object.defineProperty(page.document.documentElement, 'scrollTop', {
+            set: () => {
+              if (page.shown && list.children.length < 9)
+                list.insertAdjacentHTML(
+                  'beforeend',
+                  cards(list.children.length + 1),
+                )
+            },
+          })
+        },
+      },
+    )
+    const result = await executeTool(
+      crawl,
+      { url, target: 'products: name, price' },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.items).toBe(9)
+    expect(data.pagination).toContain('infinite scroll')
+  })
+
+  const quote = (text: string, author: string) =>
+    `<div class="quote"><span class="text">${text}</span><small class="author">${author}</small><a href="/author/${author}">(about)</a></div>`
+
+  it('keeps items that only share a link, such as their author', async () => {
+    const next =
+      '<div class="pagination"><a class="next" href="/2">Next</a></div>'
+    const crawled = async (first: string) => {
+      const browser = createFakeBrowser({
+        'https://q.test/': first,
+        'https://q.test/2':
+          quote('Four', 'Einstein') +
+          quote('Five', 'Einstein') +
+          quote('Six', 'Rowling'),
+      })
+      const result = await executeTool(
+        crawl,
+        { url: 'https://q.test/', target: 'every quote: text, author' },
+        { session: browser.session },
+      )
+      return (result.structuredContent as Structured).items
+    }
+    // Shared on the first page already, and only from the second page on.
+    expect(
+      await crawled(
+        quote('One', 'Einstein') +
+          quote('Two', 'Einstein') +
+          quote('Three', 'Rowling') +
+          next,
+      ),
+    ).toBe(6)
+    expect(
+      await crawled(
+        quote('One', 'Einstein') +
+          quote('Two', 'Austen') +
+          quote('Three', 'Rowling') +
+          next,
+      ),
+    ).toBe(6)
+  })
+
+  it('still counts an item listed twice once', async () => {
+    const browser = createFakeBrowser({
+      'https://twice.test/': `<main id="results">${[
+        product(1, 'Kettle', '$1', '4'),
+        product(2, 'Toaster', '$2', '3'),
+        product(1, 'Kettle', '$1', '5'),
+        product(3, 'Mixer', '$3', '2'),
+      ].join('')}</main>`,
+    })
+    const result = await executeTool(
+      crawl,
+      { url: 'https://twice.test/', target: 'products: name, price, rating' },
+      { session: browser.session },
+    )
+    expect((result.structuredContent as Structured).items).toBe(3)
+  })
+
   it('list+detail reads each item page and merges detail fields', async () => {
     const browser = createFakeBrowser(BOOKS)
     const result = await executeTool(

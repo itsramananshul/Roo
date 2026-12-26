@@ -267,27 +267,75 @@ export function mapFields(
   })
 }
 
+/** A link that by its place is the item's own: the item itself, or its title. */
+const isTitleLink = (candidate: FieldCandidate) =>
+  candidate.selector === '.' ||
+  /title|name|heading|h[1-6]\b/.test(
+    normalizeWords(`${candidate.name} ${candidate.selector}`),
+  )
+
+/**
+ * Whether different items carry the same address in this link (their author,
+ * their company). An item listed twice also repeats its address, but with the
+ * same texts; for a title link most of them, as a counter may have moved on.
+ */
+function sharedByItems(
+  link: FieldCandidate,
+  candidates: readonly FieldCandidate[],
+): boolean {
+  const texts = candidates.filter(
+    ({ attr, fill }) => (attr ?? 'text') === 'text' && fill >= 0.6,
+  )
+  const enough = isTitleLink(link) ? texts.length / 2 : 1
+  const firstWith = new Map<string, number>()
+  return link.samples.some((url, row) => {
+    if (!url) return false
+    const first = firstWith.get(url)
+    if (first === undefined) {
+      firstWith.set(url, row)
+      return false
+    }
+    const different = texts.filter(
+      ({ samples }) => samples[first] !== samples[row],
+    ).length
+    return different > 0 && different >= enough
+  })
+}
+
+export interface ItemUrlColumn {
+  selector: string
+  attr: string
+  /**
+   * Only a guess: any link the items have. Further pages may still repeat it
+   * for different items, so it does not decide alone what a duplicate is.
+   */
+  guessed?: true
+}
+
 /** The column that holds each item's own URL, for list+detail and dedupe. */
 export function itemUrlColumn(
   mapping: readonly FieldMapping[],
   candidates: readonly FieldCandidate[],
-): { selector: string; attr: string } | undefined {
-  const mapped = mapping.find(
-    (entry) => entry.attr === 'href' && entry.selector,
-  )
-  if (mapped?.selector) return { selector: mapped.selector, attr: 'href' }
-  const links = candidates.filter(
-    (candidate) => candidate.attr === 'href' && candidate.fill >= 0.6,
-  )
+): ItemUrlColumn | undefined {
+  const links = candidates.filter((candidate) => candidate.attr === 'href')
+  const usable = links.filter((link) => !sharedByItems(link, candidates))
+  const columnOf = (link: FieldCandidate): ItemUrlColumn => ({
+    selector: link.selector,
+    attr: 'href',
+    ...(!isTitleLink(link) && { guessed: true }),
+  })
+  for (const entry of mapping) {
+    if (entry.attr !== 'href' || !entry.selector) continue
+    const link = links.find(({ selector }) => selector === entry.selector)
+    if (!link) return { selector: entry.selector, attr: 'href' }
+    if (usable.includes(link)) return columnOf(link)
+  }
+  const filled = usable.filter((link) => link.fill >= 0.6)
   const preferred =
-    links.find((candidate) => candidate.selector === '.') ??
-    links.find((candidate) =>
-      /title|name|heading|h[1-6]\b/.test(
-        normalizeWords(`${candidate.name} ${candidate.selector}`),
-      ),
-    ) ??
-    links[0]
-  return preferred ? { selector: preferred.selector, attr: 'href' } : undefined
+    filled.find((link) => link.selector === '.') ??
+    filled.find(isTitleLink) ??
+    filled[0]
+  return preferred && columnOf(preferred)
 }
 
 // ---------------------------------------------------------------------------
@@ -607,17 +655,21 @@ export interface CrawlRow {
   source: string
   /** Detail page URL for list+detail rows. */
   url?: string
+  /** `url` may belong to other items too (ItemUrlColumn.guessed). */
+  urlGuessed?: true
 }
 
-/** Dedupe key: the item URL when known, else the row's values. */
+/** Dedupe key: the item URL when known for sure, else the row's values (and link). */
 export function rowKey(row: CrawlRow, keyField?: string): string {
   if (keyField && row.values[keyField]) return `k:${row.values[keyField]}`
-  if (row.url) return `u:${normalizeUrl(row.url) ?? row.url}`
-  return `v:${JSON.stringify(
-    Object.keys(row.values)
+  const url = row.url && (normalizeUrl(row.url) ?? row.url)
+  if (url && !row.urlGuessed) return `u:${url}`
+  return `v:${JSON.stringify([
+    ...Object.keys(row.values)
       .sort()
       .map((key) => row.values[key]),
-  )}`
+    ...(url ? [url] : []),
+  ])}`
 }
 
 export function dedupeRows(

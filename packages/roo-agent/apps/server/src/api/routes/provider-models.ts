@@ -35,11 +35,21 @@ export interface ProviderModelsReportItem {
   refreshedAt: number
 }
 
+/** One provider's part of a refresh, with what `/status` checks it against. */
+interface RefreshedProvider {
+  item: ProviderModelsReportItem
+  /** The address that was asked. */
+  baseUrl: string | null
+  /** Null when no list was fetched. */
+  modelIds: string[] | null
+}
+
 /**
  * Live model lists for configured LLM providers, mounted at
  * `/providers/models`. `POST /refresh` asks every provider for its current
  * list; `GET /status` returns the latest refresh so the chat chooser can flag a
- * saved model that has disappeared, without calling any provider itself.
+ * saved model that has disappeared, without calling any provider itself. It
+ * looks up the model saved now, which may have changed since the refresh.
  */
 export function createProviderModelRoutes(
   options: {
@@ -56,19 +66,37 @@ export function createProviderModelRoutes(
   const fetchModels =
     options.fetchModels ?? ((provider) => fetchProviderModelIds(provider))
   // Latest result per provider id, kept for the server's lifetime.
-  const latest = new Map<string, ProviderModelsReportItem>()
+  let latest = new Map<string, RefreshedProvider>()
+  let startedRefreshes = 0
+  let latestRefresh = 0
 
   return new Hono<Env>()
     .get('/status', async (c) => {
-      const ids = new Set((await store.listLlm()).map((row) => row.id))
-      return c.json({
-        providers: [...latest.values()].filter((item) =>
-          ids.has(item.providerId),
-        ),
-      })
+      const providers: ProviderModelsReportItem[] = []
+      for (const row of await store.listLlm()) {
+        const known = latest.get(row.id)
+        if (!known) continue
+        // A row that now points elsewhere has not been refreshed there yet.
+        if (known.item.type !== row.type || known.baseUrl !== row.baseUrl) {
+          continue
+        }
+        providers.push({
+          ...known.item,
+          name: row.name,
+          selectedModelId: row.modelId ?? null,
+          selectedModelListed:
+            known.modelIds && row.modelId
+              ? known.modelIds.includes(row.modelId)
+              : null,
+        })
+      }
+      return c.json({ providers })
     })
     .post('/refresh', async (c) => {
+      startedRefreshes += 1
+      const refresh = startedRefreshes
       const rows = await store.listLlm()
+      const fetched = new Map<string, string[]>()
       const providers = await Promise.all(
         rows.map(async (row): Promise<ProviderModelsReportItem> => {
           const base = {
@@ -85,6 +113,7 @@ export function createProviderModelRoutes(
             if (result.status === 'catalog') {
               return { ...base, status: 'catalog', selectedModelListed: null }
             }
+            fetched.set(row.id, result.modelIds)
             return {
               ...base,
               status: 'refreshed',
@@ -110,8 +139,20 @@ export function createProviderModelRoutes(
           }
         }),
       )
-      latest.clear()
-      for (const item of providers) latest.set(item.providerId, item)
+      // A slow refresh must not replace the result of one started after it.
+      if (refresh > latestRefresh) {
+        latestRefresh = refresh
+        latest = new Map(
+          rows.map((row, index) => [
+            row.id,
+            {
+              item: providers[index],
+              baseUrl: row.baseUrl,
+              modelIds: fetched.get(row.id) ?? null,
+            },
+          ]),
+        )
+      }
       return c.json({ providers })
     })
 }

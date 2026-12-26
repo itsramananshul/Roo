@@ -148,10 +148,10 @@ function formatToolOutput(output: LanguageModelV2ToolResultOutput): string {
   switch (output.type) {
     case 'text':
     case 'error-text':
-      return output.value
+      return nameMediaInJsonText(output.value)
     case 'json':
     case 'error-json':
-      return JSON.stringify(output.value)
+      return JSON.stringify(output.value, nameMedia)
     case 'content':
       return output.value
         .map((item) =>
@@ -159,6 +159,43 @@ function formatToolOutput(output: LanguageModelV2ToolResultOutput): string {
         )
         .join(' ')
   }
+}
+
+const MEDIA_TYPE = /^(?:(?:image|audio|video)\/|application\/pdf$)/
+const MEDIA_DATA_URL =
+  /^data:((?:image|audio|video)\/[^;,]+|application\/pdf)[;,]/
+
+/**
+ * A `JSON.stringify` replacer that leaves only the name of a picture or other
+ * media in a tool result. Written out as text, one screenshot takes hundreds
+ * of thousands of characters, more than the agent accepts in a prompt.
+ */
+function nameMedia(_key: string, value: unknown): unknown {
+  if (typeof value === 'string') {
+    const mediaType = MEDIA_DATA_URL.exec(value)?.[1]
+    return mediaType ? `<media:${mediaType}>` : value
+  }
+  if (!value || typeof value !== 'object') return value
+  const item = value as Record<string, unknown>
+  const mediaType = item.mimeType ?? item.media_type ?? item.mediaType
+  return typeof mediaType === 'string' &&
+    MEDIA_TYPE.test(mediaType) &&
+    typeof (item.data ?? item.blob) === 'string'
+    ? `<media:${mediaType}>`
+    : value
+}
+
+/** An agent's tool result is saved as JSON text. Other text stays as it is. */
+function nameMediaInJsonText(text: string): string {
+  if (!/^\s*[[{]/.test(text)) return text
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return text
+  }
+  const named = JSON.stringify(value, nameMedia)
+  return named === JSON.stringify(value) ? text : named
 }
 
 /**

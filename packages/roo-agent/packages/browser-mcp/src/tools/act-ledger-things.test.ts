@@ -23,7 +23,12 @@ function open(body: string) {
   const show = (html: string) => {
     const doc = fake.pages.get(page)?.document as Document
     doc.body.innerHTML = html
+    // linkedom does not set `checked` from the attribute, as a browser does.
+    for (const box of doc.querySelectorAll('input')) {
+      box.checked = box.hasAttribute('checked')
+    }
   }
+  show(body)
   return { click, show, ledger }
 }
 
@@ -142,5 +147,225 @@ describe('a real repeat never looks new', () => {
     expect(
       await ledger.start({ ...note, startedAt: Date.now() }, { once: true }),
     ).toMatchObject({ key: old.key })
+  })
+})
+
+describe('a message or a selection outside a form', () => {
+  const composer = (text: string, search = '') =>
+    `<main><input type="search" value="${search}"><div><div contenteditable="true">${text}</div><button aria-label="Send" data-ref="s"></button></div></main>`
+
+  it('sends a second, different message, and each one only once', async () => {
+    const t = open(composer('Hi Anna, see you at 5'))
+    expect(await t.click('s')).toBe('ran')
+    expect(await t.click('s')).toBe('refused')
+    t.show(composer('Bring the tickets please'))
+    expect(await t.click('s')).toBe('ran')
+    t.show(composer('Hi Anna, see you at 5', 'anna'))
+    expect(await t.click('s')).toBe('refused')
+  })
+
+  it('never lets a changed field order or pay again', async () => {
+    const pay = (label: string, note: string) =>
+      `<main><textarea>${note}</textarea><button data-ref="b">${label}</button></main>`
+    for (const label of ['Place order', 'Pay now', 'Submit order', 'Confirm']) {
+      const t = open(pay(label, ''))
+      expect(await t.click('b')).toBe('ran')
+      t.show(pay(label, 'Ring twice'))
+      expect(await t.click('b')).toBe('refused')
+    }
+  })
+
+  const mail = (names: string[], ticked: string[]) =>
+    `<main><div><button data-ref="d">Delete</button></div><ul>${names
+      .map(
+        (name) =>
+          `<li><input type="checkbox"${ticked.includes(name) ? ' checked' : ''}>${name}</li>`,
+      )
+      .join('')}</ul></main>`
+
+  it('deletes the next ticked mail, and each one only once', async () => {
+    const t = open(mail(['Ann', 'Bob', 'Cy'], ['Ann']))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+    t.show(mail(['Bob', 'Cy'], ['Bob']))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+  })
+
+  it('knows ticks made of other elements, as mail sites have them', async () => {
+    const rows = (ticked: string) =>
+      `<main><div role="button" data-ref="d">Delete</div><table>${['Ann', 'Bob']
+        .map(
+          (name) =>
+            `<tr><td><div role="checkbox" aria-checked="${name === ticked}"></div></td><td>${name}</td></tr>`,
+        )
+        .join('')}</table></main>`
+    const t = open(rows('Ann'))
+    expect(await t.click('d')).toBe('ran')
+    t.show(rows('Bob'))
+    expect(await t.click('d')).toBe('ran')
+    expect(await t.click('d')).toBe('refused')
+  })
+
+  it('does not delete again when the ticks are gone or the mail changed', async () => {
+    const t = open(mail(['Ann', 'Bob'], ['Ann']))
+    expect(await t.click('d')).toBe('ran')
+    t.show(mail(['Ann', 'Bob'], []))
+    expect(await t.click('d')).toBe('refused')
+    t.show(mail(['Ann - failed', 'Bob'], ['Ann - failed']))
+    expect(await t.click('d')).toBe('refused')
+  })
+})
+
+describe('the same buy button on two products', () => {
+  const ORIGIN = 'https://shop.example'
+  /** Clicks "Buy now" on each page in turn, in one tab. */
+  async function buy(pages: Array<[path: string, body: string]>) {
+    const site = Object.fromEntries(
+      pages.map(([path, body]) => [
+        ORIGIN + path,
+        `<html><body>${body}</body></html>`,
+      ]),
+    )
+    const fake = createFakeBrowser(site)
+    const actionLedger = new MemoryActionLedger()
+    const page = fake.open(ORIGIN + pages[0]?.[0])
+    const ran: boolean[] = []
+    for (const [path] of pages) {
+      await fake.session.nav(page).goto(ORIGIN + path)
+      const before = fake.inputCalls.length
+      await executeTool(
+        act,
+        { page, diff: 'none', kind: 'click', ref: 'b' },
+        { session: fake.session, actionLedger },
+      )
+      ran.push(fake.inputCalls.length > before)
+    }
+    return ran
+  }
+  const button = '<button data-ref="b">Buy now</button>'
+  const form = (hidden = '') => `<form>${hidden}${button}</form>`
+  const product = (id: number) =>
+    form(`<input type="hidden" name="product" value="${id}">`)
+
+  it('buys each of them once, told apart by the address', async () => {
+    expect(
+      await buy([
+        ['/item?id=1', button],
+        ['/item?id=2', button],
+        ['/item?utm_source=mail&id=1', button],
+        ['/cartoons?id=1', button],
+        ['/cartoons?id=2', button],
+      ]),
+    ).toEqual([true, true, false, true, true])
+    expect(
+      await buy([
+        ['/products/shoes', form()],
+        ['/products/hat', form()],
+        ['/products/shoes?from=cart', form()],
+      ]),
+    ).toEqual([true, true, false])
+  })
+
+  it('buys each of them once, told apart by a hidden product number', async () => {
+    expect(
+      await buy([
+        ['/p/1', product(1)],
+        ['/p/2', product(2)],
+        ['/deals', product(1)],
+      ]),
+    ).toEqual([true, true, false])
+  })
+
+  it('does not take a new session or checkout number for a new product', async () => {
+    const token = (value: string) =>
+      form(`<input type="hidden" name="csrf" value="${value}">`)
+    expect(
+      await buy([
+        ['/deal?session=1', token('a')],
+        ['/deal?session=2', token('b')],
+      ]),
+    ).toEqual([true, false])
+    expect(
+      await buy([
+        ['/checkout?id=1', button],
+        ['/checkout?id=2', button],
+      ]),
+    ).toEqual([true, false])
+    const pay = button.replace('Buy now', 'Place order')
+    expect(
+      await buy([
+        ['/order?id=1', pay],
+        ['/order?id=2', pay],
+      ]),
+    ).toEqual([true, false])
+  })
+})
+
+describe('the same delete button in a dialog or a small form', () => {
+  const dialog = (text: string, form = false) => {
+    const button = '<button data-ref="d">Delete</button>'
+    return `<main><h1>Files</h1></main><div role="dialog"><p>${text}</p>${form ? `<form>${button}</form>` : button}</div>`
+  }
+
+  it('deletes the next thing a dialog asks about, and each one only once', async () => {
+    for (const form of [false, true]) {
+      const t = open(dialog('Delete report.pdf?', form))
+      expect(await t.click('d')).toBe('ran')
+      t.show(dialog('Delete photo.jpg?', form))
+      expect(await t.click('d')).toBe('ran')
+      expect(await t.click('d')).toBe('refused')
+      t.show(dialog('Delete report.pdf?', form))
+      expect(await t.click('d')).toBe('refused')
+    }
+  })
+
+  it('goes by the row, not the whole dialog, when the dialog holds a list', async () => {
+    const list = (names: string[]) =>
+      `<div role="dialog"><ul>${names.map((name) => `<li>${name} <button data-ref="${name}">Delete</button></li>`).join('')}</ul></div>`
+    const t = open(list(['Ann', 'Bob']))
+    expect(await t.click('Ann')).toBe('ran')
+    expect(await t.click('Bob')).toBe('ran')
+    t.show(list(['Ann']))
+    expect(await t.click('Ann')).toBe('refused')
+  })
+
+  const row = (id: string, action: string, hidden: string, token = 'x') =>
+    `<div><form action="${action}"><input type="hidden" name="csrf_token" value="${token}">${hidden}<button data-ref="${id}">Delete</button></form></div>`
+
+  it('deletes each row by its address or hidden number, once', async () => {
+    const byAddress = (id: string, token?: string) =>
+      row(id, `/users/${id}`, '', token)
+    const byNumber = (id: string, token?: string) =>
+      row(id, '/delete', `<input type="hidden" name="id" value="${id}">`, token)
+    for (const make of [byAddress, byNumber]) {
+      const t = open(make('1') + make('2'))
+      expect(await t.click('1')).toBe('ran')
+      expect(await t.click('2')).toBe('ran')
+      // A new token on the next load is not a new row.
+      t.show(make('1', 'y') + make('2', 'y'))
+      expect(await t.click('1')).toBe('refused')
+      expect(await t.click('2')).toBe('refused')
+    }
+  })
+
+  it('deletes each table row of one large form, once', async () => {
+    const t = open(
+      `<form><table>${['Ann', 'Bob'].map((name) => `<tr><td>${name}</td><td><button data-ref="${name}">Delete</button></td></tr>`).join('')}</table></form>`,
+    )
+    expect(await t.click('Ann')).toBe('ran')
+    expect(await t.click('Bob')).toBe('ran')
+    expect(await t.click('Ann')).toBe('refused')
+  })
+
+  it('never lets changed words in a dialog order or pay again', async () => {
+    for (const label of ['Place order', 'Pay now', 'Confirm', 'Submit']) {
+      const pay = (text: string) =>
+        dialog(text).replace('>Delete<', `>${label}<`)
+      const t = open(pay('Total $20'))
+      expect(await t.click('d')).toBe('ran')
+      t.show(pay('Something went wrong. Total $20'))
+      expect(await t.click('d')).toBe('refused')
+    }
   })
 })

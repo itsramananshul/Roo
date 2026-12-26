@@ -10,6 +10,7 @@ import {
   type ReadableDocumentPath,
   resolveReadableDocumentPath,
 } from '../documents/read-policy'
+import { withLineBreaks } from '../documents/tables'
 import { defineTool, textResult } from './framework'
 import { wrapUntrusted } from './trust-boundary'
 
@@ -63,7 +64,7 @@ export async function loadDocument(
       { bytes, name: basename(file.path), sourcePath: file.path },
       { signal },
     )
-    return { file, document, lines: splitLines(document.text) }
+    return { file, document, lines: splitLines(withLineBreaks(document.text)) }
   })()
   cache.set(key, loading)
   // A failed or cancelled extraction must not be served from the cache.

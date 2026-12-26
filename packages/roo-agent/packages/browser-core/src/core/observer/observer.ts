@@ -7,7 +7,7 @@ import { renderSnapshot } from '../snapshot/render'
 import { fetchAxTree } from './ax-tree'
 import { findCursorHits } from './cursor-augment'
 import type { FrameRegistry } from './frames'
-import { type ResolvedElement, resolveRefEntry } from './resolve'
+import { type ResolvedElement, resolveRefEntry, staleRefError } from './resolve'
 
 const MAX_FRAME_DEPTH = 5
 const MAX_STABLE_CAPTURE_ATTEMPTS = 3
@@ -24,13 +24,14 @@ interface MainFrameState {
   frameDocuments: Map<FrameId | undefined, DocumentId>
 }
 
-interface RefScope {
+/** A loaded document: a reload gives a new id at the same address. */
+export interface PageDocument {
   documentId: DocumentId
   url: string
 }
 
 interface CaptureResult extends SnapshotResult {
-  scope?: RefScope
+  scope?: PageDocument
 }
 
 interface FrameTreeNode {
@@ -47,7 +48,7 @@ interface FrameTreeNode {
 export class Observer {
   private baseline?: { text: string; url: string }
   private refs = new RefMap()
-  private refScope?: RefScope
+  private refScope?: PageDocument
 
   constructor(
     private readonly pages: PageManager,
@@ -72,6 +73,18 @@ export class Observer {
     return this.refs
   }
 
+  /** The document the refs of the last snapshot belong to, when known. */
+  get lastDocument(): PageDocument | undefined {
+    return this.refScope
+  }
+
+  /** The document the page shows right now, read from the page itself. */
+  async currentDocument(): Promise<Partial<PageDocument>> {
+    const { session } = await this.pages.getSession(this.pageId)
+    const { documentId, url } = await this.readMainFrameState(session)
+    return { documentId, ...(url !== 'unknown' && { url }) }
+  }
+
   /** Resolve a ref from the last snapshot to a live element, routed to its frame's session. */
   async resolveRef(ref: string): Promise<ResolvedElement> {
     const entry = this.refs.get(ref)
@@ -79,11 +92,14 @@ export class Observer {
       throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
     }
     await this.pages.getSession(this.pageId)
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       entry.frameId,
     )
-    return resolveRefEntry(session, entry, axParams)
+    // Node ids only count within one process: with the frame gone, the same
+    // number is some other element of the main page.
+    if (frameSession !== entry.frameSession) throw staleRefError(entry)
+    return resolveRefEntry(session, entry)
   }
 
   /**
@@ -131,22 +147,29 @@ export class Observer {
       visited.add(frameId)
     }
 
-    const { session, axParams } = this.frames.resolveFrameTarget(
+    const { session, axParams, frameSession } = this.frames.resolveFrameTarget(
       this.pageId,
       frameId,
     )
+    // The page's frame tree leaves out frames with their own process, so such a
+    // frame's document comes from its own session.
+    const documentSession = frameSession ? session : rootSession
+    const documents = frameSession
+      ? await this.readFrameDocuments(session).catch(() => new Map())
+      : frameDocuments
     const nodes = await fetchAxTree(session, axParams)
     const cursorHits = await findCursorHits(session).catch(
       () => new Map<number, string[]>(),
     )
     const documentId = await this.stableDocumentIdForFrame(
-      rootSession,
+      documentSession,
       frameId,
-      frameDocuments,
+      documents,
     )
     const { text, iframes } = renderSnapshot(nodes, {
       refs,
       frameId,
+      frameSession,
       documentId,
       baseDepth,
       cursorHits,
@@ -214,7 +237,7 @@ export class Observer {
   }
 
   private async stableDocumentIdForFrame(
-    rootSession: ProtocolApi,
+    session: ProtocolApi,
     frameId: FrameId | undefined,
     frameDocuments: Map<FrameId | undefined, DocumentId>,
   ): Promise<DocumentId | undefined> {
@@ -223,9 +246,7 @@ export class Observer {
       return beforeDocumentId
     }
 
-    const latest = await this.readFrameDocuments(rootSession).catch(
-      () => undefined,
-    )
+    const latest = await this.readFrameDocuments(session).catch(() => undefined)
     const afterDocumentId = latest?.get(frameId)
     return afterDocumentId === beforeDocumentId ? beforeDocumentId : undefined
   }
@@ -257,7 +278,7 @@ function knownMainFrameChanged(
 }
 
 function shouldResetRefs(
-  current: RefScope | undefined,
+  current: PageDocument | undefined,
   next: MainFrameState,
 ): boolean {
   if (current === undefined || next.documentId === undefined) return true
@@ -265,7 +286,7 @@ function shouldResetRefs(
   return knownUrlsDiffer(current.url, next.url)
 }
 
-function refScopeFrom(state: MainFrameState): RefScope | undefined {
+function refScopeFrom(state: MainFrameState): PageDocument | undefined {
   if (state.documentId === undefined) return undefined
   return { documentId: state.documentId, url: state.url }
 }

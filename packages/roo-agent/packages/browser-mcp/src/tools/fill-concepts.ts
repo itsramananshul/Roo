@@ -19,6 +19,12 @@ export type Concept =
   | 'username'
   | 'email'
   | 'tel'
+  | 'tel-country-code'
+  | 'tel-area-code'
+  | 'tel-local'
+  | 'tel-extension'
+  | 'tel-type'
+  | 'fax'
   | 'organization'
   | 'organization-title'
   | 'street-address'
@@ -141,6 +147,66 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
       'contact number',
       'phone no',
       'telefon',
+    ],
+  },
+  'tel-country-code': {
+    autocomplete: ['tel-country-code'],
+    phrases: [
+      'phone country code',
+      'telephone country code',
+      'mobile country code',
+      'country calling code',
+      'country dial code',
+      'country dialling code',
+      'calling code',
+      'dial code',
+      'dialing code',
+      'dialling code',
+      'phone code',
+      'phone prefix',
+    ],
+  },
+  'tel-area-code': {
+    autocomplete: ['tel-area-code'],
+    phrases: ['area code', 'phone area code', 'telephone area code'],
+  },
+  'tel-local': {
+    autocomplete: ['tel-local', 'tel-local-prefix', 'tel-local-suffix'],
+    phrases: [],
+  },
+  'tel-extension': {
+    autocomplete: ['tel-extension'],
+    phrases: [
+      'extension',
+      'ext',
+      'extension number',
+      'phone extension',
+      'phone ext',
+      'phone number extension',
+      'phone number ext',
+      'telephone extension',
+      'telephone ext',
+      'tel ext',
+    ],
+  },
+  'tel-type': {
+    phrases: [
+      'phone type',
+      'phone number type',
+      'telephone type',
+      'type of phone',
+      'phone device type',
+    ],
+  },
+  fax: {
+    autocomplete: ['fax'],
+    phrases: [
+      'fax',
+      'fax number',
+      'fax no',
+      'fax phone number',
+      'telefax',
+      'facsimile',
     ],
   },
   organization: {
@@ -451,7 +517,11 @@ const EXACT_ONLY = new Set([
   'invoice',
   'abn',
   'ein',
+  'extension',
+  'ext',
 ])
+
+export const isExactOnly = (phrase: string) => EXACT_ONLY.has(phrase)
 
 /** Autocomplete tokens that mark a credential or payment field: never filled. */
 const SENSITIVE_AUTOCOMPLETE =
@@ -500,6 +570,8 @@ export function conceptFromAutocomplete(
   autocomplete: string,
 ): Concept | undefined {
   const tokens = autocomplete.toLowerCase().trim().split(/\s+/).reverse()
+  // "work fax tel" is a fax number.
+  if (tokens.includes('fax')) return 'fax'
   for (const token of tokens) {
     for (const [concept, spec] of Object.entries(CONCEPTS) as Array<
       [Concept, ConceptSpec]
@@ -556,6 +628,7 @@ const COMPANY_DETAILS: ReadonlySet<Concept> = new Set([
   'github',
   'email',
   'tel',
+  'fax',
   'street-address',
   'address-line1',
   'address-line2',
@@ -570,6 +643,37 @@ const COMPANY_WORD =
 const COMPANY_FACT =
   /\b(?:size|type|registration|number|id|code|description|industry|sector|logo|revenue|turnover|status|year|date|founded|employees|contact)\b/
 
+/** Details next to a phone number that the number itself does not answer. */
+const PHONE_PARTS: ReadonlySet<Concept> = new Set([
+  'tel-country-code',
+  'tel-area-code',
+  'tel-local',
+  'tel-extension',
+  'tel-type',
+  'fax',
+])
+
+export function isPhonePart(concept: Concept | undefined): boolean {
+  return concept !== undefined && PHONE_PARTS.has(concept)
+}
+
+const PART = '(?:country code|area code|extension|ext|fax)\\b'
+/** "(with area code)", "& ext.", "incl. area code", "area code and ...". */
+const PART_BESIDE = new RegExp(
+  [
+    '\\([^)]*\\)',
+    `(?:[/&+,]|\\b(?:and|or|with|without|plus|no|incl(?:ud(?:e|es|ing))?)\\b\\.?)\\s*(?:the |your |an? )?${PART}`,
+    `\\b${PART}\\.?\\s*(?:[/&+,]|\\b(?:and|or)\\b)`,
+  ].join('|'),
+  'gi',
+)
+
+/** Whether a text names a phone number, also next to other details. */
+export function mentionsPhone(text: string): boolean {
+  const padded = ` ${normalizeLabel(text)} `
+  return CONCEPTS.tel.phrases.some((phrase) => padded.includes(` ${phrase} `))
+}
+
 export function isCompanyDetail(concept: Concept): boolean {
   return COMPANY_DETAILS.has(concept)
 }
@@ -580,8 +684,24 @@ export function isCompanyDetail(concept: Concept): boolean {
  * fill-subjects.ts).
  */
 export function conceptFromText(text: string): TextConcept | undefined {
+  if (concepts.has(text)) return concepts.get(text)
+  const concept = readConcept(text)
+  if (concepts.size > 5000) concepts.clear()
+  concepts.set(text, concept)
+  return concept
+}
+
+/** Every label of a table is looked at several times. */
+const concepts = new Map<string, Readonly<TextConcept> | undefined>()
+
+function readConcept(text: string): TextConcept | undefined {
   const normalized = normalizeLabel(text)
   const best = bestConcept(normalized)
+  // "Phone (with area code)" and "Phone/Fax" ask for the whole number.
+  if (best && isPhonePart(best.concept)) {
+    const main = bestConcept(normalizeLabel(text.replace(PART_BESIDE, ' ')))
+    if (main && !isPhonePart(main.concept)) return { ...main, exact: false }
+  }
   if (best?.concept !== 'organization' || best.phrase.endsWith('name'))
     return best
   const rest = normalized.replace(COMPANY_WORD, ' ').replace(/\s+/g, ' ').trim()
@@ -646,6 +766,10 @@ const COUNTRY_ALIASES: Readonly<Record<string, string>> = {
   laos: 'LA',
   macedonia: 'MK',
   'hong kong sar': 'HK',
+  'british indian ocean territory': 'IO',
+  'virgin islands british': 'VG',
+  'saint martin french part': 'MF',
+  'sint maarten dutch part': 'SX',
   deu: 'DE',
   fra: 'FR',
   ind: 'IN',
@@ -742,6 +866,30 @@ export function resolveCountry(value: string): string | undefined {
   const key = normalizeLabel(value)
   if (!key) return undefined
   return countries().get(key)
+}
+
+/**
+ * Nationalities whose word also starts the name of a territory: "American" is
+ * not "American Samoa", "British" not "British Indian Ocean Territory".
+ */
+const TERRITORY_NATIONALITIES: Readonly<Record<string, string>> = {
+  american: 'US',
+  british: 'GB',
+  french: 'FR',
+  dutch: 'NL',
+  indian: 'IN',
+}
+
+/** Whether a nationality may be mistaken for the start of a territory's name. */
+export function mayNameTerritory(value: string): boolean {
+  return Object.hasOwn(TERRITORY_NATIONALITIES, normalizeLabel(value))
+}
+
+/** resolveCountry() that also knows those nationalities. */
+export function resolveNationality(value: string): string | undefined {
+  return mayNameTerritory(value)
+    ? TERRITORY_NATIONALITIES[normalizeLabel(value)]
+    : resolveCountry(value)
 }
 
 /** US states, DC and Canadian provinces: postal abbreviation -> name. */

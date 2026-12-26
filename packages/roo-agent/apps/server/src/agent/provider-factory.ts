@@ -8,12 +8,17 @@ import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { LanguageModel } from 'ai'
+import { resolveAzureBaseUrl } from '../lib/clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../lib/clients/llm/headers'
 import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
-import { createCodexFetch } from '../lib/clients/oauth/codex-fetch'
+import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
+import {
+  CODEX_SDK_BASE_URL,
+  createCodexFetch,
+} from '../lib/clients/oauth/codex-fetch'
 import { createCopilotFetch } from '../lib/clients/oauth/copilot-fetch'
 import { createOpenRouterCompatibleFetch } from '../lib/openrouter-fetch'
 import type { ResolvedAgentConfig } from './types'
@@ -92,7 +97,9 @@ function createAzureFactory(
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
     ...(config.resourceName && { resourceName: config.resourceName }),
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAzureBaseUrl(config.baseUrl),
+    }),
   })
 }
 
@@ -196,6 +203,7 @@ function createChatGPTProFactory(
   // Managed OAuth provider: user custom headers are deliberately not forwarded.
   return createOpenAI({
     apiKey: config.apiKey,
+    baseURL: CODEX_SDK_BASE_URL,
     fetch: createCodexFetch(config.accountId) as typeof globalThis.fetch,
   }).responses
 }
@@ -256,7 +264,7 @@ export async function createLanguageModel(
   if (!factory) throw new Error(`Unknown provider: ${provider}`)
   return {
     model: factory({
-      ...config,
+      ...normalizeProviderAddress(config),
       headers: resolveProviderHeaders(config.headers, config.conversationId),
     })(config.model) as LanguageModel,
   }

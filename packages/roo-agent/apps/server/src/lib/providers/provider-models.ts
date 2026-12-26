@@ -94,17 +94,24 @@ export async function fetchProviderModelIds(
   if (!base) throw new Error('No base URL is configured')
 
   const headers: Record<string, string> = { ...(provider.headers ?? {}) }
+  // A saved header wins over ours, whatever its case, as it does in chat.
+  const savedNames = new Set(Object.keys(headers).map((n) => n.toLowerCase()))
+  const setUnlessSaved = (name: string, value: string) => {
+    if (!savedNames.has(name.toLowerCase())) headers[name] = value
+  }
   let url: string
   if (type === 'anthropic') {
     url = joinUrl(base, 'models?limit=1000')
-    if (provider.apiKey) headers['x-api-key'] = provider.apiKey
-    headers['anthropic-version'] = '2023-06-01'
+    if (provider.apiKey) setUnlessSaved('x-api-key', provider.apiKey)
+    setUnlessSaved('anthropic-version', '2023-06-01')
   } else if (type === 'google') {
     url = joinUrl(base, 'models?pageSize=1000')
-    if (provider.apiKey) headers['x-goog-api-key'] = provider.apiKey
+    if (provider.apiKey) setUnlessSaved('x-goog-api-key', provider.apiKey)
   } else {
     url = joinUrl(base, 'models')
-    if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`
+    if (provider.apiKey) {
+      setUnlessSaved('Authorization', `Bearer ${provider.apiKey}`)
+    }
   }
 
   const response = await fetchImpl(url, {

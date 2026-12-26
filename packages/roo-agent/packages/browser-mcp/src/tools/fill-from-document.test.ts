@@ -2,7 +2,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import ExcelJS from 'exceljs'
 import { parseHTML } from 'linkedom'
+import { getToolOutputDir } from '../tool-output-dir'
+import { document_xlsx } from './document-xlsx'
 import { createFakeBrowser } from './fake-browser.test-support'
 import {
   conceptFromText,
@@ -14,6 +17,8 @@ import { type FormReadResult, readFormInPage } from './fill-form-page'
 import { fill_from_document } from './fill-from-document'
 import {
   buildFillPlan,
+  compareReadBack,
+  type Fact,
   type FormField,
   factsFromCsvRow,
   factsFromData,
@@ -102,6 +107,11 @@ Total: €1,200.00
 
 function readFixture(html: string): FormReadResult & { elements: Element[] } {
   const { document, window } = parseHTML(html)
+  // As in a browser: a radio without a value attribute has the value "on".
+  for (const radio of document.querySelectorAll('input[type="radio"]')) {
+    if (!radio.hasAttribute('value'))
+      Object.defineProperty(radio, 'value', { value: 'on' })
+  }
   const run = new Function(
     'document',
     'window',
@@ -277,6 +287,92 @@ describe('value normalization', () => {
       postalCode: '94043',
       country: 'USA',
     })
+  })
+
+  it('does not take a US state for a foreign country', () => {
+    expect(parseAddress('12 Oak St, Denver, CO')).toEqual({
+      line1: '12 Oak St',
+      city: 'Denver',
+      region: 'CO',
+    })
+    for (const [address, region] of [
+      ['123 Main St, San Francisco, CA', 'CA'],
+      ['PO Box 12, Wilmington, DE', 'DE'],
+      ['1 Peachtree St, Apt 4, Atlanta, Georgia', 'Georgia'],
+      ['4500 Oak Ave, Indianapolis 46201, IN', 'IN'],
+    ]) {
+      const parsed = parseAddress(address)
+      expect([parsed.region, parsed.country]).toEqual([region, undefined])
+    }
+    expect(parseAddress('Atlanta, Georgia').country).toBeUndefined()
+    for (const [address, country] of [
+      ['Unter den Linden 5, 10117 Berlin, DE', 'DE'],
+      ['Hauptstr. 5a, Berlin, DE', 'DE'],
+      ['Damrak 1, 1012 LG Amsterdam, NL', 'NL'],
+      ['12 MG Road, Bangalore 560001, IN', 'IN'],
+      ['12 Rue de Rivoli, Paris, FR', 'FR'],
+    ]) {
+      const parsed = parseAddress(address)
+      expect([parsed.country, parsed.region]).toEqual([country, undefined])
+    }
+  })
+
+  it('keeps Canada apart from California', () => {
+    const toronto = { line1: '100 King St W', city: 'Toronto', region: 'ON' }
+    expect(parseAddress('100 King St W, Toronto, ON, CA')).toEqual({
+      ...toronto,
+      country: 'CA',
+    })
+    for (const address of [
+      '100 King St W, Toronto, ON M5X 1A9, CA',
+      '100 King St W, Toronto ON M5X 1A9, CA',
+      '100 King St W, Toronto, ON, M5X 1A9, CA',
+    ]) {
+      expect(parseAddress(address)).toEqual({
+        ...toronto,
+        postalCode: 'M5X 1A9',
+        country: 'CA',
+      })
+    }
+    expect(parseAddress('100 King St W, Toronto ON, CA').country).toBe('CA')
+    for (const [address, city, region] of [
+      ['12 Oak St, Nevada, MO', 'Nevada', 'MO'],
+      ['12 Oak St, Ontario, CA', 'Ontario', 'CA'],
+      ['12 Oak St, LA, CA', 'LA', 'CA'],
+    ]) {
+      expect(parseAddress(address)).toEqual({
+        line1: '12 Oak St',
+        city,
+        region,
+      })
+    }
+  })
+
+  it('fills a Canadian address that ends in the country code', () => {
+    const fields = fieldsOf(
+      '<html><body><label>Street <input></label><label>City <input></label><label>State <input></label><label>Country <input></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromText('Address: 100 King St W, Toronto, ON, CA\n'),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual([
+      '100 King St W',
+      'Toronto',
+      'ON',
+      'CA',
+    ])
+  })
+
+  it('leaves the country alone for "Denver, CO" on a form', () => {
+    const fields = fieldsOf(
+      '<html><body><label>State <input></label><label>Country <select><option value="">Choose</option><option value="US">United States</option><option value="CO">Colombia</option></select></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromText('John Smith\nAddress: 12 Oak St, Denver, CO\n'),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual(['CO', undefined])
   })
 })
 
@@ -608,6 +704,87 @@ describe('fill_from_document tool', () => {
     ).toBe('ok')
   })
 
+  it('never fills in a formula that has no result yet', async () => {
+    const browser = createFakeBrowser(
+      {
+        'https://forms.test/order': `<form>
+          <label for="n">Full name</label><input id="n">
+          <label for="c">City</label><input id="c">
+          <label for="t">Total amount</label><input id="t">
+          <label for="q">Quantity</label><input id="q"></form>`,
+      },
+      {},
+    )
+    const page = browser.open('https://forms.test/order')
+    const workbook = await executeTool(
+      document_xlsx,
+      {
+        sheets: [
+          {
+            name: 'Order',
+            header: ['First', 'Quantity', 'Full name', 'City', 'Total amount'],
+            rows: [['Ada', 3, '=A2&" Lovelace"', 'London', '=B2*2']],
+          },
+        ],
+      },
+      { session: browser.session },
+    )
+    const { path } = workbook.structuredContent as { path: string }
+    const result = await executeTool(
+      fill_from_document,
+      { page, path },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const { plan } = result.structuredContent as { plan: PlanEntry[] }
+    expect(plan.map((item) => [item.label, item.value])).toEqual([
+      ['Full name', undefined],
+      ['City', 'London'],
+      ['Total amount', undefined],
+      ['Quantity', '3'],
+    ])
+  })
+
+  it('fills in the amounts of a workbook as numbers, whatever their unit', async () => {
+    const browser = createFakeBrowser(
+      {
+        'https://forms.test/trip': `<form>
+          <label for="n">Full name</label><input id="n">
+          <label for="t">Total amount</label><input id="t">
+          <label for="b">Date of birth</label><input id="b" type="date">
+          <label for="d">Distance</label><input id="d">
+          <label for="w">Weight</label><input id="w"></form>`,
+      },
+      {},
+    )
+    const page = browser.open('https://forms.test/trip')
+    const workbook = new ExcelJS.Workbook()
+    const sheet = workbook.addWorksheet('Trip')
+    const heading = ['Full name', 'Total amount', 'Date of birth', 'Distance']
+    // Nobody has calculated what this heading says.
+    sheet.addRow([...heading, { formula: '"Weight"' }])
+    const born = new Date('1990-05-06T00:00:00Z')
+    sheet.addRow(['Ada Lovelace', 1234.5, born, 42, 7])
+    sheet.getCell('B2').numFmt = '#,##0.00 USD'
+    sheet.getCell('D2').numFmt = '0 km'
+    const path = join(await getToolOutputDir(), 'trip.xlsx')
+    await workbook.xlsx.writeFile(path)
+    const result = await executeTool(
+      fill_from_document,
+      { page, path },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const { plan } = result.structuredContent as { plan: PlanEntry[] }
+    expect(plan.map((item) => [item.label, item.value])).toEqual([
+      ['Full name', 'Ada Lovelace'],
+      ['Total amount', '1234.5'],
+      ['Date of birth', '1990-05-06'],
+      ['Distance', '42'],
+      ['Weight', undefined],
+    ])
+  })
+
   it('rejects calls without a source and unknown arguments', async () => {
     const browser = createFakeBrowser(site, hooks)
     const page = browser.open('https://forms.test/apply')
@@ -623,5 +800,173 @@ describe('fill_from_document tool', () => {
       { session: browser.session },
     )
     expect(unknown.isError).toBe(true)
+  })
+})
+
+describe('radio buttons without a value attribute', () => {
+  const GENDER = `<html><body><form><fieldset><legend>Gender</legend>
+    <label><input type="radio" name="g">Male</label>
+    <label><input type="radio" name="g">Female</label>
+  </fieldset></form></body></html>`
+
+  it('tells them apart by their label, not all by "on"', () => {
+    const [gender] = fieldsOf(GENDER)
+    expect(gender.options?.map((option) => option.value)).toEqual([
+      'Male',
+      'Female',
+    ])
+    const plan = buildFillPlan([gender], factsFromData({ gender: 'Female' }))
+    expect(plan.entries[0]).toMatchObject({ action: 'select', value: 'Female' })
+    // The first one ticked instead is no longer read back as right.
+    const [back] = compareReadBack(plan.entries, [{ ...gender, value: 'Male' }])
+    expect(back.status).toBe('mismatch')
+  })
+})
+
+describe('boxes without a label of their own', () => {
+  const labelsOf = (body: string) =>
+    fieldsOf(`<html><body>${body}</body></html>`).map((field) => field.label)
+  const valuesOf = (body: string, data: Record<string, string>) =>
+    buildFillPlan(
+      fieldsOf(`<html><body>${body}</body></html>`),
+      factsFromData(data),
+    ).entries.map((item) => item.value)
+
+  it('do not take the heading over several boxes as their label', () => {
+    const boxes =
+      '<input placeholder="First name"><input placeholder="City"><input placeholder="Postcode">'
+    const data = {
+      'first name': 'Ada',
+      city: 'London',
+      address: '12 Main St',
+      postcode: 'N1 1AA',
+    }
+    for (const form of [
+      `<form><h2>Shipping address</h2>${boxes}</form>`,
+      `<form><div><h2>Shipping address</h2></div><div>${boxes}</div></form>`,
+      `<form><p>Shipping address</p>${boxes}</form>`,
+    ])
+      expect(valuesOf(form, data)).toEqual(['Ada', 'London', 'N1 1AA'])
+  })
+
+  it('do not take the label of the box before them', () => {
+    const data = { 'first name': 'Ada', 'last name': 'Lovelace' }
+    for (const form of [
+      '<div><label for="f">First name</label><input id="f"></div><div><input placeholder="Last name"></div>',
+      '<div><label>First name <input></label><input placeholder="Last name"></div>',
+      '<div><span>First name</span><input><input placeholder="Last name"></div>',
+    ])
+      expect(valuesOf(form, data)).toEqual(['Ada', 'Lovelace'])
+  })
+
+  it('take a label that floats behind them', () => {
+    expect(
+      labelsOf(
+        '<div><input><label>First name</label></div><div><input><label>Last name</label></div>',
+      ),
+    ).toEqual(['First name', 'Last name'])
+    const [answer] = fieldsOf(
+      '<html><body><div><input type="radio" name="a"><label>Yes</label><input type="radio" name="a"><label>No</label></div></body></html>',
+    )
+    expect(answer.options?.map((option) => option.label)).toEqual(['Yes', 'No'])
+  })
+
+  it('leave the heading of a question to its radio buttons', () => {
+    expect(
+      labelsOf(
+        '<h3>Contact by</h3><div><label><input type="radio" name="q1" value="a">Phone</label></div><div><label><input type="radio" name="q1" value="b">Post</label></div><h3>Note</h3><input>',
+      ),
+    ).toEqual(['Contact by', 'Note'])
+  })
+
+  it('keep the text or heading that stands before them alone', () => {
+    expect(
+      labelsOf(
+        '<div><label for="c">Country</label><div id="c"><input placeholder="Select"></div></div><div><div>Email</div><input placeholder="you@example.com"></div><div><div>City</div><div><input></div></div><h3>Your phone</h3><input><h3>Company</h3><input><h3>Address</h3><table><tr><td>Street</td><td><input></td><td>Postcode</td><td><input></td></tr></table>',
+      ),
+    ).toEqual([
+      'Country',
+      'Email',
+      'City',
+      'Your phone',
+      'Company',
+      'Street',
+      'Postcode',
+    ])
+    expect(
+      fieldsOf(
+        '<html><body><div><span>Yes</span><input type="radio" name="a"><span>No</span><input type="radio" name="a"></div></body></html>',
+      )[0].options?.map((option) => option.label),
+    ).toEqual(['Yes', 'No'])
+  })
+})
+
+describe('shipping and billing details', () => {
+  const FORM = `<html><body><form>
+    <fieldset><legend>Shipping address</legend>
+      <label>Street <input></label><label>City <input></label></fieldset>
+    <fieldset><legend>Billing address</legend>
+      <label>Street <input></label><label>City <input></label></fieldset>
+  </form></body></html>`
+  const NAMED = `<html><body><form>
+    <label>Shipping address <input></label><label>Shipping city <input></label>
+    <label>Street <input autocomplete="billing street-address"></label>
+    <label>City <input name="billing[city]"></label>
+  </form></body></html>`
+  const planned = (html: string, facts: Fact[]) =>
+    buildFillPlan(fieldsOf(html), facts).entries.map((item) => item.value)
+
+  it('go into their own part of the form', () => {
+    const facts = factsFromData({
+      billing: { street: '1 Bill St', city: 'Paris' },
+      shipping: { street: '2 Ship St', city: 'Rome' },
+    })
+    const wanted = ['2 Ship St', 'Rome', '1 Bill St', 'Paris']
+    expect(planned(FORM, facts)).toEqual(wanted)
+    expect(planned(NAMED, facts)).toEqual(wanted)
+    expect(planned(FORM, facts.toReversed())).toEqual(wanted)
+  })
+
+  it('leave the other address empty, or with the address that names no side', () => {
+    const billing = { 'billing address': '1 Bill St', 'billing city': 'Paris' }
+    const empty = [undefined, undefined, '1 Bill St', 'Paris']
+    expect(planned(FORM, factsFromData(billing))).toEqual(empty)
+    expect(planned(NAMED, factsFromData(billing))).toEqual(empty)
+    expect(
+      planned(
+        FORM,
+        factsFromData({ ...billing, street: '3 Home St', city: 'Oslo' }),
+      ),
+    ).toEqual(['3 Home St', 'Oslo', '1 Bill St', 'Paris'])
+    // One address without a side serves both.
+    expect(
+      planned(FORM, factsFromData({ street: '3 Home St', city: 'Oslo' })),
+    ).toEqual(['3 Home St', 'Oslo', '3 Home St', 'Oslo'])
+  })
+
+  it('still fill a form that asks for one address', () => {
+    const form =
+      '<html><body><label>Street <input></label><label>City <input></label><label>Country <input></label></body></html>'
+    expect(
+      planned(
+        form,
+        factsFromData({
+          country: 'France',
+          billing: { street: '1 Bill St', city: 'Paris' },
+        }),
+      ),
+    ).toEqual(['1 Bill St', 'Paris', 'France'])
+  })
+
+  it('are read from the "Bill to" and "Ship to" blocks of a document', () => {
+    const facts = factsFromText(
+      'Bill to:\nAda Lovelace\n1 Bill St, 75001 Paris\n\nShip to:\n2 Ship St, 00184 Rome\n',
+    )
+    expect(planned(FORM, facts)).toEqual([
+      '2 Ship St',
+      'Rome',
+      '1 Bill St',
+      'Paris',
+    ])
   })
 })
