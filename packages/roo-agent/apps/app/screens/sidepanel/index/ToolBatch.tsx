@@ -139,6 +139,8 @@ export const ToolBatch: FC<ToolBatchProps> = ({
             const Icon = TOOL_ICONS[label.icon]
             const stopped = isToolStopped(tool, isLive)
             const running = !stopped && isToolInProgress(tool.state)
+            // A coding agent's step stays in `input-streaming` while it runs.
+            const unfinished = !stopped && isToolUnfinished(tool.state)
             return (
               <li
                 key={tool.toolCallId}
@@ -150,7 +152,7 @@ export const ToolBatch: FC<ToolBatchProps> = ({
               >
                 <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-orange)]" />
                 <span className="min-w-0 flex-1 truncate">
-                  {running ? presentTense(label.verb) : label.verb}
+                  {unfinished ? presentTense(label.verb) : label.verb}
                   {label.detail ? (
                     <span className="text-muted-foreground">
                       {' '}

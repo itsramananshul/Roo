@@ -71,6 +71,49 @@ function sentenceCase(name: string): string {
   return words.replace(/^./, (c) => c.toUpperCase())
 }
 
+/** "fix the Foo-Bar API" is a title in words, not a name to take apart. */
+function readableName(name: string): string {
+  const title = name.trim()
+  return /\s/.test(title)
+    ? title.replace(/^./, (c) => c.toUpperCase())
+    : sentenceCase(baseToolName(title))
+}
+
+/**
+ * The tool behind the title Claude Code gives a step: a placeholder while the
+ * input arrives ("Terminal", "Preparing file…"), then the command itself or
+ * "Write notes.md". The input tells such a title from a tool of that name.
+ */
+function toolBehindTitle(
+  name: string,
+  args: Record<string, unknown>,
+): string | undefined {
+  const title = name.trim()
+  if (typeof args.command === 'string') {
+    if (title === 'Terminal' || title === args.command.trim()) return 'bash'
+  }
+  if (typeof (args.file_path ?? args.path) === 'string') {
+    if (title === 'Preparing file…' || title.startsWith('Write ')) {
+      return 'write'
+    }
+    if (title.startsWith('Read ')) return 'read'
+    if (title.startsWith('Edit ')) return 'edit'
+  }
+  if (typeof args.pattern === 'string' && /^(?:Find|grep) /.test(title)) {
+    return 'grep'
+  }
+  if (typeof args.url === 'string' && /^Fetch(?: |$)/.test(title)) {
+    return 'webfetch'
+  }
+  if (
+    typeof args.query === 'string' &&
+    /^(?:Web search$|Search ")/.test(title)
+  ) {
+    return 'websearch'
+  }
+  return undefined
+}
+
 function describeAct(input: Record<string, unknown>): ToolLabel {
   switch (input.kind) {
     case 'click':
@@ -120,7 +163,7 @@ export function describeTool(
   input: Record<string, unknown> | undefined,
 ): ToolLabel {
   const args = input ?? {}
-  switch (baseToolName(name)) {
+  switch (toolBehindTitle(name, args) ?? baseToolName(name)) {
     case 'navigate':
       if (args.action === 'back') return { icon: 'open', verb: 'Went back' }
       if (args.action === 'forward')
@@ -196,7 +239,7 @@ export function describeTool(
     case 'ls':
       return { icon: 'file', verb: 'Looked through files' }
     default:
-      return { icon: 'other', verb: sentenceCase(baseToolName(name)) }
+      return { icon: 'other', verb: readableName(name) }
   }
 }
 
