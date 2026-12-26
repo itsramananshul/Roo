@@ -75,6 +75,9 @@ const { SessionStore } = await import('../../../src/agent/session-store')
 const { ConversationRuns } = await import(
   '../../../src/api/services/conversation-runs'
 )
+const { isServerNote } = await import(
+  '../../../src/api/services/retried-message'
+)
 const { finishGoal, setGoal } = await import('../../../src/agent/goals')
 const { resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
@@ -119,8 +122,9 @@ function fixture(
   records = new Map<string, any>(),
 ) {
   const runs = new ConversationRuns()
+  const sessions = new SessionStore()
   const service = new ChatService({
-    sessionStore: new SessionStore(),
+    sessionStore: sessions,
     conversationRuns: runs,
     browser: {
       resolveTabIds: async () => new Map<number, number>(),
@@ -259,7 +263,14 @@ function fixture(
       } as never,
       new AbortController().signal,
     )
-  return { rows, records, runs, service, native, acp }
+  return { rows, records, runs, sessions, service, native, acp }
+}
+
+/** A model provider's session, for what its steps do beside the reply. */
+function sessionOf(f: ReturnType<typeof fixture>, id: string) {
+  const session = f.sessions.get(id)
+  if (!session) throw new Error('no session')
+  return session
 }
 
 /** What a CLI agent was handed for each turn, in order. */
@@ -960,7 +971,7 @@ describe('Try again of a message the server already answered', () => {
   const again = { messageId: 'm1', retry: true }
   const asked = (row: { messages: UIMessage[] }) =>
     row.messages
-      .filter((each) => each.role === 'user' && !each.metadata)
+      .filter((each) => each.role === 'user' && !isServerNote(each))
       .map((each) => transcript({ messages: [each] })[0])
 
   it('sends the queued message that failed behind it', async () => {
@@ -1073,6 +1084,154 @@ describe('Try again of a message the server already answered', () => {
     expect(last.id).toBe('m2')
     expect(count(last, btoa('second'))).toBe(1)
     expect(count(last, btoa('first'))).toBe(0)
+  })
+})
+
+describe('Try again of a message that something else followed', () => {
+  const again = { messageId: 'm1', retry: true }
+
+  /** "Steer now" replaces the request before the agent says a word. */
+  async function pizzaThenSushi(sushi: typeof acpOutcome) {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { hold: true }
+    const response = await f.acp(id, 'ORDER-PIZZA', { messageId: 'm1' })
+    await Bun.sleep(20)
+    f.runs.enqueueSteer(id, 'no, ORDER-SUSHI')
+    acpOutcome = sushi
+    expect(f.runs.interruptTurn(id)).toBe('interrupted')
+    await response.text()
+    await Bun.sleep(20)
+    acpOutcome = { text: 'pizza ordered' }
+    return { f, id }
+  }
+
+  it('shows the finished run of a request that "steer now" replaced', async () => {
+    const { f, id } = await pizzaThenSushi({ text: 'sushi ordered' })
+    const turns = acpPrompts.length
+    const response = await f.acp(id, 'ORDER-PIZZA', again)
+    expect(await response.text()).toContain('sushi ordered')
+    expect(acpPrompts).toHaveLength(turns)
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: ORDER-PIZZA',
+      'user: no, ORDER-SUSHI',
+      'assistant: sushi ordered',
+    ])
+  })
+
+  it('names what replaced the request after a restart', async () => {
+    const before = await pizzaThenSushi({ text: 'sushi ordered' })
+    const f = fixture(structuredClone(before.f.rows))
+    await (await f.acp(before.id, 'ORDER-PIZZA', again)).text()
+    const sent = JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)
+    expect(sent).toContain('If that task is finished, do none of it again')
+    expect(sent).toMatch(/ORDER-PIZZA.*counts where it differs.*ORDER-SUSHI/)
+    expect(
+      transcript(f.rows.get(before.id)).filter(
+        (each) => each === 'user: ORDER-PIZZA',
+      ),
+    ).toHaveLength(1)
+  })
+
+  it('sends what replaced the request when that failed, twice too', async () => {
+    const { f, id } = await pizzaThenSushi({ error: 'boom' })
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'ORDER-PIZZA', again)).text()
+    acpOutcome = { text: 'sushi ordered' }
+    await (await f.acp(id, 'ORDER-PIZZA', again)).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: ORDER-PIZZA',
+      'user: no, ORDER-SUSHI',
+      'assistant: sushi ordered',
+    ])
+    const turns = acpPrompts.length
+    await (await f.acp(id, 'ORDER-PIZZA', again)).text()
+    expect(acpPrompts).toHaveLength(turns)
+  })
+
+  it('does not run a request again that a later step took more words for', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = () => {
+      sessionOf(f, id).steered = ['with olives']
+      return reply('pizza ordered')
+    }
+    await f.native(id, 'ORDER-PIZZA', { messageId: 'm1' })
+    const saved = [
+      'user: ORDER-PIZZA',
+      'user: with olives',
+      'assistant: pizza ordered',
+    ]
+    expect(transcript(f.rows.get(id))).toEqual(saved)
+    script = () => reply('another pizza')
+    const turns = prompts.length
+    expect(await f.native(id, 'ORDER-PIZZA', again)).toContain('pizza ordered')
+    expect(prompts).toHaveLength(turns)
+    expect(transcript(f.rows.get(id))).toEqual(saved)
+  })
+
+  it('moves a message that never got a reply to the end', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+    acpOutcome = { text: 'sunny' }
+    await (await f.acp(id, 'weather?')).text()
+    acpOutcome = { text: 'mail sent' }
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: weather?',
+      'assistant: sunny',
+      'user: SEND-MAIL',
+      'assistant: mail sent',
+    ])
+    expect(f.rows.get(id).messages[2].id).toBe('m1')
+  })
+
+  it('still names the earlier request when going on with it fails', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'half', error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', { messageId: 'm1' })).text()
+    acpOutcome = { text: 'sunny' }
+    await (await f.acp(id, 'weather?')).text()
+    acpOutcome = { error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    acpOutcome = { text: 'more', error: 'boom' }
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1))).toContain('SEND-MAIL')
+    acpOutcome = { text: 'mail sent' }
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1))).toContain('SEND-MAIL')
+    const notes = f.rows
+      .get(id)
+      .messages.filter((each: UIMessage) => isServerNote(each))
+    // The one without an answer was replaced.
+    expect(notes).toHaveLength(2)
+  })
+
+  it('names a request that only the note of a restart holds', async () => {
+    const before = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { text: 'sunny' }
+    await (await before.acp(id, 'weather?')).text()
+    const row = structuredClone(before.rows.get(id))
+    const note = (metadata: object): UIMessage => ({
+      ...message('user', 'go on'),
+      metadata: { ...metadata, savedBy: AGENT_ID },
+    })
+    row.messages = [
+      note({ runResumed: true, request: 'SEND-MAIL', requestId: 'm1' }),
+      { ...message('assistant', 'half'), metadata: { savedBy: AGENT_ID } },
+      ...row.messages,
+      note({ turnContinued: true, takesOver: 'm1' }),
+    ]
+    const f = fixture(new Map([[id, row]]))
+    acpOutcome = { text: 'mail sent' }
+    await (await f.acp(id, 'SEND-MAIL', again)).text()
+    expect(JSON.stringify(acpPrompts.at(-1)?.at(-1)?.parts)).toContain(
+      'earlier request was cut off by an error, and the user asked you to try again: \\"SEND-MAIL',
+    )
   })
 })
 
