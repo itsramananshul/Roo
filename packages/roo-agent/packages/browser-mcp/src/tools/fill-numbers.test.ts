@@ -214,6 +214,85 @@ describe('amounts with a sign and a currency', () => {
     expect(read('EUR-500', ['Reference number'])).toBe('left')
   })
 
+  it('take a dash behind a salary, a price or a weight for no minus', () => {
+    for (const label of [
+      ...['Salary', 'Expected wage', 'Monthly income', 'Price', 'Rent', 'Age'],
+      ...['Budget', 'Weight', 'Jahresgehalt', 'Stundenlohn', 'Kaltmiete'],
+      ...['Kaufpreis', 'Alter', 'Gewicht', 'Precio', 'Sueldo', 'Loyer', 'Prix'],
+    ]) {
+      for (const text of ['$80,000-', '50.00-', '1.250,00- EUR', '50.00 €-'])
+        expect([label, text, read(text, [label])]).toEqual([
+          label,
+          text,
+          'left',
+        ])
+      expect([label, read('-50.00', [label])]).toEqual([label, -50])
+      expect([label, read('850,- €', [label])]).toEqual([label, 850])
+    }
+    for (const label of ['Total', 'Amount', 'Balance', 'Credit', 'Percentage'])
+      expect([label, read('1.250,00- EUR', [label])]).toEqual([label, -1250])
+    expect(readNumber('$80,000-', { labels: ['Salary'] })).toEqual({
+      error: expect.stringContaining('"$80,000-"'),
+    })
+  })
+
+  it('read three digits behind the only mark of an amount as thousands', () => {
+    for (const [text, value] of [
+      ['18.900 €', 18900],
+      ['€12.500', 12500],
+      ['€ 12,500', 12500],
+      ['EUR 125.000', 125000],
+      ['₩18,900', 18900],
+      ['₩18.900', 18900],
+      ['KRW 1,500', 1500],
+      ['12,500 kr', 12500],
+      ['12.500 kr', 12500],
+      ['-18.900 €', -18900],
+      ['(18.900 €)', -18900],
+      ['18.900- €', -18900],
+      ['Rs. 12,500', 12500],
+      ['12.500 zł', 12500],
+      ['45.500 € per year', 45500],
+      ['45.500 €/Jahr', 45500],
+      ['1.250.000 €', 1250000],
+    ] as const)
+      expect([text, read(text)]).toEqual([text, value])
+  })
+
+  it('leave such an amount when it may have three decimals', () => {
+    for (const text of [
+      ...['€1.899', '1,899 €', '1.500 kr', '12.500', '85,000', '2,400'],
+      ...['12.500 €/l', '12.500 € / kWh', '€12.500 per litre', '12.500 €/kg'],
+      ...['12.500 € pro Stück', '€12.500 per hour', '12.500 € je MWh'],
+      // The point is the decimal mark of these.
+      ...['$12.500', '£12.500', 'USD 12.500', 'CHF 12.500', 'Rs. 12.500'],
+      ...['12.500 KWD', 'BHD 12.500', '12,500 TND', 'KD 12.500', '₿12.500'],
+    ])
+      expect([text, read(text)]).toEqual([text, 'left'])
+    for (const label of [
+      ...['Price per litre', 'Preis je kWh', 'Unit price', 'Einzelpreis'],
+      ...[
+        'Diesel',
+        'Hourly rate',
+        'Stundenlohn',
+        'Exchange rate',
+        'Share price',
+      ],
+      ...['Strompreis', 'Amount (KWD)', 'Tarif', 'Arbeitspreis'],
+    ])
+      expect([label, read('12.500 €', [label])]).toEqual([label, 'left'])
+    // "12,500 €" can be a price with three decimals, a budget cannot.
+    expect(read('12,500 €', ['Price'])).toBe('left')
+    expect(read('12,500 €', ['Budget'])).toBe(12500)
+    expect(read('12.500 €', ['Price'])).toBe(12500)
+    // The document and the box come first.
+    const said = (hints: object) =>
+      'error' in readNumber('12.500 €', { labels: ['Amount'], ...hints })
+    expect(said({ source: 'point' })).toBe(true)
+    expect(said({ max: 999 })).toBe(true)
+    expect(said({ source: 'comma', placeholder: '100.00' })).toBe(false)
+  })
+
   it('show the number style of their document', () => {
     for (const [value, style] of [
       ['CHF-50.00', 'point'],
