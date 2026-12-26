@@ -74,6 +74,21 @@ export function hasLastRequest(
 }
 
 /**
+ * A message in which only Roo itself says something, such as a warning about
+ * a download. It answers nothing the user asked.
+ */
+function isRooNotice(message: Message): boolean {
+  const metadata = message.metadata as { rooNotice?: unknown } | undefined
+  return (
+    message.role === 'assistant' &&
+    metadata?.rooNotice === true &&
+    partsOf(message).every(
+      (part) => part.type === 'text' || part.type === 'step-start',
+    )
+  )
+}
+
+/**
  * What Try again does, by the server's transcript of the last run:
  * - `resend`: the message never got there, or its turn failed.
  * - `show-run`: a run has it, or has answered it. Only the panel lost touch.
@@ -88,7 +103,9 @@ export function retryStep(
   if (state.status === 'running' || state.status === 'completed')
     return 'show-run'
   const after = state.messages.slice(index + 1)
-  const reply = after.findIndex((message) => message.role === 'assistant')
+  const reply = after.findIndex(
+    (message) => message.role === 'assistant' && !isRooNotice(message),
+  )
   return reply >= 0 && after.slice(reply).some(isRequest)
     ? 'resend-later'
     : 'resend'
@@ -103,7 +120,9 @@ export function savedAnswer(
   saved: readonly Message[],
 ): boolean {
   if (!hasLastRequest(shown, saved)) return false
-  const last = saved.findLast((message) => !isUndeliveredSteerMessage(message))
+  const last = saved.findLast(
+    (message) => !isUndeliveredSteerMessage(message) && !isRooNotice(message),
+  )
   return last?.role === 'assistant' && !isRunAbandonedMessage(last)
 }
 
@@ -112,7 +131,7 @@ export function savedAnswer(
  * that cannot be read did.
  */
 function isReply(message: Message): boolean {
-  if (message.role !== 'assistant') return false
+  if (message.role !== 'assistant' || isRooNotice(message)) return false
   const parts = partsOf(message)
   return (
     parts.length !== message.parts?.length ||
@@ -154,7 +173,9 @@ export function withRetriedTurn(messages: UIMessage[]): UIMessage[] {
   }
   return [
     ...messages.slice(0, failed),
-    ...after.filter((message) => message.role === 'user'),
+    ...after.filter(
+      (message) => message.role === 'user' || isRooNotice(message),
+    ),
     ...messages.slice(failed, failed + 1),
   ]
 }

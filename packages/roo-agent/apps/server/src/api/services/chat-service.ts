@@ -880,6 +880,17 @@ export class ChatService {
         ) {
           kept = this.markStoppedBeforeAnswer(request, isAcp, begunBy, publish)
         }
+        // Said after the reply was put together, or in a turn without one. A
+        // stopped turn that had started still takes its own.
+        const notices =
+          status === 'aborted' && isStarted
+            ? []
+            : this.conversationRuns.takeNotices(request.conversationId)
+        if (notices.length > 0) {
+          const add = () => this.addNotices(request, isAcp, publish, notices)
+          if (kept) kept = kept.then(add)
+          else add()
+        }
         this.noteRunEnded(request, isAcp)
         if (leftovers.length === 0) this.endScheduledAgentRun(request)
         this.deliverLeftovers(request, isAcp, publish, {
