@@ -273,7 +273,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       // Completed records still replay their buffered chunks, closing that race
       // without making the panel reconstruct an assistant message itself.
       try {
-        const stream = service.subscribe(conversationId, c.req.query('runId'))
+        const from = Number(c.req.query('from') ?? 0)
+        const stream = service.subscribe(
+          conversationId,
+          c.req.query('runId'),
+          Number.isInteger(from) && from > 0 ? from : 0,
+        )
         return stream
           ? createUIMessageStreamResponse({ stream })
           : new Response(null, { status: 204 })

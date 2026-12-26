@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import type { UIMessageChunk } from 'ai'
+import type { UIMessage, UIMessageChunk } from 'ai'
 import { createChatRoutes } from '../../../src/api/routes/chat'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 
@@ -124,6 +124,52 @@ describe('/chat server-owned run routes', () => {
 
     expect(response.status).toBe(200)
     expect(await response.text()).toContain('"type":"text-start"')
+  })
+
+  it('replays only the turn in flight to a view that has the earlier ones', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    let source!: ReadableStreamDefaultController<UIMessageChunk>
+    let update!: (messages: UIMessage[], opensTurn?: boolean) => boolean
+    await runs.start({
+      conversationId,
+      messages: [],
+      createStream: (_signal, _runId, updateMessages) => {
+        update = updateMessages
+        return new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            source = controller
+          },
+        })
+      },
+    })
+    const user = (id: string): UIMessage => ({ id, role: 'user', parts: [] })
+    update([user('first')], true)
+    source.enqueue({ type: 'text-start', id: 'answer-1' })
+    await eventually(() =>
+      expect(runs.getSnapshot(conversationId)?.chunkCount).toBe(1),
+    )
+    const answered = [
+      user('first'),
+      { id: 'reply', role: 'assistant' as const, parts: [] },
+      user('second'),
+    ]
+    update(answered, true)
+    source.enqueue({ type: 'text-start', id: 'answer-2' })
+    await eventually(() =>
+      expect(runs.getSnapshot(conversationId)?.chunkCount).toBe(2),
+    )
+
+    const app = route(runs)
+    const state = await (await app.request(`/${conversationId}/state`)).json()
+    expect(state).toMatchObject({ messages: answered, replayFrom: 1 })
+    const joined = await app.request(`/${conversationId}/stream?from=1`)
+    const older = await app.request(`/${conversationId}/stream`)
+    source.close()
+    const text = await joined.text()
+    expect(text).toContain('answer-2')
+    expect(text).not.toContain('answer-1')
+    expect(await older.text()).toContain('answer-1')
   })
 
   it('streams complete panel assignments to the extension over SSE', async () => {
