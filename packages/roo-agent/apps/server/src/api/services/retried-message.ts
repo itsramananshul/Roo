@@ -16,7 +16,10 @@ import { quoteRequest } from './run-recovery'
 export const CONTINUE_AFTER_FAILURE_MESSAGE =
   'Your previous reply was cut off by an error, and the user asked you to try again. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
 
-/** Message metadata on a reply whose turn failed before it was finished. */
+/**
+ * Message metadata on a reply whose turn failed before it was finished, or on
+ * the message itself when there was no reply at all.
+ */
 export interface ReplyCutOffMetadata {
   replyCutOff: true
 }
@@ -168,6 +171,12 @@ export type RetryPlan =
       /** What to name in the message to the agent, unless nothing came since. */
       name?: UIMessage[]
     }
+  /**
+   * It has no reply of its own and is not known to have failed, but a later
+   * request was answered: that reply may have done both (an older version did
+   * not record what the user added to a request).
+   */
+  | { kind: 'unsure'; request: UIMessage; name: UIMessage[] }
   /** As far as the conversation shows, everything since has its reply. */
   | { kind: 'answered'; request: UIMessage; name: UIMessage[] }
 
@@ -206,7 +215,15 @@ export function planRetry(
     if (settled.has(requestIn(opener).id)) continue
     const since = restOfTurn(messages, index)
     if (asksSomething(opener) && !since.some(isReply)) {
-      return { kind: 'again', request: opener }
+      const mayBeDone =
+        !isBrokenReply(opener) && messages.slice(index).some(isReply)
+      return mayBeDone
+        ? {
+            kind: 'unsure',
+            request: opener,
+            name: withAdditions(messages, opener),
+          }
+        : { kind: 'again', request: opener }
     }
     const last = [opener, ...since].findLast(
       (message) => isReply(message) || isServerNote(message),
@@ -239,7 +256,7 @@ function isBrokenReply(message: UIMessage): boolean {
 
 /** The message that tells the agent to go on, for a plan that is not new. */
 export function continueMessage(
-  plan: Extract<RetryPlan, { kind: 'continue' | 'answered' }>,
+  plan: Extract<RetryPlan, { kind: 'continue' | 'unsure' | 'answered' }>,
 ): string {
   if (!plan.name) return CONTINUE_AFTER_FAILURE_MESSAGE
   const [first = '', ...added] = plan.name.map(
