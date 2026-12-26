@@ -6,6 +6,7 @@ const MAX_MESSAGE_CHARS = 65536
 export interface ConversationMessage {
   role: 'user' | 'assistant'
   content: string
+  id: string
 }
 
 export function formatConversationHistory(
@@ -32,7 +33,7 @@ export function formatConversationHistory(
           ? `${textContent.slice(0, MAX_MESSAGE_CHARS)}... [truncated]`
           : textContent
 
-      return { role, content }
+      return { role, content, id: msg.id }
     })
     .filter((msg): msg is ConversationMessage => msg !== null)
 }

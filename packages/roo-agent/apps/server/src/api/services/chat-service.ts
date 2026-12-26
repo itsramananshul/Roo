@@ -282,6 +282,11 @@ export class ChatService {
     HydratedChatRequest,
     InternalNote
   >()
+  /** What a request's client sent along of a chat that is saved nowhere. */
+  private readonly clientHistories = new WeakMap<
+    HydratedChatRequest,
+    UIMessage[]
+  >()
   /** Id of the message a request goes on from (TakesOverMetadata). */
   private readonly takesOver = new WeakMap<HydratedChatRequest, string>()
   /**
@@ -1115,11 +1120,44 @@ export class ChatService {
       await this.readSharedHistory(conversationId, owner)
     }
     const live = this.liveHistory(request, isAcp)
-    if (live || !shouldPersist(request)) return live ?? []
+    if (live) return live
+    if (!shouldPersist(request)) return this.clientHistory(request)
     const stored = await this.getConversationStore()
       .get(conversationId)
       .catch(() => null)
     return stored ? ownMessages(stored, owner) : []
+  }
+
+  /**
+   * The chat as the client sent it along, without the message it sends now.
+   * Read once, because Try again then changes the request.
+   */
+  private clientHistory(request: HydratedChatRequest): UIMessage[] {
+    const known = this.clientHistories.get(request)
+    if (known) return known
+    const { messageId, message, retry, previousConversation = [] } = request
+    const last = previousConversation.length - 1
+    // An older client sends no ids, and this message as the last one.
+    const sent = previousConversation.some(({ id }) => id !== undefined)
+      ? previousConversation.findIndex(({ id }) => id === messageId)
+      : previousConversation.findLastIndex(
+          ({ role, content }, index) =>
+            role === 'user' && content === message && (retry || index === last),
+        )
+    const history = previousConversation
+      .map(
+        ({ role, content, id }, index): UIMessage => ({
+          id: (index === sent ? messageId : id) ?? crypto.randomUUID(),
+          role,
+          parts: [{ type: 'text', text: content }],
+        }),
+      )
+      // Try again looks for the message in here.
+      .filter(
+        (each, index) => typedText(each).trim() && (retry || index !== sent),
+      )
+    this.clientHistories.set(request, history)
+    return history
   }
 
   private liveHistory(
@@ -1756,14 +1794,7 @@ export class ChatService {
           })
         }
       } else if (request.previousConversation?.length) {
-        for (const msg of request.previousConversation) {
-          if (!msg.content.trim()) continue
-          session.agent.messages.push({
-            id: crypto.randomUUID(),
-            role: msg.role === 'assistant' ? 'assistant' : 'user',
-            parts: [{ type: 'text', text: msg.content }],
-          })
-        }
+        session.agent.messages.push(...this.clientHistory(request))
         logger.info('Injected previous conversation history', {
           conversationId: request.conversationId,
           messageCount: request.previousConversation.length,
@@ -3063,11 +3094,7 @@ export class ChatService {
         error: error instanceof Error ? error.message : String(error),
       })
     }
-    return (request.previousConversation ?? []).map((message) => ({
-      id: crypto.randomUUID(),
-      role: message.role,
-      parts: [{ type: 'text' as const, text: message.content }],
-    }))
+    return [...this.clientHistory(request)]
   }
 
   private closeScheduledPage(pageId: number, conversationId: string): void {
