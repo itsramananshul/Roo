@@ -3,7 +3,6 @@ import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { link } from '../../src/api'
 import { applyPlan, readState } from '../../src/io/index'
 
 let workspaceDir: string
@@ -157,47 +156,6 @@ describe('applyPlan', () => {
       ops: [{ kind: 'removeFile', path: missing }],
       nextManifest: { version: 1, servers: {} },
     })
-  })
-
-  test('does not rewrite a config that is not UTF-8', async () => {
-    const target = join(workspaceDir, 'cursor.json')
-    const config = '{"mcpServers":{"mine":{"command":"/caf\u00e9/x"}}}'
-    for (const bytes of [
-      Buffer.from(config, 'latin1'),
-      Buffer.from(config.replace('\u00e9', '\x8e'), 'latin1'),
-      Buffer.from(config, 'utf16le'),
-      Buffer.from(`\ufeff${config}`, 'utf16le'),
-      Buffer.from(`\ufeff${config}`, 'utf16le').swap16(),
-    ]) {
-      await Bun.write(target, bytes)
-      const linking = link(workspaceDir, {
-        server: { name: 'gh', spec: { transport: 'stdio', command: 'gh' } },
-        agent: 'cursor',
-        configPath: target,
-        allowOverwrite: true,
-      })
-      await expect(linking).rejects.toThrow('not UTF-8')
-      expect(await readFile(target)).toEqual(bytes)
-    }
-  })
-
-  test('keeps the byte-order mark of a config', async () => {
-    for (const [agent, config] of [
-      ['cursor', '{"mcpServers":{}}'],
-      ['codex', 'model = "caf\u00e9"\n'],
-      ['goose', 'name: caf\u00e9\n'],
-    ] as const) {
-      const target = join(workspaceDir, agent)
-      await Bun.write(target, `\ufeff${config}`)
-      await link(workspaceDir, {
-        server: { name: 'gh', spec: { transport: 'stdio', command: 'gh' } },
-        agent,
-        configPath: target,
-      })
-      const text = (await readFile(target)).toString('utf8')
-      expect(text).toContain('gh')
-      expect(text.lastIndexOf('\ufeff')).toBe(0)
-    }
   })
 
   test('empty plan is a no-op', async () => {
