@@ -863,6 +863,7 @@ describe('ChatService ACP resume', () => {
       },
       warm: async () => {},
       close: async () => true,
+      endAfterStop: () => {},
     }
     const request = {
       target: { type: 'claude', agentId: AGENT_ID },
