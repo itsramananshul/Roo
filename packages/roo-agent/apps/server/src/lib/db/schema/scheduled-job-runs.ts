@@ -43,6 +43,8 @@ export const scheduledJobRuns = sqliteTable(
     jobId: text('job_id')
       .notNull()
       .references(() => scheduledJobs.id, { onDelete: 'cascade' }),
+    /** The chat the run streams from. */
+    conversationId: text('conversation_id'),
     status: text('status', {
       enum: ['running', 'completed', 'failed'],
     }).notNull(),
@@ -55,6 +57,8 @@ export const scheduledJobRuns = sqliteTable(
       ToolCallExecution[]
     >(),
     error: text('error'),
+    /** What Roo itself had to tell the user; see lib/schedules/run-notices.ts. */
+    notices: text('notices', { mode: 'json' }).$type<string[]>(),
     /** 1 for the first attempt, 2+ for retries of the same scheduled firing. */
     attempt: integer('attempt').notNull().default(1),
     /** Line diff of this run's result against the job's previous completed run. */

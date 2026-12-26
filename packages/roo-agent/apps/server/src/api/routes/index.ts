@@ -12,6 +12,7 @@ import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
 import { DefaultBrowserService } from '../../lib/default-browser/default-browser-service'
 import { runAnswer } from '../../lib/schedules/run-answer'
 import { RunClaims } from '../../lib/schedules/run-claims'
+import { runNoticeWriter } from '../../lib/schedules/run-notices'
 import { dbScheduledJobRunStore } from '../../lib/schedules/run-store'
 import { dbScheduledJobStore } from '../../lib/schedules/schedule-store'
 import { LocalTranscriptionService } from '../../lib/transcription/local-transcription'
@@ -199,6 +200,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       registerRunEnd: (end) => {
         endRun = end
       },
+      tellScheduledRun: runNoticeWriter(conversationRuns),
       registerStartupTask: deps.registerStartupTask,
       registerConversationCleanup: (cleanup) => {
         cleanUpConversation = cleanup

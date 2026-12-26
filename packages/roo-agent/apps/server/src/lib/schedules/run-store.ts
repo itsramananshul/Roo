@@ -93,7 +93,13 @@ async function upsert(row: ScheduledJobRunUpsert): Promise<ScheduledJobRunRow> {
     .values({ ...row, createdAt: row.createdAt ?? now, updatedAt: now })
     .onConflictDoUpdate({
       target: scheduledJobRuns.id,
-      set: { ...row, createdAt: undefined, updatedAt: now },
+      set: {
+        ...row,
+        createdAt: undefined,
+        // One may have been added since the caller read the row.
+        notices: undefined,
+        updatedAt: now,
+      },
     })
     .returning()
     .catch((error) => {

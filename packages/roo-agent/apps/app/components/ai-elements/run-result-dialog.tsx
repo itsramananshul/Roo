@@ -20,7 +20,9 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { ScrollArea } from '@/components/ui/scroll-area'
+import { runText, untoldNotices } from '@/lib/schedules/runNotices'
 import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
+import { cn } from '@/lib/utils'
 import { useScheduledRunQuestions } from '@/modules/ask-user/ask-user.hooks'
 import { AskUserCard } from '@/screens/sidepanel/index/AskUserCard'
 import { MessageResponse } from './message'
@@ -54,12 +56,18 @@ const NO_RESULT = (
   </div>
 )
 
-/** A run that is still going: what it asks the user, if it waits for that. */
-const RunningRun: FC<{ run: ScheduledJobRun }> = ({ run }) => {
+/**
+ * A run that is still going: what it asks the user, if it waits for that. Also
+ * below a text, which Roo may have written about a download.
+ */
+const RunningRun: FC<{ run: ScheduledJobRun; hasText: boolean }> = ({
+  run,
+  hasText,
+}) => {
   const questions = useScheduledRunQuestions(run)
-  if (questions.length === 0) return NO_RESULT
+  if (questions.length === 0) return hasText ? null : NO_RESULT
   return (
-    <div className="flex flex-col gap-3">
+    <div className={cn('flex flex-col gap-3', hasText && 'mt-3')}>
       <p className="text-muted-foreground text-sm">
         This task is waiting for your answer.
       </p>
@@ -79,14 +87,18 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
 }) => {
   const [copied, setCopied] = useState(false)
 
+  if (!run) return null
+
+  const isFailure = run.status === 'failed' && !!run.result
+  const text = runText(run)
+  /** Below the error of a failed run, which is no Markdown. */
+  const markdown = isFailure ? untoldNotices(run).join('\n\n') : text
+
   const handleCopy = async () => {
-    if (!run?.result) return
-    await navigator.clipboard.writeText(run.result)
+    await navigator.clipboard.writeText(text)
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
-
-  if (!run) return null
 
   return (
     <Dialog open={!!run} onOpenChange={onOpenChange}>
@@ -109,7 +121,7 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
         </DialogHeader>
 
         <ScrollArea className="max-h-[70vh]">
-          {run.status === 'failed' && run.result ? (
+          {isFailure && (
             <div className="flex flex-col gap-3 rounded-lg border border-destructive/30 bg-destructive/5 p-4">
               <div className="flex items-center gap-2 text-muted-foreground">
                 <AlertCircle className="h-5 w-5" />
@@ -117,14 +129,21 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
               </div>
               <p className="text-destructive text-sm">{run.result}</p>
             </div>
-          ) : run.result ? (
-            <div className="prose prose-sm dark:prose-invert [&_[data-streamdown='code-block']]:!w-full [&_[data-streamdown='table-wrapper']]:!w-full max-w-none break-words rounded-lg border border-border bg-muted/50 p-4 [&_[data-streamdown='table-wrapper']]:overflow-x-auto">
-              <MessageResponse>{run.result}</MessageResponse>
+          )}
+          {markdown && (
+            <div
+              className={cn(
+                "prose prose-sm dark:prose-invert [&_[data-streamdown='code-block']]:!w-full [&_[data-streamdown='table-wrapper']]:!w-full max-w-none break-words rounded-lg border border-border bg-muted/50 p-4 prose-code:before:content-none prose-code:after:content-none [&_[data-streamdown='table-wrapper']]:overflow-x-auto",
+                isFailure && 'mt-3',
+              )}
+            >
+              <MessageResponse>{markdown}</MessageResponse>
             </div>
-          ) : run.status === 'running' ? (
-            <RunningRun run={run} />
+          )}
+          {run.status === 'running' ? (
+            <RunningRun run={run} hasText={!!text} />
           ) : (
-            NO_RESULT
+            !text && NO_RESULT
           )}
         </ScrollArea>
 
@@ -147,7 +166,7 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
               Retry
             </Button>
           )}
-          {run.result && (
+          {text && (
             <Button
               variant="outline"
               onClick={handleCopy}

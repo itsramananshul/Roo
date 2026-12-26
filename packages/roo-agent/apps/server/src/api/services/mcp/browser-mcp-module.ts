@@ -470,7 +470,7 @@ export class BrowserMcpModule {
       conversationId,
       accessMode: run.accessMode ?? 'auto',
       startedAt: run.startedAt,
-      attended: run.panelsVisible,
+      isTask: !run.panelsVisible,
       saved: run.saved,
       signal: run.signal,
       tell: (markdown) => run.tellUser(markdown),

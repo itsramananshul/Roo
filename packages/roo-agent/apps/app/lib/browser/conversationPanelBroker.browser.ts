@@ -1,5 +1,6 @@
 import { firstRunConfettiShownStorage } from '@/lib/onboarding/onboardingStorage'
 import { thisWorker } from '@/lib/schedules/thisWorker'
+import { bumpScheduleRevision } from '@/modules/schedules/schedules.revision'
 import { ConversationPanelBroker } from './conversationPanelBroker'
 import {
   conversationGlowTabsStorage,
@@ -26,6 +27,7 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     readGlow: () => conversationGlowTabsStorage.getValue(),
     writeGlow: (glow) => conversationGlowTabsStorage.setValue(glow),
     writeRunning: (running) => runningConversationsStorage.setValue(running),
+    onScheduleChange: bumpScheduleRevision,
     sendGlow: (tabId, message) => {
       chrome.tabs.sendMessage(tabId, message).catch(() => undefined)
     },

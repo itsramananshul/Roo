@@ -20,6 +20,7 @@ import { getDb, initializeDb } from '../../src/lib/db'
 import { scheduledJobs } from '../../src/lib/db/schema'
 import { runAnswer } from '../../src/lib/schedules/run-answer'
 import { RunClaims } from '../../src/lib/schedules/run-claims'
+import { runNoticeWriter } from '../../src/lib/schedules/run-notices'
 import { dbScheduledJobRunStore } from '../../src/lib/schedules/run-store'
 import { dbScheduledJobStore } from '../../src/lib/schedules/schedule-store'
 
@@ -45,7 +46,12 @@ let endRun: ((conversationId: string) => Promise<boolean>) | undefined
 const conversationRuns = new ConversationRuns({
   panelAssignmentsHeartbeatMs: 100,
 })
-const chats: Array<{ conversationId: string; apps: string[] }> = []
+const tellTask = runNoticeWriter(conversationRuns)
+const chats: Array<{
+  conversationId: string
+  apps: string[]
+  accessMode?: string
+}> = []
 /** Chats whose agent was told to end its work. */
 const endedChats: string[] = []
 const agents = new Map<
@@ -71,11 +77,13 @@ app.post('/chat', async (c) => {
   chats.push({
     conversationId,
     apps: body.browserContext?.enabledMcpServers ?? [],
+    accessMode: body.accessMode,
   })
   await conversationRuns.start({
     conversationId,
     messages: [],
     panelsVisible: false,
+    onNotice: (markdown) => tellTask(conversationId, markdown),
     createStream: async (signal) => {
       signal.addEventListener('abort', () => endedChats.push(conversationId))
       return new ReadableStream<UIMessageChunk>({
@@ -141,6 +149,14 @@ app.post('/test/ask', async (c) => {
 app.post('/test/nobody-answers', async (c) => {
   const { conversationId } = await c.req.json()
   await conversationRuns.stop(conversationId, NOBODY_ANSWERED_TEXT)
+  return c.json({ ok: true })
+})
+/** Roo tells about a download, the way chat-service.ts does it. */
+app.post('/test/notice', async (c) => {
+  const { conversationId, markdown } = await c.req.json()
+  if (!conversationRuns.activeRun(conversationId)?.tellUser(markdown)) {
+    tellTask(conversationId, markdown)
+  }
   return c.json({ ok: true })
 })
 app.post('/test/advance', async (c) => {

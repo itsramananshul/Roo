@@ -30,6 +30,9 @@ export interface ScheduledJobRow {
 export interface ScheduledJobRunRow {
   id: string
   jobId: string
+  // Optional so a row from a server that predates them still converts.
+  conversationId?: string | null
+  notices?: string[] | null
   status: ScheduledJobRun['status']
   startedAt: number
   completedAt: number | null
@@ -124,6 +127,8 @@ export function toScheduledJobRun(row: ScheduledJobRunRow): ScheduledJobRun {
   return {
     id: row.id,
     jobId: row.jobId,
+    conversationId: orUndefined(row.conversationId ?? null),
+    notices: orUndefined(row.notices ?? null),
     status: row.status,
     startedAt: new Date(row.startedAt).toISOString(),
     completedAt: toIso(row.completedAt),
@@ -141,6 +146,7 @@ export function toScheduledJobRun(row: ScheduledJobRunRow): ScheduledJobRun {
 export function toScheduledJobRunPayload(run: ScheduledJobRun) {
   return {
     jobId: run.jobId,
+    conversationId: run.conversationId,
     status: run.status,
     // Required by the server, and a run always carries the time it began.
     startedAt: toEpoch(run.startedAt) ?? Date.now(),
@@ -150,7 +156,7 @@ export function toScheduledJobRunPayload(run: ScheduledJobRun) {
     executionLog: run.executionLog,
     toolCalls: run.toolCalls,
     error: run.error,
-    // diffFromPrevious is computed by the server and never sent.
+    // diffFromPrevious and notices are the server's and never sent.
     attempt: run.attempt,
   }
 }

@@ -497,6 +497,7 @@ export const scheduledJobRuns = async () => {
     const jobRun: ScheduledJobRun = {
       id: identity.runId,
       jobId,
+      conversationId: identity.conversationId,
       startedAt: new Date(identity.startedAt).toISOString(),
       status: 'running',
       attempt: identity.attempt,

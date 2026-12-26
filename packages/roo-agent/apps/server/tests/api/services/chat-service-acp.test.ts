@@ -41,6 +41,8 @@ function deps(
     agent?: AcpAgentDefinition | null
     streamError?: Error
     firstStreamError?: Error
+    /** What happens while the agent is at work. */
+    atWork?: () => void
   } = {},
 ) {
   const calls: AcpAgentStreamInput[] = []
@@ -64,6 +66,7 @@ function deps(
       streamAttempt += 1
       if (error) throw error
       calls.push(input)
+      options.atWork?.()
       await input.onFinish?.({
         messages: [
           ...input.messages,
@@ -106,6 +109,9 @@ function deps(
   /** What a page that starts a download after the run would run. */
   const late: Array<(work: () => Promise<void>) => Promise<boolean>> = []
   const lateModes: string[] = []
+  const ended: EndedRun[] = []
+  /** What went into the result of a scheduled run: chat, text. */
+  const taskNotices: string[][] = []
   const conversationRuns = new ConversationRuns()
   const service = new ChatService({
     conversationRuns,
@@ -123,6 +129,7 @@ function deps(
       noteRunEnded: (_conversationId: string, run: EndedRun) => {
         late.push(run.reopen)
         lateModes.push(run.accessMode())
+        ended.push(run)
       },
       createLease: mock((input: BrowserToolLeaseInput) => {
         const lease = {
@@ -158,11 +165,13 @@ function deps(
       finish: async () => {},
       delete: async () => {},
     } as never,
+    tellScheduledRun: (...notice) => taskNotices.push(notice),
   })
   return {
     calls,
     close,
     conversationRuns,
+    ended,
     late,
     lateModes,
     leases,
@@ -170,6 +179,7 @@ function deps(
     conversationStore,
     getAgent,
     resolveTabIds,
+    taskNotices,
     warmCalls,
   }
 }
@@ -260,6 +270,63 @@ describe('a download after the agent has finished', () => {
     expect(await first).toBe(true)
     await runs.delete(conversationId)
     expect(await late[0](async () => {})).toBe(false)
+  })
+})
+
+describe('what Roo says about a download in a scheduled task', () => {
+  const NOTICE = '**Be careful**'
+
+  async function finishedTask(isScheduledTask = true, toldAtWork = '') {
+    const conversationId = crypto.randomUUID()
+    const fixture = deps({
+      atWork: () => {
+        if (!toldAtWork) return
+        fixture.conversationRuns.activeRun(conversationId)?.tellUser(toldAtWork)
+      },
+    })
+    const response = await fixture.service.processMessage(
+      {
+        target: { type: 'claude', agentId: AGENT_ID },
+        conversationId,
+        message: 'get the installer',
+        // The mode the chat route gives a request that names none.
+        accessMode: 'full',
+        isScheduledTask,
+        mode: 'agent',
+        origin: 'sidepanel',
+      },
+      new AbortController().signal,
+    )
+    await response.text()
+    await Bun.sleep(5)
+    return { ...fixture, conversationId }
+  }
+
+  it('goes into the result of that run while it is going', async () => {
+    const { conversationId, taskNotices } = await finishedTask(true, NOTICE)
+    expect(taskNotices).toEqual([[conversationId, NOTICE]])
+  })
+
+  it('goes there after its end too, without a new turn in the chat', async () => {
+    const { conversationId, conversationRuns, ended, taskNotices } =
+      await finishedTask()
+    const run = conversationRuns.latestRun(conversationId)
+    ended[0].tellTask?.(NOTICE)
+    expect(taskNotices).toEqual([[conversationId, NOTICE]])
+    expect(conversationRuns.latestRun(conversationId)).toEqual(run)
+    expect(conversationRuns.getSnapshot(conversationId)?.status).toBe(
+      'completed',
+    )
+  })
+
+  it('stays in the chat for a chat', async () => {
+    const { conversationId, conversationRuns, ended, late, taskNotices } =
+      await finishedTask(false, NOTICE)
+    expect(ended[0].tellTask).toBeUndefined()
+    await late[0](async () => {
+      conversationRuns.activeRun(conversationId)?.tellUser(NOTICE)
+    })
+    expect(taskNotices).toEqual([])
   })
 })
 

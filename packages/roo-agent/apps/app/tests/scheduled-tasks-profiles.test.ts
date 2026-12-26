@@ -6,7 +6,7 @@ import {
   it,
   setDefaultTimeout,
 } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -30,6 +30,8 @@ interface Run {
   attempt: number
   result: string | null
   error: string | null
+  completedAt: number | null
+  notices: string[] | null
 }
 
 type Child = ReturnType<typeof Bun.spawn>
@@ -104,6 +106,11 @@ class Profile {
   resume = () => this.ask<null>('resume', JOB_ID)
   alarms = () => this.ask<string[]>('alarms')
   notifications = () => this.ask<string[]>('notifications')
+  /** Moves whenever the profile's open pages load the runs again. */
+  revision = (): number =>
+    JSON.parse(readFileSync(join(dir, `${this.name}.json`), 'utf8')).storage[
+      'schedule-revision'
+    ] ?? 0
   profileId = () => this.ask<string>('profileId')
   fly = (zone: string) => this.ask<null>('zone', zone)
   advance = (minutes: number) => this.ask<null>('advance', String(minutes))
@@ -171,7 +178,9 @@ const saveJob = (job: Record<string, unknown> = {}, id = JOB_ID) =>
 
 const connections = () => call<number>('/test/connections')
 const chats = () =>
-  call<Array<{ conversationId: string; apps: string[] }>>('/test/chats')
+  call<Array<{ conversationId: string; apps: string[]; accessMode?: string }>>(
+    '/test/chats',
+  )
 const runs = async () =>
   (await call<{ runs: Run[] }>('/scheduled-job-runs')).runs
 const statuses = async () => (await runs()).map((run) => run.status).sort()
@@ -181,6 +190,12 @@ const endChat = async (index: number, error?: string) =>
   call('/test/end', 'POST', {
     conversationId: (await chats())[index]?.conversationId,
     error,
+  })
+/** Roo has something to say about a download of that chat's agent. */
+const tell = async (index: number, markdown: string) =>
+  call('/test/notice', 'POST', {
+    conversationId: (await chats())[index]?.conversationId,
+    markdown,
   })
 /** Lets time pass for the server and the open profiles. */
 const advance = async (minutes: number, ...profiles: Profile[]) => {
@@ -1076,5 +1091,101 @@ describe('stopping a scheduled run', () => {
     await b.fireNext('watch')
     await runsBecome('running')
     expect(await endedChats()).toEqual([])
+  })
+})
+
+describe('what Roo tells about a download of a task', () => {
+  const told = () =>
+    until(async () => (await runs()).find((run) => run.notices?.length))
+
+  it('reaches that run and every open page after the end', async () => {
+    await saveJob({}, 'job-1')
+    await saveJob({}, 'job-2')
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue('job-1')
+    await chatCount(1)
+    await b.fireDue('job-2')
+    await chatCount(2)
+    // The app names no mode, so the server runs the task with Full access.
+    expect((await chats()).map((chat) => chat.accessMode)).toEqual([
+      undefined,
+      undefined,
+    ])
+    await endChat(0)
+    await endChat(1)
+    await runsBecome('completed', 'completed')
+    await settle()
+    const before = await runs()
+    const revisions = [a.revision(), b.revision()]
+
+    await tell(0, 'Careful')
+    const run = await told()
+    expect(await runs()).toEqual(
+      before.map((other) =>
+        other.id === run.id
+          ? { ...other, notices: ['Careful'], updatedAt: expect.any(Number) }
+          : other,
+      ) as Run[],
+    )
+    await until(async () => a.revision() > revisions[0])
+    await until(async () => b.revision() > revisions[1])
+  })
+
+  it('reaches a run that failed', async () => {
+    await saveJob()
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await endChat(0, 'the site is down')
+    await runsBecome('failed')
+    await tell(0, 'Careful')
+    expect(await told()).toMatchObject({
+      status: 'failed',
+      result: 'the site is down',
+      notices: ['Careful'],
+    })
+  })
+
+  it('is there when the profile was closed meanwhile', async () => {
+    await saveJob()
+    const a = await Profile.open('a')
+    await a.fireDue()
+    await chatCount(1)
+    await endChat(0)
+    await runsBecome('completed')
+    await settle()
+    await a.close()
+    const revision = a.revision()
+    await tell(0, 'Careful')
+    await told()
+    await a.reopen()
+    await a.startup()
+    await until(async () => a.revision() > revision)
+    await settle()
+    expect(await told()).toMatchObject({
+      status: 'completed',
+      result: 'the report',
+      notices: ['Careful'],
+    })
+  })
+
+  it('stays with a run that another profile takes over', async () => {
+    await saveJob()
+    const [a, b] = [await Profile.open('a'), await Profile.open('b')]
+    await a.fireDue()
+    await chatCount(1)
+    await b.fireDue()
+    await tell(0, 'Careful')
+    await told()
+    await a.close()
+    await until(async () => (await runs())[0]?.error?.startsWith('Interrupted'))
+    await b.fireNext('watch')
+    await runsBecome('running')
+    await endChat(0)
+    await runsBecome('completed')
+    const [run] = await runs()
+    expect(run.notices).toEqual(['Careful'])
+    // Part of the answer already, so the page shows it once.
+    expect(run.result).toContain('Careful')
   })
 })
