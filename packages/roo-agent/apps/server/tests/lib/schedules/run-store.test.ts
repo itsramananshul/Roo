@@ -48,6 +48,13 @@ describe('dbScheduledJobStore.adopt', () => {
       expect((await dbScheduledJobStore.get(JOB_ID))?.homeProfileId).toBe(
         'first',
       )
+      // Newer than any time that passed, so it is not caught up as missed.
+      await dbScheduledJobStore.recordSkip(JOB_ID, updatedAt + 60_000)
+      expect(await dbScheduledJobStore.get(JOB_ID)).toMatchObject({
+        name: 'Morning digest',
+        lastRunAt: 5,
+        updatedAt: updatedAt + 60_000,
+      })
     } finally {
       closeDb()
       await rm(dir, { recursive: true, force: true })

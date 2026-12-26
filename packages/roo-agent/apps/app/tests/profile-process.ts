@@ -31,7 +31,9 @@ globalThis.Date = class extends RealDate {
 } as DateConstructor
 
 type AlarmListener = (alarm: { name: string }) => unknown
+type MessageListener = (message: unknown, sender: unknown) => unknown
 const alarmListeners: AlarmListener[] = []
+const messageListeners: MessageListener[] = []
 const startupListeners: Array<() => unknown> = []
 const notifications: string[] = []
 const event = { addListener: () => {}, removeListener: () => {} }
@@ -61,7 +63,10 @@ const fakeChrome = {
   runtime: {
     id: 'roo',
     getURL: (path: string) => path,
-    onMessage: event,
+    onMessage: {
+      addListener: (fn: MessageListener) => messageListeners.push(fn),
+      removeListener: () => {},
+    },
     onStartup: {
       addListener: (fn: () => unknown) => startupListeners.push(fn),
     },
@@ -135,6 +140,13 @@ async function toggleJob(jobId: string, enabled: boolean): Promise<void> {
 void createConversationPanelBroker().start()
 await scheduledJobRuns()
 
+/** What a page of this profile sends for "Run now" and "Stop". */
+const fromPage = async (type: string, data: unknown) => {
+  const request = { id: 1, type, data, timestamp: Date.now() }
+  const answers = messageListeners.map((listen) => listen(request, {}))
+  return ((await answers.find(Boolean)) as { res: unknown }).res
+}
+
 process.on(
   'message',
   async (message: { id: number; op: string; name?: string }) => {
@@ -151,6 +163,12 @@ process.on(
     if (message.op === 'pause') await toggleJob(message.name ?? '', false)
     if (message.op === 'resume') await toggleJob(message.name ?? '', true)
     if (message.op === 'advance') clockAheadMs += Number(message.name) * 60_000
+    if (message.op === 'runNow') {
+      result = await fromPage('runScheduledJob', { jobId: message.name })
+    }
+    if (message.op === 'stop') {
+      result = await fromPage('cancelScheduledJobRun', { runId: message.name })
+    }
     if (message.op === 'alarms') result = Object.keys(state.alarms)
     if (message.op === 'notifications') result = notifications
     if (message.op === 'profileId') {

@@ -10,6 +10,8 @@ const GRACE_MS = 20
 let now = 0
 let home: string | null = null
 let homeSince: number | null = null
+let skippedAt: number | undefined
+const workingChats = new Set<string>()
 const rows = new Map<string, ScheduledJobRunRow>()
 
 function setUp({ sinceStart = 60 * 60_000 } = {}) {
@@ -21,6 +23,9 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
       adopt: async (_id, profileId) => {
         home ??= profileId
       },
+      recordSkip: async (_id, at) => {
+        skippedAt = at
+      },
     },
     runs: {
       get: async (id) => rows.get(id) ?? null,
@@ -30,6 +35,7 @@ function setUp({ sinceStart = 60 * 60_000 } = {}) {
         return saved
       },
     },
+    isChatRunning: (conversationId) => workingChats.has(conversationId),
     now: () => now,
     reconnectGraceMs: GRACE_MS,
   })
@@ -64,6 +70,8 @@ const open = (claims: RunClaims, profile: string, ownSetup = false) =>
 beforeEach(() => {
   home = null
   homeSince = null
+  skippedAt = undefined
+  workingChats.clear()
   rows.clear()
 })
 
@@ -176,9 +184,9 @@ describe('scheduled run claims', () => {
     const claims = setUp()
     const disconnect = open(claims, 'a')
     expect((await claims.claim(claim('b'))).state).toBe('busy')
-    expect((await claims.claim(claim('b', { patient: false }))).state).toBe(
-      'granted',
-    )
+    const last = claim('b', { patient: false })
+    expect((await claims.claim(last)).state).toBe('granted')
+    claims.settle(last)
     disconnect()
     expect((await claims.claim(claim('b', { slot: 'daily-2' }))).state).toBe(
       'granted',
@@ -190,10 +198,17 @@ describe('scheduled run claims', () => {
     homeSince = 5_000
     const claims = setUp()
     const disconnect = open(claims, 'a')
-    const due = (profile: string, slotStart: number, more = {}) =>
-      claims.claim(
-        claim(profile, { slot: `60m-${slotStart}`, slotStart, ...more }),
-      )
+    const due = async (profile: string, slotStart: number, more = {}) => {
+      const run = claim(profile, {
+        slot: `60m-${slotStart}`,
+        slotStart,
+        ...more,
+      })
+      const answer = await claims.claim(run)
+      // Over at once, so that it does not get in the way of the next one.
+      if (answer.state === 'granted') claims.settle(run)
+      return answer
+    }
     for (const patient of [true, false]) {
       expect((await due('b', 5_000, { patient })).state).toBe('done')
       expect((await due('b', 4_000, { patient })).state).toBe('done')
@@ -254,13 +269,16 @@ describe('scheduled run claims', () => {
     await claims.announce(claim('a', { ownSetup: true }), runs)
     expect(home as string | null).toBe('a')
     expect((await other()).state).toBe('busy')
-    expect((await claims.claim(claim('a'))).state).toBe('granted')
+    const first = claim('a')
+    expect((await claims.claim(first)).state).toBe('granted')
+    claims.settle(first)
 
     await claims.announce(claim('a'), [{ jobId: JOB, slot: 'daily-2' }])
     const second = claim('b', { slot: 'daily-2', patient: false })
     expect((await claims.claim(second)).state).toBe('busy')
     await claims.announce(claim('a'), [])
     expect((await claims.claim(second)).state).toBe('granted')
+    claims.settle(second)
 
     await claims.announce(claim('a'), [{ jobId: JOB, slot: 'daily-3' }])
     disconnect()
@@ -277,4 +295,143 @@ describe('scheduled run claims', () => {
     await claims.announce(claim('b'), [{ jobId: JOB, slot: 'daily-1' }])
     expect((await claims.claim(claim('a'))).state).toBe('granted')
   })
+})
+
+describe('an occurrence that comes due while the last run is going', () => {
+  const next = { slot: 'daily-2' }
+  const later = { slot: 'daily-3' }
+  const byHand = { slot: undefined }
+
+  it('is skipped for good, and the one after it runs', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    open(claims, 'b')
+    const first = claim('a')
+    await claims.claim(first)
+    expect((await claims.claim(claim('a', next))).state).toBe('skipped')
+    // The catch-up at browser start must not take it for a missed run.
+    expect(skippedAt).toBe(now)
+    claims.settle(first)
+    expect((await claims.claim(claim('b', next))).state).toBe('done')
+    expect((await claims.claim(claim('b', later))).state).toBe('granted')
+  })
+
+  it('is not counted as skipped when it came before an edit of the task', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    await claims.claim(claim('a'))
+    home = 'a'
+    homeSince = 5_000
+    const old = claim('a', { slot: 'daily-2', slotStart: 4_000 })
+    expect((await claims.claim(old)).state).toBe('done')
+    expect(skippedAt).toBeUndefined()
+    const next = claim('a', { slot: 'daily-3', slotStart: 6_000 })
+    expect((await claims.claim(next)).state).toBe('skipped')
+    expect(skippedAt).toBe(now)
+  })
+
+  it('does not hold up another task', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    await claims.claim(claim('a'))
+    const other = claim('a', { ...next, jobId: 'job-2' })
+    expect((await claims.claim(other)).state).toBe('granted')
+  })
+
+  it('counts a run started by hand, which is refused beside another', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    open(claims, 'b')
+    const mine = claim('a', byHand)
+    await claims.claim(mine)
+    expect((await claims.claim(claim('b', byHand))).state).toBe('busy')
+    expect((await claims.claim(claim('b'))).state).toBe('skipped')
+    claims.settle(mine)
+    expect((await claims.claim(claim('b', byHand))).state).toBe('granted')
+    expect((await claims.claim(claim('a', byHand))).state).toBe('busy')
+  })
+
+  it('is left to the profile the task was made in, at its own time', async () => {
+    home = 'a'
+    const claims = setUp()
+    open(claims, 'a')
+    open(claims, 'b')
+    const first = claim('a')
+    await claims.claim(first)
+    expect((await claims.claim(claim('b', next))).state).toBe('busy')
+    claims.settle(first)
+    expect((await claims.claim(claim('a', next))).state).toBe('granted')
+  })
+
+  it('runs when the last run ended but its report got lost', async () => {
+    const claims = setUp()
+    open(claims, 'a')
+    const first = claim('a')
+    await claims.claim(first)
+    rows.set(first.runId, {
+      id: first.runId,
+      status: 'failed',
+    } as ScheduledJobRunRow)
+    expect((await claims.claim(claim('a', next))).state).toBe('granted')
+  })
+
+  it('runs when the server restarted during the last run', async () => {
+    const before = claim('a')
+    rows.set(before.runId, {
+      id: before.runId,
+      jobId: JOB,
+      status: 'running',
+    } as ScheduledJobRunRow)
+    const claims = setUp()
+    open(claims, 'a')
+    expect((await claims.claim(claim('a', next))).state).toBe('granted')
+  })
+
+  it('waits to see whether a profile that just went away is back', async () => {
+    const claims = setUp()
+    const disconnect = open(claims, 'a')
+    open(claims, 'b')
+    await claims.claim(claim('a'))
+    disconnect()
+    expect((await claims.claim(claim('b', next))).state).toBe('busy')
+    await Bun.sleep(GRACE_MS * 2)
+    expect(await claims.claim(claim('b', next))).toMatchObject({
+      state: 'granted',
+      resumed: false,
+    })
+  })
+
+  it.each([
+    ['scheduled', {}, next],
+    ['scheduled', {}, byHand],
+    ['started by hand', byHand, next],
+  ])(
+    'carries on with a %s run the agent still works on after its profile closed',
+    async (_name, started, after) => {
+      const claims = setUp()
+      const disconnect = open(claims, 'a')
+      open(claims, 'b')
+      const first = claim('a', started)
+      workingChats.add(first.conversationId)
+      await claims.claim(first)
+      disconnect()
+      await Bun.sleep(GRACE_MS * 2)
+      const second = claim('b', after)
+      const [resumed, another] = await Promise.all([
+        claims.claim(second),
+        claims.claim(claim('b', later)),
+      ])
+      expect(resumed).toMatchObject({
+        state: 'granted',
+        resumed: true,
+        run: { runId: first.runId },
+      })
+      // It counts as running again at once.
+      expect(another.state).toBe('skipped')
+      claims.settle({ ...second, runId: first.runId })
+      expect((await claims.claim(claim('a', { slot: 'daily-4' }))).state).toBe(
+        'granted',
+      )
+    },
+  )
 })
