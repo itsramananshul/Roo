@@ -171,3 +171,36 @@ describe.skipIf(process.platform === 'win32')('filesystem_bash timeout', () => {
     expect(result.text).not.toContain('after')
   }, 15_000)
 })
+
+describe.if(process.platform === 'win32')('stopping on Windows', () => {
+  // The shell has ended by then; what it started still holds the output.
+  const LEFTOVER = 'echo before& start /b ping -n 9 127.0.0.1'
+  type Result = Promise<{ text: string; isError?: boolean }>
+  const start = (timeout: number, abortSignal?: AbortSignal): Result =>
+    // biome-ignore lint/suspicious/noExplicitAny: test helper
+    (createBashTool(tmpdir()) as any).execute(
+      { command: LEFTOVER, timeout },
+      { abortSignal },
+    )
+
+  it('returns at the time limit when only a background process is left', async () => {
+    const started = Date.now()
+    const result = await start(1)
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('timed out')
+    expect(result.text).toContain('before')
+    expect(Date.now() - started).toBeLessThan(2_500)
+  }, 15_000)
+
+  it('returns at once on Stop when only a background process is left', async () => {
+    const stop = new AbortController()
+    const running = start(8, stop.signal)
+    await Bun.sleep(400)
+    const stopped = Date.now()
+    stop.abort()
+    const result = await running
+    expect(Date.now() - stopped).toBeLessThan(1_000)
+    expect(result.text).toContain('stopped by the user')
+    expect(result.text).toContain('before')
+  }, 15_000)
+})

@@ -295,7 +295,10 @@ describe('sandbox_exec', () => {
         )
         expect(result).not.toBe('hung')
         if (result === 'hung') return
-        group = result.backgroundGroup
+        group =
+          result.background && 'group' in result.background
+            ? result.background.group
+            : undefined
         expect(Date.now() - started).toBeLessThan(5_000)
         expect(result.exitCode).toBe(0)
         expect(result.stdout).toContain('start')
