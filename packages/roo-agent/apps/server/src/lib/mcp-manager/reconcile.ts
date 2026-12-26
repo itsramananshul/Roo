@@ -92,7 +92,14 @@ async function relinkCurated(
 
   let verified: Awaited<ReturnType<typeof mgr.rescan>>['verified']
   try {
-    ;({ verified } = await mgr.rescan())
+    const report = await mgr.rescan()
+    verified = report.verified
+    for (const { agent, reason } of report.failed) {
+      logger.warn('MCP manager could not read an agent config', {
+        agent,
+        error: reason,
+      })
+    }
   } catch (err) {
     logger.warn('MCP manager rescan failed; skipping URL reconcile', {
       error: err instanceof Error ? err.message : String(err),
