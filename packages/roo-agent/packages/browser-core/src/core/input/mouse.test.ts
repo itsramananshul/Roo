@@ -70,8 +70,9 @@ describe('dispatchDrag', () => {
     const xs = moves.map((event) => event.x)
     expect(xs[0]).toBe(0)
     expect(xs[xs.length - 1]).toBe(100)
-    // Every step moves, and the last move lands on the target.
-    expect(new Set(xs).size).toBe(moves.length)
+    // Every step moves; only the last point, on the target, is sent twice.
+    expect(xs[xs.length - 2]).toBe(100)
+    expect(new Set(xs).size).toBe(moves.length - 1)
   })
 
   it('cancels the drag and releases the button when a move fails', async () => {
