@@ -437,10 +437,18 @@ export function createCompactionPrepareStep(
     // One path: drop binary payloads, then let the SDK prune reasoning and the
     // older tool call/result/approval chunks. Pruning through the SDK is what
     // keeps tool calls paired with their results.
+    // What the user attached in the current turn stays: it is what they ask
+    // about.
     // Reasoning goes first, by our own rule: the SDK's would leave replies
     // pointing at it (see withoutReasoning).
     const compacted = pruneMessages({
-      messages: stripBinaryContent(messages).map((message) =>
+      messages: stripBinaryContent(
+        messages,
+        (message, index) =>
+          index >= turnStart &&
+          message.role === 'user' &&
+          !isToolResultMediaMessage(message),
+      ).map((message) =>
         message.role === 'assistant' && typeof message.content !== 'string'
           ? { ...message, content: withoutReasoning(message.content) }
           : message,
@@ -476,10 +484,14 @@ export function createCompactionPrepareStep(
     // A single result bigger than what is left (a long page snapshot on an
     // 8K model) cannot be dropped without losing the step it belongs to, so
     // it is shortened instead.
-    const floor =
-      estimateTotalTokens(dropped, overhead) > budget
-        ? trimToolResultsToFit(dropped, budget, overhead)
-        : dropped
+    let floor = trimToolResultsToFit(dropped, budget, overhead)
+    // Attachments go last, when nothing else makes the request fit.
+    if (estimateTotalTokens(floor, overhead) > budget)
+      floor = trimToolResultsToFit(
+        stripBinaryContent(dropped),
+        budget,
+        overhead,
+      )
     const floorTokens = estimateTotalTokens(floor, overhead)
 
     logger.warn('Compaction dropped oldest turns', {

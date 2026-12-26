@@ -229,8 +229,12 @@ function stripAssistantMessage(
   }
 }
 
-export function stripBinaryContent(messages: ModelMessage[]): ModelMessage[] {
-  return messages.map((msg) => {
+export function stripBinaryContent(
+  messages: ModelMessage[],
+  keep?: (message: ModelMessage, index: number) => boolean,
+): ModelMessage[] {
+  return messages.map((msg, index) => {
+    if (keep?.(msg, index)) return msg
     switch (msg.role) {
       case 'user':
         return stripUserMessage(msg)
