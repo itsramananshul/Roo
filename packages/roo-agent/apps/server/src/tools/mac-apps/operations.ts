@@ -193,8 +193,14 @@ export interface MacAppsContext {
   signal?: AbortSignal
   /** The user's latest request text (for destructive consent). */
   userRequest: () => string
-  /** Asks the user to approve; undefined when no approval channel exists. */
-  requestApproval?: (question: string, signal?: AbortSignal) => Promise<boolean>
+  /**
+   * Asks the user to approve; undefined when no approval channel exists.
+   * `{ handBack }` is neither yes nor no: do nothing and tell the agent this.
+   */
+  requestApproval?: (
+    question: string,
+    signal?: AbortSignal,
+  ) => Promise<boolean | { handBack: string }>
   /** Test seams. */
   run?: ScriptRunner
   session?: MacAppsSession
@@ -503,6 +509,8 @@ export async function runMacApps(
         `Allow Roo to use ${JSON.stringify(label)} in ${appName}? It may permanently ${kind === 'empty-trash' ? 'empty the Trash' : kind}.`,
         ctx.signal,
       )
+      if (typeof approved === 'object')
+        return { ok: false, result: ok(approved.handBack) }
       if (approved)
         return { ok: true, note: ' (destructive; approved by the user)' }
       return {
