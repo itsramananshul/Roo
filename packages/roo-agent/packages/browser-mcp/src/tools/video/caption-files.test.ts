@@ -108,3 +108,30 @@ describe('caption files on a page with several videos', () => {
     ).toBe('second')
   })
 })
+
+describe('preview thumbnails of the time bar', () => {
+  const html = '<video src=/a.webm></video>'
+  const thumbs = (cue: (n: number) => string) =>
+    `WEBVTT\n\n00:00.000 --> 00:05.000\n${cue(0)}\n\n00:05.000 --> 00:10.000\n${cue(160)}\n`
+
+  it.each([
+    ['parts of one picture', (n: number) => `sprite.jpg#xywh=${n},0,160,90`],
+    ['a picture per cue', (n: number) => `/thumbs/${n}.webp?v=2`],
+    ['no file ending', (n: number) => `/image?id=7#xywh=${n},0,160,90`],
+  ])('are not a transcript: %s', async (_name, cue) => {
+    const files = { '/thumbs.vtt': thumbs(cue), '/en.vtt': said('hello') }
+    await expect(
+      captionsOf({ html, files, loaded: ['/thumbs.vtt'] }),
+    ).rejects.toThrow('no captions')
+    expect(
+      await captionsOf({ html, files, loaded: ['/thumbs.vtt', '/en.vtt'] }),
+    ).toBe('hello')
+  })
+
+  it('keeps speech that names a picture file', async () => {
+    const files = { '/en.vtt': said('Now open photo.jpg') }
+    expect(await captionsOf({ html, files, loaded: ['/en.vtt'] })).toBe(
+      'Now open photo.jpg',
+    )
+  })
+})

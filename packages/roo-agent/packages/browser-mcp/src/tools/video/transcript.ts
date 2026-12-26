@@ -24,6 +24,7 @@ import {
 import {
   clipLines,
   clock,
+  isThumbnailFile,
   linesFromWords,
   looksLikeCaptionFile,
   normalizeCues,
@@ -294,7 +295,7 @@ async function captionsFor(
     throwIfAborted(ctx.signal)
     const body = await fetchCaptionFile(session, url, ctx.signal)
     const lines = body ? normalizeCues(parseCaptionFile(body)) : []
-    if (lines.length > 0) {
+    if (lines.length > 0 && !isThumbnailFile(lines)) {
       return {
         lines: clipLines(lines, from, to),
         source: `the caption file ${url}`,
