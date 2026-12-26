@@ -1,5 +1,6 @@
 import type { FieldText } from '@roo/browser-core/core/input/field'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { onlyFormatted } from './field-format'
 
 /**
  * After act enters text (fill, type, type_at, press), its result quotes what
@@ -78,13 +79,19 @@ export function formatFieldReadback(
     quote(field.text),
   ]
   if (intended !== undefined && !holds(field, intended)) {
-    lines.push(
-      field.picker
-        ? `This field cannot hold exactly ${JSON.stringify(intended)}; this is what it made of it.`
-        : `It does not match the ${intended.length}-character value you filled. Fill it again (fill replaces the whole content); do not type more into it.`,
-    )
+    lines.push(mismatchNote(field, intended))
   }
   return lines.join('\n')
+}
+
+function mismatchNote(field: FieldText, intended: string): string {
+  if (field.picker) {
+    return `This field cannot hold exactly ${JSON.stringify(intended)}; this is what it made of it.`
+  }
+  if (onlyFormatted(field.text, intended)) {
+    return 'The page only put its own formatting on the value you filled, so do not fill it again for that.'
+  }
+  return `It does not match the ${intended.length}-character value you filled. Fill it again (fill replaces the whole content); do not type more into it.`
 }
 
 /** Whether the field holds the value that was filled. */
