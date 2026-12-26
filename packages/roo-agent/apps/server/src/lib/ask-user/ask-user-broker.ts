@@ -110,6 +110,8 @@ interface PendingEntry {
   request: AskUserRequest
   /** The calls currently waiting on this question. */
   waiters: Set<Waiter>
+  /** Waits that ran out of budget and are expected back with another call. */
+  returning: number
   /**
    * An answer that arrived while no call was waiting (a client with a
    * per-call limit is between `ask_user_wait` calls). Kept until collected.
@@ -143,7 +145,10 @@ export type AskUserWaitResult =
   | { status: 'waiting' }
 
 export interface AskUserWaitOptions {
-  /** Stop: withdraws the question and rejects the wait. */
+  /**
+   * Stop: rejects the wait, and withdraws the question unless another call
+   * still wants its answer.
+   */
   signal?: AbortSignal
   /**
    * Resolve `{ status: 'waiting' }` after this long, leaving the question
@@ -268,6 +273,7 @@ export class AskUserBroker {
     this.pending.set(request.id, {
       request,
       waiters: new Set(),
+      returning: 0,
       onWithdrawn: options.onWithdrawn,
       onAnswered: options.onAnswered,
     })
@@ -285,7 +291,9 @@ export class AskUserBroker {
    * may end first with `{ status: 'waiting' }`; the question stays open (and
    * an answer given meanwhile is kept) for the next `wait`. A collected
    * answer forgets the question. Rejects with an AbortError when `signal`
-   * aborts, withdrawing the question, or when the id is unknown.
+   * aborts, or when the id is unknown. An aborted wait withdraws the question
+   * only if no other call wants the answer: several calls can wait on one
+   * question, and cancelling one of them is not an answer for the rest.
    */
   wait(
     id: string,
@@ -298,8 +306,9 @@ export class AskUserBroker {
       return Promise.resolve({ status: 'answered', response: entry.response })
     }
     const { signal, budgetMs } = options
+    if (entry.returning > 0) entry.returning -= 1
     if (signal?.aborted) {
-      this.withdraw(id)
+      this.withdrawUnlessWanted(id, entry)
       return Promise.reject(new AskUserAbortedError())
     }
     return new Promise<AskUserWaitResult>((resolve, reject) => {
@@ -321,7 +330,7 @@ export class AskUserBroker {
       }
       const onAbort = () => {
         cleanup()
-        this.withdraw(id)
+        this.withdrawUnlessWanted(id, entry)
         reject(new AskUserAbortedError())
       }
       entry.waiters.add(waiter)
@@ -330,6 +339,7 @@ export class AskUserBroker {
         timer = setTimeout(
           () => {
             cleanup()
+            entry.returning += 1
             resolve({ status: 'waiting' })
           },
           Math.min(Math.max(budgetMs, 0), MAX_TIMER_DELAY_MS),
@@ -398,6 +408,10 @@ export class AskUserBroker {
     }
     if (visible) this.emit()
     return ids.length
+  }
+
+  private withdrawUnlessWanted(id: string, entry: PendingEntry): void {
+    if (entry.waiters.size === 0 && entry.returning === 0) this.withdraw(id)
   }
 
   /** Closes one question, or drops its answer if no call collected it. */
