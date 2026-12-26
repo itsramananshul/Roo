@@ -117,7 +117,28 @@ const extensionApi = {
   },
 }
 
+/**
+ * Whether each radio is checked, kept the way a browser keeps it. linkedom has
+ * no such property, and without it React takes every click for a change, also
+ * one on a radio that is already checked.
+ */
+let radioIsChecked = new WeakMap<object, boolean>()
+const inputPrototype = Object.getPrototypeOf(
+  parseHTML('<input>').document.querySelector('input'),
+)
+const checkedBefore = Object.getOwnPropertyDescriptor(inputPrototype, 'checked')
+Object.defineProperty(inputPrototype, 'checked', {
+  configurable: true,
+  get(this: object) {
+    return radioIsChecked.get(this) ?? false
+  },
+  set(this: object, checked: boolean) {
+    radioIsChecked.set(this, checked)
+  },
+})
+
 function setUpPage() {
+  radioIsChecked = new WeakMap()
   const { window, document } = parseHTML(
     '<!doctype html><html><head></head><body><div id="root"></div></body></html>',
   )
@@ -187,6 +208,11 @@ afterEach(async () => {
 
 // Other test files may share this process: leave no page globals behind.
 afterAll(() => {
+  if (checkedBefore) {
+    Object.defineProperty(inputPrototype, 'checked', checkedBefore)
+  } else {
+    delete inputPrototype.checked
+  }
   for (const [name, value] of before) {
     if (value === undefined) delete scope[name]
     else scope[name] = value
@@ -233,11 +259,9 @@ const radio = (label: string) => {
   if (!match) throw new Error(`No radio called "${label}"`)
   return match
 }
-const isChecked = (r: HTMLInputElement) =>
-  r.checked || r.hasAttribute('checked')
 const checkedIn = (name: string) =>
   radios()
-    .filter((r) => r.getAttribute('name') === name && isChecked(r))
+    .filter((r) => r.getAttribute('name') === name && r.checked)
     .map((r) => r.getAttribute('aria-label'))
 const highlighted = () =>
   [...document.querySelectorAll('label.ring-2 input')].map((r) =>
@@ -246,8 +270,15 @@ const highlighted = () =>
 const pageClasses = () => [...document.documentElement.classList].sort()
 
 const click = async (label: string) => {
+  const clicked = radio(label)
+  // The browser checks it, and unchecks its group, before the event.
+  for (const other of radios()) {
+    if (other.getAttribute('name') === clicked.getAttribute('name')) {
+      radioIsChecked.set(other, other === clicked)
+    }
+  }
   await React.act(async () => {
-    radio(label).dispatchEvent(
+    clicked.dispatchEvent(
       new window.Event('click', {
         bubbles: true,
       }),
