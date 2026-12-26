@@ -546,7 +546,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           ),
         }
       },
-      prepareSendMessagesRequest: async ({ messages }) => {
+      prepareSendMessagesRequest: async ({ messages, trigger }) => {
         const target = selectedChatTargetRef.current
         // No fabricated fallback. Sending a provider the user never configured
         // would run the turn on credentials they did not choose; sending
@@ -613,6 +613,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           userWorkingDir: workingDirRef.current,
           previousConversation,
           persist,
+          // Without this the server keeps the failed message and adds it again.
+          retry: trigger === 'regenerate-message' || undefined,
           declinedApps,
           // The filename travels so the server can name the file in the
           // prompt and recognize formats browsers leave untyped (.md, .csv).
