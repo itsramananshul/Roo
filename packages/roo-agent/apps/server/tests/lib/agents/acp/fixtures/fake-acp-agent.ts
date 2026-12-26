@@ -157,6 +157,11 @@ process.stdin.on('data', (chunk: string) => {
               | { systemPrompt?: { append?: string } }
               | undefined
           )?.systemPrompt?.append,
+          promptText: (
+            message.params?.prompt as { text?: string }[] | undefined
+          )
+            ?.map((block) => block.text ?? '')
+            .join(''),
         })}\n`,
       )
     }

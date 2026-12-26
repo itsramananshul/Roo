@@ -44,6 +44,11 @@ export interface AcpAgentPolicy {
   agentRegistryOverrides: Record<string, string | string[]>
   mcpServers: AcpxMcpServerConfig[]
   sessionOptions: SessionAgentOptions
+  /**
+   * Instructions to send with the first message of a session, for CLIs that
+   * may ignore `sessionOptions.systemPrompt` (OpenCode does).
+   */
+  promptInstructions?: string
   fullAccessModeCandidates: readonly string[]
   /** Whether this turn may switch the CLI into its unattended mode. */
   fullAccess: boolean
@@ -76,6 +81,11 @@ export async function buildAcpAgentPolicy(
     spawnEnv: buildSpawnEnvironment(input.agent, instructions, accessMode),
   })
 
+  const sessionOptions = buildSessionOptions(
+    input.agent,
+    instructions,
+    accessMode,
+  )
   return {
     adapter,
     cwd: input.agent.workingDirectory?.trim() || workspace,
@@ -88,7 +98,10 @@ export async function buildAcpAgentPolicy(
       browserContext: input.browserContext,
       toolCallBudgetMs: mcpToolCallBudgetMs(input.agent),
     }),
-    sessionOptions: buildSessionOptions(input.agent, instructions, accessMode),
+    sessionOptions,
+    ...(input.agent.type === 'custom'
+      ? { promptInstructions: customInstructions(input.agent, accessMode) }
+      : {}),
     fullAccessModeCandidates: resolveFullAccessModeCandidates(input.agent),
     fullAccess: accessMode === 'full',
   }
@@ -117,19 +130,22 @@ function buildSessionOptions(
     // Custom CLIs have no built-in channel for Roo instructions, so the
     // one rule that must reach them regardless of configuration is appended to
     // whatever the user already supplied.
-    const append = [
-      agent.customConfig?.systemPromptAppend,
-      accessModeSection(accessMode),
-    ]
-      .filter(Boolean)
-      .join('\n\n')
     return {
       ...(agent.modelId ? { model: agent.modelId } : {}),
-      ...(append ? { systemPrompt: { append } } : {}),
+      systemPrompt: { append: customInstructions(agent, accessMode) },
     }
   }
 
   return {}
+}
+
+function customInstructions(
+  agent: AcpAgentDefinition,
+  accessMode: ChatAccessMode,
+): string {
+  return [agent.customConfig?.systemPromptAppend, accessModeSection(accessMode)]
+    .filter(Boolean)
+    .join('\n\n')
 }
 
 function buildSpawnEnvironment(
