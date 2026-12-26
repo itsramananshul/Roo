@@ -66,8 +66,8 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     // current turn short and makes it the next turn.
     if (status === 'streaming' || status === 'submitted') {
       if (!steerMessage({ text: messageText, now: options.now })) return
+      // It joins as text only: attached tabs wait for the next turn.
       setInput('')
-      setAttachedTabs([])
       return
     }
 

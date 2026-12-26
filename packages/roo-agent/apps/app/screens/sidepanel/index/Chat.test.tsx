@@ -1,0 +1,94 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * What the side panel's composer sends and keeps. The real Chat screen runs
+ * over the real session; only its child views are stand-ins, and the composer
+ * stand-in hands the test the props a user would act through.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  holdReply,
+  mountTree,
+  resetServer,
+  server,
+} from '@/modules/chat/chat-session.test-harness'
+
+type ChatFooterProps = Parameters<
+  typeof import('./ChatFooter')['ChatFooter']
+>[0]
+let footer: ChatFooterProps
+
+const nothing = () => null
+mock.module('./ChatFooter', () => ({
+  ChatFooter: (props: ChatFooterProps) => {
+    footer = props
+    return null
+  },
+}))
+mock.module('./ChatMessages', () => ({ ChatMessages: nothing }))
+mock.module('./ChatEmptyState', () => ({ ChatEmptyState: nothing }))
+mock.module('./AskUserCard', () => ({ AskUserCards: nothing }))
+mock.module('./SteerQueueCard', () => ({ SteerQueueCard: nothing }))
+mock.module('./GoalBanner', () => ({ GoalBanner: nothing }))
+mock.module('@/modules/jtbd-popup/jtbd-popup.hooks', () => ({
+  useJtbdPopup: () => ({
+    popupVisible: false,
+    showDontShowAgain: false,
+    recordMessageSent: () => {},
+    triggerIfEligible: () => {},
+    onTakeSurvey: () => {},
+    onDismiss: () => {},
+  }),
+}))
+
+const { createElement, useState } = await import('react')
+const { Chat } = await import('./Chat')
+const { ChatSessionProvider } = await import(
+  '@/modules/chat/chat-session-context'
+)
+
+let _showScreen: (screen: 'chat' | 'history') => void
+function Panel() {
+  const [screen, setScreen] = useState<'chat' | 'history'>('chat')
+  _showScreen = setScreen
+  return screen === 'chat' ? createElement(Chat) : null
+}
+const mountPanel = () =>
+  mountTree(createElement(ChatSessionProvider, null, createElement(Panel)))
+
+const submit = () =>
+  footer.onSubmit({ preventDefault() {} } as unknown as React.FormEvent)
+const TAB = { id: 42, title: 'B', url: 'https://b.test/' } as chrome.tabs.Tab
+
+let panel: Awaited<ReturnType<typeof mountPanel>>
+beforeEach(async () => {
+  await resetServer()
+  panel = await mountPanel()
+})
+afterEach(() => panel.unmount())
+
+describe('the side panel composer', () => {
+  it('sends the draft once and clears it', async () => {
+    await panel.run(() => footer.onInputChange('hello'))
+    await panel.run(submit)
+    expect(server.turns.map((turn) => turn.message)).toEqual(['hello'])
+    expect(footer.input).toBe('')
+  })
+
+  it('keeps attached tabs when the message joins a working agent', async () => {
+    server.answer = holdReply
+    await panel.run(() => footer.onInputChange('hello'))
+    await panel.run(submit)
+    expect(footer.status).toBe('streaming')
+
+    await panel.run(() => footer.onToggleTab(TAB))
+    await panel.run(() => footer.onInputChange('also this'))
+    await panel.run(submit)
+    expect(server.requests.some((each) => each.endsWith('/steer'))).toBe(true)
+    // The message joined the run as text only, so the tab is still unsent.
+    expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([42])
+  })
+})
