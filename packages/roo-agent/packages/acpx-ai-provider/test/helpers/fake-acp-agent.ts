@@ -6,6 +6,7 @@
  * - `legacy`: the `models` field of `session/new`, switched with the legacy
  *   `session/set_model` call (no config options at all).
  * - `config`: a select config option whose id is `model_select`, not `model`.
+ * `FAKE_ACP_UPDATES` is a JSON list of session updates sent during each prompt.
  * Every request it receives is appended to `FAKE_ACP_LOG` as one JSON line.
  */
 
@@ -13,6 +14,7 @@ import { appendFileSync } from 'node:fs'
 
 const control = process.env.FAKE_ACP_MODEL_CONTROL ?? 'legacy'
 const logPath = process.env.FAKE_ACP_LOG
+const updates = JSON.parse(process.env.FAKE_ACP_UPDATES ?? '[]') as unknown[]
 let currentModel = 'model-a'
 const models = [
   { modelId: 'model-a', name: 'Model A' },
@@ -68,6 +70,13 @@ function handle(method: string, params: Record<string, unknown>): unknown {
     case 'session/set_mode':
       return {}
     case 'session/prompt':
+      for (const update of updates) {
+        send({
+          jsonrpc: '2.0',
+          method: 'session/update',
+          params: { sessionId: params.sessionId, update },
+        })
+      }
       return { stopReason: 'end_turn' }
     case 'session/close':
       return {}
