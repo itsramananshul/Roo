@@ -10,11 +10,6 @@ import {
   type VoicePhase,
   type VoiceSession,
 } from './engines/types'
-import {
-  PENDING_PRESS_MAX_AGE_MS,
-  type PushToTalkSignal,
-  pushToTalkSignalStorage,
-} from './hotkeyMessages'
 import { openMicPermissionPage, openMicSiteSettings } from './micPermission'
 import {
   IDLE,
@@ -24,6 +19,11 @@ import {
   pushToTalkTransition,
   watchWindowBlur,
 } from './pushToTalk'
+import {
+  PENDING_PRESS_MAX_AGE_MS,
+  type PushToTalkSignal,
+  pushToTalkSignalStorage,
+} from './pushToTalkSignal'
 import { HotkeyTracker, hasNonModifierKey } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import {
