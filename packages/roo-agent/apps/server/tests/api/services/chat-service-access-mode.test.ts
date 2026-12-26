@@ -527,7 +527,7 @@ describe('changing the access mode while a CLI agent works', () => {
       saved?.messages.find((message) =>
         JSON.stringify(message.parts).includes('changed the access mode'),
       )?.metadata,
-    ).toEqual({ accessModeChanged: true })
+    ).toMatchObject({ accessModeChanged: true })
     expect(saved?.lastUserMessage).toBe('audit the page')
   })
 

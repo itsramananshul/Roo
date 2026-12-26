@@ -21,6 +21,8 @@ type Mode = 'auto' | 'manual' | 'full'
 /** The access modes the scripted server keeps, by conversation. */
 const modes = new Map<string, Mode | null>()
 let refuseMode = false
+/** Whether the server never answers this kind of question for a mode. */
+let modeHangs = (_method: string) => false
 /** Runs when a message reaches the server, before it takes the turn's mode. */
 let onTurn = async () => {}
 const strictness = ['full', 'auto', 'manual']
@@ -38,7 +40,14 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     }
   }
   const id = path.match(/^\/chat\/([^/]+)\/access-mode$/)?.[1]
-  if (!id) return scripted(request)
+  if (!id) return scripted(input, init)
+  if (modeHangs(request.method)) {
+    const signal = init?.signal
+    await new Promise((_, reject) => {
+      if (signal?.aborted) reject(signal.reason)
+      signal?.addEventListener('abort', () => reject(signal.reason))
+    })
+  }
   if (refuseMode) return new Response(null, { status: 500 })
   if (!modes.has(id)) return new Response(null, { status: 404 })
   if (request.method === 'PUT') {
@@ -68,6 +77,7 @@ beforeEach(async () => {
   await resetServer()
   modes.clear()
   refuseMode = false
+  modeHangs = () => false
   onTurn = async () => {}
 })
 
@@ -459,4 +469,62 @@ describe('the access mode of a chat', () => {
     expect(JSON.stringify(await chrome.storage.local.get())).toBe('{}')
     await panel.unmount()
   })
+})
+
+describe('the access mode while Try again waits for a slow server', () => {
+  /** Presses Try again in a chat with Full access; the state never comes. */
+  async function waitingRetry() {
+    saveChat(A, 'full')
+    const panel = await openChat(A)
+    server.answer = () => ({ status: 500, error: 'boom' })
+    await panel.run((s) => s.sendMessage({ text: 'send the mail' }))
+    server.turns.length = 0
+    server.answer = () => 'ok'
+    server.delay = (request) => (request.endsWith('/state') ? 60_000 : 0)
+    let going: Promise<void> | undefined
+    await panel.run((s) => {
+      going = s.retryLastTurn()
+    })
+    await panel.settle(50)
+    return { panel, sent: () => panel.run(() => going) }
+  }
+
+  it('sends a new chat in the mode it shows', async () => {
+    const setup = await mountSession()
+    await setup.run((s) => s.setAccessMode('manual'))
+    await setup.unmount()
+    const { panel, sent } = await waitingRetry()
+    await panel.run((s) => s.resetConversation())
+    expect(panel.session().accessMode).toBe('manual')
+    await panel.run((s) => s.sendMessage({ text: 'new chat' }))
+    await sent()
+    expect(sentModes()).toEqual(['manual'])
+    await panel.unmount()
+  }, 10_000)
+
+  for (const saving of ['is saved', 'cannot be saved']) {
+    it(`uses a mode picked meanwhile that ${saving}`, async () => {
+      const { panel, sent } = await waitingRetry()
+      modeHangs = (method) => method === 'PUT' && saving !== 'is saved'
+      await panel.run((s) => {
+        void s.setAccessMode('manual')
+      })
+      const start = Date.now()
+      await sent()
+      expect(Date.now() - start).toBeLessThan(4_000)
+      expect(sentModes()).toEqual(['manual'])
+      expect(panel.session().accessMode).toBe('manual')
+      await panel.unmount()
+    }, 10_000)
+  }
+
+  it('waits once for the state and the mode together', async () => {
+    modeHangs = () => true
+    const { panel, sent } = await waitingRetry()
+    const start = Date.now()
+    await sent()
+    expect(Date.now() - start).toBeLessThan(4_000)
+    expect(server.turns).toHaveLength(1)
+    await panel.unmount()
+  }, 20_000)
 })
