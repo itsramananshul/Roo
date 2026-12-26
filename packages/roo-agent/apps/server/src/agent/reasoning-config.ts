@@ -186,16 +186,9 @@ export function buildAgentReasoningConfig(
     case LLM_PROVIDERS.BEDROCK:
       // Extended thinking on Bedrock is Anthropic-only.
       if (!model.includes('anthropic')) return {}
-      return {
-        providerOptions: {
-          bedrock: {
-            reasoningConfig: {
-              type: 'enabled',
-              budgetTokens: Math.max(1024, toThinkingBudget(effort)),
-            },
-          },
-        },
-      }
+      // As for Anthropic above: the SDK asks newer Claude models for adaptive
+      // thinking, because they refuse a token budget, and gives older ones one.
+      return { reasoning: toReasoningLevel(effort) }
 
     case LLM_PROVIDERS.OLLAMA:
     case LLM_PROVIDERS.LMSTUDIO:
