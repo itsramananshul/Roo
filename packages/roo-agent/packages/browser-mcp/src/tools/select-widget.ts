@@ -15,6 +15,7 @@ import {
   type SelectOutcome,
   type ShownChoice,
   shownNote,
+  showsAnother,
 } from './select-match'
 
 /**
@@ -258,16 +259,25 @@ export async function selectInControl(
   if (!outcome.ok) return outcome
   // Clicking an option does not mean the page took it: a control may ignore
   // the choice or put its old value back.
-  await pause(SHOWN_DELAY_MS)
-  const after = await readShown(session, backendNodeId)
-  const note = shownNote(outcome.selected, before, after)
+  const giveUpAt = Date.now() + SHOWN_WAIT_MS
+  let after: ShownChoice | undefined
+  do {
+    await pause(SHOWN_DELAY_MS)
+    after = await readShown(session, backendNodeId)
+  } while (
+    showsAnother(outcome.selected, before, after) &&
+    Date.now() < giveUpAt
+  )
+  const note = shownNote(outcome.selected, before, after, outcome.labels)
   return note ? { ...outcome, note } : outcome
 }
 
 /** Pages often apply a choice a render later. */
 const SHOWN_DELAY_MS = 100
+/** How long a control may keep showing something else than the choice. */
+const SHOWN_WAIT_MS = 1_000
 /**
- * How long reading the control may take. A choice that opens another page
+ * How long one read of the control may take. A choice that opens another page
  * holds the read until that page's server answers.
  */
 const SHOWN_LIMIT_MS = 1_000
@@ -378,5 +388,10 @@ async function selectWidget(
   }
   const chosen = options[choice.index] as AxOption
   await clickInSession(session, chosen.backendNodeId)
-  return { ok: true, selected: chosen.label, via: 'widget' }
+  return {
+    ok: true,
+    selected: chosen.label,
+    via: 'widget',
+    labels: options.map((option) => option.label),
+  }
 }

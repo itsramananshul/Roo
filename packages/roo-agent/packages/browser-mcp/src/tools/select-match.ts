@@ -14,6 +14,8 @@ export type SelectOutcome =
       ok: true
       selected: string
       via: 'native' | 'widget'
+      /** The labels the control offered. */
+      labels?: string[]
       /** What the control shows afterwards, when that says something. */
       note?: string
     }
@@ -124,6 +126,22 @@ export type ShownChoice =
   /** Anything else: its own text, and the text beside its input. */
   | { text: string; near: string }
 
+/** Whether a control shows something, but not the choice: maybe not yet. */
+export function showsAnother(
+  selected: string,
+  before: ShownChoice | undefined,
+  after: ShownChoice | undefined,
+): boolean {
+  if (!after) return false
+  if ('labels' in after) return !after.labels.includes(selected)
+  const oldNear = before && 'text' in before ? before.near : undefined
+  return (
+    after.text !== '' &&
+    !sameWords(after.text, selected) &&
+    !(after.near !== oldNear && sameWords(after.near, selected))
+  )
+}
+
 /**
  * Tells the agent what the control shows after a choice, and says so when the
  * page seems to have ignored it or put the old one back. Many comboboxes keep
@@ -134,6 +152,7 @@ export function shownNote(
   selected: string,
   before: ShownChoice | undefined,
   after: ShownChoice | undefined,
+  offered: readonly string[] = [],
 ): string | undefined {
   if (!after) return undefined
   if ('labels' in after) {
@@ -148,8 +167,11 @@ export function shownNote(
     return `Chose "${selected}"; beside its input the control now shows "${after.near}".`
   }
   if (!after.text) return undefined
-  // Other text can be right too ("2 selected"), but not if nothing changed.
-  return noteLine(selected, after.text, after.text !== old?.text)
+  // Other text can be right too ("2 selected"), but not if nothing changed or
+  // if it is another option.
+  const shows = normalize(after.text)
+  const isOther = offered.some((label) => normalize(label) === shows)
+  return noteLine(selected, after.text, after.text !== old?.text && !isOther)
 }
 
 function noteLine(selected: string, shows: string, fits: boolean): string {
