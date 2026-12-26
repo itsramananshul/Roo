@@ -22,6 +22,7 @@
 
 import { anthropic } from '@ai-sdk/anthropic'
 import { openai } from '@ai-sdk/openai'
+import { takeActTurn } from '@roo/browser-mcp/tools/act-queue'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import type { Tool, ToolSet } from 'ai'
 
@@ -423,6 +424,51 @@ function toAnthropicOutput(result: {
   }
 }
 
+let toolSets = 0
+
+/**
+ * Runs the computer calls of one agent one after the other. A model sends
+ * several in one reply (click, type, Return) and the AI SDK starts them all
+ * at once. When one fails, the rest of that reply does not run: its text or
+ * Return would land somewhere else.
+ */
+function inOrder<Input, Result extends { isError: boolean }>(
+  execute: (
+    input: Input,
+    page: number,
+    abortSignal?: AbortSignal,
+  ) => Promise<Result>,
+  currentPage: CurrentPage,
+) {
+  const queue = `computer-use-${++toolSets}`
+  // The AI SDK hands every call of one reply the same `messages` array.
+  let failedReply: unknown
+  return async (
+    input: Input,
+    options: { abortSignal?: AbortSignal; messages?: unknown },
+  ): Promise<Result | { text: string; isError: true }> => {
+    // Now, not in turn: a later call of this reply may move to another page.
+    const page = needPage(currentPage)
+    const { abortSignal, messages } = options
+    return takeActTurn(queue, abortSignal, async () => {
+      if (messages !== undefined && messages === failedReply) {
+        return {
+          text: 'Not run, because an earlier computer action in this turn failed.',
+          isError: true,
+        }
+      }
+      try {
+        const result = await execute(input, page, abortSignal)
+        if (result.isError) failedReply = messages
+        return result
+      } catch (error) {
+        failedReply = messages
+        throw error
+      }
+    })
+  }
+}
+
 /**
  * The provider computer tool for this model, keyed `computer` so it replaces
  * Roo's generic one; empty when the model has no native computer use.
@@ -464,16 +510,11 @@ export function buildComputerUseToolSet(options: {
     }
   }
 
-  const execute = async (
-    input: AnthropicComputerInput,
-    { abortSignal }: { abortSignal?: AbortSignal },
-  ) =>
-    runActions(
-      run,
-      needPage(options.currentPage),
-      fromAnthropicAction(input),
-      abortSignal,
-    )
+  const execute = inOrder(
+    (input: AnthropicComputerInput, page, abortSignal) =>
+      runActions(run, page, fromAnthropicAction(input), abortSignal),
+    options.currentPage,
+  )
   const toModelOutput = ({
     output,
   }: {
