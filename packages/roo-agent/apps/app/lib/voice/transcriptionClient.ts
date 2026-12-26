@@ -167,8 +167,9 @@ export async function transcribeRecording(input: {
   if (input.model?.trim()) form.append('model', input.model.trim())
 
   let response: Response
+  let baseUrl: string | undefined
   try {
-    const baseUrl = await getAgentServerUrl()
+    baseUrl = await getAgentServerUrl()
     response = await fetch(`${baseUrl}/transcribe`, {
       method: 'POST',
       body: form,
@@ -178,7 +179,9 @@ export async function transcribeRecording(input: {
     if (input.signal?.aborted) throw error
     throw new VoiceError(
       'server-unreachable',
-      'Couldn’t reach Roo’s local server to transcribe. Check that Roo is running, then try again.',
+      baseUrl && (await isServerRunning(baseUrl))
+        ? 'The connection to Roo’s local server broke off before the recording was transcribed.'
+        : 'Couldn’t reach Roo’s local server to transcribe. Check that Roo is running, then try again.',
     )
   }
 
@@ -195,6 +198,16 @@ export async function transcribeRecording(input: {
     body.error ?? `Transcription failed (status ${response.status}).`,
     code === 'provider-error' ? undefined : 'open-voice-settings',
   )
+}
+
+/** Tells a server that is not there from one that dropped a request. */
+async function isServerRunning(baseUrl: string): Promise<boolean> {
+  try {
+    const signal = AbortSignal.timeout(2000)
+    return (await fetch(`${baseUrl}/health`, { signal })).ok
+  } catch {
+    return false
+  }
 }
 
 function extensionFor(mediaType: string): string {

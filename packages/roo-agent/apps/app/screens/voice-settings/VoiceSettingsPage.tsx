@@ -33,6 +33,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { Dictations } from '@/lib/voice/dictations'
 import { openMicSiteSettings } from '@/lib/voice/micPermission'
 import {
   sameShortcut,
@@ -62,7 +63,7 @@ import {
 const AUTO_PROVIDER = '__auto__'
 
 /**
- * Settings → Voice input: which engine transcribes, the microphone grant, the
+ * Settings → Voice: which engine transcribes, the microphone grant, the
  * hold-to-talk shortcut, auto-send, and a place to try it all out.
  *
  * @public
@@ -867,6 +868,9 @@ const MicrophoneCard: FC = () => {
 const TryItCard: FC<{ hotkeyEnabled: boolean }> = ({ hotkeyEnabled }) => {
   const [text, setText] = useState('')
   const [sent, setSent] = useState<string | null>(null)
+  // Nothing tried out here may end up in a chat, or outlast this page.
+  const [dictations] = useState(() => new Dictations())
+  useEffect(() => () => dictations.discardAll(), [dictations])
   useEffect(() => {
     if (sent === null) return
     const timer = setTimeout(() => setSent(null), 4000)
@@ -894,6 +898,7 @@ const TryItCard: FC<{ hotkeyEnabled: boolean }> = ({ hotkeyEnabled }) => {
             input={text}
             onInputChange={setText}
             chatId="try-it"
+            dictations={dictations}
             listenToPageHotkey={false}
             hotkeyEnabled={hotkeyEnabled}
           />

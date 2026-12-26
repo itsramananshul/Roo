@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import type { VoiceSession } from './engines/types'
+import type { RecorderOptions, VoiceSession } from './engines/types'
 import type { PushToTalkSignal } from './pushToTalkSignal'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
@@ -26,9 +26,12 @@ mock.module('sonner', () => ({
 }))
 /** Stands for the read of the settings: slow or failing if a test says so. */
 let settingsRead: Promise<void> = Promise.resolve()
+let chosenEngine = 'provider'
 mock.module('./voiceSettings', () => {
   const settings = {
-    engine: 'provider',
+    get engine() {
+      return chosenEngine
+    },
     shortcut: ['AltRight'],
     shortcutEnabled: true,
   }
@@ -81,11 +84,11 @@ let started = 0
 let recording = 0
 let usedEngine: unknown
 mock.module('./engines/recorderEngine', () => ({
-  createRecorderEngine: ({ target }: { target: unknown }) => ({
+  createRecorderEngine: (currentOptions: () => Promise<RecorderOptions>) => ({
     start: async (): Promise<VoiceSession> => {
       started++
-      usedEngine = target
       recording++
+      usedEngine = (await currentOptions()).target
       return {
         stop: async () => {
           recording--
@@ -95,6 +98,15 @@ mock.module('./engines/recorderEngine', () => ({
           recording--
         },
       }
+    },
+  }),
+}))
+
+mock.module('./engines/browserSpeechEngine', () => ({
+  createBrowserSpeechEngine: () => ({
+    start: async (): Promise<VoiceSession> => {
+      usedEngine = 'browser'
+      return { stop: async () => '', cancel: () => {} }
     },
   }),
 }))
@@ -152,6 +164,7 @@ const relay = async (next: PushToTalkSignal) => {
 beforeEach(() => {
   stored = null
   settingsRead = Promise.resolve()
+  chosenEngine = 'provider'
   usedEngine = undefined
   started = 0
   closed = []
@@ -178,6 +191,17 @@ describe('a hold on the page that this panel took the focus from', () => {
     await openMessageBox()
 
     expect(usedEngine).toBe('provider')
+  })
+
+  it('is not recorded for a provider when the browser is to listen', async () => {
+    chosenEngine = 'browser'
+    stored = signal('blur')
+    await openMessageBox()
+
+    expect({ started, usedEngine }).toEqual({
+      started: 0,
+      usedEngine: 'browser',
+    })
   })
 
   it('waits for the settings before it records', async () => {

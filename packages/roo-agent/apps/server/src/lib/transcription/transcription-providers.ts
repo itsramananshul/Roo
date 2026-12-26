@@ -104,7 +104,15 @@ export async function listTranscriptionProviders(
 }
 
 export const NO_TRANSCRIPTION_PROVIDER_MESSAGE =
-  'None of your AI providers can transcribe speech. Add an OpenAI provider, or an OpenAI-compatible one whose server offers /audio/transcriptions (for example Groq or a local Whisper server), in Settings → AI & Agents. Then choose it under Settings → Voice input.'
+  'None of your AI providers can transcribe speech. Add an OpenAI provider, or an OpenAI-compatible one whose server offers /audio/transcriptions (for example Groq or a local Whisper server), in Settings → AI & Agents. Then choose it in Settings → Voice.'
+
+/** `name` is what the user called it, unless it was deleted. */
+function unavailableProviderMessage(name?: string): string {
+  const problem = name
+    ? `${name} can’t be used for voice input right now.`
+    : 'The provider chosen for voice input isn’t available any more.'
+  return `${problem} Choose another one in Settings → Voice.`
+}
 
 export type TranscriptionResolution =
   | { ok: true; row: ProviderRow; model: string }
@@ -131,10 +139,12 @@ export async function resolveTranscriptionTarget(
 
   if (!chosen) {
     if (request.providerId) {
+      const rows = await store.list()
+      const named = rows.find((row) => row.id === request.providerId)
       return {
         ok: false,
         code: 'unknown_provider',
-        message: `The provider chosen for voice input (${request.providerId}) no longer exists or cannot transcribe speech. Choose another under Settings → Voice input.`,
+        message: unavailableProviderMessage(named?.name),
       }
     }
     return {
@@ -149,7 +159,7 @@ export async function resolveTranscriptionTarget(
     return {
       ok: false,
       code: 'model_required',
-      message: `${chosen.name} needs a transcription model name. Set one under Settings → Voice input.`,
+      message: `${chosen.name} needs a transcription model name. Set one in Settings → Voice.`,
     }
   }
 
@@ -158,7 +168,7 @@ export async function resolveTranscriptionTarget(
     return {
       ok: false,
       code: 'unknown_provider',
-      message: `The provider ${chosen.id} was removed. Choose another under Settings → Voice input.`,
+      message: unavailableProviderMessage(),
     }
   }
   return { ok: true, row, model }
