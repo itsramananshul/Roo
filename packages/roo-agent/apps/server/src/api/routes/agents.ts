@@ -273,8 +273,8 @@ export function createAgentRoutes(
           const agent = await store.update(agentId, patch)
           if (!agent) return c.json({ error: 'Unknown agent' }, 404)
           dropModelCache(agentId)
-          // Drop any running sessions so the next turn re-spawns with the new
-          // command/config (a no-op when nothing is running).
+          // Drop the agent's sessions so the next turn re-spawns with the new
+          // command/config. A turn that is running finishes first.
           await options.onUpdate?.(agentId).catch((error) => {
             logger.warn('Failed to refresh updated ACP agent sessions', {
               agentId,
