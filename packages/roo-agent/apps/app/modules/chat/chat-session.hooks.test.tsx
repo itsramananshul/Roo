@@ -503,6 +503,22 @@ describe('Try again after the connection was lost', () => {
     await panel.unmount()
   })
 
+  it('shows that the goal of a failed run is worked on again', async () => {
+    const { panel, id } = await loseConnection()
+    server.goal = { text: 'book the table', status: 'paused' }
+    await panel.run((s) => s.refreshGoal())
+    expect(panel.session().goal?.status).toBe('paused')
+    runIs(id, 'failed', asked())
+    server.answer = () => {
+      server.goal = { text: 'book the table', status: 'active' }
+      return holdReply()
+    }
+    await panel.run((s) => void s.retryLastTurn())
+    await panel.settle()
+    expect(panel.session().goal?.status).toBe('active')
+    await panel.unmount()
+  })
+
   it('shows the reply when the run finished meanwhile', async () => {
     const { panel, id } = await loseConnection()
     runIs(id, 'completed', asked(), said('assistant', 'Booked'))

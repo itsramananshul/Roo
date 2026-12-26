@@ -50,6 +50,7 @@ import {
   goalOutcomeFromText,
   hydrateGoal,
   pauseGoal,
+  resumeGoal,
   setGoal,
 } from '../../agent/goals'
 import { McpServerRetry } from '../../agent/mcp-server-retry'
@@ -402,6 +403,8 @@ export class ChatService {
   private readonly incognitoConversations = new Set<string>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
+  /** Goals paused because their run failed: Try again goes on with them. */
+  private readonly failedGoals = new WeakSet<GoalState>()
   /** The goal the current ACP turn was given in its prompt, if any. */
   private readonly acpTurnGoals = new Map<string, GoalState>()
   /**
@@ -444,6 +447,7 @@ export class ChatService {
       // The goal change rides on this turn, so it applies only once the run
       // is admitted: a request refused with 409 must leave the goal alone.
       await this.startRun(request, () => {
+        this.settleFailedGoal(request)
         applyRequestGoal(request)
         this.admitAccessMode(request, savedMode)
       })
@@ -790,6 +794,7 @@ export class ChatService {
         // What starts a follow-up run stays recorded until that run is.
         const followsUp = status === 'completed' && leftovers.length > 0
         if (!followsUp) finishRunState()
+        if (status === 'failed') this.pauseFailedGoal(request.conversationId)
         this.finishRecording(request.conversationId, status === 'completed')
         this.accessModeChanges.delete(request.conversationId)
         if (status === 'aborted' && 'agentId' in request.target) {
@@ -1298,8 +1303,9 @@ export class ChatService {
    * After each turn the run decides whether to continue. Messages queued
    * while the turn was busy go first; an active goal (checked now, not when
    * the run began, so a goal set mid-run takes effect) adds a continuation.
-   * Only `goal_complete`, `goal_blocked`, a stop, a failed turn, or an empty
-   * goal turn (which would otherwise spin forever at zero cost) ends a goal.
+   * Only `goal_complete` and `goal_blocked` end a goal. A stop, a failed turn,
+   * or an empty goal turn (which would otherwise spin forever at zero cost)
+   * pauses it.
    * In Manual mode the run ends with each turn, so the user can answer; the
    * goal stays active and their next message goes on with it.
    *
@@ -1435,7 +1441,8 @@ export class ChatService {
           recording.unfinished =
             outcome.openEnded === true ||
             goal?.status === 'active' ||
-            (goal?.status === 'blocked' && goal !== goalBefore)
+            ((goal?.status === 'blocked' || goal?.status === 'paused') &&
+              goal !== goalBefore)
         }
         if (!following) return undefined
         if (following.fromUser) {
@@ -1963,6 +1970,7 @@ export class ChatService {
           conversationId: request.conversationId,
           iterations,
         })
+        this.pauseFailedGoal(request.conversationId)
         return undefined
       }
     }
@@ -1972,6 +1980,26 @@ export class ChatService {
       ),
       fromUser: steers.length > 0,
       messageId: steers.length > 0 ? first?.id : undefined,
+    }
+  }
+
+  /**
+   * Pauses the goal of a run that ended without finishing it: like after a
+   * Stop, the next, possibly unrelated, message must not go on with it.
+   */
+  private pauseFailedGoal(conversationId: string): void {
+    const paused = pauseGoal(conversationId)
+    if (paused) this.failedGoals.add(paused)
+  }
+
+  /**
+   * Try again of the run that failed goes on with its goal. Any other message
+   * leaves the goal paused, also for a later Try again.
+   */
+  private settleFailedGoal(request: HydratedChatRequest): void {
+    const goal = getGoal(request.conversationId)
+    if (goal && this.failedGoals.delete(goal) && request.retry) {
+      resumeGoal(request.conversationId)
     }
   }
 
@@ -3532,6 +3560,10 @@ export class ChatService {
         conversationId: record.conversationId,
         reason,
       })
+      await hydrateGoal(record.conversationId)
+      if (!this.conversationRuns.getSnapshot(record.conversationId)) {
+        this.pauseFailedGoal(record.conversationId)
+      }
       const saved = await this.saveRunMessages(record)
       // Only the record has them then, so it stays for the next start.
       if (!saved && record.progress.messages?.length) {

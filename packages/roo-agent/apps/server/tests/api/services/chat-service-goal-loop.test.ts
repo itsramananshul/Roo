@@ -10,6 +10,7 @@ import {
   activeGoal,
   clearGoal,
   finishGoal,
+  getGoal,
   setGoal,
 } from '../../../src/agent/goals'
 import { SessionStore } from '../../../src/agent/session-store'
@@ -235,5 +236,7 @@ describe('goal run loop', () => {
     )
 
     expect(seen).toHaveLength(1)
+    // It says so: the banner offers Resume, and the next message is its own.
+    expect(getGoal(CONVERSATION)?.status).toBe('paused')
   })
 })

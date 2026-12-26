@@ -13,6 +13,7 @@ import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import * as _ai from 'ai'
+import { clearGoal, getGoal, setGoal } from '../../../src/agent/goals'
 import type {
   BeginRunInput,
   RunProgress,
@@ -796,11 +797,15 @@ describe('ChatService resume after restart', () => {
       conversationStore,
     })
 
+    setGoal(tooOld, 'collect all listings', { persist: false })
     const result = await service.resumeInterruptedRuns(async () => ({
       ok: false,
       reason: 'provider_unavailable',
     }))
 
+    // Nothing works on it any more, so the next message must not go on with it.
+    expect(getGoal(tooOld)?.status).toBe('paused')
+    clearGoal(tooOld)
     expect(result.resumed).toEqual([])
     expect(result.abandoned).toEqual(
       expect.arrayContaining([
