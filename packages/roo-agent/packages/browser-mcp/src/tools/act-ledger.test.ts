@@ -147,6 +147,19 @@ describe('act with an action ledger', () => {
     expect(t.clicks()).toBe(1)
   })
 
+  it('does not count a click on a button that was still disabled', async () => {
+    const t = setup()
+    const button = t.doc().querySelector('[data-ref="e1"]') as HTMLButtonElement
+    button.disabled = true
+    const early = await t.run({ kind: 'click', ref: 'e1' })
+    expect(textOf(early)).toContain('This control is disabled')
+    expect(t.ledger?.entries()).toHaveLength(0)
+    button.disabled = false
+    const real = await t.run({ kind: 'click', ref: 'e1' })
+    expect(textOf(real)).toBe('ok (click)')
+    expect(t.ledger?.entries()[0]?.status).toBe('done')
+  })
+
   it('runs a repeat: true call and records it afresh', async () => {
     const t = setup()
     await t.run({ kind: 'click', ref: 'e1' })
