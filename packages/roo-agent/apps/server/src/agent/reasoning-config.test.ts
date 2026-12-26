@@ -152,9 +152,7 @@ describe('buildAgentReasoningConfig', () => {
         reasoningEffort: 'medium',
       }),
     )
-    expect(claude.providerOptions?.bedrock).toEqual({
-      reasoningConfig: { type: 'enabled', budgetTokens: 8192 },
-    })
+    expect(claude).toEqual({ reasoning: 'medium' })
 
     expect(
       buildAgentReasoningConfig(
