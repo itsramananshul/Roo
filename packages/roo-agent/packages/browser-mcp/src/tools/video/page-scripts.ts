@@ -390,23 +390,45 @@ export function readTextTrackExpression(
 }
 
 /**
- * Caption files the page links to or has already loaded: <track> sources,
- * links to .vtt/.srt files, and caption requests a custom player made (from
- * the Resource Timing buffer). YouTube's own timedtext is left to its
- * extractor.
+ * Caption files of one player: its <track> sources, links to .vtt/.srt files,
+ * and caption requests a custom player made (from the Resource Timing
+ * buffer). YouTube's own timedtext is left to its extractor.
+ *
+ * With several players on the page, a link counts for the only player in the
+ * smallest part of the page around it, and a request, which says nothing
+ * about its player, is left out: no captions are better than another video's.
  */
-export function discoverCaptionFilesExpression(index: number | null): string {
+export function discoverCaptionFilesExpression(index: number): string {
   return `(() => {
     ${MEDIA_PRELUDE}
     const urls = [];
     const add = (raw) => { try { const u = new URL(raw, location.href).href; if (/^https?:/i.test(u) && !urls.includes(u)) urls.push(u); } catch {} };
-    const { media } = rooFindMedia();
-    const scope = ${index === null ? 'media' : `media.slice(${index}, ${index} + 1)`};
-    for (const { el } of scope) for (const t of el.querySelectorAll('track')) if (t.src && t.kind !== 'metadata' && t.kind !== 'chapters') add(t.src);
+    const { el: v } = rooPick(${index});
+    const isText = (t) => t.kind !== 'metadata' && t.kind !== 'chapters';
+    const tracks = [...v.querySelectorAll('track')].filter((t) => t.src);
+    for (const t of tracks) if (isText(t)) add(t.src);
+    const all = rooFindMedia().media.map(({ el }) => el);
+    // Files known to be something else: another player's, or not speech.
+    const taken = new Set(tracks.filter((t) => !isText(t)).map((t) => t.src));
+    for (const el of all) if (el !== v) for (const t of el.querySelectorAll('track')) if (t.src) taken.add(t.src);
+    // Players that could have captions too: not empty ones, silent background
+    // loops, or sounds next to a video.
+    const others = all.filter((el) => el !== v
+      && (el.currentSrc || el.src || el.srcObject || el.querySelector('source'))
+      && !(el.muted && el.loop)
+      && !(v.tagName === 'VIDEO' && el.tagName === 'AUDIO'));
+    const isOurs = (link) => {
+      if (others.length === 0) return true;
+      for (let part = link.parentElement; part; part = part.parentElement) {
+        if (others.some((el) => part.contains(el))) return false;
+        if (part.contains(v)) return true;
+      }
+      return false;
+    };
     const captionUrl = /\\.(vtt|srt)($|[?#])|[?&](fmt|format)=(vtt|srt|webvtt)\\b/i;
-    for (const a of document.querySelectorAll('a[href]')) if (captionUrl.test(a.href)) add(a.href);
-    for (const entry of performance.getEntriesByType('resource')) {
-      if (captionUrl.test(entry.name) && !entry.name.includes('/api/timedtext')) add(entry.name);
+    for (const a of document.querySelectorAll('a[href]')) if (captionUrl.test(a.href) && !taken.has(a.href) && isOurs(a)) add(a.href);
+    if (others.length === 0) for (const entry of performance.getEntriesByType('resource')) {
+      if (captionUrl.test(entry.name) && !taken.has(entry.name) && !entry.name.includes('/api/timedtext')) add(entry.name);
     }
     return urls.slice(0, 20);
   })()`

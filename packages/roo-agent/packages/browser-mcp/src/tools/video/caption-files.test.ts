@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
+import type { MediaItem } from './media'
+import { mediaTranscript } from './transcript'
+
+const HOST = 'https://videos.example'
+
+/** A page that runs the scripts for real; `loaded` are its earlier requests. */
+function page(
+  html: string,
+  files: Record<string, string>,
+  loaded: string[],
+): ProtocolApi {
+  const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  for (const el of document.querySelectorAll('video, audio, track, a')) {
+    const [name, value] = el.hasAttribute('href')
+      ? ['href', el.getAttribute('href')]
+      : ['src', el.getAttribute('src')]
+    Object.defineProperties(el, {
+      [name as string]: { value: value ? HOST + value : '' },
+      kind: { value: el.getAttribute('kind') ?? 'subtitles' },
+      muted: { value: el.hasAttribute('muted') },
+      loop: { value: el.hasAttribute('loop') },
+      // Tracks that gave no cues: the files are what is left.
+      textTracks: { value: [] },
+    })
+  }
+  const globals = {
+    window: {},
+    document,
+    location: { href: `${HOST}/watch` },
+    navigator: { language: 'en' },
+    performance: {
+      getEntriesByType: () => loaded.map((path) => ({ name: HOST + path })),
+    },
+    fetch: async (url: string) =>
+      new Response(files[url.slice(HOST.length)] ?? '', {
+        status: files[url.slice(HOST.length)] ? 200 : 404,
+      }),
+  }
+  return {
+    Runtime: {
+      evaluate: async ({ expression }: { expression: string }) => ({
+        result: {
+          value: await new Function(
+            ...Object.keys(globals),
+            `return ${expression}`,
+          )(...Object.values(globals)),
+        },
+      }),
+    },
+  } as unknown as ProtocolApi
+}
+
+async function captionsOf(input: {
+  html: string
+  files: Record<string, string>
+  loaded?: string[]
+  index?: number
+}): Promise<string> {
+  const outcome = await mediaTranscript({
+    ctx: { session: {} as BrowserSession },
+    session: page(input.html, input.files, input.loaded ?? []),
+    pageUrl: `${HOST}/watch`,
+    item: { index: input.index ?? 0 } as MediaItem,
+    options: { source: 'captions', speed: 2 },
+  })
+  return outcome.lines.map((line) => line.text).join(' ')
+}
+
+const said = (text: string) => `WEBVTT\n\n00:00.000 --> 00:05.000\n${text}\n`
+
+describe('caption files on a page with several videos', () => {
+  const files = { '/a.vtt': said('first words'), '/b.vtt': said('second') }
+
+  it("does not give a video another one's captions", async () => {
+    const html =
+      '<video src=/a.webm><track src=/a.vtt></video><video src=/b.webm></video>'
+    const input = { html, files, loaded: ['/a.vtt'] }
+    expect(await captionsOf(input)).toBe('first words')
+    await expect(captionsOf({ ...input, index: 1 })).rejects.toThrow(
+      'no captions',
+    )
+  })
+
+  it('does not guess whose a file loaded by the page is', async () => {
+    const html = '<video src=/a.webm></video><video src=/b.webm></video>'
+    await expect(
+      captionsOf({ html, files, loaded: ['/a.vtt'], index: 1 }),
+    ).rejects.toThrow('no captions')
+  })
+
+  it('takes the link next to the video', async () => {
+    const html = `
+      <div><video src=/a.webm></video><p><a href=/a.vtt>Captions</a></p></div>
+      <div><video src=/b.webm></video><p><a href=/b.vtt>Captions</a></p></div>`
+    expect(await captionsOf({ html, files })).toBe('first words')
+    expect(await captionsOf({ html, files, index: 1 })).toBe('second')
+  })
+
+  it('still finds loaded captions beside a silent background video', async () => {
+    const html =
+      '<video src=/bg.webm muted loop></video><video src=/b.webm></video>'
+    expect(
+      await captionsOf({ html, files, loaded: ['/b.vtt'], index: 1 }),
+    ).toBe('second')
+  })
+})
