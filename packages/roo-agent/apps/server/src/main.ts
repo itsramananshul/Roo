@@ -12,6 +12,7 @@ import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
+import { forgetExcludedPages } from './lib/browsing-memory/browsing-store'
 import {
   cleanOldSessions,
   ensureDataDir,
@@ -149,6 +150,14 @@ export class Application {
       dbPath: getDbPath(),
       resourcesDir: this.config.resourcesDir,
     })
+
+    try {
+      await forgetExcludedPages()
+    } catch (error) {
+      logger.warn('Could not clear pages of never-remember sites', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
 
     let installationId: string | undefined
     try {

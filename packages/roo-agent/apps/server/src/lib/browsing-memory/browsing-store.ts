@@ -24,6 +24,7 @@ import {
   hostMatchesSuffix,
   normalizeDomainEntry,
   normalizeDomainList,
+  toUrlHost,
 } from './exclusions'
 
 const SETTINGS_ID = 'default'
@@ -356,15 +357,15 @@ async function deleteUrl(url: string): Promise<void> {
 }
 
 async function deleteHosts(suffixes: readonly string[]): Promise<number> {
-  if (suffixes.length === 0) return 0
+  // Converted once here rather than again for every stored host.
+  const names = suffixes.map(toUrlHost)
+  if (names.length === 0) return 0
   const hosts = await getDb()
     .selectDistinct({ host: browsingPages.host })
     .from(browsingPages)
   const doomed = hosts
     .map((row) => row.host)
-    .filter((host) =>
-      suffixes.some((suffix) => hostMatchesSuffix(host, suffix)),
-    )
+    .filter((host) => names.some((name) => hostMatchesSuffix(host, name)))
   let deleted = 0
   for (const host of doomed) {
     const result = await getDb()
@@ -374,6 +375,14 @@ async function deleteHosts(suffixes: readonly string[]): Promise<number> {
     deleted += result.length
   }
   return deleted
+}
+
+/**
+ * Deletes stored pages of sites on the never-remember list. Run at start,
+ * because an older version may have saved pages that the list covers now.
+ */
+export async function forgetExcludedPages(): Promise<number> {
+  return deleteHosts((await getSettings()).excludedDomains)
 }
 
 async function deleteAll(): Promise<number> {
