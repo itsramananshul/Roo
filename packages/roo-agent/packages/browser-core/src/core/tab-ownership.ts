@@ -49,8 +49,6 @@ export interface TabClaim {
   handle?: string
   /** Set when the user handed the tab over, so the user may be in it too. */
   handedOver?: true
-  /** When the owner last finished acting in the tab's page. */
-  actedAt?: number
   /** Set when the owner gave the tab back; the tab is the user's again. */
   mark?: TabMark
   markedAt?: number
@@ -87,6 +85,21 @@ export interface OwnerRun {
  */
 export const IDLE_CLAIM_EXPIRY_MS = 30 * 60_000
 
+/**
+ * How long after an action the page may still open a popup for it (it asks its
+ * server first). Chromium lets a click open one for as long.
+ */
+export const LATE_POPUP_MS = 5_000
+
+/** A time a caller acted in a tab, with LATE_POPUP_MS after it. */
+interface ActionSpan {
+  callerId: string
+  from: number
+  until: number
+  /** Actions in it that are still going on. */
+  running: number
+}
+
 export class TabOwnership {
   private readonly claims = new Map<number, TabClaim>()
   /**
@@ -94,6 +107,8 @@ export class TabOwnership {
    * `close_pages`), per tab: the caller allowed to close it. One close each.
    */
   private readonly closeGrants = new Map<number, string>()
+  /** When agents acted in each tab's page, oldest first. */
+  private readonly actions = new Map<number, ActionSpan[]>()
   private liveness:
     | ((ownerId: string) => OwnerRun | boolean | undefined)
     | undefined
@@ -202,10 +217,35 @@ export class TabOwnership {
     return best?.tabId
   }
 
-  /** Notes that `caller` just acted in the page of a tab it owns. */
-  noteAction(tabId: number, callerId: string): void {
-    const claim = this.claims.get(tabId)
-    if (claim?.ownerId === callerId) claim.actedAt = this.now()
+  /**
+   * Notes that `caller` starts acting in the tab's page (a click, typing).
+   * Returns what to call once that is done.
+   */
+  startAction(tabId: number, callerId: string): () => void {
+    const at = this.now()
+    const spans = this.actions.get(tabId) ?? []
+    this.actions.set(tabId, spans)
+    const last = spans.findLast((span) => span.callerId === callerId)
+    const span =
+      last && (last.running > 0 || at <= last.until)
+        ? last
+        : { callerId, from: at, until: at, running: 0 }
+    if (span !== last) spans.push(span)
+    span.running++
+    return () => {
+      span.running--
+      span.until = this.now() + LATE_POPUP_MS
+    }
+  }
+
+  /** Whether `caller` was acting in the tab's page at `at`, or just before. */
+  actedAt(tabId: number, callerId: string, at: number): boolean {
+    return (this.actions.get(tabId) ?? []).some(
+      (span) =>
+        span.callerId === callerId &&
+        at >= span.from &&
+        (span.running > 0 || at <= span.until),
+    )
   }
 
   /** Whether `caller` opened `tabId` itself and the user never handed it over. */
@@ -317,6 +357,7 @@ export class TabOwnership {
   forget(tabId: number): void {
     this.claims.delete(tabId)
     this.closeGrants.delete(tabId)
+    this.actions.delete(tabId)
   }
 
   /** Drops claims for tabs that no longer exist. */
@@ -327,6 +368,9 @@ export class TabOwnership {
     }
     for (const tabId of this.closeGrants.keys()) {
       if (!live.has(tabId)) this.closeGrants.delete(tabId)
+    }
+    for (const tabId of this.actions.keys()) {
+      if (!live.has(tabId)) this.actions.delete(tabId)
     }
   }
 }

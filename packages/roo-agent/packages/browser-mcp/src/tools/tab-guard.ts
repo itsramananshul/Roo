@@ -210,56 +210,84 @@ const PAGE_ACTION_TOOLS = new Set([
   'webmcp',
 ])
 
-/**
- * How long after an action the page may still open a popup for it (it asks its
- * server first). Chromium lets a click open one for as long.
- */
-const LATE_POPUP_MS = 5_000
+/** Their actions that only look at the page or wait. */
+const LOOKING_ACTIONS = new Set([
+  ...READING_ACTIONS,
+  'cursor_position',
+  'read',
+  'screenshot',
+  'wait',
+  'zoom',
+])
 
 /**
- * Watches one call for popups its own action opens and records them as the
- * caller's (`PopupRecord.openedBy`). Popups opened at any other time are the
- * user's: in a tab the user handed over, the user clicks links too.
- *
- * `run` names no page and may work in several, so for it only the tabs the
- * caller opened itself count. Returns what to call when the call is over.
+ * Watches one call for popups its own actions open and records them as the
+ * caller's (`PopupRecord.openedBy`). Every other popup is the user's: in a tab
+ * the user handed over, the user clicks links too, also while a call there is
+ * still waiting (a download, a slow script). So there a popup counts only when
+ * it opened while the caller acted in that tab or just after: at the start of
+ * the call, or at a click or script the server noted during it
+ * (browser-tool-dispatch.ts). In a tab the caller opened itself the whole call
+ * counts. Returns what to call when the call is over.
  */
 export async function watchOwnPopups(
   session: BrowserSession,
   caller: TabCaller,
   tool: string,
-  page: unknown,
+  args: Record<string, unknown>,
 ): Promise<(() => Promise<void>) | undefined> {
   const tracker = pageUiOf(session)
   if (!tracker) return undefined
-  // First, while the caller's previous action is still the latest one.
   claimOwnPopups(session, caller)
-  const pageId = typeof page === 'number' ? page : undefined
+  const pageId = typeof args.page === 'number' ? args.page : undefined
   const acts =
     pageId === undefined ? tool === 'run' : PAGE_ACTION_TOOLS.has(tool)
   if (!acts) return undefined
   // Without it a popup is never matched to its tab.
   await tracker.ensureTargetDiscovery?.().catch(() => {})
   const cursor = tracker.popupCursor?.()
+  const ownership = tabOwnershipOf(session)
+  const tabOf = (id: number) => session.pages.getInfo?.(id)?.tabId
+  // Now, as the page may be closed by the end of the call.
+  const named = pageId === undefined ? undefined : tabOf(pageId)
+  if (named !== undefined && !LOOKING_ACTIONS.has(String(args.action))) {
+    ownership.startAction(named, caller.id)()
+  }
   return async () => {
-    const ownership = tabOwnershipOf(session)
-    const tabOf = (id: number) => session.pages.getInfo?.(id)?.tabId
     const own =
       cursor === undefined
         ? []
         : tracker.popupsSince(cursor).filter((popup) => {
-            if (popup.openerPageId === undefined) return false
-            if (pageId !== undefined) return popup.openerPageId === pageId
-            const opener = tabOf(popup.openerPageId)
-            return opener !== undefined && ownership.openedBy(opener, caller)
+            const { openerPageId } = popup
+            if (openerPageId === undefined) return false
+            if (pageId !== undefined && openerPageId !== pageId) return false
+            const opener = named ?? tabOf(openerPageId)
+            if (opener === undefined) return false
+            return (
+              ownership.openedBy(opener, caller) ||
+              (mayWorkIn(session, caller, opener) &&
+                ownership.actedAt(opener, caller.id, popup.at))
+            )
           })
     for (const popup of own) popup.openedBy = caller.id
-    const acted = pageId === undefined ? undefined : tabOf(pageId)
-    if (acted !== undefined) ownership.noteAction(acted, caller.id)
+    if (named !== undefined && ownership.openedBy(named, caller)) {
+      ownership.startAction(named, caller.id)()
+    }
     if (own.length === 0) return
     await session.pages.list().catch(() => {})
     claimOwnPopups(session, caller)
   }
+}
+
+/** Whether `tabId` is the caller's or one the user handed to it. */
+function mayWorkIn(
+  session: BrowserSession,
+  caller: TabCaller,
+  tabId: number,
+): boolean {
+  const { kind } = tabOwnershipOf(session).view(tabId, caller)
+  if (kind === 'you') return true
+  return kind === 'user' && (caller.grantedTabIds?.includes(tabId) ?? false)
 }
 
 /**
@@ -299,12 +327,9 @@ function isLatePopup(
   const opener = session.pages.getInfo?.(popup.openerPageId)?.tabId
   if (typeof opener !== 'number') return false
   const ownership = tabOwnershipOf(session)
-  const actedAt = ownership.get(opener)?.actedAt
   return (
-    actedAt !== undefined &&
-    popup.at >= actedAt &&
-    popup.at - actedAt <= LATE_POPUP_MS &&
-    ownership.openedBy(opener, caller)
+    ownership.openedBy(opener, caller) &&
+    ownership.actedAt(opener, caller.id, popup.at)
   )
 }
 
