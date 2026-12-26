@@ -1,3 +1,4 @@
+import { toast } from 'sonner'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import { logError } from '@/lib/log-error'
 import type { ChatTargetRef } from '@/modules/chat/sidepanel-chat-targets'
@@ -32,6 +33,7 @@ export function useDefaultChatTarget({
 }: UseDefaultChatTargetInput): DefaultChatTargetController {
   const selectTarget = (next: ChatTargetRef) => {
     setDefaultProvider(next.id).catch((error) => {
+      toast.error('Couldn’t change the default. Please try again.')
       logError(error, {
         message: 'Failed to change default chat target',
         targetId: next.id,
