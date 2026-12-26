@@ -82,6 +82,21 @@ describe('an action note that cannot be saved', () => {
     expect(await ledger.find(CALLER, 'pay')).toBeUndefined()
   })
 
+  it('does not end what another open Roo began later', async () => {
+    diskFull = false
+    await ledger.start(note('pay'), FULL)
+    diskFull = true
+    await ledger.discard(CALLER, 'pay')
+    await Bun.sleep(5)
+    // Asked to do it again there.
+    await afterRestart().start(note('pay'))
+    diskFull = false
+    await ledger.start(note('other'), FULL)
+    expect(await afterRestart().find(CALLER, 'pay')).toMatchObject({
+      status: 'started',
+    })
+  })
+
   it('is forgotten when the action never ran', async () => {
     await ledger.start(note('pay'), FULL)
     await ledger.discard(CALLER, 'pay')

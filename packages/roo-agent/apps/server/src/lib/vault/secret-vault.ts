@@ -56,8 +56,16 @@ export function vaultDir(base = getDataDir()): string {
 /** Waits between tries to replace a file that is being read, about 2 s. */
 const REPLACE_RETRY_MS = [5, 10, 20, 50, 100, 200, 500, 1000]
 
-/** Windows refuses to replace a file while another program reads it. */
-async function replaceFile(temp: string, path: string): Promise<void> {
+/**
+ * Windows refuses to replace a file while another program reads it. Tries
+ * again for as long as the waits above last, but no longer than `waitMs`.
+ */
+async function replaceFile(
+  temp: string,
+  path: string,
+  waitMs = Number.POSITIVE_INFINITY,
+): Promise<void> {
+  const giveUpAt = performance.now() + waitMs
   for (let attempt = 0; ; attempt++) {
     try {
       await rename(temp, path)
@@ -69,6 +77,7 @@ async function replaceFile(temp: string, path: string): Promise<void> {
         process.platform === 'win32' &&
         ['EPERM', 'EACCES', 'EBUSY'].includes(code)
       if (!inUse || wait === undefined) throw error
+      if (performance.now() + wait > giveUpAt) throw error
       await new Promise((resolve) => setTimeout(resolve, wait))
     }
   }
@@ -104,12 +113,16 @@ function inFileOrder(path: string, work: () => Promise<void>): Promise<void> {
   return result
 }
 
-/** Writes a file atomically with owner-only permissions. */
+/**
+ * Writes a file atomically with owner-only permissions. `waitMs` limits the
+ * wait for a program that has the file open (about 2 s otherwise).
+ */
 export function writePrivateFile(
   path: string,
   content: string | Buffer,
+  waitMs?: number,
 ): Promise<void> {
-  return inFileOrder(path, () => writeWhole(path, content))
+  return inFileOrder(path, () => writeWhole(path, content, waitMs))
 }
 
 /** Removes a file `writePrivateFile` wrote; one that is gone is fine. */
@@ -120,6 +133,7 @@ export function removePrivateFile(path: string): Promise<void> {
 async function writeWhole(
   path: string,
   content: string | Buffer,
+  waitMs?: number,
 ): Promise<void> {
   // dirname, not a '/' split: Windows paths use backslashes, and a '/' split
   // there made a stray folder named after the file minus its last letter.
@@ -128,7 +142,7 @@ async function writeWhole(
   try {
     await writeFile(temp, content, { mode: VAULT_FILE_MODE })
     await chmod(temp, VAULT_FILE_MODE)
-    await replaceFile(temp, path)
+    await replaceFile(temp, path, waitMs)
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {})
     throw error

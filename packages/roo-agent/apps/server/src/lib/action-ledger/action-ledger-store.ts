@@ -18,11 +18,16 @@
  *
  * In Full access, or once the user said yes, an action does not depend on the
  * disk (`orInMemory`): a note that cannot be saved is kept in memory and goes
- * into the file with the next change that can be saved. Only a restart before
- * that forgets it.
+ * into the file as soon as saving works again. Only a restart before that
+ * forgets it.
+ *
+ * Only the first save that fails is waited for. Until one works again, each
+ * action makes a quick try of its own, and a retry in the background saves
+ * what was kept.
  */
 
 import { randomUUID } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { copyFile, open, readFile, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -45,6 +50,12 @@ import { writePrivateFile } from '../vault/secret-vault'
 
 const ACTION_LEDGER_FILE_NAME = 'action-ledger.json'
 const FILE_VERSION = 1
+/** How long a save waits for another open Roo that is saving. */
+const LOCK_WAIT_MS = 3_000
+/** The same wait, and the one for the file, once a save has failed. */
+const FAILING_WAIT_MS = 100
+/** While saving fails: the time between two tries in the background. */
+const RETRY_MS = 1_000
 
 interface LedgerFile {
   version: number
@@ -53,19 +64,36 @@ interface LedgerFile {
   notesLostAt?: number
 }
 
+/** How an action ended; without a status it never ran. */
+interface Ending {
+  callerId: string
+  key: string
+  status?: Exclude<ActionLedgerStatus, 'started'>
+  at: number
+}
+
 interface ReadLedger {
   memory: MemoryActionLedger
-  damaged: boolean
-  /** The notes in `memory` that were not in the file yet. */
+  /** The text of the file, when it is damaged. */
+  damaged?: string
+  /** What is in `memory` but was not in the file yet. */
   unsaved: ActionLedgerEntry[]
+  endings: number
 }
 
 /** A ledger persisted to `path`; see the module comment. */
 export class FileActionLedger implements ActionLedger {
   /** Notes that could not be saved yet; see the module comment. */
   private readonly unsaved: MemoryActionLedger
-  /** The last start, so that two of one action cannot both miss the other. */
-  private starts: Promise<unknown> = Promise.resolve()
+  /** Endings the file does not have yet, oldest first. */
+  private readonly endings: Ending[] = []
+  /** The last change, so that two of one action cannot both miss the other. */
+  private changes: Promise<unknown> = Promise.resolve()
+  /** The last save that failed, until one works again. */
+  private failed: { at: number; error: unknown } | undefined
+  private retry: ReturnType<typeof setTimeout> | undefined
+  /** The damaged text a copy was kept of while saving fails. */
+  private setAside: string | undefined
 
   constructor(
     private readonly path: string,
@@ -87,18 +115,59 @@ export class FileActionLedger implements ActionLedger {
     entry: ActionLedgerStart,
     options: ActionLedgerStartOptions = {},
   ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
-    const started = this.starts.then(() => this.startNext(entry, options))
-    this.starts = started.catch(() => {})
-    return started
+    return this.inTurn((askedAt) => this.startNext(entry, options, askedAt))
+  }
+
+  /** Runs one change after the other. */
+  private inTurn<T>(change: (askedAt: number) => Promise<T>): Promise<T> {
+    const askedAt = performance.now()
+    const changed = this.changes.then(() => change(askedAt))
+    this.changes = changed.catch(() => {})
+    return changed
+  }
+
+  /** Runs `work`, which saves, while no other Roo saves. */
+  private async whileLocked<T>(
+    askedAt: number,
+    work: () => Promise<T>,
+  ): Promise<T> {
+    // One failed while this one waited its turn: it need not wait again.
+    if (this.failed && this.failed.at >= askedAt) throw this.failed.error
+    try {
+      return await withFileLock(
+        this.path,
+        work,
+        this.failed ? FAILING_WAIT_MS : LOCK_WAIT_MS,
+      )
+    } catch (error) {
+      if (!(error instanceof ActionNotesLostError)) this.saveFailed(error)
+      throw error
+    }
+  }
+
+  private saveFailed(error: unknown): void {
+    if (!this.failed) {
+      logger.warn('Action ledger could not be saved; trying again', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+    this.failed = { at: performance.now(), error }
+    this.retry ??= setTimeout(() => {
+      this.retry = undefined
+      // A data folder that was deleted meanwhile is not brought back.
+      if (this.failed && existsSync(dirname(this.path))) void this.saveKept()
+    }, RETRY_MS)
+    this.retry.unref()
   }
 
   private async startNext(
     entry: ActionLedgerStart,
     { once = false, orInMemory = false }: ActionLedgerStartOptions,
+    askedAt: number,
   ): Promise<ActionLedgerEntry | 'in-memory' | undefined> {
     let checked = !once
     try {
-      return await withFileLock(this.path, async () => {
+      return await this.whileLocked(askedAt, async () => {
         const ledger = await this.read()
         const prior = await ledger.memory.start(entry, { once })
         if (prior) return prior
@@ -121,7 +190,6 @@ export class FileActionLedger implements ActionLedger {
         const prior = await this.findOrDoubt(entry)
         if (prior) return prior
       }
-      warnNotSaved(error)
       await this.unsaved.start(entry)
       return 'in-memory'
     }
@@ -148,32 +216,35 @@ export class FileActionLedger implements ActionLedger {
     key: string,
     status: Exclude<ActionLedgerStatus, 'started'>,
   ): Promise<void> {
-    return this.change((memory) => memory.settle(callerId, key, status))
+    this.end({ callerId, key, status })
+    return this.saveKept()
   }
 
   discard(callerId: string, key: string): Promise<void> {
-    return this.change((memory) => memory.discard(callerId, key))
+    this.end({ callerId, key })
+    return this.saveKept()
   }
 
-  /** Records how an action ended. What is not saved leaves it "started". */
-  private async change(
-    edit: (memory: MemoryActionLedger) => Promise<void>,
-  ): Promise<void> {
-    await edit(this.unsaved)
-    try {
-      await withFileLock(this.path, async () => {
-        const ledger = await this.read()
-        await edit(ledger.memory)
-        await this.save(ledger)
-      })
-    } catch (error) {
-      warnNotSaved(error)
-    }
+  private end(ending: Omit<Ending, 'at'>): void {
+    const { callerId, key, status } = ending
+    if (status) void this.unsaved.settle(callerId, key, status)
+    else void this.unsaved.discard(callerId, key)
+    this.endings.push({ ...ending, at: (this.options.now ?? Date.now)() })
+  }
+
+  /** Saves what is only in memory. If that fails, it is tried again later. */
+  private saveKept(): Promise<void> {
+    return this.inTurn((askedAt) =>
+      this.whileLocked(askedAt, async () => this.save(await this.read())),
+    ).catch(() => {})
   }
 
   /** Writes the file, after which its notes are no longer unsaved. */
   private async save(ledger: ReadLedger): Promise<void> {
     await this.write(ledger)
+    this.failed = undefined
+    this.setAside = undefined
+    this.endings.splice(0, ledger.endings)
     for (const note of ledger.unsaved) {
       const now = await this.unsaved.find(note.callerId, note.key)
       // One that changed meanwhile is not in the file as it is now.
@@ -185,6 +256,7 @@ export class FileActionLedger implements ActionLedger {
 
   private async read(): Promise<ReadLedger> {
     const unsaved = this.unsaved.entries()
+    const endings = [...this.endings]
     let text: string
     try {
       text = await readFile(this.path, 'utf-8')
@@ -193,8 +265,8 @@ export class FileActionLedger implements ActionLedger {
       // No file yet: nothing has been written down.
       return {
         memory: new MemoryActionLedger(unsaved, this.options),
-        damaged: false,
         unsaved,
+        endings: endings.length,
       }
     }
     const file = parseLedgerFile(text)
@@ -202,24 +274,27 @@ export class FileActionLedger implements ActionLedger {
     const notesLostAt = file.damaged
       ? Math.min((await stat(this.path)).mtimeMs, Date.now())
       : file.notesLostAt
+    const saved = endings.reduce(withEnding, file.entries)
     return {
-      memory: new MemoryActionLedger([...file.entries, ...unsaved], {
+      memory: new MemoryActionLedger([...saved, ...unsaved], {
         ...this.options,
         notesLostAt,
       }),
-      damaged: file.damaged,
+      ...(file.damaged && { damaged: text }),
       unsaved,
+      endings: endings.length,
     }
   }
 
   /** Replaces the file. Only while it is locked. */
   private async write({ memory, damaged }: ReadLedger): Promise<void> {
-    if (damaged) {
+    if (damaged !== undefined && damaged !== this.setAside) {
       logger.warn('Action ledger file is damaged; keeping a copy', {
         path: this.path,
       })
       // Copied, not moved: with no file, everything would read as not done.
       await copyFile(this.path, `${this.path}.corrupt-${randomUUID()}`)
+      this.setAside = damaged
     }
     const notesLostAt = memory.notesLostAt()
     const file: LedgerFile = {
@@ -227,13 +302,23 @@ export class FileActionLedger implements ActionLedger {
       entries: memory.entries(),
       ...(notesLostAt !== undefined && { notesLostAt }),
     }
-    await writePrivateFile(this.path, `${JSON.stringify(file)}\n`)
+    await writePrivateFile(
+      this.path,
+      `${JSON.stringify(file)}\n`,
+      this.failed && FAILING_WAIT_MS,
+    )
   }
 }
 
-function warnNotSaved(error: unknown): void {
-  logger.warn('Action ledger could not be saved', {
-    error: error instanceof Error ? error.message : String(error),
+/** The notes with one ending written down. A note made after it stays. */
+function withEnding(
+  notes: ActionLedgerEntry[],
+  { callerId, key, status, at }: Ending,
+): ActionLedgerEntry[] {
+  return notes.flatMap((note) => {
+    if (note.callerId !== callerId || note.key !== key) return [note]
+    if (note.startedAt > at) return [note]
+    return status ? [{ ...note, status, updatedAt: at }] : []
   })
 }
 
