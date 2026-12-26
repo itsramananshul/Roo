@@ -60,6 +60,33 @@ describe('phone page document', () => {
     )
   })
 
+  it('shows a whole question, and no Approve for one that is cut off', () => {
+    const start = REMOTE_MOBILE_PAGE.indexOf('function renderAsks(')
+    const source = REMOTE_MOBILE_PAGE.slice(
+      start,
+      REMOTE_MOBILE_PAGE.indexOf('async function answerAsk(', start),
+    )
+    const box = { innerHTML: '', classList: { toggle: () => {} } }
+    const render = new Function(
+      'box',
+      `var asksKey = '', asksSeen = {}, S = {}, ICON = {}, navigator = {};
+       var $ = function(){ return box; }, keepBottom = function(){};
+       var esc = String, askLabel = String;
+       ${source}
+       return renderAsks;`,
+    )(box) as (requests: unknown[]) => void
+    const question = `echo ${'x'.repeat(5_000)} end`
+    const approval = { id: 'a', kind: 'approval', question }
+    render([approval])
+    expect(box.innerHTML).toContain(question)
+    expect(box.innerHTML.indexOf('data-act="approve"')).toBeGreaterThan(
+      box.innerHTML.indexOf(question),
+    )
+    render([{ ...approval, id: 'b', incomplete: true }])
+    expect(box.innerHTML).toContain('data-act="deny"')
+    expect(box.innerHTML).not.toContain('data-act="approve"')
+  })
+
   it('keeps the bearer token out of URLs', () => {
     expect(REMOTE_MOBILE_PAGE).not.toMatch(/[?&]token=/)
     expect(REMOTE_MOBILE_PAGE).toContain(

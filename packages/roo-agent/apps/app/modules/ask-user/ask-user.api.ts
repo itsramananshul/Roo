@@ -16,6 +16,8 @@ export interface AskUserRequest {
   scheduledRunId?: string
   kind: AskUserKind
   question: string
+  /** The question is cut off, so it can be denied but not approved. */
+  incomplete?: true
   choices: string[]
   page?: { pageId: number; tabId?: number; url?: string; title?: string }
   /** An approval to close these tabs of the user's (shown as a list). */

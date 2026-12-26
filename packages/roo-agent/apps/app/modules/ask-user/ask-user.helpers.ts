@@ -110,6 +110,9 @@ export function newQuestions(
 }
 
 const NOTIFICATION_MESSAGE_CHARS = 180
+/** What a notification shows for certain, on a Mac and on Windows. */
+const NOTIFICATION_VISIBLE_CHARS = 80
+const NOTIFICATION_BUTTON_CHARS = 20
 
 /** Title and body for the desktop notification of one question. */
 export function notificationFor(request: AskUserRequest): {
@@ -152,31 +155,49 @@ export function runMayAsk(
   )
 }
 
+/** The question is sure to be readable to its end in a notification. */
+function fitsNotification(
+  request: Pick<
+    AskUserRequest,
+    'question' | 'choices' | 'closeTabs' | 'incomplete'
+  >,
+): boolean {
+  return (
+    !request.incomplete &&
+    !request.closeTabs?.length &&
+    request.question.length <= NOTIFICATION_VISIBLE_CHARS &&
+    !request.question.includes('\n') &&
+    request.choices.every(({ length }) => length <= NOTIFICATION_BUTTON_CHARS)
+  )
+}
+
 /**
- * Up to two answers a notification can offer as buttons: approve/deny, or a
- * question's choices when there are at most two. Anything else is answered
- * in the side panel.
+ * The buttons of a notification: approve/deny, or a question's choices when
+ * there are at most two. Nobody can answer what they cannot read, so without
+ * the whole question on the notification there is only "Open", which has no
+ * answer. Anything else is answered in the side panel.
  */
-export function notificationAnswers(
-  request: Pick<AskUserRequest, 'kind' | 'choices'>,
-): Array<{ title: string; answer: AskUserAnswerBody }> {
+export function notificationButtons(
+  request: Pick<
+    AskUserRequest,
+    'kind' | 'question' | 'choices' | 'closeTabs' | 'incomplete'
+  >,
+): Array<{ title: string; answer?: AskUserAnswerBody }> {
+  const answerable =
+    request.kind === 'approval' ||
+    (request.kind === 'question' &&
+      request.choices.length > 0 &&
+      request.choices.length <= 2)
+  if (answerable && !fitsNotification(request)) return [{ title: 'Open' }]
   if (request.kind === 'approval') {
     return [
       { title: 'Approve', answer: { approved: true } },
       { title: 'Deny', answer: { approved: false } },
     ]
   }
-  if (
-    request.kind === 'question' &&
-    request.choices.length > 0 &&
-    request.choices.length <= 2
-  ) {
-    return request.choices.map((choice) => ({
-      title: choice,
-      answer: { choice },
-    }))
-  }
-  return []
+  return answerable
+    ? request.choices.map((choice) => ({ title: choice, answer: { choice } }))
+    : []
 }
 
 export interface RevealDeps {
