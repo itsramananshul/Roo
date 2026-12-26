@@ -137,6 +137,7 @@ export interface SentTurn {
   target: { type: string; agentId?: string; providerId?: string }
   persist?: boolean
   retry?: boolean
+  messageId?: string
   browserContext?: { selectedTabs?: { id: number }[] }
 }
 
@@ -163,7 +164,7 @@ export const server = {
     _turn: SentTurn,
   ): string | Response | { status: number; error: string } => 'ok',
   /** The stream of a run that a panel joins again. */
-  follow: (): Response => reply('ok'),
+  follow: (_url: URL): Response => reply('ok'),
 }
 
 /** Back to a fresh profile and an empty server, before each test. */
@@ -241,7 +242,17 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   server.requests.push(`${request.method} ${path}`)
   const delay = server.delay(`${request.method} ${path}`)
-  if (delay > 0) await Bun.sleep(delay)
+  if (delay > 0) {
+    // Like a real request, it ends when the panel gives up on it.
+    init?.signal?.throwIfAborted()
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, delay)
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(init.signal?.reason)
+      })
+    })
+  }
   if (path === '/conversations') {
     return Response.json({ conversations: [...server.saved.values()] })
   }
@@ -263,7 +274,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     server.saved.set(id, { id, targetType: 'browseros', messages: [] })
     return Response.json({ conversation: { id } })
   }
-  if (/^\/chat\/[^/]+\/stream$/.test(path)) return server.follow()
+  if (/^\/chat\/[^/]+\/stream$/.test(path)) {
+    return server.follow(new URL(request.url))
+  }
   const run = path.match(/^\/chat\/([^/]+)\/state$/)
   const state = run && server.runs.get(run[1] ?? '')
   if (state) return Response.json(state)
