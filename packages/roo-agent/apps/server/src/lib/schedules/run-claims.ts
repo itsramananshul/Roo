@@ -455,6 +455,7 @@ export class RunClaims {
         completedAt: this.now(),
         result: message,
         error: message,
+        ...this.deps.chatAnswer?.(run.conversationId),
       })
     } catch (error) {
       logger.warn('Could not close an unreported scheduled run', {
@@ -612,13 +613,19 @@ export class RunClaims {
     try {
       const row = await this.deps.runs.get(runId)
       if (row && row.status !== 'running') return
+      // The agent can be done although its profile never got to say so.
+      const answer = this.deps.chatAnswer?.(run.conversationId)
       await this.deps.runs.upsert({
         // Its worker can be gone before it wrote the row.
         ...(row ?? { id: runId, jobId, startedAt, attempt }),
-        status: 'failed',
         completedAt: this.now(),
-        result: INTERRUPTED_MESSAGE,
-        error: INTERRUPTED_MESSAGE,
+        ...(answer
+          ? { status: 'completed', error: null, ...answer }
+          : {
+              status: 'failed',
+              result: INTERRUPTED_MESSAGE,
+              error: INTERRUPTED_MESSAGE,
+            }),
       })
     } catch (error) {
       logger.warn('Could not record an interrupted scheduled run', {
