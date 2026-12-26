@@ -1,4 +1,3 @@
-import type { UIMessage } from 'ai'
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { logError } from '@/lib/log-error'
@@ -82,12 +81,13 @@ interface OwnMode {
 export function useChatAccessMode({
   conversationId,
   conversationIdRef,
-  messagesRef,
+  startedHereRef,
   initialAccessMode,
 }: {
   conversationId: string
   conversationIdRef: RefObject<string>
-  messagesRef: RefObject<UIMessage[]>
+  /** The chats this view started, as opposed to opened. */
+  startedHereRef: RefObject<ReadonlySet<string>>
   /** Picked on the home page for the chat this view starts with. */
   initialAccessMode?: ChatAccessMode
 }) {
@@ -116,8 +116,8 @@ export function useChatAccessMode({
   const { preference, load, pick } = useAccessModePreference(refresh)
 
   /** The mode of a chat that has none of its own. */
-  const assumed = (known: AccessModePreference) =>
-    messagesRef.current.length > 0 ? unknownChatMode(known) : newChatMode(known)
+  const assumed = (id: string, known: AccessModePreference) =>
+    startedHereRef.current.has(id) ? newChatMode(known) : unknownChatMode(known)
 
   /** Reads the chat's mode from the server, or hands it a pick made here. */
   refreshRef.current = async () => {
@@ -142,7 +142,10 @@ export function useChatAccessMode({
       if (!isCurrent()) return
       if (saved) setOwn(id, { mode: saved })
       // Settled now, so a pick in another chat cannot widen this one.
-      else if (!ownOf(id) && (saved === null || messagesRef.current.length > 0))
+      else if (
+        !ownOf(id) &&
+        (saved === null || !startedHereRef.current.has(id))
+      )
         setOwn(id, { mode: unknownChatMode(known) })
     } catch (error) {
       logError(error, { operation: 'sync-access-mode' })
@@ -202,7 +205,7 @@ export function useChatAccessMode({
     const mode =
       saved ??
       current?.mode ??
-      (saved === null ? unknownChatMode(known) : assumed(known))
+      (saved === null ? unknownChatMode(known) : assumed(id, known))
     if (conversationIdRef.current === id) {
       changes.current += 1
       setOwn(id, { mode })
@@ -217,7 +220,8 @@ export function useChatAccessMode({
   }, [refresh])
 
   return {
-    accessMode: ownModes.get(conversationId)?.mode ?? assumed(preference),
+    accessMode:
+      ownModes.get(conversationId)?.mode ?? assumed(conversationId, preference),
     setAccessMode,
     accessModeForSend,
     onSendSettled,
