@@ -95,7 +95,9 @@ What still runs without a card depends on the agent:
 - **Claude Code** asks even where the project's `.claude` folder allows something: in its
   settings, a hook, a skill, a command or a sub-agent. What those settings forbid stays
   forbidden. In a project that allows commands itself, looking commands such as `ls` can ask too,
-  and a skill that runs an allowed command while it loads may stop. If a hook there answers
+  and a skill that runs an allowed command while it loads may stop. Skills below the folder you
+  start in count too; folders such as `node_modules` and linked folders are not searched. If the
+  folder is too big to look through, Claude asks about everything. If a hook there answers
   permission questions by itself, Roo turns off that project's hooks for the chat. Other hooks,
   helper programs in the settings and the tool servers in `.mcp.json` start by themselves,
   without a question, so open only folders you trust.
@@ -105,8 +107,10 @@ What still runs without a card depends on the agent:
   give it more access, that holds until the reply is finished.
 - **OpenCode** asks about every command, every change to a file and every tool of another tool
   server, even if your OpenCode settings allow them. What your settings forbid stays
-  forbidden. Tools that a project or another plugin adds to OpenCode do not ask. If Roo cannot
-  make OpenCode ask, it does not start it in Auto or Manual and tells you.
+  forbidden. Tools that a project or another plugin adds to OpenCode do not ask. Each time
+  OpenCode starts, Roo waits for its word that it will ask, and does not send your message in
+  Auto or Manual without it. An agent of yours that starts OpenCode under another name is
+  treated like any other agent you added.
 - **Another agent you added yourself** decides on its own what it asks. Roo passes its questions
   on, but cannot make an agent ask that never does. Check that agent's own settings.
 
