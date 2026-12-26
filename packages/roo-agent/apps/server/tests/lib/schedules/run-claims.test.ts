@@ -139,6 +139,20 @@ describe('the local days of a daily job', () => {
     expect((await claims.claim(on('2026-06-12'))).state).toBe('granted')
   })
 
+  it('do not come again when it was set back within the same date', async () => {
+    const start = new Date(2026, 5, 12).getTime()
+    const claims = setUp({ sinceStart: start + 14 * HOUR })
+    const today = on('2026-06-12', { startedAt: now })
+    await claims.claim(today)
+    claims.settle({ ...today, slot: 'daily-1400-2026-06-12' })
+    now = start + HOUR
+    await claims.forgetFutureRuns()
+    now = start + 14 * HOUR
+    expect((await claims.claim(on('2026-06-12'))).state).toBe('done')
+    const restarted = setUp({ sinceStart: now })
+    expect((await restarted.claim(on('2026-06-12'))).state).toBe('done')
+  })
+
   it('do not come again when it was set back by an hour', async () => {
     const claims = setUp({ sinceStart: 48 * HOUR })
     await claims.claim(on('2026-06-12'))
