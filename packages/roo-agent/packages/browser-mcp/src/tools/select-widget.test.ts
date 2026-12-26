@@ -143,15 +143,24 @@ function fakePage(
   html: string,
   choose: (document: Document) => void = () => {},
   hold = false,
+  options = ['Alpha', 'Beta', 'Gamma'],
 ) {
   const { document } = parseHTML(`<html><body>${html}</body></html>`)
   const control = document.getElementById('c') as HTMLElement
-  const options = ['Alpha', 'Beta', 'Gamma']
   let chosen = false
+  let mice = 0
   // linkedom has no innerText.
   for (const element of document.querySelectorAll('*')) {
     Object.defineProperty(element, 'innerText', {
       get: () => element.textContent,
+    })
+    const size = element.classList.contains('tiny') ? 0 : 20
+    Object.defineProperty(element, 'getBoundingClientRect', {
+      value: () => ({ x: 0, y: 0, width: size, height: size }),
+    })
+    // It has no readOnly either.
+    Object.defineProperty(element, 'readOnly', {
+      get: () => element.hasAttribute('readonly'),
     })
   }
   const nodes = [
@@ -169,11 +178,13 @@ function fakePage(
         object: { objectId: String(backendNodeId) },
       }),
       scrollIntoViewIfNeeded: async () => {},
+      focus: async () => {},
       getContentQuads: async () => ({ quads: [] }),
       getBoxModel: async () => {
         throw new Error('no box')
       },
     },
+    Input: { dispatchMouseEvent: async () => mice++ },
     Accessibility: {
       getPartialAXTree: async () => ({ nodes: nodes.slice(0, 1) }),
       getFullAXTree: async () => ({
@@ -199,23 +210,29 @@ function fakePage(
           return { result: {} }
         }
         if (hold && chosen) return new Promise(() => {})
-        const fn = new Function(`return (${call.functionDeclaration})`)()
+        const fn = new Function(
+          'getComputedStyle',
+          `return (${call.functionDeclaration})`,
+        )(() => ({ overflow: 'visible' }))
         const args = (call.arguments ?? []).map((a) => a.value)
         return { result: { value: fn.apply(control, args) } }
       },
     },
   } as unknown as ProtocolApi
-  const select = async (value: string) => {
-    const outcome = await selectInControl(
+  const pressed: string[] = []
+  const outcome = (value: string) =>
+    selectInControl(
       session,
-      { press: async () => {} },
+      { press: async (key) => void pressed.push(key) },
       1,
       value,
     )
-    if (!outcome.ok) throw new Error(outcome.message)
-    return outcome.note
+  const select = async (value: string) => {
+    const result = await outcome(value)
+    if (!result.ok) throw new Error(result.message)
+    return result.note
   }
-  return { select }
+  return { select, outcome, pressed, mice: () => mice }
 }
 
 /** The shape of react-select and MUI Autocomplete: the choice is beside the input. */
@@ -300,6 +317,48 @@ describe('what the control shows after a choice', () => {
     const page = fakePage(button, () => {}, true)
     expect(await page.select('Beta')).toBeUndefined()
     expect(performance.now() - started).toBeLessThan(3_000)
+  })
+})
+
+describe('a read-only input that opens a list', () => {
+  const input = (attributes: string) =>
+    `<div><input id="c" ${attributes}></div>`
+  const page = (attributes: string, options?: string[]) => {
+    let choices = 0
+    const made = fakePage(input(attributes), () => choices++, false, options)
+    return { ...made, choices: () => choices }
+  }
+
+  it('is a dropdown nobody can type in, not a locked one', async () => {
+    for (const mark of ['readonly', 'aria-readonly="true"']) {
+      const open = page(`role="combobox" ${mark} aria-expanded="true"`)
+      expect(await open.outcome('Beta')).toMatchObject({
+        ok: true,
+        selected: 'Beta',
+      })
+      expect(open.choices()).toBe(1)
+    }
+  })
+
+  it('opens with a key when the input has no size to click', async () => {
+    const tiny = page('role="combobox" aria-readonly="true" class="tiny"', [])
+    await tiny.outcome('Beta')
+    expect(tiny.pressed).toEqual(['ArrowDown'])
+    expect(tiny.mice()).toBe(0)
+  })
+
+  it('is locked without the combobox role or without a list', async () => {
+    for (const locked of [
+      page('readonly'),
+      page('aria-readonly="true"'),
+      page('role="combobox" readonly', []),
+    ]) {
+      expect(await locked.outcome('Beta')).toMatchObject({
+        ok: false,
+        code: 'not_editable',
+      })
+      expect(locked.pressed).toEqual([])
+    }
   })
 })
 
@@ -407,15 +466,22 @@ describe('whose options they are', () => {
         }) => {
           const element = elements[Number(call.objectId) - 1] as Element
           Object.assign(element, {
-            getBoundingClientRect: () => ({ top: -above() }),
+            getBoundingClientRect: () => ({
+              top: -above(),
+              width: 50,
+              height: 10,
+            }),
           })
           // linkedom has neither CSS.escape nor frames.
           const fn = new Function(
             'CSS',
+            'getComputedStyle',
             'requestAnimationFrame',
             `return (${call.functionDeclaration})`,
-          )({ escape: (id: string) => id }, (next: () => void) =>
-            setTimeout(next, 16),
+          )(
+            { escape: (id: string) => id },
+            () => ({ overflow: 'visible' }),
+            (next: () => void) => setTimeout(next, 16),
           )
           const args = call.arguments.map((a) => a.value)
           return { result: { value: await fn.apply(element, args) } }
