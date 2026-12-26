@@ -9,11 +9,18 @@
  * Adapters hold method, URL template, parameters and response shape only;
  * authentication is the page's own cookies at call time, so nothing secret
  * is written.
+ *
+ * Every change locks the folder and reads the site's file again first, so
+ * saves at the same moment, also from two open Roos, keep each other's.
  */
 
+import { randomUUID } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
+import { readFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getDataDir } from '../data-dir'
+import { withFileLock } from '../file-lock'
+import { logger } from '../logger'
 import { removePrivateFile, writePrivateFile } from '../vault/secret-vault'
 import { SITE_API_LIMITS, type SiteApiAdapter, sanitizeName } from './adapters'
 
@@ -38,13 +45,40 @@ export class SiteApiStore {
   /** Synchronous: the tool catalogue reads it while being built. */
   adapters(site: string): SiteApiAdapter[] {
     try {
-      const parsed = JSON.parse(
-        readFileSync(this.file(site), 'utf8'),
-      ) as SiteFile
-      return Array.isArray(parsed.adapters) ? parsed.adapters : []
+      return parseAdapters(readFileSync(this.file(site), 'utf8')) ?? []
     } catch {
       return []
     }
+  }
+
+  /** The adapters to change, straight from the file. Only while locked. */
+  private async adaptersToChange(site: string): Promise<SiteApiAdapter[]> {
+    const path = this.file(site)
+    let text: string
+    try {
+      text = await readFile(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw new Error(
+        `The saved APIs of ${site} could not be read. Nothing was changed; try again in a moment.`,
+      )
+    }
+    const adapters = parseAdapters(text)
+    if (adapters) return adapters
+    await rename(path, `${path}.corrupt-${randomUUID()}`)
+    logger.warn('Site API file is damaged; set aside, starting empty')
+    return []
+  }
+
+  /** Saves what `edit` makes of a site's adapters, unless that is nothing. */
+  private change(
+    site: string,
+    edit: (adapters: SiteApiAdapter[]) => SiteApiAdapter[] | undefined,
+  ): Promise<void> {
+    return withFileLock(join(this.dir, 'site-apis'), async () => {
+      const adapters = edit(await this.adaptersToChange(site))
+      if (adapters) await this.write(site, adapters)
+    })
   }
 
   /** Every saved adapter, most recently used first. */
@@ -91,31 +125,46 @@ export class SiteApiStore {
     adapter: Omit<SiteApiAdapter, 'createdAt' | 'name'> & { name: string },
   ): Promise<SiteApiAdapter> {
     const name = sanitizeName(adapter.name)
-    const others = this.adapters(site).filter((a) => a.name !== name)
-    if (others.length >= SITE_API_LIMITS.MAX_ADAPTERS_PER_SITE) {
-      throw new Error(
-        `At most ${SITE_API_LIMITS.MAX_ADAPTERS_PER_SITE} adapters per site; delete some first.`,
-      )
-    }
     const saved: SiteApiAdapter = { ...adapter, name, createdAt: this.now() }
-    await this.write(site, [...others, saved])
+    await this.change(site, (adapters) => {
+      const others = adapters.filter((a) => a.name !== name)
+      if (others.length >= SITE_API_LIMITS.MAX_ADAPTERS_PER_SITE) {
+        throw new Error(
+          `At most ${SITE_API_LIMITS.MAX_ADAPTERS_PER_SITE} adapters per site; delete some first.`,
+        )
+      }
+      return [...others, saved]
+    })
     return saved
   }
 
   async remove(site: string, name: string): Promise<boolean> {
-    const adapters = this.adapters(site)
-    const rest = adapters.filter((adapter) => adapter.name !== name)
-    if (rest.length === adapters.length) return false
-    await this.write(site, rest)
-    return true
+    let removed = false
+    await this.change(site, (adapters) => {
+      const rest = adapters.filter((adapter) => adapter.name !== name)
+      removed = rest.length < adapters.length
+      return removed ? rest : undefined
+    })
+    return removed
   }
 
   async markUsed(site: string, name: string): Promise<void> {
-    const adapters = this.adapters(site)
-    const adapter = adapters.find((a) => a.name === name)
-    if (!adapter) return
-    adapter.lastUsedAt = this.now()
-    await this.write(site, adapters)
+    await this.change(site, (adapters) => {
+      const adapter = adapters.find((a) => a.name === name)
+      if (!adapter) return undefined
+      adapter.lastUsedAt = this.now()
+      return adapters
+    })
+  }
+}
+
+/** The adapters in a site's file, or undefined when it is damaged. */
+function parseAdapters(text: string): SiteApiAdapter[] | undefined {
+  try {
+    const { adapters } = JSON.parse(text) as SiteFile
+    return Array.isArray(adapters) ? adapters : undefined
+  } catch {
+    return undefined
   }
 }
 
