@@ -158,13 +158,21 @@ function outputText(output: unknown): string {
   return chunks.join('\n').slice(0, MAX_OUTPUT_SCAN_CHARS)
 }
 
+/**
+ * A snapshot line (`- textbox "Email" [ref=e1]`), or a line of the diff an act
+ * result shows, where `+`, `-` or a space stands in front instead of the bullet.
+ */
 const REF_LINE =
-  /-\s+([a-zA-Z]+)(?:\s+("(?:[^"\\\n]|\\.)*"))?[^\n]*?\[ref=(e\d+)\]/g
+  /(-\s+|^[+ ] +)([a-zA-Z]+)(?:\s+("(?:[^"\\\n]|\\.)*"))?[^\n]*?\[ref=(e\d+)\]/gm
 
 /** Learns `ref → role + label` from snapshot-style lines in a tool output. */
 function collectRefs(text: string, refs: Map<string, ElementInfo>): void {
+  const added = new Set<string>()
   for (const match of text.matchAll(REF_LINE)) {
-    const [, role, quoted, ref] = match
+    const [, start, role, quoted, ref] = match
+    // In a diff, the line a ref has now wins over the one it had before.
+    if (start.startsWith('+')) added.add(ref)
+    else if (added.has(ref)) continue
     let name = ''
     if (quoted) {
       try {
