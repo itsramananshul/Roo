@@ -1339,6 +1339,9 @@ async function screenshot(
     if (!original) {
       return fail('screencapture wrote no image. Nothing was captured.')
     }
+    // sips -Z also enlarges, and then the reported size would be wrong.
+    const longEdge = Math.max(original.width, original.height)
+    const shrink = longEdge > MAX_SHOT_EDGE
     const resized = await exec(
       '/usr/bin/sips',
       [
@@ -1348,8 +1351,7 @@ async function screenshot(
         '-s',
         'formatOptions',
         '80',
-        '-Z',
-        String(MAX_SHOT_EDGE),
+        ...(shrink ? ['-Z', String(MAX_SHOT_EDGE)] : []),
         png,
         '--out',
         jpg,
@@ -1362,8 +1364,7 @@ async function screenshot(
       )
     }
     await chmod(jpg, 0o600)
-    const longEdge = Math.max(original.width, original.height)
-    const factor = longEdge > MAX_SHOT_EDGE ? MAX_SHOT_EDGE / longEdge : 1
+    const factor = shrink ? MAX_SHOT_EDGE / longEdge : 1
     const width = Math.round(original.width * factor)
     const height = Math.round(original.height * factor)
     const bounds = shot.bounds.w
