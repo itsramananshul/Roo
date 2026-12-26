@@ -19,9 +19,10 @@
  * https://code.claude.com/docs/en/permissions
  */
 
+import type { Dirent } from 'node:fs'
 import { readdir, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { parse } from 'jsonc-parser'
 
 /** The part of Claude Code's settings Roo sets; see `claudeSettings`. */
@@ -51,7 +52,17 @@ const LOOKING_RULE =
 /** Modes in which a sub-agent asks as the conversation does, or less. */
 const ASKING_AGENT_MODES = new Set(['default', 'manual', 'plan', 'dontAsk'])
 
+const SKILL_FILE = /^SKILL\.md$/i
 const MAX_DEPTH = 6
+
+/** Folders below the start that hold no one's own files, or no files at all. */
+const SKIPPED = new Set(
+  '.git .hg .svn .claude node_modules bower_components .venv venv __pycache__ Pods'.split(
+    ' ',
+  ),
+)
+/** Where the look below the start ends: a project of some 400,000 files. */
+const BELOW = { folders: 40_000, ms: 2_000, atOnce: 16 }
 
 /**
  * The settings that make Claude Code ask in `cwd`, or undefined when nothing
@@ -65,9 +76,13 @@ export async function claudeAskingSettings(
   const allowed = new Allowed()
   const folders = (await projectFolders(cwd)).map((dir) => join(dir, '.claude'))
   if (personal) folders.push(personal)
-  await Promise.all(
-    [...new Set(folders)].map((dir) => readFolder(dir, allowed)),
-  )
+  const [below] = await Promise.all([
+    lastSkillsBelow(cwd),
+    ...[...new Set(folders)].map((dir) => readFolder(dir, allowed)),
+  ])
+  if (below) await readHeads(below, allowed)
+  // Nobody can say what is in the rest, so nothing goes unasked.
+  else allowed.everything()
   return allowed.settings()
 }
 
@@ -168,7 +183,7 @@ async function readFolder(folder: string, allowed: Allowed): Promise<void> {
         textOf(join(folder, name)),
       ),
     ),
-    filesIn(join(folder, 'skills'), /^SKILL\.md$/i),
+    filesIn(join(folder, 'skills'), SKILL_FILE),
     filesIn(join(folder, 'commands'), /\.md$/i),
     filesIn(join(folder, 'agents'), /\.md$/i),
   ])
@@ -176,10 +191,11 @@ async function readFolder(folder: string, allowed: Allowed): Promise<void> {
     if (text)
       allowed.settingsFile(parse(text, [], { allowTrailingComma: true }))
   }
-  const heads = await Promise.all(
-    [...skills, ...commands, ...agents].map(textOf),
-  )
-  for (const text of heads) {
+  await readHeads([...skills, ...commands, ...agents], allowed)
+}
+
+async function readHeads(files: string[], allowed: Allowed): Promise<void> {
+  for (const text of await Promise.all(files.map(textOf))) {
     const head = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(
       text ?? '',
     )?.[1]
@@ -231,10 +247,21 @@ function splitRules(text: string): string[] {
  * The folders whose `.claude` counts for a session in `cwd`: from there up to
  * the root of the git repository, and for a linked worktree also the main
  * checkout. Claude Code reads some of it from only one of them; reading all
- * can at most ask once more.
+ * can at most ask once more. Through a link both ways up count, the one in
+ * the path and the real one.
  */
 async function projectFolders(cwd: string): Promise<string[]> {
   const start = resolve(cwd)
+  const real = await realpath(start).catch(() => start)
+  const ways = await Promise.all([...new Set([start, real])].map(foldersUp))
+  const home = await homeFolders()
+  // The user's own folder is no project, unless the session runs there.
+  return ways
+    .flat()
+    .filter((dir) => dir === start || dir === real || !home.includes(dir))
+}
+
+async function foldersUp(start: string): Promise<string[]> {
   const folders: string[] = []
   for (let dir = start; ; dir = dirname(dir)) {
     folders.push(dir)
@@ -245,11 +272,79 @@ async function projectFolders(cwd: string): Promise<string[]> {
       const main = /^gitdir:\s*(.+?)[\\/]\.git[\\/]worktrees[\\/]/m.exec(
         link ?? '',
       )?.[1]
-      if (main) folders.push(resolve(dir, main))
-      // The user's own folder is no project, unless the session runs there.
-      return folders.filter((one) => one === start || one !== homedir())
+      return main ? [...folders, resolve(dir, main)] : folders
     }
     if (dirname(dir) === dir) return [start]
+  }
+}
+
+async function homeFolders(): Promise<string[]> {
+  const home = homedir()
+  return [home, await realpath(home).catch(() => home)]
+}
+
+const looked = new Map<string, Promise<string[] | undefined>>()
+
+/**
+ * The skills below `cwd`, which Claude Code loads once it works on files
+ * there; undefined when that cannot be said.
+ *
+ * Looking takes over a second in a very big project, so only the first
+ * message there waits for it. Each later one gets what the look before found
+ * and starts the next.
+ */
+async function lastSkillsBelow(cwd: string): Promise<string[] | undefined> {
+  const start = await realpath(resolve(cwd)).catch(() => undefined)
+  if (!start) return []
+  const last = looked.get(start)
+  // A busy computer may not get through this time. Going back and forth
+  // between two answers would start Claude Code again with each message.
+  const next = skillsBelow(start).then(async (found) => found ?? (await last))
+  looked.set(start, next)
+  return last ?? next
+}
+
+/** Looks at no link, so it never leaves the folder. */
+export async function skillsBelow(
+  start: string,
+  limit = BELOW,
+): Promise<string[] | undefined> {
+  // That would be a look through everything the user has.
+  const inStart = `${start}${start.endsWith(sep) ? '' : sep}`
+  const home = await homeFolders()
+  if (home.some((dir) => `${dir}${sep}`.startsWith(inStart))) return undefined
+
+  const waiting = [start]
+  const skills: string[] = []
+  const end = Date.now() + limit.ms
+  let folders = 0
+  while (waiting.length > 0) {
+    const some = waiting.splice(-limit.atOnce)
+    folders += some.length
+    if (folders > limit.folders || Date.now() > end) return undefined
+    const read = await Promise.all(some.map(entriesOf))
+    for (const [index, entries] of read.entries()) {
+      if (!entries) return undefined
+      const dir = some[index] ?? start
+      for (const entry of entries) {
+        const path = join(dir, entry.name)
+        if (entry.name === '.claude' && dir !== start) {
+          skills.push(...(await filesIn(join(path, 'skills'), SKILL_FILE)))
+        } else if (entry.isDirectory() && !SKIPPED.has(entry.name)) {
+          waiting.push(path)
+        }
+      }
+    }
+  }
+  return skills
+}
+
+/** Undefined when the folder is there but cannot be read. */
+async function entriesOf(folder: string): Promise<Dirent[] | undefined> {
+  try {
+    return await readdir(folder, { withFileTypes: true })
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ENOENT' ? [] : undefined
   }
 }
 
