@@ -17,12 +17,18 @@ import type { AcpAgentDefinition } from '../agent-types'
 import {
   ASKING_MODES,
   DANGEROUS_ALLOW_MODE_CANDIDATES,
+  HOST_ACP_ADAPTER_CONFIG,
 } from '../host-acp/config'
 import {
   prepareAcpSpawnCommand,
   resolveAcpSpawnCommand,
 } from '../host-acp/launcher'
 import { deriveAcpSessionKey } from '../storage/acp-agent-store'
+import {
+  type ClaudeAskingSettings,
+  claudeAskingSettings,
+  personalClaudeFolder,
+} from './claude-asking'
 import { buildAcpMcpServers } from './mcp-servers'
 import {
   isOpenCodeAgent,
@@ -67,6 +73,8 @@ export interface AcpAgentPolicy {
   askingMode?: string
   /** File OpenCode writes once it asks before a change (opencode-asking.ts). */
   askingReady?: string
+  /** What makes Claude Code ask where a project allows (claude-asking.ts). */
+  claudeSettings?: ClaudeAskingSettings
 }
 
 export async function buildAcpAgentPolicy(
@@ -121,9 +129,19 @@ export async function buildAcpAgentPolicy(
     instructions,
     accessMode,
   )
+  const cwd = expandHome(input.agent.workingDirectory?.trim() || workspace)
+  const claudeSettings =
+    accessMode !== 'full' && input.agent.type === 'claude'
+      ? await claudeAskingSettings(
+          cwd,
+          readsPersonalSettings(launcher.argv)
+            ? personalClaudeFolder()
+            : undefined,
+        )
+      : undefined
   return {
     adapter,
-    cwd: expandHome(input.agent.workingDirectory?.trim() || workspace),
+    cwd,
     sessionKey,
     agentRegistryOverrides: { [adapter]: launcher.argv },
     ...(launcher.env ? { agentProcessEnv: launcher.env } : {}),
@@ -138,7 +156,19 @@ export async function buildAcpAgentPolicy(
       ? { askingMode: ASKING_MODES[input.agent.type] }
       : {}),
     ...(openCode ? { askingReady: openCode.ready } : {}),
+    ...(claudeSettings ? { claudeSettings } : {}),
   }
+}
+
+/**
+ * acpx keeps the user's own Claude Code settings out where it recognizes the
+ * adapter in the command. On Windows Roo's launcher hides it, so they count.
+ */
+export function readsPersonalSettings(argv: readonly string[]): boolean {
+  return (
+    process.env.ACPX_CLAUDE_INCLUDE_USER_SETTINGS?.trim() === '1' ||
+    !argv.some((word) => word.includes(HOST_ACP_ADAPTER_CONFIG.claude.acpBin))
+  )
 }
 
 function resolveFullAccessModeCandidates(

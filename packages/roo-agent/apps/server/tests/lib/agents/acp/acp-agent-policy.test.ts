@@ -10,10 +10,14 @@ import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { type AcpSessionRecord, createFileSessionStore } from 'acpx/runtime'
 import { accessModeSection } from '../../../../src/agent/access-mode-rules'
-import { buildAcpAgentPolicy } from '../../../../src/lib/agents/acp/acp-agent-policy'
+import {
+  buildAcpAgentPolicy,
+  readsPersonalSettings,
+} from '../../../../src/lib/agents/acp/acp-agent-policy'
 import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
+import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
 import { ROO_TOOL_LEASE_HEADER } from '../../../../src/lib/browser-tool-lease'
 
 /**
@@ -87,6 +91,29 @@ function agentArgv(
   if (!Array.isArray(override)) throw new Error(`Expected ${type} argv`)
   return override
 }
+
+describe('readsPersonalSettings', () => {
+  // acpx keeps them out only where it sees the adapter in the command.
+  for (const [platform, counts] of [
+    ['darwin', false],
+    ['win32', true],
+  ] as const) {
+    it(`is ${counts} for the command of ${platform}`, () => {
+      for (const bun of ['/roo/bun', null]) {
+        const { argv } = resolveAcpSpawnCommand({
+          agentType: 'claude',
+          platform,
+          env: { PATH: '/none' },
+          resolveBundledBun: () => bun,
+          resolveHostBun: () => null,
+          resolveInstalledCli: () => null,
+          resolveLoginShellPath: () => undefined,
+        })
+        expect(readsPersonalSettings(argv)).toBe(counts)
+      }
+    })
+  }
+})
 
 describe('buildAcpAgentPolicy', () => {
   it('starts the agent in a working folder given with ~', async () => {

@@ -1289,6 +1289,9 @@ export class AcpAgentRuntime {
         ...(policy.fullAccess ? {} : { fs: false, terminal: false }),
         mcpServers: policy.mcpServers,
         sessionOptions: policy.sessionOptions,
+        ...(policy.claudeSettings
+          ? { claudeSettings: { ...policy.claudeSettings } }
+          : {}),
         processLifecycle: trackPids(pids, givenUp.signal, deleted),
       })
       const preparing = provider.prepare()

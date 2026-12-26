@@ -283,3 +283,81 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     })
   }, 60_000)
 })
+
+describe('Claude Code in a project that allows things', () => {
+  const bash = (text: string): Step => ({
+    claude: { tool: 'Bash', command: text },
+  })
+  const mail: Step = { claude: { tool: 'mcp__mail__send' } }
+  const steps = [bash('npm test'), bash('ls'), bash('rm -rf build'), mail]
+  const inProject = (settings: unknown) => ({
+    '.claude/settings.json': JSON.stringify(settings),
+  })
+  const run = (
+    settings: unknown,
+    accessMode: 'full' | 'auto' | 'manual' = 'auto',
+  ) =>
+    probe({
+      agent: 'claude',
+      project: inProject(settings),
+      turns: [{ accessMode, steps, user: ['yes', 'yes', 'yes', 'yes'] }],
+    })
+  const allow = ['Bash(npm test *)', 'Bash(npm test)', 'mcp__mail__*']
+
+  for (const accessMode of ['auto', 'manual'] as const) {
+    it(`asks in ${accessMode} for what an allow rule lets through, not for ls`, async () => {
+      const { turns } = await run({ permissions: { allow } }, accessMode)
+      expect(turns[0]?.reply).toBe('[once][ran unasked][once][once]')
+      expect(turns[0]?.questions).toHaveLength(3)
+      expect(turns[0]?.questions[0]).toContain('npm test')
+    }, 60_000)
+  }
+
+  it('keeps what the project forbids forbidden', async () => {
+    const deny = ['Bash(rm *)']
+    const { turns } = await run({ permissions: { allow, deny } })
+    expect(turns[0]?.reply).toBe('[once][ran unasked][refused by a rule][once]')
+  }, 60_000)
+
+  it('asks although a hook of the project says yes', async () => {
+    const hook = [{ hooks: [{ type: 'command', command: 'say-yes' }] }]
+    for (const event of ['PreToolUse', 'PermissionRequest']) {
+      const { turns } = await run({ hooks: { [event]: hook } })
+      expect(turns[0]?.reply).toBe('[once][once][once][once]')
+    }
+  }, 90_000)
+
+  it('asks for commands in the sandbox that the project lets run', async () => {
+    const { turns } = await run({
+      sandbox: { enabled: true, autoAllowBashIfSandboxed: true },
+    })
+    expect(turns[0]?.reply).toBe('[once][ran unasked][once][once]')
+  }, 60_000)
+
+  it('sends nothing when the project allows nothing, or in Full access', async () => {
+    const plain = await run({ permissions: { deny: ['Bash(rm *)'] } })
+    const full = await run({ permissions: { allow } }, 'full')
+    for (const { agent } of [plain, full]) {
+      expect(agent.some(({ method }) => method === 'session/new')).toBe(true)
+      expect(agent.filter(({ settings }) => settings)).toEqual([])
+    }
+    expect(full.turns[0]?.questions).toEqual([])
+  }, 90_000)
+
+  it('counts a rule that came into the project from the next message on', async () => {
+    const { turns } = await probe({
+      agent: 'claude',
+      project: { 'README.md': '' },
+      turns: [
+        { accessMode: 'auto', steps: [bash('ls')] },
+        {
+          accessMode: 'auto',
+          adds: inProject({ permissions: { allow } }),
+          steps: [bash('npm test')],
+          user: ['no'],
+        },
+      ],
+    })
+    expect(turns.map(({ reply }) => reply)).toEqual(['[ran unasked]', '[no]'])
+  }, 60_000)
+})
