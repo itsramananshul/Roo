@@ -23,6 +23,7 @@ import { onServerMessage } from '@/lib/messaging/server/serverMessages'
 import { onOpenSidePanelWithSearch } from '@/lib/messaging/sidepanel/openSidepanelWithSearch'
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
 import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
+import { stopAgentRun } from '@/lib/stop-agent/stop-agent-run'
 import { stopAgentStorage } from '@/lib/stop-agent/stop-agent-storage'
 import { askUserNotifications } from './askUserNotifications'
 import { browsingMemoryCapture } from './browsingMemoryCapture'
@@ -143,9 +144,9 @@ export default defineBackground(() => {
   )
 
   onRuntimeMessage(RuntimeMessageType.stopAgent, async ({ data }) => {
-    await stopAgentStorage.setValue({
-      conversationId: data.conversationId,
-      timestamp: Date.now(),
+    await stopAgentRun(data.conversationId, {
+      tellViews: (signal) => stopAgentStorage.setValue(signal),
+      resolveServerUrl: getAgentServerUrl,
     })
   })
 
