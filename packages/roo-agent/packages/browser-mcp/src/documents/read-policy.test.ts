@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { createBrowserOutputFileAccess } from '../tools/output-file'
+import { pathToFileURL } from 'node:url'
+import {
+  createBrowserOutputFileAccess,
+  recordBrowserOutputFile,
+  withBrowserOutputFileAccess,
+} from '../tools/output-file'
 import {
   downloadsLookup,
   getDownloadsDir,
@@ -43,6 +48,28 @@ describe('the Downloads folder the document tools may read', () => {
     await expect(
       resolveReadableDocumentPath(join(root, 'other.csv'), access),
     ).rejects.toThrow('outside the readable locations')
+  })
+
+  it('is noted as the source of what a call makes from its files', async () => {
+    const form = join(root, 'form.pdf')
+    await writeFile(form, 'pdf')
+    Object.assign(downloadsLookup, {
+      platform: 'win32',
+      windowsFolder: async () => root,
+    })
+    const access = createBrowserOutputFileAccess()
+    setDocumentReadScope(access, { readOnly: false })
+    await withBrowserOutputFileAccess(access, async () => {
+      await resolveReadableDocumentPath(form, access)
+      recordBrowserOutputFile('/out/filled.pdf')
+    })
+    await withBrowserOutputFileAccess(access, async () => {
+      recordBrowserOutputFile('/out/report.pdf')
+    })
+    const sources = (path: string) =>
+      (access.madeFrom.get(path) ?? []).flatMap((call) => [...call])
+    expect(sources('/out/filled.pdf')).toEqual([pathToFileURL(form).href])
+    expect(sources('/out/report.pdf')).toEqual([])
   })
 
   it('is ~/Downloads elsewhere, or when Windows does not say', async () => {

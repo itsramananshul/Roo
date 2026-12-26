@@ -1,4 +1,5 @@
 import { isAbsolute, relative } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
 import { boundedByBudget, startCallBudget } from './call-budget'
@@ -13,7 +14,7 @@ import {
   visibleDownloads,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
-import { recordBrowserOutputFile } from './output-file'
+import { noteOutputSource, recordBrowserOutputFile } from './output-file'
 
 function toStructured(record: DownloadRecord) {
   return {
@@ -179,6 +180,10 @@ export const downloads = defineTool({
       finished.filePath &&
       (await insideToolOutputDir(finished.filePath))
     ) {
+      if (!finished.fromWebsite) {
+        // Saved from a page on this computer, so it is no file of the agent's.
+        noteOutputSource(pathToFileURL(finished.filePath).href)
+      }
       recordBrowserOutputFile(finished.filePath)
     }
     tracker.claim(finished.guid, claimer)

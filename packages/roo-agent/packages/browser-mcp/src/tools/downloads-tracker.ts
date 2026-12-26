@@ -1,4 +1,5 @@
 import { ExclusiveLane } from '@roo/browser-core/core/exclusive-lane'
+import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
 import type {
@@ -6,6 +7,7 @@ import type {
   DownloadWillBeginEvent,
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { isWebPage } from './framed-addresses'
 import { pageUiOf } from './page-ui-notes'
 import { tabHeldByOther } from './tab-guard'
 
@@ -53,6 +55,8 @@ export interface DownloadRecord {
    * e.g. a download started in a subframe or by the browser UI.
    */
   originTabId?: number
+  /** Whether a website sent or made it, and not a page on this computer. */
+  fromWebsite: boolean
   /**
    * Callers this finished download has been handed to (`downloads wait`,
    * `download`), so each caller's next plain wait moves on to the next one.
@@ -115,6 +119,9 @@ export class DownloadTracker {
     /** Maps a frame id to the Chrome tab it belongs to, when known. */
     private readonly originOf: (frameId: string) => number | undefined = () =>
       undefined,
+    /** The address of the page a frame id belongs to, when known. */
+    private readonly pageOf: (frameId: string) => string | undefined = () =>
+      undefined,
   ) {
     browser.on('downloadWillBegin', (event: DownloadWillBeginEvent) => {
       const record: DownloadRecord = {
@@ -129,6 +136,11 @@ export class DownloadTracker {
         seq: this.nextSeq++,
         frameId: event.frameId,
         originTabId: event.frameId ? this.originOf(event.frameId) : undefined,
+        // A page can also make one itself (data:, blob:null); then it counts
+        // who shows it.
+        fromWebsite: [event.url, event.frameId && this.pageOf(event.frameId)]
+          .filter((url) => url !== undefined)
+          .some(isWebPage),
         claimedBy: new Set(),
       }
       this.records.set(event.guid, record)
@@ -440,7 +452,8 @@ export function downloadsOf(
       typeof session.connectionEpoch === 'function'
         ? session.connectionEpoch()
         : 0,
-    (frameId) => frameOriginTab(session, frameId),
+    (frameId) => frameOriginTab(session, frameId)?.tabId,
+    (frameId) => frameOriginTab(session, frameId)?.url,
   )
   trackers.set(protocol, tracker)
   return tracker
@@ -454,15 +467,15 @@ export function downloadsOf(
 function frameOriginTab(
   session: BrowserSession,
   frameId: string,
-): number | undefined {
+): PageInfo | undefined {
   const pages = session.pages as Partial<BrowserSession['pages']> | undefined
   const direct = pages?.getInfoByTarget?.(frameId)
-  if (direct) return direct.tabId
+  if (direct) return direct
   const popup = pageUiOf(session)
     ?.recentPopups()
     .find((record) => record.targetId === frameId)
   if (popup?.openerPageId === undefined) return undefined
-  return pages?.getInfo?.(popup.openerPageId)?.tabId
+  return pages?.getInfo?.(popup.openerPageId)
 }
 
 /** Owner key a caller collects downloads under ('' without an identity). */

@@ -26,11 +26,13 @@
 import { realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, win32 } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { stateDirs } from '@roo/shared/data-dir'
 import { getToolOutputDir } from '../tool-output-dir'
 import {
   type BrowserOutputFileAccess,
   currentBrowserOutputFileAccess,
+  noteOutputSource,
 } from '../tools/output-file'
 import { readWindowsDownloadsDir } from './windows-downloads'
 
@@ -139,12 +141,10 @@ export async function resolveReadableDocumentPath(
   }
   const info = await stat(path)
   if (!info.isFile()) throw new Error(`Not a file: ${trimmed}`)
-  const found = (root: DocumentReadRoot): ReadableDocumentPath => ({
-    path,
-    root,
-    size: info.size,
-    mtimeMs: info.mtimeMs,
-  })
+  const found = (root: DocumentReadRoot): ReadableDocumentPath => {
+    noteOutputSource(pathToFileURL(path).href)
+    return { path, root, size: info.size, mtimeMs: info.mtimeMs }
+  }
 
   const outputRoot = await getToolOutputDir()
   if (isPathInside(outputRoot, path)) {

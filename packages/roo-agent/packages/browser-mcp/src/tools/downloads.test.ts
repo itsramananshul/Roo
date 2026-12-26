@@ -70,6 +70,38 @@ afterEach(() => {
   rmSync(rooDir, { recursive: true, force: true })
 })
 
+describe('where a download comes from', () => {
+  it('is a website only if one sent it or shows the page that made it', async () => {
+    const WEB = 'https://shop.example/invoice'
+    const LOCAL = 'file:///docs/a.html'
+    for (const [url, page, fromWebsite] of [
+      [WEB, WEB, true],
+      ['data:text/csv,a', WEB, true],
+      ['blob:https://shop.example/1', undefined, true],
+      ['https://cdn.example/a.zip', LOCAL, true],
+      ['file:///docs/a.pdf', LOCAL, false],
+      ['data:image/png;base64,AA', LOCAL, false],
+      ['blob:null/1', LOCAL, false],
+      ['blob:null/1', undefined, false],
+    ] as const) {
+      const browser = fakeBrowser()
+      const session = sessionWith(browser)
+      Object.assign(session.pages, {
+        getInfoByTarget: () => page && { tabId: 7, url: page },
+      })
+      const tracker = downloadsOf(session)
+      browser.fire('downloadWillBegin', {
+        guid: 'g',
+        url,
+        frameId: 'frame',
+        suggestedFilename: 'a',
+      })
+      const [record] = tracker?.list() ?? []
+      expect(record?.fromWebsite, `${url} in ${page}`).toBe(fromWebsite)
+    }
+  })
+})
+
 describe('DownloadTracker waits', () => {
   it('waits for a start with no limit when no check-in is given', async () => {
     const browser = fakeBrowser()

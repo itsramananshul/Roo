@@ -1,7 +1,7 @@
 import { mkdtemp, open, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { z } from 'zod/v4'
 import { resolveReadableDocumentPath } from '../documents/read-policy'
 import { type CallBudget, startCallBudget } from './call-budget'
@@ -11,6 +11,7 @@ import {
   type ToolContext,
   type ToolResult,
 } from './framework'
+import { noteOutputSource } from './output-file'
 import { guardedFetch, readBody } from './stall-guard'
 import { wrapUntrusted } from './trust-boundary'
 import { pcmTimeline, videoSpeechTranscriber } from './video/audio'
@@ -327,6 +328,7 @@ async function decodeSource(
     'read from the Voice Memos library and decoded on this Mac'
   if (args.memo !== undefined) {
     const memo = await pickVoiceMemo(args.memo)
+    noteOutputSource(pathToFileURL(memo.path).href)
     // The title is the user's text: it stays out of the header (it is in
     // action="voice_memos", fenced).
     return {
@@ -341,6 +343,7 @@ async function decodeSource(
     // document_read's places.
     const memoPath = await voiceMemoPath(raw)
     const path = memoPath ?? (await resolveReadableDocumentPath(raw)).path
+    noteOutputSource(pathToFileURL(path).href)
     return {
       label: path,
       origin: `file://${path}`,
