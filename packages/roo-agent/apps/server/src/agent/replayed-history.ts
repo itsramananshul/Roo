@@ -14,6 +14,7 @@ type Part = UIMessage['parts'][number]
 const EARLIER_COMPUTER_TOOL = 'earlier_computer_step'
 const SCREENSHOT_LEFT_OUT =
   'The screenshot from this step is no longer available. Take a new one to see the page.'
+const PICTURE_LEFT_OUT = 'A picture from this step is no longer available.'
 
 /**
  * Whether the model rejects a prompt with a tool call id that has characters
@@ -38,7 +39,8 @@ export function needsPlainToolCallIds(
  * Provider metadata goes: it names items stored in the other account, and the
  * provider rejects the whole prompt when it cannot find one. So does the
  * screenshot of a provider's own `computer` tool: any other tool would send it
- * as hundreds of thousands of characters of text. A step of Roo's generic
+ * as hundreds of thousands of characters of text. So do the pictures of an
+ * outside agent's tools, which are not in `toolNames`. A step of Roo's generic
  * `computer` tool stays unless the current model has its provider's own
  * (`nativeComputer`), which rejects input in another shape. Tool call ids stay
  * unless the current model needs plain ones (see needsPlainToolCallIds).
@@ -49,6 +51,7 @@ export function plainEarlierReplies(
     isOwnReply: (message: UIMessage) => boolean
     nativeComputer: boolean
     plainToolCallIds: boolean
+    toolNames: ReadonlySet<string>
   },
 ): UIMessage[] {
   const usedIds = new Set<string>()
@@ -66,8 +69,12 @@ export function plainEarlierReplies(
         const isNativeStep = part.type === 'tool-computer'
         const isGenericStep =
           part.type === 'dynamic-tool' && part.toolName === 'computer'
-        return isNativeStep || (isGenericStep && options.nativeComputer)
-          ? plainComputerStep(plain)
+        if (isNativeStep || (isGenericStep && options.nativeComputer)) {
+          return plainComputerStep(plain)
+        }
+        return part.type === 'dynamic-tool' &&
+          !options.toolNames.has(part.toolName)
+          ? withoutPictures(plain)
           : plain
       }),
     }
@@ -103,6 +110,23 @@ function plainComputerStep(part: Part): Part {
         .filter(Boolean)
         .join('\n'),
     }),
+  } as Part
+}
+
+function withoutPictures(part: Part): Part {
+  const step = part as Part & Record<string, unknown>
+  const { content } = (step.output ?? {}) as { content?: unknown }
+  if (!Array.isArray(content)) return part
+  return {
+    ...step,
+    output: {
+      ...(step.output as object),
+      content: content.map((item: { type?: unknown } | null) =>
+        item?.type === 'image'
+          ? { type: 'text', text: PICTURE_LEFT_OUT }
+          : item,
+      ),
+    },
   } as Part
 }
 

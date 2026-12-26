@@ -30,6 +30,8 @@ interface ToolCallState {
   /** The latest result; it may arrive before the terminal update. */
   result?: string
   inputClosed: boolean
+  /** The latest content, when it holds a picture. */
+  pictureResult?: PictureResult
 }
 
 export type UsageUpdateEvent = Extract<AcpRuntimeEvent, { type: 'status' }> & {
@@ -324,6 +326,7 @@ export class EventTranslator {
       state.toolName = agentTitle(event) ?? state.toolName
     }
 
+    if (event.content) state.pictureResult = toPictureResult(event.content)
     const input = toolInputText(event)
     if (input !== undefined) parts.push(...this.appendToolText(state, input))
 
@@ -406,6 +409,10 @@ export class EventTranslator {
       // what the tool returned.
       result: state.result || (failed ? NO_ERROR_DETAILS : ''),
       ...(failed ? { isError: true } : {}),
+      // Errors are shown as text, so a failed call keeps the text result.
+      ...(!failed && state.pictureResult
+        ? { result: state.pictureResult }
+        : {}),
     })
     this.toolCalls.delete(callId)
     this.finishedToolCalls.add(callId)
@@ -559,6 +566,27 @@ function isTerminalToolStatus(status: string | undefined): boolean {
  */
 function hasStarted(event: ToolCallEvent): boolean {
   return event.status === 'in_progress' || !isEmptyValue(event.rawInput)
+}
+
+type ToolContent = NonNullable<ToolCallEvent['content']>
+
+/** The shape of an MCP tool result. */
+interface PictureResult {
+  content: unknown[]
+}
+
+/**
+ * The content of a tool call as MCP blocks, when it holds a picture. The chat
+ * reads pictures from this shape: the run timeline shows them, and older ones
+ * are dropped from memory. rawOutput has them in the agent's own format.
+ */
+function toPictureResult(content: ToolContent): PictureResult | undefined {
+  const blocks = content.map((item) =>
+    item.type === 'content' ? item.content : item,
+  )
+  return blocks.some((block) => block.type === 'image')
+    ? { content: blocks }
+    : undefined
 }
 
 function mapFinishReason(
