@@ -10,6 +10,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import {
+  connected,
   holdReply,
   mountTree,
   resetServer,
@@ -90,5 +91,85 @@ describe('the side panel composer', () => {
     expect(server.requests.some((each) => each.endsWith('/steer'))).toBe(true)
     // The message joined the run as text only, so the tab is still unsent.
     expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([42])
+  })
+
+  it('sends a goal once when Enter is pressed twice', async () => {
+    await panel.run(() => footer.onInputChange('/goal export invoices'))
+    await panel.run(() => {
+      submit()
+      submit()
+    })
+    expect(server.turns.map((turn) => turn.message)).toEqual([
+      'export invoices',
+    ])
+  })
+
+  describe('while a goal is being saved', () => {
+    beforeEach(() => {
+      server.delay = (request) =>
+        request.startsWith('POST') && request.endsWith('/goal') ? 150 : 0
+    })
+    const sent = () => server.turns.map((turn) => turn.message)
+
+    it('sends another message', async () => {
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      await panel.run(() => footer.onInputChange('what is the weather'))
+      await panel.run(submit)
+      expect(sent()).toEqual(['what is the weather'])
+      await panel.settle(200)
+      expect(sent()).toEqual(['what is the weather', 'export invoices'])
+      expect(footer.input).toBe('')
+    })
+
+    it('hands the goal to an agent that began on another message', async () => {
+      server.answer = (turn) => {
+        if (turn.message === 'export invoices')
+          return { status: 409, error: 'An agent turn is already running' }
+        server.runs.set(turn.conversationId, {
+          conversationId: turn.conversationId,
+          runId: 'run-1',
+          status: 'running',
+          messages: [],
+        })
+        return holdReply()
+      }
+      server.follow = holdReply
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      await panel.run(() => footer.onInputChange('what is the weather'))
+      await panel.run(submit)
+      await panel.settle(200)
+      const steers = server.requests.filter((each) => each.endsWith('/steer'))
+      expect(steers).toHaveLength(1)
+    })
+
+    it('keeps what is typed meanwhile', async () => {
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      await panel.run(() => footer.onToggleTab(TAB))
+      await panel.run(() => footer.onInputChange('what is'))
+      await panel.settle(200)
+      expect(sent()).toEqual(['export invoices'])
+      expect(footer.input).toBe('what is')
+      expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([42])
+    })
+  })
+
+  it('keeps a goal that nothing can run', async () => {
+    const { providers, agents } = connected
+    connected.providers = []
+    connected.agents = []
+    try {
+      await panel.unmount()
+      panel = await mountPanel()
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      expect(server.turns).toEqual([])
+      expect(footer.input).toBe('/goal export invoices')
+      expect(footer.attachedTabs).toHaveLength(1)
+    } finally {
+      Object.assign(connected, { providers, agents })
+    }
   })
 })
