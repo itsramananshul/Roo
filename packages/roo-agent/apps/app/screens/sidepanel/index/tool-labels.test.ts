@@ -40,6 +40,54 @@ describe('describeTool', () => {
     expect(describeTool('Bash', { command: 'ls -la' }).detail).toBe('“ls -la”')
   })
 
+  it('reads the titles Claude Code gives its steps', () => {
+    const label = (title: string, input: Record<string, unknown>) => {
+      const { verb, detail } = describeTool(title, input)
+      return detail ? `${verb} ${detail}` : verb
+    }
+    const file = { file_path: '/work/docs/n.txt' }
+    // While the input still arrives, and in chats saved by older versions.
+    expect(label('Terminal', { command: 'git status' })).toBe(
+      'Ran “git status”',
+    )
+    expect(label('Preparing file…', file)).toBe('Wrote n.txt')
+    expect(label('Read File', file)).toBe('Read n.txt')
+    expect(label('Edit', file)).toBe('Edited n.txt')
+    // Once the input is there.
+    expect(label('git status', { command: 'git status' })).toBe(
+      'Ran “git status”',
+    )
+    expect(label('ls', { command: 'ls' })).toBe('Ran “ls”')
+    expect(label('cat a__read', { command: 'cat a__read\n' })).toBe(
+      'Ran “cat a__read”',
+    )
+    expect(label('Write docs/n.txt', file)).toBe('Wrote n.txt')
+    expect(label('Read docs/n.txt (1 - 20)', file)).toBe('Read n.txt')
+    expect(label('Edit docs/n.txt', file)).toBe('Edited n.txt')
+    expect(label('Find `src` `*.ts`', { path: 'src', pattern: '*.ts' })).toBe(
+      'Searched for “*.ts”',
+    )
+    expect(label('grep -n "foo" src', { path: 'src', pattern: 'foo' })).toBe(
+      'Searched for “foo”',
+    )
+    expect(
+      label('Fetch https://www.example.org/a', {
+        url: 'https://www.example.org/a',
+      }),
+    ).toBe('Read example.org')
+    expect(label('Search "panda"', { query: 'panda' })).toBe(
+      'Searched the web for “panda”',
+    )
+  })
+
+  it('leaves a title in words as it is', () => {
+    expect(describeTool('explore the Foo-Bar API', {}).verb).toBe(
+      'Explore the Foo-Bar API',
+    )
+    expect(describeTool('Preparing file…', {}).verb).toBe('Preparing file…')
+    expect(describeTool('Terminal', {}).verb).toBe('Terminal')
+  })
+
   it('falls back to a readable tool name', () => {
     expect(describeTool('tab_groups', {})).toEqual({
       icon: 'other',
