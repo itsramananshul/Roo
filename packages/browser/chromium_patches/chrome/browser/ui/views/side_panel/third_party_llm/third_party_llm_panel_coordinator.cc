@@ -1,9 +1,9 @@
 diff --git a/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0d4cbb00b
+index 0000000000000000000000000000000000000000..dac8088ce03ec0a11ea36bb12191b81968a92589
 --- /dev/null
 +++ b/chrome/browser/ui/views/side_panel/third_party_llm/third_party_llm_panel_coordinator.cc
-@@ -0,0 +1,1650 @@
+@@ -0,0 +1,1651 @@
 +// Copyright 2024 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -1060,9 +1060,10 @@ index 0000000000000000000000000000000000000000..c29e333c5b115201caa68f29bc13f6e0
 +      disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB ||
 +      disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB ||
 +      disposition == WindowOpenDisposition::NEW_WINDOW) {
-+    int add_types = (disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB)
-+                        ? AddTabTypes::ADD_ACTIVE
-+                        : AddTabTypes::ADD_NONE;
++    // Sign-in pages open as pop-ups; behind the current tab nobody sees them.
++    int add_types = (disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB)
++                        ? AddTabTypes::ADD_NONE
++                        : AddTabTypes::ADD_ACTIVE;
 +    GetTabStripModel()->AddWebContents(
 +        std::move(new_contents), -1, ui::PAGE_TRANSITION_LINK, add_types);
 +  }
