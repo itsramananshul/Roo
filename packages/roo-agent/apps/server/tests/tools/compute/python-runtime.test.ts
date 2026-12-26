@@ -551,6 +551,9 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
       'sin(pi*x) = 1/2',
       'sin(x) = 1/2; y = 2x',
       'v*cos(a)*t = 10; v*sin(a)*t - 4.9*t^2 = 0; v = 20',
+      '1.3e12*sin(x) = 5.1e11',
+      'y = A*sin(w*t); A = 1e-10; w = 3e15; y = 5e-11',
+      '5*(sin(2*x+0.3) - 1) = 0',
     ]) {
       expect([expr, await more(expr)]).toEqual([expr, true])
     }
@@ -560,6 +563,10 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
       'x = pi/6; y = 2sin(x)',
       'sin(x)^2 + cos(x)^2 = x',
       'a = g*sin(theta); g = 9.8; theta = pi/6',
+      // One period further on is a tiny step here, but not the same value.
+      'y = A*sin(w*t); A = 2; w = 3e15; t = 1e-15',
+      'q = C*V; q = 1e-9; C = 1e-10; y = sin(V)',
+      'V = U*sin(2*pi*f*t); U = 5; f = 2.4e9; t = 1',
     ]) {
       expect([expr, await more(expr)]).toEqual([expr, false])
     }
