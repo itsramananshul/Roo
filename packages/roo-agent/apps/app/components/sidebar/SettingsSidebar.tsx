@@ -5,7 +5,6 @@ import {
   Bot,
   Brain,
   Download,
-  FlaskConical,
   Globe,
   MessageSquareHeart,
   MessagesSquare,
@@ -15,6 +14,7 @@ import {
   Search,
   Server,
   Smartphone,
+  Sparkles,
   X,
 } from 'lucide-react'
 import { type FC, useState } from 'react'
@@ -141,11 +141,11 @@ export const settingsSections: NavSection[] = [
     label: 'Help',
     items: [
       {
-        name: 'Labs',
+        name: 'What Roo can do',
         to: '/features',
-        icon: FlaskConical,
+        icon: Sparkles,
         tone: 'text-[#a855f7] dark:text-[#c084fc]',
-        keywords: 'features experimental',
+        keywords: 'labs features experimental',
       },
       {
         name: 'Diagnostics',
