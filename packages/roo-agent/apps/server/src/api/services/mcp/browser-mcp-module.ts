@@ -412,10 +412,14 @@ export class BrowserMcpModule {
   }
 
   /** The conversation was deleted. */
-  async forgetDownloads(conversationId: string): Promise<void> {
+  async forgetDownloads(
+    conversationId: string,
+    mode: ChatAccessMode,
+  ): Promise<void> {
     await this.downloadGuard()?.forget(
       conversationId,
       conversationOwnerId(conversationId),
+      mode,
     )
   }
 

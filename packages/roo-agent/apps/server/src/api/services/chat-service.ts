@@ -3166,6 +3166,7 @@ export class ChatService {
   async deleteSession(
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
+    const mode = this.modeAfterRun(conversationId)
     const runDeleted = await this.conversationRuns.delete(conversationId)
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
@@ -3188,7 +3189,7 @@ export class ChatService {
     this.unreadModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
     await this.deps.browserMcp
-      .forgetDownloads?.(conversationId)
+      .forgetDownloads?.(conversationId, mode)
       .catch(() => undefined)
     // A deleted conversation must not be resumed after a restart.
     await this.getRunStates()

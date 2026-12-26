@@ -37,6 +37,8 @@ import { type OpenQuestion, OpenQuestions } from './open-questions'
  *                                    no, Stop -> remove it
  *     scheduled task            -> has Full access: keep it, and say so in the
  *                                  task's result, also after the task's end
+ *     chat deleted              -> nobody can answer: as with a no. In Full
+ *                                  access it is kept
  *     outside program, no chat  -> keep it, and say so in the call's result
  *     run that has ended        -> the same, in a short run of the same chat
  *     not clear, agent or user  -> the same words in the chat, but the file
@@ -96,8 +98,10 @@ export interface EndedRun {
 /** The agent a download belongs to. */
 interface DownloadOwner {
   id: string
-  /** False when it may just as well be the user's. */
+  /** False when the user had any part in the page it came from. */
   sure: boolean
+  /** The agent itself followed the link to it, in whatever page. */
+  isDirect?: boolean
 }
 
 /** Overridable in tests only. */
@@ -144,6 +148,8 @@ export class RiskyDownloads {
   private readonly harmless = new Map<string, Promise<void>>()
   /** The last run of each agent that has none now. */
   private readonly ended = new Map<string, EndedRun>()
+  /** The mode each deleted chat was in. */
+  private readonly gone = new Map<string, ChatAccessMode>()
   /** What the user has said in the run each agent is in. */
   private readonly answers = new Map<
     string,
@@ -187,6 +193,7 @@ export class RiskyDownloads {
    */
   runEnded(ownerId: string, run: EndedRun): void {
     this.answers.delete(ownerId)
+    void this.deps.session.downloadCauses.agentEnded?.(ownerId)
     this.ended.set(ownerId, run)
     setTimeout(() => {
       if (this.ended.get(ownerId) === run) this.ended.delete(ownerId)
@@ -194,9 +201,15 @@ export class RiskyDownloads {
   }
 
   /** The chat is gone, and with it the questions a restart had cut off. */
-  async forget(conversationId: string, ownerId: string): Promise<void> {
+  async forget(
+    conversationId: string,
+    ownerId: string,
+    mode: ChatAccessMode,
+  ): Promise<void> {
+    this.gone.set(ownerId, mode)
     this.ended.delete(ownerId)
     this.answers.delete(ownerId)
+    await this.deps.session.downloadCauses.agentEnded?.(ownerId, true)
     for (const question of this.questions.cutOff()) {
       if (question.conversationId === conversationId) await this.drop(question)
     }
@@ -315,7 +328,11 @@ export class RiskyDownloads {
     const cause = await this.deps.session.downloadCauses.causeOf(record.guid)
     return cause.by === 'user'
       ? undefined
-      : { id: cause.agentId, sure: cause.by === 'agent' }
+      : {
+          id: cause.agentId,
+          sure: cause.by === 'agent',
+          isDirect: cause.by === 'unclear' && cause.agentDid === 'direct',
+        }
   }
 
   private passHarmless(
@@ -323,7 +340,7 @@ export class RiskyDownloads {
     owner: Promise<DownloadOwner | undefined>,
   ): void {
     const passed = owner.then((found) => {
-      if (found?.sure) record.agentId = found.id
+      if (found?.sure || found?.isDirect) record.agentId = found.id
       this.harmless.delete(record.guid)
     })
     this.harmless.set(record.guid, passed)
@@ -365,8 +382,11 @@ export class RiskyDownloads {
   ): Promise<Verdict | undefined> {
     const run = this.deps.runOf(owner.id)
     if (run) return await this.decideIn(run, record, owner)
+    if (this.gone.has(owner.id)) return await this.decideGone(record, owner)
     const ended = await this.endOf(owner.id)
-    if (this.deps.runOf(owner.id)) return await this.decide(record, owner)
+    if (this.deps.runOf(owner.id) || this.gone.has(owner.id)) {
+      return await this.decide(record, owner)
+    }
     return ended && (await this.decideLate(record, owner, ended))
   }
 
@@ -375,9 +395,20 @@ export class RiskyDownloads {
     const deadline = Date.now() + lateDownloads.stopMs
     while (!this.ended.has(ownerId) && Date.now() < deadline) {
       await Bun.sleep(50)
-      if (this.deps.runOf(ownerId)) break
+      if (this.deps.runOf(ownerId) || this.gone.has(ownerId)) break
     }
     return this.ended.get(ownerId)
+  }
+
+  /** The chat is deleted, so nobody can be asked or told any more. */
+  private async decideGone(
+    record: DownloadRecord,
+    owner: DownloadOwner,
+  ): Promise<undefined> {
+    if (!owner.sure) return undefined
+    if (this.gone.get(owner.id) === 'full') await this.keep(record, owner)
+    else await this.deps.tracker.discard(record.guid)
+    return undefined
   }
 
   /** The run is over: in a short run of the same chat. */
@@ -403,8 +434,8 @@ export class RiskyDownloads {
       }
     })
     if (begun) return verdict
-    // The user may have gone on with the chat just now.
-    if (!reopened && this.deps.runOf(owner.id)) {
+    // The user may have gone on with the chat just now, or deleted it.
+    if (!reopened && (this.deps.runOf(owner.id) || this.gone.has(owner.id))) {
       return await this.decide(record, owner)
     }
     if (ended.accessMode() === 'full') return undefined

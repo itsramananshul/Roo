@@ -2,6 +2,7 @@ import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ExclusiveLaneBusyError } from '@roo/browser-core/core/exclusive-lane'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { Cause } from '@roo/browser-core/core/tab-journal'
 import { z } from 'zod/v4'
 import { getToolOutputDir } from '../tool-output-dir'
 import { boundedByBudget, startCallBudget } from './call-budget'
@@ -76,8 +77,7 @@ export const download = defineTool({
       }
       const causes = (ctx.session as Partial<BrowserSession>).downloadCauses
       const cause = await causes?.causeOf(record.guid)
-      if (cause && cause.by !== 'agent') return false
-      if (cause && ctx.caller && cause.agentId !== ctx.caller.id) return false
+      if (cause && !isLikelyOf(cause, ctx.caller?.id)) return false
       own ??= record
       return own === record
     }
@@ -214,4 +214,11 @@ async function isFromPage(
     if (tabs.length > 0) return tabs.includes(tabId)
   }
   return true
+}
+
+/** This agent's, or most likely: also from a page the user has opened. */
+function isLikelyOf(cause: Cause, agentId: string | undefined): boolean {
+  if (cause.by === 'user') return false
+  if (agentId !== undefined && cause.agentId !== agentId) return false
+  return cause.by === 'agent' || cause.agentDid !== undefined
 }

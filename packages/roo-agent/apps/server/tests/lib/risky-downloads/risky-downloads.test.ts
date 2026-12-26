@@ -40,6 +40,8 @@ const BY_OTHER_AGENT: Cause = { by: 'agent', agentId: OTHER_AGENT }
 const BY_OUTSIDE: Cause = { by: 'agent', agentId: OUTSIDE }
 const BY_USER: Cause = { by: 'user' }
 const UNCLEAR: Cause = { by: 'unclear', agentId: AGENT }
+/** The agent followed the link, in a page the user had a part in. */
+const DIRECT: Cause = { ...UNCLEAR, agentDid: 'direct' }
 const TASK_WARNING =
   '**Be careful:** `setup.exe` may be harmful. Roo is downloading it because this task runs with Full access. Only open it if you trust where it came from.'
 
@@ -78,8 +80,15 @@ function setup(options: Partial<DownloadRun> = {}) {
     },
   } as never)
   const causes = new Map<string, Cause>()
+  /** The agents the browser side was told have ended, or are gone. */
+  const ended: [string, boolean][] = []
   const session = {
-    downloadCauses: { causeOf: async (guid: string) => causes.get(guid) },
+    downloadCauses: {
+      causeOf: async (guid: string) => causes.get(guid),
+      agentEnded: async (agentId: string, isGone = false) => {
+        ended.push([agentId, isGone])
+      },
+    },
   } as unknown as BrowserSession
 
   const broker = new AskUserBroker()
@@ -185,6 +194,7 @@ function setup(options: Partial<DownloadRun> = {}) {
     asked,
     broker,
     cancelled,
+    ended,
     endRun,
     guard,
     kept,
@@ -517,6 +527,8 @@ describe("a file as the agent's own", () => {
       [BY_USER, 'his.exe', undefined, false],
       [UNCLEAR, 'unclear.png', undefined, false],
       [UNCLEAR, 'unclear.exe', true, false],
+      [DIRECT, 'linked.png', undefined, true],
+      [DIRECT, 'linked.exe', false, false],
     ]
     for (const [cause, name, approved, own] of cases) {
       const t = setup()
@@ -652,6 +664,35 @@ describe('a download that starts after the run has ended', () => {
       expect(existsSync(file.path)).toBe(accessMode === 'full')
     }
   })
+})
+
+describe('a download that starts after the chat was deleted', () => {
+  for (const [accessMode, cause, stays] of [
+    ['auto', BY_AGENT, false],
+    ['manual', BY_AGENT, false],
+    ['full', BY_AGENT, true],
+    ['auto', UNCLEAR, true],
+    ['manual', DIRECT, true],
+    ['full', UNCLEAR, true],
+  ] as const) {
+    const what = `${cause === BY_AGENT ? "the agent's" : 'unclear'} in ${accessMode}`
+    it(`${what}: ${stays ? 'stays' : 'is not kept'}, without a question`, async () => {
+      for (const deletedFirst of [true, false]) {
+        const t = setup({ accessMode })
+        // The download may begin in the middle of the deletion too.
+        t.live.delete(AGENT)
+        const early = deletedFirst ? undefined : t.start('late.exe', cause)
+        await t.guard.forget('c1', AGENT, accessMode)
+        const file = early ?? t.start('late.exe', cause)
+        file.finish()
+        await Bun.sleep(150)
+        expect(existsSync(file.path)).toBe(stays)
+        expect(t.asked).toEqual([])
+        expect(t.told).toEqual([])
+        expect(t.ended).toEqual([[AGENT, true]])
+      }
+    })
+  }
 })
 
 describe('a question that a restart cuts off', () => {

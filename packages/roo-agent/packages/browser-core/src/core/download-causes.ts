@@ -3,7 +3,13 @@ import { actingForNobody } from './actor'
 import type { AgentCommand, CdpConnection, SessionId } from './connection'
 import { type PageReport, PageReports } from './page-reports'
 import type { PageManager } from './pages'
-import { type Cause, type InputKind, TabJournal } from './tab-journal'
+import {
+  type Cause,
+  type InputKind,
+  type NavigationKind,
+  type Opening,
+  TabJournal,
+} from './tab-journal'
 
 /** Overridable in tests only. */
 export const causeTiming = {
@@ -18,6 +24,10 @@ export const causeTiming = {
    * still be its own. As long as an idle claim on a tab lasts.
    */
   forgetMs: 30 * 60_000,
+  /** How long the page script stays after the last agent there has ended. */
+  reportMs: 2 * 60_000,
+  /** The most a look into the page may take before it is given up. */
+  lookMs: 500,
 }
 
 /** A new tab is announced this soon after the page asked for it. */
@@ -33,8 +43,15 @@ const OPENS_TAB =
 
 interface WatchedTab {
   journal: TabJournal
-  /** How to end the reports, by the session they come from. */
-  sessions: Map<SessionId, () => void>
+  /** The tab whose page opened this one. */
+  openerId?: string
+  /** The sessions its events come from, with how to end the page's reports. */
+  sessions: Map<SessionId, () => Promise<void>>
+  /** False once the page script has been taken away on purpose. */
+  isReporting: boolean
+  /** How often the script was taken away; one still on its way in goes too. */
+  ends: number
+  endTimer?: ReturnType<typeof setTimeout>
   watching?: Promise<void>
   /** Set while nothing is reported although it should be. */
   regainSight?: () => void
@@ -50,7 +67,7 @@ interface OpenedTab {
   openerId: string
   url: string
   at: number
-  cause: Cause
+  opening: Opening
 }
 
 interface Target {
@@ -60,13 +77,65 @@ interface Target {
   openerId?: string
 }
 
-/** What an agent's script may send without changing anything in a page. */
-const ONLY_READS =
-  /^(Accessibility|Audits|DOMSnapshot|IO|Log|Memory|Performance|Profiler|SystemInfo|Tracing)\.|\.(enable|disable|get|describe|query|capture|resolve|request|release|discard|collect|push|print|search|stopLoading|addBinding|removeBinding|setAutoAttach|bringToFront)/
+/**
+ * The commands that count as doing something in a page. Everything else only
+ * looks, or changes nothing a page can notice, such as reading, pictures,
+ * switching a domain on, moving the mouse and scrolling.
+ */
+const ACTS = commands({
+  Input:
+    'dispatchDragEvent dispatchKeyEvent dispatchMouseEvent dispatchTouchEvent emulateTouchFromMouseEvent imeSetComposition insertText synthesizeTapGesture',
+  Page: 'navigate reload navigateToHistoryEntry handleJavaScriptDialog setDocumentContent',
+  DOM: 'setFileInputFiles',
+  WebMCP: 'invokeTool',
+})
 
-/** What changes a page whoever sends it. */
-const ACTS =
-  /^(Input|WebMCP)\.|^Page\.(handleJavaScriptDialog|setDocumentContent)$|^DOM\.setFileInputFiles$/
+/**
+ * These only count in the agent's own script, and in a tool that works on an
+ * element (Actor.acting): Roo sends some of them to read a page.
+ */
+const ACTS_IN_SCRIPTS = commands({
+  Runtime: 'evaluate callFunctionOn runScript',
+  Debugger:
+    'evaluateOnCallFrame restartFrame setBreakpoint setBreakpointByUrl setBreakpointOnFunctionCall setReturnValue setScriptSource setVariableValue',
+  DOM: 'copyTo focus forceShowInterest forceShowPopover moveTo redo removeAttribute removeNode setAttributeValue setAttributesAsText setNodeName setNodeValue setOuterHTML undo',
+  DOMStorage: 'clear removeDOMStorageItem setDOMStorageItem',
+  Page: 'addScriptToEvaluateOnLoad addScriptToEvaluateOnNewDocument',
+  Fetch:
+    'continueRequest continueResponse continueWithAuth failRequest fulfillRequest',
+  ServiceWorker:
+    'deliverPushMessage dispatchPeriodicSyncEvent dispatchSyncEvent skipWaiting startWorker updateRegistration',
+  Autofill: 'trigger',
+  Passwords: 'fillCredential',
+  Payments: 'fillCard',
+  FedCm: 'clickDialogButton openUrl selectAccount',
+  Emulation: 'setVirtualTimePolicy',
+})
+
+/** The same, but not in any one tab. */
+const ACTS_ELSEWHERE = commands({
+  Extensions: 'loadUnpacked setStorageItems triggerAction',
+  PWA: 'install launch launchFilesInApp openCurrentPageInApp',
+})
+
+/** A script left behind for the later pages of a tab. */
+const STAYS = commands({
+  Page: 'addScriptToEvaluateOnLoad addScriptToEvaluateOnNewDocument',
+})
+
+/**
+ * Gives a page the browser's own controls. Nobody could tell any more who a
+ * download comes from, and the page could open Roo's and local pages.
+ */
+const HANDS_OVER_CONTROL = 'Target.exposeDevToolsProtocol'
+
+function commands(domains: Record<string, string>): ReadonlySet<string> {
+  return new Set(
+    Object.entries(domains).flatMap(([domain, names]) =>
+      names.split(' ').map((name) => `${domain}.${name}`),
+    ),
+  )
+}
 
 /**
  * Finds out who caused each download the browser begins: an agent, or the
@@ -74,6 +143,9 @@ const ACTS =
  * in. From an agent's first action in a tab on, everything that happens there
  * is written down (TabJournal). In tabs no agent has touched, and in those
  * where the last time is long ago, every download is the user's.
+ *
+ * The script that reports his clicks is only in a page while an agent works
+ * in it and for a short time after: see endReports.
  */
 export class DownloadCauses {
   private readonly reports: PageReports
@@ -87,6 +159,9 @@ export class DownloadCauses {
   private opening = 0
   private elsewhere: { agentId: string; at: number } | undefined
   private epoch: number
+
+  /** Agents whose chat is deleted. */
+  private readonly gone = new Set<string>()
 
   /** Whether an agent is at work now; what it did then stays its own. */
   isWorking: (agentId: string) => boolean = () => false
@@ -136,10 +211,11 @@ export class DownloadCauses {
     })
     this.onPageEvent(
       'Page.frameRequestedNavigation',
-      ({ frameId, url, disposition }, targetId, { journal }) => {
+      ({ frameId, url, disposition, reason }, targetId, { journal }) => {
         this.noteFrame(frameId, targetId)
         if (disposition === 'currentTab' || disposition === 'download') {
-          journal.requested({ via: 'browser', url, frameId })
+          const direct = /^(anchorClick|formSubmission)/.test(reason)
+          journal.requested({ via: 'browser', url, frameId, direct })
         } else {
           this.noteOpened(targetId, url, journal)
         }
@@ -153,13 +229,18 @@ export class DownloadCauses {
       ({ frameId, url, navigationType }, targetId, { journal }) => {
         this.noteFrame(frameId, targetId)
         if (/samedocument/i.test(navigationType)) return
-        const isHistory = /history|restore/i.test(navigationType)
-        journal.navigationStarted(url, frameId, isHistory)
+        const kind: NavigationKind = /history|restore/i.test(navigationType)
+          ? 'history'
+          : /reload/i.test(navigationType)
+            ? 'reload'
+            : 'other'
+        journal.navigationStarted(url, frameId, kind)
       },
     )
     this.onPageEvent('Page.frameNavigated', ({ frame }, targetId, tab) => {
       this.noteFrame(frame.id, targetId)
       tab.journal.committed(frame.id)
+      if (frame.id === targetId) this.leaveHisPage(targetId, tab)
     })
   }
 
@@ -177,9 +258,8 @@ export class DownloadCauses {
       if (wait) await Bun.sleep(wait)
       const targetId = await this.tabOf(frameId)
       const tab = targetId === undefined ? undefined : this.tabs.get(targetId)
-      if (tab) {
-        const watched = frameId === targetId || this.frames.has(frameId)
-        return tab.journal.causeOfDownload({ url, frameId, at, watched })
+      if (tab && targetId !== undefined) {
+        return await this.causeIn(targetId, tab, { url, frameId, at })
       }
       // A tab an agent opens on a file downloads it before anyone is told
       // which tab that is.
@@ -189,6 +269,52 @@ export class DownloadCauses {
     return elsewhere && at - elsewhere.at <= ELSEWHERE_MS
       ? { by: 'unclear', agentId: elsewhere.agentId }
       : USER
+  }
+
+  private async causeIn(
+    targetId: string,
+    tab: WatchedTab,
+    download: { url: string; frameId: string; at: number },
+  ): Promise<Cause> {
+    const { journal } = tab
+    const { frameId } = download
+    if (!tab.isReporting) await this.lookOnce(targetId, tab)
+    const watched = frameId === targetId || this.frames.has(frameId)
+    const { cause, onlyFor } = journal.causeOfDownload({ ...download, watched })
+    if (onlyFor?.kind === 'click') {
+      const reached = await inTime(
+        this.reports.didClickReachAnything(onlyFor.document),
+      )
+      const agentId = [...journal.lastActs().keys()].at(-1)
+      if (!reached && agentId) return { by: 'unclear', agentId }
+    }
+    if (cause.by === 'agent' && this.isHisPopupOpen(targetId)) {
+      return { ...cause, by: 'unclear' }
+    }
+    return cause
+  }
+
+  /**
+   * Nobody can be asked any more once the chat is deleted, and the page
+   * script is gone as well. The browser itself still knows whether anybody
+   * has ever clicked or typed in the page; if not, he had no part in it.
+   */
+  private async lookOnce(targetId: string, { journal, sessions }: WatchedTab) {
+    const agents = [...journal.lastActs().keys()]
+    if (!agents.every((id) => this.gone.has(id))) return
+    const [sessionId] = sessions.keys()
+    if (sessionId === undefined) return
+    const used = await inTime(
+      actingForNobody(() => this.reports.wasUsed(sessionId, targetId)),
+    )
+    journal.reportsBegin(used !== false)
+  }
+
+  /** A window the page has opened can start downloads in the page. */
+  private isHisPopupOpen(targetId: string): boolean {
+    return [...this.tabs.values()].some(
+      ({ openerId, journal }) => openerId === targetId && journal.hasHisPart(),
+    )
   }
 
   private async tabOf(frameId: string): Promise<string | undefined> {
@@ -202,6 +328,13 @@ export class DownloadCauses {
 
   private onCommand(command: AgentCommand): Promise<void> | undefined {
     const { method, actor, sessionId } = command
+    if (
+      method === HANDS_OVER_CONTROL ||
+      (method === 'Target.sendMessageToTarget' &&
+        JSON.stringify(command.params()).includes(HANDS_OVER_CONTROL))
+    ) {
+      throw new Error(`${HANDS_OVER_CONTROL} is not available to agents.`)
+    }
     if (OPENS_TAB.test(method)) {
       void this.noteCreated(command)
       return undefined
@@ -213,11 +346,10 @@ export class DownloadCauses {
       }
       return this.act(command, targetId ?? this.known.get(to ?? '')?.targetId)
     }
+    if (ACTS_ELSEWHERE.has(method)) return this.actInUnknown(command, undefined)
     if (sessionId === undefined) return undefined
     const acts =
-      ACTS.test(method) ||
-      isNavigation(method) ||
-      (actor.acting && !ONLY_READS.test(method))
+      ACTS.has(method) || (actor.acting && ACTS_IN_SCRIPTS.has(method))
     if (!acts || isMove(command)) return undefined
     return this.act(command, this.known.get(sessionId)?.targetId, sessionId)
   }
@@ -233,7 +365,8 @@ export class DownloadCauses {
     if (!pageId || (!page && !this.tabs.has(pageId))) {
       return this.actInUnknown(command, pageId)
     }
-    const tab = this.tabs.get(pageId) ?? this.addTab(pageId, USER)
+    const tab = this.tabs.get(pageId) ?? this.addTab(pageId, { cause: USER })
+    this.endReportsLater(pageId, tab)
     if (tab.sessions.size > 0 && !tab.watching && !tab.regainSight) {
       this.write(command, tab, pageId)
       return undefined
@@ -260,7 +393,7 @@ export class DownloadCauses {
       const page = await this.pageOfFrame(targetId).catch(() => undefined)
       const pageId = page?.targetId ?? targetId
       if (!this.pages.getInfoByTarget(pageId)) return note()
-      const tab = this.tabs.get(pageId) ?? this.addTab(pageId, USER)
+      const tab = this.tabs.get(pageId) ?? this.addTab(pageId, { cause: USER })
       await this.watched(pageId, tab)
       this.write(command, tab, pageId)
     })
@@ -275,7 +408,13 @@ export class DownloadCauses {
     if (isNavigation(method)) {
       const { url, frameId } = params() as { url?: string; frameId?: string }
       const own = this.known.get(sessionId ?? '')?.targetId
-      journal.agentNavigates(actor.id, frameId ?? own ?? pageId, url)
+      const kind = {
+        'Page.reload': 'reload' as const,
+        'Page.navigateToHistoryEntry': 'history' as const,
+      }[method]
+      journal.agentNavigates(actor.id, frameId ?? own ?? pageId, url, kind)
+    } else if (STAYS.has(method)) {
+      journal.agentStays(actor.id)
     } else {
       const input = method.startsWith('Input.') ? inputOf(method, params()) : []
       for (const { kind, point } of input) {
@@ -289,7 +428,11 @@ export class DownloadCauses {
     answer.then(done, done)
   }
 
-  private async noteCreated({ actor, answer }: AgentCommand): Promise<void> {
+  private async noteCreated({
+    actor,
+    answer,
+    params,
+  }: AgentCommand): Promise<void> {
     this.opening++
     try {
       const { targetId, tab, window } = (await answer) as {
@@ -307,7 +450,10 @@ export class DownloadCauses {
           : []
       for (const id of targets) {
         if (this.tabs.has(id)) continue
-        const added = this.addTab(id, { by: 'agent', agentId: actor.id })
+        const { url } = params() as { url?: string }
+        const cause: Cause = { by: 'agent', agentId: actor.id }
+        const added = this.addTab(id, { cause, url })
+        this.endReportsLater(id, added)
         void this.watched(id, added)
       }
     } catch {
@@ -319,8 +465,12 @@ export class DownloadCauses {
 
   /** A page opens a tab or a window; its number comes separately. */
   private noteOpened(openerId: string, url: string, journal: TabJournal): void {
-    const cause = journal.requested({ via: 'open', url })
-    this.opened.push({ openerId, url, at: Date.now(), cause })
+    this.opened.push({
+      openerId,
+      url,
+      at: Date.now(),
+      opening: journal.opens(url),
+    })
   }
 
   private onTab({ targetId, type, url, openerId }: Target): void {
@@ -336,17 +486,22 @@ export class DownloadCauses {
         : undefined)
     if (asked) this.opened.splice(this.opened.indexOf(asked), 1)
     const opener = openerId === undefined ? undefined : this.tabs.get(openerId)
-    const cause = asked?.cause ?? opener?.journal.causeNow()
-    if (!cause) return
-    const tab = this.addTab(targetId, cause)
+    const opening = asked?.opening ?? opener?.journal.opens(url)
+    if (!opening) return
+    const tab = this.addTab(targetId, opening)
+    tab.openerId = asked?.openerId ?? openerId
     // The user's own tab need not be watched before an agent works in it.
-    if (cause.by !== 'user') void this.watched(targetId, tab)
+    if (opening.cause.by === 'user') return
+    this.endReportsLater(targetId, tab)
+    void this.watched(targetId, tab)
   }
 
-  private addTab(targetId: string, cause: Cause): WatchedTab {
-    const tab = {
-      journal: new TabJournal(targetId, cause),
+  private addTab(targetId: string, opening: Opening): WatchedTab {
+    const tab: WatchedTab = {
+      journal: new TabJournal(targetId, opening),
       sessions: new Map(),
+      isReporting: true,
+      ends: 0,
     }
     this.tabs.set(targetId, tab)
     this.frames.set(targetId, targetId)
@@ -369,6 +524,7 @@ export class DownloadCauses {
   private async watch(targetId: string, tab: WatchedTab): Promise<void> {
     const find = async () =>
       (await this.pages.list()).find((info) => info.targetId === targetId)
+    const { ends } = tab
     try {
       const page = this.pages.getInfoByTarget(targetId) ?? (await find())
       if (!page) return
@@ -377,9 +533,11 @@ export class DownloadCauses {
         .filter(([, { parent }]) => parent === sessionId)
         .map(([id]) => id)
       await Promise.all(
-        [sessionId, ...frames].map((id) => this.report(id, tab)),
+        [sessionId, ...frames].map((id) => this.report(id, tab, ends)),
       )
       if (!tab.sessions.has(sessionId)) throw new Error('No reports')
+      if (tab.ends !== ends) return
+      tab.isReporting = true
       tab.regainSight?.()
       tab.regainSight = undefined
     } catch {
@@ -390,14 +548,89 @@ export class DownloadCauses {
     }
   }
 
-  private async report(sessionId: SessionId, tab: WatchedTab): Promise<void> {
-    if (tab.sessions.has(sessionId)) return
-    tab.sessions.set(sessionId, () => {})
+  private async report(
+    sessionId: SessionId,
+    tab: WatchedTab,
+    ends = tab.ends,
+  ): Promise<void> {
+    if (tab.isReporting && tab.sessions.has(sessionId)) return
+    tab.sessions.set(sessionId, NOTHING_TO_END)
+    if (tab.ends !== ends) return
     try {
-      tab.sessions.set(sessionId, await this.reports.start(sessionId))
+      const end = await this.reports.start(sessionId)
+      if (tab.ends === ends) tab.sessions.set(sessionId, end)
+      else await end()
     } catch {
       tab.sessions.delete(sessionId)
+      // A frame that is still there, and nobody knows what he does in it.
+      if (this.known.get(sessionId)?.parent !== undefined) {
+        tab.journal.reportsBegin(true)
+      }
     }
+  }
+
+  /**
+   * An agent's run is over, or its chat deleted (`isGone`): then the script
+   * leaves its pages at once.
+   */
+  async agentEnded(agentId: string, isGone = false): Promise<void> {
+    if (isGone) this.gone.add(agentId)
+    const ends: Promise<void>[] = []
+    for (const [targetId, tab] of this.tabs) {
+      const agents = [...tab.journal.lastActs().keys()]
+      if (!agents.includes(agentId)) continue
+      if (isGone && !agents.some((id) => this.isWorking(id))) {
+        ends.push(this.endReports(tab))
+      } else {
+        this.endReportsLater(targetId, tab)
+      }
+    }
+    await Promise.all(ends)
+  }
+
+  /** Roo's server stops: nothing of it stays in any page. */
+  async stop(): Promise<void> {
+    const ends = [...this.tabs.values()].map((tab) => this.endReports(tab))
+    await inTime(Promise.all(ends))
+  }
+
+  private endReportsLater(targetId: string, tab: WatchedTab): void {
+    clearTimeout(tab.endTimer)
+    tab.endTimer = setTimeout(() => {
+      if (this.tabs.get(targetId) !== tab) return
+      const agents = [...tab.journal.lastActs().keys()]
+      // Still at work: the end of its run sets the next timer.
+      if (agents.some((id) => this.isWorking(id))) return
+      void this.endReports(tab)
+    }, causeTiming.reportMs)
+    tab.endTimer.unref?.()
+  }
+
+  /** He has opened another page himself, where no agent has done anything. */
+  private leaveHisPage(targetId: string, tab: WatchedTab): void {
+    setTimeout(() => {
+      if (this.tabs.get(targetId) === tab && tab.journal.isOnlyHis()) {
+        void this.endReports(tab)
+      }
+    }, causeTiming.settleMs)
+  }
+
+  /**
+   * Takes the script and its listeners out of the page and all its frames.
+   * What agents did there stays known, but from now on he may have done
+   * something too.
+   */
+  private async endReports(tab: WatchedTab): Promise<void> {
+    clearTimeout(tab.endTimer)
+    tab.ends++
+    if (tab.watching) await inTime(tab.watching)
+    if (!tab.isReporting) return
+    tab.isReporting = false
+    tab.regainSight ??= tab.journal.loseSight(true)
+    // Events of the browser itself go on; they hold no clicks.
+    const ends = [...tab.sessions.values()]
+    for (const id of tab.sessions.keys()) tab.sessions.set(id, NOTHING_TO_END)
+    await actingForNobody(() => Promise.all(ends.map((end) => end())))
   }
 
   private onReport(
@@ -409,14 +642,14 @@ export class DownloadCauses {
     if (!tab) return
     const { journal } = tab
     if (report.type === 'ready') {
-      if (report.used) journal.usedBefore()
+      if (report.main || report.used) journal.reportsBegin(report.used)
     } else if (report.type === 'navigate') {
       const { url, at, direct, save } = report
       journal.requested({ via: 'page', url, at, document, direct, save })
     } else {
-      const { type: kind, at, x, y, link } = report
+      const { type: kind, at, x, y, link, onControl } = report
       const point = x === undefined || y === undefined ? undefined : { x, y }
-      journal.inputSeen({ kind, at, document, point, link })
+      journal.inputSeen({ kind, at, document, point, link, onControl })
     }
   }
 
@@ -430,7 +663,9 @@ export class DownloadCauses {
     const tab = pageId === undefined ? undefined : this.tabs.get(pageId)
     if (pageId === undefined || !tab?.sessions.has(parent)) return
     this.noteFrame(targetInfo.targetId, pageId)
-    void actingForNobody(() => this.report(sessionId, tab))
+    if (!tab.isReporting && !tab.watching) {
+      tab.sessions.set(sessionId, NOTHING_TO_END)
+    } else void actingForNobody(() => this.report(sessionId, tab))
   }
 
   private onDetached(sessionId: SessionId): void {
@@ -453,13 +688,16 @@ export class DownloadCauses {
   private forgetIdle(): void {
     this.checkConnection()
     const now = Date.now()
-    for (const [targetId, { journal, sessions }] of this.tabs) {
+    for (const [targetId, tab] of this.tabs) {
+      const { journal, sessions, endTimer } = tab
       const atWork = [...journal.lastActs()].some(
         ([agentId, at]) =>
           now - at <= causeTiming.forgetMs || this.isWorking(agentId),
       )
       if (atWork) continue
-      for (const stop of sessions.values()) stop()
+      clearTimeout(endTimer)
+      tab.ends++
+      for (const end of sessions.values()) void end()
       this.tabs.delete(targetId)
       for (const [frameId, page] of this.frames) {
         if (page === targetId) this.frames.delete(frameId)
@@ -514,6 +752,14 @@ export class DownloadCauses {
 }
 
 const USER: Cause = { by: 'user' }
+
+const NOTHING_TO_END = async () => {}
+
+/** Undefined when it takes too long or fails, as in a page that is busy. */
+async function inTime<T>(work: Promise<T>): Promise<T | undefined> {
+  const late = Bun.sleep(causeTiming.lookMs).then(() => undefined)
+  return await Promise.race([work.catch(() => undefined), late])
+}
 
 function isNavigation(method: string): boolean {
   return /^Page\.(navigate|reload|navigateToHistoryEntry)$/.test(method)
