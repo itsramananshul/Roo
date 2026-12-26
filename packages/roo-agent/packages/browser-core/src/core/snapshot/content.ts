@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import type { AXNode } from './ax-types'
 import type { RefPlace } from './refs'
 import { ROOT_ROLES } from './roles'
+import { formatStates } from './states'
 
 /** A frame as it was read: its accessibility tree and its markup. */
 export interface FrameContent {
@@ -46,14 +47,14 @@ export function nodeAtPlace(
 /**
  * It takes both halves. The accessibility tree leaves out what may be the only
  * difference between two rows (a background picture, an image without a text, a
- * title or id), and the markup leaves out what was typed or ticked.
+ * title or id), and the markup leaves out what was typed, ticked or selected.
+ * So every state the snapshot prints counts.
  */
 function digestOf(nodes: AXNode[], markup: string): string {
   const hash = createHash('sha256').update(markup)
   for (const node of nodes) {
-    const checked = node.properties?.find((each) => each.name === 'checked')
     hash.update(
-      `\n${JSON.stringify([node.role?.value, node.name?.value, node.value?.value, checked?.value.value])}`,
+      `\n${JSON.stringify([node.role?.value, node.name?.value, node.value?.value, formatStates(node)])}`,
     )
   }
   return hash.digest('hex')
