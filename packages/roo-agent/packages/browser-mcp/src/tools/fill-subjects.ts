@@ -267,6 +267,12 @@ function asksFor(
   // "Father of two" is somebody who fills in the form.
   if (/^ of (?:two|three|four|five|six|\d)\b/.test(after)) return false
   if (!asked) return true
+  // "Applicant / agent name": either of them fills in the form.
+  if (
+    asked.concept &&
+    /(?<!\b(?:co|joint|second|2nd) )\bapplicants? (?:or|and) $/.test(before)
+  )
+    return false
   const first = ` ${before}`.indexOf(` ${asked.phrase} `)
   if (first < 0) {
     // The person comes first. "If you are a parent, your name" is no parent's.
@@ -294,7 +300,9 @@ function asksFor(
     /^ (?:will|can|may|would|should|must|is|are|has|have)\b(?! be (?:reached|contacted))/.test(
       after,
     ) ||
-    /^ (?:use|calls?|purposes?|situations?|reasons?|only)\b/.test(after)
+    /^ (?:uses?|calls?|knows?|records?|purposes?|situations?|reasons?|only)\b/.test(
+      after,
+    )
   )
     return false
   if (/^(?:in|on)?$/.test(between)) return true
@@ -457,6 +465,26 @@ export function overlaps(a: Subject, b: Subject): boolean {
 /** Roles that any person can have, so a label naming the person is closer. */
 const ROLES = ['parent', 'emergency', 'kin', 'relative', 'dependant']
 
+const EXPERT =
+  '(?:agents?|doctors?|physicians?|dentists?|teachers?|lawyers?|attorneys?|solicitors?|accountants?)'
+/**
+ * Headings that mention a role but ask the person filling the form: "Become
+ * a partner", "Find an agent", "Pet insurance", "Your manager will see this".
+ */
+const MENTIONS_ROLE = new RegExp(
+  [
+    `^(?:become|be|(?:join|register|apply|sign up|work)(?: us)? as) (?:[a-z]+ ){0,3}?${ROLE.source}`,
+    `^(?:find|ask|hire|meet|message|(?:talk|speak) (?:to|with)) (?:(?:an?|the|our|one of our) )?(?:(?!your|my)[a-z]+ )?${EXPERT}\\b`,
+    '^(?:pets?|dogs?|kids?) (?:insurance|clubs?)\\b',
+    `${ROLE.source} (?:will|can|may) (?:see|read|review|check) (?:this|it|your|the)\\b`,
+  ].join('|'),
+)
+const NOBODY: About = { people: [], things: [], bare: false }
+
+/** Whom a section is about, by its heading. */
+const headingAbout = (heading: string): About =>
+  MENTIONS_ROLE.test(subjectText(heading)) ? NOBODY : aboutOf(heading)
+
 interface FieldTexts {
   label: string
   name: string
@@ -491,7 +519,7 @@ export function fieldAbout(field: FieldTexts): FieldAbout {
   // "Your name" in a box called "parent_name": the parent fills the form.
   const mine = /^\s*(?:your|my)\s/i.test(field.label)
   const own = label.people.length > 0 || mine ? label : code
-  const section = aboutOf(field.section)
+  const section = headingAbout(field.section)
   const asked = conceptFromText(field.label)?.concept
   const people = [...(own?.people ?? [])]
   for (const subject of section.people) {

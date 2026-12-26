@@ -962,6 +962,9 @@ Prof Barbara Liskov, phone +1 555 000 2222`
       ['Phone number (incl. GPS)', own.phone],
       ["Phone number (or your partner's)", own.phone],
       ['If you are a parent, your name', own.name],
+      ['Applicant / agent name', own.name],
+      ['Name your teacher uses', own.name],
+      ["Name for your doctor's records", own.name],
     ]) {
       const fields = [{ label }]
       expect([label, ...filled(fields, all)]).toEqual([label, value])
@@ -1004,6 +1007,46 @@ Prof Barbara Liskov, phone +1 555 000 2222`
         all,
       ),
     ).toEqual([own.name, own.email, 'bob@x.dev'])
+  })
+
+  it('are not made of a heading that only mentions a role', () => {
+    const fields = (section: string) =>
+      ['Name', 'Email', 'Phone'].map((label) => ({ label, section }))
+    for (const section of [
+      'Become a partner',
+      'Become a foster parent',
+      'Join as an agent',
+      'Find an agent',
+      'Find a local agent',
+      'Ask a doctor',
+      'Pet insurance',
+      'Kids club booking',
+      'Your manager will see this',
+    ]) {
+      expect([section, ...filled(fields(section), me)]).toEqual([
+        section,
+        'Ada Lovelace',
+        'ada@example.com',
+        me.phone,
+      ])
+    }
+    for (const section of [
+      'Emergency contact',
+      'Your emergency contact will be notified',
+      'About your child',
+      'Your manager',
+      'Agent',
+      'Information about your doctor',
+      'Pet',
+      'Register a child',
+    ]) {
+      expect([section, ...filled(fields(section), me)]).toEqual([
+        section,
+        undefined,
+        undefined,
+        undefined,
+      ])
+    }
   })
 
   it('do not take the currency NOK for the next of kin', () => {
