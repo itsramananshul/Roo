@@ -13,21 +13,37 @@ export interface BrowserOutputFileAccess {
   readonly paths: ReadonlySet<string>
   /** When each of them was made (epoch ms). */
   readonly madeAt: ReadonlyMap<string, number>
-  record(path: string): void
+  /**
+   * The addresses of what each of them was made from, if that was no website:
+   * files on this computer (file:) and Roo's own pages, by the calls that
+   * wrote it. A copy of the user's file is still the user's
+   * (apps/server/src/lib/page-access).
+   */
+  readonly madeFrom: ReadonlyMap<string, readonly ReadonlySet<string>[]>
+  record(path: string, madeFrom?: ReadonlySet<string>): void
 }
 
-const outputFileAccessStorage = new AsyncLocalStorage<BrowserOutputFileAccess>()
+interface OutputCall {
+  access: BrowserOutputFileAccess
+  /** What the call has read so far; its files share this set. */
+  sources: Set<string>
+}
+
+const outputCallStorage = new AsyncLocalStorage<OutputCall>()
 
 /** Creates per-agent access state for generated browser output files. */
 export function createBrowserOutputFileAccess(): BrowserOutputFileAccess {
   const paths = new Set<string>()
   const madeAt = new Map<string, number>()
+  const madeFrom = new Map<string, ReadonlySet<string>[]>()
   return {
     paths,
     madeAt,
-    record(path: string) {
+    madeFrom,
+    record(path: string, sources: ReadonlySet<string> = new Set()) {
       paths.add(path)
       madeAt.set(path, Date.now())
+      madeFrom.set(path, [...(madeFrom.get(path) ?? []), sources])
     },
   }
 }
@@ -38,7 +54,7 @@ export function withBrowserOutputFileAccess<T>(
   run: () => T,
 ): T {
   if (!access) return run()
-  return outputFileAccessStorage.run(access, run)
+  return outputCallStorage.run({ access, sources: new Set() }, run)
 }
 
 /**
@@ -49,12 +65,24 @@ export function withBrowserOutputFileAccess<T>(
 export function currentBrowserOutputFileAccess():
   | BrowserOutputFileAccess
   | undefined {
-  return outputFileAccessStorage.getStore()
+  return outputCallStorage.getStore()?.access
 }
 
 /** Allows the current agent to read a browser-generated output path later. */
 export function recordBrowserOutputFile(path: string): void {
-  outputFileAccessStorage.getStore()?.record(path)
+  const call = outputCallStorage.getStore()
+  call?.access.record(path, call.sources)
+}
+
+/** Stands for whatever a call read that nobody checked (Full access). */
+export const UNCHECKED_SOURCE = 'unchecked:'
+
+/**
+ * Notes that the running tool call reads `address`: a file: address or one of
+ * Roo's own pages. It counts for every file the call makes, earlier ones too.
+ */
+export function noteOutputSource(address: string): void {
+  outputCallStorage.getStore()?.sources.add(address)
 }
 
 function sanitizeSegment(value: string): string {

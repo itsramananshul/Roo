@@ -17,6 +17,7 @@ import {
   isStaleTargetFailure,
   recoverySnapshotText,
 } from './failure-recovery'
+import { noteOutputSource, UNCHECKED_SOURCE } from './output-file'
 import { GatedCall, type PageGate, PageGateRefusal } from './page-gate'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
 import {
@@ -714,7 +715,10 @@ async function runGated(
 ): Promise<ToolResult> {
   const midSolve = handoffBlocksCall(ctx.session, def.name, args)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
-  if (!ctx.pageGate) return await runTool(def, args, ctx)
+  if (!ctx.pageGate) {
+    noteOutputSource(UNCHECKED_SOURCE)
+    return await runTool(def, args, ctx)
+  }
 
   const gated = new GatedCall(ctx.pageGate, def, args, ctx)
   try {
