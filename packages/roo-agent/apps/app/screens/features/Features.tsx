@@ -208,11 +208,11 @@ const features: Feature[] = [
     tag: 'RECALL',
     title: 'Browsing recall',
     description:
-      'Ask about a page you saw last week. Off until you turn it on.',
+      'Ask about a page you saw last week. On unless you turn it off.',
     detailedDescription:
-      'With browsing memory on, Roo keeps a searchable record of pages you visit, for 7 to 365 days (90 by default), and the agent can search it to find "that article about…" by title, URL, time or content. It is off by default; remembered pages show up under Pages I\'ve seen, and you can delete everything at any time.',
+      'With browsing memory on, Roo keeps a searchable record of pages you visit, for 7 to 365 days (90 by default), and the agent can search it to find "that article about…" by title, URL, time or content. It is on by default; remembered pages show up under Pages I\'ve seen, and you can delete everything at any time.',
     highlights: [
-      'Off by default',
+      'On by default, one switch turns it off',
       'Keep 7 to 365 days of pages',
       'Search by content, title, URL or time',
       'Delete everything at any time',
