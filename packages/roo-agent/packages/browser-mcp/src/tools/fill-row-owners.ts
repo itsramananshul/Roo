@@ -633,6 +633,10 @@ function ownersOf(row: Row): Array<FactOwner | undefined> {
   })
 }
 
+/** "Office phone", which only a field with the same label asks for. */
+const isOfficeDetail = (label: string) =>
+  /^office\b/.test(normalizeLabel(label)) && companyDetail(conceptOf(label))
+
 /**
  * The cells of one row as facts, each with the person or thing it is about,
  * and what the row says about the rows below it.
@@ -654,6 +658,9 @@ export function ownedFacts(
     if (aboutOf(key).people.length > 0) return { key, value, other: true }
     const owner = owners[at]
     if (owner && isPersonName(key) && asksUnknownPerson(key))
+      return { key, value, other: true, sameLabel: true }
+    // The office may as well be the one that the form goes to.
+    if (!owner && isOfficeDetail(key) && !isWritersEmail(value, known))
       return { key, value, other: true, sameLabel: true }
     // "Social worker | bob@example.com" and "School | office@example.com".
     if (!owner?.has(concept) || owner.from === key)

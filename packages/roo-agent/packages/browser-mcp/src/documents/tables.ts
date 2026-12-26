@@ -155,6 +155,9 @@ export function layOutTables(
         if (table.rows.length === 0) table.rows.push([])
         table.rows.at(-1)?.push(table.cell)
       }
+    } else if (isEnd) {
+      // A piece of a page may have the cells without their table.
+      write(/^tr$/i.test(name) ? '\n' : '\t')
     }
   }
   write(toText(markup.slice(end), open.length > 0))
