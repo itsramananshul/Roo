@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'bun:test'
-import { noticeFromStatus, type UpdateStatus } from './updates'
+import {
+  installFailedSince,
+  noticeFromStatus,
+  type UpdateStatus,
+} from './updates'
 
 function status(overrides: Partial<UpdateStatus>): UpdateStatus {
   return {
@@ -39,5 +43,31 @@ describe('noticeFromStatus', () => {
         status({ available: null, latest: null, error: 'offline' }),
       ),
     ).toBeUndefined()
+  })
+})
+
+describe('installFailedSince', () => {
+  const after = (lastResult: UpdateStatus['install']['lastResult']) =>
+    status({ install: { supported: true, lastResult } })
+  const started = Date.parse('2026-12-26T10:00:00.700Z')
+
+  it('reports a failure of the install that was just started', () => {
+    // The helper writes whole seconds.
+    for (const at of ['2026-12-26T10:00:00Z', '2026-12-26T10:00:09Z']) {
+      const failed = { result: 'failed' as const, reason: 'no space', at }
+      expect(installFailedSince(after(failed), started)).toBe(true)
+    }
+  })
+
+  it('ignores earlier failures, successes and missing results', () => {
+    const at = '2026-12-26T09:59:00Z'
+    const old = { result: 'failed' as const, reason: 'no space', at }
+    const ok = { result: 'ok' as const, reason: 'installed', at }
+    expect(installFailedSince(after(old), started)).toBe(false)
+    expect(
+      installFailedSince(after({ ...ok, at: '2026-12-26T10:00:09Z' }), started),
+    ).toBe(false)
+    expect(installFailedSince(after(null), started)).toBe(false)
+    expect(installFailedSince(undefined, started)).toBe(false)
   })
 })
