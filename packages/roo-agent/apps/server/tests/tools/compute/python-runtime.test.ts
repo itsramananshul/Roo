@@ -631,6 +631,31 @@ describe.skipIf(!available)('math and plot (real runtime)', () => {
     expect(bad.text).toContain('dimensions differ')
   })
 
+  it('reads degrees inside compound units as differences', async () => {
+    const convert = async (expr: string, to: string) => {
+      const { text } = await runMath({ action: 'units', expr, to }, ctx)
+      return Number(/ = ([-+.\de]+)/.exec(text)?.[1])
+    }
+    expect(await convert('4.18 J/(g*degC)', 'J/(g*K)')).toBeCloseTo(4.18, 9)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * (80 degC - 20 degC)', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(
+      await convert('2 kg * 4186 J/(kg*degC) * 60 degC', 'kJ'),
+    ).toBeCloseTo(502.32, 6)
+    expect(await convert('0.45 J/g/degC * 50 g * 30 K', 'J')).toBeCloseTo(
+      675,
+      6,
+    )
+    expect(await convert('1.8 / degF', '1/K')).toBeCloseTo(3.24, 9)
+    // A temperature by itself, or times the gas constant, stays absolute.
+    expect(await convert('25 degC', 'K')).toBeCloseTo(298.15, 9)
+    expect(await convert('8.314 J/(mol*K) * 25 degC', 'J/mol')).toBeCloseTo(
+      2478.8191,
+      4,
+    )
+  }, 60_000)
+
   it('looks up CODATA constants', async () => {
     const result = await runMath({ action: 'constant', expr: 'N_A' }, ctx)
     expect(result.text).toContain(
