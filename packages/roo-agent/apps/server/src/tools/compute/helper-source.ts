@@ -2,10 +2,10 @@
  * The Python half of the `math` and `plot` tools (science.ts, plot-tool.ts).
  *
  * Each call runs this program once in the managed environment, confined like
- * a kernel (no network, writes only to the workspace). The request is one
- * JSON object on stdin; the reply is one JSON object printed after REPLY_MARKER
- * on stdout. Anything else the libraries print goes to stderr, so it cannot
- * be mistaken for the reply.
+ * a kernel (no network, writes only to the workspace). helper.ts sends this
+ * program and then the request, one JSON object, over stdin; the reply is one
+ * JSON object printed after REPLY_MARKER on stdout. Anything else the
+ * libraries print goes to stderr, so it cannot be mistaken for the reply.
  *
  * Expressions are parsed with sympy's parse_expr, which evaluates Python:
  * the confinement, not the parser, is what makes untrusted input safe here.
