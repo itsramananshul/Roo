@@ -127,6 +127,8 @@ export interface ClientConfig {
   /** Relative to projectRoot when scope is 'project'. */
   projectFile?: string
   format: ConfigFormat
+  /** The client fills in `{env:NAME}` and `{file:path}` before it parses. */
+  placeholders?: true
   supportedTransports: {
     system: ReadonlyArray<McpTransport>
     /** Set when project scope diverges from system scope. */

@@ -2,7 +2,7 @@ import { type ParseError, parse, printParseErrorCode } from 'jsonc-parser'
 
 import type { McpServerSpec } from '../types'
 import { type ConfigDamage, damageAt } from './damage'
-import { jsonText } from './json-text'
+import { jsonText, type Mask } from './json-text'
 import { editEntry, isRecord } from './keep'
 import { type ResolvedShapes, transformKey } from './shape'
 
@@ -15,9 +15,9 @@ import { type ResolvedShapes, transformKey } from './shape'
  * jsonc-parser repairs as it reads: it takes a file that was cut off for a
  * whole one, and an edit then lands in the middle of what is left.
  */
-export function jsonDamage(raw: string): ConfigDamage | null {
+export function jsonDamage(raw: string, mask: Mask): ConfigDamage | null {
   // A byte order mark is fine; a space keeps every position the same.
-  const text = raw.replace(/^\uFEFF/, ' ')
+  const text = mask(raw).replace(/^\uFEFF/, ' ')
   if (!text.trim()) return null
   const errors: ParseError[] = []
   const value: unknown = parse(text, errors, {
@@ -25,7 +25,7 @@ export function jsonDamage(raw: string): ConfigDamage | null {
     allowEmptyContent: true,
   })
   const first = errors[0]
-  if (first) return damageAt(text, first.offset, damageKind(first, text))
+  if (first) return damageAt(raw, first.offset, damageKind(first, text))
   if (value === undefined) return null // Only comments.
   return isRecord(value) ? null : { line: 1, kind: 'it does not hold settings' }
 }
@@ -39,11 +39,15 @@ function damageKind({ error, offset }: ParseError, text: string): string {
     : 'it ends too early'
 }
 
-export function jsonRead(raw: string, shapes: ResolvedShapes): string[] {
+export function jsonRead(
+  raw: string,
+  shapes: ResolvedShapes,
+  mask: Mask,
+): string[] {
   if (!raw.trim()) return []
   let parsed: unknown
   try {
-    parsed = parse(raw)
+    parsed = parse(mask(raw))
   } catch {
     return []
   }
@@ -58,17 +62,19 @@ export function jsonAdd(
   name: string,
   spec: McpServerSpec,
   shapes: ResolvedShapes,
+  mask: Mask,
   switchOn?: boolean,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, spec, jsonText, switchOn)
+  return editEntry(raw, shapes, key, spec, jsonText(mask), switchOn)
 }
 
 export function jsonRemove(
   raw: string,
   name: string,
   shapes: ResolvedShapes,
+  mask: Mask,
 ): string {
   const key = transformKey(name, shapes.stdio)
-  return editEntry(raw, shapes, key, undefined, jsonText)
+  return editEntry(raw, shapes, key, undefined, jsonText(mask))
 }

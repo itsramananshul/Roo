@@ -2,6 +2,7 @@ import type { ClientConfig } from '../_catalog/types'
 import type { AgentScope, McpServerSpec } from '../types'
 import type { ConfigDamage } from './damage'
 import { jsonAdd, jsonDamage, jsonRead, jsonRemove } from './json'
+import { maskPlaceholders, noMask } from './json-text'
 import { resolveShapes } from './shape'
 import { tomlAdd, tomlDamage, tomlRead, tomlRemove } from './toml'
 import { yamlAdd, yamlDamage, yamlRead, yamlRemove } from './yaml'
@@ -51,11 +52,12 @@ export function getEmitter(
     }
   }
   // json and jsonc share the same emitter (jsonc-parser handles both).
+  const mask = client.placeholders ? maskPlaceholders : noMask
   return {
-    damage: jsonDamage,
-    read: (raw) => jsonRead(raw, shapes),
+    damage: (raw) => jsonDamage(raw, mask),
+    read: (raw) => jsonRead(raw, shapes, mask),
     add: (raw, name, spec, switchOn) =>
-      jsonAdd(raw, name, spec, shapes, switchOn),
-    remove: (raw, name) => jsonRemove(raw, name, shapes),
+      jsonAdd(raw, name, spec, shapes, mask, switchOn),
+    remove: (raw, name) => jsonRemove(raw, name, shapes, mask),
   }
 }
