@@ -99,10 +99,14 @@ export const screenshot_marks = defineTool({
       }),
     })
     const marks = marksFromAnnotations(capture.annotations)
-    const url = ctx.session.pages.getInfo(args.page)?.url
+    // Of the snapshot the marks came from: the tab's own address is only
+    // brought up to date now and then.
+    const document = ctx.session.observe(args.page).lastDocument
+    const url = document?.url ?? ctx.session.pages.getInfo(args.page)?.url
     rememberMarks(pageMarksKey(ctx.session, args.page), {
       pageId: args.page,
       url,
+      documentId: document?.documentId,
       capturedAt: Date.now(),
       marks,
     })

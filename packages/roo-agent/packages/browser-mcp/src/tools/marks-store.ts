@@ -28,6 +28,8 @@ export interface PageMark {
 export interface PageMarks {
   pageId: number
   url?: string
+  /** The document the marks were drawn on; a reload makes a new one. */
+  documentId?: string
   capturedAt: number
   marks: PageMark[]
 }

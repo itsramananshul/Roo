@@ -160,6 +160,24 @@ describe('Observer stable refs', () => {
     expect(snapshot.text).toBe('- button "Reloaded" [ref=e1]')
   })
 
+  test('tells the document of the last snapshot from the one shown now', async () => {
+    const state = {
+      loaderId: 'loader-1',
+      url: 'https://example.com/',
+      nodes: [ax('1', 'RootWebArea')],
+    }
+    const observer = stubObserverHarness(state)
+
+    await observer.snapshot()
+    expect(await observer.currentDocument()).toEqual({
+      ...observer.lastDocument,
+    })
+    state.loaderId = 'loader-2'
+
+    expect(observer.lastDocument?.documentId).toContain('loader-1')
+    expect((await observer.currentDocument()).documentId).toContain('loader-2')
+  })
+
   test('same-document navigation resets the public ref namespace', async () => {
     const state = {
       loaderId: 'loader-1',
