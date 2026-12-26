@@ -14,7 +14,7 @@
 export const REPLY_MARKER = '@@ROO-COMPUTE-REPLY@@'
 
 export const COMPUTE_HELPER = String.raw`
-import builtins, contextlib, io, json, math, os, re, sys, tokenize, unicodedata
+import builtins, contextlib, io, json, math, os, re, sys, threading, time, tokenize, unicodedata
 
 MARKER = '@@ROO-COMPUTE-REPLY@@'
 
@@ -334,6 +334,9 @@ def _repeats(relations, syms, solutions):
                         tried.add((var, moved))
                         if not all(_holds(rel, {var: moved}) for rel in relations if rel.free_symbols & set(syms) == {var}):
                             continue
+                        # Often the other values still fit, which needs no solving.
+                        if all(rel is sympy.true or _holds(rel, {**solution, var: moved}) for rel in relations):
+                            return True
                         rest = [rel.subs(var, moved) for rel in relations
                                 if rel is not sympy.true and rel.free_symbols & set(syms) != {var}]
                         if not rest:
@@ -347,6 +350,26 @@ def _repeats(relations, syms, solutions):
                 except (TypeError, ValueError, NotImplementedError):
                     continue
     return False
+
+
+# The same, given up after some seconds: a try can take far longer than the
+# solving did, and the answer must not wait for a note. sympy cannot be
+# interrupted, so the thread is left behind and ends with this program.
+def _repeats_within(seconds, *args):
+    found = []
+
+    def look():
+        try:
+            found.append(_repeats(*args))
+        except Exception:
+            pass
+
+    # sympy recurses deeply, and a thread's own stack is small on a Mac.
+    threading.stack_size(64 * 1024 * 1024)
+    thread = threading.Thread(target=look, daemon=True)
+    thread.start()
+    thread.join(seconds)
+    return found == [True]
 
 
 def _symbols(names_text):
@@ -448,7 +471,9 @@ def _sympy_reply(req):
                 raise UserError('inequalities need exactly one variable')
             value = sympy.reduce_inequalities(relations, syms[0])
             return _out(value)
+        started = time.monotonic()
         solutions = sympy.solve(relations, syms, dict=True)
+        took = time.monotonic() - started
         if not solutions:
             always = {'text': 'True for every value of %s for which both sides are defined.' % (', '.join(s.name for s in syms) or 'the variables'),
                       'latex': '\\text{true for every value}'}
@@ -476,7 +501,7 @@ def _sympy_reply(req):
         reply = {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
         if numeric:
             reply['numeric'] = '\n'.join(numeric)
-        if _repeats(relations, syms, solutions):
+        if _repeats_within(max(2, took), relations, syms, solutions):
             reply['note'] = 'solutions within one period; the equation is periodic, so there are more'
         return reply
     if action == 'diff':
