@@ -19,12 +19,13 @@ import {
   pushToTalkTransition,
   watchWindowBlur,
 } from './pushToTalk'
+import { closePanelOfHold, endOfEarlyHold } from './pushToTalkHold'
 import {
   PENDING_PRESS_MAX_AGE_MS,
   type PushToTalkSignal,
   pushToTalkSignalStorage,
 } from './pushToTalkSignal'
-import { HotkeyTracker, hasNonModifierKey } from './shortcut'
+import { edgeOfUnseenHold, HotkeyTracker, hasNonModifierKey } from './shortcut'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import {
   DEFAULT_VOICE_SETTINGS,
@@ -264,6 +265,8 @@ export function usePushToTalk({
   }
   const dispatchRef = useRef(dispatch)
   dispatchRef.current = dispatch
+  /** The tab whose panel the hold going on has opened, if it opened one. */
+  const openedForTabRef = useRef<number | null>(null)
 
   // Hotkey while this document (side panel or settings page) has focus.
   useEffect(() => {
@@ -276,6 +279,20 @@ export function usePushToTalk({
         dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
       }
       if (edge === 'interrupt') dispatchRef.current({ type: 'hotkeyInterrupt' })
+      if (machineRef.current.mode === 'hotkey' && !tracker.isActive) {
+        // Held since before the focus came here from the page.
+        const end = edgeOfUnseenHold(settings.shortcut, 'keydown', event)
+        if (end === 'release') {
+          dispatchRef.current({ type: 'hotkeyUp', at: Date.now() })
+        }
+        if (end === 'interrupt') {
+          // The user is typing on the page: nothing of it belongs in here.
+          event.preventDefault()
+          dispatchRef.current({ type: 'hotkeyInterrupt' })
+          const tabId = openedForTabRef.current
+          if (tabId !== null) void closePanelOfHold(tabId)
+        }
+      }
       if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
         event.preventDefault()
       }
@@ -323,6 +340,7 @@ export function usePushToTalk({
       lastSeq = signal.seq
       const at = Date.now()
       if (signal.phase === 'down') {
+        openedForTabRef.current = null
         dispatchRef.current({ type: 'hotkeyDown', at })
       }
       if (signal.phase === 'up') dispatchRef.current({ type: 'hotkeyUp', at })
@@ -339,18 +357,25 @@ export function usePushToTalk({
     void resolvePanelTabId().then(async (resolved) => {
       if (disposed) return
       tabId = resolved
+      const { shortcut } = await readVoiceSettings()
       const pending = await pushToTalkSignalStorage.getValue()
+      if (disposed) return
+      // Always asked, because it also ends the collecting of early keys.
+      const end = endOfEarlyHold(shortcut)
+      if (!pending || pending.seq === lastSeq) return
+      lastSeq = pending.seq
       const fresh =
-        pending && Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
-      if (fresh && pending.phase === 'down') {
-        apply(pending)
-      } else if (fresh && pending.phase === 'blur' && document.hasFocus()) {
-        // Opened by the press and took focus from the page, key still held.
-        lastSeq = pending.seq
-        dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
-      } else if (pending) {
-        lastSeq = pending.seq
-      }
+        pending.tabId === tabId &&
+        Date.now() - pending.at < PENDING_PRESS_MAX_AGE_MS
+      // `blur` with the focus here: this panel took it from the page.
+      const openedByPress =
+        pending.phase === 'down' ||
+        (pending.phase === 'blur' && document.hasFocus())
+      if (!fresh || !openedByPress) return
+      if (end === 'interrupt') void closePanelOfHold(pending.tabId)
+      if (end) return
+      openedForTabRef.current = pending.tabId
+      dispatchRef.current({ type: 'hotkeyDown', at: Date.now() })
     })
     return () => {
       disposed = true

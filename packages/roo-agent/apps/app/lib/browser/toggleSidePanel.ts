@@ -74,7 +74,7 @@ export function openSidePanel(
  * its tab is still active after asynchronous calls.
  */
 export function closeSidePanel(
-  target: SidePanelTarget,
+  target: Pick<SidePanelTarget, 'tabId'> & Partial<SidePanelTarget>,
 ): Promise<SidePanelToggleResult> {
   return forTab(target.tabId, async () => {
     return closeTabPanel(target.tabId)

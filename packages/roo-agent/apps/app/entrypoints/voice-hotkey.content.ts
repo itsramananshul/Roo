@@ -2,6 +2,7 @@ import {
   type PushToTalkPhase,
   sendVoiceMessage,
 } from '@/lib/voice/hotkeyMessages'
+import { HOTKEY_MIN_HOLD_MS } from '@/lib/voice/pushToTalk'
 import { HotkeyTracker, hasNonModifierKey } from '@/lib/voice/shortcut'
 import {
   readVoiceSettings,
@@ -28,10 +29,10 @@ export default defineContentScript({
     let settings: VoiceSettings = await readVoiceSettings()
     const tracker = new HotkeyTracker(settings.shortcut)
 
-    const send = (phase: PushToTalkPhase) => {
+    const send = (phase: PushToTalkPhase | 'held') => {
       sendVoiceMessage('voice.pushToTalk', { phase })
         .then((reply) => {
-          if (phase === 'down' && reply?.panel === 'unavailable') {
+          if (phase === 'held' && reply?.panel === 'unavailable') {
             showHint(
               'Roo couldn’t open its side panel here. Open it (click the Roo icon), then hold the key again.',
             )
@@ -40,23 +41,42 @@ export default defineContentScript({
         .catch(() => {
           // The extension was reloaded or updated: this page's script is
           // orphaned until the page reloads.
-          if (phase === 'down') {
+          if (phase === 'held') {
             showHint('Reload this page to use push-to-talk here.')
           }
         })
     }
 
+    // Until the key has been held alone for a moment it may be the start of a
+    // character such as @, and nothing may happen that the user would notice.
+    let holdTimer: ReturnType<typeof setTimeout> | undefined
+    const press = () => {
+      send('down')
+      holdTimer = setTimeout(() => {
+        holdTimer = undefined
+        send('held')
+      }, HOTKEY_MIN_HOLD_MS)
+    }
+    const end = (phase: Exclude<PushToTalkPhase, 'down'>) => {
+      const tooShort = holdTimer !== undefined
+      clearTimeout(holdTimer)
+      holdTimer = undefined
+      // `blur` lets a panel that has the focus go on recording. This press
+      // opened none, so one opened now by other means must not start.
+      send(tooShort && phase === 'blur' ? 'cancel' : phase)
+    }
+
     voiceSettingsStorage.watch((next) => {
       settings = withVoiceDefaults(next)
       // A change mid-hold must not leave the panel recording.
-      if (tracker.setShortcut(settings.shortcut) === 'release') send('cancel')
+      if (tracker.setShortcut(settings.shortcut) === 'release') end('cancel')
     })
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (!settings.shortcutEnabled) return
       const edge = tracker.keyDown(event)
-      if (edge === 'press') send('down')
-      if (edge === 'interrupt') send('cancel')
+      if (edge === 'press') press()
+      if (edge === 'interrupt') end('cancel')
       // A combo with a typing key (e.g. Space) would also type it into the
       // page; swallow it while the combo is held. Modifier-only combos type
       // nothing, so the page keeps its events.
@@ -71,12 +91,12 @@ export default defineContentScript({
     }
 
     const onKeyUp = (event: KeyboardEvent) => {
-      if (tracker.keyUp(event) === 'release') send('up')
+      if (tracker.keyUp(event) === 'release') end('up')
     }
 
     const onBlur = () => {
       // The panel this press opened may be what took focus; it decides.
-      if (tracker.reset() === 'release') send('blur')
+      if (tracker.reset() === 'release') end('blur')
     }
 
     window.addEventListener('keydown', onKeyDown, true)

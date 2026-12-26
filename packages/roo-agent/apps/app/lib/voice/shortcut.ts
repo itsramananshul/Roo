@@ -217,10 +217,38 @@ export function shortcutWarning(
 export interface KeyLike {
   code: string
   repeat?: boolean
+  getModifierState?: (key: string) => boolean
   ctrlKey: boolean
   altKey: boolean
   shiftKey: boolean
   metaKey: boolean
+}
+
+/**
+ * What a key event says about a hold whose press this document did not see,
+ * because the key went down on the page: `release` when the combo was let go,
+ * `interrupt` when another key is typed with it, null when neither.
+ */
+export function edgeOfUnseenHold(
+  shortcut: VoiceShortcut,
+  type: 'keydown' | 'keyup',
+  event: KeyLike,
+): 'release' | 'interrupt' | null {
+  const ofCombo = shortcut.some((token) => tokenMatches(token, event.code))
+  if (type === 'keyup') return ofCombo ? 'release' : null
+  if (ofCombo || event.repeat) return null
+  const down: Record<ModifierToken, boolean> = {
+    Control: event.ctrlKey,
+    // Windows reports AltGr as neither Ctrl nor Alt.
+    Alt: event.altKey || Boolean(event.getModifierState?.('AltGraph')),
+    Shift: event.shiftKey,
+    Meta: event.metaKey,
+  }
+  const stillHeld = shortcut.every((token) => {
+    const family = isModifierToken(token) ? token : modifierOf(token)
+    return !family || down[family]
+  })
+  return stillHeld ? 'interrupt' : 'release'
 }
 
 /**
