@@ -297,6 +297,40 @@ describe('BrowsingMemoryCapturer', () => {
     expect(reader.reads).toBe(0)
   })
 
+  /** Reader that lets a test act between the read starting and finishing. */
+  function readerDuring(act: () => Promise<void>): TabReader {
+    return {
+      async read() {
+        await act()
+        return article
+      },
+    }
+  }
+
+  it('saves nothing when memory is turned off or the site paused mid-read', async () => {
+    useTempDb()
+    for (const patch of [
+      { enabled: false },
+      { enabled: true, pausedHosts: ['example.com'] },
+      { enabled: true, pausedHosts: [], excludedDomains: ['example.com'] },
+    ]) {
+      await store.updateSettings({
+        enabled: true,
+        pausedHosts: [],
+        excludedDomains: [],
+      })
+      const { instance, nextOutcome } = capturer(
+        readerDuring(async () => {
+          await store.updateSettings(patch)
+        }),
+      )
+      const done = nextOutcome()
+      await instance.submit({ tabId: 1, url: 'https://example.com/a' })
+      await done
+      expect(await store.countPages()).toBe(0)
+    }
+  })
+
   it('drops a previously indexed page that now shows a password field', async () => {
     useTempDb()
     await store.updateSettings({ enabled: true })
