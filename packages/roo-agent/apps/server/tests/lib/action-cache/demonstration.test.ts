@@ -4,7 +4,13 @@
  */
 
 import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import {
+  appendDemoStep,
+  type DemoStep,
+} from '@roo/browser-mcp/action-cache/demo-recorder'
 import type { LocatorBundle } from '@roo/browser-mcp/action-cache/locator'
+import { createDemoRecordingRoutes } from '../../../src/api/routes/demo-recording'
 import { playbookScope } from '../../../src/lib/action-cache/action-cache-recorder'
 import { createMemoryActionCacheStore } from '../../../src/lib/action-cache/action-cache-store'
 import {
@@ -14,6 +20,7 @@ import {
 import type {
   CreatePlaybookInput,
   Playbook,
+  PlaybookStore,
 } from '../../../src/lib/playbooks/playbook-store'
 
 const PATTERN = 'https://app.example/login'
@@ -146,5 +153,41 @@ describe('saveDemonstration', () => {
       ),
     ).rejects.toBeInstanceOf(DemonstrationSecretError)
     expect(playbooks.created).toHaveLength(0)
+  })
+})
+
+describe('saving a recording', () => {
+  it('keeps a long address, typed text and element name whole', async () => {
+    const url = `https://shop.example/search?q=${'a'.repeat(2500)}`
+    const value = 'Hello there. '.repeat(30).trim()
+    const name = 'n'.repeat(250)
+    const steps: DemoStep[] = []
+    appendDemoStep(steps, { kind: 'navigate', url })
+    appendDemoStep(steps, { kind: 'fill', locator: field('Message'), value })
+    appendDemoStep(steps, {
+      kind: 'click',
+      locator: field(name, { role: 'link' }),
+    })
+    const playbooks = fakePlaybooks()
+    const cache = createMemoryActionCacheStore()
+    const app = createDemoRecordingRoutes({
+      browserSession: {} as BrowserSession,
+      playbooks: playbooks.store as unknown as PlaybookStore,
+      cache,
+    })
+    const response = await app.request('/save', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Shop', steps }),
+    })
+    expect(response.status).toBe(201)
+    const [playbook] = playbooks.created
+    expect(playbook?.steps).toContain(url)
+    expect(playbook?.steps).toContain(value)
+    const scope = playbookScope(playbook?.id ?? '', playbook?.steps ?? '')
+    const entries = await cache.entries(scope.scope, scope.version)
+    expect(entries.map((entry) => entry.action)).toEqual(
+      steps.map((step) => step.action),
+    )
   })
 })

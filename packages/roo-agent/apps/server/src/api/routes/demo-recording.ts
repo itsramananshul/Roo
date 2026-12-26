@@ -42,6 +42,12 @@ import {
 } from '../../lib/playbooks/playbook-store'
 import type { Env } from '../types'
 
+/**
+ * Addresses, element names and the labels that quote them can be any length on
+ * a real page. This only keeps out a runaway request.
+ */
+const MAX_TEXT_CHARS = 100_000
+
 const StartSchema = z.object({ tabId: z.number().int() })
 const IdParamSchema = z.object({ recordingId: z.string().uuid() })
 
@@ -54,13 +60,13 @@ const BBoxSchema = z.object({
 
 const LocatorSchema = z.object({
   role: z.string().max(64),
-  name: z.string().max(200),
+  name: z.string().max(MAX_TEXT_CHARS),
   css: z.string().max(1000).optional(),
   xpath: z.string().max(1000).optional(),
   text: z.string().max(200).optional(),
   tag: z.string().max(64).optional(),
   bbox: BBoxSchema.optional(),
-  urlPattern: z.string().max(2000),
+  urlPattern: z.string().max(MAX_TEXT_CHARS),
   sensitive: z.boolean().optional(),
 })
 
@@ -69,7 +75,7 @@ const ActionSchema = z.object({
   locator: LocatorSchema.optional(),
   value: z.string().max(2000).nullable().optional(),
   secret: z.boolean().optional(),
-  url: z.string().max(2000).optional(),
+  url: z.string().max(MAX_TEXT_CHARS).optional(),
   key: z.string().max(32).optional(),
 })
 
@@ -79,7 +85,7 @@ const SaveSchema = z.object({
   steps: z
     .array(
       z.object({
-        label: z.string().max(300).optional(),
+        label: z.string().max(MAX_TEXT_CHARS).optional(),
         action: ActionSchema,
       }),
     )
