@@ -15,8 +15,11 @@
  * Plans:
  * - `steer`: the first turn is cut short by its abort signal only ("steer
  *   now"), then a second turn runs.
- * - `stop`: the first turn is aborted and its stream cancelled (Stop), and a
- *   second turn starts right away.
+ * - `stop`: the first turn is stopped the way ChatService does it (aborted, its
+ *   stream cancelled, then `endAfterStop`), and a second turn starts right away.
+ * - `stop-only`: the first turn of `stop`, and nothing after it.
+ *   With the `background` scenario the first turn is cut short at the agent's
+ *   first text, so its background task has certainly begun.
  * - `one`: a single turn, read to its end.
  * - `switch-mode`: two Full access turns, then a Manual turn. `systemPrompts`
  *   lists the instructions each session new/load gave the agent, and
@@ -54,6 +57,7 @@ import { AcpAgentRuntime } from '../../../../../src/lib/agents/acp/acp-agent-run
 import type { AcpAgentDefinition } from '../../../../../src/lib/agents/agent-types'
 
 const [scenario = 'reply', plan = 'one'] = process.argv.slice(2)
+const cutsAtText = scenario.startsWith('background')
 const env = (name: string, fallback: number) =>
   Number(process.env[name] ?? fallback)
 const dir = mkdtempSync(join(tmpdir(), 'roo-acp-probe-'))
@@ -149,14 +153,19 @@ async function turn(
   )
   let reader: ReadableStreamDefaultReader<UIMessageChunk> | undefined
   let stopped: Promise<unknown> | undefined
+  let cut: (() => void) | undefined
   if (options.abortAfterMs !== undefined) {
-    setTimeout(() => {
+    cut = () => {
       if (process.env.PROBE_WINDOWS) {
         Object.defineProperty(process, 'platform', { value: 'win32' })
       }
       controller.abort()
-      if (options.stop) stopped = reader?.cancel('stop')
-    }, options.abortAfterMs)
+      if (!options.stop) return
+      const ended = () => runtime.endAfterStop(agent.id, 'c1')
+      if (reader) stopped = reader.cancel('stop').then(ended, ended)
+      else ended()
+    }
+    if (!cutsAtText) setTimeout(cut, options.abortAfterMs)
   }
   // Stop can land while the agent is still starting: stream() then rejects.
   const stream = await runtime
@@ -184,6 +193,7 @@ async function turn(
         const next = await read.read()
         if (next.done) return true
         chunks.push(describe(next.value))
+        if (cutsAtText && next.value.type === 'text-delta') cut?.()
       }
     })().catch(() => true),
     new Promise<boolean>((resolve) =>
@@ -203,6 +213,8 @@ try {
   } else if (plan === 'stop') {
     turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
     turns.push(await turn('two'))
+  } else if (plan === 'stop-only') {
+    turns.push(await turn('one', { abortAfterMs: 300, stop: true }))
   } else if (plan === 'switch-mode') {
     turns.push(await turn('one', { accessMode: 'full' }))
     turns.push(await turn('two', { accessMode: 'full' }))

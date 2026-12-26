@@ -297,9 +297,9 @@ export class AcpAgentRuntime {
   /** Session keys currently being prepared by `warm`, so a turn can await them. */
   private readonly warming = new Map<string, PendingSetup>()
   /**
-   * Evicted sessions whose process is still shutting down. A new message to
-   * the same conversation waits for the close before resuming the session, so
-   * two runtimes never hold the same acpx record at once.
+   * Evicted or stopped sessions whose process is still shutting down. A new
+   * message to the same conversation waits for the close before resuming the
+   * session, so two runtimes never hold the same acpx record at once.
    */
   private readonly evicting = new Map<string, Promise<void>>()
   /** Turns in a row that gave the agent the chat and got no answer. */
@@ -785,6 +785,37 @@ export class AcpAgentRuntime {
     return true
   }
 
+  /**
+   * Ends what the agent still runs once the user pressed Stop.
+   *
+   * Cancelling the prompt is not enough: Claude Code keeps its background
+   * commands and subagents, and starts working again by itself when one of
+   * them ends. The process goes with everything it started, after the
+   * cancelled turn has unwound. acpx's record stays, so the next message
+   * resumes the session. "Steer now" does not come here: that run goes on.
+   */
+  endAfterStop(agentId: string, conversationId: string): void {
+    const sessionKey = deriveAcpSessionKey(agentId, conversationId)
+    const session = this.sessions.get(sessionKey)
+    if (!session) return
+    // Dropped now, so a message sent right away waits below for the end of
+    // this process instead of using it.
+    this.sessions.delete(sessionKey)
+    clearIdleTimer(session)
+    const ending: Promise<void> = (async () => {
+      await session.unwinding
+      const newer = this.evicting.get(sessionKey)
+      // The agent ignored the cancel: restartStuckSession already ends it.
+      if (newer !== ending) return newer
+      await this.stopProvider(session.provider, session.pids, 'stopped')
+    })().finally(() => {
+      if (this.evicting.get(sessionKey) === ending) {
+        this.evicting.delete(sessionKey)
+      }
+    })
+    this.evicting.set(sessionKey, ending)
+  }
+
   async closeAllForAgent(
     agentId: string,
     options: { discardPersistentState?: boolean } = {},
@@ -829,9 +860,10 @@ export class AcpAgentRuntime {
       clearIdleTimer(existing)
       await existing.provider.close(refused ? 'account' : 'policy-change')
     }
+    // First, because a closing session still writes its record.
+    await this.evicting.get(policy.sessionKey)
     if (!policy.fullAccess) await this.forgetUnattendedMode(policy.sessionKey)
 
-    await this.evicting.get(policy.sessionKey)
     const { provider, pids, hasHistory } = await this.startProvider(
       policy,
       setup,
