@@ -49,10 +49,10 @@ import {
   sanitizeMessagesForToolset,
   stripReasoningParts,
 } from '../../agent/message-validation'
-import type {
-  AgentSession,
-  SessionModelConfig,
-  SessionStore,
+import {
+  type AgentSession,
+  type SessionStore,
+  sessionModelConfig,
 } from '../../agent/session-store'
 import {
   endsWithAssistantReply,
@@ -2357,28 +2357,5 @@ function applyRequestGoal(request: HydratedChatRequest): void {
     clearGoal(request.conversationId)
   } else if (typeof request.goal === 'string' && request.goal.length > 0) {
     setGoal(request.conversationId, request.goal)
-  }
-}
-
-/** The parts of a turn's config that are fixed into its model client. */
-function sessionModelConfig(config: ResolvedAgentConfig): SessionModelConfig {
-  return {
-    provider: config.provider,
-    model: config.model,
-    apiKey: config.apiKey,
-    baseUrl: config.baseUrl,
-    headers: config.headers,
-    upstreamProvider: config.upstreamProvider,
-    resourceName: config.resourceName,
-    region: config.region,
-    accessKeyId: config.accessKeyId,
-    secretAccessKey: config.secretAccessKey,
-    sessionToken: config.sessionToken,
-    accountId: config.accountId,
-    reasoningEffort: config.reasoningEffort,
-    reasoningSummary: config.reasoningSummary,
-    contextWindowSize: config.contextWindowSize,
-    supportsImages: config.supportsImages,
-    supportsReasoning: config.supportsReasoning,
   }
 }

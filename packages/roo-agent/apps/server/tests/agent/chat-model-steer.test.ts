@@ -24,6 +24,7 @@ import { z } from 'zod'
 import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { clearGoal, finishGoal, getGoal, setGoal } from '../../src/agent/goals'
 import { STOPPED_TOOL_ERROR_TEXT } from '../../src/agent/message-validation'
+import { sessionModelConfig } from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
 
@@ -207,6 +208,12 @@ function fixture(options: {
     mcpServerKey: '',
     workingDir: undefined,
     accessMode: 'full',
+    modelConfig: sessionModelConfig({
+      conversationId,
+      provider: 'openai',
+      model: 'gpt-5',
+      apiKey: 'test-key',
+    }),
   })
   const service = new ChatService({
     sessionStore: {
