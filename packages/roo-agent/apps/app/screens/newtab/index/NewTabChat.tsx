@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { type FC, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
+import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
@@ -31,6 +32,7 @@ export const NewTabChat: FC = () => {
     getActionForMessage,
     isRestoringConversation,
     restoreError,
+    lostTarget,
     retryRestoreConversation,
     conversationId,
     providers,
@@ -196,6 +198,13 @@ export const NewTabChat: FC = () => {
               </button>
             </div>
           </div>
+        )}
+        {lostTarget && selectedProvider && (
+          <LostTargetNotice
+            kind={lostTarget}
+            answeredBy={selectedProvider.name}
+            variant="inline"
+          />
         )}
         {agentUrlError && (
           <ChatError

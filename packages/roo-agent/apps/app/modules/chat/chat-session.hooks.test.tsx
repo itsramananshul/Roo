@@ -237,6 +237,100 @@ describe('the agent of an old chat', () => {
   })
 })
 
+describe('an old chat whose agent was deleted', () => {
+  const id = '00000000-0000-4000-8000-0000000000e1'
+  const toOpenAi = { type: 'browseros', providerId: OPENAI.id }
+  const toClaude = { type: 'claude', agentId: CLAUDE.id }
+  const claudeOption = { id: CLAUDE.id, name: 'Claude Code', kind: 'acp' }
+  const saveOrphan = () =>
+    savedConversation(
+      { id, targetType: 'codex', agentId: 'deleted-agent' },
+      'fix the bug',
+      'Fixed',
+    )
+
+  for (const origin of ['newtab', 'sidepanel'] as const) {
+    it(`goes on with the agent for new chats (${origin})`, async () => {
+      saveOrphan()
+      const view = await mountSession({ origin }, `/?conversationId=${id}`)
+      await view.settle()
+      expect(view.session().restoreError).toBeNull()
+      expect(view.session().canSend).toBe(true)
+      expect(view.session().lostTarget).toBe('acp')
+      expect(view.session().selectedProvider?.id).toBe(OPENAI.id)
+
+      await view.run((s) => s.sendMessage({ text: 'and the tests?' }))
+      expect(server.turns[0]).toMatchObject({
+        conversationId: id,
+        target: toOpenAi,
+      })
+      expect(shownTexts(view.session().messages)).toEqual([
+        'user: fix the bug',
+        'assistant: Fixed',
+        'user: and the tests?',
+        'assistant: ok',
+      ])
+      // It belongs to the one that answered now.
+      expect(view.session().lostTarget).toBeUndefined()
+      await view.unmount()
+    })
+
+    it(`goes on with the one the user picks (${origin})`, async () => {
+      saveOrphan()
+      const view = await mountSession({ origin }, `/?conversationId=${id}`)
+      await view.settle()
+      await view.run((s) => s.handleSelectProvider(claudeOption as never))
+      expect(view.session().conversationId).toBe(id)
+      expect(view.session().messages).toHaveLength(2)
+      expect(view.session().selectedProvider?.id).toBe(CLAUDE.id)
+      // Picked for this chat only.
+      expect(connected.defaultId).toBe(OPENAI.id)
+
+      await view.run((s) => s.sendMessage({ text: 'and the tests?' }))
+      expect(server.turns[0]).toMatchObject({
+        conversationId: id,
+        target: toClaude,
+      })
+      await view.unmount()
+    })
+  }
+
+  it('is noticed when the agent is deleted while the chat is open', async () => {
+    savedConversation(
+      { id, targetType: 'claude', agentId: CLAUDE.id },
+      'plan my trip',
+      'Plan',
+    )
+    const view = await mountSession(undefined, `/?conversationId=${id}`)
+    await view.settle()
+    expect(view.session().lostTarget).toBeUndefined()
+    connected.agents = []
+    // Any render reads the list without it.
+    await view.run((s) => s.setMemoryEnabled(false))
+    expect(view.session().lostTarget).toBe('acp')
+    expect(view.session().selectedProvider?.id).toBe(OPENAI.id)
+    await view.run((s) => s.sendMessage({ text: 'and the hotel?' }))
+    expect(server.turns[0]).toMatchObject({
+      conversationId: id,
+      target: toOpenAi,
+    })
+    connected.agents = [CLAUDE]
+    await view.unmount()
+  })
+
+  it('is said of a deleted model too', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: 'deleted' },
+      'fix the bug',
+      'Fixed',
+    )
+    const view = await mountSession(undefined, `/?conversationId=${id}`)
+    await view.settle()
+    expect(view.session().lostTarget).toBe('llm')
+    await view.unmount()
+  })
+})
+
 describe('an error in the chat', () => {
   it('is gone in a new conversation', async () => {
     server.answer = () => ({ status: 500, error: 'boom' })

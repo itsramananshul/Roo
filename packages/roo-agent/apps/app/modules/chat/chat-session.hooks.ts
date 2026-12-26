@@ -63,6 +63,7 @@ import {
   toProviderOption,
 } from './chat-session-request'
 import {
+  conversationOwner,
   resolveRestoredChatTarget,
   restoreServerConversation,
 } from './chat-session-restore'
@@ -93,6 +94,7 @@ import {
 import { useRunningConversationRuns } from './conversation-runs.hooks'
 import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
+import type { ChatTargetRef } from './sidepanel-chat-targets'
 import {
   GOAL_RESUME_MESSAGE,
   isUndeliveredSteerMessage,
@@ -253,6 +255,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     isLoadingProviders,
     hasAnyTarget,
     isSettled,
+    areTargetsKnown,
   } = useChatRefs()
   const queryClient = useQueryClient()
 
@@ -366,6 +369,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     ReadonlyMap<string, SentAction>
   >(new Map())
   const [conversationId, setConversationId] = useState(crypto.randomUUID())
+  // Who the shown conversation belongs to: the agent or model that answered
+  // last. It can be gone while the conversation stays.
+  const [owner, setOwner] = useState<
+    { conversationId: string; target: ChatTargetRef } | undefined
+  >(undefined)
   const [goal, setGoalView] = useState<ConversationGoalView | null>(null)
   // Messages this panel sent to the live run. Rendered above the composer,
   // never inserted into useChat's list mid-stream (see steer-display.ts).
@@ -689,6 +697,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
               }
             : undefined,
         })
+
+        // Whoever answers now is the one the conversation goes on with.
+        if (target) {
+          setOwner({
+            conversationId: commonRequest.conversationId,
+            target: { kind: target.kind, id: target.id },
+          })
+        }
 
         // Track which tab's selection was sent so we can clear it on success
         pendingSelectionTabKeyRef.current =
@@ -1048,17 +1064,20 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setJoinedRun(undefined)
     // The user may have left that conversation while the agents loaded.
     if (joinedRun.conversationId !== conversationIdRef.current) return
+    const conversation = {
+      id: joinedRun.conversationId,
+      messages: [],
+      targetType: joinedRun.target.type,
+      agentId: joinedRun.target.agentId,
+      providerId: joinedRun.target.providerId,
+    }
     const target = resolveRestoredChatTarget(
-      {
-        id: joinedRun.conversationId,
-        messages: [],
-        targetType: joinedRun.target.type,
-        agentId: joinedRun.target.agentId,
-        providerId: joinedRun.target.providerId,
-      },
+      conversation,
       chatTargets,
       defaultChatTarget,
     )
+    const ownedBy = conversationOwner(conversation, target)
+    setOwner(ownedBy && { conversationId: conversation.id, target: ownedBy })
     if (target) showConversationTarget(target)
     else clearConversationTarget()
   }, [
@@ -1104,6 +1123,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // to the agent of the chat shown before it.
         if (target) showConversationTarget(target)
         else clearConversationTarget()
+        const ownedBy = conversationOwner(conversation, target)
+        setOwner(
+          ownedBy && { conversationId: conversation.id, target: ownedBy },
+        )
         if (cancelled) return
         // ACP conversations resume on the model they were last pinned to, so a
         // reopened chat does not silently switch models. Only apply it when the
@@ -1134,10 +1157,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // re-runs the effect, and that must not drop the live run. A later
         // switch of conversation cancels it instead.
         void attachLiveRun(id, () => conversationIdRef.current !== id)
-        if (options?.origin === 'newtab' && !target)
-          setRestoreError(
-            'The agent used for this conversation is no longer available. Restore it in Settings to continue.',
-          )
       },
       onMissing: () => {
         if (options?.origin === 'newtab')
@@ -1428,12 +1447,33 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setSearchParams({}, { replace: true })
   }
 
+  // The kind of the target this chat belongs to, once that one was deleted.
+  // Gone with the next message: the chat then belongs to whoever answers it.
+  const lostTarget =
+    areTargetsKnown &&
+    messages.length > 0 &&
+    owner?.conversationId === conversationId &&
+    !chatTargets.some(
+      (target) =>
+        target.kind === owner.target.kind && target.id === owner.target.id,
+    )
+      ? owner.target.kind
+      : undefined
+
   const handleSelectProvider = (provider: Provider) => {
     const target = chatTargets.find(
       (candidate) =>
         candidate.id === provider.id && candidate.kind === provider.kind,
     )
     if (!target) return
+
+    // A chat whose agent was deleted stays open for the one picked to go on
+    // with it. That is a pick for this chat, not for new ones.
+    if (lostTarget) {
+      showConversationTarget(target)
+      setAcpModelId(undefined)
+      return
+    }
 
     const previousTarget = selectedChatTargetRef.current
 
@@ -1955,6 +1995,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     isIncognito,
     isRestoringConversation,
     restoreError,
+    lostTarget,
     retryRestoreConversation: () => {
       setRestoredConversationId(null)
       setRestoreAttempt((value) => value + 1)
