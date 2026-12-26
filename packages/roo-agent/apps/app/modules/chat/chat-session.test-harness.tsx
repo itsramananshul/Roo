@@ -177,6 +177,10 @@ export const server = {
   runs: new Map<string, Record<string, unknown>>(),
   /** Messages waiting for the working agent. */
   waiting: [] as PendingSteer[],
+  /** Conversations whose run is about to be resumed after a restart. */
+  resuming: new Set<string>(),
+  /** What a Stop does to a run. Without it the server does not answer one. */
+  stop: undefined as ((conversationId: string) => void) | undefined,
   /** The goal of every conversation. */
   goal: null as { text: string; status: string } | null,
   /** Makes giving the working agent a message fail. */
@@ -204,6 +208,8 @@ export async function resetServer() {
   server.answer = () => 'ok'
   server.follow = () => reply('ok')
   server.waiting = []
+  server.resuming.clear()
+  server.stop = undefined
   server.goal = null
   server.refuseSteer = false
   server.refuseDelete = false
@@ -257,6 +263,19 @@ function reply(text: string): Response {
   )
 }
 
+/** What it says of a conversation's run, or a Stop of it. */
+function answerRunRequest(path: string): Response | undefined {
+  const [, id = '', what] = path.match(/^\/chat\/([^/]+)\/(state|stop)$/) ?? []
+  if (what === 'state' && server.resuming.has(id)) {
+    return Response.json({ error: 'resuming' }, { status: 503 })
+  }
+  const state = what === 'state' && server.runs.get(id)
+  if (state) return Response.json(state)
+  if (what !== 'stop' || !server.stop) return undefined
+  server.stop(id)
+  return Response.json({ stopped: true })
+}
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = new Request(input as string, init)
   const path = new URL(request.url).pathname
@@ -306,9 +325,8 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   if (/^\/chat\/[^/]+\/stream$/.test(path)) {
     return server.follow(new URL(request.url))
   }
-  const run = path.match(/^\/chat\/([^/]+)\/state$/)
-  const state = run && server.runs.get(run[1] ?? '')
-  if (state) return Response.json(state)
+  const run = answerRunRequest(path)
+  if (run) return run
   if (path.endsWith('/steer')) {
     if (server.refuseSteer) return new Response(null, { status: 500 })
     if (server.steerStatus !== 200) {

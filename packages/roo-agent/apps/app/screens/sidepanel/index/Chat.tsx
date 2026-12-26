@@ -22,7 +22,7 @@ import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
-import { ChatError } from './ChatError'
+import { ChatError, UnansweredTurn } from './ChatError'
 import { ChatFooter } from './ChatFooter'
 import { ChatMessages } from './ChatMessages'
 import { GoalBanner } from './GoalBanner'
@@ -44,6 +44,7 @@ export const Chat = () => {
     stop,
     agentUrlError,
     chatError,
+    isUnanswered,
     canSend,
     selectedProvider,
     getActionForMessage,
@@ -355,6 +356,9 @@ export const Chat = () => {
           />
         )}
         {chatErrorProps && <ChatError {...chatErrorProps} />}
+        {isUnanswered && (
+          <UnansweredTurn onRetry={() => void retryLastTurn()} />
+        )}
         {isSettled && !hasAnyTarget && (
           <NoProviderNotice blocked={sendBlocked} />
         )}
