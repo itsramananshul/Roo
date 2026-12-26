@@ -89,6 +89,8 @@ interface WaitOptions {
 
 interface Verdict {
   kept: boolean
+  /** Its file is surely gone. */
+  removed?: boolean
   /** For the agent. */
   message: string
 }
@@ -315,10 +317,17 @@ export class RiskyDownloads {
       }
     }
     if (!run.attended) {
-      return await this.remove(
+      const verdict = await this.remove(
         record,
         `${quote(name)} was not downloaded: it may be harmful, and nobody is there to say whether they want it. Do not try to get it another way; say so in your final answer.`,
       )
+      // After the run there is no agent left to say so.
+      if (owner.ended && verdict.removed) {
+        run.tell(
+          `Roo did not keep ${code(name)}: it may be harmful, and nobody was there to say whether you want it.`,
+        )
+      }
+      return verdict
     }
 
     const answer = await this.ask(record, name, run)
@@ -386,7 +395,7 @@ export class RiskyDownloads {
     message: string,
   ): Promise<Verdict> {
     const outcome = await this.deps.tracker.discard(record.guid)
-    if (outcome === 'removed') return { kept: false, message }
+    if (outcome === 'removed') return { kept: false, removed: true, message }
     const name = shownFilename(record.suggestedFilename)
     const where = record.filePath
       ? ` There is a file at ${record.filePath}, but Roo is not sure that it is the one that was downloaded.`

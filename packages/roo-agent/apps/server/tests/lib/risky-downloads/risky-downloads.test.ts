@@ -591,6 +591,19 @@ describe('a download that starts after the run has ended', () => {
     expect(existsSync(file.path)).toBe(true)
   })
 
+  it('is not kept after a scheduled task, and the chat says why', async () => {
+    const t = setup({ attended: false })
+    await t.endRun()
+    const late = t.start('setup.exe', AGENT_TAB)
+    late.finish()
+    await Bun.sleep(30)
+    expect(existsSync(late.path)).toBe(false)
+    expect(t.asked).toEqual([])
+    expect(t.told).toEqual([
+      'Roo did not keep `setup.exe`: it may be harmful, and nobody was there to say whether you want it.',
+    ])
+  })
+
   it('still counts in a tab the agent handed back at the end', async () => {
     const fixture = setup()
     tabOwnershipOf(fixture.session).mark(
