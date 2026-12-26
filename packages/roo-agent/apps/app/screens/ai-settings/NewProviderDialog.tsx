@@ -392,8 +392,11 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     form.setValue('contextWindow', contextLength || DEFAULT_CONTEXT_WINDOW)
   }, [watchedModelId, watchedType, form, initialValues?.id])
 
+  // Runs on every open, not only for new values: editing the same provider again
+  // passes the same object, and would otherwise bring back edits that were
+  // cancelled, ready to be saved.
   useEffect(() => {
-    if (initialValues) {
+    if (open && initialValues) {
       form.reset({
         type: initialValues.type || 'openai',
         name: initialValues.name || '',
@@ -421,7 +424,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
         reasoningSummary: initialValues.reasoningSummary || 'auto',
       })
     }
-  }, [initialValues, form])
+  }, [open, initialValues, form])
 
   useEffect(() => {
     if (open && !initialValues) {
