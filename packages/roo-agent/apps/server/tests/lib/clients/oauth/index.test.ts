@@ -56,6 +56,41 @@ describe('OAuth client setup', () => {
     })
   })
 
+  it.each([429, 503])(
+    'keeps the sign-in when the refresh gets a temporary %i',
+    async (status) => {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      storeExpiredTokens(manager)
+      const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+        new Response('busy', { status }),
+      )
+      try {
+        await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+          `status ${status}`,
+        )
+      } finally {
+        fetchSpy.mockRestore()
+      }
+      expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+    },
+  )
+
+  it('signs out when the provider rejects the refresh token', async () => {
+    const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+    storeExpiredTokens(manager)
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response('{"error":"invalid_grant"}', { status: 400 }),
+    )
+    try {
+      await expect(manager.refreshIfExpired('qwen-code')).rejects.toThrow(
+        'Please re-login',
+      )
+    } finally {
+      fetchSpy.mockRestore()
+    }
+    expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+  })
+
   it('stops and clears the current process token manager', () => {
     const handle = initializeTestDb()
     const firstManager = initializeOAuth(handle.db, 'roo-1')
@@ -73,6 +108,14 @@ describe('OAuth client setup', () => {
     expect(stopSecond).toHaveBeenCalledTimes(1)
     expect(getOAuthTokenManager()).toBeNull()
   })
+
+  function storeExpiredTokens(manager: ReturnType<typeof initializeOAuth>) {
+    manager.storeTokens('qwen-code', {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 1,
+    })
+  }
 
   function initializeTestDb() {
     const dir = mkdtempSync(join(tmpdir(), 'roo-oauth-index-test-'))
