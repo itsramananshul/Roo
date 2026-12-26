@@ -13,6 +13,7 @@ import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
+import { draftAfterSend } from '@/modules/chat-actions/draft-after-send'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
 import { buildChatErrorProps } from './Chat.helpers'
@@ -204,7 +205,7 @@ export const Chat = () => {
       }
       if (!steerMessage({ text: sendText, now: options.now })) return
       // It joins as text only: attached tabs and files wait for the next turn.
-      setInput('')
+      setInput((draft) => draftAfterSend(draft, customMessageText))
       return
     }
 
@@ -241,7 +242,7 @@ export const Chat = () => {
     // threw away what the user typed whenever sendMessage refused, which is
     // every send made with nothing connected.
     if (!sent) return
-    setInput('')
+    setInput((draft) => draftAfterSend(draft, customMessageText))
     setAttachedTabs([])
     replacePendingAttachments([])
   }
