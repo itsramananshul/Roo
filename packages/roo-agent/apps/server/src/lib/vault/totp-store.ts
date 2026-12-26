@@ -18,9 +18,9 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { withFileLock } from '../file-lock'
 import { logger } from '../logger'
 import {
@@ -62,6 +62,13 @@ interface StoredFile {
   entries: unknown[]
 }
 
+interface ReadFile extends StoredFile {
+  damaged?: boolean
+}
+
+const FILE_NAME = 'totp.json'
+const SET_ASIDE_PREFIX = `${FILE_NAME}.corrupt-`
+
 const NO_KEYS: StoredFile = { enabled: false, entries: [] }
 
 /** The content of the key file, or undefined when it is damaged. */
@@ -97,6 +104,8 @@ export interface TotpEntryInfo {
 export interface TotpSettings {
   enabled: boolean
   entries: TotpEntryInfo[]
+  /** Damaged key files that are still there, for the user to look after. */
+  damagedFiles?: string[]
 }
 
 /**
@@ -143,7 +152,7 @@ function info(entry: StoredEntry): TotpEntryInfo {
 
 export class TotpStore {
   /** What was last read, for showing when the file is held for a moment. */
-  private lastRead: StoredFile | undefined
+  private lastRead: ReadFile | undefined
   private readonly path: string
 
   constructor(
@@ -152,7 +161,7 @@ export class TotpStore {
     private readonly now: () => number = Date.now,
     private readonly lockWaitMs?: number,
   ) {
-    this.path = join(dir, 'totp.json')
+    this.path = join(dir, FILE_NAME)
   }
 
   /** The file's text, or null when no key was ever saved. */
@@ -170,16 +179,36 @@ export class TotpStore {
   }
 
   /** The keys to show or use; read each time, as another Roo may add some. */
-  private load(): { enabled: boolean; entries: StoredEntry[] } {
+  private load(): {
+    enabled: boolean
+    entries: StoredEntry[]
+    damaged: boolean
+  } {
     try {
       const text = this.readText()
-      this.lastRead = (text !== null && parseStoredFile(text)) || NO_KEYS
+      this.lastRead =
+        text === null
+          ? NO_KEYS
+          : (parseStoredFile(text) ?? { ...NO_KEYS, damaged: true })
     } catch (error) {
       if (!this.lastRead) throw error
     }
     return {
       enabled: this.lastRead.enabled === true,
       entries: this.lastRead.entries.filter(isEntry),
+      damaged: this.lastRead.damaged === true,
+    }
+  }
+
+  /** Damaged files that were set aside and not deleted by the user yet. */
+  private setAsideFiles(): string[] {
+    const dir = dirname(this.path)
+    try {
+      return readdirSync(dir)
+        .filter((name) => name.startsWith(SET_ASIDE_PREFIX))
+        .map((name) => join(dir, name))
+    } catch {
+      return []
     }
   }
 
@@ -190,7 +219,8 @@ export class TotpStore {
     const file = parseStoredFile(text)
     if (file) return file
     // Keep the damaged file: its keys may still be recoverable by hand.
-    await rename(this.path, `${this.path}.corrupt-${randomUUID()}`)
+    const aside = join(dirname(this.path), SET_ASIDE_PREFIX + randomUUID())
+    await rename(this.path, aside)
     logger.warn('Two-factor key file is damaged; set aside, starting empty')
     return NO_KEYS
   }
@@ -222,7 +252,13 @@ export class TotpStore {
 
   settings(): TotpSettings {
     const file = this.load()
-    return { enabled: file.enabled, entries: file.entries.map(info) }
+    const damagedFiles = this.setAsideFiles()
+    if (file.damaged) damagedFiles.unshift(this.path)
+    return {
+      enabled: file.enabled,
+      entries: file.entries.map(info),
+      ...(damagedFiles.length > 0 && { damagedFiles }),
+    }
   }
 
   async setEnabled(enabled: boolean): Promise<TotpSettings> {
