@@ -154,7 +154,9 @@ function startGlow(): void {
   button.tabIndex = -1
   button.innerHTML =
     '<svg width="16" height="16" viewBox="0 0 16 16" fill="white" xmlns="http://www.w3.org/2000/svg"><rect x="1" y="1" width="14" height="14" rx="2"/></svg>'
-  button.addEventListener('click', () => {
+  button.addEventListener('click', (event) => {
+    // The button is in the page's own document: only the user may press it.
+    if (!event.isTrusted) return
     const conversationId = working?.conversationId
     if (conversationId) {
       void sendRuntimeMessage(RuntimeMessageType.stopAgent, { conversationId })

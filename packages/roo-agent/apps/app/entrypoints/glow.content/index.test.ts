@@ -10,13 +10,18 @@ import {
 import { parseHTML } from 'linkedom'
 import type { GlowMessage } from './GlowMessage'
 
+/** How often the page's script asked to stop the agent. */
+let stops = 0
 mock.module('@/lib/messaging/runtime/runtimeMessages', () => ({
   RuntimeMessageType: {
     stopAgent: 'runtime.stopAgent',
     getWorkingConversation: 'runtime.getWorkingConversation',
   },
   // The background has nothing to say: only pushes light the page.
-  sendRuntimeMessage: async () => ({}),
+  sendRuntimeMessage: async (type: string) => {
+    if (type === 'runtime.stopAgent') stops += 1
+    return {}
+  },
 }))
 mock.module('canvas-confetti', () => ({ default: () => undefined }))
 
@@ -78,6 +83,11 @@ function loadingPage() {
       document.dispatchEvent(new window.Event('DOMContentLoaded'))
     },
     overlays: () => document.querySelectorAll('#roo-glow-overlay').length,
+    clickStop: (isTrusted: boolean) => {
+      const click = new window.Event('click')
+      Object.defineProperty(click, 'isTrusted', { value: isTrusted })
+      document.getElementById('roo-glow-stop-btn')?.dispatchEvent(click)
+    },
   }
 }
 
@@ -115,4 +125,16 @@ describe('glow overlay on a page still loading', () => {
 
     expect(page.overlays()).toBe(1)
   })
+})
+
+it('stops the agent for the user, not for a click the page makes up', () => {
+  const page = loadingPage()
+  page.send(true)
+  page.finishParsing()
+
+  stops = 0
+  page.clickStop(false)
+  expect(stops).toBe(0)
+  page.clickStop(true)
+  expect(stops).toBe(1)
 })
