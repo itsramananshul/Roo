@@ -147,6 +147,7 @@ end;
 // size, data). A log that does not read well to its very end counts for nothing.
 const
   LogHeader = 448;
+  LogAppId = 65; // where the header has the program's AppId
   LogEndOffset = 329; // where the header has the size of the log
   LogDeleteFolder = $81;
   LogDeleteFile = $82;
@@ -197,10 +198,17 @@ end;
 function ReadUninstallLog(const Name, App: String; Files, Folders: TStringList): Boolean;
 var
   Kind, Size, Bytes, I: Integer;
-  Path: String;
+  AppId, Path: String;
 begin
   LogOk := LoadStringFromFile(Name, LogData) and (Length(LogData) > LogHeader);
   if LogOk then LogOk := (Copy(LogData, 1, 28) = 'Inno Setup Uninstall Log (b)') and (LogInteger(LogEndOffset) = Length(LogData));
+  // Another program can be installed in the same folder. Its files are not Roo's.
+  AppId := Copy('{#SetupSetting("AppId")}', 2, 128); // written there with two {
+  if LogOk and (Copy(LogData, LogAppId, Length(AppId)) <> AppId) then begin
+    LogData := '';
+    Result := True;
+    Exit;
+  end;
   LogPos := LogHeader + 1;
   LogBlockEnd := LogPos;
   while LogOk and (LogPos <= Length(LogData)) do begin
@@ -328,6 +336,15 @@ begin
   if not FindFirst(App + '\roo-previous-*' + Mark, Found) then Exit;
   Result := App + '\' + Copy(Found.Name, 1, Length(Found.Name) - Length(Mark));
   FindClose(Found);
+end;
+
+// True for the names that FreeFolder gives, so not for a user's 'roo-old-photos'.
+function IsOldFolder(Name: String): Boolean;
+begin
+  if Pos('roo-previous-', Name) = 1 then Delete(Name, 1, Length('roo-previous-'))
+  else if Pos('roo-old-', Name) = 1 then Delete(Name, 1, Length('roo-old-'))
+  else Name := '';
+  Result := StrToIntDef(Name, 0) > 0;
 end;
 
 function FreeFolder(const App, Name: String): String;
@@ -485,8 +502,7 @@ begin
   try
     if FindFirst(App + '\roo-*', Found) then try
       repeat
-        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and
-            ((Pos('roo-previous-', Found.Name) = 1) or (Pos('roo-old-', Found.Name) = 1)) then
+        if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and IsOldFolder(Found.Name) then
           Folders.Add(App + '\' + Found.Name);
       until not FindNext(Found);
     finally
@@ -495,22 +511,31 @@ begin
     for I := 0 to Folders.Count - 1 do begin
       Old := Folders[I];
       if FileExists(Old + Mark) then Continue; // the complete version
+      RooFiles.Clear;
+      RooFolders.Clear;
+      // Without its list nothing in a folder is known to be Roo's.
+      if not ReadFileList(Old + '\' + FileList, RooFiles, RooFolders) then begin
+        Log('no list of the files in ' + Old);
+        DeleteFile(Old + '\' + FileList);
+        RemoveDir(Old); // only when empty
+        Continue;
+      end;
       MayDelete := True;
       if Pos(App + '\roo-previous-', Old) = 1 then begin
         Old := FreeFolder(App, 'roo-old');
         MayDelete := RenameFile(Folders[I], Old);
         if not MayDelete then Old := Folders[I];
       end;
-      RooFiles.Clear;
-      RooFolders.Clear;
-      // Without its list a folder stays as it is.
-      if not ReadFileList(Old + '\' + FileList, RooFiles, RooFolders) then Log('no list of the files in ' + Old);
       Empty := True;
       for Part := 0 to PartCount - 1 do
-        if (RooFiles.Count > 0) and not DeleteRooFiles(App, Old, RooPart(Part), RooFiles, RooFolders, MayDelete) or
-            DirExists(Old + '\' + RooPart(Part)) then
-          Empty := False;
-      if Empty then DelTree(Old, True, True, True); // the lists and the copy of Roo.exe
+        if not DeleteRooFiles(App, Old, RooPart(Part), RooFiles, RooFolders, MayDelete) then Empty := False;
+      if not Empty then Continue;
+      // The rest that Setup or Roo.exe put there. The list goes last.
+      for Part := 0 to PartCount - 1 do RemoveDir(Old + '\' + RooPart(Part) + '-none');
+      DeleteFile(Old + '\Roo.exe');
+      DeleteFile(Old + '\' + NewFileList);
+      DeleteFile(Old + '\' + FileList);
+      RemoveDir(Old);
     end;
   finally
     RooFolders.Free;
@@ -547,8 +572,7 @@ begin
   Kept := MarkedPrevious(App);
   if FindFirst(App + '\roo-*', Found) then try
     repeat
-      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (App + '\' + Found.Name <> Kept) and
-          ((Pos('roo-previous-', Found.Name) = 1) or (Pos('roo-old-', Found.Name) = 1)) then
+      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY <> 0) and (App + '\' + Found.Name <> Kept) and IsOldFolder(Found.Name) then
         Result := Result + FolderBytes(App + '\' + Found.Name);
     until not FindNext(Found);
   finally
