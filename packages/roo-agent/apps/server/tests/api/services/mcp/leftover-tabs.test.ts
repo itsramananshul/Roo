@@ -1,0 +1,209 @@
+/**
+ * A tab a chat opened in an earlier turn does not stay "in use by another
+ * agent" for hours because that chat is running again, but a tab its current
+ * run works in, waits on or asks about is never taken from it. Runs, leases,
+ * tools and the question broker are the production ones; only the browser and
+ * the clock are fake.
+ */
+
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  setSystemTime,
+} from 'bun:test'
+import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import { createMultiAgentBrowser } from '@roo/browser-mcp/tools/multi-agent-browser.test-support'
+import type { UIMessageChunk } from 'ai'
+import { ConversationRuns } from '../../../../src/api/services/conversation-runs'
+import { BrowserMcpModule } from '../../../../src/api/services/mcp/browser-mcp-module'
+import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
+
+type ToolCallResult = {
+  content: Array<{ type: string; text?: string }>
+  isError?: boolean
+  structuredContent?: unknown
+}
+
+const START = new Date('2026-01-01T08:00:00Z').getTime()
+const MINUTE = 60_000
+
+const textOf = (result: ToolCallResult) =>
+  result.content.map((item) => item.text ?? '').join('\n')
+
+beforeEach(() => {
+  setSystemTime(START)
+})
+afterEach(() => {
+  setSystemTime()
+})
+
+function setUp() {
+  const browser = createMultiAgentBrowser()
+  const runs = new ConversationRuns()
+  const browserMcp = new BrowserMcpModule({
+    version: 'test',
+    browserSession: browser.session,
+    conversationRuns: runs,
+    tabGroups: { addCreatedPages: () => {} },
+  })
+  const streams = new Map<
+    string,
+    ReadableStreamDefaultController<UIMessageChunk>
+  >()
+  const chat = (conversationId: string, handedOver?: number) => {
+    const lease = browserMcp.createLease({
+      conversationId,
+      readOnly: false,
+      outputFileAccess: createBrowserOutputFileAccess(),
+      browserContext:
+        handedOver === undefined
+          ? undefined
+          : {
+              activeTab: {
+                id: browser.tabs.get(handedOver)?.tabId as number,
+                pageId: handedOver,
+              },
+            },
+    })
+    const { _registeredTools } = browserMcp.createMcpServer({
+      leaseToken: lease.token,
+      includeStructuredContent: true,
+    }) as unknown as {
+      _registeredTools: Record<
+        string,
+        { handler: (args: Record<string, unknown>) => Promise<ToolCallResult> }
+      >
+    }
+    return {
+      start: () =>
+        runs.start({
+          conversationId,
+          messages: [],
+          createStream: () =>
+            new ReadableStream<UIMessageChunk>({
+              start: (controller) => {
+                streams.set(conversationId, controller)
+              },
+            }),
+        }),
+      stop: () => runs.stop(conversationId),
+      emit: async (chunk: UIMessageChunk) => {
+        streams.get(conversationId)?.enqueue(chunk)
+        await new Promise((resolve) => setTimeout(resolve, 1))
+      },
+      call: (tool: string, args: Record<string, unknown>) =>
+        _registeredTools[tool]?.handler(args) as Promise<ToolCallResult>,
+    }
+  }
+  return chat
+}
+
+/** Chat A opened a tab, its turn ended, and it runs again an hour later. */
+async function leftoverTab() {
+  const chat = setUp()
+  const a = chat('a')
+  await a.start()
+  const opened = await a.call('tabs', {
+    action: 'new',
+    url: 'https://a.example',
+  })
+  const { page } = opened.structuredContent as { page: number }
+  await a.stop()
+  setSystemTime(START + 60 * MINUTE)
+  await a.start()
+  const b = chat('b', page)
+  await b.start()
+  return {
+    a,
+    page,
+    listedForB: async () => textOf(await b.call('tabs', { action: 'list' })),
+    /** Chat B is started on A's tab and acts in it. */
+    takeAsB: () => b.call('navigate', { page, url: 'https://b.example' }),
+  }
+}
+
+describe("a tab from a chat's earlier turn", () => {
+  it('is free for the chat the user starts on it', async () => {
+    const { listedForB, takeAsB } = await leftoverTab()
+    expect(await listedForB()).toContain('[owner: user]')
+    expect((await takeAsB()).isError).toBeFalsy()
+  })
+
+  it('stays with its chat once that uses it again', async () => {
+    const { a, page, listedForB, takeAsB } = await leftoverTab()
+    expect((await a.call('snapshot', { page })).isError).toBeFalsy()
+    setSystemTime(START + 240 * MINUTE)
+    expect(await listedForB()).toContain('in use by another agent')
+    expect(textOf(await takeAsB())).toContain('in use by another agent')
+    expect(
+      (await a.call('navigate', { page, url: 'https://a.example/2' })).isError,
+    ).toBeFalsy()
+  })
+
+  it('stays with its chat while that waits for an answer', async () => {
+    const { a, listedForB, takeAsB } = await leftoverTab()
+    const asking = a.call('ask_user', { question: 'Which one?' })
+    let card = askUserBroker.list('a')[0]
+    for (let i = 0; !card && i < 100; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      card = askUserBroker.list('a')[0]
+    }
+    setSystemTime(START + 240 * MINUTE)
+    expect(await listedForB()).toContain('in use by another agent')
+    expect(textOf(await takeAsB())).toContain('in use by another agent')
+    askUserBroker.answer(card?.id as string, { text: 'the first' })
+    expect(textOf(await asking)).toContain('the first')
+    expect(await listedForB()).toContain('[owner: user]')
+  })
+
+  it('stays with its chat while a question is open between two calls', async () => {
+    const { listedForB } = await leftoverTab()
+    const card = askUserBroker.register({
+      conversationId: 'a',
+      kind: 'question',
+      question: 'Which one?',
+    })
+    expect(await listedForB()).toContain('in use by another agent')
+    askUserBroker.answer(card.id, { text: 'the first' })
+    expect(await listedForB()).toContain('[owner: user]')
+  })
+
+  it('stays with its chat while a long browser call runs', async () => {
+    const { a, listedForB, takeAsB } = await leftoverTab()
+    const running = a.call('run', {
+      code: 'await new Promise((resolve) => setTimeout(resolve, 100))',
+    })
+    expect(await listedForB()).toContain('in use by another agent')
+    expect((await takeAsB()).isError).toBe(true)
+    await running
+    expect(await listedForB()).toContain('[owner: user]')
+  })
+
+  it("stays with its chat while one of the agent's own commands runs", async () => {
+    const { a, listedForB, takeAsB } = await leftoverTab()
+    await a.emit({
+      type: 'tool-input-available',
+      toolCallId: 'build',
+      toolName: 'Bash',
+      input: { command: 'make' },
+    })
+    expect(await listedForB()).toContain('in use by another agent')
+    expect((await takeAsB()).isError).toBe(true)
+    await a.emit({
+      type: 'tool-output-available',
+      toolCallId: 'build',
+      output: 'half',
+      preliminary: true,
+    })
+    expect(await listedForB()).toContain('in use by another agent')
+    await a.emit({
+      type: 'tool-output-available',
+      toolCallId: 'build',
+      output: 'done',
+    })
+    expect(await listedForB()).toContain('[owner: user]')
+  })
+})

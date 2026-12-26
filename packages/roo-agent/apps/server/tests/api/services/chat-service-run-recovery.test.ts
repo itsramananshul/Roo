@@ -8,7 +8,7 @@
  * `running` is resumed once on startup within its bounds.
  */
 
-import { describe, expect, it, mock } from 'bun:test'
+import { describe, expect, it, mock, setSystemTime } from 'bun:test'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessage, UIMessageChunk } from 'ai'
@@ -1197,14 +1197,25 @@ describe('ChatService tabs across a restart', () => {
       ],
     })
 
-    const result = await service.resumeInterruptedRuns(async (stored) => ({
-      ok: true,
-      request: stored as never,
-    }))
+    // Starting the run takes a moment.
+    const { begin } = runStates.store
+    runStates.store.begin = async (input) => {
+      setSystemTime(Date.now() + 1_000)
+      await begin(input)
+    }
+    const result = await service
+      .resumeInterruptedRuns(async (stored) => ({
+        ok: true,
+        request: stored as never,
+      }))
+      .finally(() => setSystemTime())
     expect(result.resumed).toEqual([conversationId])
 
     const ownership = tabOwnershipOf(session)
-    expect(ownership.get(11)?.ownerId).toBe(`conversation:${conversationId}`)
+    const taken = ownership.get(11)
+    expect(taken?.ownerId).toBe(`conversation:${conversationId}`)
+    // It counts as used by the resumed run, not by the one before.
+    expect(taken?.lastUsedAt).toBeGreaterThan(taken?.claimedAt ?? 0)
     expect(ownership.get(12)).toBeUndefined()
     expect(ownership.get(7)).toBeUndefined()
     const begun = runStates.begins.at(-1)
