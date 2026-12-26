@@ -6,7 +6,7 @@
 // screen and no real Roo is touched.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -67,6 +67,17 @@ if (role === 'browser' && !args.includes('--disable-roo-server')) note('own serv
 for (const url of args.filter(arg => role === 'browser' && /^https?:/.test(arg))) note('given ' + url)
 `
 
+const released = name => readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8')
+
+/** The updater's real script, which the server holds as a template string. */
+function updateHelper() {
+  const source = readFileSync(fileURLToPath(new URL(
+    '../../../packages/roo-agent/apps/server/src/lib/updates/macos-install-helper.ts', import.meta.url)), 'utf8')
+  const body = source.match(/MACOS_INSTALL_HELPER_SCRIPT = (`[\s\S]*`)\n/)?.[1]
+  assert.ok(body, 'macos-install-helper.ts no longer holds the update helper')
+  return new Function(`return ${body}`)()
+}
+
 function launchScript() {
   const build = readFileSync(fileURLToPath(new URL('../build-macos.sh', import.meta.url)), 'utf8')
   const body = build.match(/<<'LAUNCH_SCRIPT'\n([\s\S]*?)\nLAUNCH_SCRIPT\n/)?.[1]
@@ -93,11 +104,12 @@ async function freePorts() {
 }
 
 class Roo {
-  constructor(ports, { firstRun = false, updated = false } = {}) {
+  constructor(ports, { firstRun = false, updated = false, accents = false } = {}) {
     this.ports = ports
     this.root = realpathSync(mkdtempSync(path.join(tmpdir(), 'roo-launcher-')))
     this.resources = path.join(this.root, 'Roo.app/Contents/Resources')
-    this.data = path.join(this.root, 'home/Library/Application Support/Roo')
+    this.home = path.join(this.root, accents ? 'J\u00f6rg Mu\u00f1oz' : 'home')
+    this.data = path.join(this.home, 'Library/Application Support/Roo')
     this.log = path.join(this.root, 'fake.log')
     this.calls = path.join(this.root, 'calls.log')
     this.launchers = []
@@ -120,19 +132,27 @@ class Roo {
     }
     writeFileSync(path.join(browser, 'Info.plist'),
       '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Roo</string></dict></plist>')
+    mkdirSync(path.join(this.root, 'Roo.app/Contents/MacOS'))
+    writeFileSync(path.join(this.root, 'Roo.app/Contents/Info.plist'),
+      '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.roo.app</string></dict></plist>')
     writeFileSync(path.join(this.root, 'fake.mjs'), FAKE)
     for (const [role, file] of [
       ['browser', path.join(browser, 'MacOS/Roo')],
       ['server', path.join(this.resources, 'server/resources/bin/roo-server')],
-    ]) this.script(file, `exec "${process.execPath}" "${this.root}/fake.mjs" ${role} "${file}" "$@"`)
-    let script = launchScript()
+    ]) this.script(file, `exec -a "${file}" "${process.execPath}" "${this.root}/fake.mjs" ${role} "${file}" "$@"`)
+    this.writeLauncher(launchScript())
+  }
+
+  /** Writes launch.sh with stand-ins for everything that shows on screen. */
+  writeLauncher(script, app = path.join(this.root, 'Roo.app')) {
+    const stubs = path.join(this.root, 'stubs')
     for (const [tool, name] of [['/usr/bin/open', 'open'], ['/usr/bin/osascript', 'osascript'], ['/bin/zsh -lc', 'zsh']]) {
       assert.ok(script.includes(tool), `launch.sh no longer uses ${tool}`)
       const stub = path.join(stubs, name)
       this.script(stub, `echo "${name} $*" >> "${this.calls}"\n[ ${name} != zsh ]`)
       script = script.replaceAll(tool, stub)
     }
-    this.script(path.join(this.resources, 'launch.sh'), script.replace(/^#!.*\n/, ''))
+    this.script(path.join(app, 'Contents/Resources/launch.sh'), script.replace(/^#!.*\n/, ''))
   }
 
   script(file, body) {
@@ -140,18 +160,21 @@ class Roo {
     chmodSync(file, 0o755)
   }
 
+  environment() {
+    return {
+      PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+      HOME: this.home,
+      FAKE_LOG: this.log,
+      ROO_SERVER_PORT: String(this.ports.server),
+      ROO_CDP_PORT: String(this.ports.cdp),
+    }
+  }
+
   open(env = {}) {
     const child = spawn(path.join(this.resources, 'launch.sh'), [], {
       detached: true,
       stdio: 'ignore',
-      env: {
-        PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
-        HOME: path.join(this.root, 'home'),
-        FAKE_LOG: this.log,
-        ROO_SERVER_PORT: String(this.ports.server),
-        ROO_CDP_PORT: String(this.ports.cdp),
-        ...env,
-      },
+      env: { ...this.environment(), ...env },
     })
     this.launchers.push(child)
     return child
@@ -246,6 +269,45 @@ class Roo {
     utimesSync(file, time, time)
   }
 
+  /** Updates Roo.app to a copy of itself with today's launcher, by a real update helper. */
+  update(helper) {
+    const release = path.join(this.root, 'release/Roo.app')
+    cpSync(path.join(this.root, 'Roo.app'), release, { recursive: true })
+    this.writeLauncher(launchScript(), release)
+    const updates = path.join(this.data, 'updates')
+    mkdirSync(updates, { recursive: true })
+    writeFileSync(path.join(updates, 'Roo.dmg'), '')
+    for (const [tool, body] of [
+      // Only this case's processes: a real Roo on this Mac is never seen.
+      ['/bin/ps ', `/bin/ps "$@" | /usr/bin/grep -F "${this.root}/"`],
+      ['/usr/bin/open ', `echo "opened $1" >> "${this.calls}"\n"$1/Contents/Resources/launch.sh" >/dev/null 2>&1 &`],
+      ['/usr/bin/hdiutil ', `[ "$1" != attach ] || /bin/cp -Rc "${release}" "\${!#}/"`],
+      ['/usr/bin/codesign ', ':'],
+      ['/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister', ':'],
+    ]) {
+      assert.ok(helper.includes(tool), `the update helper no longer uses ${tool}`)
+      const stub = path.join(this.root, 'stubs', 'helper-' + path.basename(tool.trim()))
+      this.script(stub, body)
+      helper = helper.replaceAll(tool, `"${stub}"${tool.endsWith(' ') ? ' ' : ''}`)
+    }
+    const file = path.join(updates, 'roo-install-helper.sh')
+    writeFileSync(file, helper)
+    const child = spawn('/bin/bash', [file], {
+      detached: true,
+      stdio: 'ignore',
+      env: {
+        ...this.environment(),
+        ROO_UPDATE_DMG: path.join(updates, 'Roo.dmg'),
+        ROO_UPDATE_TARGET: path.join(this.root, 'Roo.app'),
+        ROO_UPDATE_LOG: path.join(this.root, 'helper.log'),
+        ROO_UPDATE_RESULT: path.join(updates, 'last-install.json'),
+        ROO_UPDATE_SETTLE: '2',
+      },
+    })
+    this.launchers.push(child)
+    return child
+  }
+
   dialogs() {
     return readFileSync(this.calls, 'utf8').split('\n').filter(line => line.startsWith('osascript'))
   }
@@ -308,6 +370,18 @@ async function quitAndReopen(roo) {
   assert.deepEqual(roo.dialogs(), [])
   assert.equal(roo.alive('server').length, 1)
   assert.deepEqual(roo.servedPorts(), [roo.ports.server, roo.ports.server])
+}
+
+async function expectUpdated(roo, old) {
+  assert.ok(!isAlive(old.pid), 'the old launcher still runs')
+  await roo.started()
+  await delay(4000)
+  assert.match(readFileSync(path.join(roo.data, 'updates/last-install.json'), 'utf8'), /"result":"ok"/)
+  assert.deepEqual(roo.dialogs(), [])
+  assert.deepEqual(roo.restores(), [false, true])
+  assert.equal(roo.alive('browser').length, 1)
+  assert.equal(roo.alive('server').length, 1)
+  assert.deepEqual(roo.busyPorts(), [])
 }
 
 const cases = {
@@ -661,7 +735,8 @@ const cases = {
     writeFileSync(path.join(roo.data, '.pending-urls'), 'https://example.com/clicked\n')
     const helper = roo.startHelper(60)
     const early = roo.open()
-    await until('the early launcher to finish', () => !isAlive(early.pid))
+    // It looks for the update script 20 times, which a busy Mac takes long for.
+    await until('the early launcher to finish', () => !isAlive(early.pid), 30000)
     assert.equal(roo.starts().length, 0)
     process.kill(-helper.pid, 'SIGKILL')
     roo.leaveMarker()
@@ -669,6 +744,34 @@ const cases = {
     await roo.started()
     assert.deepEqual(roo.restores(), [true])
     assert.ok(roo.starts()[0].includes('https://example.com/clicked'), 'the clicked link was lost')
+  },
+  async 'opened while the update runs it waits, also in a home folder with accents'(roo) {
+    roo.startHelper(60)
+    const early = roo.open()
+    await until('the early launcher to finish', () => !isAlive(early.pid), 30000)
+    assert.equal(roo.starts().length, 0)
+  },
+  // The launcher of 0.0.200 does not hold the lock. If the new one started next
+  // to it, both would restart the server until the old one shows its error.
+  async 'updating 0.0.200 while its server closes slowly starts one Roo without an error'(roo) {
+    roo.writeLauncher(released('launch-0.0.200.sh'))
+    const old = roo.open({ SERVER_STOP_MS: '6000' })
+    await roo.started()
+    roo.update(released('update-helper-0.0.200.sh'))
+    await until('the new version to start', () => roo.starts().length === 2, 30000)
+    roo.open()
+    await expectUpdated(roo, old)
+  },
+  async 'opened while the update waits for a slow server Roo starts once'(roo) {
+    const old = roo.open({ SERVER_STOP_MS: '6000' })
+    await roo.started()
+    const helper = roo.update(updateHelper())
+    await until('the old browser to quit', () => roo.alive('browser').length === 0, 20000)
+    roo.open()
+    await until('the new version to start', () => roo.starts().length === 2, 30000)
+    await expectUpdated(roo, old)
+    await until('the update to end', () => !isAlive(helper.pid))
+    assert.ok(!existsSync(path.join(roo.root, 'Roo.app.previous')))
   },
   async 'opened while the update is still being prepared it starts'(roo) {
     roo.startHelper(60)
@@ -766,6 +869,7 @@ async function runCase(name, run) {
   const roo = new Roo(await freePorts(), {
     firstRun: name.includes('setup page'),
     updated: name.includes('updated from'),
+    accents: name.includes('accents'),
   })
   try {
     await run(roo)
@@ -773,7 +877,11 @@ async function runCase(name, run) {
   } catch (error) {
     failed++
     console.log(`FAIL ${name}\n     ${error.message.split('\n')[0]}`)
-    if (process.env.VERBOSE) console.log(readFileSync(roo.log, 'utf8') + readFileSync(roo.calls, 'utf8'))
+    if (process.env.VERBOSE) {
+      for (const file of [roo.log, roo.calls, path.join(roo.root, 'helper.log')]) {
+        if (existsSync(file)) console.log(readFileSync(file, 'utf8'))
+      }
+    }
   } finally {
     roo.clean()
   }
