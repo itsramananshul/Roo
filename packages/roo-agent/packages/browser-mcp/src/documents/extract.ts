@@ -23,9 +23,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { extname, join } from 'node:path'
-import { makePrivateFolder } from '@roo/shared/private-folder'
+import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import {
   type DocumentFormat,
   detectDocumentFormat,
@@ -362,7 +361,7 @@ async function withFileOnDisk<T>(
   run: (path: string) => Promise<T>,
 ): Promise<T> {
   if (input.sourcePath) return await run(input.sourcePath)
-  const dir = await makePrivateFolder(join(tmpdir(), 'roo-ocr-'))
+  const dir = await makeTemporaryFolder('ocr')
   try {
     const ext = extname(input.name)
       .toLowerCase()

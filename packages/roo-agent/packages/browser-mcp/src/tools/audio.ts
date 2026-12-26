@@ -1,8 +1,7 @@
 import { open, readFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { makePrivateFolder } from '@roo/shared/private-folder'
+import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import { z } from 'zod/v4'
 import { resolveReadableDocumentPath } from '../documents/read-policy'
 import { type CallBudget, startCallBudget } from './call-budget'
@@ -148,7 +147,7 @@ async function decodeLocal(
   }
   const limit = from + TRANSCRIPT_LIMITS.MAX_DECODE_SECONDS
   const end = to === undefined ? limit : Math.min(to, limit)
-  const dir = await makePrivateFolder(join(tmpdir(), 'roo-audio-'))
+  const dir = await makeTemporaryFolder('audio')
   try {
     const output = join(dir, 'speech.wav')
     const result = await convert({
@@ -303,7 +302,7 @@ async function decodeUrl(
   notes.push(
     `The browser could not decode it (${failure}); it was downloaded (without your browser session) and decoded on this Mac instead.`,
   )
-  const dir = await makePrivateFolder(join(tmpdir(), 'roo-audio-dl-'))
+  const dir = await makeTemporaryFolder('audio-dl')
   try {
     const file = await download(ctx, url, dir)
     const local = await decodeLocal(

@@ -32,7 +32,10 @@ import {
 import { logger } from './lib/logger'
 import { selfHealMcpLinks } from './lib/mcp-manager'
 import { isPortInUseError } from './lib/port-binding'
-import { removePrivateFileLeftovers } from './lib/private-file-leftovers'
+import {
+  removePrivateFileLeftovers,
+  removeTemporaryFolderLeftovers,
+} from './lib/private-file-leftovers'
 import { endAllRunningCommands } from './lib/process-tree/running-commands'
 import { VERSION } from './version'
 
@@ -154,6 +157,7 @@ export class Application {
     await ensureDataDir()
     // Not awaited: tidying up must not hold up the start.
     void removePrivateFileLeftovers()
+    void removeTemporaryFolderLeftovers()
     await cleanOldSessions()
 
     initializeDb({

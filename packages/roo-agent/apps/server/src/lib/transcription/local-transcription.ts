@@ -6,9 +6,9 @@
 
 import { accessSync, constants, readdirSync, statSync } from 'node:fs'
 import { rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, delimiter, join, resolve, win32 } from 'node:path'
-import { makePrivateFolder } from '@roo/shared/private-folder'
+import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import { isoLanguage } from './transcription-providers'
 
 /**
@@ -839,7 +839,7 @@ export class LocalTranscriptionService {
       )
     }
 
-    const dir = await makePrivateFolder(join(tmpdir(), 'roo-voice-'))
+    const dir = await makeTemporaryFolder('voice')
     const file = join(dir, `speech.${extension}`)
     try {
       await writeFile(file, input.audio)
@@ -942,7 +942,7 @@ export class LocalTranscriptionService {
     }
     const source = safeLanguageTag(input.from)
     const binary = this.requireHelper()
-    const dir = await makePrivateFolder(join(tmpdir(), 'roo-translate-'))
+    const dir = await makeTemporaryFolder('translate')
     const file = join(dir, 'texts.json')
     try {
       await writeFile(file, JSON.stringify({ texts: input.texts }), {
