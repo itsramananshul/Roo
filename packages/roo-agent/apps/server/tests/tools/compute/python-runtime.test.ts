@@ -90,6 +90,14 @@ describe.skipIf(!available)('python tool (real runtime)', () => {
       ctx,
     )
     expect(home.text).toContain('PermissionError')
+    // Copies of the user's files from there could be uploaded as its own.
+    for (const place of ['/Volumes', '/tmp']) {
+      const other = await runPython(
+        { code: `import os\nos.listdir("${place}")` },
+        ctx,
+      )
+      expect(other.text).toContain('PermissionError')
+    }
     const net = await runPython(
       {
         code: 'import socket\nsocket.create_connection(("1.1.1.1", 443), timeout=3)',

@@ -9,9 +9,9 @@
  *
  *   - file writes only below the conversation's workspace (plus /dev);
  *   - no network at all, so code that can read files cannot send them anywhere;
- *   - reads below the user's home directory are denied except for the
- *     workspace and the managed runtime (and toolchains that live there),
- *     unless the conversation is in Full access.
+ *   - reads below the user's home directory, on other disks and in the shared
+ *     /tmp are denied except for the workspace and the managed runtime (and
+ *     toolchains that live there), unless the conversation is in Full access.
  *
  * Package installs need the network, so they run uv under a separate profile
  * (python-runtime.ts) that may only write to the runtime directory.
@@ -103,11 +103,13 @@ export function realDir(path: string): string {
 }
 
 /**
- * Where reads are limited: the home directory, unless the user chose Full
- * access, which lets compute code read the user's files (never write them).
+ * Where reads are limited: the home directory, other disks and the shared
+ * /tmp, unless the user chose Full access, which lets compute code read the
+ * user's files (never write them). What code leaves in the workspace counts as
+ * the agent's own and may be uploaded, so it must not be a copy of theirs.
  */
 export function readDenyRoots(fullAccess: boolean): string[] {
-  return fullAccess ? [] : [realDir(homedir())]
+  return fullAccess ? [] : [realDir(homedir()), '/Volumes', '/private/tmp']
 }
 
 /**
