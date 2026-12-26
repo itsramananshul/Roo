@@ -20,6 +20,7 @@ import {
   createCodexFetch,
 } from '../lib/clients/oauth/codex-fetch'
 import { createCopilotFetch } from '../lib/clients/oauth/copilot-fetch'
+import { createOllamaFetch } from '../lib/ollama-fetch'
 import { createOpenRouterCompatibleFetch } from '../lib/openrouter-fetch'
 import type { ResolvedAgentConfig } from './types'
 
@@ -124,6 +125,7 @@ function createOllamaFactory(
     name: 'ollama',
     baseURL: config.baseUrl,
     ...(config.apiKey && { apiKey: config.apiKey }),
+    fetch: createOllamaFetch(),
   })
 }
 
