@@ -38,6 +38,7 @@ import {
 } from '@roo/browser-mcp/output-file'
 import type { UIMessage } from 'ai'
 import { expandHome } from '../lib/expand-home'
+import { rememberAttachedFile } from '../lib/page-access/attached-files'
 
 export interface RawAttachment {
   /** Optional display name, used in the prompt and the skipped list. */
@@ -92,7 +93,8 @@ export async function prepareAttachments(
     signal?: AbortSignal
     /**
      * The agent session's output-file grants. A document's full text saved
-     * for paging is recorded here so `document_read` may open it.
+     * for paging is recorded here so `document_read` may open it, and the
+     * attached files are remembered so uploading one needs no question.
      */
     outputFileAccess?: BrowserOutputFileAccess
   },
@@ -112,6 +114,9 @@ export async function prepareAttachments(
     } catch {
       skipped.push({ name, mediaType, reason: 'the file could not be decoded' })
       continue
+    }
+    if (options.outputFileAccess) {
+      rememberAttachedFile(options.outputFileAccess, bytes)
     }
     if (bytes.byteLength > MAX_ATTACHMENT_BYTES) {
       skipped.push({ name, mediaType, reason: 'the file is larger than 25 MB' })

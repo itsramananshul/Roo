@@ -9,7 +9,7 @@ import {
   errorResult,
   textResult,
 } from './framework'
-import { requestedUploadFiles } from './upload'
+import { requestedUploadFiles } from './upload-files'
 
 /**
  * Drops files or data onto an element, for drag-to-upload zones and editors

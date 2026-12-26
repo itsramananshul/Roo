@@ -401,7 +401,7 @@ export class BrowserMcpModule {
     }
   }
 
-  /** Asks before Roo's own pages, local files and scripts, except in Full access. */
+  /** Asks before Roo's own pages, local files, uploads and scripts, except in Full access. */
   private pageGate(lease: LeaseRecord, run: ActiveConversationRun) {
     if ((lease.accessMode ?? 'full') === 'full') return undefined
     let access = this.pageAccess.get(lease.outputFileAccess)
@@ -413,6 +413,8 @@ export class BrowserMcpModule {
     return access.gate({
       conversationId: lease.conversationId,
       runId: run.runId,
+      runStartedAt: run.startedAt,
+      outputFiles: lease.outputFileAccess,
       workspaceDir: lease.workspaceDir,
       attachedUrls: (lease.browserContext?.selectedTabs ?? []).flatMap((tab) =>
         tab.url ? [tab.url] : [],

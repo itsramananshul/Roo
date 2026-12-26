@@ -1,5 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -48,6 +48,18 @@ function browserSession(): BrowserSession {
       list: async () => pages,
       getActive: async () => pages[0],
       getInfo: (pageId: number) => pages.find((page) => page.pageId === pageId),
+      getSession: async (pageId: number) => ({
+        session: {
+          Page: {
+            getNavigationHistory: async () => ({
+              currentIndex: 0,
+              entries: pages
+                .filter((page) => page.pageId === pageId)
+                .map(({ url }) => ({ id: 0, url })),
+            }),
+          },
+        },
+      }),
       getTabId: (pageId: number) =>
         pages.find((page) => page.pageId === pageId)?.tabId,
       getInfoByTarget: (targetId: string) =>
@@ -762,6 +774,59 @@ describe('BrowserMcpModule', () => {
         const refused = await result
         expect(refused.isError).toBe(true)
         expect(refused.content[0]?.text).toContain('nothing was run')
+      }
+    })
+
+    it('asks before a file goes to a website, unless it was made in this run', async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'upload-')))
+      try {
+        for (const accessMode of ['auto', 'manual', 'full'] as const) {
+          const made = join(dir, `${accessMode}-made.csv`)
+          const own = join(dir, `${accessMode}-own.txt`)
+          for (const path of [made, own]) writeFileSync(path, 'x')
+          const session = browserSession()
+          const { browserMcp, runs } = moduleFixture({ session })
+          const conversationId = crypto.randomUUID()
+          const outputFileAccess = createBrowserOutputFileAccess()
+          const lease = browserMcp.createLease({
+            conversationId,
+            readOnly: false,
+            outputFileAccess,
+            accessMode,
+            // The user handed this tab over, so the agent may work in it.
+            browserContext: {
+              selectedTabs: [{ id: 101, url: 'https://example.com' }],
+            },
+          })
+          runs.start(conversationId, 'run-1')
+          outputFileAccess.record(made)
+          const { upload } = inspect(
+            browserMcp.createMcpServer({ leaseToken: lease.token }),
+          )._registeredTools
+          const send = async (path: string) => {
+            let done = false
+            const result = upload
+              .handler({ page: 1, ref: 'e1', file: path })
+              .finally(() => {
+                done = true
+              })
+            const open = () => askUserBroker.list(conversationId)[0]
+            while (!done && !open()) await Bun.sleep(5)
+            const question = open()
+            if (question) askUserBroker.answer(question.id, { approved: false })
+            return { question, result: await result }
+          }
+          expect((await send(made)).question, accessMode).toBeUndefined()
+          const { question, result } = await send(own)
+          if (accessMode === 'full') {
+            expect(question).toBeUndefined()
+          } else {
+            expect(question?.question).toContain(own)
+            expect(result.content[0]?.text).toContain('nothing was uploaded')
+          }
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
       }
     })
 

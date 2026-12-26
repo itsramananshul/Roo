@@ -11,11 +11,8 @@ import {
   pageUiOf,
   raceDialog,
 } from './page-ui-notes'
-import {
-  misplacedFolder,
-  missingUploadFiles,
-  requestedUploadFiles,
-} from './upload'
+import { misplacedFolder, missingUploadFiles } from './upload'
+import { requestedUploadFiles } from './upload-files'
 
 /**
  * `file_chooser`: answers file pickers that custom upload buttons open.

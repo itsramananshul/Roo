@@ -2,6 +2,7 @@ import { stat } from 'node:fs/promises'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
+import { requestedUploadFiles } from './upload-files'
 
 export const upload = defineTool({
   name: 'upload',
@@ -45,18 +46,6 @@ export const upload = defineTool({
     })
   },
 })
-
-/**
- * Which local files a page may receive: exactly the paths the agent named,
- * passed to DOM.setFileInputFiles as-is. `file_chooser` shares this so the two
- * upload paths never diverge in what they will send.
- */
-export function requestedUploadFiles(args: {
-  file?: string
-  files?: string[]
-}): string[] {
-  return args.files ?? (args.file === undefined ? [] : [args.file])
-}
 
 /**
  * The complaint for paths that do not exist, or undefined. The browser takes
