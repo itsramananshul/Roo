@@ -147,6 +147,21 @@ describe('exported password files', () => {
     expect(readdirSync(base)).toEqual([])
   })
 
+  it('go when their date is in the future, whoever has the process number', async () => {
+    // Its Roo crashed, then the clock was set back by a day.
+    const { file } = await otherRooExport()
+    const ahead = (ms: number) => new Date(Date.now() + ms)
+    utimesSync(file, ahead(86_400_000), ahead(86_400_000))
+    await new PasswordExportFiles(base, 60_000).sweepLeftovers()
+    expect(readdirSync(base)).toEqual([])
+
+    // A file system may round the time of a new file up a little.
+    const { file: current } = await otherRooExport()
+    utimesSync(current, ahead(1_000), ahead(1_000))
+    await new PasswordExportFiles(base, 60_000).sweepLeftovers()
+    expect(existsSync(current)).toBe(true)
+  })
+
   it('of an older version, which name no process, go when they are old', async () => {
     const folder = join(base, 'roo-password-import-a1B2c3')
     mkdirSync(folder)
