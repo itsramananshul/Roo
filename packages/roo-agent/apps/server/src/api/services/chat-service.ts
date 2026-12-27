@@ -3554,6 +3554,7 @@ export class ChatService {
       type: 'file' as const,
       mediaType: image.mediaType,
       url: image.dataUrl,
+      filename: image.name,
     }))
     const documentFiles = preparedAttachments.documents.map(documentFilePart)
     const visibleUserMessage = this.acpVisibleUserMessage(

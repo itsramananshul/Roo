@@ -3696,6 +3696,33 @@ describe('documents attached to a message', () => {
     }
   })
 
+  it('keeps the names of attached pictures on the user message', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, kind, id, 'what is this?', {
+        attachments: [
+          {
+            name: 'photo.png',
+            mediaType: 'image/png',
+            data: 'data:image/png;base64,iVBORw0KGgo=',
+          },
+        ],
+      })
+      const user = f.rows
+        .get(id)
+        .messages.find((message: UIMessage) => message.role === 'user')
+      expect(fileParts(user)).toEqual([
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          url: 'data:image/png;base64,iVBORw0KGgo=',
+          filename: 'photo.png',
+        },
+      ])
+    }
+  })
+
   it('keeps a document sent without text as a message with its file', async () => {
     for (const kind of ['native', 'acp'] as const) {
       const f = fixture()
