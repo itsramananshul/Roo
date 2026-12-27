@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { type FC, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
@@ -93,7 +94,9 @@ export const NewTabChat: FC = () => {
     const goalCommand = parseGoalCommand(query)
     if (goalCommand?.kind === 'status') return
     if (goalCommand?.kind === 'clear') {
-      void setConversationGoal(null)
+      void setConversationGoal(null).then((cleared) => {
+        if (!cleared) toast.error('Couldn’t save the goal. Please try again.')
+      })
       return
     }
     const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
@@ -128,7 +131,11 @@ export const NewTabChat: FC = () => {
     }
     if (goal) {
       void (async () => {
-        await setConversationGoal(goal)
+        if (!(await setConversationGoal(goal))) {
+          toast.error('Couldn’t save the goal. Please try again.')
+          setInput(`/goal ${goal}`)
+          return
+        }
         send()
       })()
     } else {

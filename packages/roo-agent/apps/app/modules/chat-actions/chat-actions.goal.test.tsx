@@ -53,6 +53,16 @@ describe('goal commands in the full-page chat actions', () => {
     expect(actions.input).toBe('')
   })
 
+  it('keeps a goal the server refused and sends nothing', async () => {
+    server.goalStatus = 500
+    const draft = `/goal ${'x'.repeat(4001)}`
+    await mounted.run(() => actions.setInput(draft))
+    await mounted.run(submit)
+    await mounted.settle()
+    expect(server.turns).toEqual([])
+    expect(actions.input).toBe(draft)
+  })
+
   it('clears the goal on /goal off without sending a turn', async () => {
     await mounted.run(() => actions.setInput('/goal off'))
     await mounted.run(submit)

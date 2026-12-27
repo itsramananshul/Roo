@@ -211,6 +211,27 @@ describe('the side panel composer', () => {
     }
   })
 
+  it('keeps the draft and sends nothing when the goal could not be saved', async () => {
+    server.goalStatus = 500
+    const draft = `/goal ${'x'.repeat(4001)}`
+    await panel.run(() => footer.onInputChange(draft))
+    await panel.run(submit)
+    expect(server.turns).toEqual([])
+    expect(footer.input).toBe(draft)
+  })
+
+  it('keeps the draft when a goal for a working agent could not be saved', async () => {
+    server.answer = holdReply
+    await panel.run(() => footer.onInputChange('hello'))
+    await panel.run(submit)
+    expect(footer.status).toBe('streaming')
+    server.goalStatus = 500
+    await panel.run(() => footer.onInputChange('/goal export invoices'))
+    await panel.run(submit)
+    expect(server.steered).toEqual([])
+    expect(footer.input).toBe('/goal export invoices')
+  })
+
   it('keeps a goal that nothing can run', async () => {
     const { providers, agents } = connected
     connected.providers = []

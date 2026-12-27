@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { useFollowAttachedTabs } from '@/modules/chat/attached-tabs.hooks'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
@@ -73,7 +74,9 @@ export function useChatActions(config: ChatActionsConfig = {}) {
   const saveGoal = async (goal: string) => {
     savingGoalRef.current = goal
     try {
-      await setConversationGoal(goal)
+      const saved = await setConversationGoal(goal)
+      if (!saved) toast.error('Couldn’t save the goal. Please try again.')
+      return saved
     } finally {
       savingGoalRef.current = undefined
     }
@@ -93,8 +96,11 @@ export function useChatActions(config: ChatActionsConfig = {}) {
       return
     }
     if (goalCommand?.kind === 'clear') {
+      if (!(await setConversationGoal(null))) {
+        toast.error('Couldn’t save the goal. Please try again.')
+        return
+      }
       setInput('')
-      await setConversationGoal(null)
       return
     }
     const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
@@ -106,7 +112,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     // "Up next" queue, the same as in the side panel. "Send now" cuts the
     // current turn short and makes it the next turn.
     if (status === 'streaming' || status === 'submitted') {
-      if (goal) await saveGoal(goal)
+      if (goal && !(await saveGoal(goal))) return
       if (!steerMessage({ text: sendText, now: options.now })) return
       // It joins as text only: attached tabs wait for the next turn.
       setInput((draft) => draftAfterSend(draft, customMessageText))
@@ -116,7 +122,10 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
     if (startsGoal) {
       setInput((draft) => draftAfterSend(draft, customMessageText))
-      await saveGoal(goal)
+      if (!(await saveGoal(goal))) {
+        setInput((typed) => typed || input)
+        return
+      }
     }
 
     const sent = attachedTabs.length
