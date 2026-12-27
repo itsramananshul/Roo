@@ -276,6 +276,28 @@ describe('listAgents', () => {
     })
   })
 
+  it('disconnects a working entry added by hand without a manifest link', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      const original =
+        '{"mcpServers":{"roo":{"type":"http","url":"http://127.0.0.1:9100/mcp"}}}\n'
+      await writeFile(claudeConfigPath, original)
+      const detected = async () => [
+        {
+          id: 'claude-code' as const,
+          displayName: 'Claude Code',
+          installed: true,
+          configPath: claudeConfigPath,
+        },
+      ]
+      const before = await listAgents({ detect: detected })
+      expect(before.find((r) => r.id === 'claude-code')?.linked).toBe(true)
+      expect((await uninstallFrom('claude-code')).success).toBe(true)
+      expect(await readFile(claudeConfigPath, 'utf8')).not.toContain('"roo"')
+      const after = await listAgents({ detect: detected })
+      expect(after.find((r) => r.id === 'claude-code')?.linked).toBe(false)
+    })
+  })
+
   it('skips a config that cannot be parsed without breaking the list', async () => {
     await withTempMcpEnv(async ({ claudeConfigPath }) => {
       await writeFile(claudeConfigPath, '{ "mcpServers": ')
