@@ -64,6 +64,61 @@ describe('run', () => {
   })
 })
 
+describe('run keeps collected values in its result', () => {
+  it('handles big numbers, maps, sets, repeated items and real cycles', async () => {
+    const big = await executeTool(
+      run,
+      { code: "return { id: 12345678901234567890n, name: 'Ann' }" },
+      { session },
+    )
+    expect(textOf(big)).toContain('12345678901234567890')
+    expect(textOf(big)).not.toContain('[object Object]')
+    expect(
+      String((big.structuredContent as { value?: string }).value),
+    ).toContain('"id": "12345678901234567890"')
+
+    const logged = await executeTool(
+      run,
+      { code: "console.log({ n: 5n, name: 'Ann' }); return 1" },
+      { session },
+    )
+    expect(textOf(logged)).toContain('"n": "5"')
+    expect(textOf(logged)).not.toContain('[object Object]')
+
+    const repeated = await executeTool(
+      run,
+      { code: 'const a = { x: 1 }; return [a, a, { again: a }]' },
+      { session },
+    )
+    const repeatedValue = String(
+      (repeated.structuredContent as { value?: string }).value,
+    )
+    expect(repeatedValue).not.toContain('[Circular]')
+    expect(repeatedValue.match(/"x": 1/g)?.length).toBe(3)
+
+    const circular = await executeTool(
+      run,
+      { code: 'const a = { x: 1 }; a.self = a; return a' },
+      { session },
+    )
+    expect(textOf(circular)).toContain('[Circular]')
+    expect(textOf(circular)).toContain('"x": 1')
+
+    const collections = await executeTool(
+      run,
+      {
+        code: "return { m: new Map([['price', 9]]), s: new Set([1, 2]) }",
+      },
+      { session },
+    )
+    const collectionValue = String(
+      (collections.structuredContent as { value?: string }).value,
+    )
+    expect(collectionValue).toContain('"price": 9')
+    expect(collectionValue).toMatch(/"s": \[\s+1,\s+2\s+\]/)
+  })
+})
+
 describe('run shows errors and thrown objects', () => {
   it('shows a logged or returned error reason', async () => {
     const clickSession = {

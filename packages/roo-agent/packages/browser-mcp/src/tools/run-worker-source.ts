@@ -148,38 +148,49 @@ function errorLabel(error) {
   return String(error)
 }
 
+function jsonSafe(value, stack) {
+  if (typeof value === 'bigint') return value.toString()
+  if (typeof value === 'function' || typeof value === 'symbol') return String(value)
+  if (typeof value === 'number' && !Number.isFinite(value)) return null
+  if (value === null || typeof value !== 'object') return value
+  if (value instanceof Error) return errorLabel(value)
+  if (stack.includes(value)) return '[Circular]'
+  const inner = stack.concat([value])
+  if (value instanceof Date) return value.getTime() === value.getTime() ? value.toISOString() : String(value)
+  if (value instanceof RegExp) return String(value)
+  if (value instanceof Map) {
+    const entries = [...value.entries()]
+    if (entries.every(([key]) => typeof key === 'string')) {
+      const out = {}
+      for (const [key, item] of entries) out[key] = jsonSafe(item, inner)
+      return out
+    }
+    return entries.map(([key, item]) => [jsonSafe(key, inner), jsonSafe(item, inner)])
+  }
+  if (value instanceof Set) return [...value].map((item) => jsonSafe(item, inner))
+  if (Array.isArray(value)) return value.map((item) => jsonSafe(item, inner))
+  const out = {}
+  for (const [key, item] of Object.entries(value)) out[key] = jsonSafe(item, inner)
+  return out
+}
+
 function safeStringify(value) {
   if (value === undefined) return 'undefined'
   if (value instanceof Error) return errorLabel(value)
   try {
-    return JSON.stringify(value, (_key, next) => {
-      if (next instanceof Error) return errorLabel(next)
-      return next
-    }, 2) ?? String(value)
+    return JSON.stringify(jsonSafe(value, []), null, 2) ?? String(value)
   } catch {
     return String(value)
   }
 }
 
 function jsonSafeValue(value) {
-  const seenObjects = new WeakSet()
-  let encoded
   try {
-    encoded = JSON.stringify(value, (_key, next) => {
-      if (next instanceof Error) return errorLabel(next)
-      if (typeof next === 'bigint') return next.toString()
-      if (typeof next === 'function' || typeof next === 'symbol') return String(next)
-      if (typeof next === 'number' && !Number.isFinite(next)) return null
-      if (typeof next === 'object' && next !== null) {
-        if (seenObjects.has(next)) return '[Circular]'
-        seenObjects.add(next)
-      }
-      return next
-    })
+    const encoded = JSON.stringify(jsonSafe(value, []))
+    return encoded === undefined ? undefined : JSON.parse(encoded)
   } catch {
     return safeStringify(value)
   }
-  return encoded === undefined ? undefined : JSON.parse(encoded)
 }
 
 const sink = (level) => (...parts) => {
