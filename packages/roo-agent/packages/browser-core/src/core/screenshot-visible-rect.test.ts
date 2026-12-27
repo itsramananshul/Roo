@@ -111,6 +111,59 @@ describe('the visible part of an element', () => {
     ).toEqual({ x: 9, y: 51, width: 300, height: 130 })
   })
 
+  test('is nothing when another element on top receives the click', () => {
+    const make = (top: string) => {
+      const cover = { name: 'cover' }
+      const child = { name: 'child' }
+      const document = {
+        documentElement: { style: PLAIN },
+        body: { style: PLAIN },
+        defaultView: {
+          innerWidth: 800,
+          innerHeight: 600,
+          getComputedStyle: (el: { style: typeof PLAIN }) => el.style,
+        },
+        elementFromPoint: (): unknown => (top === 'cover' ? cover : element),
+      }
+      const element: Record<string, unknown> = {
+        ownerDocument: document,
+        parentElement: null,
+        style: PLAIN,
+        matches: () => false,
+        getRootNode: () => ({}),
+        getBoundingClientRect: () => ({
+          left: 10,
+          top: 100,
+          width: 100,
+          height: 30,
+          right: 110,
+          bottom: 130,
+        }),
+        getClientRects: () => [{ left: 10, top: 100, right: 110, bottom: 130 }],
+        contains: (node: unknown) => node === element || node === child,
+      }
+      return { element, cover, child, document }
+    }
+    const visible = new Function(`return ${VISIBLE_RECT_WITH_POINT_FN}`)()
+    const covered = make('cover')
+    expect(visible.call(covered.element)).toBeNull()
+    const onTop = make('self')
+    expect(visible.call(onTop.element)).toEqual({
+      x: 10,
+      y: 100,
+      width: 100,
+      height: 30,
+    })
+    const inside = make('child')
+    inside.document.elementFromPoint = () => inside.child
+    expect(visible.call(inside.element)).toEqual({
+      x: 10,
+      y: 100,
+      width: 100,
+      height: 30,
+    })
+  })
+
   test('has a point on the first line of a wrapped inline element', () => {
     const element = {
       ownerDocument: {
