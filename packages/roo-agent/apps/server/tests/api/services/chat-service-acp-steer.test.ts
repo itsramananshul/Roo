@@ -566,15 +566,20 @@ describe('ACP goal loop', () => {
     second.reply('two are gone')
     const third = await f.nextTurn(2)
     await third.started
+    expect(textOf(third.input.messages.at(-1))).toContain(
+      "don't delete the newest",
+    )
+    f.runs.enqueueSteer(id, 'now delete the duplicates')
     third.reply('all but one are gone')
     const fourth = await f.nextTurn(3)
+    await fourth.started
     fourth.reply('GOAL_COMPLETE: done')
     await done
     expect(f.asked).toEqual([
       'delete the old drafts in Notes',
       'delete the old drafts in Notes',
-      "don't delete the newest",
-      "don't delete the newest",
+      "delete the old drafts in Notes\n\ndon't delete the newest",
+      "delete the old drafts in Notes\n\ndon't delete the newest\n\nnow delete the duplicates",
     ])
   })
 

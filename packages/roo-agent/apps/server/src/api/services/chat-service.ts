@@ -3794,10 +3794,14 @@ export class ChatService {
     conversationId: string,
     messages: readonly RunMessage[],
   ): void {
-    this.userRequests.set(
-      conversationId,
-      messages.map(({ text }) => text).join('\n\n'),
-    )
+    const delivered = messages.map(({ text }) => text).join('\n\n')
+    if (delivered) {
+      const earlier = this.userRequests.get(conversationId)
+      this.userRequests.set(
+        conversationId,
+        earlier ? `${earlier}\n\n${delivered}` : delivered,
+      )
+    }
     this.recordedRuns.get(conversationId)?.delivered.push(...messages)
     this.recordRunMessages(conversationId)
   }
