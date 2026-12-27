@@ -365,6 +365,32 @@ describe('DbConversationStore fork', () => {
     expect(hits.map((hit) => hit.messageId)).toEqual(['u1'])
   })
 
+  test('keeps other work running while searching a large history', async () => {
+    const store = createStore(tempDirs)
+    const filler = 'tool output '.repeat(5000)
+    for (let index = 0; index < 200; index += 1) {
+      await store.save({
+        id: `large-${index}`,
+        messages: [assistant(`a${index}`, `${filler} needle ${filler}`)],
+        targetType: 'browseros',
+      })
+    }
+    let ticks = 0
+    let running = true
+    const timer = setInterval(() => {
+      if (running) ticks += 1
+    }, 5)
+    try {
+      const hits = await store.search('needle', 5)
+      expect(hits).toHaveLength(5)
+    } finally {
+      running = false
+      clearInterval(timer)
+    }
+    // Other timers got a turn while the search was still going.
+    expect(ticks).toBeGreaterThan(0)
+  })
+
   test('search skips a damaged chat and still finds the others', async () => {
     const { store, db } = createStoreWithDb(tempDirs)
     for (const id of [SOURCE_ID, OTHER_ID]) {
