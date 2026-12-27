@@ -10,7 +10,6 @@ import { cors } from 'hono/cors'
 import { AcpAgentRuntime } from '../../lib/agents/acp/acp-agent-runtime'
 import type { OAuthTokenManager } from '../../lib/clients/oauth/token-manager'
 import { DefaultBrowserService } from '../../lib/default-browser/default-browser-service'
-import { runAnswer } from '../../lib/schedules/run-answer'
 import { RunClaims } from '../../lib/schedules/run-claims'
 import { runNoticeWriter } from '../../lib/schedules/run-notices'
 import { dbScheduledJobRunStore } from '../../lib/schedules/run-store'
@@ -89,7 +88,7 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
     jobs: dbScheduledJobStore,
     runs: dbScheduledJobRunStore,
     chatAnswer: (conversationId) =>
-      runAnswer(conversationRuns.completedChunks(conversationId) ?? []),
+      conversationRuns.completedAnswer(conversationId),
     chatStatus: (conversationId) =>
       conversationRuns.getSnapshot(conversationId)?.status,
     endChat: async (conversationId) =>

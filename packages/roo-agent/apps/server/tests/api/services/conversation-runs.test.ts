@@ -689,6 +689,51 @@ describe('ConversationRuns', () => {
     expect(runs.takeSteers('conversation-idle')).toEqual([])
   })
 
+  it('drops finished run payloads and removes idle runs after their retention', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns({
+      completedPayloadRetentionMs: 20,
+      finishedRunRetentionMs: 60,
+    })
+    await runs.start({
+      conversationId: 'finished-idle',
+      messages: [
+        {
+          id: 'user-1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'x'.repeat(1000) }],
+        },
+      ],
+      panelTabIds: [9],
+      createStream: () => source.stream,
+    })
+    const streamed = collect(runs.subscribe('finished-idle'))
+    source.write({
+      type: 'finish',
+      finishReason: 'stop',
+    })
+    source.close()
+    await streamed
+
+    expect(runs.getSnapshot('finished-idle')?.status).toBe('completed')
+    expect(runs.completedChunks('finished-idle')).toHaveLength(1)
+    expect(runs.completedAnswer('finished-idle')).toEqual({
+      result: '',
+      finalResult: '',
+      executionLog: '',
+    })
+    expect((await currentPanelAssignments(runs)).assignments).toHaveLength(1)
+
+    await Bun.sleep(40)
+    expect(runs.getSnapshot('finished-idle')?.status).toBe('completed')
+    expect(runs.getSnapshot('finished-idle')?.messages).toEqual([])
+    expect(runs.completedChunks('finished-idle')).toEqual([])
+
+    await Bun.sleep(80)
+    expect(runs.getSnapshot('finished-idle')).toBeUndefined()
+    expect((await currentPanelAssignments(runs)).assignments).toEqual([])
+  })
+
   it('hands undelivered instructions to the next turn when a run settles', async () => {
     const source = controlledSource()
     const runs = new ConversationRuns()
