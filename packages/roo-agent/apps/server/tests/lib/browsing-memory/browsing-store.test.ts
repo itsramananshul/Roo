@@ -340,6 +340,78 @@ describe('browsing memory retention and deletion', () => {
     const left = await store.search({ query: 'words', now: NOW })
     expect(left.map((hit) => hit.title).sort()).toEqual(['A1', 'Paused'])
   })
+
+  it('keeps made-up chats and settings when expired or deleted pages are scrubbed', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-browsing-memory-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'roo.sqlite')
+    initializeDb({ dbPath })
+    const sqlite = getDbHandle().sqlite
+    sqlite.exec(
+      "CREATE TABLE made_up_chats (id TEXT PRIMARY KEY, body TEXT); INSERT INTO made_up_chats VALUES ('chat-1', 'keep this chat'); CREATE TABLE made_up_settings (key TEXT PRIMARY KEY, value TEXT); INSERT INTO made_up_settings VALUES ('theme', 'dark');",
+    )
+    await store.updateSettings({
+      enabled: true,
+      retentionDays: 30,
+      excludedDomains: ['keep.example'],
+      pausedHosts: ['paused.example'],
+    })
+    await page(
+      'https://old.example/',
+      'Old',
+      'EXPIREDMARKER old text',
+      NOW - 31 * DAY,
+    )
+    await page('https://gone.example/', 'Gone', 'DELETEDMARKER gone text', NOW)
+    await page('https://kept.example/', 'Kept', 'KEEPMARKER kept text', NOW)
+
+    expect(await store.purgeExpired(NOW)).toBe(1)
+    const [gone] = await store.search({ query: 'DELETEDMARKER', now: NOW })
+    expect(gone).toBeDefined()
+    expect(await store.deletePage(gone?.id ?? '')).toBe(true)
+    expect(
+      (await store.search({ query: 'KEEPMARKER', now: NOW })).map(
+        (hit) => hit.title,
+      ),
+    ).toEqual(['Kept'])
+    expect(await store.deleteAll()).toBe(1)
+    const fileState = () =>
+      readdirSync(dir)
+        .filter((name) => name.startsWith('roo.sqlite'))
+        .map((name) => {
+          const info = statSync(join(dir, name))
+          return [name, info.size, info.mtimeMs]
+        })
+        .sort()
+    await Bun.sleep(10)
+    const beforeEmptyDelete = fileState()
+    expect(await store.deleteAll()).toBe(0)
+    expect(fileState()).toEqual(beforeEmptyDelete)
+
+    expect(
+      sqlite.query('SELECT id, body FROM made_up_chats ORDER BY id').all(),
+    ).toEqual([{ id: 'chat-1', body: 'keep this chat' }])
+    expect(
+      sqlite
+        .query('SELECT value FROM made_up_settings WHERE key = ?')
+        .get('theme'),
+    ).toEqual({ value: 'dark' })
+    expect(await store.getSettings()).toMatchObject({
+      enabled: true,
+      retentionDays: 30,
+      excludedDomains: ['keep.example'],
+      pausedHosts: ['paused.example'],
+    })
+    expect(await store.countPages()).toBe(0)
+    for (const name of readdirSync(dir).filter((entry) =>
+      entry.startsWith('roo.sqlite'),
+    )) {
+      const bytes = readFileSync(join(dir, name))
+      expect(bytes.includes('EXPIREDMARKER')).toBe(false)
+      expect(bytes.includes('DELETEDMARKER')).toBe(false)
+      expect(bytes.includes('KEEPMARKER')).toBe(false)
+    }
+  })
 })
 
 describe('parseMarkedSnippet', () => {

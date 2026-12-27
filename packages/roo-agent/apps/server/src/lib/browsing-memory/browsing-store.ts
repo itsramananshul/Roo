@@ -375,8 +375,11 @@ async function deletePage(id: string): Promise<boolean> {
 }
 
 async function deleteUrl(url: string): Promise<void> {
-  await getDb().delete(browsingPages).where(eq(browsingPages.url, url))
-  scrubDeletedPages()
+  const result = await getDb()
+    .delete(browsingPages)
+    .where(eq(browsingPages.url, url))
+    .returning({ id: browsingPages.id })
+  if (result.length > 0) scrubDeletedPages()
 }
 
 async function deleteHosts(suffixes: readonly string[]): Promise<number> {
@@ -413,7 +416,7 @@ async function deleteAll(): Promise<number> {
   const result = await getDb()
     .delete(browsingPages)
     .returning({ id: browsingPages.id })
-  scrubDeletedPages(true)
+  if (result.length > 0) scrubDeletedPages(true)
   return result.length
 }
 

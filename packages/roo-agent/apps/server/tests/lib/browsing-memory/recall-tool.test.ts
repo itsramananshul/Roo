@@ -26,13 +26,15 @@ describe('recall tool', () => {
       }),
       () => NOW,
     )()
-    const result = await tool.handler(
-      { query: 'templates language nothing', site: 'New York Times' },
-      {} as never,
-      {} as never,
-    )
-    expect(result?.isError).toBe(true)
-    expect(result?.content[0]?.text).toContain('Could not read site')
+    for (const site of ['New York Times', '   ']) {
+      const result = await tool.handler(
+        { query: 'templates language nothing', site },
+        {} as never,
+        {} as never,
+      )
+      expect(result?.isError).toBe(true)
+      expect(result?.content[0]?.text).toContain('Could not read site')
+    }
     expect(calls).toEqual([])
   })
 
