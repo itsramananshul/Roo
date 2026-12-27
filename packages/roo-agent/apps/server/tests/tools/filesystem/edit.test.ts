@@ -146,6 +146,32 @@ describe('filesystem_edit', () => {
     expect(result.text).toContain('occurrences')
   })
 
+  it('refuses overlapping exact matches', async () => {
+    await writeFile(join(tmpDir, 'test.ts'), '  }\n  }\n  }\n')
+    const result = await exec({
+      path: 'test.ts',
+      old_string: '  }\n  }',
+      new_string: '  }\n  new()\n  }',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Found 2 exact occurrences')
+    expect(await readFile(join(tmpDir, 'test.ts'), 'utf-8')).toBe(
+      '  }\n  }\n  }\n',
+    )
+  })
+
+  it('refuses overlapping matches inside a number list', async () => {
+    await writeFile(join(tmpDir, 'test.txt'), '0,0,0')
+    const result = await exec({
+      path: 'test.txt',
+      old_string: '0,0',
+      new_string: '1,0',
+    })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Found 2 exact occurrences')
+    expect(await readFile(join(tmpDir, 'test.txt'), 'utf-8')).toBe('0,0,0')
+  })
+
   it('errors when old_string equals new_string', async () => {
     await writeFile(join(tmpDir, 'test.ts'), 'const x = 1')
     const result = await exec({

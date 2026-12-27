@@ -87,6 +87,11 @@ function toThinkingBudget(effort: string | undefined): number {
 
 const GEMINI_2_5 = /(^|\/)gemini-2\.5(?:[.-]|$)/i
 const GEMINI_3_PLUS = /(^|\/)gemini-(3|[4-9])/i
+/** Claude models that use adaptive thinking and accept the max effort. */
+const ADAPTIVE_CLAUDE =
+  /claude-(?:opus|sonnet|fable)-(?:[5-9]|4-[6-9])(?:-|$|@)/i
+/** Latest aliases such as gemini-flash-latest follow the newer thinking level. */
+const GEMINI_LATEST = /(^|\/)gemini-(?:[a-z0-9]+-)*latest(?:$|[.-])/i
 
 /**
  * Builds the per-provider reasoning options attached at the single ToolLoopAgent
@@ -150,18 +155,6 @@ export function buildAgentReasoningConfig(
       }
 
     case LLM_PROVIDERS.GOOGLE: {
-      if (GEMINI_3_PLUS.test(model)) {
-        return {
-          providerOptions: {
-            google: {
-              thinkingConfig: {
-                includeThoughts: true,
-                thinkingLevel: toThinkingLevel(effort),
-              },
-            },
-          },
-        }
-      }
       if (GEMINI_2_5.test(model)) {
         return {
           providerOptions: {
@@ -174,11 +167,35 @@ export function buildAgentReasoningConfig(
           },
         }
       }
+      if (GEMINI_3_PLUS.test(model) || GEMINI_LATEST.test(model)) {
+        return {
+          providerOptions: {
+            google: {
+              thinkingConfig: {
+                includeThoughts: true,
+                thinkingLevel: toThinkingLevel(effort),
+              },
+            },
+          },
+        }
+      }
       // Non-thinking Gemini (2.0, gemma): sending thinkingConfig is a 400.
       return {}
     }
 
     case LLM_PROVIDERS.ANTHROPIC:
+      // The top-level reasoning setting has no 'max'. Models with adaptive
+      // thinking accept it directly; older ones keep the top-level setting.
+      if (effort === 'max' && ADAPTIVE_CLAUDE.test(model)) {
+        return {
+          providerOptions: {
+            anthropic: {
+              effort: 'max',
+              thinking: { type: 'adaptive', display: 'summarized' },
+            },
+          },
+        }
+      }
       // The Anthropic provider maps the top-level reasoning setting to adaptive
       // display:'summarized' (or an enabled thinking budget) per model.
       return { reasoning: toReasoningLevel(effort) }

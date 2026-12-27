@@ -1,5 +1,9 @@
 import { ArrowUpCircle } from 'lucide-react'
 import type { FC } from 'react'
+import {
+  noticeForRunningVersion,
+  runningExtensionVersion,
+} from '@/lib/updates/updates'
 import { useUpdateNotice } from '@/modules/updates/updates.hooks'
 
 /**
@@ -8,7 +12,10 @@ import { useUpdateNotice } from '@/modules/updates/updates.hooks'
  * where the release notes and the install button live.
  */
 export const UpdateAvailableBadge: FC = () => {
-  const notice = useUpdateNotice()
+  const notice = noticeForRunningVersion(
+    useUpdateNotice(),
+    runningExtensionVersion(),
+  )
   if (!notice) return null
 
   return (

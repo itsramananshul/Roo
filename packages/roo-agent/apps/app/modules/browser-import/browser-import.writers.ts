@@ -50,8 +50,12 @@ function normalizeUrl(url: string): string {
   }
 }
 
+/** Chrome replaces line breaks, tabs and similar characters in titles. */
+const storedTitle = (title: string): string =>
+  title.replace(/[\r\n\t\v\f\u0085\u2028\u2029]/g, ' ')
+
 const bookmarkKey = (title: string, url: string) =>
-  `${title}\n${normalizeUrl(url)}`
+  `${storedTitle(title)}\n${normalizeUrl(url)}`
 
 /** The bookmarks bar: the root child marked as such, else the first one. */
 async function bookmarksBarId(api: BookmarksWriterApi): Promise<string> {
@@ -68,10 +72,17 @@ async function ensureFolder(
   title: string,
 ): Promise<string> {
   const existing = (await api.getChildren(parentId)).find(
-    (node) => node.url === undefined && node.title === title,
+    (node) =>
+      node.url === undefined && storedTitle(node.title) === storedTitle(title),
   )
   if (existing) return existing.id
-  return (await api.create({ parentId, title })).id
+  return (await api.create({ parentId, title: storedTitle(title) })).id
+}
+
+/** Remembers the import folder of a source while the folder still exists. */
+export interface BookmarkFolderStore {
+  get(sourceId: string): Promise<string | undefined>
+  set(sourceId: string, folderId: string): Promise<void>
 }
 
 export async function writeBookmarks(
@@ -79,27 +90,51 @@ export async function writeBookmarks(
   folderTitle: string,
   bookmarks: ImportedBookmark[],
   onProgress?: (done: number) => void,
+  folderFor?: { sourceId: string; store: BookmarkFolderStore },
 ): Promise<WriteCounts> {
   const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
-  const rootId = await ensureFolder(api, await bookmarksBarId(api), folderTitle)
+  if (bookmarks.length === 0) return counts
+  const barId = await bookmarksBarId(api)
+  let rootId: string | undefined
+  if (folderFor) {
+    const remembered = await folderFor.store.get(folderFor.sourceId)
+    if (remembered) {
+      const children = await api.getChildren(barId)
+      if (
+        children.some(
+          (node) => node.id === remembered && node.url === undefined,
+        )
+      ) {
+        rootId = remembered
+      }
+    }
+  }
+  if (!rootId) {
+    rootId = await ensureFolder(api, barId, storedTitle(folderTitle))
+    if (folderFor) await folderFor.store.set(folderFor.sourceId, rootId)
+  }
 
   const merge = async (parentId: string, nodes: ImportedBookmark[]) => {
     const children = await api.getChildren(parentId)
     const folders = new Map<string, string>()
     const links = new Set<string>()
     for (const child of children) {
-      if (child.url === undefined) folders.set(child.title, child.id)
-      else links.add(bookmarkKey(child.title, child.url))
+      if (child.url === undefined) {
+        folders.set(storedTitle(child.title), child.id)
+      } else {
+        links.add(bookmarkKey(child.title, child.url))
+      }
     }
 
     for (const node of nodes) {
       if (node.url !== undefined) {
-        const key = bookmarkKey(node.title, node.url)
+        const title = storedTitle(node.title)
+        const key = bookmarkKey(title, node.url)
         if (links.has(key)) {
           counts.skipped++
         } else {
           try {
-            await api.create({ parentId, title: node.title, url: node.url })
+            await api.create({ parentId, title, url: node.url })
             links.add(key)
             counts.added++
           } catch {
@@ -109,11 +144,12 @@ export async function writeBookmarks(
         onProgress?.(counts.added + counts.skipped + counts.failed)
         continue
       }
-      let folderId = folders.get(node.title)
+      const title = storedTitle(node.title)
+      let folderId = folders.get(title)
       if (!folderId) {
         try {
-          folderId = (await api.create({ parentId, title: node.title })).id
-          folders.set(node.title, folderId)
+          folderId = (await api.create({ parentId, title })).id
+          folders.set(title, folderId)
         } catch {
           counts.failed++
           continue

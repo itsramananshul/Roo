@@ -59,6 +59,13 @@ describe('parseDemoEvent', () => {
     expect(event?.sensitive).toBe(true)
   })
 
+  it('keeps typed text longer than 2000 characters whole', () => {
+    const long = 'Hello there. '.repeat(300).trim()
+    const event = parseDemoEvent(payload({ type: 'fill', value: long }))
+    expect(event?.value).toBe(long)
+    expect(event && actionFromEvent(event).value).toBe(long)
+  })
+
   it('keeps the text of the row a click was in', () => {
     const event = parseDemoEvent(
       payload({ type: 'click', name: 'Delete', row: 'Newsletter Delete' }),
@@ -125,6 +132,30 @@ describe('demonstration steps', () => {
       'Type "ann@example.com" into textbox "Email"',
       'Press Enter',
     ])
+  })
+
+  it('bounds the total value text kept across a recording', () => {
+    const steps: DemoStep[] = []
+    for (let index = 0; index < 6; index++) {
+      const value = `${index}`.repeat(90_000)
+      const event = parseDemoEvent(
+        payload({
+          type: 'fill',
+          value,
+          css: `#field-${index}`,
+          name: `Field ${index}`,
+        }),
+      )
+      if (event) appendDemoStep(steps, actionFromEvent(event))
+    }
+    const total = steps.reduce(
+      (sum, step) => sum + ((step.action.value as string) ?? '').length,
+      0,
+    )
+    expect(steps[0].action.value).toHaveLength(90_000)
+    expect(steps[4].action.value).toHaveLength(90_000)
+    expect(steps[5].action.value).toHaveLength(50_000)
+    expect(total).toBe(500_000)
   })
 
   it('keeps typing into two different fields as two steps', () => {
@@ -236,6 +267,18 @@ describe('keys that change fields and click', () => {
 
     page.fire('click', button, { detail: 1 })
     expect(page.labels()).toEqual([...once, 'Click button "Sign in"'])
+  })
+
+  it('records a long pasted message whole', () => {
+    const page = demoPage()
+    const field = page.element('input', 'Message', 'text')
+    const long = 'Hello there. '.repeat(300).trim()
+    page.type(field, long)
+    page.fire('keydown', field, { key: 'Tab' })
+    expect(page.labels()).toEqual([
+      `Type "${long}" into textbox "Message"`,
+      'Press Tab',
+    ])
   })
 
   it('records a password field left with Tab once', () => {

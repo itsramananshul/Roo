@@ -69,8 +69,15 @@ export function renderSnapshot(
 
     const role = node.ignored ? undefined : strVal(node.role)
     const name = strVal(node.name)
+    const cursorHit = isCursorHit(node)
+    // Some clickable elements (empty-alt images, presentational boxes whose
+    // parent handles the click) are ignored by Chromium and lose their role.
+    const effectiveRole =
+      cursorHit && (!role || role === 'none' || role === 'presentation')
+        ? 'generic'
+        : role
 
-    if (isDropped(role, name, isCursorHit(node))) {
+    if (isDropped(effectiveRole, name, cursorHit)) {
       for (const childId of node.childIds ?? []) visit(childId, depth)
       return
     }
@@ -85,13 +92,13 @@ export function renderSnapshot(
 
     // Chromium names no plain <div>, <li> or <tr>, however clickable it is.
     const textName =
-      !name && isCursorHit(node) && !INTERACTIVE_ROLES.has(role as string)
+      !name && cursorHit && !INTERACTIVE_ROLES.has(effectiveRole as string)
         ? textInside(node, byId, isCursorHit)
         : ''
     lines.push(
       formatLine(
         node,
-        role as string,
+        effectiveRole as string,
         { name: name || textName, nameFromText: textName !== '' },
         base + depth,
         opts,

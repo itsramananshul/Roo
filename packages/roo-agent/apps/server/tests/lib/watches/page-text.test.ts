@@ -7,6 +7,7 @@ import {
   SelectorNotFoundError,
 } from '../../../src/lib/watches/page-text'
 import { normalizeText } from '../../../src/lib/watches/text-diff'
+import { reserveWatchLoopbackPort } from '../../../src/lib/watches/watch-input'
 
 const HTML = `<!doctype html><html><head><title>T</title><style>.x{}</style></head>
 <body><h1>Title</h1><script>var secret = 1</script>
@@ -382,6 +383,74 @@ describe('readPageText in the browser', () => {
       sleep,
     })
     expect(normalizeText(partResult.text)).toBe('Price 99')
+  })
+
+  it('reads text inside a same-origin frame, with and without a selector', async () => {
+    const framedDocument = (price: string) => {
+      const priceEl = {
+        innerText: `Price ${price}`,
+        textContent: `Price ${price}`,
+        querySelectorAll: () => [],
+      }
+      const frameDoc = {
+        body: { innerText: `Price ${price}` },
+        querySelectorAll: (selector: string) =>
+          selector === '#price' ? [priceEl] : [],
+      }
+      const frame = { contentDocument: frameDoc }
+      return {
+        body: { innerText: '' },
+        querySelectorAll: (selector: string) => {
+          if (selector === 'iframe, frame') return [frame]
+          return []
+        },
+      }
+    }
+    for (const selector of [undefined, '#price']) {
+      const { session } = browserShowing('https://example.com/', '', 200, {
+        document: framedDocument('10'),
+        fetch: (async () => new Response('not pdf')) as unknown as typeof fetch,
+      })
+      const result = await readPageText({
+        url: 'https://example.com',
+        selector,
+        browserSession: session,
+        sleep,
+      })
+      expect(normalizeText(result.text)).toBe('Price 10')
+    }
+  })
+
+  it('refuses a page that redirects to Roo itself', async () => {
+    const port = 59731
+    reserveWatchLoopbackPort(port)
+    const self = `http://127.0.0.1:${port}/memory`
+    const fromLocation = browserShowing(self, '{"memory":"private note"}')
+    await expect(
+      readPageText({
+        url: 'https://example.com',
+        browserSession: fromLocation.session,
+        sleep,
+      }),
+    ).rejects.toThrow('redirected to Roo itself')
+    expect(fromLocation.closed).toEqual([7])
+
+    const fromLoad = browserShowing(
+      'https://example.com/',
+      '{"memory":"private note"}',
+      200,
+      {
+        goto: async () => ({ complete: true, url: self }),
+      },
+    )
+    await expect(
+      readPageText({
+        url: 'https://example.com',
+        browserSession: fromLoad.session,
+        sleep,
+      }),
+    ).rejects.toThrow('redirected to Roo itself')
+    expect(fromLoad.closed).toEqual([7])
   })
 
   it('closes a message box on the page so its text can be read', async () => {

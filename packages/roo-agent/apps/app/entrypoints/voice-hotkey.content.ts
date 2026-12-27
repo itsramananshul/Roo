@@ -20,13 +20,16 @@ import {
  * Watches the page's keyboard for the hold-to-talk combo from voice settings
  * and tells the background when it goes down and up; the side panel does the
  * recording (see lib/voice/hotkeyMessages.ts). Runs in every frame, because
- * keys go to whichever frame has focus. Chromium never runs content scripts on
- * chrome:// pages, the New Tab page, the Web Store or the PDF viewer, so the
- * shortcut cannot work there; the settings page says so.
+ * keys go to whichever frame has focus, including about:blank, srcdoc and blob
+ * frames (page editors often live in those). Chromium never runs content
+ * scripts on chrome:// pages, the New Tab page, the Web Store or the PDF
+ * viewer, so the shortcut cannot work there; the settings page says so.
  */
 export default defineContentScript({
   matches: ['*://*/*'],
   allFrames: true,
+  matchAboutBlank: true,
+  matchOriginAsFallback: true,
   runAt: 'document_start',
   async main() {
     let settings: VoiceSettings = await readVoiceSettings()
@@ -71,7 +74,9 @@ export default defineContentScript({
       // page; swallow it while the combo is held. Modifier-only combos type
       // nothing, so the page keeps its events.
       if (
-        (edge === 'press' || tracker.isActive) &&
+        (edge === 'press' ||
+          tracker.isActive ||
+          (event.repeat && tracker.isTypingKeyDown(event.code))) &&
         hasNonModifierKey(settings.shortcut) &&
         tracker.isComboKey(event.code)
       ) {

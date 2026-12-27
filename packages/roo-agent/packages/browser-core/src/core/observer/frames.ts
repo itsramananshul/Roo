@@ -86,6 +86,30 @@ export class FrameRegistry {
     }).catch(() => {})
   }
 
+  /** Forget everything held for a page that has gone away. */
+  forgetPage(pageId: number): void {
+    const pageSession = this.pageSessions.get(pageId)
+    const sessions = new Set<SessionId>()
+    if (pageSession !== undefined) sessions.add(pageSession)
+    for (const [sessionId, id] of this.pageOfSession) {
+      if (id === pageId) sessions.add(sessionId)
+    }
+    this.pageSessions.delete(pageId)
+    this.ownFramesByPage.delete(pageId)
+    for (const sessionId of sessions) {
+      this.pageOfSession.delete(sessionId)
+      this.firstScripts.delete(sessionId)
+      const frameId = this.frameBySession.get(sessionId)
+      this.frameBySession.delete(sessionId)
+      if (frameId !== undefined) this.oopifSessions.delete(frameId)
+    }
+    for (const [frameId, sessionId] of this.frameOwners) {
+      if (sessions.has(sessionId) || !this.pageOfSession.has(sessionId)) {
+        this.frameOwners.delete(frameId)
+      }
+    }
+  }
+
   /**
    * Makes every cross-origin frame of the page, at any depth, run `source`
    * before its own scripts: a script added to the page's session does not

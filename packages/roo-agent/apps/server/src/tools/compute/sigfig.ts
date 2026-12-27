@@ -123,9 +123,9 @@ function fromProduct(value: Rational, sig: number): Measured {
 
 function fromSum(value: Rational, place: number): Measured {
   if (!Number.isFinite(place)) return { value, sig: Infinity, place }
-  const mag = magnitudeOrZero(value)
-  // A sum smaller than its uncertainty keeps one (doubtful) figure.
-  const sig = mag === undefined ? 1 : Math.max(1, mag - place + 1)
+  // Count the rounded value: 9.96 to the tenths is 10.0, which has three.
+  const units = value.roundToPlace(place)
+  const sig = units === 0n ? 1 : (units < 0n ? -units : units).toString().length
   return { value, sig, place, bySum: true }
 }
 

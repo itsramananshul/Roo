@@ -210,6 +210,8 @@ const captured = {
   warn: sink('warn: '),
   error: sink('error: '),
   debug: sink(''),
+  table: sink(''),
+  dir: sink(''),
 }
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor

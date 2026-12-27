@@ -211,6 +211,27 @@ describe('HotkeyTracker', () => {
     expect(keys.down('MetaLeft')).toBeNull()
   })
 
+  it('knows its typing key is still held after the modifier was let go', () => {
+    const tracker = new HotkeyTracker(['Control', 'Space'])
+    const keys = keyboard(tracker)
+    keys.down('ControlLeft')
+    keys.down('Space')
+    keys.up('ControlLeft')
+    expect(tracker.isTypingKeyDown('Space')).toBe(true)
+    keys.up('Space')
+    expect(tracker.isTypingKeyDown('Space')).toBe(false)
+  })
+
+  it('does not swallow ordinary typing of the shortcut key without its modifier', () => {
+    const tracker = new HotkeyTracker(['Control', 'Space'])
+    const keys = keyboard(tracker)
+    expect(keys.down('Space')).toBeNull()
+    expect(tracker.isTypingKeyDown('Space')).toBe(false)
+    expect(keys.down('Space', true)).toBeNull()
+    expect(tracker.isTypingKeyDown('Space')).toBe(false)
+    keys.up('Space')
+  })
+
   it('reports which keys belong to the combo', () => {
     const tracker = new HotkeyTracker(['Control', 'Space'])
     expect(tracker.isComboKey('ControlRight')).toBe(true)

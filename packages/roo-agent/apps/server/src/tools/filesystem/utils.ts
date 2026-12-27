@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs'
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
@@ -270,11 +270,13 @@ export async function* walkFiles(
   dir: string,
   baseDir: string,
   onUnreadable?: (path: string) => void,
+  active: Set<string> = new Set([dir]),
+  openDir: string = dir,
 ): AsyncGenerator<WalkFileEntry> {
   let entries: Dirent[]
   try {
     entries = await inFolderWithoutLinks(
-      dir,
+      openDir,
       async (folder) =>
         (await readdir(folder, { withFileTypes: true })) as Dirent[],
     )
@@ -286,20 +288,41 @@ export async function* walkFiles(
   }
 
   for (const entry of entries) {
-    const fullPath = join(dir, entry.name as string)
+    const name = entry.name as string
+    const fullPath = join(dir, name)
+    const openPath = join(openDir, name)
     if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name as string)) continue
-      yield* walkFiles(fullPath, baseDir, onUnreadable)
+      if (IGNORED_DIRS.has(name)) continue
+      active.add(fullPath)
+      try {
+        yield* walkFiles(fullPath, baseDir, onUnreadable, active, openPath)
+      } finally {
+        active.delete(fullPath)
+      }
     } else if (entry.isFile() || entry.isSymbolicLink()) {
-      const canonical = await realpath(fullPath).catch(() => null)
+      const canonical = await realpath(openPath).catch(() => null)
       if (!canonical) {
         // Links stay unreported: where they lead is unknown, maybe outside.
-        if (onUnreadable && (await isFileInside(baseDir, dir, entry.name))) {
+        if (onUnreadable && (await isFileInside(baseDir, dir, name))) {
           onUnreadable(relative(baseDir, fullPath))
         }
         continue
       }
       if (!isPathInside(baseDir, canonical)) continue
+      if (entry.isSymbolicLink()) {
+        const target = await stat(canonical).catch(() => null)
+        if (target?.isDirectory()) {
+          if (IGNORED_DIRS.has(name)) continue
+          if (active.has(canonical)) continue
+          active.add(canonical)
+          try {
+            yield* walkFiles(fullPath, baseDir, onUnreadable, active, canonical)
+          } finally {
+            active.delete(canonical)
+          }
+          continue
+        }
+      }
       yield {
         path: relative(baseDir, fullPath),
         realPath: canonical,

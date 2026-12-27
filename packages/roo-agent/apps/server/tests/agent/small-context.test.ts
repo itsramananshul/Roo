@@ -10,6 +10,7 @@ import { buildSystemPrompt } from '../../src/agent/prompt'
 import {
   clipToolOutput,
   fitToolsToContextWindow,
+  rankTools,
   SMALL_CONTEXT_PROMPT_EXCLUDES,
   shortenText,
 } from '../../src/agent/small-context'
@@ -157,6 +158,23 @@ describe('clipToolOutput', () => {
     expect(clipped.content[2].text).toContain('Output clipped')
   })
 
+  it('clips a workspace or sandbox result that carries text directly', () => {
+    const result = {
+      text: 'x'.repeat(200),
+      isError: false,
+    }
+    const clipped = clipToolOutput(result, 100) as {
+      text: string
+      isError: boolean
+    }
+    expect(clipped.isError).toBe(false)
+    expect(clipped.text.length).toBeLessThan(300)
+    expect(clipped.text.startsWith('x'.repeat(100))).toBe(true)
+    expect(clipped.text).toContain('Output clipped')
+    const short = { text: 'ok', isError: true }
+    expect(clipToolOutput(short, 100)).toBe(short)
+  })
+
   it('drops large structured output that repeats the text', () => {
     const clipped = clipToolOutput(
       {
@@ -166,6 +184,38 @@ describe('clipToolOutput', () => {
       100,
     ) as Record<string, unknown>
     expect(clipped.structuredContent).toBeUndefined()
+  })
+})
+
+describe('rankTools', () => {
+  const catalogue = {
+    audio: { description: 'Transcribe audio from a page.' },
+    http_auth: {
+      description: 'Answer an HTTP authentication challenge on a page.',
+    },
+    image_annotate: { description: 'Draw labels on an image of a page.' },
+    mac_apps: { description: 'Control apps on a Mac.' },
+    site_api: { description: 'Call a website API.' },
+    math: { description: 'Exact math for a sum.' },
+    screenshot: { description: 'Capture a screenshot of the page.' },
+    download: { description: 'Download a file from a page.' },
+    navigate: { description: 'Open a page.' },
+  }
+
+  it('does not let one-letter words fill the results', () => {
+    expect(rankTools(catalogue, 'calculate a sum')[0]).toBe('math')
+    expect(rankTools(catalogue, 'take a picture of the page')[0]).toBe(
+      'screenshot',
+    )
+  })
+
+  it('still finds common queries', () => {
+    expect(rankTools(catalogue, 'take a screenshot')[0]).toBe('screenshot')
+    expect(rankTools(catalogue, 'download a file')[0]).toBe('download')
+  })
+
+  it('ignores words that name an object property', () => {
+    expect(rankTools(catalogue, 'constructor')).toEqual([])
   })
 })
 

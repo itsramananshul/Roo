@@ -36,7 +36,7 @@ export function createFindTool(cwd: string): Tool {
         const searchPath = await resolveWorkspacePath(cwd, params.path || '.')
         const limit = params.limit || DEFAULT_FIND_LIMIT
 
-        let effectivePattern = params.pattern
+        let effectivePattern = params.pattern.replace(/^(?:\.\/)+/, '')
         if (
           !effectivePattern.includes('/') &&
           !effectivePattern.includes('**')

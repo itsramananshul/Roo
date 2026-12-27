@@ -29,6 +29,7 @@ import { NewScheduledTaskDialog } from './NewScheduledTaskDialog'
 import { ScheduledTaskResults } from './ScheduledTaskResults'
 import { ScheduledTasksHeader } from './ScheduledTasksHeader'
 import { ScheduledTasksList } from './ScheduledTasksList'
+import { normalizeScheduleTime } from './scheduled-task-form'
 import type { ScheduledJob } from './types'
 import { WatchesPanel } from './WatchesPanel'
 
@@ -99,7 +100,8 @@ export const ScheduledTasksPage: FC = () => {
       scheduleType:
         (searchParams.get('scheduleType') as ScheduledJob['scheduleType']) ??
         'daily',
-      scheduleTime: searchParams.get('scheduleTime') ?? '09:00',
+      scheduleTime:
+        normalizeScheduleTime(searchParams.get('scheduleTime')) ?? '09:00',
       scheduleInterval: 1,
       enabled: true,
       createdAt: '',

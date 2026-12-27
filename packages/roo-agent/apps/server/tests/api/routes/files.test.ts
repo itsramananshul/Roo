@@ -258,7 +258,7 @@ describe('GET /files/picture', () => {
 
   it('refuses addresses of this computer and the home network', async () => {
     for (const url of [
-      'http://127.0.0.1:9311/files',
+      'http://127.0.0.1:8080/files',
       'http://localhost/cat.png',
       'http://10.0.0.1/cat.png',
       'http://192.168.1.1/cat.png',

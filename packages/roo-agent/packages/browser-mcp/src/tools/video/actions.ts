@@ -220,7 +220,7 @@ async function slidesFor(
   range: { from: number; to: number },
 ): Promise<SlidesOutcome> {
   const item = mediaOf(call, 'finding slides')
-  const key = `${call.page.url}\u0000${item.src}\u0000${item.duration}\u0000${call.args.interval ?? ''}`
+  const key = `${call.page.url}\u0000${item.src}\u0000${item.duration}\u0000${call.args.interval ?? ''}\u0000${call.args.language ?? ''}`
   const cached = slideScans.get(key)
   if (
     cached &&
@@ -797,7 +797,9 @@ export async function clipResult(call: VideoCall): Promise<ToolResult> {
     audioOnly: item.tag === 'audio',
     budget: call.budget,
   })
-  const short = clip.reached < to - 1
+  const duration = durationOf(item)
+  const end = duration === null ? to : Math.min(to, duration)
+  const short = clip.reached < end - 1
   return {
     content: [
       {
@@ -836,7 +838,7 @@ export async function gifResult(call: VideoCall): Promise<ToolResult> {
       {
         type: 'text',
         text: [
-          `Saved a GIF of ${clock(from)}–${clock(to)} (${gif.frames} frames at ${gif.fps} fps, ${gif.width}x${gif.height}, ${sizeLabel(gif.bytes)}): ${gif.path}`,
+          `Saved a GIF of ${clock(gif.from)}–${clock(gif.to)} (${gif.frames} frames at ${gif.fps} fps, ${gif.width}x${gif.height}, ${sizeLabel(gif.bytes)}): ${gif.path}`,
           ...noteLines([...call.notes, ...gif.notes]),
         ].join('\n'),
       },

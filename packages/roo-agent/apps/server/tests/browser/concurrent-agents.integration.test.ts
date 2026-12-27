@@ -3,9 +3,10 @@
  * throwaway profile, driven by the production BrowserSession and browser
  * tools, with one caller identity per simultaneous conversation.
  *
- * Opt-in: runs only when ROO_BINARY names the browser binary, e.g.
- *   ROO_BINARY="/Applications/Roo.app/Contents/Resources/Browser.app/Contents/MacOS/BrowserOS neo" \
+ * Opt-in: runs only when ROO_BINARY names a separate test copy of the browser, e.g.
+ *   ROO_BINARY="/opt/roo-test-browser/Roo Navigator" \
  *     bun test tests/browser/concurrent-agents.integration.test.ts
+ * A path into the installed Roo is refused unless ROO_TEST_ALLOW_INSTALLED_BROWSER=1.
  * It picks free ports of its own and never touches a running Roo.
  */
 
@@ -27,14 +28,22 @@ import { navigate } from '@roo/browser-mcp/tools/navigate'
 import { snapshot } from '@roo/browser-mcp/tools/snapshot'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
 import {
+  BROWSER_STATE_DIR_ENV,
   BROWSER_SWITCHES,
   browserSwitch,
 } from '@roo/shared/constants/browser-interface'
+import {
+  assertSafeTestBrowserBinary,
+  INSTALLED_ROO_PORTS,
+  resolveTestBrowserBinary,
+} from '../__helpers__/test-safety'
 
-const BINARY = process.env.ROO_BINARY
+const browserBinary = resolveTestBrowserBinary()
+const BINARY = browserBinary.binary
+if (!BINARY && browserBinary.skipReason) console.log(browserBinary.skipReason)
 const AGENTS = 8
 /** Ports the user's own Roo uses; never bind or probe them. */
-const RESERVED_PORTS = new Set([9216, 9311])
+const RESERVED_PORTS = INSTALLED_ROO_PORTS
 
 const textOf = (result: ToolResult) =>
   result.content
@@ -73,15 +82,19 @@ describe.skipIf(!BINARY)('several agents in a real browser', () => {
   let profile = ''
   let outputDir = ''
   let previousRooDir: string | undefined
+  let previousStateDir: string | undefined
   let site: ReturnType<typeof Bun.serve> | undefined
   let cdp: CdpBackend | undefined
   let session: BrowserSession
 
   beforeAll(async () => {
+    assertSafeTestBrowserBinary(BINARY as string)
     profile = mkdtempSync(join(tmpdir(), 'roo-concurrency-it-'))
     outputDir = mkdtempSync(join(tmpdir(), 'roo-concurrency-out-'))
     previousRooDir = process.env.ROO_DIR
+    previousStateDir = process.env[BROWSER_STATE_DIR_ENV]
     process.env.ROO_DIR = outputDir
+    process.env[BROWSER_STATE_DIR_ENV] = outputDir
 
     site = Bun.serve({
       hostname: '127.0.0.1',
@@ -123,7 +136,14 @@ describe.skipIf(!BINARY)('several agents in a real browser', () => {
         `--remote-debugging-port=${cdpPort}`,
         'about:blank',
       ],
-      { stdio: 'ignore' },
+      {
+        stdio: 'ignore',
+        env: {
+          ...process.env,
+          ROO_DIR: outputDir,
+          [BROWSER_STATE_DIR_ENV]: outputDir,
+        },
+      },
     )
     await waitForCdp(cdpPort)
     cdp = new CdpBackend({ port: cdpPort })
@@ -141,6 +161,9 @@ describe.skipIf(!BINARY)('several agents in a real browser', () => {
     site?.stop(true)
     if (previousRooDir === undefined) delete process.env.ROO_DIR
     else process.env.ROO_DIR = previousRooDir
+    if (previousStateDir === undefined)
+      delete process.env[BROWSER_STATE_DIR_ENV]
+    else process.env[BROWSER_STATE_DIR_ENV] = previousStateDir
     rmSync(profile, { recursive: true, force: true })
     rmSync(outputDir, { recursive: true, force: true })
   })

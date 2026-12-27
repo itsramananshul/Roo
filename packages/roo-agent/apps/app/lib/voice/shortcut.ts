@@ -242,6 +242,8 @@ export type HotkeyEdge = 'press' | 'release' | 'interrupt' | null
  */
 export class HotkeyTracker {
   private held = new Set<string>()
+  /** Typing keys of an active combo, still held after its modifier went up. */
+  private swallowUntilUp = new Set<string>()
   private active = false
 
   constructor(
@@ -278,6 +280,9 @@ export class HotkeyTracker {
     }
     if (this.satisfied()) {
       this.active = true
+      for (const code of this.held) {
+        if (this.isTypingKey(code)) this.swallowUntilUp.add(code)
+      }
       return 'press'
     }
     return null
@@ -285,12 +290,16 @@ export class HotkeyTracker {
 
   keyUp(event: KeyLike): HotkeyEdge {
     this.held.delete(event.code)
+    this.swallowUntilUp.delete(event.code)
     this.reconcile(event)
     // macOS never reports keyup for other keys released while ⌘ was down, so
     // letting go of ⌘ clears them as well.
     if (modifierOf(event.code) === 'Meta') {
       for (const code of [...this.held]) {
-        if (!modifierOf(code)) this.held.delete(code)
+        if (!modifierOf(code)) {
+          this.held.delete(code)
+          this.swallowUntilUp.delete(code)
+        }
       }
     }
     if (this.active && !this.satisfied()) {
@@ -303,6 +312,7 @@ export class HotkeyTracker {
   /** Forget every held key (window blur). Releases an active combo. */
   reset(): HotkeyEdge {
     this.held.clear()
+    this.swallowUntilUp.clear()
     if (!this.active) return null
     this.active = false
     return 'release'
@@ -311,6 +321,22 @@ export class HotkeyTracker {
   /** Whether this keyboard event belongs to the combo, for preventDefault. */
   isComboKey(code: string): boolean {
     return this.shortcut.some((token) => tokenMatches(token, code))
+  }
+
+  /**
+   * Whether a typing key of the combo is still physically down, even though
+   * the combo is no longer active (its modifier was let go first). Repeats of
+   * it must still stay out of the page until its keyup.
+   */
+  isTypingKeyDown(code: string): boolean {
+    return this.swallowUntilUp.has(code)
+  }
+
+  private isTypingKey(code: string): boolean {
+    return this.shortcut.some(
+      (token) =>
+        !isModifierToken(token) && !modifierOf(token) && token === code,
+    )
   }
 
   private satisfied(): boolean {

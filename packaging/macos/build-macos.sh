@@ -54,6 +54,8 @@ CACHE="$WORK/cache"
 STAGE="$WORK/stage"
 DIST="$SCRIPT_DIR/dist"
 DMG_PATH="${1:-$CACHE/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg}"
+step() { printf '\n==> %s\n' "$1"; }
+fail() { echo "$1" >&2; exit 1; }
 SOURCE_APP="${ROO_BROWSER_APP:-}"
 PREBUILT_BROWSER=0
 if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
@@ -63,9 +65,6 @@ if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
   PREBUILT_BROWSER=1
 fi
 USE_COMPONENT=0
-
-step() { printf '\n==> %s\n' "$1"; }
-fail() { echo "$1" >&2; exit 1; }
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "build-macos.sh runs on macOS only." >&2
@@ -1023,6 +1022,16 @@ set_usage() {
 for plist in "$OUTER_PLIST" "$BROWSER_APP/Contents/Info.plist"; do
   set_usage NSSpeechRecognitionUsageDescription "Roo turns what you say into text on this Mac when you hold the push-to-talk key." "$plist"
   set_usage NSMicrophoneUsageDescription "Roo listens only while you hold the push-to-talk key." "$plist"
+  set_usage NSAppleEventsUsageDescription "Roo asks another app to do something only when the task you gave it needs that." "$plist"
+  set_usage NSAppleMusicUsageDescription "Roo uses your music library only when the task you gave it needs that." "$plist"
+  set_usage NSCalendarsUsageDescription "Roo reads or adds calendar events only when the task you gave it needs that." "$plist"
+  set_usage NSCameraUsageDescription "Roo uses the camera only when you ask it to take a photo or scan something." "$plist"
+  set_usage NSContactsUsageDescription "Roo reads contacts only when the task you gave it needs them." "$plist"
+  set_usage NSHomeKitUsageDescription "Roo controls your home accessories only when the task you gave it needs that." "$plist"
+  set_usage NSPhotoLibraryUsageDescription "Roo opens your photos only when you pick one or the task you gave it needs one." "$plist"
+  set_usage NSRemindersUsageDescription "Roo reads or adds reminders only when the task you gave it needs that." "$plist"
+  set_usage NSSiriUsageDescription "Roo asks Siri only when you or the task you gave it asks it to." "$plist"
+  set_usage NSSystemAdministrationUsageDescription "Roo changes a system setting only when you approve the task that needs it." "$plist"
 done
 
 step "Adding the browser launcher"

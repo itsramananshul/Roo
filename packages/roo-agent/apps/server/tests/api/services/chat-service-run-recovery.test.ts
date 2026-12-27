@@ -88,6 +88,7 @@ function createFakeAgent() {
       })
     },
     dispose: mock(async () => {}),
+    customMcpToolsChanged: mock(async () => false),
   }
   return agent
 }
@@ -881,6 +882,109 @@ describe('ChatService resume after restart', () => {
 })
 
 describe('ChatService resume that fails to start', () => {
+  it('keeps the request of a record saved before message ids existed', async () => {
+    const abandoned = crypto.randomUUID()
+    const interrupted = crypto.randomUUID()
+    const request = (id: string, message: string) => ({
+      ...nativeRequest(id, message),
+      messageId: undefined,
+    })
+    const long = `${'word '.repeat(200)}THE END`
+    const saved = new Map([
+      [
+        abandoned,
+        {
+          targetType: 'browseros',
+          messages: [
+            {
+              id: 'u0',
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: 'earlier' }],
+            },
+          ],
+        },
+      ],
+    ])
+    const conversationStore = createConversationStore(saved)
+    const runStates = createRunStates([
+      interruptedRecord(abandoned, {
+        userRequest: long,
+        request: request(abandoned, long),
+        startedAt: 1,
+        progress: { saved: false, requestSaved: false, tabs: [] },
+      }),
+      interruptedRecord(interrupted, {
+        userRequest: 'book the 9:40 train',
+        request: request(interrupted, 'book the 9:40 train'),
+        progress: { saved: false, tabs: [] },
+      }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const result = await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.abandoned.map((entry) => entry.reason)).toEqual(['too_old'])
+    const note = conversationStore.saves.find((save) => save.id === abandoned)
+    expect(JSON.stringify(note?.messages)).toContain('THE END')
+    expect(note?.messages.map((message) => message.role)).toEqual([
+      'user',
+      'user',
+      'assistant',
+    ])
+
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('the interrupted run did not resume')
+    expect(JSON.stringify(call.uiMessages)).toContain('book the 9:40 train')
+    await finishTurn(call, 'Opened the cart.')
+    const kept = saved.get(interrupted)
+    expect(JSON.stringify(kept?.messages)).toContain('book the 9:40 train')
+  })
+
+  it('keeps a request without a message id when a new message arrives first', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        userRequest: 'book the 9:40 train',
+        request: {
+          ...nativeRequest(conversationId, 'book the 9:40 train'),
+          messageId: undefined,
+        },
+        progress: { saved: false, tabs: [] },
+      }),
+    ])
+    const conversationStore = createConversationStore()
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    expect(await service.isAwaitingResume(conversationId)).toBe(true)
+    const response = await service.processMessage(
+      nativeRequest(conversationId, 'and pick a window seat') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('the new message did not start')
+    await finishTurn(call, 'Opened the cart.')
+    const result = await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.resumed).toEqual([])
+    expect(JSON.stringify(call.uiMessages)).toContain('book the 9:40 train')
+    const saved = JSON.stringify(conversationStore.saves.at(-1)?.messages)
+    expect(saved).toContain('book the 9:40 train')
+    expect(saved).toContain('and pick a window seat')
+  })
+
   it('keeps the saved conversation and note in the failed run snapshot', async () => {
     agentStreamCalls.length = 0
     agentToReturn = undefined

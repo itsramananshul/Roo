@@ -85,7 +85,7 @@ const ChatInputSchema = z.object({
    * A standing objective from `/goal`. A string sets it, `null` clears it, and
    * absence leaves the conversation's current goal untouched.
    */
-  goal: z.union([z.string().trim().max(4000), z.null()]).optional(),
+  goal: z.union([z.string().trim().max(100_000), z.null()]).optional(),
   /**
    * Set by Try again: the same message is sent again because its turn failed,
    * so it replaces the unanswered one instead of joining it.
@@ -213,7 +213,7 @@ export const AccessModeRequestSchema = z.object({
 
 /** Sets or clears the conversation's standing goal without sending a turn. */
 export const GoalRequestSchema = z.object({
-  goal: z.union([z.string().trim().min(1).max(4000), z.null()]),
+  goal: z.union([z.string().trim().min(1).max(100_000), z.null()]),
   /** False in incognito, where the goal must not reach the database. */
   persist: z.boolean().optional(),
 })

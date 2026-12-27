@@ -53,6 +53,8 @@ import type { Env } from '../types'
  * a real page. This only keeps out a runaway request.
  */
 const MAX_TEXT_CHARS = 100_000
+/** A step label quotes its value and target, so it may be a little longer. */
+const MAX_LABEL_CHARS = MAX_TEXT_CHARS * 2
 
 const StartSchema = z.object({ tabId: z.number().int() })
 const IdParamSchema = z.object({ recordingId: z.string().uuid() })
@@ -89,7 +91,7 @@ const LocatorSchema = z.object({
 const ActionSchema = z.object({
   kind: z.enum(CACHED_ACTION_KINDS as [string, ...string[]]),
   locator: LocatorSchema.optional(),
-  value: z.string().max(2000).nullable().optional(),
+  value: z.string().max(MAX_TEXT_CHARS).nullable().optional(),
   secret: z.boolean().optional(),
   url: z.string().max(MAX_TEXT_CHARS).optional(),
   key: z.string().max(32).optional(),
@@ -101,7 +103,7 @@ const SaveSchema = z.object({
   steps: z
     .array(
       z.object({
-        label: z.string().max(MAX_TEXT_CHARS).optional(),
+        label: z.string().max(MAX_LABEL_CHARS).optional(),
         action: ActionSchema,
       }),
     )

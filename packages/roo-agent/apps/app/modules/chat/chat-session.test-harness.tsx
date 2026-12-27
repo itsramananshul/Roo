@@ -207,6 +207,8 @@ export const server = {
   stop: undefined as ((conversationId: string) => void) | undefined,
   /** The goal of every conversation. */
   goal: null as { text: string; status: string } | null,
+  /** HTTP status for a goal write that should fail. */
+  goalStatus: 200,
   /** Makes giving the working agent a message fail. */
   refuseSteer: false,
   /** Makes deleting a saved conversation fail. */
@@ -236,6 +238,7 @@ export async function resetServer() {
   server.resuming.clear()
   server.stop = undefined
   server.goal = null
+  server.goalStatus = 200
   server.refuseSteer = false
   server.refuseDelete = false
   server.delay = () => 0
@@ -369,7 +372,12 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const now = path.match(/\/steers\/([^/]+)\/now$/)
   const steer = now && server.waiting.find((each) => each.id === now[1])
   if (steer) return Response.json({ steer })
-  if (path.endsWith('/goal')) return Response.json({ goal: server.goal })
+  if (path.endsWith('/goal')) {
+    if (server.goalStatus !== 200) {
+      return new Response(null, { status: server.goalStatus })
+    }
+    return Response.json({ goal: server.goal })
+  }
   return Response.json({ error: 'not found' }, { status: 404 })
 }) as typeof fetch
 

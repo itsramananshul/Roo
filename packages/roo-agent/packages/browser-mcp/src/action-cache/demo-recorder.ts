@@ -31,8 +31,12 @@ import { MAX_ROW_CHARS } from './row'
 const WORLD = 'roo-demo-recorder'
 /** Bounds: a long demonstration stays a reviewable playbook. */
 const MAX_STEPS = 300
-const MAX_VALUE_CHARS = 2000
-const MAX_PAYLOAD_CHARS = 16_000
+/** Matches the longest action value the save route accepts. */
+const MAX_VALUE_CHARS = 100_000
+/** Caps all values in one recording, so long text cannot grow unbounded. */
+const MAX_TOTAL_VALUE_CHARS = 500_000
+/** Room for the value with JSON escapes plus the rest of the event. */
+const MAX_PAYLOAD_CHARS = 6 * MAX_VALUE_CHARS + 4_000
 
 /** One event the capture script reports. */
 export interface DemoEvent {
@@ -272,6 +276,27 @@ function sameTarget(a: CachedAction, b: CachedAction): boolean {
   )
 }
 
+function valueChars(action: CachedAction): number {
+  return typeof action.value === 'string' ? action.value.length : 0
+}
+
+/** Shortens a value to the recording's remaining text budget. */
+function fitValueBudget(
+  steps: readonly DemoStep[],
+  action: CachedAction,
+  skipIndex: number,
+): CachedAction {
+  const length = valueChars(action)
+  if (length === 0) return action
+  let used = 0
+  for (let index = 0; index < steps.length; index++) {
+    if (index !== skipIndex) used += valueChars(steps[index].action)
+  }
+  const remaining = Math.max(0, MAX_TOTAL_VALUE_CHARS - used)
+  if (length <= remaining) return action
+  return { ...action, value: (action.value ?? '').slice(0, remaining) }
+}
+
 /**
  * Appends one action to a demonstration, merging repeated typing into the
  * same field (the script reports a field again after each pause) into its
@@ -281,12 +306,17 @@ export function appendDemoStep(steps: DemoStep[], action: CachedAction): void {
   const last = steps[steps.length - 1]
   if (last && action.kind === 'fill' && last.action.kind === 'fill') {
     if (sameTarget(last.action, action)) {
-      steps[steps.length - 1] = { action, label: describeAction(action) }
+      const fitted = fitValueBudget(steps, action, steps.length - 1)
+      steps[steps.length - 1] = {
+        action: fitted,
+        label: describeAction(fitted),
+      }
       return
     }
   }
   if (steps.length >= MAX_STEPS) return
-  steps.push({ action, label: describeAction(action) })
+  const fitted = fitValueBudget(steps, action, -1)
+  steps.push({ action: fitted, label: describeAction(fitted) })
 }
 
 /**

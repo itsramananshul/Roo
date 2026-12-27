@@ -833,6 +833,71 @@ describe('runMacApps refusals', () => {
     ])
   })
 
+  it('opens an app with a two-part bundle id as a bundle id', async () => {
+    const opened: string[][] = []
+    const fake = fakeRunner((req) => {
+      if (req.mode !== 'resolve_app') return {}
+      if (req.bundleId === 'md.obsidian')
+        return {
+          app: {
+            path: '/Applications/Obsidian.app',
+            bundleId: 'md.obsidian',
+            name: 'Obsidian',
+          },
+        }
+      return { app: null }
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file, args) => {
+        opened.push([file, ...args])
+        return { ok: true, stdout: '', stderr: '' }
+      },
+    })
+    const result = await runMacApps(
+      input({ action: 'open', app: 'md.obsidian' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(fake.calls[0]).toMatchObject({
+      mode: 'resolve_app',
+      bundleId: 'md.obsidian',
+    })
+    expect(opened).toEqual([['/usr/bin/open', '-b', 'md.obsidian']])
+  })
+
+  it('falls back to the app name when a dotted name is not a bundle id', async () => {
+    const opened: string[][] = []
+    const fake = fakeRunner((req) => {
+      if (req.mode !== 'resolve_app') return {}
+      if (req.name === 'Foo.Bar')
+        return {
+          app: {
+            path: '/Applications/Foo.Bar.app',
+            bundleId: 'com.example.FooBar',
+            name: 'Foo.Bar',
+          },
+        }
+      return { app: null }
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file, args) => {
+        opened.push([file, ...args])
+        return { ok: true, stdout: '', stderr: '' }
+      },
+    })
+    const result = await runMacApps(
+      input({ action: 'open', app: 'Foo.Bar' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(
+      fake.calls.map((c) =>
+        c.mode === 'resolve_app' ? ('bundleId' in c ? c.bundleId : c.name) : '',
+      ),
+    ).toEqual(['Foo.Bar', 'Foo.Bar'])
+    expect(opened).toEqual([['/usr/bin/open', '-b', 'com.example.FooBar']])
+  })
+
   it('refuses a Delete button the user did not ask for, without an approval channel', async () => {
     const { ctx, refOf, fake } = await withTree()
     const result = await runMacApps(
@@ -1030,6 +1095,93 @@ describe('runMacApps refusals', () => {
     )
   })
 
+  it('says a requested window title was not found, not that the app has no window', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'tree')
+        return {
+          app: {
+            pid: 101,
+            name: 'TextEdit',
+            bundleId: 'com.apple.TextEdit',
+          },
+          windows: ['Inbox', 'Draft'],
+          truncated: false,
+        }
+      return {}
+    })
+    const result = await runMacApps(
+      input({ action: 'tree', app: 'TextEdit', window: 'Drafts folder' }),
+      ctxWith(fake.run),
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Drafts folder')
+    expect(result.text).toContain('Inbox')
+    expect(result.text).toContain('Draft')
+    expect(result.text).not.toContain('has no open window')
+  })
+
+  it('does not verify a value-derived label as a title', async () => {
+    const { ctx, refOf, fake } = await withTree()
+    const ref = refOf('"Hello"')
+    const result = await runMacApps(
+      input({ action: 'set_value', ref, text: 'Bye' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    const act = fake.calls.find((c) => c.mode === 'act')
+    expect(act && act.mode === 'act' && 'title' in act.target).toBe(false)
+  })
+
+  it('keeps the menu tree when a requested window title is not found', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'tree')
+        return {
+          app: {
+            pid: 101,
+            name: 'TextEdit',
+            bundleId: 'com.apple.TextEdit',
+          },
+          windows: ['Inbox', 'Draft'],
+          truncated: false,
+          menubar: {
+            role: 'AXMenuBar',
+            title: '',
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            path: [],
+            c: [
+              {
+                role: 'AXMenuBarItem',
+                title: 'File',
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 33,
+              },
+            ],
+          },
+        }
+      return {}
+    })
+    const result = await runMacApps(
+      input({
+        action: 'tree',
+        app: 'TextEdit',
+        window: 'Drafts folder',
+        menus: true,
+      }),
+      ctxWith(fake.run),
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.text).toContain('Inbox')
+    expect(result.text).toContain('Menu bar')
+    expect(result.text).toContain('"File"')
+  })
+
   it('reports a stale ref instead of acting on something else', async () => {
     const fake = fakeRunner((req) => {
       if (req.mode === 'apps') return APPS
@@ -1195,6 +1347,42 @@ describe('runMacApps refusals', () => {
     },
   )
 
+  it('does not blame Screen Recording when a capture fails after it was allowed', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'check')
+        return {
+          trusted: true,
+          screenCapture: true,
+          screen: { w: 1200, h: 800 },
+        }
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'window_id')
+        return {
+          id: 5,
+          window: { index: 0, title: 'Untitled' },
+          bounds: { x: 100, y: 100, w: 400, h: 300 },
+        }
+      return {}
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file) =>
+        file.endsWith('screencapture')
+          ? {
+              ok: false,
+              stdout: '',
+              stderr: 'could not create image from window',
+            }
+          : { ok: true, stdout: '', stderr: '' },
+    })
+    const result = await runMacApps(
+      input({ action: 'screenshot', app: 'TextEdit' }),
+      ctx,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('could not create image from window')
+    expect(result.text).not.toContain('Screen Recording')
+  })
+
   it('waits until the element appears, and stops on abort', async () => {
     let polls = 0
     const fake = fakeRunner((req) => {
@@ -1338,6 +1526,8 @@ describe('helpers', () => {
     expect(pickApp(APPS.apps, undefined)).toMatchObject({ name: 'TextEdit' })
     expect('error' in pickApp(APPS.apps, 'Mail')).toBe(true)
     expect('error' in pickApp(APPS.apps, 'e')).toBe(true)
+    const element = [{ pid: 7, name: 'Element', bundleId: 'im.riot.app' }]
+    expect(pickApp(element, 'im.riot.app')).toMatchObject({ name: 'Element' })
   })
 
   it('reads PNG sizes and maps OCR boxes to screen points', () => {

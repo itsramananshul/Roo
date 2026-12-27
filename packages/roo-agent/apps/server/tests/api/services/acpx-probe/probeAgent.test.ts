@@ -4,7 +4,13 @@
  */
 
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentProbeRequest } from 'acp-probe'
@@ -41,6 +47,7 @@ mock.module('acp-probe', () => ({
 const mod = await import('../../../../src/api/services/acpx-probe/probeAgent')
 const {
   probeAcpAgent,
+  endAllProbeAgents,
   MAX_PROBE_TIMEOUT_MS,
   withPidFile,
   windowsTreeKillArgs,
@@ -229,6 +236,101 @@ describe('probeAcpAgent — cancellation', () => {
     expect(argv[2]).toContain('writeFileSync(pidFile')
     expect(argv[5]).toBe('--eval')
   })
+
+  it('stops a running probe when the server shuts down', async () => {
+    expect(typeof endAllProbeAgents).toBe('function')
+    const { spawn } = await import('node:child_process')
+    let exit: { code: number | null; signal: string | null } | undefined
+    let seenPidFile = ''
+    runChild = (argv) =>
+      new Promise<void>((resolve) => {
+        seenPidFile = argv[3] as string
+        const wrapped = withPidFile(
+          [process.execPath, '--eval', 'setInterval(() => {}, 1000)'],
+          seenPidFile,
+          process.platform,
+        )
+        const child = spawn(wrapped[0] as string, wrapped.slice(1), {
+          stdio: 'ignore',
+        })
+        child.once('exit', (code, signal) => {
+          exit = { code, signal }
+          resolve()
+        })
+      })
+    nextResult = baseProbeResult()
+    const pending = probeAcpAgent({
+      type: 'custom',
+      command: 'my-agent',
+      signal: new AbortController().signal,
+    })
+    let pid = 0
+    try {
+      const deadline = Date.now() + 5_000
+      while (!pid && Date.now() < deadline) {
+        if (seenPidFile) {
+          try {
+            pid = Number(readFileSync(seenPidFile, 'utf8').trim())
+          } catch {
+            pid = 0
+          }
+        }
+        if (!pid) await Bun.sleep(25)
+      }
+      expect(pid).toBeGreaterThan(0)
+      endAllProbeAgents()
+      await pending
+      expect(exit).toBeDefined()
+    } finally {
+      if (!exit) {
+        if (typeof endAllProbeAgents === 'function') endAllProbeAgents()
+        if (pid) {
+          try {
+            process.kill(pid, 'SIGKILL')
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+      await pending.catch(() => {})
+    }
+  }, 10_000)
+
+  it('waits for a probe pid file that is not written yet', async () => {
+    const { spawn } = await import('node:child_process')
+    let exit: { code: number | null; signal: string | null } | undefined
+    runChild = (argv) => {
+      const pidFile = argv[3] as string
+      const wrapped = withPidFile(
+        [process.execPath, '--eval', 'setInterval(() => {}, 1000)'],
+        pidFile,
+        process.platform,
+      )
+      const child = spawn(wrapped[0] as string, wrapped.slice(1), {
+        stdio: 'ignore',
+      })
+      const ended = new Promise<void>((resolve) => {
+        child.once('exit', (code, signal) => {
+          exit = { code, signal }
+          resolve()
+        })
+      })
+      // Shut down before the wrapper has had a chance to write its pid.
+      endAllProbeAgents()
+      return ended
+    }
+    nextResult = baseProbeResult()
+    try {
+      await probeAcpAgent({
+        type: 'custom',
+        command: 'my-agent',
+        signal: new AbortController().signal,
+      })
+      expect(exit).toBeDefined()
+    } finally {
+      endAllProbeAgents()
+    }
+  }, 10_000)
 
   it('kills the whole Windows process tree, forcefully', () => {
     expect(windowsTreeKillArgs(4242)).toEqual(['/T', '/F', '/PID', '4242'])

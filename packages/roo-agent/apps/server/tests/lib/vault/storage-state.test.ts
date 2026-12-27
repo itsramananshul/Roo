@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Cookie } from '@roo/cdp-protocol/domains/network'
@@ -85,6 +91,30 @@ describe('StorageStateStore', () => {
       expect(JSON.stringify(await store.list())).not.toContain(secret)
     }
     expect((await store.load(saved.id)).payload).toEqual(payload)
+  })
+
+  it('keeps the saved page address inside the sealed data only', async () => {
+    const { dir, store } = newStore()
+    const secretUrl = 'https://a.com/cb#access_token=FAKE-TOKEN'
+    const saved = await store.save('Login', {
+      ...payload,
+      url: secretUrl,
+      origin: 'https://a.com',
+    })
+    expect(saved).not.toHaveProperty('url')
+    const path = join(dir, 'storage-states', `${saved.id}.json`)
+    expect(readFileSync(path, 'utf8')).not.toContain('FAKE-TOKEN')
+    expect(JSON.stringify(await store.list())).not.toContain('FAKE-TOKEN')
+    expect(JSON.stringify(saved)).not.toContain('FAKE-TOKEN')
+    const loaded = await store.load(saved.id)
+    expect(loaded.info).not.toHaveProperty('url')
+    expect(loaded.payload.url).toBe(secretUrl)
+    // A record saved by an older version still keeps its address out of lists.
+    const record = JSON.parse(readFileSync(path, 'utf8'))
+    writeFileSync(path, JSON.stringify({ ...record, url: secretUrl }))
+    expect(JSON.stringify(await store.list())).not.toContain('FAKE-TOKEN')
+    expect(readFileSync(path, 'utf8')).not.toContain('FAKE-TOKEN')
+    expect((await store.load(saved.id)).payload.url).toBe(secretUrl)
   })
 
   it('removes states and rejects ids that are not ours', async () => {

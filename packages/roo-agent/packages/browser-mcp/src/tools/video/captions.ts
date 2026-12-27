@@ -118,7 +118,7 @@ export function isThumbnailFile(cues: TranscriptLine[]): boolean {
  */
 export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
   const sorted = cues
-    .map((cue) => ({ ...cue, text: cleanCueText(cue.text) }))
+    .map((cue) => ({ ...cue }))
     .filter((cue) => cue.text && Number.isFinite(cue.start))
     .sort((a, b) => a.start - b.start)
   const out: TranscriptLine[] = []

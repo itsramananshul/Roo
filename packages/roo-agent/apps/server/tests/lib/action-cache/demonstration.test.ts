@@ -232,7 +232,7 @@ describe('saving a recording', () => {
 
   it('keeps a long address, typed text and element name whole', async () => {
     const url = `https://shop.example/search?q=${'a'.repeat(2500)}`
-    const value = 'Hello there. '.repeat(30).trim()
+    const value = 'Hello there. '.repeat(300).trim()
     const name = 'n'.repeat(250)
     const steps: DemoStep[] = []
     appendDemoStep(steps, { kind: 'navigate', url })

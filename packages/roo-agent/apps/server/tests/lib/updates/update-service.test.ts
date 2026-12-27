@@ -243,6 +243,47 @@ describe('update status', () => {
     expect(status.errorKind).toBe('unsupported_platform')
   })
 
+  it('drops a failed install result once Roo is on that version', async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    writeFileSync(
+      join(updatesDir, 'last-install.json'),
+      JSON.stringify({
+        result: 'failed',
+        reason: 'could not mount the DMG',
+        at: '2026-10-01T00:00:00Z',
+      }),
+    )
+    fake.release = release('v0.0.200', [dmgAsset('0.0.200')])
+    const { service } = makeService({
+      updatesDir,
+      serverVersion: '0.0.200',
+    })
+    const status = await service.getStatus()
+    expect(status.available).toBe(false)
+    expect(status.install.lastResult).toBeNull()
+  })
+
+  it('drops a failed install result for a version now installed', async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    writeFileSync(
+      join(updatesDir, 'last-install.json'),
+      JSON.stringify({
+        result: 'failed',
+        reason: 'could not mount the DMG',
+        at: '2026-10-01T00:00:00Z',
+        version: '0.0.170',
+      }),
+    )
+    fake.release = release('v0.0.171', [dmgAsset('0.0.171')])
+    const { service } = makeService({
+      updatesDir,
+      serverVersion: '0.0.170',
+    })
+    const status = await service.getStatus()
+    expect(status.available).toBe(true)
+    expect(status.install.lastResult).toBeNull()
+  })
+
   it('reads the repo override from the environment', () => {
     expect(resolveUpdateRepo({})).toBe('itsramananshul/Roo')
     expect(resolveUpdateRepo({ ROO_UPDATE_REPO: 'me/fork' })).toBe('me/fork')
@@ -462,6 +503,7 @@ describe('install', () => {
     expect(call.command).toBe('/bin/bash')
     expect(call.args).toEqual([join(updatesDir, 'roo-install-helper.sh')])
     expect(call.env.ROO_UPDATE_TARGET).toBe(bundle)
+    expect(call.env.ROO_UPDATE_VERSION).toBe('0.0.170')
     expect(call.env.ROO_UPDATE_DMG).toBe(
       join(updatesDir, 'Roo-0.0.170-arm64.dmg'),
     )
@@ -569,6 +611,28 @@ describe('install', () => {
     expect(call.env.ROO_DIR).toBeUndefined()
     expect(call.env.ROO_TRUSTED_ORIGINS).toBeUndefined()
     expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
+  })
+
+  it('records the downloaded version on Windows when a newer release has no installer', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    const { service, spawned } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: dir,
+      updatesDir,
+      env: { SystemRoot: 'C:\\Windows' },
+    })
+    await service.startDownload()
+    await service.waitForDownload()
+    fake.release = release('v0.0.171', [])
+    const status = await service.getStatus({ refresh: true })
+    expect(status.latest).toBe('0.0.171')
+    expect(status.asset).toBeNull()
+    await service.install()
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0]?.env.ROO_UPDATE_VERSION).toBe('0.0.170')
   })
 
   it('refuses an update that the disk has no room for', async () => {

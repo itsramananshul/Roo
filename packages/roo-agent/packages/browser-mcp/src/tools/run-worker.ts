@@ -120,9 +120,11 @@ export function runScript(options: {
       Number.isFinite(timeoutMs) &&
       timeoutMs > 0
     ) {
+      // setTimeout overflows on delays above a signed 32-bit millisecond count.
+      const delay = Math.min(timeoutMs, 2_147_483_647)
       timer = setTimeout(
         () => end(new Error(`run exceeded ${timeoutMs}ms`)),
-        timeoutMs,
+        delay,
       )
     }
     if (signal?.aborted) onStop()

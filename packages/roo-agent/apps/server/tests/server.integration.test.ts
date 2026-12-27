@@ -15,8 +15,14 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { MOCK_LLM_RESPONSE_TEXT } from '../src/lib/clients/llm/mock-language-model'
 import { cleanupRoo, ensureRoo } from './__helpers__/index'
 import type { TestEnvironmentConfig } from './__helpers__/setup'
+import { resolveTestBrowserBinary } from './__helpers__/test-safety'
 
 setDefaultTimeout(30000)
+
+const browserBinary = resolveTestBrowserBinary()
+if (!browserBinary.binary && browserBinary.skipReason) {
+  console.log(browserBinary.skipReason)
+}
 
 let config: TestEnvironmentConfig
 let mcpClient: Client | null = null
@@ -26,7 +32,7 @@ function getBaseUrl(): string {
   return `http://127.0.0.1:${config.serverPort}`
 }
 
-describe('HTTP Server Integration Tests', () => {
+describe.skipIf(!browserBinary.binary)('HTTP Server Integration Tests', () => {
   beforeAll(async () => {
     config = await ensureRoo()
 

@@ -3,6 +3,8 @@ import {
   changeProviders,
   type LlmHubProvider,
   loadProviders,
+  loadSelectedProvider,
+  saveSelectedProvider,
 } from '@/lib/llm-hub/storage'
 import { usePageShown } from '@/lib/use-page-shown'
 
@@ -64,14 +66,20 @@ export function useLlmHubProviders(): UseLlmHubProvidersReturn {
   }
 
   const deleteProvider = async (provider: LlmHubProvider) => {
+    const selected = await loadSelectedProvider()
+    let removed = -1
     setProviders(
       await changeProviders((current) => {
         const index = indexOfProvider(current, provider)
-        return index === -1 || current.length <= 1
-          ? current
-          : current.toSpliced(index, 1)
+        if (index === -1 || current.length <= 1) return current
+        removed = index
+        return current.toSpliced(index, 1)
       }),
     )
+    // Positions above the removed one moved down; keep the same chat selected.
+    if (removed >= 0 && selected !== undefined && selected > removed) {
+      await saveSelectedProvider(selected - 1)
+    }
   }
 
   return {

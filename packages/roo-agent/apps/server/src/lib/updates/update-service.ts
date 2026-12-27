@@ -89,6 +89,8 @@ export interface LastInstallResult {
   result: 'ok' | 'failed'
   reason: string
   at: string
+  /** The version the helper was installing, when it recorded one. */
+  version?: string
 }
 
 export interface UpdateStatus {
@@ -388,6 +390,9 @@ export class UpdateService {
         result: parsed.result,
         reason: String(parsed.reason ?? ''),
         at: String(parsed.at ?? ''),
+        ...(typeof parsed.version === 'string' && parsed.version
+          ? { version: parsed.version }
+          : {}),
       }
     } catch {
       return null
@@ -449,9 +454,15 @@ export class UpdateService {
       const errorKind = check.error?.kind ?? 'http_error'
       const ready = this.readyDownloadRelease()
       if (ready) {
-        return { ...base, ...ready, available: true, error, errorKind }
+        return this.withRelevantInstall({
+          ...base,
+          ...ready,
+          available: true,
+          error,
+          errorKind,
+        })
       }
-      return { ...base, error, errorKind }
+      return this.withRelevantInstall({ ...base, error, errorKind })
     }
 
     const release = check.release
@@ -465,11 +476,11 @@ export class UpdateService {
       publishedAt: release.publishedAt,
     }
     if (!latest) {
-      return {
+      return this.withRelevantInstall({
         ...status,
         error: `The latest release tag "${release.tagName}" is not a version.`,
         errorKind: 'invalid_response',
-      }
+      })
     }
     const order = current.version
       ? compareVersions(latest, current.version)
@@ -494,7 +505,21 @@ export class UpdateService {
         : 'Roo is not published for this platform.'
       status.errorKind = 'unsupported_platform'
     }
-    return status
+    return this.withRelevantInstall(status)
+  }
+
+  /** A failure for an update that is no longer pending is only noise. */
+  private withRelevantInstall(status: UpdateStatus): UpdateStatus {
+    const last = status.install.lastResult
+    if (!last || last.result !== 'failed') return status
+    let obsolete = status.available === false
+    if (!obsolete && last.version && status.current) {
+      const order = compareVersions(status.current, last.version)
+      obsolete = order !== null && order >= 0
+    }
+    return obsolete
+      ? { ...status, install: { ...status.install, lastResult: null } }
+      : status
   }
 
   /**
@@ -722,6 +747,7 @@ export class UpdateService {
           dmgPath: this.downloadPath,
           bundlePath: this.bundlePath as string,
           updatesDir: this.updatesDir,
+          version: version ?? undefined,
           spawner: this.options.spawner,
           env: this.options.env,
         })
@@ -732,7 +758,7 @@ export class UpdateService {
         installerPath: this.downloadPath,
         installDir: this.installDir as string,
         updatesDir: this.updatesDir,
-        version: status.latest ?? undefined,
+        version: version ?? undefined,
         spawner: this.options.spawner,
         env: this.options.env,
       })

@@ -27,7 +27,8 @@ interface WebMcpState {
   /** Responses that arrived before their invokeTool call resolved. */
   early: Map<string, ToolRespondedEvent>
   listening: boolean
-  unavailable?: string
+  /** The browser has no WebMCP command; do not enable it again. */
+  unsupported?: string
   /** Fingerprint of the catalog last announced in a normal tool result. */
   announced?: string
 }
@@ -61,6 +62,7 @@ async function enableWebMcp(
   signal?: AbortSignal,
 ): Promise<{ state: WebMcpState; unavailable?: string }> {
   const state = stateFor(monitor)
+  if (state.unsupported) return { state, unavailable: state.unsupported }
   if (!state.listening) {
     monitor.on('WebMCP.toolsAdded', (params) => {
       for (const tool of (params as ToolsAddedEvent).tools) {
@@ -104,6 +106,15 @@ async function enableWebMcp(
     return { state }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    // Only an unknown CDP command is permanent. Aborts and transient errors
+    // must not hide the page's tools for the rest of the session.
+    if (
+      /(?:WebMCP(?:\.[\w-]+)?['"]?\s+(?:wasn't found|was not found|not found|does not exist|not supported)|method['"]?\s+(?:wasn't found|was not found|not found|does not exist|not supported)|unknown method|no such method)/i.test(
+        message,
+      )
+    ) {
+      state.unsupported = message
+    }
     return { state, unavailable: message }
   }
 }
@@ -121,13 +132,8 @@ export async function webMcpCatalogNotice(
 ): Promise<string | null> {
   try {
     const monitor = await getPageMonitor(session, pageId)
-    // A build without WebMCP fails the enable every time; ask only once.
-    if (stateFor(monitor).unavailable) return null
     const { state, unavailable } = await enableWebMcp(monitor, signal)
-    if (unavailable) {
-      state.unavailable = unavailable
-      return null
-    }
+    if (unavailable) return null
     const names = [
       ...new Set([...state.tools.values()].map((t) => t.name)),
     ].sort()
@@ -325,15 +331,33 @@ export const webmcp = defineTool({
         output: response.output ?? null,
       })
     }
-    const path = await writeTempToolOutputFile({
-      toolName: 'webmcp',
-      extension: 'json',
-      content: output,
-    })
-    return textResult(
-      `${wrapUntrusted(output.slice(0, OUTPUT_INLINE_MAX_CHARS), origin)}\n\nOutput truncated; full output (${output.length} chars) saved to: ${path}`,
-      { page: args.page, tool: target.name, status: response.status, path },
+    const excerpt = wrapUntrusted(
+      output.slice(0, OUTPUT_INLINE_MAX_CHARS),
+      origin,
     )
+    try {
+      const path = await writeTempToolOutputFile({
+        toolName: 'webmcp',
+        extension: 'json',
+        content: output,
+      })
+      return textResult(
+        `${excerpt}\n\nOutput truncated; full output (${output.length} chars) saved to: ${path}`,
+        { page: args.page, tool: target.name, status: response.status, path },
+      )
+    } catch (error) {
+      const saveError = error instanceof Error ? error.message : String(error)
+      return textResult(
+        `${excerpt}\n\nOutput truncated; full output (${output.length} chars) could not be saved to a Roo output file: ${saveError}`,
+        {
+          page: args.page,
+          tool: target.name,
+          status: response.status,
+          outputWriteFailed: true,
+          error: saveError,
+        },
+      )
+    }
   },
 })
 

@@ -1,5 +1,8 @@
 import { expect, it } from 'bun:test'
-import { scheduledTaskFormSchema } from './scheduled-task-form'
+import {
+  normalizeScheduleTime,
+  scheduledTaskFormSchema,
+} from './scheduled-task-form'
 
 const task = {
   name: ' Morning brief ',
@@ -37,6 +40,26 @@ it('does not check an interval that a daily task does not use', () => {
     scheduleInterval: 90,
   })
   expect(result.success).toBe(true)
+})
+
+it('turns a suggested time into the form time format', () => {
+  expect(normalizeScheduleTime('9:00')).toBe('09:00')
+  expect(normalizeScheduleTime('08:30 AM')).toBe('08:30')
+  expect(normalizeScheduleTime('9:15 pm')).toBe('21:15')
+  expect(normalizeScheduleTime('09:00:00')).toBe('09:00')
+  expect(normalizeScheduleTime('25:00')).toBeUndefined()
+  expect(normalizeScheduleTime('')).toBeUndefined()
+})
+
+it('shows a problem in the time field when the time is not HH:MM', () => {
+  const result = scheduledTaskFormSchema.safeParse({
+    ...task,
+    scheduleTime: '9:00',
+  })
+  expect(result.success).toBe(false)
+  expect(result.error?.issues.map((issue) => issue.message)).toContain(
+    'Time must be in HH:MM format',
+  )
 })
 
 it('still checks the interval of hourly and minutes tasks', () => {

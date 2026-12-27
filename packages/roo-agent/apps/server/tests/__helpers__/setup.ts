@@ -14,6 +14,7 @@ import {
 import { killProcessOnPort } from './kill-port'
 import { getServerState, killServer, spawnServer } from './server'
 import { createTestRuntimePlan, type TestRuntimePlan } from './test-runtime'
+import { assertSafeTestPort } from './test-safety'
 
 export interface TestEnvironmentConfig {
   cdpPort: number
@@ -53,6 +54,9 @@ export async function ensureRoo(
     serverPort: options?.serverPort ?? runtimePlan.ports.server,
     extensionPort: options?.extensionPort ?? runtimePlan.ports.extension,
   }
+  assertSafeTestPort(config.cdpPort, 'CDP port')
+  assertSafeTestPort(config.serverPort, 'server port')
+  assertSafeTestPort(config.extensionPort, 'extension port')
 
   // Fast path: already running with same config
   const serverState = getServerState()

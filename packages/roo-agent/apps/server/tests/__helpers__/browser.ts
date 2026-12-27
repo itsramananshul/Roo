@@ -10,10 +10,17 @@ import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import {
+  BROWSER_STATE_DIR_ENV,
   BROWSER_SWITCHES,
   browserSwitch,
 } from '@roo/shared/constants/browser-interface'
 import { readEnv } from '@roo/shared/env/roo-env'
+import {
+  assertSafeTestBrowserBinary,
+  assertSafeTestPort,
+  assertSafeTestProfilePath,
+  isInstalledRooDataPath,
+} from './test-safety'
 
 const TEST_USER_DATA_PREFIX = 'roo-test-'
 // Keep teardown below Bun's default 5s hook timeout.
@@ -73,7 +80,11 @@ function killOrphanedTestBrowsers(
   // Matches only Roo processes launched with a test user-data-dir
   // (e.g., /var/folders/.../roo-test-XXXX). Never matches a dev
   // Roo run from ~/Library/Application Support/Roo.
-  const result = spawnSync('pkill', ['-9', '-f', TEST_USER_DATA_PREFIX])
+  const result = spawnSync('pkill', [
+    '-9',
+    '-f',
+    `[-]-user-data-dir=.*${TEST_USER_DATA_PREFIX}`,
+  ])
   if (result.status === 0) {
     console.log(message)
   }
@@ -82,6 +93,16 @@ function killOrphanedTestBrowsers(
 export async function spawnBrowser(
   config: BrowserConfig,
 ): Promise<BrowserState> {
+  assertSafeTestBrowserBinary(config.binaryPath)
+  assertSafeTestProfilePath(config.userDataDir)
+  assertSafeTestPort(config.cdpPort, 'CDP port')
+  assertSafeTestPort(config.serverPort, 'server port')
+  assertSafeTestPort(config.extensionPort, 'extension port')
+  const currentDataDir = readEnv('ROO_DIR')
+  const isolatedStateDir =
+    currentDataDir && !isInstalledRooDataPath(currentDataDir)
+      ? currentDataDir
+      : config.userDataDir
   if (browserState && browserState.config.cdpPort === config.cdpPort) {
     if (await isBrowserRunning(config.cdpPort)) {
       console.log(`Reusing existing browser on CDP port ${config.cdpPort}`)
@@ -120,6 +141,11 @@ export async function spawnBrowser(
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        ROO_DIR: isolatedStateDir,
+        [BROWSER_STATE_DIR_ENV]: isolatedStateDir,
+      },
     },
   )
 

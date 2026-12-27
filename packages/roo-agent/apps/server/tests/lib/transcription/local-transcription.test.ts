@@ -461,6 +461,31 @@ describe('on-device transcription on Windows', () => {
     expect(calls[0]?.stdin).toEqual(audio)
   })
 
+  it('refuses an English-only model for another language instead of treating it as English', async () => {
+    const onlyEnglish = {
+      ...BUNDLED,
+      model: 'C:\\Roo\\resources\\models\\whisper\\ggml-base.en.bin',
+    }
+    const { local, calls } = windows(() => onlyEnglish)
+    await expect(
+      local.transcribe({
+        engine: 'whisper',
+        audio: new Uint8Array([1]),
+        mediaType: 'audio/wav',
+        language: 'de-DE',
+      }),
+    ).rejects.toThrow(/only handles English|multilingual/)
+    expect(calls).toHaveLength(0)
+    const ok = await local.transcribe({
+      engine: 'whisper',
+      audio: new Uint8Array([1]),
+      mediaType: 'audio/wav',
+      language: 'en-US',
+    })
+    expect(ok.text).toBe('Hello from Windows.')
+    expect(calls).toHaveLength(1)
+  })
+
   it('says the engine is missing from the build instead of blaming the OS', async () => {
     const { local } = windows(NO_WHISPER)
     const status = await local.status()
@@ -522,6 +547,58 @@ describe('detectWhisper', () => {
     expect(status.available).toBe(false)
     expect(status.binary).toBe('/tools/whisper-cpp')
     expect(status.reason).toContain('ggml model')
+    expect(status.reason).toContain('ggml-base.bin')
+    expect(status.reason).not.toContain('ggml-base.en.bin')
+  })
+
+  it('keeps Roo’s bundled multilingual model over a larger one in the home folder', () => {
+    const status = detectWhisper({
+      env: {},
+      home: '/home/u',
+      resourcesDir: '/res',
+      platform: 'win32',
+      isExecutable: (path) => path.startsWith('/res'),
+      listDir: (dir) =>
+        ({
+          '/res/models/whisper': ['ggml-base-q5_1.bin'],
+          '/home/u/.cache/whisper.cpp': ['ggml-small.en.bin'],
+        })[dir] ?? [],
+      isFile: () => true,
+    })
+    expect(status.available).toBe(true)
+    expect(status.binary).toBe('/res/bin/whisper/whisper-cli.exe')
+    expect(status.model).toBe('/res/models/whisper/ggml-base-q5_1.bin')
+  })
+
+  it('prefers a multilingual model in the cache over a bundled English-only one', () => {
+    const status = detectWhisper({
+      env: {},
+      home: '/home/u',
+      resourcesDir: '/res',
+      platform: 'win32',
+      isExecutable: (path) => path.startsWith('/res'),
+      listDir: (dir) =>
+        ({
+          '/res/models/whisper': ['ggml-small.en.bin'],
+          '/home/u/.cache/whisper.cpp': ['ggml-base.bin'],
+        })[dir] ?? [],
+      isFile: () => true,
+    })
+    expect(status.available).toBe(true)
+    expect(status.model).toBe('/home/u/.cache/whisper.cpp/ggml-base.bin')
+  })
+
+  it('prefers a multilingual model to an English-only one in the same folders', () => {
+    const status = detectWhisper({
+      env: { PATH: '/bin' },
+      home: '/Users/me',
+      isExecutable: exec(['/bin/whisper-cli']),
+      listDir: (dir) =>
+        dir === '/Users/me/.cache/whisper.cpp'
+          ? ['ggml-base.en.bin', 'ggml-base.bin']
+          : [],
+    })
+    expect(status.model).toBe('/Users/me/.cache/whisper.cpp/ggml-base.bin')
   })
 
   it('reports nothing installed', () => {

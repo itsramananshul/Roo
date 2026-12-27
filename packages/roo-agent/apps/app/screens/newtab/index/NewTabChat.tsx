@@ -1,6 +1,7 @@
 import { Loader2 } from 'lucide-react'
 import { type FC, useEffect, useRef } from 'react'
 import { useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
@@ -22,6 +23,10 @@ import { SteerQueueCard } from '@/screens/sidepanel/index/SteerQueueCard'
 export const NewTabChat: FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const hasSentInitialRef = useRef(false)
+  // A handoff goal whose save failed stays retryable with its attachments.
+  const failedHandoffRef = useRef<{ goal: string; send: () => void } | null>(
+    null,
+  )
   const { setId: setActiveConversationId } = useActiveConversation()
 
   const {
@@ -93,7 +98,9 @@ export const NewTabChat: FC = () => {
     const goalCommand = parseGoalCommand(query)
     if (goalCommand?.kind === 'status') return
     if (goalCommand?.kind === 'clear') {
-      void setConversationGoal(null)
+      void setConversationGoal(null).then((cleared) => {
+        if (!cleared) toast.error('Couldn’t save the goal. Please try again.')
+      })
       return
     }
     const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
@@ -128,13 +135,42 @@ export const NewTabChat: FC = () => {
     }
     if (goal) {
       void (async () => {
-        await setConversationGoal(goal)
+        if (!(await setConversationGoal(goal))) {
+          toast.error('Couldn’t save the goal. Please try again.')
+          setInput(`/goal ${goal}`)
+          failedHandoffRef.current = { goal, send }
+          return
+        }
         send()
       })()
     } else {
       send()
     }
   }, [])
+
+  const handleSubmitWithHandoffRetry = (e: React.FormEvent) => {
+    const retry = failedHandoffRef.current
+    if (!retry) {
+      handleSubmit(e)
+      return
+    }
+    const command = parseGoalCommand(input)
+    if (command?.kind !== 'set' || command.goal !== retry.goal) {
+      failedHandoffRef.current = null
+      handleSubmit(e)
+      return
+    }
+    e.preventDefault()
+    void (async () => {
+      if (!(await setConversationGoal(retry.goal))) {
+        toast.error('Couldn’t save the goal. Please try again.')
+        return
+      }
+      failedHandoffRef.current = null
+      setInput('')
+      retry.send()
+    })()
+  }
 
   const handleNewConversation = () => {
     resetConversation()
@@ -267,7 +303,7 @@ export const NewTabChat: FC = () => {
           onToggleMemory={() => setMemoryEnabled((value) => !value)}
           input={input}
           onInputChange={setInput}
-          onSubmit={handleSubmit}
+          onSubmit={handleSubmitWithHandoffRetry}
           onSteerNow={handleSteerNow}
           status={status}
           onStop={handleStop}

@@ -234,6 +234,19 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('gives an outer table its own name, not a nested caption', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>Order</td><td><table><caption>Items of order 1</caption><tr><td>Widget</td></tr></table></td></tr>
+      </table></body></html>`,
+    )
+    expect(result.datasets.map((dataset) => dataset.name)).toEqual([
+      'Table 1',
+      'Items of order 1',
+    ])
+  })
+
   it('keeps a merged cell in its column after a row with fewer cells', () => {
     const result = runExtract(
       { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
@@ -249,6 +262,22 @@ describe('extractInPage', () => {
       ['Ada', 'London', 'Red'],
       ['Bob', '', 'Red'],
       ['Cy', 'Oslo', 'Blue'],
+    ])
+  })
+
+  it('puts a table foot after the body even when written first', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <thead><tr><th>Item</th><th>Price</th></tr></thead>
+        <tfoot><tr><td>Total</td><td>10</td></tr></tfoot>
+        <tbody><tr><td>a</td><td>4</td></tr></tbody>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.header).toEqual(['Item', 'Price'])
+    expect(result.rows).toEqual([
+      ['a', '4'],
+      ['Total', '10'],
     ])
   })
 
@@ -363,7 +392,101 @@ describe('extractInPage', () => {
     })
   })
 
-  it('extracts records from an item selector and field map', () => {
+  it('reads form field values and checked boxes inside table cells', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><th>Item</th><th>Qty</th><th>Done</th></tr>
+        <tr><td>Milk</td><td><input value="3"></td><td><input type="checkbox" checked></td></tr>
+        <tr><td>Tea</td><td><input value="2"></td><td><input type="checkbox"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([
+      ['Milk', '3', 'checked'],
+      ['Tea', '2', ''],
+    ])
+  })
+
+  it('leaves out password and hidden input values', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>User</td><td><input type="password" value="secret"></td><td><input type="hidden" value="token"></td><td><input value="ok"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([['User', '', '', 'ok']])
+  })
+
+  it('keeps an input value that appears inside the cell text', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>Total 10 <input value="0"></td><td><input value="3"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([['Total 10 0', '3']])
+  })
+
+  it('keeps a table inside a grid that has no rows of its own', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid"><table><tr><td>Milk</td><td>3</td></tr></table></div></body></html>`,
+    )
+    expect(result.datasets).toHaveLength(1)
+    expect(result.datasets[0].rows).toEqual([['Milk', '3']])
+  })
+
+  it('follows a checked box the user unchecked and a select they changed', () => {
+    const { document, window } = parseHTML(
+      '<html><body><table><tr><td><input type="checkbox" checked></td><td><select><option selected>Default</option><option>Chosen</option></select></td></tr></table></body></html>',
+    )
+    const checkbox = document.querySelector('input') as HTMLInputElement
+    Object.defineProperty(checkbox, 'checked', {
+      value: false,
+      configurable: true,
+    })
+    const selectCell = document.querySelector('select')
+      ?.parentElement as HTMLElement
+    Object.defineProperty(selectCell, 'innerText', {
+      value: 'Default',
+      configurable: true,
+    })
+    const options = Array.from(document.querySelectorAll('option'))
+    for (const [index, option] of options.entries()) {
+      Object.defineProperty(option, 'selected', {
+        value: index === 1,
+        configurable: true,
+      })
+    }
+    const spec: ExtractSpec = {
+      mode: 'tables',
+      maxRows: 100,
+      maxCellChars: 100,
+      maxTables: 10,
+    }
+    const expression = `(${extractInPage.toString()})(${JSON.stringify(spec)})`
+    const run = new Function('document', 'window', `return ${expression}`) as (
+      document: unknown,
+      window: unknown,
+    ) => ExtractPageResult
+    const result = run(document, window)
+    expect(result.datasets[0].rows).toEqual([['', 'Default Chosen']])
+  })
+
+  it('lists an ARIA grid built on a real table only once', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid" aria-label="Orders"><table role="presentation">
+        <tr role="row"><td role="columnheader">Item</td><td role="columnheader">Total</td></tr>
+        <tr role="row"><td role="gridcell">Mug</td><td role="gridcell">5</td></tr>
+      </table></div></body></html>`,
+    )
+    expect(result.datasets).toHaveLength(1)
+    expect(result.datasets[0].name).toBe('Orders')
+    expect(result.datasets[0].rows).toEqual([['Mug', '5']])
+  })
+
+  it('reads records from an item selector and field map', () => {
     const result = runExtract({
       mode: 'records',
       itemSelector: '.card',
@@ -782,6 +905,22 @@ describe('extractInPage', () => {
     })
   })
 
+  it('keeps column names unique when a base name looks like a suffix', () => {
+    const item = (n: number) =>
+      `<div class="item"><b class="price x">$${n}</b><i class="price y">was ${n}</i><u class="price_2">per kg ${n}</u></div>`
+    const result = runExtract(
+      { mode: 'auto', maxRows: 100, maxCellChars: 100 },
+      `<html><body><div class="list">${item(1)}${item(2)}${item(3)}</div></body></html>`,
+    )
+    const dataset = result.datasets[0]
+    expect(dataset.header).toHaveLength(3)
+    expect(new Set(dataset.header).size).toBe(3)
+    expect(dataset.rows[0]).toEqual(['$1', 'was 1', 'per kg 1'])
+    expect(Object.keys(dataset.fields ?? {}).sort()).toEqual(
+      [...dataset.header].sort(),
+    )
+  })
+
   it('is deterministic', () => {
     const spec: ExtractSpec = { mode: 'auto', maxRows: 100, maxCellChars: 100 }
     expect(runExtract(spec)).toEqual(runExtract(spec))
@@ -1108,6 +1247,24 @@ describe('extract tool', () => {
       expect(items).toHaveLength(30)
       expect(text).not.toContain('collected while scrolling')
     }, 20_000)
+  })
+
+  it('reports no matching items instead of saving an empty file', async () => {
+    const result = await executeTool(
+      extract,
+      {
+        page: 1,
+        mode: 'records',
+        itemSelector: '.nope',
+        fields: { a: {} },
+      },
+      { session: fixtureSession() },
+    )
+    expect(result.isError).toBe(true)
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('no matching items found on the page')
   })
 
   it('requires itemSelector and fields for records mode', async () => {

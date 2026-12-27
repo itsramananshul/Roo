@@ -9,6 +9,8 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { BROWSER_STATE_DIR_ENV } from '@roo/shared/constants/browser-interface'
+import { assertSafeTestPort, isInstalledRooDataPath } from './test-safety'
 
 const SERVER_ENTRYPOINT_PATH = resolve(
   dirname(import.meta.path),
@@ -26,6 +28,7 @@ export interface ServerState {
   process: ChildProcess
   config: ServerConfig
   configDir: string
+  tempDataDir?: string
 }
 
 let serverState: ServerState | null = null
@@ -120,6 +123,9 @@ export function getServerState(): ServerState | null {
 }
 
 export async function spawnServer(config: ServerConfig): Promise<ServerState> {
+  assertSafeTestPort(config.cdpPort, 'CDP port')
+  assertSafeTestPort(config.serverPort, 'server port')
+  assertSafeTestPort(config.extensionPort, 'extension port')
   if (
     serverState &&
     JSON.stringify(serverState.config) === JSON.stringify(config)
@@ -166,6 +172,16 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
     )}\n`,
   )
 
+  const configuredDataDir =
+    globalThis.process.env.ROO_DIR || globalThis.process.env.BROWSEROS_DIR
+  let tempDataDir: string | undefined
+  let dataDir: string
+  if (configuredDataDir && !isInstalledRooDataPath(configuredDataDir)) {
+    dataDir = configuredDataDir
+  } else {
+    tempDataDir = mkdtempSync(join(tmpdir(), 'roo-test-server-data-'))
+    dataDir = tempDataDir
+  }
   const stdoutBuffer: string[] = []
   const stderrBuffer: string[] = []
   const process = spawn(
@@ -176,6 +192,8 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
       env: {
         ...globalThis.process.env,
         NODE_ENV: 'test',
+        ROO_DIR: dataDir,
+        [BROWSER_STATE_DIR_ENV]: dataDir,
         ROO_USE_MOCK_LLM: 'true',
       },
     },
@@ -199,11 +217,12 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
   } catch (error) {
     process.kill('SIGTERM')
     rmSync(configDir, { recursive: true, force: true })
+    if (tempDataDir) rmSync(tempDataDir, { recursive: true, force: true })
     throw error
   }
   console.log('Server is ready')
 
-  serverState = { process, config, configDir }
+  serverState = { process, config, configDir, tempDataDir }
   return serverState
 }
 
@@ -229,5 +248,8 @@ export async function killServer(): Promise<void> {
 
   console.log('Server stopped')
   rmSync(serverState.configDir, { recursive: true, force: true })
+  if (serverState.tempDataDir) {
+    rmSync(serverState.tempDataDir, { recursive: true, force: true })
+  }
   serverState = null
 }

@@ -19,7 +19,10 @@
  * is redacted, and sensitive URL parameters are blanked.
  */
 
-import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
+import {
+  unwrapRooToolCall,
+  unwrapToolRunCall,
+} from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import { partsOf } from '../../agent/message-validation'
 import {
@@ -120,10 +123,11 @@ function toolCallFromPart(part: UIMessage['parts'][number]): ToolCall | null {
     rawName = type.slice('tool-'.length)
   }
   if (!rawName) return null
-  const { name, input } = unwrapRooToolCall(rawName, asRecord(record.input))
+  const call = unwrapRooToolCall(rawName, asRecord(record.input))
+  const { name, input } = unwrapToolRunCall(call.name, call.input)
   return {
     name: normalizeToolName(name),
-    input,
+    input: asRecord(input),
     output: record.output,
     state: typeof record.state === 'string' ? record.state : undefined,
   }

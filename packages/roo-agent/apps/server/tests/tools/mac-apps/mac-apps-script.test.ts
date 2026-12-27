@@ -369,3 +369,117 @@ describe('pressing something that opens a dialog', () => {
     ).toMatchObject({ did: 'menu', unanswered: true })
   })
 })
+
+describe('typing with tabs in the text', () => {
+  it('checks the focused field again after a tab', () => {
+    const name = element('AXTextField', '', [0, 0, 100, 20])
+    name.value = ''
+    const password = element('AXTextField', '', [0, 30, 100, 20])
+    password.subrole = 'AXSecureTextField'
+    password.value = ''
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element('AXWindow', 'Compose', [0, 0, 500, 400], [name, password]),
+      ],
+      focused: name,
+      tabMovesFocusTo: password,
+    }
+    const mac = fakeMac([app])
+    const result = mac.run({
+      mode: 'keys',
+      blocked: [],
+      text: 'bob\tsecret\n',
+    })
+    expect(result).toMatchObject({ refused: 'secure' })
+    expect(mac.log.join(' ')).toContain('bob')
+    expect(mac.log.join(' ')).not.toContain('secret')
+  })
+})
+
+describe('a ref whose element changes', () => {
+  it('reports a title that disappeared as stale', () => {
+    const button = element('AXButton', 'Archive', [100, 100, 40, 20])
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [element('AXWindow', 'Mail', [0, 0, 500, 400], [button])],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'press',
+      target: {
+        pid: 1,
+        root: { kind: 'window', index: 0, title: 'Mail' },
+        path: [0],
+        role: 'AXButton',
+        title: 'Archive',
+      },
+    }
+    button.title = ''
+    expect(mac.run(target)).toMatchObject({ error: 'stale' })
+    expect(mac.log).toEqual([])
+  })
+})
+
+describe('typing separators after a tab', () => {
+  it('checks the focused field before a newline after a tab', () => {
+    const name = element('AXTextField', '', [0, 0, 100, 20])
+    name.value = ''
+    const password = element('AXTextField', '', [0, 30, 100, 20])
+    password.subrole = 'AXSecureTextField'
+    password.value = ''
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element('AXWindow', 'Compose', [0, 0, 500, 400], [name, password]),
+      ],
+      focused: name,
+      tabMovesFocusTo: password,
+    }
+    const mac = fakeMac([app])
+    const result = mac.run({
+      mode: 'keys',
+      blocked: [],
+      text: 'bob\t\nsecret\n',
+    })
+    expect(result).toMatchObject({ refused: 'secure' })
+    expect(mac.log.join(' ')).toContain('bob')
+    expect(mac.log.join(' ')).not.toContain('secret')
+    expect(mac.log).not.toContain('keystroke "\\n"')
+  })
+})
+
+describe('a text field named only by its value', () => {
+  it('can be set twice with the same ref', () => {
+    const field = element('AXTextField', '', [0, 0, 100, 20])
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [element('AXWindow', 'Mail', [0, 0, 500, 400], [field])],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'set_value',
+      value: 'helo',
+      target: {
+        pid: 1,
+        root: { kind: 'window', index: 0, title: 'Mail' },
+        path: [0],
+        role: 'AXTextField',
+        title: '',
+      },
+    }
+    expect(mac.run(target)).toMatchObject({
+      did: 'set_value',
+      after: 'helo',
+    })
+    expect(
+      mac.run({ ...target, value: 'hello' } as ScriptRequest),
+    ).toMatchObject({ did: 'set_value', after: 'hello' })
+  })
+})

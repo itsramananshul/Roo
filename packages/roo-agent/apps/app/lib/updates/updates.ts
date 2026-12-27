@@ -34,7 +34,12 @@ export interface UpdateStatus {
     supported: boolean
     reason?: string
     bundlePath?: string | null
-    lastResult?: { result: 'ok' | 'failed'; reason: string; at: string } | null
+    lastResult?: {
+      result: 'ok' | 'failed'
+      reason: string
+      at: string
+      version?: string
+    } | null
   }
 }
 
@@ -101,13 +106,77 @@ export async function startUpdateInstall(
   }
 }
 
+/** The version this extension build belongs to, when the runtime says. */
+export function runningExtensionVersion(): string | null {
+  try {
+    return chrome.runtime.getManifest().version ?? null
+  } catch {
+    return null
+  }
+}
+
+function versionOf(value: string | null | undefined): string | null {
+  const text = value?.trim().replace(/^v/i, '')
+  return text || null
+}
+
+function parseVersion(value: string): {
+  parts: number[]
+  prerelease: string | null
+} | null {
+  const match =
+    /^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value)
+  if (!match) return null
+  const parts = (match[1] as string).split('.').map(Number)
+  if (parts.some((part) => !Number.isSafeInteger(part))) return null
+  return { parts, prerelease: match[2] ?? null }
+}
+
+function compareVersions(a: string, b: string): number {
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  if (!left || !right) return a === b ? 0 : -1
+  const length = Math.max(left.parts.length, right.parts.length)
+  for (let index = 0; index < length; index += 1) {
+    const l = left.parts[index] ?? 0
+    const r = right.parts[index] ?? 0
+    if (l !== r) return l < r ? -1 : 1
+  }
+  if (left.prerelease === right.prerelease) return 0
+  if (left.prerelease === null) return 1
+  if (right.prerelease === null) return -1
+  return left.prerelease < right.prerelease ? -1 : 1
+}
+
+/** True when a notice names a version the running build already has. */
+function noticeIsOld(latest: string, running: string | null | undefined) {
+  const now = versionOf(running)
+  if (!now || !parseVersion(latest) || !parseVersion(now)) return false
+  return compareVersions(now, latest) >= 0
+}
+
+/** Drops a notice for the running version or an older one. */
+export function noticeForRunningVersion(
+  notice: UpdateNotice | null,
+  running: string | null | undefined,
+): UpdateNotice | null {
+  if (!notice) return null
+  const latest = versionOf(notice.latest)
+  const now = versionOf(running)
+  if (!latest || !now) return notice
+  return compareVersions(now, latest) >= 0 ? null : notice
+}
+
 /**
  * Turns a status into the stored notice: a notice when an update is known
  * to exist, null when the check knows there is none, and undefined (leave
- * the stored value alone) when the answer is unknown.
+ * the stored value alone) when the answer is unknown. When the status tells
+ * the running version, a notice for that very version is cleared even if the
+ * check itself failed.
  */
 export function noticeFromStatus(
   status: UpdateStatus,
+  previous?: UpdateNotice | null,
 ): UpdateNotice | null | undefined {
   if (status.available === true && status.latest) {
     return {
@@ -117,6 +186,13 @@ export function noticeFromStatus(
     }
   }
   if (status.available === false) return null
+  if (
+    previous &&
+    versionOf(previous.latest) &&
+    noticeIsOld(versionOf(previous.latest) as string, status.current)
+  ) {
+    return null
+  }
   return undefined
 }
 

@@ -61,8 +61,7 @@ async function readGrepFileContent(
     if (!fileStat.isFile()) return null
     if (fileStat.size > maxBytes) return TOO_LARGE
     const bytes = await handle.readFile()
-    if (isUtf8(bytes)) return bytes.toString('utf-8')
-    notUtf8.add(filePath)
+    if (!isUtf8(bytes)) notUtf8.add(filePath)
     return decodeText(bytes)
   } catch {
     return UNREADABLE
@@ -277,7 +276,9 @@ export function createGrepTool(cwd: string): Tool {
 
         let globMatcher: InstanceType<typeof Bun.Glob> | null = null
         if (params.glob) {
-          let effectiveGlob = params.glob.normalize('NFC')
+          let effectiveGlob = params.glob
+            .normalize('NFC')
+            .replace(/^(?:\.\/)+/, '')
           if (!effectiveGlob.includes('/') && !effectiveGlob.includes('**')) {
             effectiveGlob = `**/${effectiveGlob}`
           }

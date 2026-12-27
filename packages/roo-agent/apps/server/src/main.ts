@@ -12,6 +12,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { EXIT_CODES } from '@roo/shared/constants/exit-codes'
 import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
+import { endAllProbeAgents } from './api/services/acpx-probe/probeAgent'
 import type { ServerConfig } from './config'
 import { endAllAgentProcesses } from './lib/agents/acp/acp-agent-runtime'
 import {
@@ -154,6 +155,7 @@ export class Application {
 
     endAllRunningCommands()
     endAllAgentProcesses()
+    endAllProbeAgents()
 
     // Immediate exit keeps the port free; signal exits stay non-zero so Chromium restarts us.
     const code =

@@ -419,6 +419,17 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('x'.repeat(100))
   })
 
+  it('reads the first lines of a large file without loading it whole', async () => {
+    const filler = 'second line\n'.repeat(900_000)
+    await writeFile(join(tmpDir, 'big.log'), `first line\n${filler}`)
+    const first = await exec({ path: 'big.log', limit: 1 })
+    expect(first.isError).toBeUndefined()
+    expect(first.text).toContain('1 | first line')
+    expect(first.text).toContain('more lines in file')
+    const second = await exec({ path: 'big.log', offset: 2, limit: 1 })
+    expect(second.text).toContain('2 | second line')
+  }, 30_000)
+
   it('handles files with UTF-8 BOM', async () => {
     await writeFile(join(tmpDir, 'bom.txt'), '\uFEFFhello bom')
     const result = await exec({ path: 'bom.txt' })

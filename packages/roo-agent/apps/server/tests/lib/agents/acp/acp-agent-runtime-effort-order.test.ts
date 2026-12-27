@@ -89,7 +89,10 @@ class OpenCodeEffortRuntime implements AcpRuntime {
   }
 
   async cancel() {}
-  async close() {}
+  async close() {
+    // A fresh agent session starts at its own default.
+    this.effort = 'medium'
+  }
 }
 
 const cleanups: Array<() => unknown> = []
@@ -182,5 +185,27 @@ describe('ACP model and reasoning effort settings', () => {
       // drain
     }
     expect(f.runtime.ranOn).toEqual(['beta/max'])
+  })
+
+  it('returns to the agent default when the effort is cleared on a live session', async () => {
+    const f = await fixture()
+    const turn = async (agent: AcpAgentDefinition) => {
+      const stream = await f.acp.stream({
+        agent,
+        conversationId: 'c3',
+        browserToolLeaseToken: 'lease',
+        readOnly: false,
+        messages: [
+          { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+        ],
+      })
+      for await (const _chunk of stream) {
+        // drain
+      }
+    }
+    await turn({ ...f.agent, modelId: 'alpha', reasoningEffort: 'high' })
+    await turn({ ...f.agent, modelId: 'alpha' })
+    expect(f.runtime.ranOn).toEqual(['alpha/high', 'alpha/medium'])
+    expect(f.runtime.calls).not.toContain('effort:default')
   })
 })

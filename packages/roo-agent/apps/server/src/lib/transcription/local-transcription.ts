@@ -286,6 +286,35 @@ function whisperModelRank(file: string): number {
   return index < 0 ? -1 : index
 }
 
+/** whisper.cpp's `.en` models handle English only; the others are multilingual. */
+export function isEnglishOnlyWhisperModel(path: string): boolean {
+  return /\.en(?:[-.]|$)/i.test(basename(path))
+}
+
+/** Best model in the given folders, preferring multilingual ones before size. */
+function findWhisperModel(
+  dirs: readonly string[],
+  listDir: (dir: string) => string[],
+): string | null {
+  const found = dirs.flatMap((dir) =>
+    listDir(dir)
+      .filter(
+        (file) =>
+          file.startsWith('ggml-') &&
+          file.endsWith('.bin') &&
+          !file.includes('for-tests'),
+      )
+      .map((file) => join(dir, file)),
+  )
+  if (found.length === 0) return null
+  const multilingual = found.filter((path) => !isEnglishOnlyWhisperModel(path))
+  const pool = multilingual.length > 0 ? multilingual : found
+  pool.sort(
+    (a, b) => whisperModelRank(basename(b)) - whisperModelRank(basename(a)),
+  )
+  return pool[0] ?? null
+}
+
 /** The whisper.cpp Roo ships in its resources (Windows builds). */
 function bundledWhisperDirs(resourcesDir: string | null | undefined): {
   bin: string[]
@@ -342,21 +371,14 @@ export function detectWhisper(
   let model: string | null = null
   if (explicitModel && isFile(explicitModel)) model = explicitModel
   if (!model) {
-    const found = [...bundled.models, ...whisperModelDirs(home)].flatMap(
-      (dir) =>
-        listDir(dir)
-          .filter(
-            (file) =>
-              file.startsWith('ggml-') &&
-              file.endsWith('.bin') &&
-              !file.includes('for-tests'),
-          )
-          .map((file) => join(dir, file)),
-    )
-    found.sort(
-      (a, b) => whisperModelRank(basename(b)) - whisperModelRank(basename(a)),
-    )
-    model = found[0] ?? null
+    const bundledModel = findWhisperModel(bundled.models, listDir)
+    const homeModel = findWhisperModel(whisperModelDirs(home), listDir)
+    model =
+      bundledModel && !isEnglishOnlyWhisperModel(bundledModel)
+        ? bundledModel
+        : homeModel && !isEnglishOnlyWhisperModel(homeModel)
+          ? homeModel
+          : (bundledModel ?? homeModel)
   }
 
   if (!binary) {
@@ -373,7 +395,7 @@ export function detectWhisper(
       binary,
       model: null,
       reason:
-        'whisper.cpp is installed but no ggml model was found. Download one (for example ggml-base.en.bin) into ~/.cache/whisper.cpp, or set WHISPER_CPP_MODEL.',
+        'whisper.cpp is installed but no ggml model was found. Download one (for example ggml-base.bin) into ~/.cache/whisper.cpp, or set WHISPER_CPP_MODEL.',
     }
   }
   return { available: true, binary, model }
@@ -1044,6 +1066,12 @@ export class LocalTranscriptionService {
       )
     }
     const iso = isoLanguage(language)
+    if (iso && iso !== 'en' && isEnglishOnlyWhisperModel(whisper.model)) {
+      throw new LocalTranscriptionError(
+        'local_error',
+        `The whisper.cpp model ${basename(whisper.model)} only handles English, so it cannot transcribe ${iso}. Download a multilingual model such as ggml-base.bin into ~/.cache/whisper.cpp, or set WHISPER_CPP_MODEL.`,
+      )
+    }
     // -nt: no timestamps, -np: no progress prints, so stdout is the text.
     const options = ['-nt', '-np', '-l', whisperLanguage(iso)]
     // whisper-cli.exe can't open a path with accented or non-Latin letters (a

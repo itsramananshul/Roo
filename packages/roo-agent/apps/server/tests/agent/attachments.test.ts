@@ -19,6 +19,21 @@ import { isAttachedFile } from '../../src/lib/page-access/attached-files'
 
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 
+/** A valid BMP header with the given dimensions, no pixel data needed. */
+function bmpHeader(width: number, height: number): Uint8Array {
+  const bytes = new Uint8Array(54)
+  const view = new DataView(bytes.buffer)
+  bytes.set([0x42, 0x4d])
+  view.setUint32(2, 54, true)
+  view.setUint32(10, 54, true)
+  view.setUint32(14, 40, true)
+  view.setInt32(18, width, true)
+  view.setInt32(22, height, true)
+  view.setUint16(26, 1, true)
+  view.setUint16(28, 24, true)
+  return bytes
+}
+
 /** A minimal one-page PDF with a Helvetica text layer, built by hand with a correct xref. */
 function textPdf(text: string): Uint8Array {
   const stream = `BT /F1 12 Tf 50 700 Td (${text}) Tj ET`
@@ -157,6 +172,37 @@ describe('prepareAttachments', () => {
     )
     expect(prompt).toContain('Quarterly revenue grew twelve percent.')
     expect(prompt).toContain('# Notes')
+  })
+
+  it('says the format could not be shown, not that the model cannot see images', async () => {
+    // OCR is not available outside macOS and Windows; this test needs none.
+    const platform = process.platform
+    Object.defineProperty(process, 'platform', {
+      value: 'linux',
+      configurable: true,
+    })
+    try {
+      const prepared = await prepareAttachments(
+        [
+          {
+            name: 'photo.bmp',
+            mediaType: 'image/bmp',
+            data: toBase64(bmpHeader(200, 100)),
+          },
+        ],
+        { imagesSupported: true },
+      )
+      expect(prepared.images).toEqual([])
+      const [document] = prepared.documents
+      expect(document?.text).toContain('[Image, 200x100 px.')
+      expect(document?.text).toContain('PNG or JPEG')
+      expect(document?.text).not.toContain('cannot see images')
+    } finally {
+      Object.defineProperty(process, 'platform', {
+        value: platform,
+        configurable: true,
+      })
+    }
   })
 
   it('reports unreadable files instead of dropping them', async () => {

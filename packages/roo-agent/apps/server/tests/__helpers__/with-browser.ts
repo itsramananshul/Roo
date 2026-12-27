@@ -10,6 +10,7 @@ import {
 } from './browser'
 import { killProcessOnPort } from './kill-port'
 import { createTestRuntimePlan, type TestRuntimePlan } from './test-runtime'
+import { assertSafeTestPort } from './test-safety'
 
 const mutex = new Mutex()
 let cachedCdp: CdpBackend | null = null
@@ -37,6 +38,10 @@ async function getOrCreateBrowser(): Promise<Browser> {
   if (!runtimePlan) {
     runtimePlan = await createTestRuntimePlan()
   }
+
+  assertSafeTestPort(runtimePlan.ports.cdp, 'CDP port')
+  assertSafeTestPort(runtimePlan.ports.server, 'server port')
+  assertSafeTestPort(runtimePlan.ports.extension, 'extension port')
 
   if (runtimePlan.usesFixedPorts) {
     await killProcessOnPort(runtimePlan.ports.cdp)

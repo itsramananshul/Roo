@@ -335,10 +335,13 @@ export function pickApp(
     const byPid = apps.find((app) => app.pid === Number(q))
     if (byPid) return byPid
   }
-  const lower = q.toLowerCase().replace(/\.app$/, '')
+  const raw = q.toLowerCase()
+  const lower = raw.replace(/\.app$/, '')
   const exact =
+    apps.find((app) => app.bundleId.toLowerCase() === raw) ??
     apps.find((app) => app.bundleId.toLowerCase() === lower) ??
-    apps.find((app) => app.name.toLowerCase() === lower)
+    apps.find((app) => app.name.toLowerCase() === lower) ??
+    apps.find((app) => app.name.toLowerCase() === raw)
   if (exact) return exact
   const partial = apps.filter((app) => app.name.toLowerCase().includes(lower))
   if (partial.length === 1) return partial[0] as AppEntry
@@ -601,14 +604,25 @@ async function actOpen(kit: Kit): Promise<MacAppsToolResult> {
       target = resolve(target)
     }
   }
+  const appParts = args.app?.split('.') ?? []
   const looksLikeBundleId =
-    !!args.app && /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/i.test(args.app)
-  const resolved = await call({
+    !!args.app &&
+    appParts.length >= (appParts.at(-1)?.toLowerCase() === 'app' ? 3 : 2) &&
+    appParts.every((part) => /^[a-z0-9-]+$/i.test(part))
+  let resolved = await call({
     mode: 'resolve_app',
     ...(args.app &&
       (looksLikeBundleId ? { bundleId: args.app } : { name: args.app })),
     ...(target && { target }),
   })
+  if (resolved.ok && looksLikeBundleId && args.app && !resolved.value.app) {
+    // A display name with a dot ("Foo.Bar") is not necessarily a bundle id.
+    resolved = await call({
+      mode: 'resolve_app',
+      name: args.app,
+      ...(target && { target }),
+    })
+  }
   if (!resolved.ok) return fail(failureText(resolved))
   const app = resolved.value.app as
     | { path: string; bundleId: string; name: string }
@@ -681,6 +695,22 @@ async function actTree(kit: Kit): Promise<MacAppsToolResult> {
   if (out.value.error === 'stale') {
     return fail(staleText(args.ref ?? '', out.value))
   }
+  const listed = Array.isArray(out.value.windows)
+    ? (out.value.windows as string[])
+    : []
+  if (
+    args.window !== undefined &&
+    !out.value.node &&
+    !out.value.root &&
+    args.menus !== true &&
+    !out.value.menubar &&
+    listed.length > 0
+  ) {
+    const app = out.value.app as { name?: string } | undefined
+    return fail(
+      `${app?.name || 'The app'} has no window matching ${JSON.stringify(args.window)}. Open windows: ${listed.map((title, i) => `[${i}] ${JSON.stringify(title)}`).join(', ')}. Use one of those titles or a window index. Nothing was listed.`,
+    )
+  }
   return ok(formatTree(out.value, session, maxRefs))
 }
 
@@ -744,7 +774,7 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       root: target.root,
       path: target.path,
       role: target.role,
-      title: target.label,
+      ...(target.titleIsName && { title: target.label }),
       ...(target.frame && { frame: target.frame }),
     },
     op,
@@ -1045,6 +1075,7 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
           role: match.role,
           ...(match.subrole && { subrole: match.subrole }),
           label: nodeLabel(match),
+          titleIsName: Boolean(match.title || match.description || match.help),
           ...(typeof match.x === 'number' &&
             typeof match.w === 'number' && {
               frame: {
@@ -1137,6 +1168,7 @@ export function formatTree(
       role: raw.role,
       ...(raw.subrole && { subrole: raw.subrole }),
       label: nodeLabel(raw),
+      titleIsName: Boolean(raw.title || raw.description || raw.help),
       ...(typeof raw.x === 'number' &&
         typeof raw.w === 'number' && {
           frame: { x: raw.x, y: raw.y ?? 0, w: raw.w, h: raw.h ?? 0 },
@@ -1161,7 +1193,9 @@ export function formatTree(
     }
   } else if (!menubar) {
     parts.push(
-      `${app.name} has no open window. Use menus=true to see its menus, or open/key (e.g. cmd+n) to make one.`,
+      windows.length > 0
+        ? `${app.name} has no window matching the request. Its windows: ${windows.map((title, i) => `[${i}] ${JSON.stringify(title)}`).join(', ')}.`
+        : `${app.name} has no open window. Use menus=true to see its menus, or open/key (e.g. cmd+n) to make one.`,
     )
   }
   if (menubar) {
@@ -1381,7 +1415,7 @@ async function screenshot(
   )
   if (!captured.ok) {
     return fail(
-      `screencapture failed: ${captured.stderr.trim().slice(0, 300) || 'unknown error'}. ${SCREEN_RECORDING_STEPS}`,
+      `screencapture failed: ${captured.stderr.trim().slice(0, 300) || 'unknown error'}. Check that the window is still open and on screen, or use whole_screen=true. Nothing was captured.`,
     )
   }
   try {

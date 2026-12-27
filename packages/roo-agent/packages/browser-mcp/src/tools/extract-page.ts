@@ -89,9 +89,90 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   }
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
+  const controlValue = (control: Element): string => {
+    const tag = control.tagName
+    if (tag === 'INPUT') {
+      const type = (control.getAttribute('type') || 'text').toLowerCase()
+      if (type === 'checkbox' || type === 'radio') {
+        const live = (control as HTMLInputElement).checked
+        const checked =
+          typeof live === 'boolean' ? live : control.hasAttribute('checked')
+        return checked ? 'checked' : ''
+      }
+      if (
+        [
+          'button',
+          'submit',
+          'reset',
+          'image',
+          'file',
+          'password',
+          'hidden',
+        ].includes(type)
+      ) {
+        return ''
+      }
+      const value = (control as HTMLInputElement).value
+      return typeof value === 'string'
+        ? value
+        : (control.getAttribute('value') ?? '')
+    }
+    if (tag === 'TEXTAREA') {
+      const value = (control as HTMLTextAreaElement).value
+      return typeof value === 'string' ? value : (control.textContent ?? '')
+    }
+    if (tag === 'SELECT') {
+      const select = control as HTMLSelectElement
+      const options = select.options
+        ? Array.from(select.options)
+        : Array.from(control.querySelectorAll('option'))
+      const hasLiveState = options.some(
+        (option) => typeof option.selected === 'boolean',
+      )
+      let selected = hasLiveState
+        ? options.filter((option) => option.selected === true)
+        : options.filter((option) => option.hasAttribute('selected'))
+      if (selected.length === 0 && !select.multiple && options.length > 0) {
+        selected = [options[0]]
+      }
+      return selected
+        .map((option) => squash(option.textContent))
+        .filter(Boolean)
+        .join(' / ')
+    }
+    return ''
+  }
   const textOf = (element: Element): string => {
     const inner = (element as HTMLElement).innerText
-    return clip(squash(typeof inner === 'string' ? inner : element.textContent))
+    const base = squash(typeof inner === 'string' ? inner : element.textContent)
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(element.tagName)) {
+      return clip(squash(controlValue(element)) || base)
+    }
+    const values: string[] = []
+    const baseTokens = base.split(/\s+/).filter(Boolean)
+    const valueInBase = (value: string): boolean => {
+      const tokens = value.split(/\s+/).filter(Boolean)
+      if (tokens.length === 0) return false
+      for (let i = 0; i + tokens.length <= baseTokens.length; i++) {
+        if (tokens.every((token, index) => baseTokens[i + index] === token)) {
+          return true
+        }
+      }
+      return false
+    }
+    for (const control of Array.from(
+      element.querySelectorAll('input,select,textarea'),
+    )) {
+      const value = squash(controlValue(control))
+      if (
+        value &&
+        (control.tagName === 'INPUT' || !valueInBase(value)) &&
+        !values.includes(value)
+      ) {
+        values.push(value)
+      }
+    }
+    return clip(squash([base, ...values].filter(Boolean).join(' ')))
   }
   const ownText = (element: Element): string => {
     let text = ''
@@ -292,24 +373,44 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     table: Element,
     index: number,
   ): ExtractedDataset | undefined => {
-    const trs: Array<{ tr: Element; inHead: boolean; section: number }> = []
+    type TableRow = { tr: Element; inHead: boolean; section: number }
+    const groups: Array<{ kind: 'head' | 'body' | 'foot'; rows: TableRow[] }> =
+      []
     let section = -1
-    let directSection: number | undefined
+    let direct: { id: number; rows: TableRow[] } | undefined
     for (const child of Array.from(table.children)) {
-      if (child.tagName === 'TR') {
-        if (directSection === undefined) directSection = ++section
-        trs.push({ tr: child, inHead: false, section: directSection })
-      }
-      if (['THEAD', 'TBODY', 'TFOOT'].includes(child.tagName)) {
-        directSection = undefined
+      const tag = child.tagName
+      if (tag === 'TR') {
+        if (!direct) {
+          direct = { id: ++section, rows: [] }
+          groups.push({ kind: 'body', rows: direct.rows })
+        }
+        direct.rows.push({ tr: child, inHead: false, section: direct.id })
+      } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
+        direct = undefined
         const id = ++section
+        const rows: TableRow[] = []
         for (const tr of Array.from(child.children)) {
           if (tr.tagName === 'TR') {
-            trs.push({ tr, inHead: child.tagName === 'THEAD', section: id })
+            rows.push({
+              tr,
+              inHead: tag === 'THEAD',
+              section: id,
+            })
           }
         }
+        groups.push({
+          kind: tag === 'THEAD' ? 'head' : tag === 'TFOOT' ? 'foot' : 'body',
+          rows,
+        })
       }
     }
+    // Browsers draw thead first and tfoot last, even when written elsewhere.
+    const trs = [
+      ...groups.filter((group) => group.kind === 'head'),
+      ...groups.filter((group) => group.kind === 'body'),
+      ...groups.filter((group) => group.kind === 'foot'),
+    ].flatMap((group) => group.rows)
     if (trs.length === 0) return undefined
     const lastInSection = new Map<number, number>()
     trs.forEach(({ section: id }, index) => {
@@ -333,7 +434,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         headerCount += 1
       }
     }
-    const caption = table.querySelector('caption')
+    const caption = Array.from(table.children).find(
+      (child) => child.tagName === 'CAPTION',
+    )
     const name =
       squash(caption?.textContent) ||
       squash(table.getAttribute('aria-label')) ||
@@ -497,20 +600,30 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   const tables = (maxTables: number): ExtractPageResult => {
     const datasets: ExtractedDataset[] = []
-    const htmlTables = Array.from(document.querySelectorAll('table'))
+    const ariaGridSelector = '[role="grid"],[role="table"],[role="treegrid"]'
+    const ariaGrids = Array.from(
+      document.querySelectorAll(ariaGridSelector),
+    ).filter((element) => element.tagName !== 'TABLE')
+    const gridWithData = new Set<Element>()
+    const gridDatasets: ExtractedDataset[] = []
+    ariaGrids.forEach((grid, index) => {
+      const dataset = extractAriaGrid(grid, index)
+      if (dataset) {
+        gridWithData.add(grid)
+        gridDatasets.push(dataset)
+      }
+    })
+    const htmlTables = Array.from(document.querySelectorAll('table')).filter(
+      (table) => {
+        const grid = table.closest(ariaGridSelector)
+        return !grid || grid === table || !gridWithData.has(grid)
+      },
+    )
     htmlTables.forEach((table, index) => {
       const dataset = extractHtmlTable(table, index)
       if (dataset) datasets.push(dataset)
     })
-    const ariaGrids = Array.from(
-      document.querySelectorAll(
-        '[role="grid"],[role="table"],[role="treegrid"]',
-      ),
-    ).filter((element) => element.tagName !== 'TABLE')
-    ariaGrids.forEach((grid, index) => {
-      const dataset = extractAriaGrid(grid, index)
-      if (dataset) datasets.push(dataset)
-    })
+    datasets.push(...gridDatasets)
     const kept = datasets.slice(0, maxTables)
     return {
       datasets: kept,
@@ -532,6 +645,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     } catch {
       return { datasets: [], error: `Invalid itemSelector: ${itemSelector}` }
     }
+    if (items.length === 0) return { datasets: [] }
     const names = Object.keys(fields)
     const rows: string[][] = []
     for (const item of items) {
@@ -972,16 +1086,17 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       .filter((key) => (counts.get(key) ?? 0) >= threshold)
       .sort((a, b) => tableColumn(a) - tableColumn(b))
       .slice(0, MAX_AUTO_COLUMNS)
-    const usedNames = new Map<string, number>()
+    const usedNames = new Set<string>()
     const fields: Record<string, ExtractFieldSpec> = {}
     const header = keys.map((key) => {
       const leaf = firstLeaf.get(key) as Leaf
       const base =
         leaf.label.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') ||
         'field'
-      const count = (usedNames.get(base) ?? 0) + 1
-      usedNames.set(base, count)
-      const name = count === 1 ? base : `${base}_${count}`
+      let name = base
+      let suffix = 2
+      while (usedNames.has(name)) name = `${base}_${suffix++}`
+      usedNames.add(name)
       // :scope pins the path to the item's own children, so a deeper
       // element with the same tag/classes cannot be picked up instead.
       const selector = leaf.cell

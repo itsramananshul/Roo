@@ -23,6 +23,7 @@ import {
   serializeChatError,
 } from '@roo/shared/schemas/chat-error'
 import { RetryError, StreamProviderError } from 'ai'
+import { isToolError, toolErrorText, toolNameOfError } from './tool-errors'
 
 export interface ChatErrorContext {
   provider?: string
@@ -292,6 +293,21 @@ function fromApiCallError(
     }
   }
 
+  // Some providers report a rejected key as a plain 400 (Google: "API key not
+  // valid"): the wording says it is an auth failure, not a bad request.
+  if (rejectsApiKey(errorMatchText(error))) {
+    return {
+      ...base,
+      code: 'auth_failed',
+      title: 'Authentication failed',
+      message: safeMessage(
+        error.message,
+        'The provider rejected your credentials. Check your API key in AI settings.',
+      ),
+      retryable: false,
+    }
+  }
+
   return {
     ...base,
     code: 'unknown',
@@ -299,6 +315,14 @@ function fromApiCallError(
     message: safeMessage(error.message, 'The model request failed.'),
     retryable: error.isRetryable,
   }
+}
+
+function rejectsApiKey(text: string): boolean {
+  return (
+    /\bapi[_ ]key\s+(?:is\s+)?(?:not\s+valid|invalid|expired)\b/i.test(text) ||
+    /\binvalid[_ ]api[_ ]key\b/i.test(text) ||
+    /\bapi[_ ]key[_ ](?:not[_ ]valid|invalid|expired)\b/i.test(text)
+  )
 }
 
 /** The error message together with any provider body or code it carries. */
@@ -458,6 +482,19 @@ export function toChatErrorText(
 }
 
 /**
+ * The `errorText` for any error the UI message stream reports. A failed tool
+ * keeps its plain message; only a failure of the turn itself becomes the
+ * classified envelope.
+ */
+export function streamErrorText(
+  error: unknown,
+  ctx: ChatErrorContext = {},
+): string {
+  if (isToolError(error)) return toolErrorText(error)
+  return toChatErrorText(error, ctx)
+}
+
+/**
  * Safe log fields for an error that reached the stream. Tool input and tool
  * errors can carry what the user typed, so only their kind and tool name are
  * kept; provider errors keep their own message.
@@ -474,12 +511,21 @@ export function streamErrorLog(
   ) {
     return { errorName, message: redactSecrets(error.message, secrets) }
   }
+  const markedTool =
+    error !== null && typeof error === 'object'
+      ? toolNameOfError(error)
+      : undefined
   const toolName =
-    error !== null &&
+    markedTool ??
+    (error !== null &&
     typeof error === 'object' &&
     'toolName' in error &&
     typeof error.toolName === 'string'
       ? error.toolName
-      : undefined
-  return { errorName, ...(toolName !== undefined && { toolName }) }
+      : undefined)
+  return {
+    errorName,
+    ...(isToolError(error) && { toolError: true }),
+    ...(toolName !== undefined && { toolName }),
+  }
 }

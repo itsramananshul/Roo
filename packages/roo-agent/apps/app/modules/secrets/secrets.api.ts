@@ -28,7 +28,6 @@ export interface SavedSession {
   id: string
   name: string
   origin: string
-  url: string
   createdAt: number
   cookieCount: number
   localStorageCount: number

@@ -76,6 +76,15 @@ describe('filesystem_find', () => {
     expect(slashes(result.text)).not.toContain('tests/')
   })
 
+  it('matches patterns that start with ./', async () => {
+    await createFileTree()
+    const result = await exec({ pattern: './src/*.ts' })
+    expect(slashes(result.text)).toContain('src/index.ts')
+    expect(slashes(result.text)).not.toContain('No files')
+    const simple = await exec({ pattern: './*.json' })
+    expect(simple.text).toBe('package.json')
+  })
+
   it('limits results', async () => {
     await createFileTree()
     const result = await exec({ pattern: '*', limit: 2 })
@@ -179,6 +188,26 @@ describe('filesystem_find', () => {
     } finally {
       await rm(outsideDir, { recursive: true, force: true })
     }
+  })
+
+  it('searches inside a linked folder within the workspace', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
+    const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n').sort()).toEqual([
+      'link/a.txt',
+      'real/a.txt',
+    ])
+  })
+
+  it('does not walk a linked folder that leads back up', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(tmpDir, join(tmpDir, 'real', 'loop'))
+    const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n')).toContain('real/a.txt')
+    expect(slashes(result.text)).not.toContain('loop/loop')
   })
 
   it('skips symlinks that point outside the workspace', async () => {

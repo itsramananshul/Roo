@@ -76,4 +76,14 @@ describe('going back to the agent default', () => {
     expect(result.ranOn).toEqual(['default-model/high', 'default-model/medium'])
     expect(result.promptTexts[1]).toContain('one')
   }, 60_000)
+
+  it('drops an effort removed while the agent is still running', async () => {
+    const result = await probe('drop-effort-live')
+    expect(result.error).toBeUndefined()
+    expect(result.turns.map((turn) => turn.chunks.at(-1))).toEqual(
+      Array(2).fill('finish'),
+    )
+    expect(result.ranOn).toEqual(['default-model/high', 'default-model/medium'])
+    expect(result.promptTexts[1]).toContain('one')
+  }, 60_000)
 })

@@ -36,6 +36,7 @@ describe('computer on a scaled display', () => {
     display: number,
     css: { width: number; height: number },
     zoom = 1,
+    picture = display,
   ) {
     const ratio = display * zoom
     const clips: Clip[] = []
@@ -58,8 +59,8 @@ describe('computer on a scaled display', () => {
           const png = Buffer.alloc(33)
           png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
           png.write('IHDR', 12, 'latin1')
-          png.writeUInt32BE(Math.round(clip.width * clip.scale * display), 16)
-          png.writeUInt32BE(Math.round(clip.height * clip.scale * display), 20)
+          png.writeUInt32BE(Math.round(clip.width * clip.scale * picture), 16)
+          png.writeUInt32BE(Math.round(clip.height * clip.scale * picture), 20)
           return { data: png.toString('base64') }
         },
       },
@@ -72,7 +73,15 @@ describe('computer on a scaled display', () => {
           events.push({ ...event })
         },
       },
-      Runtime: { evaluate: async () => ({ result: {} }) },
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => ({
+          result: {
+            ...(expression === 'devicePixelRatio' && {
+              value: picture * zoom,
+            }),
+          },
+        }),
+      },
       Emulation: { setFocusEmulationEnabled: async () => {} },
     }
     const ctx = {
@@ -105,6 +114,34 @@ describe('computer on a scaled display', () => {
       expect(page.clicks.at(-1)).toEqual({ x: 600, y: 400 })
     })
   }
+
+  it('refuses clicks, scrolls and zooms outside the last screenshot', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    await page.run({ action: 'screenshot' })
+    const failed = async (args: Record<string, unknown>) => {
+      const result = (await page.run(args)) as { isError?: boolean }
+      expect([args, result.isError]).toEqual([args, true])
+    }
+    await failed({ action: 'click', coordinate: [5000, 5000] })
+    await failed({ action: 'click', coordinate: [-50, 100] })
+    await failed({
+      action: 'scroll',
+      coordinate: [5000, 5000],
+      deltaY: 100,
+    })
+    await failed({ action: 'zoom', region: [3000, 3000, 3200, 3100] })
+    expect(page.clicks).toEqual([])
+  })
+
+  it('shows the full picture on a Retina display when the emulated device has scale 1', async () => {
+    const page = pageAt(2, { width: 1920, height: 1080 }, 1, 1)
+    const shot = (await page.run({ action: 'screenshot' })) as {
+      structuredContent: { width: number; height: number }
+    }
+    expect(shot.structuredContent).toMatchObject({ width: 1280, height: 720 })
+    await page.run({ action: 'click', coordinate: [640, 360] })
+    expect(page.clicks.at(-1)).toEqual({ x: 960, y: 540 })
+  })
 
   it('drags through every point of the path', async () => {
     const page = pageAt(1, { width: 1200, height: 800 })
@@ -159,6 +196,88 @@ describe('computer on a scaled display', () => {
       expect(page.clicks.at(-1)).toEqual({ x: 450, y: 300 })
     })
   }
+})
+
+describe('computer on a pinch-zoomed page', () => {
+  function pinchedPage() {
+    let pinched = true
+    const clicks: Array<{ x: number; y: number }> = []
+    const png = () => {
+      const bytes = Buffer.alloc(33)
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+      bytes.write('IHDR', 12, 'latin1')
+      return bytes
+    }
+    const session = {
+      Page: {
+        getLayoutMetrics: async () =>
+          pinched
+            ? {
+                cssVisualViewport: {
+                  pageX: 337,
+                  pageY: 187,
+                  clientWidth: 787,
+                  clientHeight: 511,
+                  scale: 1.6,
+                  zoom: 1,
+                },
+                visualViewport: { clientWidth: 787, clientHeight: 511 },
+              }
+            : {
+                cssVisualViewport: {
+                  pageX: 0,
+                  pageY: 0,
+                  clientWidth: 1260,
+                  clientHeight: 819,
+                  scale: 1,
+                  zoom: 1,
+                },
+                visualViewport: { clientWidth: 1260, clientHeight: 819 },
+              },
+        captureScreenshot: async ({
+          clip,
+        }: {
+          clip: { width: number; height: number; scale: number }
+        }) => {
+          pinched = false
+          const image = png()
+          image.writeUInt32BE(Math.round(clip.width * clip.scale), 16)
+          image.writeUInt32BE(Math.round(clip.height * clip.scale), 20)
+          return { data: image.toString('base64') }
+        },
+      },
+      Emulation: {
+        resetPageScaleFactor: async () => {
+          pinched = false
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { x: number; y: number }) => {
+          clicks.push({ x: event.x, y: event.y })
+        },
+      },
+      Runtime: { evaluate: async () => ({ result: { value: 1 } }) },
+    }
+    const ctx = {
+      session: {
+        protocol: {},
+        pages: { getSession: async () => ({ session }) },
+      },
+    }
+    const run = (args: Record<string, unknown>) =>
+      computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
+    return { run, clicks }
+  }
+
+  it('shows the page the click coordinates match after the zoom is reset', async () => {
+    const page = pinchedPage()
+    const shot = (await page.run({ action: 'screenshot' })) as {
+      structuredContent: { width: number; height: number }
+    }
+    expect(shot.structuredContent).toMatchObject({ width: 1260, height: 819 })
+    await page.run({ action: 'click', coordinate: [915, 515] })
+    expect(page.clicks.at(-1)).toEqual({ x: 915, y: 515 })
+  })
 })
 
 describe('computer held keys and modifiers', () => {
@@ -223,6 +342,20 @@ describe('computer held keys and modifiers', () => {
         modifiers: 8,
         text: '+',
       }),
+    )
+  })
+
+  it('presses the plus and minus keys by symbol or xdotool name', async () => {
+    const target = page()
+    await target.run({ action: 'key', keys: '+' })
+    await target.run({ action: 'key', keys: 'minus' })
+    await target.run({ action: 'key', keys: 'ctrl+plus' })
+    const downs = target.events.filter((event) => event.type === 'keyDown')
+    expect(downs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: '+' }),
+        expect.objectContaining({ key: '-' }),
+      ]),
     )
   })
 
@@ -362,6 +495,9 @@ describe('toKeyCombo', () => {
     expect(toKeyCombo('ctrl++')).toBe('Control++')
     expect(toKeyCombo('+')).toBe('+')
     expect(toKeyCombo(['ctrl', '+'])).toBe('Control++')
+    expect(toKeyCombo('minus')).toBe('-')
+    expect(toKeyCombo('plus')).toBe('+')
+    expect(toKeyCombo('ctrl+plus')).toBe('Control++')
   })
 })
 

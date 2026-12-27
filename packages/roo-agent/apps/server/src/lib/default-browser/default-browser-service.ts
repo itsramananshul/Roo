@@ -151,6 +151,9 @@ const USER_CHOICE_KEYS = [
 const WINDOWS_PROG_ID_NAMES: Array<[RegExp, string]> = [
   [/^MSEdgeHTM/i, 'Microsoft Edge'],
   [/^ChromeHTML/i, 'Google Chrome'],
+  [/^ChromeBHTML/i, 'Google Chrome Beta'],
+  [/^ChromeDHTML/i, 'Google Chrome Dev'],
+  [/^ChromeSSHTM/i, 'Google Chrome Canary'],
   [/^BraveHTML/i, 'Brave'],
   [/^FirefoxURL/i, 'Firefox'],
   [/^OperaStable/i, 'Opera'],
@@ -160,11 +163,15 @@ const WINDOWS_PROG_ID_NAMES: Array<[RegExp, string]> = [
   [/^(RooHTML|RooBrHTML)/i, 'Roo'],
 ]
 
-export function windowsBrowserName(progId: string): string {
+function knownWindowsBrowserName(progId: string): string | undefined {
   for (const [pattern, name] of WINDOWS_PROG_ID_NAMES) {
     if (pattern.test(progId)) return name
   }
-  return progId
+  return undefined
+}
+
+export function windowsBrowserName(progId: string): string {
+  return knownWindowsBrowserName(progId) ?? progId
 }
 
 /** True for Roo's installer ProgID and the browser's own registrations. */
@@ -370,11 +377,33 @@ export class DefaultBrowserService {
       }
     }
     const progId = await this.windowsUserChoice()
+    const currentBrowser = progId
+      ? await this.windowsBrowserNameFor(progId)
+      : undefined
     return {
       supported: true,
       isDefault: progId !== null && isRooProgId(progId),
-      ...(progId && { currentBrowser: windowsBrowserName(progId) }),
+      ...(currentBrowser && { currentBrowser }),
       method: 'system-settings',
+    }
+  }
+
+  /** The browser's name: a known one, or its own ApplicationName value. */
+  private async windowsBrowserNameFor(
+    progId: string,
+  ): Promise<string | undefined> {
+    const known = knownWindowsBrowserName(progId)
+    if (known) return known
+    try {
+      const { stdout } = await this.run('reg', [
+        'query',
+        `HKCR\\${progId}\\Application`,
+        '/v',
+        'ApplicationName',
+      ])
+      return parseRegValue(stdout, 'ApplicationName')?.trim() || undefined
+    } catch {
+      return undefined
     }
   }
 }

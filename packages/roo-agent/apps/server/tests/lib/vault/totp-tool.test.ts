@@ -223,6 +223,28 @@ describe('totp_fill', () => {
     expect(fills).toHaveLength(1)
   })
 
+  it('lets "(no label)" choose the key without a label', async () => {
+    const { store, fills, session, factory } = setup('https://example.com/2fa')
+    await store.setEnabled(true)
+    await store.add({ site: 'example.com', key: KEY })
+    await store.add({ site: 'example.com', key: KEY, label: 'work' })
+    const tool = factory({ getBrowserContext: () => undefined })
+    if (!tool) throw new Error('tool missing')
+    const ambiguous = await executeTool(
+      tool,
+      { page: 1, ref: 'e5' },
+      { session },
+    )
+    expect(text(ambiguous)).toContain('"(no label)", "work"')
+    const chosen = await executeTool(
+      tool,
+      { page: 1, ref: 'e5', label: '(no label)' },
+      { session },
+    )
+    expect(chosen.isError).toBeFalsy()
+    expect(fills).toHaveLength(1)
+  })
+
   it("makes a tab the site opens on the typed code the agent's", async () => {
     const { store, factory } = setup('https://example.com/2fa')
     await store.setEnabled(true)

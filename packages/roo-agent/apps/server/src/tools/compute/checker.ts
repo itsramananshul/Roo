@@ -226,7 +226,7 @@ function jsFooter(target: string): string {
     ? target.split('.', 2)
     : [target, undefined]
   const pick = method
-    ? `(() => { const o = new ${owner}(); return o[${JSON.stringify(method)}].bind(o) })()`
+    ? `(() => { const C = ${owner}; const n = ${JSON.stringify(method)}; if (typeof C[n] === 'function') return C[n].bind(C); const o = new C(); return o[n].bind(o) })()`
     : owner
   return `\n;globalThis.__rooCheckTarget = (() => { try { return ${pick} } catch { return undefined } })();\n`
 }

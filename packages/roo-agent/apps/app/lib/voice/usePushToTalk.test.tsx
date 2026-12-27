@@ -6,7 +6,11 @@
 
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 import { parseHTML } from 'linkedom'
-import type { RecorderOptions, VoiceSession } from './engines/types'
+import {
+  type RecorderOptions,
+  VoiceError,
+  type VoiceSession,
+} from './engines/types'
 import type { PushToTalkSignal } from './pushToTalkSignal'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
@@ -21,18 +25,26 @@ Object.assign(globalThis, {
 let focused = true
 Object.defineProperty(dom.document, 'hasFocus', { value: () => focused })
 
+const errors: string[] = []
 mock.module('sonner', () => ({
-  toast: { error: () => {}, info: () => {}, dismiss: () => {} },
+  toast: {
+    error: (message: string) => errors.push(message),
+    info: () => {},
+    dismiss: () => {},
+  },
 }))
 /** Stands for the read of the settings: slow or failing if a test says so. */
 let settingsRead: Promise<void> = Promise.resolve()
 let chosenEngine = 'provider'
+let shortcutKeys = ['AltRight']
 mock.module('./voiceSettings', () => {
   const settings = {
     get engine() {
       return chosenEngine
     },
-    shortcut: ['AltRight'],
+    get shortcut() {
+      return shortcutKeys
+    },
     shortcutEnabled: true,
   }
   return {
@@ -83,9 +95,15 @@ mock.module('@/lib/browser/toggleSidePanel', () => ({
 let started = 0
 let recording = 0
 let usedEngine: unknown
+let startFailure: { error: Error; afterMs: number } | undefined
 mock.module('./engines/recorderEngine', () => ({
   createRecorderEngine: (currentOptions: () => Promise<RecorderOptions>) => ({
     start: async (): Promise<VoiceSession> => {
+      if (startFailure) {
+        const failure = startFailure
+        await new Promise((resolve) => setTimeout(resolve, failure.afterMs))
+        throw failure.error
+      }
       started++
       recording++
       usedEngine = (await currentOptions()).target
@@ -165,8 +183,12 @@ beforeEach(() => {
   stored = null
   settingsRead = Promise.resolve()
   chosenEngine = 'provider'
+  shortcutKeys = ['AltRight']
   usedEngine = undefined
   started = 0
+  recording = 0
+  startFailure = undefined
+  errors.length = 0
   closed = []
   focused = true
   transcripts = []
@@ -382,6 +404,81 @@ describe('a key that opened the panel and was let go meanwhile', () => {
 
     expect({ started, mode }).toEqual({ started: 2, mode: 'hotkey' })
   })
+})
+
+it('shows the microphone error even when it arrives after the user stopped', async () => {
+  startFailure = {
+    error: new VoiceError(
+      'mic-blocked',
+      'The microphone is blocked for Roo.',
+      'open-site-settings',
+    ),
+    afterMs: 40,
+  }
+  await openMessageBox()
+  await act(async () => {
+    button.pointerDown()
+    button.pointerUp()
+  })
+  await settle()
+  // A second press stops the dictation that is still waiting for the mic.
+  await act(async () => button.pointerDown())
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 70)))
+  await settle()
+
+  expect(errors).toEqual(['The microphone is blocked for Roo.'])
+})
+
+it('swallows repeats of a typing key after its modifier was released first', async () => {
+  shortcutKeys = ['Control', 'Space']
+  await openMessageBox()
+  const event = (
+    type: string,
+    code: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    Object.assign(new dom.window.Event(type, { cancelable: true }), {
+      code,
+      repeat: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...extra,
+    }) as unknown as KeyboardEvent
+  await send(event('keydown', 'ControlLeft', { ctrlKey: true }))
+  const pressedSpace = event('keydown', 'Space', { ctrlKey: true })
+  await send(pressedSpace)
+  expect(pressedSpace.defaultPrevented).toBe(true)
+  await send(event('keyup', 'ControlLeft'))
+  const repeat = event('keydown', 'Space', { repeat: true })
+  await send(repeat)
+  expect(repeat.defaultPrevented).toBe(true)
+  await send(event('keyup', 'Space'))
+  const plain = event('keydown', 'Space')
+  await send(plain)
+  expect(plain.defaultPrevented).toBe(false)
+  const plainRepeat = event('keydown', 'Space', { repeat: true })
+  await send(plainRepeat)
+  expect(plainRepeat.defaultPrevented).toBe(false)
+})
+
+it('stays silent when the press was cancelled before the mic answered', async () => {
+  startFailure = {
+    error: new VoiceError(
+      'mic-blocked',
+      'The microphone is blocked for Roo.',
+      'open-site-settings',
+    ),
+    afterMs: 40,
+  }
+  await openMessageBox()
+  await send(input('keydown', true, 'AltRight'))
+  await send(input('keyup', false, 'AltRight'))
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, 70)))
+  await settle()
+
+  expect(errors).toEqual([])
 })
 
 it('the first script of the panel notes keys until they are taken', async () => {

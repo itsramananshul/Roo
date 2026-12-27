@@ -47,7 +47,11 @@ async function collectVisibleEntries(
       const info = entry.isSymbolicLink()
         ? await statWithoutLinks(target)
         : await lstat(join(folder, entry.name))
-      files.push({ name: entry.name, size: info.size })
+      if (info.isDirectory()) {
+        dirs.push(entry.name)
+      } else {
+        files.push({ name: entry.name, size: info.size })
+      }
     } catch {
       files.push({ name: entry.name, size: 0 })
     }

@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -32,6 +33,7 @@ import {
 import {
   ensureSandboxWorkspace,
   sandboxDirName,
+  sandboxRead,
 } from '../../../src/tools/sandbox/workspace'
 
 const previous = process.env.ROO_DIR
@@ -132,6 +134,73 @@ describe('sandbox workspace', () => {
     const result = await runSandboxRead(conversationId, { path: 'notes' })
     expect(result.isError).toBe(true)
     expect(result.text).toBe('notes is a directory; use sandbox_list.')
+  })
+
+  it('reads western-encoded and UTF-16 text as text', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    writeFileSync(join(root, 'l1.csv'), Buffer.from('Name\nZo\xeb\n', 'latin1'))
+    const western = await runSandboxRead(conversationId, { path: 'l1.csv' })
+    expect(western.text).toBe('Name\nZoë\n')
+
+    const utf16 = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('Café ☕\n', 'utf16le'),
+    ])
+    writeFileSync(join(root, 'utf16.txt'), utf16)
+    const decoded = await runSandboxRead(conversationId, { path: 'utf16.txt' })
+    expect(decoded.text).toBe('Café ☕\n')
+  })
+
+  it('does not cut an emoji in half between read chunks', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    writeFileSync(join(root, 'emoji.txt'), 'ab😀cd')
+    const first = await sandboxRead(root, 'emoji.txt', 0, 3)
+    expect(first).toBe('ab\n\n[4 more characters; read again with offset=2]')
+    const next = await sandboxRead(root, 'emoji.txt', 2, 3)
+    expect(next).toBe('😀c\n\n[1 more characters; read again with offset=5]')
+  })
+
+  it('reports a large binary file without reading all of it', async () => {
+    const id = `conv-${randomUUID()}`
+    const root = await ensureSandboxWorkspace(id)
+    const big = join(root, 'big.bin')
+    writeFileSync(big, '')
+    truncateSync(big, 128 * 1024 * 1024)
+    const before = process.memoryUsage().rss
+    const result = await runSandboxRead(id, { path: big }, { fullAccess: true })
+    expect(result.isError).toBeFalsy()
+    expect(result.text).toBe(
+      `${big} is a binary file (134217728 bytes); it cannot be shown as text.`,
+    )
+    expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024)
+  })
+
+  it('names a missing working folder instead of blaming the shell', async () => {
+    const outside = mkdtempSync(join(stateDir, 'cwd-'))
+    try {
+      const missing = join(outside, 'no-such-folder')
+      const result = await runSandboxExec(
+        conversationId,
+        { command: 'echo hi', cwd: missing },
+        undefined,
+        { fullAccess: true },
+      )
+      expect(result.isError).toBe(true)
+      expect(result.text).toBe(`Working directory ${missing} does not exist.`)
+
+      const file = join(outside, 'a-file.txt')
+      writeFileSync(file, 'x')
+      const notFolder = await runSandboxExec(
+        conversationId,
+        { command: 'echo hi', cwd: file },
+        undefined,
+        { fullAccess: true },
+      )
+      expect(notFolder.isError).toBe(true)
+      expect(notFolder.text).toBe(`Working directory ${file} is not a folder.`)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
 
   it('rejects traversal, absolute paths and symlink escapes', async () => {

@@ -33,7 +33,8 @@ function fakeBookmarks() {
       const node = {
         id: String(next++),
         parentId,
-        title,
+        // Like Chrome, store a title without line breaks or tabs.
+        title: title.replace(/[\r\n\t\v\f]/g, ' '),
         // Like Chrome, store the normalized URL.
         ...(url !== undefined ? { url: new URL(url).href } : {}),
       }
@@ -58,6 +59,104 @@ const IMPORT: ImportedBookmark[] = [
 ]
 
 describe('writeBookmarks', () => {
+  it('stores titles with line breaks and tabs as Chrome does, so re-imports skip them', async () => {
+    const { api, tree } = fakeBookmarks()
+    const bookmarks: ImportedBookmark[] = [
+      { title: 'Two\nlines', url: 'https://two.example/' },
+      { title: 'Tab\there', url: 'https://tab.example/' },
+      {
+        title: 'My\nfolder',
+        children: [{ title: 'Child', url: 'https://child.example/' }],
+      },
+    ]
+    expect(
+      await writeBookmarks(api, 'Imported\nfrom Safari', bookmarks),
+    ).toEqual({
+      added: 3,
+      skipped: 0,
+      failed: 0,
+    })
+    expect(
+      await writeBookmarks(api, 'Imported\nfrom Safari', bookmarks),
+    ).toEqual({
+      added: 0,
+      skipped: 3,
+      failed: 0,
+    })
+    expect(tree('1')).toEqual([
+      {
+        'Imported from Safari': [
+          'Two lines https://two.example/',
+          'Tab here https://tab.example/',
+          { 'My folder': ['Child https://child.example/'] },
+        ],
+      },
+    ])
+  })
+
+  it('creates no folder when there are no bookmarks to import', async () => {
+    const { api, tree } = fakeBookmarks()
+    expect(await writeBookmarks(api, 'Imported from Brave', [])).toEqual({
+      added: 0,
+      skipped: 0,
+      failed: 0,
+    })
+    expect(tree('1')).toEqual([])
+  })
+
+  it('reuses a source folder when the profile title changes', async () => {
+    const { api, tree } = fakeBookmarks()
+    const ids = new Map<string, string>()
+    const store = {
+      get: async (sourceId: string) => ids.get(sourceId),
+      set: async (sourceId: string, folderId: string) => {
+        ids.set(sourceId, folderId)
+      },
+    }
+    const edge = { sourceId: 'edge:Default', store }
+    expect(
+      await writeBookmarks(
+        api,
+        'Imported from Microsoft Edge',
+        [{ title: 'A', url: 'https://a.example/' }],
+        undefined,
+        edge,
+      ),
+    ).toEqual({ added: 1, skipped: 0, failed: 0 })
+    expect(
+      await writeBookmarks(
+        api,
+        'Imported from Microsoft Edge (Personal)',
+        [
+          { title: 'A', url: 'https://a.example/' },
+          { title: 'B', url: 'https://b.example/' },
+        ],
+        undefined,
+        edge,
+      ),
+    ).toEqual({ added: 1, skipped: 1, failed: 0 })
+    expect(
+      await writeBookmarks(
+        api,
+        'Imported from Microsoft Edge (Work)',
+        [{ title: 'W', url: 'https://w.example/' }],
+        undefined,
+        { sourceId: 'edge:Profile 1', store },
+      ),
+    ).toEqual({ added: 1, skipped: 0, failed: 0 })
+    expect(tree('1')).toEqual([
+      {
+        'Imported from Microsoft Edge': [
+          'A https://a.example/',
+          'B https://b.example/',
+        ],
+      },
+      {
+        'Imported from Microsoft Edge (Work)': ['W https://w.example/'],
+      },
+    ])
+  })
+
   it('imports into one folder on the bar and skips exact duplicates on re-import', async () => {
     const { api, tree } = fakeBookmarks()
     expect(await writeBookmarks(api, 'Imported from Brave', IMPORT)).toEqual({

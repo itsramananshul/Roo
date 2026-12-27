@@ -101,6 +101,23 @@ function rmsOf(pcm: Int16Array, start: number, end: number): number {
   return end > start ? Math.sqrt(sum / (end - start)) : 0
 }
 
+/** Loudest 100 ms slice of a stretch of PCM, so one short sentence is not lost in a long silence. */
+export function loudestRms(
+  pcm: Int16Array,
+  start: number,
+  end: number,
+  sampleRate: number,
+  windowMs = 100,
+): number {
+  const window = Math.max(1, Math.round((sampleRate * windowMs) / 1000))
+  let max = 0
+  for (let at = start; at < end; at += window) {
+    const level = rmsOf(pcm, at, Math.min(end, at + window))
+    if (level > max) max = level
+  }
+  return max
+}
+
 /**
  * Splits PCM into segments of about `target` samples, each cut at the
  * quietest 100 ms window within ±25% of the target so words are not split

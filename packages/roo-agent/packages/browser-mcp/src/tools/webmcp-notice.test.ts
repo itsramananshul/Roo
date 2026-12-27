@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { webMcpCatalogNotice, webmcp } from './webmcp'
@@ -8,6 +11,7 @@ function fakeBrowser(
   tools: () => { name: string; frameId: string; description?: string }[],
   options: {
     pageEnable?: () => Promise<void>
+    webMcpEnable?: () => Promise<void>
     invokeTool?: () => Promise<{ invocationId: string }>
   } = {},
 ) {
@@ -35,6 +39,7 @@ function fakeBrowser(
     session: () => ({
       WebMCP: {
         enable: async () => {
+          if (options.webMcpEnable) await options.webMcpEnable()
           fire('WebMCP.toolsAdded', { tools: tools() })
         },
         // The page never answers on its own.
@@ -166,6 +171,50 @@ describe('WebMCP call failures', () => {
   })
 })
 
+describe('WebMCP call whose long answer cannot be saved', () => {
+  it('still reports the finished call and its answer', async () => {
+    const previous = process.env.ROO_DIR
+    const dir = mkdtempSync(join(tmpdir(), 'webmcp-test-'))
+    const notDir = join(dir, 'not-a-directory')
+    writeFileSync(notDir, 'x')
+    process.env.ROO_DIR = notDir
+    try {
+      const { session, fire } = fakeBrowser(() => [
+        { name: 'search_items', frameId: 'f' },
+      ])
+      Object.assign(session.pages, {
+        getInfo: () => ({ url: 'https://shop.test/' }),
+      })
+      await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+      const call = executeTool(
+        webmcp,
+        { page: 1, action: 'call', tool: 'search_items', input: {} },
+        { session },
+      )
+      setTimeout(() => {
+        fire('WebMCP.toolResponded', {
+          invocationId: 'inv-1',
+          status: 'Completed',
+          output: 'y'.repeat(20_000),
+        })
+      }, 30)
+      const result = await call
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toContain('could not be saved')
+      expect(result.structuredContent).toMatchObject({
+        page: 1,
+        tool: 'search_items',
+        status: 'Completed',
+        outputWriteFailed: true,
+      })
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
 describe('WebMCP catalog announcement', () => {
   it('announces once, again on change, and stays quiet otherwise', async () => {
     const { session, fire } = fakeBrowser(() => [
@@ -189,6 +238,60 @@ describe('WebMCP catalog announcement', () => {
     expect(await webMcpCatalogNotice(session, 1)).toBe(
       'This page no longer declares WebMCP tools.',
     )
+  })
+
+  it('still announces after an aborted wait or a failed enable', async () => {
+    const tools = () => [{ name: 'search_items', frameId: 'f' }]
+    const aborted = fakeBrowser(tools)
+    const controller = new AbortController()
+    const first = webMcpCatalogNotice(aborted.session, 1, controller.signal)
+    setTimeout(() => controller.abort(), 50)
+    expect(await first).toBeNull()
+    expect(await webMcpCatalogNotice(aborted.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
+    )
+
+    let attempts = 0
+    const flaky = fakeBrowser(tools, {
+      webMcpEnable: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('temporarily busy')
+      },
+    })
+    expect(await webMcpCatalogNotice(flaky.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(flaky.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
+    )
+
+    let lostAttempts = 0
+    const lostSession = fakeBrowser(tools, {
+      webMcpEnable: async () => {
+        lostAttempts += 1
+        if (lostAttempts === 1) {
+          throw new Error('Session with given id not found')
+        }
+      },
+    })
+    expect(await webMcpCatalogNotice(lostSession.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(lostSession.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
+    )
+  })
+
+  it('does not retry enabling WebMCP on a browser without it', async () => {
+    let attempts = 0
+    const unsupported = fakeBrowser(
+      () => [{ name: 'search_items', frameId: 'f' }],
+      {
+        webMcpEnable: async () => {
+          attempts += 1
+          throw new Error("'WebMCP.enable' wasn't found")
+        },
+      },
+    )
+    expect(await webMcpCatalogNotice(unsupported.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(unsupported.session, 1)).toBeNull()
+    expect(attempts).toBe(1)
   })
 
   it('says nothing for pages without tools or without WebMCP', async () => {

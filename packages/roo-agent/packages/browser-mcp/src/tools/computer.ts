@@ -95,6 +95,8 @@ const KEY_TOKENS: Record<string, string> = {
   del: 'Delete',
   tab: 'Tab',
   space: 'Space',
+  plus: '+',
+  minus: '-',
   page_up: 'PageUp',
   pageup: 'PageUp',
   prior: 'PageUp',
@@ -155,6 +157,9 @@ export function toKeyCombo(keys: string | readonly string[]): string {
 interface PageState {
   scale: number
   cursor: { x: number; y: number }
+  /** Size of the latest screenshot, in its own pixels. */
+  width?: number
+  height?: number
   /** The button `mouse_down` pressed and `mouse_up` has not released yet. */
   held?: MouseButton
 }
@@ -179,16 +184,46 @@ function stateFor(browser: BrowserSession, page: number): PageState {
 async function viewportOf(session: ProtocolApi) {
   const metrics = await session.Page.getLayoutMetrics()
   const view = metrics.cssVisualViewport
+  // devicePixelRatio is the density of the picture actually captured, which
+  // can differ from the screen's when a tab is emulated (a 1x device on a
+  // Retina display). Fall back to the viewport metrics when it is unavailable.
+  let ratio = metrics.visualViewport.clientWidth / view.clientWidth || 1
+  try {
+    const evaluated = await session.Runtime.evaluate({
+      expression: 'devicePixelRatio',
+      returnByValue: true,
+    })
+    const value = evaluated.result?.value
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      ratio = value
+    }
+  } catch {
+    // Keep the viewport ratio.
+  }
   return {
     width: view.clientWidth,
     height: view.clientHeight,
     pageX: view.pageX,
     pageY: view.pageY,
     zoom: pageZoom(metrics),
-    // Screen pixels per page pixel: the display's scale (1.5 on a Windows
-    // display at 150%, 2 on Retina) times the page's zoom.
-    ratio: metrics.visualViewport.clientWidth / view.clientWidth || 1,
+    // Picture pixels per page pixel: the display's (or emulated device's)
+    // scale times the page's zoom.
+    ratio,
   }
+}
+
+/**
+ * A screenshot drops a pinch zoom after it was taken; reset it before
+ * measuring the viewport, so the picture shows the page the click
+ * coordinates then match.
+ */
+async function resetPinchZoom(session: ProtocolApi): Promise<void> {
+  const metrics = await session.Page.getLayoutMetrics().catch(() => undefined)
+  const scale = metrics?.cssVisualViewport?.scale
+  if (typeof scale !== 'number' || Math.abs(scale - 1) <= 0.001) return
+  const emulation = (session as Partial<ProtocolApi>).Emulation
+  if (typeof emulation?.resetPageScaleFactor !== 'function') return
+  await emulation.resetPageScaleFactor().catch(() => {})
 }
 
 async function capture(
@@ -397,11 +432,28 @@ async function holdKeys(
   }
 }
 
+function outsideScreenshot(
+  state: PageState,
+  action: string,
+  points: readonly (readonly number[])[],
+): ToolResult | undefined {
+  const { width, height } = state
+  if (width === undefined || height === undefined) return undefined
+  const outside = points.find(([x = 0, y = 0]) => {
+    return x < 0 || y < 0 || x >= width || y >= height
+  })
+  if (!outside) return undefined
+  return errorResult(
+    `computer ${action}: coordinate [${outside.join(', ')}] is outside the last screenshot (${width}x${height}); scroll it into view or take a new screenshot first.`,
+  )
+}
+
 async function screenshot(
   session: ProtocolApi,
   state: PageState,
   page: number,
 ): Promise<ToolResult> {
+  await resetPinchZoom(session)
   const view = await viewportOf(session)
   const scale = screenshotScale(view)
   const data = await capture(
@@ -418,6 +470,8 @@ async function screenshot(
   }
   // From the image itself, so coordinates always match what the model sees.
   state.scale = width / view.width || 1
+  state.width = width
+  state.height = height
   return imageResult(
     data,
     `Screenshot of page ${page}, ${width}x${height}. Coordinates are in this image's pixels.`,
@@ -433,12 +487,24 @@ async function zoom(
   if (!args.region)
     return errorResult('computer zoom: region [x0, y0, x1, y1] is required.')
   const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region
+  if (state.width !== undefined && state.height !== undefined) {
+    const left = Math.min(x0, x1)
+    const top = Math.min(y0, y1)
+    const right = Math.max(x0, x1)
+    const bottom = Math.max(y0, y1)
+    if (left < 0 || top < 0 || right > state.width || bottom > state.height) {
+      return errorResult(
+        `computer zoom: region [${args.region.join(', ')}] is outside the last screenshot (${state.width}x${state.height}); take a new screenshot first.`,
+      )
+    }
+  }
   const from = toViewport([Math.min(x0, x1), Math.min(y0, y1)], state.scale)
   const to = toViewport([Math.max(x0, x1), Math.max(y0, y1)], state.scale)
   const width = to.x - from.x
   const height = to.y - from.y
   if (width < 1 || height < 1)
     return errorResult('computer zoom: the region is empty.')
+  await resetPinchZoom(session)
   const view = await viewportOf(session)
   const scale = Math.min(
     SCREENSHOT_LIMITS.MAX_ZOOM,
@@ -543,6 +609,8 @@ async function runAction(
         return errorResult(
           'computer drag: path needs a start and an end point.',
         )
+      const outside = outsideScreenshot(state, 'drag', path)
+      if (outside) return outside
       const points = path.map((p) => toViewport(p, state.scale))
       const first = points[0]
       const last = points.at(-1)
@@ -580,8 +648,13 @@ async function runAction(
     case 'wait':
       await sleep((args.duration ?? 1) * 1000, signal)
       return textResult(`Waited ${args.duration ?? 1} s.`)
-    default:
+    default: {
+      if (args.coordinate) {
+        const outside = outsideScreenshot(state, args.action, [args.coordinate])
+        if (outside) return outside
+      }
       return textResult(`${await mouseAction(session, state, args)}.`)
+    }
   }
 }
 

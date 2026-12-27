@@ -34,6 +34,8 @@ export interface CheckWatchResult {
   outcome: PageWatchCheckOutcome
   /** The history row written, or null when the check was not worth keeping. */
   check: PageWatchCheckRow | null
+  /** The watch was deleted or paused after the caller listed it. */
+  skipped?: boolean
 }
 
 const inFlight = new Map<string, Promise<CheckWatchResult>>()
@@ -42,21 +44,22 @@ const inFlight = new Map<string, Promise<CheckWatchResult>>()
 export function isWatchDue(
   watch: Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
   now: number,
+  earlyByMs = 0,
 ): boolean {
   if (!watch.enabled) return false
   if (watch.lastCheckedAt == null) return true
   // A check in the future means the clock was set back since; waiting for that
   // time to come round again could pause the watch for days.
   if (watch.lastCheckedAt > now) return true
-  return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000
+  return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000 - earlyByMs
 }
 
 /** Due watches, the longest-waiting first so none is starved. */
 export function selectDueWatches<
   T extends Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
->(watches: readonly T[], now: number): T[] {
+>(watches: readonly T[], now: number, earlyByMs = 0): T[] {
   return watches
-    .filter((watch) => isWatchDue(watch, now))
+    .filter((watch) => isWatchDue(watch, now, earlyByMs))
     .sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0))
 }
 
@@ -102,10 +105,38 @@ export function compareSnapshot(
 }
 
 async function runCheck(
-  watch: PageWatchRow,
+  listed: PageWatchRow,
   deps: CheckWatchDeps,
 ): Promise<CheckWatchResult> {
   const now = deps.now ?? Date.now
+  let watch = listed
+  // A list taken at the start of the pass can be old by the time this watch is
+  // reached: Check now may have saved its change, or it may have been paused.
+  if (typeof deps.store.get === 'function') {
+    const stored = await deps.store.get(listed.id)
+    if (!stored) {
+      return {
+        outcome: { ok: false, checkedAt: now(), error: 'Unknown watch' },
+        check: null,
+        skipped: true,
+      }
+    }
+    if (listed.enabled && !stored.enabled) {
+      return {
+        outcome: {
+          ok: true,
+          checkedAt: now(),
+          content: stored.lastContent ?? '',
+          contentHash: stored.lastContentHash ?? '',
+          changed: false,
+          diff: null,
+        },
+        check: null,
+        skipped: true,
+      }
+    }
+    watch = stored
+  }
   const readText =
     deps.readText ??
     (async (target: PageWatchRow) =>
@@ -137,7 +168,7 @@ async function runCheck(
       return { outcome, check: null }
     }
   }
-  const check = await deps.store.recordCheck(watch.id, outcome)
+  const check = await deps.store.recordCheck(listed.id, outcome)
   return { outcome, check }
 }
 

@@ -302,6 +302,14 @@ describe('filesystem_grep', () => {
     expect((await exec({ pattern: 'foo\\r' })).text).toBe('win.txt:1:alpha foo')
   })
 
+  it('finds the start of the first line in a file with a byte order mark', async () => {
+    await writeFile(join(tmpDir, 'bom.txt'), '\uFEFFhello\nx\n')
+    expect((await exec({ pattern: '^hello', path: 'bom.txt' })).text).toBe(
+      'bom.txt:1:hello',
+    )
+    expect((await exec({ pattern: '^hello' })).text).toBe('bom.txt:1:hello')
+  })
+
   it('names the files it left out for their size', async () => {
     await writeFile(
       join(tmpDir, 'large.log'),
@@ -372,6 +380,17 @@ describe('filesystem_grep', () => {
     }
   })
 
+  it('searches inside a linked folder within the workspace', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
+    const result = await exec({ pattern: 'needle' })
+    expect(slashes(result.text).split('\n').filter(Boolean).sort()).toEqual([
+      'link/a.txt:1:needle',
+      'real/a.txt:1:needle',
+    ])
+  })
+
   it('does not search symlinks that point outside the workspace', async () => {
     const outsideDir = join(
       tmpdir(),
@@ -396,6 +415,13 @@ describe('filesystem_grep', () => {
       const result = await exec({ pattern: 'const bar', path: 'src', glob })
       expect(result.text).toBe(`${file}:2:const bar = foo()`)
     }
+  })
+
+  it('matches globs that start with ./', async () => {
+    await createTestFiles()
+    const file = join('src', 'main.ts')
+    const result = await exec({ pattern: 'const bar', glob: './src/*.ts' })
+    expect(result.text).toBe(`${file}:2:const bar = foo()`)
   })
 
   it('finds matches in very long lines and shows them', async () => {

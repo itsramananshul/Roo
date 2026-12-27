@@ -54,7 +54,6 @@ export interface StorageStateInfo {
   id: string
   name: string
   origin: string
-  url: string
   createdAt: number
   cookieCount: number
   localStorageCount: number
@@ -68,8 +67,15 @@ interface StoredState extends StorageStateInfo {
 const ID_PATTERN = /^[0-9a-f-]{36}$/
 
 function info(state: StoredState): StorageStateInfo {
-  const { sealed: _sealed, ...rest } = state
-  return rest
+  return {
+    id: state.id,
+    name: state.name,
+    origin: state.origin,
+    createdAt: state.createdAt,
+    cookieCount: state.cookieCount,
+    localStorageCount: state.localStorageCount,
+    sessionStorageCount: state.sessionStorageCount,
+  }
 }
 
 export function cookieToParam(cookie: Cookie): CookieParam {
@@ -147,11 +153,19 @@ export class StorageStateStore {
   }
 
   private async read(id: string): Promise<StoredState> {
+    let state: StoredState & { url?: string }
     try {
-      return JSON.parse(await readFile(this.path(id), 'utf8')) as StoredState
+      state = JSON.parse(await readFile(this.path(id), 'utf8')) as StoredState
     } catch {
       throw new Error(`No saved session ${id}.`)
     }
+    if (state && typeof state === 'object' && Object.hasOwn(state, 'url')) {
+      delete state.url
+      await writePrivateFile(this.path(id), JSON.stringify(state)).catch(
+        () => {},
+      )
+    }
+    return state
   }
 
   async list(): Promise<StorageStateInfo[]> {
@@ -194,7 +208,6 @@ export class StorageStateStore {
         name.trim().slice(0, STORAGE_STATE_LIMITS.MAX_NAME_CHARS) ||
         payload.origin,
       origin: payload.origin,
-      url: payload.url,
       createdAt: this.now(),
       cookieCount: payload.cookies.length,
       localStorageCount: payload.localStorage.length,

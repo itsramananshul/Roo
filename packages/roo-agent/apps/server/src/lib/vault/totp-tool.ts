@@ -69,7 +69,11 @@ export function chooseEntry(
   }
   const wanted = label?.trim().toLowerCase()
   const matching = wanted
-    ? entries.filter((entry) => entry.label?.toLowerCase() === wanted)
+    ? entries.filter(
+        (entry) =>
+          entry.label?.toLowerCase() === wanted ||
+          (wanted === '(no label)' && !entry.label),
+      )
     : entries
   // entriesFor sorts the most specific site first.
   const best = matching.filter((entry) => entry.site === matching[0]?.site)

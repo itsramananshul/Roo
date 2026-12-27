@@ -37,6 +37,8 @@ describe('run', () => {
     'return document.title',
     'return window.location.href',
     'await page.click("#submit")',
+    'return $("a").length',
+    'return $$("a").length',
   ]) {
     it(`points page JavaScript at evaluate: ${code}`, async () => {
       const result = await executeTool(run, { code }, { session })
@@ -45,6 +47,19 @@ describe('run', () => {
       expect(textOf(result)).toContain('evaluate tool')
     })
   }
+
+  it('does not end at once for a timeout past the timer limit', async () => {
+    const result = await executeTool(
+      run,
+      {
+        code: 'await new Promise((resolve) => setTimeout(resolve, 300)); return 1',
+        timeout: 3_000_000_000,
+      },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('return: 1')
+  })
 
   it('adds no hint to other errors', async () => {
     const result = await executeTool(
@@ -61,6 +76,17 @@ describe('run', () => {
     const result = await executeTool(run, { code: 'return 1 + 1' }, { session })
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('return: 2')
+  })
+
+  it('supports console.table and console.dir without ending the script', async () => {
+    for (const code of [
+      'console.table([{ a: 1 }]); return 1',
+      'console.dir({ a: 1 }); return 1',
+    ]) {
+      const result = await executeTool(run, { code }, { session })
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toContain('return: 1')
+    }
   })
 })
 

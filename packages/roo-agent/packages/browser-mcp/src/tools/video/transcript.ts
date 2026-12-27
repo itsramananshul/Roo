@@ -18,12 +18,14 @@ import {
 } from '../web-read/youtube'
 import {
   encodeWav,
+  loudestRms,
   pcmTimeline,
   SILENCE_RMS,
   segmentPcm,
   videoSpeechTranscriber,
 } from './audio'
 import {
+  cleanCueText,
   clipLines,
   clock,
   isThumbnailFile,
@@ -372,7 +374,9 @@ async function captionsFor(
     readTextTrackExpression(item.index, options.language),
   )
   const chosen = track.chosen === null ? undefined : track.tracks[track.chosen]
-  const cues = normalizeCues(track.cues)
+  const cues = normalizeCues(
+    track.cues.map((cue) => ({ ...cue, text: cleanCueText(cue.text) })),
+  )
   if (chosen && cues.length > 0) {
     const name = [chosen.label, chosen.language].filter(Boolean).join(', ')
     const coverage = captionCoverage(cues, durationOf(item), from, to)
@@ -879,7 +883,11 @@ export async function recognizeCaptured(input: {
       next = timeline(segment.start)
       break
     }
-    if (segment.rms < SILENCE_RMS) continue
+    if (
+      segment.rms < SILENCE_RMS &&
+      loudestRms(pcm, segment.start, segment.end, PCM_SAMPLE_RATE) < SILENCE_RMS
+    )
+      continue
     let result: Awaited<ReturnType<typeof transcriber>>
     try {
       result = await transcriber({

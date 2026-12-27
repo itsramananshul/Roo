@@ -196,6 +196,7 @@ function info(el) {
   return out;
 }
 function label(i) { return i.title || i.description || i.help || (typeof i.value === 'string' ? i.value : '') || ''; }
+function namedLabel(i) { return i.title || i.description || i.help || ''; }
 function runningApp(pid) { return $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid); }
 function appInfo(pid) {
   var a = runningApp(pid);
@@ -280,7 +281,9 @@ function resolveTarget(t) {
   var el = walkPath(root.el, t.path);
   if (!el) return { stale: 'path' };
   var i = info(el);
-  if (i.role !== t.role || (t.title !== undefined && t.title !== null && label(i) !== t.title)) return { stale: 'changed', now: i };
+  // The title is only sent when it came from the element's title, description
+  // or help; a field named only by its value can change when Roo sets it.
+  if (i.role !== t.role || (t.title !== undefined && t.title !== null && namedLabel(i) !== t.title)) return { stale: 'changed', now: i };
   if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
@@ -560,19 +563,54 @@ function handle(req) {
       if (!appInfo(req.pid)) return { error: 'no-process' };
       if (!activate(req.pid)) return { error: 'not-frontmost', front: appInfo(frontPid()) };
     }
-    var fp = frontPid();
-    var fa = fp ? appInfo(fp) : null;
-    var fe = fp ? rawAttr($.AXUIElementCreateApplication(fp), 'AXFocusedUIElement') : null;
-    var fi = fe ? info(fe) : null;
-    if (req.mode === 'focused') return { front: fa, focused: fi };
-    if (fa && req.blocked.indexOf(fa.bundleId) >= 0) return { refused: 'blocked-app', front: fa };
+    var readFocus = function () {
+      var fp = frontPid();
+      var fa = fp ? appInfo(fp) : null;
+      var fe = fp ? rawAttr($.AXUIElementCreateApplication(fp), 'AXFocusedUIElement') : null;
+      var fi = fe ? info(fe) : null;
+      return { fa: fa, fi: fi };
+    };
+    var focus = readFocus();
+    if (req.mode === 'focused') return { front: focus.fa, focused: focus.fi };
+    if (focus.fa && req.blocked.indexOf(focus.fa.bundleId) >= 0) return { refused: 'blocked-app', front: focus.fa };
     var typing = req.text !== undefined || (req.key && req.key.char && req.key.modifiers.indexOf('command down') < 0 && req.key.modifiers.indexOf('control down') < 0);
-    if (typing && isSecure(fi)) return { refused: 'secure', front: fa, focused: fi };
+    if (typing && isSecure(focus.fi)) return { refused: 'secure', front: focus.fa, focused: focus.fi };
     var se = Application('System Events');
-    if (req.text !== undefined) se.keystroke(req.text);
+    if (req.text !== undefined) {
+      var text = String(req.text), buf = '', needCheck = false;
+      var checkReady = function () {
+        if (!needCheck) return null;
+        needCheck = false;
+        var now = readFocus();
+        if (now.fa && req.blocked.indexOf(now.fa.bundleId) >= 0) return { refused: 'blocked-app', front: now.fa };
+        if (isSecure(now.fi)) return { refused: 'secure', front: now.fa, focused: now.fi };
+        focus = now;
+        return null;
+      };
+      var flush = function () {
+        var bad = checkReady();
+        if (bad) return bad;
+        if (!buf) return null;
+        se.keystroke(buf);
+        buf = '';
+        return null;
+      };
+      for (var ti = 0; ti < text.length; ti++) {
+        var ch = text.charAt(ti);
+        if (ch === '\t' || ch === '\n' || ch === '\r') {
+          var before = flush();
+          if (before) return before;
+          if (ch === '\r' && text.charAt(ti + 1) === '\n') ti++;
+          se.keystroke(ch === '\r' ? '\n' : ch);
+          needCheck = true;
+        } else buf += ch;
+      }
+      var last = flush();
+      if (last) return last;
+    }
     else if (req.key.code !== undefined) se.keyCode(req.key.code, { using: req.key.modifiers });
     else se.keystroke(req.key.char, { using: req.key.modifiers });
-    return { did: 'keys', front: fa, focused: fi };
+    return { did: 'keys', front: focus.fa, focused: focus.fi };
   }
   if (req.mode === 'window_id') {
     var wa = $.AXUIElementCreateApplication(req.pid);
