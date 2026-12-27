@@ -62,6 +62,67 @@ describe('findCoveringElement', () => {
       '<div#banner> "cookie"',
     )
   })
+
+  it('refuses a point that is off the visible page', async () => {
+    const hitTests: unknown[] = []
+    const api = {
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: {
+            pageX: 0,
+            pageY: 0,
+            clientWidth: 1000,
+            clientHeight: 800,
+          },
+        }),
+      },
+      DOM: {
+        getNodeForLocation: async (params: unknown) => {
+          hitTests.push(params)
+          return { backendNodeId: 7 }
+        },
+      },
+    } as unknown as ProtocolApi
+    const cover = await findCoveringElement(api, 7, { x: -20, y: 10 })
+    expect(cover).toContain('cannot reach')
+    expect(hitTests).toEqual([])
+  })
+
+  it('refuses when the hit test finds no node', async () => {
+    const api = {
+      DOM: {
+        getNodeForLocation: async () => ({}),
+      },
+    } as unknown as ProtocolApi
+    expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toContain(
+      'cannot reach',
+    )
+  })
+
+  it('refuses when the outer document hit crosses a frame document', async () => {
+    const api = {
+      DOM: {
+        getNodeForLocation: async () => ({ backendNodeId: 9 }),
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `obj-${backendNodeId}` },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (params: {
+          objectId: string
+          arguments?: Array<{ objectId: string }>
+        }) => {
+          if (params.arguments?.length) {
+            throw new Error('Argument object from another world')
+          }
+          return { result: { value: '<div#cover> "A banner"' } }
+        },
+      },
+    } as unknown as ProtocolApi
+    expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toBe(
+      '<div#cover> "A banner"',
+    )
+  })
 })
 
 /** Just enough of a DOM node for the cover check to walk. */
@@ -128,6 +189,24 @@ async function coverOf(target: FakeNode, hit: FakeNode) {
   })
   return findCoveringElement(api, 7, { x: 1, y: 1 })
 }
+
+describe('what an ancestor hit means', () => {
+  it('does not accept an ancestor that is not a label or shadow host', async () => {
+    const body = node('body', null)
+    const wrapper = node('div', body)
+    const button = node('button', wrapper)
+    expect(await coverOf(button, wrapper)).toContain('cannot reach')
+  })
+
+  it('accepts a hit inside the control label', async () => {
+    const body = node('body', null)
+    const label = node('label', body)
+    const span = node('span', label)
+    const input = node('input', label) as FakeNode & { labels?: FakeNode[] }
+    input.labels = [label]
+    expect(await coverOf(input, span)).toBeNull()
+  })
+})
 
 describe('a label placed in the slot of a web component', () => {
   for (const mode of ['open', 'closed'] as const) {

@@ -1,5 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { documentPoint } from './geometry'
+import { documentPoint, isPointOnScreen } from './geometry'
 
 /**
  * Hit-testing before a click: is the element we mean to click the one under
@@ -34,13 +34,6 @@ const COVER_FN = `function (hit) {
   };
   const parent = (n) => slotOf(n) || n.parentNode || n.host || null;
   const contains = (a, b) => { for (let n = b; n; n = parent(n)) if (n === a) return true; return false; };
-  if (hit && hit.nodeType !== 1) hit = hit.parentElement || parent(hit);
-  if (!hit || hit.nodeType !== 1) return null;
-  if (contains(this, hit) || contains(hit, this)) return null;
-  if (this.labels && Array.from(this.labels).some((label) => contains(label, hit))) return null;
-  const doc = this.ownerDocument;
-  let top = hit;
-  for (let n = parent(hit); n && n.nodeType === 1 && n !== doc.body && n !== doc.documentElement && !contains(n, this); n = parent(n)) top = n;
   const describe = (el) => {
     let out = el.localName;
     if (el.id) out += '#' + el.id;
@@ -51,6 +44,21 @@ const COVER_FN = `function (hit) {
     const label = (el.getAttribute('aria-label') || el.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
     return '<' + out + '>' + (label ? ' "' + label + '"' : '');
   };
+  if (hit && hit.nodeType !== 1) hit = hit.parentElement || parent(hit);
+  if (!hit || hit.nodeType !== 1) return null;
+  if (contains(this, hit)) return null;
+  const isShadowHost = (n) => {
+    for (let r = this.getRootNode(); r && r.host; r = r.host.getRootNode()) if (r.host === n) return true;
+    return false;
+  };
+  if (isShadowHost(hit)) return null;
+  if (this.labels && Array.from(this.labels).some((label) => contains(label, hit))) return null;
+  if (contains(hit, this)) {
+    return describe(hit) + ' is an ancestor of the target, so the click cannot reach the element';
+  }
+  const doc = this.ownerDocument;
+  let top = hit;
+  for (let n = parent(hit); n && n.nodeType === 1 && n !== doc.body && n !== doc.documentElement && !contains(n, this); n = parent(n)) top = n;
   if (top.id === '${ROO_GLOW_OVERLAY_ID}') return "Roo's own Stop button (never click it; scroll the target away from the bottom of the window instead)";
   return top === hit ? describe(hit) : describe(top) + ' (topmost: ' + describe(hit) + ')';
 }`
@@ -83,9 +91,21 @@ export async function findCoveringElement(
   backendNodeId: number,
   point: { x: number; y: number },
 ): Promise<string | null> {
+  if (typeof session.DOM.getNodeForLocation !== 'function') return null
   try {
-    const hit = await nodeAt(session, point)
-    if (!hit || hit === backendNodeId) return null
+    if (!(await isPointOnScreen(session, point))) {
+      return 'the edge of the visible page (the click point is off-screen, so the click cannot reach the element; scroll it into view)'
+    }
+    const hitResult = await session.DOM.getNodeForLocation({
+      ...(await documentPoint(session, point)),
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: false,
+    })
+    const hit = hitResult.backendNodeId || undefined
+    if (!hit) {
+      return 'nothing on the page at that point (the click cannot reach the element)'
+    }
+    if (hit === backendNodeId) return null
     const [target, covering] = await Promise.all([
       session.DOM.resolveNode({ backendNodeId }),
       session.DOM.resolveNode({ backendNodeId: hit }),
@@ -93,16 +113,53 @@ export async function findCoveringElement(
     const targetId = target.object?.objectId
     const coveringId = covering.object?.objectId
     if (!targetId || !coveringId) return null
+    try {
+      const result = await session.Runtime.callFunctionOn({
+        objectId: targetId,
+        functionDeclaration: COVER_FN,
+        arguments: [{ objectId: coveringId }],
+        returnByValue: true,
+      })
+      const value = result.result?.value
+      return typeof value === 'string' ? value : null
+    } catch {
+      // The hit and target are in different documents (a same-origin frame).
+      // Compare from the hit's side: an iframe itself lets the click through;
+      // anything else in the outer document covers it.
+      return await describeOutsideHit(session, coveringId)
+    }
+  } catch {
+    // No hit-test (detached node, odd frame): click as before.
+    return null
+  }
+}
+
+/** Describes a covering node reached in another document; null for a frame. */
+async function describeOutsideHit(
+  session: ProtocolApi,
+  objectId: string,
+): Promise<string | null> {
+  try {
     const result = await session.Runtime.callFunctionOn({
-      objectId: targetId,
-      functionDeclaration: COVER_FN,
-      arguments: [{ objectId: coveringId }],
+      objectId,
+      functionDeclaration: `function(){
+        if (!this || this.nodeType !== 1) return '';
+        if (this.localName === 'iframe' || this.localName === 'frame') return '';
+        var out = this.localName;
+        if (this.id) out += '#' + this.id;
+        var classes = typeof this.className === 'string' ? this.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2) : [];
+        for (var i = 0; i < classes.length; i++) out += '.' + classes[i];
+        var role = this.getAttribute('role');
+        if (role) out += '[role=' + role + ']';
+        var label = (this.getAttribute('aria-label') || this.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
+        return '<' + out + '>' + (label ? ' "' + label + '"' : '');
+      }`,
       returnByValue: true,
     })
     const value = result.result?.value
+    if (value === '') return null
     return typeof value === 'string' ? value : null
   } catch {
-    // No hit-test (detached node, odd frame): click as before.
     return null
   }
 }
