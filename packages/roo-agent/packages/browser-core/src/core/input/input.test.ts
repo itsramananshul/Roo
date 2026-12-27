@@ -210,3 +210,43 @@ describe('Input.scroll without an element', () => {
     ])
   })
 })
+
+describe('a middle click', () => {
+  async function clickWith(button: 'left' | 'middle') {
+    let noted = 0
+    const pressed: string[] = []
+    const session = {
+      DOM: {
+        scrollIntoViewIfNeeded: async () => ({}),
+        getContentQuads: async () => ({
+          quads: [[0, 0, 10, 0, 10, 10, 0, 10]],
+        }),
+      },
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: { clientWidth: 100, clientHeight: 100 },
+        }),
+      },
+      Input: {
+        dispatchMouseEvent: async (e: { type: string; button?: string }) => {
+          if (e.type === 'mousePressed') pressed.push(e.button ?? '')
+        },
+      },
+    } as unknown as ProtocolApi
+    const observer = {
+      lastRefs: new Map(),
+      resolveRef: async () => ({ session, backendNodeId: 7 }),
+    } as unknown as Observer
+    const pages = {
+      getSession: async () => ({ session }),
+    } as unknown as PageManager
+    const input = new Input(observer, pages, 1, () => noted++)
+    await input.click('e1', { button })
+    return { noted, pressed }
+  }
+
+  it('is noted so its new tab can be paired with this page', async () => {
+    expect(await clickWith('middle')).toEqual({ noted: 1, pressed: ['middle'] })
+    expect(await clickWith('left')).toEqual({ noted: 0, pressed: ['left'] })
+  })
+})

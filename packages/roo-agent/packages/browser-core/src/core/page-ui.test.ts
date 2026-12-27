@@ -270,6 +270,30 @@ describe('PageUiTracker', () => {
     })
   })
 
+  it('pairs a middle-click tab that has no opener event', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(1, 'S1', 'T1')
+    const cursor = tracker.popupCursor()
+    tracker.noteMiddleClick(1)
+    cdp.emitRoot('Target.targetCreated', {
+      targetInfo: {
+        targetId: 'T11',
+        type: 'page',
+        url: 'https://docs.test/mid',
+      },
+    })
+    expect(tracker.popupsSince(cursor)).toMatchObject([
+      {
+        openerPageId: 1,
+        openerTargetId: 'T1',
+        targetId: 'T11',
+        url: 'https://docs.test/mid',
+        middleClick: true,
+      },
+    ])
+  })
+
   it('enables target discovery once per connection epoch', async () => {
     const cdp = fakeConnection()
     const tracker = new PageUiTracker(cdp.connection)

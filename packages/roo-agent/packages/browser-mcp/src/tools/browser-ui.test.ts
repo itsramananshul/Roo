@@ -880,6 +880,46 @@ describe('popups', () => {
     expect(text(closed)).toContain('Closed popup page 2')
   })
 
+  it('reports the tab a middle click opened and does not call it blocked', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.tracker.noteMiddleClick(1)
+      b.emitRoot('Target.targetCreated', {
+        targetInfo: { targetId: 'T2', type: 'page', url: 'about:blank' },
+      })
+      b.pages.push({
+        pageId: 2,
+        targetId: 'T2',
+        url: 'https://docs.test/mid',
+        title: 'Mid',
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', button: 'middle', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).toContain('Opened tab 2: "https://docs.test/mid"')
+    expect(acted.structuredContent).toMatchObject({
+      opened: [{ page: 2, url: 'https://docs.test/mid' }],
+    })
+    expect(text(acted)).not.toContain('blocked')
+  }, 10_000)
+
+  it('does not call a middle click on an element blocked when no tab opens', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.tracker.noteMiddleClick(1)
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', button: 'middle', diff: 'none' },
+      b.session,
+    )
+    expect(acted.structuredContent).not.toHaveProperty('blockedPopups')
+    expect(text(acted)).not.toContain('blocked')
+  }, 10_000)
+
   it('says when the browser blocked a popup instead of calling it a tab', async () => {
     const b = fakeBrowser()
     b.setClick(async () => {

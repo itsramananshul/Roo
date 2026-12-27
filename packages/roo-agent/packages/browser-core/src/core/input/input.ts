@@ -87,6 +87,7 @@ export class Input {
     private readonly observer: Observer,
     private readonly pages: PageManager,
     private readonly pageId: number,
+    private readonly onMiddleClick?: () => void,
   ) {}
 
   async click(ref: string, opts: ClickOptions = {}): Promise<ClickOutcome> {
@@ -111,15 +112,11 @@ export class Input {
     opts: ClickOptions = {},
   ): Promise<ClickOutcome> {
     return this.withPageSessionRetry(async (session) => {
-      const click = () =>
-        dispatchClick(
-          session,
-          x,
-          y,
-          mouseButton(opts.button),
-          opts.clickCount ?? 1,
-          0,
-        )
+      const button = mouseButton(opts.button)
+      const click = async () => {
+        if (button === 'middle') this.onMiddleClick?.()
+        await dispatchClick(session, x, y, button, opts.clickCount ?? 1, 0)
+      }
       const hit = await nodeAt(session, { x, y })
       if (hit !== undefined) return clickOutcome(session, hit, click)
       await click()
@@ -185,11 +182,13 @@ export class Input {
     // Outside the fallback on purpose: a dispatch that fails after the press
     // (e.g. its ack times out behind a JavaScript dialog the click opened)
     // has already clicked, and a JS click would click a second time.
+    const button = mouseButton(opts.button)
+    if (button === 'middle') this.onMiddleClick?.()
     await dispatchClick(
       session,
       point.x,
       point.y,
-      mouseButton(opts.button),
+      button,
       opts.clickCount ?? 1,
       0,
     )
