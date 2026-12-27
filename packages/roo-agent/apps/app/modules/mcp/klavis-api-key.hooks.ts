@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+import { INTEGRATIONS_QUERY_KEY } from './user-integrations.hooks'
 
 /** What the server says about the user's Klavis key; the key never comes back. */
 export interface KlavisApiKeyStatus {
@@ -39,6 +40,11 @@ export function useKlavisApiKey() {
 
   const accept = (next: KlavisApiKeyStatus) => {
     queryClient.setQueryData(queryKey, next)
+    // The connected apps' sign-ins belong to the key, so a new key or the
+    // built-in relay brings another account's list.
+    void queryClient.invalidateQueries({
+      queryKey: [INTEGRATIONS_QUERY_KEY, baseUrl],
+    })
   }
 
   const save = useMutation({
