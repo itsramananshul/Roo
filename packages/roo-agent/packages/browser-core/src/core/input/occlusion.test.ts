@@ -112,7 +112,7 @@ describe('findCoveringElement', () => {
           objectId: string
           arguments?: Array<{ objectId: string }>
         }) => {
-          if (params.arguments?.length) {
+          if (params.arguments?.some((arg) => 'objectId' in arg)) {
             throw new Error('Argument object from another world')
           }
           return { result: { value: '<div#cover> "A banner"' } }
@@ -121,6 +121,46 @@ describe('findCoveringElement', () => {
     } as unknown as ProtocolApi
     expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toBe(
       '<div#cover> "A banner"',
+    )
+  })
+
+  it('refuses a sibling frame that covers the target in another document', async () => {
+    const api = {
+      DOM: {
+        getNodeForLocation: async () => ({ backendNodeId: 9 }),
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `obj-${backendNodeId}` },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (params: {
+          objectId: string
+          functionDeclaration: string
+          arguments?: Array<{ objectId?: string; value?: unknown }>
+        }) => {
+          if (params.arguments?.some((arg) => arg.objectId)) {
+            throw new Error('Argument object from another world')
+          }
+          if (params.objectId === 'obj-9' && !params.arguments) {
+            return {
+              result: {
+                value: {
+                  frame: true,
+                  description: '<iframe#other>',
+                  path: '1/1',
+                },
+              },
+            }
+          }
+          if (params.objectId === 'obj-7') {
+            return { result: { value: false } }
+          }
+          return { result: { value: null } }
+        },
+      },
+    } as unknown as ProtocolApi
+    expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toContain(
+      '<iframe#other> (outside the target frame)',
     )
   })
 })
