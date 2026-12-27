@@ -140,6 +140,15 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps a heading ending in a hash sign but drops spaced closing hashes', () => {
+    expect(parseMarkdownBlocks('## Learn C#')).toEqual([
+      { type: 'heading', level: 2, text: 'Learn C#' },
+    ])
+    expect(parseMarkdownBlocks('# Title ###')).toEqual([
+      { type: 'heading', level: 1, text: 'Title' },
+    ])
+  })
+
   it('keeps bullets nested in a numbered list, and the numbering going', () => {
     expect(
       parseMarkdownBlocks('1. one\n    - detail\n\n2. two\n   goes on'),

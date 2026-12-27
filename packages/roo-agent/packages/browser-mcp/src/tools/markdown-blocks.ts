@@ -39,7 +39,7 @@ export interface InlineRun {
   link?: string
 }
 
-const HEADING = /^(#{1,6})\s+(.*?)\s*#*\s*$/
+const HEADING = /^(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/
 const BULLET = /^(\s*)[-*+]\s+(.*)$/
 const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
 /** Far enough in to belong to the list item above it. */
