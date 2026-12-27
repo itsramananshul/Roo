@@ -10,18 +10,17 @@ import type {
 } from 'bun:sqlite'
 
 /**
- * Bun prepares transaction and savepoint statements once and reuses them.
- * Those must stay open until the database closes.
- */
-const TRANSACTION_CONTROL = /^\s*(BEGIN|COMMIT|ROLLBACK|SAVEPOINT|RELEASE)\b/i
-
-/**
- * Finalizes statements that have run and every one left before close, so
- * Windows lets go of the file right after close(). A statement that stays
+ * Finalizes statements once they have run and every one left before close,
+ * so Windows lets go of the file right after close(). A statement that stays
  * unfinalized keeps the file open, even after close() without `true`.
+ *
+ * Statements from `query()` stay open for reuse by Bun's statement cache;
+ * statements from `prepare()` run once and are finalized at once.
  */
 export function trackStatements<Db extends BunDatabase>(sqlite: Db): Db {
   const live = new Map<BunStatement, () => void>()
+  const originalFinalize = new WeakMap<BunStatement, () => void>()
+  const wrapped = new WeakSet<BunStatement>()
   const finish = (statement: BunStatement) => {
     const finalize = live.get(statement)
     if (!finalize) return
@@ -30,25 +29,27 @@ export function trackStatements<Db extends BunDatabase>(sqlite: Db): Db {
   }
   const track = <Statement extends BunStatement>(
     statement: Statement,
-    sql: string,
+    eager: boolean,
   ) => {
     if (live.has(statement)) return statement
-    const finalize = statement.finalize.bind(statement)
+    const finalize =
+      originalFinalize.get(statement) ?? statement.finalize.bind(statement)
+    originalFinalize.set(statement, finalize)
     live.set(statement, finalize)
+    if (wrapped.has(statement)) return statement
+    wrapped.add(statement)
     statement.finalize = () => finish(statement)
-    if (!TRANSACTION_CONTROL.test(sql)) {
-      for (const method of ['run', 'all', 'get', 'values'] as const) {
-        const call = statement[method].bind(statement) as (
-          ...args: unknown[]
-        ) => unknown
-        statement[method] = ((...args: unknown[]) => {
-          try {
-            return call(...args)
-          } finally {
-            finish(statement)
-          }
-        }) as never
-      }
+    for (const method of ['run', 'all', 'get', 'values'] as const) {
+      const call = statement[method].bind(statement) as (
+        ...args: unknown[]
+      ) => unknown
+      statement[method] = ((...args: unknown[]) => {
+        try {
+          return call(...args)
+        } finally {
+          if (eager) finish(statement)
+        }
+      }) as never
     }
     return statement
   }
@@ -59,16 +60,16 @@ export function trackStatements<Db extends BunDatabase>(sqlite: Db): Db {
   sqlite.prepare = ((sql: string, ...rest: unknown[]) =>
     track(
       prepare.apply(sqlite, [sql, ...rest] as Parameters<typeof prepare>),
-      sql,
+      true,
     )) as typeof prepare
   const query = sqlite.query
   sqlite.query = ((sql: string, ...rest: unknown[]) =>
     track(
       query.apply(sqlite, [sql, ...rest] as Parameters<typeof query>),
-      sql,
+      false,
     )) as typeof query
   const close = sqlite.close.bind(sqlite)
-  sqlite.close = ((throwOnError = true) => {
+  sqlite.close = ((throwOnError = false) => {
     finalizeAll()
     return close(throwOnError)
   }) as typeof sqlite.close

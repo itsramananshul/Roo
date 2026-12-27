@@ -142,7 +142,11 @@ function openAndUpdate(
     sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     return sqlite
   } catch (error) {
-    sqlite.close(true)
+    try {
+      sqlite.close()
+    } catch {
+      // The error that stopped opening is the one to report.
+    }
     throw error
   }
 }
@@ -224,16 +228,19 @@ function createEmptySchema(
     return
   }
   sqlite.exec(CREATE_MIGRATION_LIST)
-  for (const migration of readMigrationFiles({
-    migrationsFolder: migrationsDir,
-  })) {
-    if (upTo !== null && migration.folderMillis > upTo) continue
-    for (const statement of migration.sql) sqlite.exec(statement)
-    sqlite
-      .query(
-        'INSERT INTO __drizzle_migrations ("hash", "created_at") VALUES (?, ?)',
-      )
-      .run(migration.hash, migration.folderMillis)
+  const markApplied = sqlite.query(
+    'INSERT INTO __drizzle_migrations ("hash", "created_at") VALUES (?, ?)',
+  )
+  try {
+    for (const migration of readMigrationFiles({
+      migrationsFolder: migrationsDir,
+    })) {
+      if (upTo !== null && migration.folderMillis > upTo) continue
+      for (const statement of migration.sql) sqlite.exec(statement)
+      markApplied.run(migration.hash, migration.folderMillis)
+    }
+  } finally {
+    markApplied.finalize()
   }
 }
 
@@ -372,20 +379,24 @@ function bootstrapCurrentSchema(sqlite: BunDatabase): void {
     for (const statement of currentDerivedSchemaStatements) {
       sqlite.exec(statement)
     }
-    for (const migration of currentMigrationHistory) {
-      const insertMigration = sqlite.prepare(`
-        INSERT INTO __drizzle_migrations ("hash", "created_at")
-        SELECT ?, ?
-        WHERE NOT EXISTS (
-          SELECT 1 FROM __drizzle_migrations
-          WHERE created_at = ?
-        )
-      `)
-      insertMigration.run(
-        migration.hash,
-        migration.createdAt,
-        migration.createdAt,
+    const insertMigration = sqlite.query(`
+      INSERT INTO __drizzle_migrations ("hash", "created_at")
+      SELECT ?, ?
+      WHERE NOT EXISTS (
+        SELECT 1 FROM __drizzle_migrations
+        WHERE created_at = ?
       )
+    `)
+    try {
+      for (const migration of currentMigrationHistory) {
+        insertMigration.run(
+          migration.hash,
+          migration.createdAt,
+          migration.createdAt,
+        )
+      }
+    } finally {
+      insertMigration.finalize()
     }
     sqlite.exec('COMMIT')
   } catch (error) {
