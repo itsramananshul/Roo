@@ -279,6 +279,23 @@ export async function checkLocalFile(url: string): Promise<LocalFileCheck> {
 }
 
 /**
+ * The absolute local path a Markdown or HTML link points at, or null for a
+ * web address or relative link. Accepts `/Users/...`, `file:///...` and
+ * `C:\...`.
+ */
+export function localPathFromHref(href: string): string | null {
+  if (href.toLowerCase().startsWith('file://')) return toLocalPath(href)
+  // Markdown turns the backslashes of `C:\out\run.log` into `%5C`.
+  if (/^[a-z]:(?:[\\/]|%5c)/i.test(href)) {
+    return toLocalPath(decodeTarget(href.replace(/%5c/gi, '\\')))
+  }
+  if (href.startsWith('/') && !/^[\\/]{2}/.test(href)) {
+    return toLocalPath(decodeTarget(href))
+  }
+  return null
+}
+
+/**
  * Rewrites a Markdown image/link target that points at a local file so the
  * extension page can load it. Anything else is returned unchanged.
  */

@@ -6,6 +6,7 @@ import {
   findFilePartTargets,
   findTextPreviewTargets,
   isPdfBytes,
+  localPathFromHref,
   openableBlobFromDataUrl,
   parseDelimited,
   pdfBlobFromDataUrl,
@@ -211,6 +212,21 @@ describe('local URLs', () => {
       expect(findTextPreviewTargets(`![x](${path})`)).toEqual([])
       expect(resolveLocalHref(path, base)).toBe(path)
     }
+  })
+
+  it('finds local paths in links and leaves web addresses alone', () => {
+    expect(localPathFromHref('/Users/me/notes.txt')).toBe('/Users/me/notes.txt')
+    expect(localPathFromHref('/Users/me/my%20notes.txt')).toBe(
+      '/Users/me/my notes.txt',
+    )
+    expect(localPathFromHref('file:///Users/me/out/page.html')).toBe(
+      '/Users/me/out/page.html',
+    )
+    expect(localPathFromHref('C:\\out\\run.log')).toBe('C:\\out\\run.log')
+    expect(localPathFromHref('C:%5Cout%5Crun.log')).toBe('C:\\out\\run.log')
+    expect(localPathFromHref('https://example.com/notes.txt')).toBeNull()
+    expect(localPathFromHref('notes.txt')).toBeNull()
+    expect(localPathFromHref('//host/share/x.txt')).toBeNull()
   })
 
   it('tells an openable file from a refusal by the server', async () => {
