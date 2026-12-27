@@ -412,4 +412,95 @@ describe('KlavisService', () => {
     expect(attempts).toBe(1)
     expect(service.getProxyStatus()).toEqual({ state: 'stopped' })
   })
+
+  it('keeps the new key connection when the old attempt finishes late', async () => {
+    const oldClient = { key: 'old' } as unknown as KlavisClient
+    const newClient = { key: 'new' } as unknown as KlavisClient
+    let releaseOld: (() => void) | undefined
+    const oldStarted = new Promise<void>((resolve) => {
+      releaseOld = resolve
+    })
+    const oldHandle = createHandle({
+      tools: [
+        {
+          name: 'old_tool',
+          description: 'Old',
+          inputSchema: { type: 'object' },
+        } as never,
+      ],
+    })
+    const newHandle = createHandle()
+    const service = new KlavisService({
+      rooId: 'roo-4',
+      createClient: (apiKey) => (apiKey === 'old' ? oldClient : newClient),
+      connectedAppsStore: new MemoryConnectedAppsStore(['Gmail']),
+      retryDelaysMs: [],
+      connect: async (deps) => {
+        if (deps.client === oldClient) {
+          releaseOld?.()
+          await new Promise<void>((resolve) => {
+            releaseOld = resolve
+          })
+          return oldHandle
+        }
+        return newHandle
+      },
+    })
+
+    const first = service.setApiKey('old')
+    await oldStarted
+    await service.setApiKey('new')
+    await Bun.sleep(5)
+    expect(service.getProxyStatus()).toEqual({ state: 'ready', toolCount: 1 })
+    releaseOld?.()
+    await first
+    await Bun.sleep(5)
+
+    expect(oldHandle.close).toHaveBeenCalledTimes(1)
+    expect(service.getProxyStatus()).toEqual({ state: 'ready', toolCount: 1 })
+    const tools = service.buildAiSdkToolSet()
+    expect(tools.gmail_search).toBeDefined()
+    expect(tools.old_tool).toBeUndefined()
+    await service.stop()
+  })
+
+  it('keeps the new key connection when the old attempt fails late', async () => {
+    const oldClient = { key: 'old' } as unknown as KlavisClient
+    const newClient = { key: 'new' } as unknown as KlavisClient
+    let startOld: () => void = () => {}
+    let finishOld: () => void = () => {}
+    const oldStarted = new Promise<void>((resolve) => {
+      startOld = resolve
+    })
+    const oldFinishes = new Promise<void>((resolve) => {
+      finishOld = resolve
+    })
+    const service = new KlavisService({
+      rooId: 'roo-5',
+      createClient: (apiKey) => (apiKey === 'old' ? oldClient : newClient),
+      connectedAppsStore: new MemoryConnectedAppsStore(['Gmail']),
+      retryDelaysMs: [],
+      connect: async (deps) => {
+        if (deps.client === oldClient) {
+          startOld()
+          await oldFinishes
+          throw new Error('old attempt failed')
+        }
+        return createHandle()
+      },
+    })
+
+    const first = service.setApiKey('old')
+    await oldStarted
+    await service.setApiKey('new')
+    await Bun.sleep(5)
+    expect(service.getProxyStatus()).toEqual({ state: 'ready', toolCount: 1 })
+    finishOld()
+    await first
+    await Bun.sleep(5)
+
+    expect(service.getProxyStatus()).toEqual({ state: 'ready', toolCount: 1 })
+    expect(service.buildAiSdkToolSet().gmail_search).toBeDefined()
+    await service.stop()
+  })
 })
