@@ -530,7 +530,15 @@ async function addNote(input: AddMemoryNoteInput): Promise<MemoryNote> {
       ),
     )
     .limit(1)
-  if (existing) return existing
+  if (existing) {
+    if (!input.pinned || existing.pinned) return existing
+    const [updated] = await getDb()
+      .update(memoryNotes)
+      .set({ pinned: true, updatedAt: Date.now() })
+      .where(eq(memoryNotes.id, existing.id))
+      .returning(NOTE_COLUMNS)
+    return updated ?? { ...existing, pinned: true }
+  }
   const now = Date.now()
   const [row] = await getDb()
     .insert(memoryNotes)

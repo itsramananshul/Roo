@@ -130,6 +130,19 @@ describe('memory store', () => {
     })
     expect(new Set([first.id, second.id, third.id]).size).toBe(1)
     expect(await store.listNotes()).toHaveLength(1)
+    const pinned = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+      pinned: true,
+    })
+    expect(pinned.id).toBe(first.id)
+    expect(pinned.pinned).toBe(true)
+    const again = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+    })
+    expect(again.pinned).toBe(true)
+    expect(await store.listNotes()).toHaveLength(1)
 
     const otherKind = await store.addNote({
       text: 'User prefers aisle seats',
