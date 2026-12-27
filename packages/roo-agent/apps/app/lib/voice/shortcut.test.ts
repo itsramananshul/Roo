@@ -222,6 +222,16 @@ describe('HotkeyTracker', () => {
     expect(tracker.isTypingKeyDown('Space')).toBe(false)
   })
 
+  it('does not swallow ordinary typing of the shortcut key without its modifier', () => {
+    const tracker = new HotkeyTracker(['Control', 'Space'])
+    const keys = keyboard(tracker)
+    expect(keys.down('Space')).toBeNull()
+    expect(tracker.isTypingKeyDown('Space')).toBe(false)
+    expect(keys.down('Space', true)).toBeNull()
+    expect(tracker.isTypingKeyDown('Space')).toBe(false)
+    keys.up('Space')
+  })
+
   it('reports which keys belong to the combo', () => {
     const tracker = new HotkeyTracker(['Control', 'Space'])
     expect(tracker.isComboKey('ControlRight')).toBe(true)
