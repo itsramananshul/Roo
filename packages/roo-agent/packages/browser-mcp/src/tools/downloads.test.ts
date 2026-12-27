@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { PendingDialog } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { download } from './download'
 import { downloads } from './downloads'
@@ -473,6 +474,131 @@ describe('a download that stops receiving data', () => {
       stillDownloading: true,
       stalled: true,
     })
+  })
+})
+
+describe('a download behind a dialog', () => {
+  function dialogSetup() {
+    const browser = fakeBrowser()
+    const dialogs = new Map<number, PendingDialog>()
+    const listeners = new Set<(dialog: PendingDialog) => void>()
+    const pageUi = {
+      supported: true,
+      pendingDialog: (pageId: number) => dialogs.get(pageId),
+      onDialog: (pageId: number, listener: (dialog: PendingDialog) => void) => {
+        const wrapped = (dialog: PendingDialog) => {
+          if (dialog.pageId === pageId) listener(dialog)
+        }
+        listeners.add(wrapped)
+        return () => listeners.delete(wrapped)
+      },
+    }
+    const open = (pageId: number) => {
+      const dialog: PendingDialog = {
+        pageId,
+        type: 'confirm',
+        message: 'Download the report?',
+        url: 'https://example.test/',
+        hasBrowserHandler: false,
+        openedAt: Date.now(),
+      }
+      dialogs.set(pageId, dialog)
+      for (const listener of [...listeners]) listener(dialog)
+    }
+    const session = {
+      ...sessionWith(browser),
+      pageUi,
+      input: (pageId: number) => ({
+        click: () => {
+          if (pageId === 1) {
+            open(1)
+            return new Promise<never>(() => {})
+          }
+          browser.fire('downloadWillBegin', {
+            guid: 'other',
+            url: 'https://example.test/other.bin',
+            suggestedFilename: 'other.bin',
+          })
+          browser.fire('downloadProgress', {
+            guid: 'other',
+            state: 'completed',
+            receivedBytes: 1,
+            totalBytes: 1,
+            filePath: join(rooDir, 'other.bin'),
+          })
+          return Promise.resolve()
+        },
+      }),
+    } as unknown as BrowserSession
+    return { browser, session, dialogs }
+  }
+
+  it('returns the dialog note with a since handle that finds the file', async () => {
+    const { browser, session, dialogs } = dialogSetup()
+    const result = await Promise.race([
+      executeTool(
+        download,
+        { page: 1, ref: 'e1' },
+        { session, callBudgetMs: 10_000 },
+      ),
+      Bun.sleep(1_000).then(() => undefined),
+    ])
+    expect(result).toBeDefined()
+    if (!result) return
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('Download the report?')
+    expect(textOf(result)).toContain(
+      'Answer it, then call `downloads` with action "wait" and since',
+    )
+    const structured = result.structuredContent as {
+      dialogOpen?: boolean
+      since?: unknown
+    }
+    expect(structured.dialogOpen).toBe(true)
+    const since = structured.since as number
+    expect(typeof since).toBe('number')
+    expect(browser.calls.at(-1)?.params).toMatchObject({ behavior: 'default' })
+
+    dialogs.delete(1)
+    browser.fire('downloadWillBegin', {
+      guid: 'report',
+      url: 'https://example.test/ok?n=report',
+      suggestedFilename: 'report.bin',
+    })
+    browser.fire('downloadProgress', {
+      guid: 'report',
+      state: 'completed',
+      receivedBytes: 1,
+      totalBytes: 1,
+      filePath: join(rooDir, 'report.bin'),
+    })
+    const waited = await executeTool(
+      downloads,
+      { action: 'wait', since },
+      { session, callBudgetMs: 2_000 },
+    )
+    expect(textOf(waited)).toContain('report.bin')
+  })
+
+  it('lets another download run while the dialog stays open', async () => {
+    const { browser, session } = dialogSetup()
+    const first = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session, callBudgetMs: 10_000 },
+    )
+    expect(first.structuredContent).toMatchObject({ dialogOpen: true })
+    const second = await Promise.race([
+      executeTool(
+        download,
+        { page: 2, ref: 'e2' },
+        { session, callBudgetMs: 10_000 },
+      ),
+      Bun.sleep(1_000).then(() => undefined),
+    ])
+    expect(second?.isError).toBeFalsy()
+    expect(textOf(second ?? {})).toContain('other.bin')
+    expect(browser.calls.at(-1)?.params).toMatchObject({ behavior: 'default' })
   })
 })
 
