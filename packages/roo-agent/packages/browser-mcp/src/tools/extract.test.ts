@@ -1054,6 +1054,26 @@ describe('grewAfterScroll', () => {
     expect(polls).toBe(4)
   })
 
+  it('waits for the request in flight after a loading line makes the page taller', async () => {
+    let polls = 0
+    const grew = await grewAfterScroll(
+      async () => {
+        polls++
+        return { height: polls < 3 ? 160 : 220 }
+      },
+      100,
+      Date.now(),
+      {
+        inFlight: () => (polls < 3 ? 1 : 0),
+        lastActivityAt: () => Date.now(),
+        dispose: () => {},
+      },
+      ctx,
+    )
+    expect(grew).toBe(true)
+    expect(polls).toBe(3)
+  })
+
   it('reports growth as soon as the page gets taller', async () => {
     let polls = 0
     const grew = await grewAfterScroll(
