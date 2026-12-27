@@ -29,6 +29,7 @@ import {
   FULL_DISK_ACCESS_URL,
   listVoiceMemos,
   mp4Duration,
+  pickVoiceMemo,
   setSettingsOpener,
   setVoiceMemosDirs,
   VOICE_MEMOS_ACCESS_HELP,
@@ -241,6 +242,41 @@ describe('voice memos', () => {
     } finally {
       chmodSync(container, 0o700)
     }
+  })
+
+  it('leaves memos in Recently Deleted out of the list and fallback', async () => {
+    const deletedLibrary = join(root, 'deleted-library')
+    mkdirSync(deletedLibrary, { recursive: true })
+    writeFileSync(join(deletedLibrary, 'kept.m4a'), m4a(10))
+    writeFileSync(join(deletedLibrary, 'gone.m4a'), m4a(20))
+    const db = new Database(join(deletedLibrary, 'CloudRecordings.db'))
+    db.run(
+      'CREATE TABLE ZCLOUDRECORDING (Z_PK INTEGER PRIMARY KEY, ZDATE TIMESTAMP, ZDURATION FLOAT, ZENCRYPTEDTITLE VARCHAR, ZCUSTOMLABEL VARCHAR, ZPATH VARCHAR, ZEVICTIONDATE TIMESTAMP)',
+    )
+    const insert = db.prepare(
+      'INSERT INTO ZCLOUDRECORDING (ZDATE, ZDURATION, ZENCRYPTEDTITLE, ZPATH, ZEVICTIONDATE) VALUES (?, ?, ?, ?, ?)',
+    )
+    insert.run(
+      coreDate('2026-12-01T09:00:00Z'),
+      10,
+      'Kept memo',
+      'kept.m4a',
+      null,
+    )
+    insert.run(
+      coreDate('2026-12-09T09:00:00Z'),
+      20,
+      'Deleted by the user',
+      'gone.m4a',
+      coreDate('2026-12-10T09:00:00Z'),
+    )
+    db.close()
+    setVoiceMemosDirs([deletedLibrary])
+    const listed = await listVoiceMemos(10)
+    expect(listed.memos.map((memo) => memo.title)).toEqual(['Kept memo'])
+    const latest = await pickVoiceMemo('latest')
+    expect(latest.title).toBe('Kept memo')
+    expect(latest.path).toBe(join(deletedLibrary, 'kept.m4a'))
   })
 
   it('says when there is no library', async () => {

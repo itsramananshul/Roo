@@ -164,6 +164,7 @@ interface StoreRow {
   date?: number
   duration?: number
   file: string
+  deleted?: boolean
 }
 
 function firstText(...values: unknown[]): string | undefined {
@@ -207,6 +208,7 @@ function readStore(dir: string): StoreRow[] | undefined {
         'ZDATE',
         'ZDURATION',
         'ZLOCALDURATION',
+        'ZEVICTIONDATE',
       ),
     ]
     const rows = db
@@ -221,6 +223,8 @@ function readStore(dir: string): StoreRow[] | undefined {
         row.ZCUSTOMLABELFORSORTING,
       )
       const duration = finite(row.ZDURATION) ?? finite(row.ZLOCALDURATION)
+      const deleted =
+        row.ZEVICTIONDATE !== null && row.ZEVICTIONDATE !== undefined
       return [
         {
           // Recorded paths are relative to the folder (absolute in old
@@ -229,6 +233,7 @@ function readStore(dir: string): StoreRow[] | undefined {
           ...(title && { title }),
           ...(date !== undefined && { date: date + CORE_DATA_EPOCH }),
           ...(duration !== undefined && { duration }),
+          ...(deleted && { deleted }),
         },
       ]
     })
@@ -314,6 +319,7 @@ export async function listVoiceMemos(limit = 20): Promise<{
   for (const row of store ?? []) {
     if (seen.has(row.file)) continue
     seen.add(row.file)
+    if (row.deleted) continue
     const present = files.has(row.file)
     memos.push({
       title: row.title ?? row.file.replace(/\.[^.]+$/, ''),
