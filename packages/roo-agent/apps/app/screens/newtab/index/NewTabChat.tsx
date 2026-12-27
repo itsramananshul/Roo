@@ -77,7 +77,7 @@ export const NewTabChat: FC = () => {
     if (hasSentInitialRef.current) return
     if (searchParams.has('conversationId')) return
     const pending = consumePendingHomeMessage(searchParams.get('handoff'))
-    const query = pending?.text ?? searchParams.get('q') ?? ''
+    const query = pending?.text ?? ''
     const tabIdsParam = searchParams.get('tabs')
     if (!query && !pending?.files.length) return
 

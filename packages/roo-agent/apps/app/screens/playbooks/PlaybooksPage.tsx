@@ -22,6 +22,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { stagePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { usePlaybooks } from '@/modules/playbooks/playbooks.hooks'
 import { EditPlaybookDialog } from './EditPlaybookDialog'
 import { RecordDemonstration } from './RecordDemonstration'
@@ -51,7 +52,12 @@ export const PlaybooksPage: FC = () => {
   // A run is a fresh chat on the home page, the same hand-off the home
   // search bar uses; the agent looks the playbook up by name.
   const run = (playbook: Playbook) => {
-    const search = new URLSearchParams({ q: runPlaybookPrompt(playbook.name) })
+    const search = new URLSearchParams({
+      handoff: stagePendingHomeMessage({
+        text: runPlaybookPrompt(playbook.name),
+        attachments: [],
+      }),
+    })
     navigate(`/home/chat?${search.toString()}`)
   }
 
