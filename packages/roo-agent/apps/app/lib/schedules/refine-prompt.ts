@@ -18,6 +18,7 @@ export async function refinePrompt(params: {
   prompt: string
   name: string
   providerId?: string
+  signal?: AbortSignal
 }): Promise<string> {
   const agentServerUrl = await getAgentServerUrl()
 
@@ -31,6 +32,7 @@ export async function refinePrompt(params: {
       // selected provider.
       providerId: params.providerId,
     }),
+    signal: params.signal,
   })
 
   if (!response.ok) {

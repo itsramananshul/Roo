@@ -1,10 +1,25 @@
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
 
-let refineImpl: (params: { prompt: string; name: string }) => Promise<string>
+const errors: unknown[][] = []
+let refineImpl: (params: {
+  prompt: string
+  name: string
+  signal?: AbortSignal
+}) => Promise<string>
 
+mock.module('sonner', () => ({
+  toast: {
+    error: (...args: unknown[]) => {
+      errors.push(args)
+    },
+  },
+}))
 mock.module('@/lib/schedules/refine-prompt', () => ({
-  refinePrompt: (params: { prompt: string; name: string }) =>
-    refineImpl(params),
+  refinePrompt: (params: {
+    prompt: string
+    name: string
+    signal?: AbortSignal
+  }) => refineImpl(params),
 }))
 mock.module('@/modules/llm-providers/llm-providers.hooks', () => ({
   useLlmProviders: () => ({
@@ -30,7 +45,7 @@ mock.module('@/components/ui/select', () => ({
 }))
 mock.module('@/components/ui/checkbox', () => ({ Checkbox: () => null }))
 
-const { act, createElement } = await import('react')
+const { act, createElement, useState } = await import('react')
 const { handlersOf, removeDialog, showDialog } = await import(
   '@/lib/testing/dialog-dom'
 )
@@ -81,6 +96,7 @@ async function finishRefine(value: string) {
 let pendingResolve: (value: string) => void = () => {}
 
 beforeEach(() => {
+  errors.length = 0
   pendingResolve = () => {}
   refineImpl = () =>
     new Promise((resolve) => {
@@ -124,6 +140,43 @@ describe('Rewrite with AI in the task dialog', () => {
       element.textContent?.includes('Undo rewrite'),
     )
     expect(undo).toBeUndefined()
+  })
+
+  it('does not show a rewrite error after the dialog was cancelled', async () => {
+    let rejectRefine: (error: Error) => void = () => {}
+    let signal: AbortSignal | undefined
+    refineImpl = (params) => {
+      signal = params.signal
+      return new Promise((_, reject) => {
+        rejectRefine = reject
+      })
+    }
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return createElement(NewScheduledTaskDialog, {
+        open,
+        onOpenChange: setOpen,
+        onSave: async () => {},
+      })
+    }
+    await showDialog(createElement(Host))
+    await setField('query', 'check my mail')
+    await pressRewrite()
+
+    const cancel = [...document.querySelectorAll('button')].find(
+      (element) => element.textContent?.trim() === 'Cancel',
+    )
+    if (!cancel) throw new Error('missing Cancel button')
+    await act(async () => {
+      handlersOf(cancel).onClick({})
+    })
+    expect(signal?.aborted).toBe(true)
+
+    await act(async () => {
+      rejectRefine(new Error('Request failed: 401'))
+      await new Promise((done) => setTimeout(done, 0))
+    })
+    expect(errors).toEqual([])
   })
 
   it('gives focus back to the field the user was typing in', async () => {

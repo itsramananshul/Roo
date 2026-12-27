@@ -110,13 +110,16 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
   const [isRefining, setIsRefining] = useState(false)
   const originalPromptRef = useRef<string | null>(null)
   const refineRequestIdRef = useRef(0)
+  const refineAbortRef = useRef<AbortController | null>(null)
   const isProgrammaticChange = useRef(false)
 
   useEffect(() => {
+    refineRequestIdRef.current++
+    refineAbortRef.current?.abort()
+    refineAbortRef.current = null
+    originalPromptRef.current = null
+    setIsRefining(false)
     if (open) {
-      refineRequestIdRef.current++
-      originalPromptRef.current = null
-      setIsRefining(false)
       if (initialValues) {
         form.reset({
           name: initialValues.name,
@@ -143,6 +146,10 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
           notifyOnFailure: DEFAULT_NOTIFY_ON_FAILURE,
         })
       }
+    }
+    return () => {
+      refineAbortRef.current?.abort()
+      refineAbortRef.current = null
     }
   }, [open, initialValues, form])
 
@@ -213,6 +220,9 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     if (!currentQuery) return
 
     const requestId = ++refineRequestIdRef.current
+    refineAbortRef.current?.abort()
+    const controller = new AbortController()
+    refineAbortRef.current = controller
     setIsRefining(true)
     originalPromptRef.current = currentQuery
 
@@ -225,6 +235,7 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
           chosenId: form.getValues('providerId'),
           defaultId: storedDefaultTargetId,
         }),
+        signal: controller.signal,
       })
       if (requestId !== refineRequestIdRef.current) return
       if (form.getValues('query').trim() !== currentQuery) return
@@ -239,6 +250,9 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     } finally {
       if (requestId === refineRequestIdRef.current) {
         setIsRefining(false)
+        if (refineAbortRef.current === controller) {
+          refineAbortRef.current = null
+        }
       }
     }
   }
