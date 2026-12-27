@@ -28,6 +28,7 @@ export interface ServerState {
   process: ChildProcess
   config: ServerConfig
   configDir: string
+  tempDataDir?: string
 }
 
 let serverState: ServerState | null = null
@@ -173,10 +174,14 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
 
   const configuredDataDir =
     globalThis.process.env.ROO_DIR || globalThis.process.env.BROWSEROS_DIR
-  const dataDir =
-    configuredDataDir && !isInstalledRooDataPath(configuredDataDir)
-      ? configuredDataDir
-      : mkdtempSync(join(tmpdir(), 'roo-test-server-data-'))
+  let tempDataDir: string | undefined
+  let dataDir: string
+  if (configuredDataDir && !isInstalledRooDataPath(configuredDataDir)) {
+    dataDir = configuredDataDir
+  } else {
+    tempDataDir = mkdtempSync(join(tmpdir(), 'roo-test-server-data-'))
+    dataDir = tempDataDir
+  }
   const stdoutBuffer: string[] = []
   const stderrBuffer: string[] = []
   const process = spawn(
@@ -212,11 +217,12 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
   } catch (error) {
     process.kill('SIGTERM')
     rmSync(configDir, { recursive: true, force: true })
+    if (tempDataDir) rmSync(tempDataDir, { recursive: true, force: true })
     throw error
   }
   console.log('Server is ready')
 
-  serverState = { process, config, configDir }
+  serverState = { process, config, configDir, tempDataDir }
   return serverState
 }
 
@@ -242,5 +248,8 @@ export async function killServer(): Promise<void> {
 
   console.log('Server stopped')
   rmSync(serverState.configDir, { recursive: true, force: true })
+  if (serverState.tempDataDir) {
+    rmSync(serverState.tempDataDir, { recursive: true, force: true })
+  }
   serverState = null
 }
