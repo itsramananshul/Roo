@@ -7,6 +7,7 @@ import {
   PDFDocument,
   PDFDropdown,
   type PDFField,
+  PDFHexString,
   PDFName,
   PDFOptionList,
   PDFRadioGroup,
@@ -70,6 +71,20 @@ function boxChoices(field: PDFCheckBox): Map<string, PDFName> | undefined {
     if (name) choices.set((labels[index] ?? name).decodeText(), name)
   }
   return choices.size > 1 ? choices : undefined
+}
+
+interface ChoiceOption {
+  raw: ReturnType<PDFDropdown['acroField']['getOptions']>[number]['value']
+  value: string
+  label: string
+}
+
+function choiceOptions(field: PDFDropdown | PDFOptionList): ChoiceOption[] {
+  return field.acroField.getOptions().map((option) => ({
+    raw: option.value,
+    value: option.value.decodeText(),
+    label: (option.display ?? option.value).decodeText(),
+  }))
 }
 
 /** Ticks the boxes with this value and unticks the others of the field. */
@@ -153,21 +168,16 @@ function describeField(field: PDFField): PdfFieldInfo {
       options: field.getOptions(),
     }
   }
-  if (field instanceof PDFDropdown) {
+  if (field instanceof PDFDropdown || field instanceof PDFOptionList) {
+    const choices = choiceOptions(field)
+    const labels = new Map(
+      choices.map((choice) => [choice.value, choice.label]),
+    )
     return {
       ...base,
-      type: 'dropdown',
-      value: field.getSelected(),
-      options: field.getOptions(),
-      multiselect: field.isMultiselect(),
-    }
-  }
-  if (field instanceof PDFOptionList) {
-    return {
-      ...base,
-      type: 'optionlist',
-      value: field.getSelected(),
-      options: field.getOptions(),
+      type: field instanceof PDFDropdown ? 'dropdown' : 'optionlist',
+      value: field.getSelected().map((value) => labels.get(value) ?? value),
+      options: choices.map((choice) => choice.label),
       multiselect: field.isMultiselect(),
     }
   }
@@ -222,20 +232,44 @@ function setField(field: PDFField, value: PdfFieldValue): string | undefined {
       }
       field.select(option)
     } else if (field instanceof PDFDropdown || field instanceof PDFOptionList) {
-      const wanted = Array.isArray(value) ? value : [String(value)]
-      const options = field.getOptions()
-      const editable = field instanceof PDFDropdown && field.isEditable()
-      const invalid = wanted.filter((option) => !options.includes(option))
-      if (invalid.length && !editable) {
-        return `"${name}": ${JSON.stringify(invalid)} not in ${JSON.stringify(options)}.`
-      }
-      field.select(wanted.length === 1 ? wanted[0] : wanted)
+      return setChoiceField(field, value)
     } else {
       return `"${name}" is a ${describeField(field).type} field and cannot be filled.`
     }
   } catch (error) {
     return `"${name}": ${error instanceof Error ? error.message : String(error)}`
   }
+  return undefined
+}
+
+function setChoiceField(
+  field: PDFDropdown | PDFOptionList,
+  value: PdfFieldValue,
+): string | undefined {
+  const wanted = Array.isArray(value) ? value : [String(value)]
+  const choices = choiceOptions(field)
+  const editable = field instanceof PDFDropdown && field.isEditable()
+  const resolved = wanted.map((input) =>
+    choices.find((choice) => choice.label === input || choice.value === input),
+  )
+  const invalid = wanted.filter((_input, index) => !resolved[index])
+  if (invalid.length && !editable) {
+    return `"${field.getName()}": ${JSON.stringify(invalid)} not in ${JSON.stringify(choices.map((choice) => choice.label))}.`
+  }
+  const labels = wanted.map((input, index) => resolved[index]?.label ?? input)
+  field.select(labels.length === 1 ? labels[0] : labels)
+  // Draw the label first, then store the form's export value in V.
+  try {
+    field.updateAppearances(field.doc.getForm().getDefaultFont())
+  } catch {}
+  const exportValues = wanted.map(
+    (input, index) => resolved[index]?.raw ?? PDFHexString.fromText(input),
+  )
+  const dict = field.acroField.dict
+  const [single] = exportValues
+  if (!single) dict.delete(PDFName.of('V'))
+  else if (exportValues.length === 1) dict.set(PDFName.of('V'), single)
+  else dict.set(PDFName.of('V'), dict.context.obj(exportValues))
   return undefined
 }
 
