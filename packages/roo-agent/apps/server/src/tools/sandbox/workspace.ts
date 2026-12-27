@@ -129,10 +129,21 @@ export async function sandboxRead(
   }
   const text = decodeText(buffer)
   const start = Math.max(0, Math.min(offset, text.length))
-  const slice = text.slice(start, start + maxChars)
-  const rest = text.length - (start + slice.length)
+  let end = Math.min(text.length, start + maxChars)
+  // Do not end a chunk on the high half of a surrogate pair.
+  if (end < text.length && end > start) {
+    const last = text.charCodeAt(end - 1)
+    if (last >= 0xd800 && last <= 0xdbff) {
+      if (end - 1 > start) end--
+      else if (text.charCodeAt(end) >= 0xdc00 && text.charCodeAt(end) <= 0xdfff)
+        end++
+    }
+  }
+  const slice = text.slice(start, end)
+  const next = start + slice.length
+  const rest = text.length - next
   return rest > 0
-    ? `${slice}\n\n[${rest} more characters; read again with offset=${start + slice.length}]`
+    ? `${slice}\n\n[${rest} more characters; read again with offset=${next}]`
     : slice
 }
 
