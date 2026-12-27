@@ -224,7 +224,10 @@ function nearlyEqual(a: number, b: number): boolean {
  * or two digits is the decimal point; every other separator is grouping.
  */
 export function parseAmount(raw: string): number | undefined {
-  const negative = /^\s*\(.*\)\s*$/.test(raw) || /-\s?\d/.test(raw)
+  const firstDigit = raw.search(/\d/)
+  const negative =
+    /^\s*\(.*\)\s*$/.test(raw) ||
+    (firstDigit > 0 && raw.slice(0, firstDigit).includes('-'))
   const digits = raw.replace(/[^\d.,]/g, '')
   if (!/\d/.test(digits)) return undefined
   const decimalMatch = /[.,](\d{1,2})$/.exec(digits)
