@@ -144,4 +144,41 @@ describe('a saved model the provider lists under another spelling', () => {
       warn.mockRestore()
     }
   })
+
+  it('redacts a configured key with no fixed shape from the refresh log', async () => {
+    const secret = 'plain-provider-key-42'
+    const row = {
+      id: 'p1',
+      name: 'Provider',
+      type: 'openai-compatible',
+      modelId: 'm',
+      baseUrl: 'http://localhost:9999/v1',
+      apiKey: null,
+      headers: null,
+    }
+    const routes = createProviderModelRoutes({
+      store: {
+        listLlm: async () => [row] as never,
+        getWithCredentials: async () => ({ ...row, apiKey: secret }) as never,
+      },
+      fetchModels: async () => {
+        throw new Error(`Provider refused key ${secret}`)
+      },
+    })
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {})
+    try {
+      const response = await routes.request('/refresh', { method: 'POST' })
+      const { providers } = (await response.json()) as {
+        providers: { status: string; error?: string }[]
+      }
+      expect(providers[0]?.status).toBe('failed')
+      expect(providers[0]?.error).toContain('[REDACTED]')
+      expect(providers[0]?.error).not.toContain(secret)
+      const logged = JSON.stringify(warn.mock.calls)
+      expect(logged).toContain('[REDACTED]')
+      expect(logged).not.toContain(secret)
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

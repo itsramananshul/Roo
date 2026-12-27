@@ -7,7 +7,11 @@ import { describe, expect, it } from 'bun:test'
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { logger, shouldRotateLog } from '../../src/lib/logger'
+import {
+  isDestinationFailure,
+  logger,
+  shouldRotateLog,
+} from '../../src/lib/logger'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 const MB = 1024 * 1024
@@ -29,6 +33,19 @@ describe('shouldRotateLog', () => {
 
   it('does not rotate exactly at the age boundary', () => {
     expect(shouldRotateLog(1 * MB, 0, DAY_MS)).toBe(false)
+  })
+})
+
+describe('which write errors mean the file destination is broken', () => {
+  it('keeps the logger for a payload error but drops it for the stream', () => {
+    expect(isDestinationFailure(new Error('cannot serialize'))).toBe(false)
+    expect(isDestinationFailure(new RangeError('fd out of range'))).toBe(true)
+    expect(
+      isDestinationFailure(
+        Object.assign(new Error('write'), { code: 'ENOSPC' }),
+      ),
+    ).toBe(true)
+    expect(isDestinationFailure(new Error('SonicBoom destroyed'))).toBe(true)
   })
 })
 

@@ -347,4 +347,18 @@ describe('streamErrorLog', () => {
     expect(JSON.stringify(logged)).toContain('[REDACTED]')
     expect(JSON.stringify(logged)).not.toContain('dddddddddd')
   })
+
+  it('redacts the configured key by exact match', () => {
+    const secret = 'plain-provider-key-42'
+    const logged = streamErrorLog(
+      apiCallError({
+        message: `Provider refused key ${secret}`,
+        statusCode: 401,
+      }),
+      [secret],
+    )
+
+    expect(JSON.stringify(logged)).toContain('[REDACTED]')
+    expect(JSON.stringify(logged)).not.toContain(secret)
+  })
 })

@@ -3052,7 +3052,11 @@ export class ChatService {
             conversationId: request.conversationId,
             provider: agentConfig.provider,
             model: agentConfig.model,
-            ...streamErrorLog(error),
+            ...streamErrorLog(error, [
+              agentConfig.apiKey,
+              agentConfig.secretAccessKey,
+              agentConfig.sessionToken,
+            ]),
           })
           return toChatErrorText(error, { provider: agentConfig.provider })
         },
