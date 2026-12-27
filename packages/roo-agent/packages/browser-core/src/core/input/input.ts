@@ -214,6 +214,8 @@ export class Input {
   ): Promise<{ x: number; y: number }> {
     await scrollIntoView(session, backendNodeId)
     const { x, y } = await getClickPoint(session, backendNodeId)
+    const cover = await findCoveringElement(session, backendNodeId, { x, y })
+    if (cover) throw new ElementCoveredError(cover, { x, y }, 'hover')
     await dispatchHover(session, x, y)
     return { x, y }
   }

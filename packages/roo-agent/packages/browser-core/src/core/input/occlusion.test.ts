@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { parseHTML } from 'linkedom'
+import type { Observer } from '../observer/observer'
+import type { PageManager } from '../pages'
+import { Input } from './input'
 import { findCoveringElement } from './occlusion'
 
 /** A session whose hit-test returns `hitId` and whose cover check says `cover`. */
@@ -330,4 +333,47 @@ describe('a label placed in the slot of a web component', () => {
       expect(await coverOf(button, overlay)).toStartWith('<div>')
     })
   }
+})
+
+describe('hovering a covered element', () => {
+  it('refuses and names what lies on top instead of hovering it', async () => {
+    const moves: unknown[] = []
+    const session = {
+      DOM: {
+        scrollIntoViewIfNeeded: async () => ({}),
+        getContentQuads: async () => ({
+          quads: [[0, 0, 100, 0, 100, 100, 0, 100]],
+        }),
+        getNodeForLocation: async () => ({ backendNodeId: 9 }),
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `obj-${backendNodeId}` },
+        }),
+      },
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: { clientWidth: 1000, clientHeight: 800 },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async () => ({
+          result: { value: '<div#modal> "Modal" (topmost: <span>)' },
+        }),
+      },
+      Input: {
+        dispatchMouseEvent: async (event: unknown) => {
+          moves.push(event)
+        },
+      },
+    } as unknown as ProtocolApi
+    const observer = {
+      lastRefs: new Map(),
+      resolveRef: async () => ({ session, backendNodeId: 7 }),
+    } as unknown as Observer
+    const pages = {
+      getSession: async () => ({ session }),
+    } as unknown as PageManager
+    const input = new Input(observer, pages, 1)
+    await expect(input.hover('e1')).rejects.toThrow('<div#modal>')
+    expect(moves).toEqual([])
+  })
 })
