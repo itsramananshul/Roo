@@ -48,6 +48,7 @@ it('records that a long selection and page text were cut', async () => {
 
   marked = longText
   listeners.get('mouseup')?.({ isTrusted: true })
+  await new Promise((resolve) => setTimeout(resolve, 0))
   expect(sent[1]).toMatchObject({
     text: 'x'.repeat(5000),
     truncated: true,
@@ -77,6 +78,7 @@ it('cuts page and selection text without splitting an emoji', async () => {
   sent.length = 0
   marked = selected
   listeners.get('mouseup')?.({ isTrusted: true })
+  await new Promise((resolve) => setTimeout(resolve, 0))
 
   expect(sent[0]).toMatchObject({
     text: 'y'.repeat(4999),
