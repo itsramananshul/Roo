@@ -83,6 +83,11 @@ export interface ConversationPanelBrokerDeps {
  */
 const MAX_RECENTLY_UNLIT = 100
 const DEFAULT_STREAM_STALL_MS = 20_000
+/**
+ * A tab closing can close its panel a moment before the tab's own removal is
+ * told; a close is judged only after that had time to arrive.
+ */
+const PANEL_CLOSE_SETTLE_MS = 80
 
 export interface PanelTabInfo {
   id?: number
@@ -115,6 +120,8 @@ export class ConversationPanelBroker {
   private stopped = true
   private reconciliation: Promise<void> = Promise.resolve()
   private readonly closedTabs = new Set<number>()
+  /** Tabs whose panel just closed, with the closes not judged yet. */
+  private readonly closingPanels = new Map<number, number>()
   private readonly failedOpens = new Map<
     string,
     { conversationId: string; url: string }
@@ -207,15 +214,17 @@ export class ConversationPanelBroker {
       if (wasActive) {
         if (showedChat && conversationId) {
           // A panel in front that showed another chat keeps its own chat.
-          if (frontShown && frontShown !== conversationId) {
-            await this.openChatInTab(front.id, frontShown, { tab: front })
-          } else {
-            await this.openChatInTab(front.id, conversationId, { tab: front })
-          }
+          await this.openChatInTab(front.id, frontShown ?? conversationId, {
+            tab: front,
+            tabRemoved: true,
+          })
         }
       } else if (this.localState.open[frontKey]) {
         if (frontShown) {
-          await this.openChatInTab(front.id, frontShown, { tab: front })
+          await this.openChatInTab(front.id, frontShown, {
+            tab: front,
+            tabRemoved: true,
+          })
         } else {
           await this.restoreOpenPanel(front)
         }
@@ -423,6 +432,24 @@ export class ConversationPanelBroker {
         delete this.localState.closed[panelClosedKey(tabId, id)]
       await this.deps.writeLocalState?.(this.localState)
     })
+  }
+
+  /**
+   * The browser said a panel closed. Nothing opens it again by itself from this
+   * moment on, while it is still open whether the user closed it.
+   */
+  async notePanelClosing(tabId: number, windowId?: number): Promise<void> {
+    this.closingPanels.set(tabId, (this.closingPanels.get(tabId) ?? 0) + 1)
+    try {
+      await new Promise((resolve) => setTimeout(resolve, PANEL_CLOSE_SETTLE_MS))
+      await this.notePanelClosed(tabId, windowId)
+    } finally {
+      const left = (this.closingPanels.get(tabId) ?? 1) - 1
+      if (left > 0) this.closingPanels.set(tabId, left)
+      else this.closingPanels.delete(tabId)
+      // An open held back meanwhile gets its turn with the next heartbeat.
+      this.interactiveScanKey = undefined
+    }
   }
 
   /** The panel closed natively: a user's close keeps this tab's chats closed in it. */
@@ -695,6 +722,8 @@ export class ConversationPanelBroker {
     conversationId: string,
     options: {
       tab?: PanelTabInfo | { id: number; windowId: number; url?: string }
+      /** Another tab closing took this panel with it, so its close is no choice. */
+      tabRemoved?: boolean
     } = {},
   ): Promise<void> {
     if (this.localState.closed[panelClosedKey(tabId, conversationId)]) return
@@ -702,6 +731,7 @@ export class ConversationPanelBroker {
     if (!tab || this.isShowingHomeChat(tab) || isExtensionAppUrl(tab.url))
       return
     if (await this.isTabPanelOpen(tabId)) return
+    if (this.closingPanels.has(tabId) && !options.tabRemoved) return
     const key = String(tabId)
     const failed = this.failedOpens.get(key)
     if (

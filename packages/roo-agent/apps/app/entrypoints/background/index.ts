@@ -170,15 +170,10 @@ export default defineBackground(() => {
       .catch(() => undefined)
   })
   chrome.sidePanel.onClosed?.addListener((info) => {
-    const tabId = info.tabId
-    if (tabId === undefined) return
-    // A tab closing can fire this for the active tab a moment before the
-    // tab's own onRemoved; let that land first so it is recognized.
-    setTimeout(() => {
-      void conversationPanelBroker
-        .notePanelClosed(tabId, info.windowId)
-        .catch(() => undefined)
-    }, 80)
+    if (info.tabId === undefined) return
+    void conversationPanelBroker
+      .notePanelClosing(info.tabId, info.windowId)
+      .catch(() => undefined)
   })
 
   Capabilities.initialize().catch(() => null)
