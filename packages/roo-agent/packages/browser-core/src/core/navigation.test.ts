@@ -52,6 +52,17 @@ describe('waitForLoad', () => {
     await expect(waiting).rejects.toThrow()
   })
 
+  it('returns at its return point when a readyState read never answers', async () => {
+    const page = pageSession(['hang'])
+    const started = Date.now()
+    const state = await Promise.race([
+      waitForLoad(page.session, { returnAfterMs: 120 }),
+      Bun.sleep(2_000).then(() => 'still waiting'),
+    ])
+    expect(state).toMatchObject({ complete: false })
+    expect(Date.now() - started).toBeLessThan(1_500)
+  })
+
   it('stops at a dialog instead of hanging on a frozen page', async () => {
     let fire = () => {}
     const started = Date.now()

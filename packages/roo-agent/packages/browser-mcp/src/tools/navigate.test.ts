@@ -59,4 +59,13 @@ describe('navigate tells where the page really is', () => {
       'navigated (url) -> https://a.test/',
     )
   })
+
+  it('does not wait for a snapshot while the page is still loading', async () => {
+    const text = await textOf(
+      { complete: false, readyState: 'unknown' },
+      { url: 'https://a.test/' },
+    )
+    expect(text).toContain('page still loading')
+    expect(text).not.toContain('- main')
+  })
 })

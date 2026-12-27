@@ -428,25 +428,25 @@ function pageHoldResult(
       },
     )
   }
+  const freshTab = `close the tab (tabs action="close" page=${pageId}) and open the address again in a new tab (tabs action="new" url="..."), or go to a different site`
   if (hold.kind === 'busy') {
     const silentS = Math.round(hold.silentMs / 1000)
     const silent = `${toolName}: page ${pageId} has not responded for ${silentS} s: its main thread is busy (a long-running script, a very heavy page, or a load that started before the agent attached), and the browser holds every read of the page until it frees up.`
     return textResult(
       stage === 'readback'
-        ? `${silent} ${READBACK_HELD}: check the page with snapshot, or reload it (navigate action="reload") if it stays stuck.`
-        : `${silent} This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or reload the page (navigate action="reload") if it stays stuck.`,
+        ? `${silent} ${READBACK_HELD}: check the page with snapshot, or ${freshTab}, if it stays stuck.`
+        : `${silent} This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or ${freshTab}, if it stays stuck.`,
       { page: pageId, unresponsive: true, silentMs: hold.silentMs },
     )
   }
   const { navigation } = hold
   const waitedS = Math.round((Date.now() - navigation.startedAt) / 1000)
   const waiting = `${toolName}: page ${pageId} is navigating to ${quotePageText(navigation.url)} and that server has not answered for ${waitedS} s; the browser holds every read of the page until it does`
-  const lookFirst =
-    'check the page with snapshot, which waits for the server, or navigate to another url if the site is down'
+  const lookFirst = `check the page with snapshot, which waits for the server, or ${freshTab}, if the site is down`
   // A click on a form's button is itself what the server is answering: sent
   // again, the form goes out twice.
   const advice = {
-    reading: `${waiting}, so this call returned without finishing. Repeat the call to keep waiting, or navigate elsewhere (navigate action="reload" or another url) if the site is down.`,
+    reading: `${waiting}, so this call returned without finishing. Repeat the call to keep waiting, or ${freshTab}, if the site is down.`,
     acting:
       navigation.startedAt >= startedAt
         ? `${waiting}. The page started going there during this call, so its input was most likely sent and caused it. Do not send this call again, that could do it a second time: ${lookFirst}.`
