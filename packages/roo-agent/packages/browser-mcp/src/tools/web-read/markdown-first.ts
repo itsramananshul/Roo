@@ -86,6 +86,22 @@ export function llmsTxtCandidates(url: URL, levels: number): string[] {
   return out
 }
 
+/** Whether two URLs name the same page, ignoring fragments and trailing slashes. */
+function sameAddress(a: string, b: string): boolean {
+  try {
+    const first = new URL(a)
+    const second = new URL(b)
+    const path = (url: URL) => url.pathname.replace(/\/+$/, '') || '/'
+    return (
+      first.origin === second.origin &&
+      path(first) === path(second) &&
+      first.search === second.search
+    )
+  } catch {
+    return false
+  }
+}
+
 function normalize(url: string): string {
   try {
     const parsed = new URL(url)
@@ -125,7 +141,12 @@ async function probe(
   url: string,
   accept: string,
   outer?: AbortSignal,
-): Promise<{ status: number; contentType: string; text: string } | null> {
+): Promise<{
+  status: number
+  contentType: string
+  text: string
+  finalUrl?: string
+} | null> {
   const signals = [AbortSignal.timeout(MARKDOWN_FIRST_LIMITS.PROBE_TIMEOUT_MS)]
   if (outer) signals.push(outer)
   try {
@@ -143,6 +164,7 @@ async function probe(
       status: response.status,
       contentType: response.headers.get('content-type') ?? '',
       text,
+      ...(response.url && { finalUrl: response.url }),
     }
   } catch {
     return null
@@ -191,8 +213,13 @@ export async function tryMarkdownFirst(
         )
       : Promise.resolve(null),
   ])
+  const stayedOnPage = (
+    requested: string,
+    result: { finalUrl?: string } | null,
+  ) => !result?.finalUrl || sameAddress(requested, result.finalUrl)
   if (
     negotiated &&
+    stayedOnPage(url.href, negotiated) &&
     MARKDOWN_TYPES.test(negotiated.contentType) &&
     useful(negotiated.text) &&
     !looksLikeHtml(negotiated.text)
@@ -207,6 +234,7 @@ export async function tryMarkdownFirst(
   if (
     sibling &&
     siblingResult &&
+    stayedOnPage(sibling, siblingResult) &&
     isMarkdownResponse(siblingResult.contentType, siblingResult.text) &&
     useful(siblingResult.text)
   ) {
@@ -249,6 +277,7 @@ export async function tryMarkdownFirst(
     )
     if (
       linked &&
+      stayedOnPage(link, linked) &&
       isMarkdownResponse(linked.contentType || 'text/markdown', linked.text) &&
       useful(linked.text)
     ) {
