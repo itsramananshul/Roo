@@ -188,6 +188,14 @@ export class BrowserImportService {
         `${browser.name} has no saved passwords here.`,
       )
     }
+    if (
+      !rows.some((row) => row.password_value && row.password_value.length > 0)
+    ) {
+      throw new BrowserImportError(
+        'no-passwords',
+        `${browser.name} has no saved website passwords to import.`,
+      )
+    }
 
     if (this.platform === 'win32' && 'root' in resolved) {
       return this.exportWindowsPasswords(browser, resolved.root, rows)

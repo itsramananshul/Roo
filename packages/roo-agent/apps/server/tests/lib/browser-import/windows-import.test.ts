@@ -186,6 +186,40 @@ describe('BrowserImportService on Windows', () => {
     )
   })
 
+  it('explains App-Bound passwords even with a blank password row', async () => {
+    const { local, service } = setup()
+    const edge = join(local, ...EDGE)
+    writeWindowsLocalState(edge, { Default: 'Personal' })
+    writeChromiumProfile(join(edge, 'Default'), {
+      logins: [
+        {
+          url: 'https://bound.example/',
+          username: 'bob',
+          password: encryptWindows('nope', KEY, 'v20'),
+        },
+        { url: 'https://blank.example/', username: '', password: null },
+      ],
+    })
+    await expect(service.exportPasswords('edge:Default')).rejects.toMatchObject(
+      { code: 'passwords-protected' },
+    )
+  })
+
+  it('says there are no passwords when every row is blank', async () => {
+    const { local, service } = setup()
+    const edge = join(local, ...EDGE)
+    writeWindowsLocalState(edge, { Default: 'Personal' })
+    writeChromiumProfile(join(edge, 'Default'), {
+      logins: [
+        { url: 'https://a.example/', username: 'a', password: null },
+        { url: 'https://b.example/', username: 'b', password: Buffer.alloc(0) },
+      ],
+    })
+    await expect(service.exportPasswords('edge:Default')).rejects.toMatchObject(
+      { code: 'no-passwords' },
+    )
+  })
+
   it('reports a key Windows would not unseal', async () => {
     const { local, service } = setup(null)
     const edge = join(local, ...EDGE)
