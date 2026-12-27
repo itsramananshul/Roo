@@ -29,6 +29,7 @@ import {
   beginChallengeHandoff,
   challengeHandoffOf,
   describeSolverState,
+  markChallengeHandoffAnswered,
   settleChallengeHandoff,
 } from '@roo/browser-mcp/tools/challenge-handoff'
 import {
@@ -269,6 +270,8 @@ export function createAskUserToolFactory(
         let pageId: number | undefined
         let page: AskUserPage | undefined
         // Set when this question made the user the solver of a check.
+        let handedPage: number | undefined
+        let handoff: ReturnType<typeof beginChallengeHandoff> | undefined
         let releaseHandoff: (() => void) | undefined
         if (args.kind === 'takeover' || args.page !== undefined) {
           const resolved = await resolveOwnTakeoverPage(
@@ -286,15 +289,19 @@ export function createAskUserToolFactory(
               // The user is working in the tab (a login, a check): record it
               // so the agent cannot act on, navigate or close it meanwhile.
               const challenge = await probePageChallenge(ctx, pageId)
-              const handedPage = pageId
-              const handoff = beginChallengeHandoff(
+              handedPage = pageId
+              handoff = beginChallengeHandoff(
                 ctx.session,
                 handedPage,
                 challenge ?? { provider: 'takeover' },
               )
               // Only this question's own lock, never a later one.
               releaseHandoff = () => {
-                if (challengeHandoffOf(ctx.session, handedPage) === handoff)
+                if (
+                  handedPage !== undefined &&
+                  handoff &&
+                  challengeHandoffOf(ctx.session, handedPage) === handoff
+                )
                   abandonChallengeHandoff(ctx.session, handedPage)
               }
             }
@@ -310,7 +317,8 @@ export function createAskUserToolFactory(
         }
         // The run can end while no call waits on the question (a client
         // with a call budget is between ask_user_wait calls), so the lock is
-        // released by the broker when the question is withdrawn.
+        // released by the broker when the question is withdrawn. An answer
+        // ends it too, even before the next wait collects it.
         const request = broker.register(
           {
             conversationId: scope.conversationId,
@@ -321,7 +329,17 @@ export function createAskUserToolFactory(
             closeTabs,
           },
           Date.now(),
-          { onWithdrawn: releaseHandoff },
+          {
+            onWithdrawn: releaseHandoff,
+            onAnswered: () => {
+              if (
+                handedPage !== undefined &&
+                handoff &&
+                challengeHandoffOf(ctx.session, handedPage) === handoff
+              )
+                markChallengeHandoffAnswered(ctx.session, handedPage)
+            },
+          },
         )
         return await awaitAnswer(
           broker,
