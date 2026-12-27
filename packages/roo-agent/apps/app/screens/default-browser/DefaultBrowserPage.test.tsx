@@ -27,6 +27,7 @@ let status: Record<string, unknown> | null = {
   method: 'system-prompt',
 }
 let serverUp = true
+let gets = 0
 
 globalThis.fetch = (async (input: string, init?: RequestInit) => {
   const url = new URL(input)
@@ -34,6 +35,7 @@ globalThis.fetch = (async (input: string, init?: RequestInit) => {
     return Response.json({ outcome: 'asked' })
   }
   if (!serverUp) throw new Error('Failed to fetch')
+  gets++
   return Response.json(status)
 }) as unknown as typeof fetch
 
@@ -128,5 +130,48 @@ describe('DefaultBrowserPage', () => {
       text().includes('Safari is your default browser now.'),
     )
     expect(text()).not.toContain('macOS is asking')
+  })
+
+  it('stops saying Checking… after a failed load and recovers by itself', async () => {
+    await unmount()
+    serverUp = false
+    status = null
+    const container = dom.document.createElement('div')
+    dom.document.body.appendChild(container)
+    const root = createRoot(container as unknown as Element)
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    await act(async () =>
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(DefaultBrowserPage),
+        ),
+      ),
+    )
+    unmount = async () => {
+      await act(async () => root.unmount())
+      client.clear()
+      container.remove()
+    }
+    await until('error', () => text().includes('Failed to fetch'))
+    expect(text()).not.toContain('Checking…')
+
+    status = {
+      supported: true,
+      isDefault: false,
+      currentBrowser: 'Safari',
+      method: 'system-prompt',
+    }
+    serverUp = true
+    const before = gets
+    await until(
+      'recovered',
+      () =>
+        gets > before && text().includes('Safari is your default browser now.'),
+      6000,
+    )
   })
 })
