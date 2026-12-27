@@ -4,6 +4,7 @@ import { buildChatRequestBody } from '../messaging/server/buildChatRequestBody'
 
 const storageValues = new Map<string, unknown>()
 const fetchBodies: Array<Record<string, unknown>> = []
+let declinedApps: string[] = []
 const originalFetch = globalThis.fetch
 
 const createRooProvider = () => ({
@@ -78,6 +79,12 @@ mock.module('../personalization/personalizationStorage', () => ({
   },
 }))
 
+mock.module('@/lib/declined-apps/storage', () => ({
+  declinedAppsStorage: {
+    getValue: async () => declinedApps,
+  },
+}))
+
 // Only the refine path still resolves a provider on this side; the scheduled
 // path names an id and lets the server do it.
 const providers: LlmProviderConfig[] = [
@@ -97,6 +104,7 @@ const providers: LlmProviderConfig[] = [
 beforeEach(() => {
   storageValues.clear()
   fetchBodies.length = 0
+  declinedApps = []
   storageValues.set('providers', providers)
   storageValues.set('defaultProviderId', 'anthropic-sonnet')
   globalThis.fetch = mock(async (_url, init) => {
@@ -142,6 +150,15 @@ describe('scheduled provider resolution', () => {
     for (const field of ['apiKey', 'model', 'provider', 'baseUrl']) {
       expect(field in fetchBodies[0]).toBe(false)
     }
+  })
+
+  it('sends the apps the user declined to connect', async () => {
+    declinedApps = ['Gmail']
+    const { getChatServerResponse } = await import('./getChatServerResponse')
+
+    await getChatServerResponse({ message: 'Check mail' })
+
+    expect(fetchBodies[0]?.declinedApps).toEqual(['Gmail'])
   })
 
   // A job created without picking a provider names none, and the server uses

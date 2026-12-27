@@ -1,6 +1,7 @@
 import { chatErrorMessage } from '@roo/shared/schemas/chat-error'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
+import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
 import { personalizationStorage } from '../personalization/personalizationStorage'
@@ -140,6 +141,7 @@ async function requestChat(
   // itself: an unreachable list could not be told apart from an empty one, so
   // a job risked running on the built-in provider with the wrong credentials.
   const personalization = await personalizationStorage.getValue()
+  const declinedApps = await declinedAppsStorage.getValue()
 
   const mcpServers = (await mcpServerStorage.getValue()) ?? []
   const enabledMcpServers = mcpServers
@@ -178,6 +180,7 @@ async function requestChat(
               }
             : undefined,
         userSystemPrompt: `${personalization}\n${scheduleSystemPrompt}`,
+        declinedApps,
         isScheduledTask: true,
       }),
     }),
