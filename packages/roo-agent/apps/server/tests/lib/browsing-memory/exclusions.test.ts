@@ -360,6 +360,19 @@ describe('readWithEvaluate (page probe decisions)', () => {
     ).toEqual({ kind: 'navigated-away' })
   })
 
+  it('gives up on a tab whose evaluate call is blocked by a dialog', async () => {
+    const pending = readWithEvaluate(
+      async () => new Promise(() => {}),
+      'https://example.com/a',
+      25,
+    )
+    const outcome = await Promise.race([
+      pending,
+      new Promise((resolve) => setTimeout(() => resolve('hung'), 200)),
+    ])
+    expect(outcome).toEqual({ kind: 'unavailable' })
+  })
+
   it('reads markdown from the main root when the page has one', async () => {
     const page = fakePage(
       {
