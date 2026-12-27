@@ -109,7 +109,7 @@ async function enableWebMcp(
     // Only an unknown CDP command is permanent. Aborts and transient errors
     // must not hide the page's tools for the rest of the session.
     if (
-      /wasn't found|not found|does not exist|not supported|unknown method/i.test(
+      /(?:WebMCP(?:\.[\w-]+)?['"]?\s+(?:wasn't found|was not found|not found|does not exist|not supported)|method['"]?\s+(?:wasn't found|was not found|not found|does not exist|not supported)|unknown method|no such method)/i.test(
         message,
       )
     ) {
