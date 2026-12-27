@@ -292,6 +292,8 @@ describe('the access mode of a chat', () => {
     const old = await openChat(A)
     expect(old.session().accessMode).toBe('manual')
     const other = await mountSession()
+    // The tab remembers the chat it showed; start a fresh one for the pick.
+    await other.run((s) => s.resetConversation())
     await other.run((s) => s.setAccessMode('auto'))
     await other.run((s) => s.setAccessMode('full'))
     await old.settle()
@@ -427,6 +429,10 @@ describe('the access mode of a chat', () => {
 
     it('sends a message that had to wait in the mode shown', async () => {
       await (await pickedAndBack('manual')).unmount()
+      // A reopened panel remembers its last chat; clear it to start a new one.
+      await chrome.storage.session.remove(
+        'roo.side_panel.conversation_selections',
+      )
       connected.loading = true
       const panel = await mountSession()
       await panel.run((s) => s.sendMessage({ text: 'hello' }))
