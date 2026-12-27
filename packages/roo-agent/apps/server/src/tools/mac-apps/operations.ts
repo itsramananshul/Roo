@@ -745,6 +745,7 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       path: target.path,
       role: target.role,
       title: target.label,
+      ...(target.frame && { frame: target.frame }),
     },
     op,
     ...(op === 'set_value' && { value: args.text }),

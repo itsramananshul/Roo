@@ -860,6 +860,7 @@ describe('runMacApps refusals', () => {
       path: [3, 2],
       role: 'AXButton',
       title: 'Delete',
+      frame: { x: 220, y: 240, w: 80, h: 20 },
     })
   })
 

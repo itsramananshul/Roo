@@ -46,6 +46,49 @@ const withDelete = (title: string) =>
   )
 const clickArchive = act('click', 'Mail', [0], 'AXButton', 'Archive')
 
+describe('acting on a ref with the same-title window moved to front', () => {
+  it('reports the old ref as stale instead of acting in the other window', () => {
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element(
+          'AXWindow',
+          'Untitled',
+          [0, 0, 500, 400],
+          [element('AXButton', 'Send', [100, 100, 40, 20])],
+        ),
+        element(
+          'AXWindow',
+          'Untitled',
+          [500, 0, 500, 400],
+          [element('AXButton', 'Send', [600, 100, 40, 20])],
+        ),
+      ],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'press',
+      target: {
+        pid: 1,
+        root: { kind: 'window', index: 0, title: 'Untitled' },
+        path: [0],
+        role: 'AXButton',
+        title: 'Send',
+        frame: { x: 100, y: 100, w: 40, h: 20 },
+      },
+    }
+    expect(mac.run(target)).toMatchObject({ did: 'AXPress' })
+    app.windows = [
+      app.windows[1] as (typeof app.windows)[number],
+      app.windows[0] as (typeof app.windows)[number],
+    ]
+    expect(mac.run(target)).toMatchObject({ error: 'stale' })
+    expect(mac.log).toEqual(['AXPress Send'])
+  })
+})
+
 describe('matching a window to its screenshot id', () => {
   it('uses the window name when two windows share the same bounds', () => {
     const budget = element('AXWindow', 'Budget', [0, 0, 500, 400])
