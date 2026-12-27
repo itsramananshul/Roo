@@ -77,6 +77,7 @@ import {
   type AgentSession,
   type SessionStore,
   sessionModelConfig,
+  sessionPromptConfig,
 } from '../../agent/session-store'
 import {
   asUnanswered,
@@ -2756,11 +2757,13 @@ export class ChatService {
     // notices below must read from this snapshot, not from the (possibly
     // rebuilt) session.
     const requestAccessMode = agentConfig.accessMode ?? 'full'
+    const promptConfig = sessionPromptConfig(agentConfig)
     const prior = session && {
       mcpServerKey: session.mcpServerKey,
       workingDir: session.workingDir,
       accessMode: session.accessMode,
       modelConfig: session.modelConfig,
+      promptConfig: session.promptConfig,
     }
 
     const mcpChanged = !!prior && prior.mcpServerKey !== mcpServerKey
@@ -2770,6 +2773,10 @@ export class ChatService {
     const modelConfigChanged =
       !!prior &&
       !isDeepStrictEqual(prior.modelConfig, sessionModelConfig(agentConfig))
+    const promptConfigChanged =
+      !!prior &&
+      (prior.promptConfig === undefined ||
+        !isDeepStrictEqual(prior.promptConfig, promptConfig))
 
     // An agent reads the tools of a custom MCP server once, when it is built,
     // so one that did not connect then is looked for again on each message.
@@ -2796,6 +2803,7 @@ export class ChatService {
         workspaceChanged ||
         accessModeChanged ||
         modelConfigChanged ||
+        promptConfigChanged ||
         connectableMcpServers.length > 0)
     ) {
       logger.info('Rebuilding session for mid-conversation input changes', {
@@ -2804,6 +2812,7 @@ export class ChatService {
         workspaceChanged,
         accessModeChanged,
         modelConfigChanged,
+        promptConfigChanged,
         connectableMcpServerCount: connectableMcpServers.length,
       })
       session = await this.rebuildSession(
@@ -2865,6 +2874,7 @@ export class ChatService {
         workingDir: request.userWorkingDir,
         accessMode: requestAccessMode,
         modelConfig: sessionModelConfig(agentConfig),
+        promptConfig,
         outputFileAccess,
       }
       if (savedHistory.length > 0) {
@@ -4895,6 +4905,7 @@ export class ChatService {
       workingDir: request.userWorkingDir,
       accessMode: agentConfig.accessMode ?? 'full',
       modelConfig: sessionModelConfig(agentConfig),
+      promptConfig: sessionPromptConfig(agentConfig),
       outputFileAccess,
     }
     newSession.agent.messages = previousMessages

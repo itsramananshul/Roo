@@ -151,10 +151,12 @@ function openChat(history: UIMessage[] = []) {
   })
   cleanups.push(() => server.stop(true))
 
+  const configs: ResolvedAgentConfig[] = []
   const create = spyOn(aiSdkAgentModule.AiSdkAgent, 'create')
   cleanups.push(() => create.mockRestore())
   create.mockImplementation(async ({ resolvedConfig }) => {
     const config = resolvedConfig as ResolvedAgentConfig
+    configs.push(config)
     const generic = dynamicTool({
       inputSchema: jsonSchema({ type: 'object' }),
       execute: async () => ({ content: [] }),
@@ -236,6 +238,7 @@ function openChat(history: UIMessage[] = []) {
   })
   return {
     bodies,
+    configs,
     saved: () => saved,
     session: () => sessions.get(conversationId) as AgentSession,
     send: async (message: string, change: Record<string, unknown> = {}) => {
@@ -432,5 +435,49 @@ describe.skipIf(!isolated)('changing the model of an open chat', () => {
 
     expect(reply).not.toContain('errorText')
     expect(JSON.stringify(reopened.bodies[0])).toContain('an answer')
+  })
+
+  it('refreshes origin, personal instructions and declined apps on an open chat', async () => {
+    const chat = openChat()
+    await chat.send('hello', {
+      origin: 'sidepanel',
+      userSystemPrompt: 'Always answer in French.',
+      declinedApps: [],
+    })
+    expect(chat.configs).toHaveLength(1)
+    expect(chat.configs[0]).toMatchObject({
+      origin: 'sidepanel',
+      userSystemPrompt: 'Always answer in French.',
+      declinedApps: [],
+    })
+
+    await chat.send('next', {
+      origin: 'newtab',
+      userSystemPrompt: 'Always answer in German.',
+      declinedApps: ['Gmail'],
+    })
+    expect(chat.configs).toHaveLength(2)
+    expect(chat.configs[1]).toMatchObject({
+      origin: 'newtab',
+      userSystemPrompt: 'Always answer in German.',
+      declinedApps: ['Gmail'],
+    })
+    expect(chat.configs[1]?.userSystemPrompt).not.toBe(
+      'Always answer in French.',
+    )
+
+    await chat.send('back', {
+      origin: 'sidepanel',
+      userSystemPrompt: 'Always answer in German.',
+      declinedApps: ['Gmail'],
+    })
+    expect(chat.configs).toHaveLength(3)
+    expect(chat.configs[2]).toMatchObject({
+      origin: 'sidepanel',
+      userSystemPrompt: 'Always answer in German.',
+      declinedApps: ['Gmail'],
+    })
+    const saved = chat.saved()
+    expect(saved.length).toBeGreaterThan(4)
   })
 })

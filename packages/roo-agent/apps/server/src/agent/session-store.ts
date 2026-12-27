@@ -54,6 +54,26 @@ export function sessionModelConfig(
   }
 }
 
+/** The prompt inputs fixed into an agent when its instructions are built. */
+export interface SessionPromptConfig {
+  origin: 'sidepanel' | 'newtab'
+  userSystemPrompt: string
+  declinedApps: string[]
+}
+
+export function sessionPromptConfig(
+  config: Pick<
+    ResolvedAgentConfig,
+    'origin' | 'userSystemPrompt' | 'declinedApps'
+  >,
+): SessionPromptConfig {
+  return {
+    origin: config.origin === 'newtab' ? 'newtab' : 'sidepanel',
+    userSystemPrompt: config.userSystemPrompt ?? '',
+    declinedApps: [...(config.declinedApps ?? [])],
+  }
+}
+
 export interface AgentSession {
   agent: AiSdkAgent
   /** Revoked with the session so the token cannot open another MCP transport. */
@@ -80,6 +100,12 @@ export interface AgentSession {
    * rebuild. Holds credentials: compare it, never log it.
    */
   modelConfig: SessionModelConfig
+  /**
+   * Origin, personal instructions and declined apps the system prompt was
+   * built with. They are fixed into the instructions, so a change needs a
+   * rebuild or the open chat keeps its first prompt.
+   */
+  promptConfig: SessionPromptConfig
   /**
    * Replies written over the current model connection. Any other reply is
    * replayed without that connection's ids (see plainEarlierReplies).
