@@ -226,6 +226,47 @@ describe('sanitizeMessagesForToolset', () => {
     expect(result[0].parts).toHaveLength(3)
   })
 
+  it('replaces a removed dynamic tool picture with a note', async () => {
+    const base64 = 'A'.repeat(1000)
+    const history: UIMessage[] = [
+      makeUserMessage('take a screenshot'),
+      makeAssistantMessage([
+        { type: 'step-start' },
+        {
+          type: 'dynamic-tool',
+          toolName: 'my_camera',
+          toolCallId: 'call_camera',
+          state: 'output-available',
+          input: {},
+          output: {
+            content: [
+              { type: 'text', text: 'Saved' },
+              { type: 'image', data: base64, mimeType: 'image/png' },
+            ],
+          },
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const result = sanitizeMessagesForToolset(
+      history,
+      new Set(['navigate_page']),
+    )
+    expect(JSON.stringify(result)).not.toContain(base64)
+    expect(JSON.stringify(result)).toContain('Saved')
+    expect(JSON.stringify(result)).toContain('no longer available')
+
+    const model = await convertToModelMessages(result)
+    expect(JSON.stringify(model)).not.toContain(base64)
+    expect(JSON.stringify(model)).toContain('no longer available')
+
+    expect(
+      JSON.stringify(
+        sanitizeMessagesForToolset(history, new Set(['my_camera'])),
+      ),
+    ).toContain(base64)
+  })
+
   it('returns same message references when no filtering needed', () => {
     const messages: UIMessage[] = [
       makeUserMessage('Hello'),
