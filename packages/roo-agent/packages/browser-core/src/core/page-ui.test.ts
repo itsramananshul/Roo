@@ -114,6 +114,42 @@ describe('PageUiTracker', () => {
     expect(tracker.pendingFileChooser(3)).toBeUndefined()
   })
 
+  it('drops a waiting file chooser when the page navigates', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(3, 'S3', 'T3')
+    const chooser = {
+      frameId: 'T3',
+      mode: 'selectSingle',
+      backendNodeId: 9,
+    }
+    cdp.emitSession('Page.fileChooserOpened', chooser, 'S3')
+    expect(tracker.pendingFileChooser(3)).toBeDefined()
+    cdp.emitSession(
+      'Page.frameStartedNavigating',
+      {
+        frameId: 'T3',
+        url: 'https://other.test/',
+        navigationType: 'sameDocument',
+      },
+      'S3',
+    )
+    expect(tracker.pendingFileChooser(3)).toBeDefined()
+    cdp.emitSession(
+      'Page.frameStartedNavigating',
+      {
+        frameId: 'T3',
+        url: 'https://other.test/',
+        navigationType: 'differentDocument',
+      },
+      'S3',
+    )
+    expect(tracker.pendingFileChooser(3)).toBeUndefined()
+    cdp.emitSession('Page.fileChooserOpened', chooser, 'S3')
+    cdp.emitSession('Page.frameNavigated', { frame: { id: 'T3' } }, 'S3')
+    expect(tracker.pendingFileChooser(3)).toBeUndefined()
+  })
+
   it('pairs window.open with the created target and keeps a cursor', () => {
     const cdp = fakeConnection()
     const tracker = new PageUiTracker(cdp.connection)
