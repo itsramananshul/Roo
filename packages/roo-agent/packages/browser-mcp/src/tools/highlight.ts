@@ -233,6 +233,7 @@ async function elementSpec(
   }).catch(() => undefined)
   const objectId = resolved?.object?.objectId
   if (objectId && (!inFrame || (await canFollow(pageSession, objectId)))) {
+    if (!(await isRendered(pageSession, objectId))) return undefined
     out.elementArgs.push({ objectId })
     return { arg: out.elementArgs.length - 1, label }
   }
@@ -242,6 +243,20 @@ async function elementSpec(
   if (!quad) return undefined
   const { x, y, width, height } = boxFromQuad(quad, undefined)
   return { arg: null, x, y, width, height, label }
+}
+
+/** Whether the element still has a box on the page, rather than being hidden. */
+async function isRendered(
+  pageSession: ProtocolApi,
+  objectId: string,
+): Promise<boolean> {
+  const found = await pageSession.Runtime.callFunctionOn({
+    functionDeclaration:
+      'function(){var r=this.getBoundingClientRect();return r.width>0&&r.height>0&&this.getClientRects().length>0}',
+    objectId,
+    returnByValue: true,
+  }).catch(() => undefined)
+  return found?.result?.value !== false
 }
 
 /** Whether the overlay can work out where an element inside a frame is on the page. */

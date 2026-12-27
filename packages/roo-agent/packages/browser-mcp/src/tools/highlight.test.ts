@@ -110,7 +110,10 @@ describe('highlight tool', () => {
     )
     expect(scrolls).toHaveLength(1)
     const draw = calls.find(
-      ([name]) => name === 'Runtime.callFunctionOn',
+      ([name, value]) =>
+        name === 'Runtime.callFunctionOn' &&
+        (value as { functionDeclaration: string }).functionDeclaration ===
+          OVERLAY_FN,
     )?.[1] as {
       executionContextId: number
       functionDeclaration: string
@@ -157,6 +160,27 @@ describe('highlight tool', () => {
       { arg: null, x: 15, y: 120, width: 30, height: 40, label: 'Chart' },
       { arg: 0, label: 'Checkout' },
     ])
+  })
+
+  it('reports a hidden element as skipped and draws nothing for it', async () => {
+    const { browser, calls } = fakeBrowser({ rendered: false })
+    const result = await executeTool(
+      highlight,
+      { page: 1, targets: [{ ref: 'e1', label: 'Export file' }] },
+      { session: browser },
+    )
+    expect(result.isError).toBe(true)
+    expect(String((result.content[0] as { text: string }).text)).toContain(
+      'e1 (not rendered)',
+    )
+    expect(
+      calls.some(
+        ([name, value]) =>
+          name === 'Runtime.callFunctionOn' &&
+          (value as { functionDeclaration: string }).functionDeclaration ===
+            OVERLAY_FN,
+      ),
+    ).toBe(false)
   })
 
   it('skips refs inside cross-site frames', async () => {
