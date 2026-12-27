@@ -1,10 +1,11 @@
 import { isUtf8 } from 'node:buffer'
+import { open } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { decodeText } from '@roo/browser-mcp/documents/text'
 import { wrapUntrusted } from '@roo/browser-mcp/tools/trust-boundary'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
-import { readWithoutLinks, statWithoutLinks } from './no-links'
+import { readWithoutLinks, statWithoutLinks, withoutLinks } from './no-links'
 import {
   type FilesystemToolResult,
   IMAGE_EXTENSIONS,
@@ -140,6 +141,142 @@ function formatReadResult(args: {
 const NOT_UTF8_NOTE =
   '\n\n(This file is not UTF-8 text, so filesystem_edit cannot change it.)'
 
+/** Larger files are streamed so a huge log never has to fit in memory. */
+const STREAM_READ_THRESHOLD = 8 * 1024 * 1024
+const READ_CHUNK_BYTES = 1024 * 1024
+
+interface StreamedText {
+  selected: string[]
+  totalLines: number
+  wrapped: boolean
+}
+
+/**
+ * Reads the lines from `startIdx` on from a large UTF-8 file without loading
+ * it whole. Returns null when the bytes are not UTF-8 text.
+ */
+async function streamUtf8Lines(
+  path: string,
+  startIdx: number,
+  limit: number | undefined,
+): Promise<StreamedText | null> {
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+  const handle = await open(path, withoutLinks('r'))
+  const maxSelected = limit ?? MAX_READ_LINES
+  const selected: string[] = []
+  let totalLines = 0
+  let wrapped = false
+  let pending = ''
+  let lineWrapped = false
+
+  const emitPiece = (piece: string) => {
+    if (totalLines >= startIdx && selected.length < maxSelected) {
+      selected.push(piece)
+    }
+    totalLines++
+  }
+  const finishLine = () => {
+    if (!lineWrapped || pending.length > 0) emitPiece(pending)
+    pending = ''
+    lineWrapped = false
+  }
+  const feed = (text: string) => {
+    let from = 0
+    while (from < text.length) {
+      const nl = text.indexOf('\n', from)
+      pending += nl === -1 ? text.slice(from) : text.slice(from, nl)
+      while (pending.length > MAX_WRAPPED_LINE_CHARS) {
+        let end = MAX_WRAPPED_LINE_CHARS
+        const high = pending.charCodeAt(end - 1)
+        const low = pending.charCodeAt(end)
+        if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff)
+          end += 1
+        emitPiece(pending.slice(0, end))
+        pending = pending.slice(end)
+        lineWrapped = true
+        wrapped = true
+      }
+      if (nl === -1) return
+      finishLine()
+      from = nl + 1
+    }
+  }
+
+  try {
+    const buffer = new Uint8Array(READ_CHUNK_BYTES)
+    for (;;) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, null)
+      if (bytesRead === 0) break
+      try {
+        feed(decoder.decode(buffer.subarray(0, bytesRead), { stream: true }))
+      } catch {
+        return null
+      }
+    }
+    try {
+      feed(decoder.decode())
+    } catch {
+      return null
+    }
+    finishLine()
+    return { selected, totalLines, wrapped }
+  } finally {
+    await handle.close()
+  }
+}
+
+function finishTextRead(args: {
+  selected: string[]
+  startIdx: number
+  totalLines: number
+  limit?: number
+  wrapped: boolean
+  utf8: boolean
+  noWorkspace: boolean
+  path: string
+}): FilesystemToolResult {
+  let selected = args.selected
+  validateSelectedRange(selected, args.startIdx)
+  let cutByChars = false
+  if (selected.length > 0) {
+    const width = String(args.startIdx + selected.length).length
+    const budget = MAX_READ_CHARS - 200
+    let used = 0
+    let kept = 0
+    for (const line of selected) {
+      const cost = width + 3 + line.length + 1
+      if (kept > 0 && used + cost > budget) {
+        cutByChars = true
+        break
+      }
+      used += cost
+      kept++
+    }
+    if (kept < selected.length) {
+      selected = selected.slice(0, kept)
+      cutByChars = true
+    }
+  }
+  const result = formatReadResult({
+    selected,
+    startIdx: args.startIdx,
+    totalLines: args.totalLines,
+    limit: args.limit,
+    ...(cutByChars && { cutByChars }),
+  })
+  const wrapNote = args.wrapped ? WRAPPED_LINE_NOTE : ''
+  if (args.noWorkspace) {
+    return {
+      ...result,
+      text: wrapUntrusted(result.text + wrapNote, args.path),
+    }
+  }
+  return {
+    ...result,
+    text: result.text + wrapNote + (args.utf8 ? '' : NOT_UTF8_NOTE),
+  }
+}
+
 const NO_WORKSPACE_READ_ERROR =
   'No workspace selected. filesystem_read can only read Roo-generated tool output files by absolute path.'
 
@@ -259,6 +396,41 @@ export function createReadTool(
           return createImageResult(params.path, ext, buffer)
         }
 
+        if (params.limit === undefined || params.limit <= MAX_READ_LINES) {
+          const info = await statWithoutLinks(resolved)
+          if (info.size > STREAM_READ_THRESHOLD) {
+            const startIdx = getStartIndex(params.offset)
+            const streamed = await streamUtf8Lines(
+              resolved,
+              startIdx,
+              params.limit,
+            )
+            if (streamed) {
+              if (startIdx >= streamed.totalLines) {
+                return {
+                  text: `File has ${streamed.totalLines} lines. Offset ${params.offset} is beyond end of file.`,
+                }
+              }
+              const remaining = streamed.totalLines - startIdx
+              if (params.limit === undefined && remaining > MAX_READ_LINES) {
+                throw new Error(
+                  `Requested lines ${startIdx + 1}-${streamed.totalLines} exceed the ${MAX_READ_LINES}-line limit for filesystem_read. Retry with offset and limit=${MAX_READ_LINES} or smaller.`,
+                )
+              }
+              return finishTextRead({
+                selected: streamed.selected,
+                startIdx,
+                totalLines: streamed.totalLines,
+                limit: params.limit,
+                wrapped: streamed.wrapped,
+                utf8: true,
+                noWorkspace: !cwd,
+                path: params.path,
+              })
+            }
+          }
+        }
+
         const bytes = await readWithoutLinks(resolved)
         const utf8 = isUtf8(bytes)
         const content = utf8 ? bytes.toString('utf-8') : decodeText(bytes)
@@ -273,44 +445,17 @@ export function createReadTool(
           }
         }
 
-        let selected = getSelectedLines(allLines, startIdx, params.limit)
-        validateSelectedRange(selected, startIdx)
-        let cutByChars = false
-        if (selected.length > 0) {
-          const width = String(startIdx + selected.length).length
-          const budget = MAX_READ_CHARS - 200
-          let used = 0
-          let kept = 0
-          for (const line of selected) {
-            const cost = width + 3 + line.length + 1
-            if (kept > 0 && used + cost > budget) {
-              cutByChars = true
-              break
-            }
-            used += cost
-            kept++
-          }
-          if (kept < selected.length) {
-            selected = selected.slice(0, kept)
-            cutByChars = true
-          }
-        }
-        const result = formatReadResult({
+        const selected = getSelectedLines(allLines, startIdx, params.limit)
+        return finishTextRead({
           selected,
           startIdx,
           totalLines,
           limit: params.limit,
-          ...(cutByChars && { cutByChars }),
+          wrapped: wrapped.wrapped,
+          utf8,
+          noWorkspace: !cwd,
+          path: params.path,
         })
-        const wrapNote = wrapped.wrapped ? WRAPPED_LINE_NOTE : ''
-        if (!cwd) {
-          return {
-            ...result,
-            text: wrapUntrusted(result.text + wrapNote, params.path),
-          }
-        }
-        const text = result.text + wrapNote + (utf8 ? '' : NOT_UTF8_NOTE)
-        return { ...result, text }
       }),
     toModelOutput,
   })
