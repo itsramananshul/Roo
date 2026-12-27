@@ -553,6 +553,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
   }
 
+  /** Rows an ARIA grid was read from. */
+  const gridRows = new Set<Element>()
+
   const extractAriaGrid = (
     grid: Element,
     index: number,
@@ -588,7 +591,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       Number.isInteger(rowCount) && rowCount > 0
         ? rowCount - header.length
         : undefined
-    return finishTable(
+    const dataset = finishTable(
       name,
       `[role=${grid.getAttribute('role')}] #${index + 1}`,
       header.map(read),
@@ -596,28 +599,36 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       body.map(({ row }) => row),
       pageRowCount,
     )
+    if (dataset) {
+      for (const { row } of [...headerRows, ...bodyRows]) gridRows.add(row)
+    }
+    return dataset
+  }
+
+  /** Whether all that a table shows was read as rows of the grid around it. */
+  const isReadAsGrid = (table: Element): boolean => {
+    const own = Array.from(table.children)
+      .flatMap((child) =>
+        child.tagName === 'TR' ? [child] : Array.from(child.children),
+      )
+      .filter((row) => row.tagName === 'TR' && squash(row.textContent))
+    return own.length > 0 && own.every((row) => gridRows.has(row))
   }
 
   const tables = (maxTables: number): ExtractPageResult => {
     const datasets: ExtractedDataset[] = []
-    const ariaGridSelector = '[role="grid"],[role="table"],[role="treegrid"]'
     const ariaGrids = Array.from(
-      document.querySelectorAll(ariaGridSelector),
+      document.querySelectorAll(
+        '[role="grid"],[role="table"],[role="treegrid"]',
+      ),
     ).filter((element) => element.tagName !== 'TABLE')
-    const gridWithData = new Set<Element>()
     const gridDatasets: ExtractedDataset[] = []
     ariaGrids.forEach((grid, index) => {
       const dataset = extractAriaGrid(grid, index)
-      if (dataset) {
-        gridWithData.add(grid)
-        gridDatasets.push(dataset)
-      }
+      if (dataset) gridDatasets.push(dataset)
     })
     const htmlTables = Array.from(document.querySelectorAll('table')).filter(
-      (table) => {
-        const grid = table.closest(ariaGridSelector)
-        return !grid || grid === table || !gridWithData.has(grid)
-      },
+      (table) => !isReadAsGrid(table),
     )
     htmlTables.forEach((table, index) => {
       const dataset = extractHtmlTable(table, index)
