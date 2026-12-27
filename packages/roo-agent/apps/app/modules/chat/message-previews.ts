@@ -60,7 +60,7 @@ const BACKTICK_PATH = new RegExp(
   'gi',
 )
 const BARE_PATH = new RegExp(
-  `(?:^|[\\s(\\[<"'])((?:(?:file://)?/|[a-z]:[\\\\/])[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?]|\\.(?:\\s|$))`,
+  `(?:^|[\\s(\\[<"'*])((?:(?:file://)?/|[a-z]:[\\\\/])[^\\s\`"'()<>\\[\\]]*?\\.(?:${EXTENSION_GROUP}))(?=$|[\\s)\\]>"'\`,;:!?*]|\\.(?:\\s|$))`,
   'gim',
 )
 // A target in angle brackets may contain spaces and parentheses.
