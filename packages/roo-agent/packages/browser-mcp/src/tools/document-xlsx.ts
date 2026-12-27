@@ -12,7 +12,13 @@ import { buildXlsx, type CellValue, sanitizeSheetNames, toCsv } from './tabular'
 const MAX_SHEETS = 50
 const MAX_ROWS = 100_000
 
-const cellInput = z.union([z.string(), z.number(), z.boolean(), z.null()])
+const cellNumber = z
+  .number()
+  .refine(
+    (value) => !Number.isInteger(value) || Number.isSafeInteger(value),
+    'Whole numbers beyond 9007199254740991 lose precision; send long IDs as text.',
+  )
+const cellInput = z.union([z.string(), cellNumber, z.boolean(), z.null()])
 const formulaInput = z.object({ formula: z.string().min(1) }).strict()
 
 const sheetInput = z
@@ -26,7 +32,7 @@ const sheetInput = z
       .array(z.array(z.union([cellInput, formulaInput])))
       .max(MAX_ROWS)
       .describe(
-        'Data rows. Numbers and booleans stay typed; strings are always plain text. Write a formula as {"formula": "SUM(B2:B9)"}, never with text copied from a page.',
+        'Data rows. Numbers and booleans stay typed; strings are always plain text. Send long IDs as text: whole numbers beyond 9007199254740991 are refused. Write a formula as {"formula": "SUM(B2:B9)"}, never with text copied from a page.',
       ),
     widths: z
       .array(z.number().positive().max(255))

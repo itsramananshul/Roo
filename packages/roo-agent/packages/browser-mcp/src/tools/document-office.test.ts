@@ -542,6 +542,24 @@ describe('document_xlsx and document_csv', () => {
     )
   })
 
+  it('refuses whole numbers that would lose digits, asking for text', async () => {
+    const big = JSON.parse('9007199254740993')
+    for (const [tool, args] of [
+      [document_csv, { filename: 'ids', rows: [[big]] }],
+      [document_xlsx, { sheets: [{ name: 'S', rows: [[big]] }] }],
+    ] as const) {
+      const result = await executeTool(tool, args, { session })
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain('send long IDs as text')
+    }
+    const csv = await executeTool(
+      document_csv,
+      { filename: 'safe-ids', rows: [[9007199254740991]] },
+      { session },
+    )
+    expect(readFileSync(pathOf(csv), 'utf8')).toBe('9007199254740991\r\n')
+  })
+
   it('does not write a blank CSV line for an empty header list', async () => {
     const result = await executeTool(
       document_csv,
