@@ -8,9 +8,17 @@ import {
   XIcon,
 } from 'lucide-react'
 import type { ComponentProps, HTMLAttributes, ReactElement } from 'react'
-import { createContext, memo, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  memo,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react'
 import type { BundledTheme } from 'shiki'
 import { defaultRemarkPlugins, Streamdown } from 'streamdown'
+import { MarkdownLink } from '@/components/ai-elements/markdown-link'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup, ButtonGroupText } from '@/components/ui/button-group'
 import {
@@ -361,46 +369,56 @@ const LINE_BREAK_REMARK_PLUGINS = [
 /**
  * @public
  */
+const DEFAULT_MARKDOWN_COMPONENTS = { a: MarkdownLink }
+
 export const MessageResponse = memo(
   ({
     className,
     isStreaming = false,
     preserveLineBreaks = false,
     remarkPlugins,
+    components,
     ...props
-  }: MessageResponseProps) => (
-    <Streamdown
-      className={cn(
-        'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
-        // The user's bubble is narrower than the panel.
-        'group-[.is-user]:[&_[data-streamdown="code-block"]]:w-full! group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:w-full!',
-        // The bubble's wrap-anywhere would squeeze a table's columns and its Copy
-        // and Download menus to one letter per line.
-        'group-[.is-user]:[&_[data-streamdown="table-wrapper"]_*]:wrap-break-word group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:overflow-visible',
-        // Numbers of a list stay inside the bubble.
-        'group-[.is-user]:[&_[data-streamdown="ordered-list"]]:list-inside',
-        // Links, quotes and code labels take the colour of the text around them;
-        // parts that bring their own background keep the normal text colour.
-        'group-[.is-user]:[&_[data-streamdown="blockquote"]]:text-inherit group-[.is-user]:[&_[data-streamdown="code-block-header"]]:text-inherit group-[.is-user]:[&_[data-streamdown="link"]]:text-inherit',
-        'group-[.is-user]:[&_[data-streamdown="code-block"]]:text-foreground group-[.is-user]:[&_[data-streamdown="inline-code"]]:text-foreground group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:text-foreground',
-        className,
-      )}
-      shikiTheme={themes}
-      rehypePlugins={SAFE_REHYPE_PLUGINS}
-      // A finished reply is complete Markdown: repairing it as if it were cut
-      // off mangles ranges like `[0, 10)`, URLs with brackets and `_ids`.
-      mode={isStreaming ? 'streaming' : 'static'}
-      parseIncompleteMarkdown={isStreaming}
-      remarkPlugins={
-        preserveLineBreaks
-          ? remarkPlugins
-            ? [...remarkPlugins, remarkSoftLineBreaks]
-            : LINE_BREAK_REMARK_PLUGINS
-          : remarkPlugins
-      }
-      {...props}
-    />
-  ),
+  }: MessageResponseProps) => {
+    const markdownComponents = useMemo(
+      () => ({ ...DEFAULT_MARKDOWN_COMPONENTS, ...components }),
+      [components],
+    )
+    return (
+      <Streamdown
+        className={cn(
+          'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
+          // The user's bubble is narrower than the panel.
+          'group-[.is-user]:[&_[data-streamdown="code-block"]]:w-full! group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:w-full!',
+          // The bubble's wrap-anywhere would squeeze a table's columns and its Copy
+          // and Download menus to one letter per line.
+          'group-[.is-user]:[&_[data-streamdown="table-wrapper"]_*]:wrap-break-word group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:overflow-visible',
+          // Numbers of a list stay inside the bubble.
+          'group-[.is-user]:[&_[data-streamdown="ordered-list"]]:list-inside',
+          // Links, quotes and code labels take the colour of the text around them;
+          // parts that bring their own background keep the normal text colour.
+          'group-[.is-user]:[&_[data-streamdown="blockquote"]]:text-inherit group-[.is-user]:[&_[data-streamdown="code-block-header"]]:text-inherit group-[.is-user]:[&_[data-streamdown="link"]]:text-inherit',
+          'group-[.is-user]:[&_[data-streamdown="code-block"]]:text-foreground group-[.is-user]:[&_[data-streamdown="inline-code"]]:text-foreground group-[.is-user]:[&_[data-streamdown="table-wrapper"]]:text-foreground',
+          className,
+        )}
+        shikiTheme={themes}
+        rehypePlugins={SAFE_REHYPE_PLUGINS}
+        // A finished reply is complete Markdown: repairing it as if it were cut
+        // off mangles ranges like `[0, 10)`, URLs with brackets and `_ids`.
+        mode={isStreaming ? 'streaming' : 'static'}
+        parseIncompleteMarkdown={isStreaming}
+        remarkPlugins={
+          preserveLineBreaks
+            ? remarkPlugins
+              ? [...remarkPlugins, remarkSoftLineBreaks]
+              : LINE_BREAK_REMARK_PLUGINS
+            : remarkPlugins
+        }
+        components={markdownComponents}
+        {...props}
+      />
+    )
+  },
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     prevProps.isStreaming === nextProps.isStreaming &&

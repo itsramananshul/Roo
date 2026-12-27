@@ -81,6 +81,25 @@ describe('text in angle brackets', () => {
   })
 })
 
+describe('links within the reply', () => {
+  it('keeps footnote links as anchors to the footnote', () => {
+    const footnote = reply(
+      'Water boils[^1].\n\nMore text.\n\n[^1]: Physics handbook, page 3.',
+    )
+    expect(footnote).toContain('href="#user-content-fn-1"')
+    expect(footnote).toContain('id="user-content-fn-1"')
+    expect(footnote).toContain('href="#user-content-fnref-1"')
+    expect(footnote).not.toContain('<button')
+  })
+
+  it('gives headings an id that a link in the reply can reach', () => {
+    const html = reply('## My heading\n\n[go](#my-heading)')
+    expect(html).toContain('id="my-heading"')
+    expect(html).toContain('href="#my-heading"')
+    expect(html).not.toContain('<button')
+  })
+})
+
 describe('finished text', () => {
   it.each([
     'The range is [0, 10) and it excludes 10',
