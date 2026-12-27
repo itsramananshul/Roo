@@ -426,6 +426,8 @@ describe('document_xlsx formula compatibility', () => {
         sheets: [
           { name: 'Income/Expenses', rows: [[5]] },
           { name: 'Quarterly revenue by region and team', rows: [[7]] },
+          { name: 'Data', rows: [[9]] },
+          { name: 'SalesData', rows: [[1]] },
           {
             name: 'Sum',
             rows: [
@@ -433,6 +435,13 @@ describe('document_xlsx formula compatibility', () => {
               [
                 {
                   formula: "'Quarterly revenue by region and team'!A1",
+                },
+              ],
+              [{ formula: "SUM('Income/Expenses:Data'!A1)" }],
+              [{ formula: 'SalesData!A1+Data!A1' }],
+              [
+                {
+                  formula: '= "see \'Income/Expenses\'!" & Income/Expenses!A1',
                 },
               ],
             ],
@@ -448,10 +457,16 @@ describe('document_xlsx formula compatibility', () => {
     expect(workbookXml).toContain('name="Income Expenses"')
     expect(workbookXml).toContain('name="Quarterly revenue by region and"')
     const sheetXml = (
-      (await zip.file('xl/worksheets/sheet3.xml')?.async('string')) ?? ''
+      (await zip.file('xl/worksheets/sheet5.xml')?.async('string')) ?? ''
     ).replace(/&apos;/g, "'")
     expect(sheetXml).toContain("'Income Expenses'!A1")
     expect(sheetXml).toContain("'Quarterly revenue by region and'!A1")
+    expect(sheetXml).toContain("SUM('Income Expenses:Data'!A1)")
+    expect(sheetXml).toContain('SalesData!A1+Data!A1')
+    // String literal must not be rewritten.
+    expect(sheetXml).toMatch(/"see 'Income\/Expenses'!"/)
+    // Ref outside the string must be rewritten.
+    expect(sheetXml).toMatch(/&amp;\s*'Income Expenses'!A1/)
     expect(JSON.stringify(result.content)).toContain('Income Expenses')
     expect(JSON.stringify(result.content)).toContain(
       'Quarterly revenue by region and',

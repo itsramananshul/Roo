@@ -304,35 +304,116 @@ function sheetReferenceRewriter(
   original: readonly string[],
   final: readonly string[],
 ): (formula: string) => string {
-  const counts = new Map<string, number>()
+  const exactCounts = new Map<string, number>()
+  const foldedCounts = new Map<string, number>()
   for (const name of original) {
-    counts.set(name, (counts.get(name) ?? 0) + 1)
+    exactCounts.set(name, (exactCounts.get(name) ?? 0) + 1)
+    const folded = name.toLowerCase()
+    foldedCounts.set(folded, (foldedCounts.get(folded) ?? 0) + 1)
   }
-  const replacements = new Map<string, string>()
-  const patterns: string[] = []
+  type Entry = { quoted: string; unquoted: string }
+  const map = new Map<string, Entry>()
   original.forEach((name, index) => {
     const target = final[index]
-    if (!target || target === name || counts.get(name) !== 1) return
-    const quotedOld = `'${name.replace(/'/g, "''")}'!`
-    const unquotedOld = `${name}!`
-    const quotedNew = `'${target.replace(/'/g, "''")}'!`
+    if (!target || target === name) return
+    // Skip ambiguous case-variant duplicates (Excel names are case-insensitive).
+    if ((foldedCounts.get(name.toLowerCase()) ?? 0) !== 1) return
+    // For exact-string duplicates, only rewrite the first occurrence.
+    if (
+      (exactCounts.get(name) ?? 0) !== 1 &&
+      original.indexOf(name) !== index
+    ) {
+      return
+    }
+    const quotedNew = `'${target.replace(/'/g, "''")}'`
     const unquotedNew = /^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(target)
-      ? `${target}!`
+      ? target
       : quotedNew
-    patterns.push(escapeRegExp(quotedOld), escapeRegExp(unquotedOld))
-    replacements.set(quotedOld.toLowerCase(), quotedNew)
-    replacements.set(unquotedOld.toLowerCase(), unquotedNew)
+    map.set(name.toLowerCase(), { quoted: quotedNew, unquoted: unquotedNew })
   })
-  if (patterns.length === 0) return (formula) => formula
-  const reference = new RegExp(
-    patterns.sort((a, b) => b.length - a.length).join('|'),
-    'gi',
-  )
-  return (formula) =>
-    formula.replace(
-      reference,
-      (match) => replacements.get(match.toLowerCase()) ?? match,
+  if (map.size === 0) return (formula) => formula
+
+  const replaceUnquoted = (text: string) => {
+    let out = text.replace(
+      /(?<![A-Za-z0-9_.])([A-Za-z_\\][A-Za-z0-9_.]*)(?=[!:])/g,
+      (m) => {
+        const e = map.get(m.toLowerCase())
+        return e ? e.unquoted : m
+      },
     )
+    // Also catch unquoted refs for names that contain chars invalid in unquoted
+    // sheet names (e.g. a slash) so broken formulas still get repaired.
+    for (const [key, e] of map) {
+      if (/^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(key)) continue
+      const pattern = new RegExp(
+        `(?<![A-Za-z0-9_.''])${escapeRegExp(key)}(?=[!:])`,
+        'gi',
+      )
+      out = out.replace(pattern, e.unquoted)
+    }
+    return out
+  }
+
+  const replaceQuotedToken = (token: string): string => {
+    // token is like 'Sheet' or 'Sheet1:Sheet2' (including outer quotes)
+    const inner = token.slice(1, -1).replace(/''/g, "'")
+    if (inner.includes(':')) {
+      const parts = inner.split(':')
+      if (parts.length === 2) {
+        const [a, b] = parts
+        const ea = map.get((a ?? '').toLowerCase())
+        const eb = map.get((b ?? '').toLowerCase())
+        if (ea || eb) {
+          const qa = (
+            ea ? ea.quoted : `'${(a ?? '').replace(/'/g, "''")}'`
+          ).replace(/^'|'$/g, '')
+          const qb = (
+            eb ? eb.quoted : `'${(b ?? '').replace(/'/g, "''")}'`
+          ).replace(/^'|'$/g, '')
+          return `'${qa}:${qb}'`
+        }
+      }
+      return token
+    }
+    const e = map.get(inner.toLowerCase())
+    return e ? e.quoted : token
+  }
+
+  const replaceRefs = (text: string) => {
+    // Replace quoted refs first: 'name'! or 'name:name'!
+    let out = text.replace(/'(?:''|[^'])*'(?=!)/g, (m) => replaceQuotedToken(m))
+    // Then unquoted refs/endpoints
+    out = replaceUnquoted(out)
+    return out
+  }
+
+  return (formula) => {
+    let result = ''
+    let index = 0
+    while (index < formula.length) {
+      if (formula[index] === '"') {
+        const start = index
+        index++
+        while (index < formula.length) {
+          if (formula[index] === '"') {
+            if (formula[index + 1] === '"') {
+              index += 2
+              continue
+            }
+            index++
+            break
+          }
+          index++
+        }
+        result += formula.slice(start, index)
+        continue
+      }
+      const start = index
+      while (index < formula.length && formula[index] !== '"') index++
+      result += replaceRefs(formula.slice(start, index))
+    }
+    return result
+  }
 }
 
 function toExcelValue(
