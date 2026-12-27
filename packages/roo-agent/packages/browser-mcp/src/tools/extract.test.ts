@@ -363,7 +363,22 @@ describe('extractInPage', () => {
     })
   })
 
-  it('extracts records from an item selector and field map', () => {
+  it('reads form field values and checked boxes inside table cells', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><th>Item</th><th>Qty</th><th>Done</th></tr>
+        <tr><td>Milk</td><td><input value="3"></td><td><input type="checkbox" checked></td></tr>
+        <tr><td>Tea</td><td><input value="2"></td><td><input type="checkbox"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([
+      ['Milk', '3', 'checked'],
+      ['Tea', '2', ''],
+    ])
+  })
+
+  it('reads records from an item selector and field map', () => {
     const result = runExtract({
       mode: 'records',
       itemSelector: '.card',
