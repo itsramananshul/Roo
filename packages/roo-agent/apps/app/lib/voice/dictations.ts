@@ -34,6 +34,11 @@ export class Dictations {
   private sending = new Set<Dictation>()
   /** Recordings that could not be written down, oldest first. */
   private kept: Dictation[] = []
+  /** When each dictation being written down has taken its turn, by id. */
+  private order = new Map<
+    number,
+    { done: Promise<void>; release: () => void }
+  >()
   private noticeId: string | null = null
   private notices = 0
   private openChat: string | null = null
@@ -70,15 +75,59 @@ export class Dictations {
   async finish(dictation: Dictation, hold: boolean): Promise<void> {
     this.sending.add(dictation)
     this.changed()
-    const session = await dictation.session
+    const release = this.trackOrder(dictation.id)
     try {
-      const text = await session?.stop()
+      const session = await dictation.session
+      let text: string | undefined
+      let error: unknown
+      let stopped = true
+      try {
+        text = await session?.stop()
+      } catch (caught) {
+        error = caught
+        stopped = false
+      }
+      if (!stopped) {
+        this.failed([dictation], session, error)
+        return
+      }
+      // Dictations may be written down at the same time, but their words
+      // belong in the order they were spoken.
+      await this.waitForEarlier(dictation.id)
       this.deliver(dictation, session, text, hold)
-    } catch (error) {
-      this.failed([dictation], session, error)
+    } finally {
+      this.sending.delete(dictation)
+      release()
+      this.changed()
     }
-    this.sending.delete(dictation)
-    this.changed()
+  }
+
+  private trackOrder(id: number): () => void {
+    let release = () => {}
+    const done = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    this.order.set(id, { done, release })
+    return () => {
+      const entry = this.order.get(id)
+      if (!entry) return
+      this.order.delete(id)
+      entry.release()
+    }
+  }
+
+  private releaseOrder(id: number): void {
+    const entry = this.order.get(id)
+    if (!entry) return
+    this.order.delete(id)
+    entry.release()
+  }
+
+  private async waitForEarlier(id: number): Promise<void> {
+    const earlier = [...this.order.entries()]
+      .filter(([other]) => other < id)
+      .map(([, entry]) => entry.done)
+    if (earlier.length > 0) await Promise.all(earlier)
   }
 
   /**
@@ -94,6 +143,7 @@ export class Dictations {
     if (chatId !== null && chatId === this.openChat) {
       await this.finish(dictation, false)
     } else {
+      this.releaseOrder(dictation.id)
       cancel(dictation)
     }
   }
@@ -104,6 +154,8 @@ export class Dictations {
     this.sending.clear()
     this.kept = []
     this.waiting = []
+    for (const entry of this.order.values()) entry.release()
+    this.order.clear()
     all.forEach(cancel)
     this.closeNotice()
     this.changed()
