@@ -136,21 +136,27 @@ export async function ensureConsoleCapture(
     started: null,
   }))
   if (!capture.started) {
-    monitor.on('Runtime.consoleAPICalled', (params) => {
-      capture.buffer.push(entryFromConsoleCall(params as ConsoleAPICalledEvent))
-    })
-    monitor.on('Runtime.exceptionThrown', (params) => {
-      capture.buffer.push(entryFromException(params as ExceptionThrownEvent))
-    })
-    monitor.on('Log.entryAdded', (params) => {
-      capture.buffer.push(entryFromLog((params as EntryAddedEvent).entry))
-    })
-    capture.started = Promise.all([
+    const unsubscribes = [
+      monitor.on('Runtime.consoleAPICalled', (params) => {
+        capture.buffer.push(
+          entryFromConsoleCall(params as ConsoleAPICalledEvent),
+        )
+      }),
+      monitor.on('Runtime.exceptionThrown', (params) => {
+        capture.buffer.push(entryFromException(params as ExceptionThrownEvent))
+      }),
+      monitor.on('Log.entryAdded', (params) => {
+        capture.buffer.push(entryFromLog((params as EntryAddedEvent).entry))
+      }),
+    ]
+    const attempt = Promise.all([
       monitor.enableOnce('Runtime', () => monitor.session.Runtime.enable()),
       monitor.enableOnce('Log', () => monitor.session.Log.enable()),
     ]).then(() => undefined)
-    capture.started.catch(() => {
-      capture.started = null
+    capture.started = attempt
+    attempt.catch(() => {
+      for (const unsubscribe of unsubscribes) unsubscribe()
+      if (capture.started === attempt) capture.started = null
     })
   }
   await capture.started

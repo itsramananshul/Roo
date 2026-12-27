@@ -26,11 +26,13 @@ function fakeConnection(
     webMcpResponse?: Record<string, unknown>
     cookies?: unknown[]
     responseBody?: { body: string; base64Encoded: boolean }
+    runtimeEnableFailsOnce?: boolean
   } = {},
 ) {
   const handlers = new Map<string, Handler[]>()
   const calls: { method: string; sessionId: string; params?: unknown }[] = []
   let attachCount = 0
+  let runtimeEnableFailed = false
   const sessionApi = (sessionId: string) =>
     new Proxy(
       {},
@@ -47,6 +49,14 @@ function fakeConnection(
                     params,
                   })
                   const name = `${domain}.${method}`
+                  if (
+                    name === 'Runtime.enable' &&
+                    options.runtimeEnableFailsOnce &&
+                    !runtimeEnableFailed
+                  ) {
+                    runtimeEnableFailed = true
+                    throw new Error('CDP request timeout')
+                  }
                   if (name === 'WebMCP.enable' && options.webMcpMissing) {
                     throw new Error("CDP error: 'WebMCP.enable' wasn't found")
                   }
@@ -303,6 +313,35 @@ describe('console tool', () => {
     expect(text).toContain('[error exception] coupon expired')
     expect(text).toContain('[error exception] no network')
     expect(text).toContain('[error exception] {code: 7, message: declined}')
+  })
+
+  it('does not duplicate entries after a failed first enable', async () => {
+    const fake = fakeConnection({ runtimeEnableFailsOnce: true })
+    const first = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(first.isError).toBe(true)
+    const second = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(second.isError).toBeFalsy()
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'log',
+      args: [{ type: 'string', value: 'only once' }],
+      timestamp: 1_700_000_003_000,
+      executionContextId: 1,
+    })
+    const read = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(read)).toContain('1 new entry')
+    expect(textOf(read).match(/only once/g)).toHaveLength(1)
   })
 
   it('keeps entries other levels filter out unread for the next read', async () => {
