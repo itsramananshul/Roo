@@ -43,7 +43,9 @@ export async function getElementCenter(
   const rect = bounds.result?.value as
     | { x: number; y: number; w: number; h: number }
     | undefined
-  if (!rect) throw new Error('Could not get element bounds.')
+  if (!rect || rect.w <= 0 || rect.h <= 0) {
+    throw new Error('Could not get element bounds.')
+  }
   return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 }
 }
 

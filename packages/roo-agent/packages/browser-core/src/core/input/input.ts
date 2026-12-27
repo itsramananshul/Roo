@@ -163,6 +163,16 @@ export class Input {
     try {
       point = await getClickPoint(session, backendNodeId)
     } catch {
+      const isOption = await callOnElement(
+        session,
+        backendNodeId,
+        `function(){var el=this.nodeType===1?this:this.parentElement;return !!(el&&(el.localName==='option'||(el.getAttribute&&el.getAttribute('role')==='option')))}`,
+      ).catch(() => false)
+      if (isOption === true) {
+        throw new Error(
+          'This is a dropdown option. Use act kind=select on the select control with the option label or value instead of clicking the option.',
+        )
+      }
       // No geometry (hidden/zero-size) — fall back to a synthetic DOM click.
       await jsClick(session, backendNodeId)
       return undefined
