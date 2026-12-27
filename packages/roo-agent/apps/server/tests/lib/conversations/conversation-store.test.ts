@@ -473,6 +473,30 @@ describe('DbConversationStore', () => {
     expect(detail?.pinnedAt).toBeUndefined()
   })
 
+  test('a saved target from an older version is not mistaken for a pin', async () => {
+    const store = createStore()
+    const chat = {
+      id: CONVERSATION_ID,
+      targetType: 'browseros' as const,
+      messages: [userMessage('u1', 'hello')],
+    }
+    await store.save({
+      ...chat,
+      providerId: 'old-provider',
+      modelId: 'old-model',
+    })
+    getDb().run('UPDATE conversations SET pinned_at = 123')
+    const updated = await store.save({
+      ...chat,
+      messages: [...chat.messages, assistantMessage('a1', 'hi')],
+      providerId: 'new-provider',
+      modelId: 'new-model',
+    })
+    expect(updated.providerId).toBe('new-provider')
+    expect(updated.modelId).toBe('new-model')
+    expect(updated.pinnedAt).toBeUndefined()
+  })
+
   test('drops a provider and model when the conversation moves to an agent', async () => {
     const store = createStore()
     await store.save({

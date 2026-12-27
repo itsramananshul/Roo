@@ -297,15 +297,16 @@ export class DbConversationStore implements ConversationStore {
           .where(eq(conversations.id, id))
           .get() ?? null
       if (!existing) return null
-      const pinnedAt = Date.now()
+      const now = Date.now()
+      const pinnedAt = -now
       const next: SummaryFields = {
         ...existing,
         providerId: target?.providerId ?? null,
         modelId: target?.modelId ?? null,
-        // Keep the time even when cleared: a later save sees that a pin was
-        // chosen after its turn started. Output hides it without a target.
+        // A negative time marks a pin chosen after this version; older rows
+        // stored a positive time on every save, which is not a user pin.
         pinnedAt,
-        updatedAt: pinnedAt,
+        updatedAt: now,
       }
       this.db
         .update(conversations)
@@ -551,8 +552,13 @@ export class DbConversationStore implements ConversationStore {
       input.targetType !== 'browseros' && existing?.providerId != null
     const keepPin = sameTarget && !legacyStoredPin
     // A pin chosen after the turn started (even Agent default) wins over the
-    // turn's own stale target when it checkpoints again.
-    const preservePin = keepPin && existing?.pinnedAt != null && !legacyInputPin
+    // turn's own stale target when it checkpoints again. Older rows carry a
+    // positive time from ordinary saves, so only the negative marker counts.
+    const preservePin =
+      keepPin &&
+      existing?.pinnedAt != null &&
+      existing.pinnedAt < 0 &&
+      !legacyInputPin
     // A turn carries the target it ran on, but not necessarily a pin; keep
     // the stored pin only when the target did not change.
     const providerId = preservePin
@@ -658,7 +664,9 @@ function toSummary(row: SummaryFields): ConversationSummary {
     modelId: target.modelId ?? undefined,
     pinnedAt:
       target.providerId || target.modelId
-        ? (row.pinnedAt ?? undefined)
+        ? row.pinnedAt != null
+          ? Math.abs(row.pinnedAt)
+          : undefined
         : undefined,
     accessMode: toAccessMode(row.accessMode),
     forkedFromConversationId: row.forkedFromConversationId ?? undefined,
