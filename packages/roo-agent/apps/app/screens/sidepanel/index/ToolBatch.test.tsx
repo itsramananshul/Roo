@@ -34,6 +34,28 @@ describe('ToolBatch', () => {
     expect(stepText('output-available')).toContain('Ran “bun test”')
   })
 
+  it('shows an unfinished step in an older batch as running, not stopped', () => {
+    const html = renderToStaticMarkup(
+      createElement(ToolBatch, {
+        tools: [
+          {
+            toolCallId: 't1',
+            toolName: 'Bash',
+            state: 'input-available',
+            input: { command: 'sleep 10' },
+            output: undefined,
+          },
+        ],
+        isLastBatch: false,
+        isLastMessage: true,
+        isStreaming: true,
+      }),
+    )
+    expect(html).not.toContain('lucide-circle-stop')
+    expect(html).not.toContain('aria-label="Stopped"')
+    expect(html).toContain('animate-spin')
+  })
+
   it('does not show a step whose tool reported an error as done', () => {
     const [batch] = getMessageSegments(
       {
