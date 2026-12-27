@@ -299,6 +299,15 @@ function findLabeledDate(
       const sameLine = findDate(after)
       if (sameLine) return sameLine
       const nextLine = lines[index + 1] ?? ''
+      const headerCells = splitColumns(line)
+      const valueCells = splitColumns(nextLine)
+      if (headerCells.length >= 2 && valueCells.length === headerCells.length) {
+        const column = headerCells.findIndex((cell) => label.test(cell))
+        if (column !== -1) {
+          const date = findDate(valueCells[column] ?? '')
+          if (date) return date
+        }
+      }
       const headers = dateHeadersInLine(line)
       if (headers.length >= 2) {
         const column = headers.findIndex(
@@ -431,7 +440,7 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
     /\b(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\s*[:#.,]?\s*([A-Z0-9][A-Z0-9\-/_.]*[A-Z0-9]|[A-Z0-9])/i
   const hashed = /\b(?:invoice|inv)\s*#\s*([A-Z0-9][A-Z0-9\-/_.]*)/i
   const invoiceLabel =
-    /\b(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\b/i
+    /\b(?:invoice|inv|bill|receipt)\.?\s*(?:(?:no\.?|number|num\.?|nr\.?|id)\b|#)/i
   const invoiceCell =
     /^(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\s*:?$/i
   for (const [index, line] of lines.entries()) {
@@ -439,7 +448,8 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
     if (match?.[1] && /\d/.test(match[1])) return match[1]
     // Label alone on its line or as a column heading, value on the next line
     // ("Invoice Number" / "INV-7", or a row of headings above a row of values).
-    if (invoiceLabel.test(line) && !/\d/.test(line)) {
+    const labelMatch = invoiceLabel.exec(line)
+    if (labelMatch && !/\d/.test(line)) {
       const headerCells = splitColumns(line)
       const nextCells = splitColumns(lines[index + 1] ?? '')
       let next: string | undefined
@@ -447,7 +457,9 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
         const column = headerCells.findIndex((cell) => invoiceCell.test(cell))
         if (column !== -1) next = nextCells[column]?.split(/\s+/)[0]
       }
-      next ??= lines[index + 1]?.trim().split(/\s+/)[0]
+      if (!line.slice(0, labelMatch.index).trim()) {
+        next ??= lines[index + 1]?.trim().split(/\s+/)[0]
+      }
       if (next && /\d/.test(next)) return next
     }
   }
@@ -456,18 +468,46 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
 
 // --------------------------------------------------------------- currency
 
+function currencyContext(
+  text: string,
+  index: number,
+  length: number,
+): { before: string; after: string } {
+  const lineStart = Math.max(
+    text.lastIndexOf('\n', index - 1),
+    text.lastIndexOf('\t', index - 1),
+    text.lastIndexOf('|', index - 1),
+  )
+  const before = text.slice(lineStart + 1, index).slice(-40)
+  const afterAll = text.slice(index + length)
+  const breakMatch = /[\n\t|]/.exec(afterAll)
+  const afterCell =
+    breakMatch === null ? afterAll : afterAll.slice(0, breakMatch.index)
+  return { before, after: afterCell.slice(0, 40) }
+}
+
+function codeNearAmount(before: string, after: string): boolean {
+  const amountAfter =
+    /^[ \u00a0]*[-+]?[ \u00a0]*(?:[$€£₹¥₩₺₽₪₦₱฿]|[A-Z]{1,2}\$)?[ \u00a0]*(\d[\d.,]*)(.*)$/.exec(
+      after,
+    )
+  if (amountAfter) {
+    const rest = amountAfter[2] ?? ''
+    if (!/^[ \u00a0]+[A-Za-z]/.test(rest)) return true
+  }
+  return /\d[\d.,]*[ \u00a0]*$/.test(before)
+}
+
 function findCurrency(text: string): ParsedInvoice['currency'] {
   const counts = new Map<string, number>()
   for (const code of CURRENCY_CODES) {
     let count = 0
     for (const match of text.matchAll(new RegExp(`\\b${code}\\b`, 'g'))) {
       const index = match.index ?? 0
-      const before = text.slice(Math.max(0, index - 40), index)
-      const after = text.slice(index + code.length, index + code.length + 40)
+      const { before, after } = currencyContext(text, index, code.length)
       if (
-        /^\s*[-+]?\s*(?:[$€£₹¥₩₺₽₪₦₱฿]|[A-Z]{1,2}\$)?\s*\d/.test(after) ||
-        /\d[\d.,]*\s*$/.test(before) ||
-        /\b(?:currency|total|amount|subtotal|due|balance|payable|price|net|gross|tax|vat|gst|in)\s*[:=]?\s*$/i.test(
+        codeNearAmount(before, after) ||
+        /\b(?:currency|total|amount|subtotal|due|balance|payable|price|net|gross|tax|vat|gst|in)\s*[:=(-]?\s*$/i.test(
           before,
         )
       ) {
@@ -559,12 +599,16 @@ const STRONG_TOTAL_LABELS = [
 const TOTAL_LABELS = [/(?<!sub[\s-]?)\btotal\b/i]
 
 function isTaxIdentifier(line: string, match: RegExpExecArray): boolean {
-  if (!line.slice(0, match.index).trim()) return false
   const tail = line.slice(match.index + match[0].length).trim()
   if (!tail.startsWith(':') && !tail.startsWith('#')) return false
   const value = tail.slice(1).trim()
   if (/[$€£₹¥]|\.\d|,\d{1,2}(?:\s|$)/.test(value)) return false
-  return /^[\d\s-]+$/.test(value) && value.replace(/\D/g, '').length >= 5
+  if (/^[A-Z]{2}\s*\d/i.test(value)) return true
+  return (
+    /^[\d\s-]+$/.test(value) &&
+    /[\s-]/.test(value) &&
+    value.replace(/\D/g, '').length >= 5
+  )
 }
 
 function findLabeledAmount(
@@ -612,7 +656,7 @@ const HEADER_COLUMNS: Record<keyof InvoiceLineItem, RegExp> = {
   amount: /\b(?:amount|line\s*total|total|subtotal|net)\b/i,
 }
 const STOP_ROW =
-  /^\s*(?:sub[\s-]?total|total|tax|vat|gst|amount\s+due|balance|grand\s+total|notes?|payment|thank)\b/i
+  /^\s*(?:sub[\s-]?totals?|totals?|tax(?:es)?|vat|gst|amount\s+due|balances?|grand\s+totals?|notes?|payments?|thank)\b/i
 
 function splitColumns(line: string): string[] {
   const separator = line.includes('\t')
