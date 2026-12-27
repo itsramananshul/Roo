@@ -30,6 +30,7 @@ export type Concept =
   | 'street-address'
   | 'address-line1'
   | 'address-line2'
+  | 'address-line3'
   | 'address-level2'
   | 'address-level1'
   | 'postal-code'
@@ -267,7 +268,7 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
     ],
   },
   'address-line2': {
-    autocomplete: ['address-line2', 'address-line3'],
+    autocomplete: ['address-line2'],
     phrases: [
       'address line 2',
       'address 2',
@@ -281,6 +282,17 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
       'apartment suite unit',
       'address line2',
       'street line 2',
+    ],
+  },
+  'address-line3': {
+    autocomplete: ['address-line3'],
+    phrases: [
+      'address line 3',
+      'address 3',
+      'address3',
+      'addr3',
+      'address line3',
+      'street line 3',
     ],
   },
   'address-level2': {
