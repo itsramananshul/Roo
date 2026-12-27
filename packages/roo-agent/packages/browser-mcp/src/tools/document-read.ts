@@ -44,37 +44,67 @@ export async function loadDocument(
   inputPath: string,
   signal?: AbortSignal,
 ): Promise<LoadedDocument> {
+  signal?.throwIfAborted()
   const file = await resolveReadableDocumentPath(inputPath)
+  signal?.throwIfAborted()
   if (file.size > MAX_DOCUMENT_BYTES) {
     throw new Error(
       `The file is ${(file.size / 1024 / 1024).toFixed(1)} MB; the reader handles up to ${MAX_DOCUMENT_BYTES / 1024 / 1024} MB.`,
     )
   }
   const key = `${file.path}\0${file.size}\0${file.mtimeMs}`
-  const cached = cache.get(key)
-  if (cached) {
+  let loading = cache.get(key)
+  if (loading) {
     // Refresh recency for the LRU.
     cache.delete(key)
-    cache.set(key, cached)
-    return await cached
+    cache.set(key, loading)
+  } else {
+    const shared = (async () => {
+      const bytes = new Uint8Array(await readDocumentFile(file.path))
+      const document = await extractDocument({
+        bytes,
+        name: basename(file.path),
+        sourcePath: file.path,
+      })
+      return {
+        file,
+        document,
+        lines: splitLines(withLineBreaks(document.text)),
+      }
+    })()
+    loading = shared
+    cache.set(key, shared)
+    // A failed extraction must not be served from the cache.
+    shared.catch(() => {
+      if (cache.get(key) === shared) cache.delete(key)
+    })
+    while (cache.size > CACHE_ENTRIES) {
+      const oldest = cache.keys().next().value
+      if (oldest === undefined) break
+      cache.delete(oldest)
+    }
   }
-  const loading = (async () => {
-    const bytes = new Uint8Array(await readDocumentFile(file.path))
-    const document = await extractDocument(
-      { bytes, name: basename(file.path), sourcePath: file.path },
-      { signal },
+  return await waitForCaller(loading, signal)
+}
+
+/** Lets one caller stop waiting without cancelling work shared by other callers. */
+function waitForCaller<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    work.then(
+      (value) => {
+        signal.removeEventListener('abort', abort)
+        resolve(value)
+      },
+      (error) => {
+        signal.removeEventListener('abort', abort)
+        reject(error)
+      },
     )
-    return { file, document, lines: splitLines(withLineBreaks(document.text)) }
-  })()
-  cache.set(key, loading)
-  // A failed or cancelled extraction must not be served from the cache.
-  loading.catch(() => cache.delete(key))
-  while (cache.size > CACHE_ENTRIES) {
-    const oldest = cache.keys().next().value
-    if (oldest === undefined) break
-    cache.delete(oldest)
-  }
-  return await loading
+  })
 }
 
 function splitLines(text: string): string[] {

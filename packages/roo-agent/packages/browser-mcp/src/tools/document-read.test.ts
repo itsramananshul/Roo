@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { PDFDocument, StandardFonts } from 'pdf-lib'
 import type { ParsedInvoice } from '../documents/invoice'
 import {
   resolveReadableDocumentPath,
@@ -16,7 +17,7 @@ import {
 } from '../documents/read-policy'
 import { getToolOutputDir } from '../tool-output-dir'
 import { document_parse_invoice } from './document-parse-invoice'
-import { document_read } from './document-read'
+import { document_read, loadDocument } from './document-read'
 import { document_xlsx } from './document-xlsx'
 import { executeTool, type ToolResult } from './framework'
 import {
@@ -155,6 +156,34 @@ describe('document_read path policy', () => {
     await expect(
       resolveReadableDocumentPath(file, undefined, { downloadsDir: downloads }),
     ).rejects.toThrow()
+  })
+})
+
+describe('loadDocument', () => {
+  it('lets another reader finish when the first caller stops', async () => {
+    const doc = await PDFDocument.create()
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    const page = doc.addPage([300, 200])
+    page.drawText('Scanned page stamp text here!', {
+      x: 20,
+      y: 100,
+      size: 10,
+      font,
+    })
+    const file = join(outputDir, 'shared-stamp.pdf')
+    writeFileSync(file, await doc.save())
+    const access = createBrowserOutputFileAccess()
+    access.record(file)
+    const controller = new AbortController()
+    const first = withBrowserOutputFileAccess(access, () =>
+      loadDocument(file, controller.signal),
+    )
+    await Bun.sleep(1)
+    const second = withBrowserOutputFileAccess(access, () => loadDocument(file))
+    controller.abort()
+    await expect(first).rejects.toMatchObject({ name: 'AbortError' })
+    const loaded = await second
+    expect(loaded.lines.join('\n')).toContain('Scanned page stamp text here!')
   })
 })
 
