@@ -1,4 +1,5 @@
 import { actingOnPage } from '@roo/browser-core/core/actor'
+import { assertFolderUploadListed } from '@roo/browser-core/core/input/fill-target'
 import type {
   FileChooserRequest,
   PageUiTracker,
@@ -219,6 +220,7 @@ async function answer(
   }
   try {
     await pageSession.DOM.setFileInputFiles({ files, backendNodeId })
+    await assertFolderUploadListed(pageSession, backendNodeId)
   } catch (error) {
     await disarmIfArmed(session, tracker, request.pageId)
     throw error
