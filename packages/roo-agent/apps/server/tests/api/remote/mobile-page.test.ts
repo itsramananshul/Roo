@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { parseHTML } from 'linkedom'
 import { REMOTE_MARKDOWN_SCRIPT } from '../../../src/api/remote/mobile-markdown'
 import { REMOTE_MOBILE_PAGE } from '../../../src/api/remote/mobile-page'
 import { REMOTE_STREAM_SCRIPT } from '../../../src/api/remote/mobile-stream'
@@ -89,6 +90,43 @@ describe('phone page document', () => {
     expect(box.innerHTML).toContain('data-act="deny"')
     expect(box.innerHTML).not.toContain('data-act="approve"')
     expect(box.innerHTML).toContain('so it cannot be approved')
+  })
+
+  it('keeps a half-typed answer when another card or question changes', () => {
+    const start = REMOTE_MOBILE_PAGE.indexOf('function renderAsks(')
+    const source = REMOTE_MOBILE_PAGE.slice(
+      start,
+      REMOTE_MOBILE_PAGE.indexOf('async function answerAsk(', start),
+    )
+    const { document } = parseHTML('<body><div id="asks"></div></body>')
+    const box = document.getElementById('asks') as unknown as HTMLElement
+    const render = new Function(
+      'box',
+      `var asksKey = '', asksSeen = {}, asksDraft = {}, S = {current: 'c1'}, ICON = {ask: ''}, navigator = {};
+       var $ = function(){ return box; }, keepBottom = function(){};
+       var esc = String, askLabel = String;
+       ${source}
+       return renderAsks;`,
+    )(box) as (requests: unknown[]) => void
+    const question = (id: string, text: string) => ({
+      id,
+      conversationId: 'c1',
+      kind: 'question',
+      question: text,
+      choices: [id === 'q1' ? 'Yes' : 'No'],
+      createdAt: 1,
+    })
+    const typed = '12 Long Street, third floor'
+    render([question('q1', 'First?'), question('q2', 'Second?')])
+    const areas = box.querySelectorAll('textarea')
+    const second = areas[1] as unknown as HTMLTextAreaElement
+    second.value = typed
+    // The first question is answered: only the second card is rebuilt.
+    render([question('q2', 'Second?')])
+    expect(box.querySelector('textarea')?.value).toBe(typed)
+    // A third question arrives while the answer is still half typed.
+    render([question('q2', 'Second?'), question('q3', 'Third?')])
+    expect(box.querySelectorAll('textarea')[0]?.value).toBe(typed)
   })
 
   it('keeps the bearer token out of URLs', () => {

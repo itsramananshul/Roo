@@ -908,6 +908,7 @@ ${REMOTE_STREAM_SCRIPT}
     storeDel(TOKEN_KEY);
     token = null;
     asksKey = '';
+    asksDraft = {};
     $('asks').innerHTML = '';
     $('asks').classList.add('hidden');
     if (S.overlay) closeOverlay();
@@ -2135,6 +2136,7 @@ ${REMOTE_STREAM_SCRIPT}
 
   var asksKey = '';
   var asksSeen = {};
+  var asksDraft = {};
 
   async function loadAsks(){
     if (!token) return;
@@ -2152,6 +2154,14 @@ ${REMOTE_STREAM_SCRIPT}
 
   function renderAsks(requests){
     var box = $('asks');
+    var drafts = typeof asksDraft === 'undefined' ? {} : asksDraft;
+    if (box.querySelectorAll) {
+      var cards = box.querySelectorAll('.ask');
+      for (var d = 0; d < cards.length; d++) {
+        var cardId = cards[d].getAttribute('data-id'), ta = cards[d].querySelector('textarea');
+        if (cardId && ta) drafts[cardId] = ta.value;
+      }
+    }
     var key = requests.map(function(r){ return r.id; }).join(',') + '|' + S.current;
     if (key === asksKey) return;
     asksKey = key;
@@ -2159,6 +2169,7 @@ ${REMOTE_STREAM_SCRIPT}
     var html = '';
     for (var i = 0; i < requests.length; i++) {
       var r = requests[i];
+      var draft = esc(drafts[r.id] || '');
       if (!asksSeen[r.id]) { asksSeen[r.id] = true; fresh = true; }
       var elsewhere = r.conversationId && r.conversationId !== S.current;
       html += '<div class="ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
@@ -2186,16 +2197,16 @@ ${REMOTE_STREAM_SCRIPT}
           }
           html += '</div>';
         }
-        html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '"></textarea>';
+        html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '">' + draft + '</textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="skip">Skip</button><button type="button" class="b-primary" data-act="send">Send answer</button></div>';
       } else if (r.kind === 'approval') {
         if (r.incomplete) html += '<div class="ask-help">Too long to show in full, so it cannot be approved.</div>';
-        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)">' + draft + '</textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button>' +
           (r.incomplete ? '' : '<button type="button" class="b-primary" data-act="approve">Approve</button>') + '</div>';
       } else {
         html += '<div class="ask-help">Finish it in the tab on the computer (Screen shows it here), then tap Done.</div>';
-        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)">' + draft + '</textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="cant">I can&#8217;t</button><button type="button" class="b-primary" data-act="done">Done</button></div>';
       }
       html += '<div class="alert hidden" role="alert"></div></div>';
@@ -2216,6 +2227,7 @@ ${REMOTE_STREAM_SCRIPT}
       await api('/remote/api/ask-user/' + id + '/answer', { method: 'POST', body: JSON.stringify(body) });
       card.parentNode.removeChild(card);
       if (!$('asks').children.length) $('asks').classList.add('hidden');
+      delete asksDraft[id];
       asksKey = '';
       loadAsks();
       keepBottom();
@@ -2256,6 +2268,8 @@ ${REMOTE_STREAM_SCRIPT}
   $('asks').addEventListener('input', function(event){
     var area = event.target;
     if (area.tagName !== 'TEXTAREA') return;
+    var card = area.closest('.ask');
+    if (card) asksDraft[card.getAttribute('data-id')] = area.value;
     area.style.height = 'auto';
     area.style.height = Math.min(area.scrollHeight + 2, 140) + 'px';
   });
