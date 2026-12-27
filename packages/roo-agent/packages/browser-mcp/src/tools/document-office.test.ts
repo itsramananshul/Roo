@@ -6,6 +6,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { document_docx } from './document-docx'
+import { document_pptx } from './document-pptx'
 import { document_csv, document_xlsx } from './document-xlsx'
 import { executeTool, type ToolResult } from './framework'
 import {
@@ -478,5 +479,49 @@ describe('document_xlsx and document_csv', () => {
         '',
       ].join('\r\n'),
     )
+  })
+})
+
+describe('document_pptx', () => {
+  it('replaces control characters so the slide XML stays valid', async () => {
+    const result = await executeTool(
+      document_pptx,
+      {
+        title: 'A\u000bB',
+        slides: [
+          {
+            title: 'x\u000by',
+            bullets: ['a\u000bb', 'c\u001bd'],
+            notes: 'n\u000bm',
+          },
+        ],
+      },
+      { session },
+    )
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    const parts = [
+      'docProps/core.xml',
+      'ppt/slides/slide1.xml',
+      'ppt/slides/slide2.xml',
+      'ppt/notesSlides/notesSlide2.xml',
+    ]
+    for (const part of parts) {
+      const xml = (await zip.file(part)?.async('string')) ?? ''
+      expect(xml).not.toBe('')
+      expect(
+        [...xml].some((character) => {
+          const code = character.charCodeAt(0)
+          return code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d
+        }),
+      ).toBe(false)
+    }
+    const slide =
+      (await zip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(slide).toContain('x')
+    expect(slide).toContain('y')
+    expect(slide).toContain('a')
+    expect(slide).toContain('b')
+    expect(slide).toContain('c')
+    expect(slide).toContain('d')
   })
 })
