@@ -74,7 +74,6 @@ const MAX_MEMORY_MB = 4096
 const COMPILE_TIME_MS = 120_000
 /** JVM heap is capped at the limit; the process also needs room for the VM. */
 const JVM_OVERHEAD_MB = 256
-const RESULT_MARKER = '@@ROO-CHECK-RESULT@@'
 
 export const codeCheckInput = z
   .object({
@@ -172,8 +171,8 @@ export const CODE_CHECK_DESCRIPTION = codeCheckDescription(
   sandboxConfinementSupported(),
 )
 
-/** Runs the user's module, calls the target, prints the JSON result after the marker. */
-const PYTHON_HARNESS = String.raw`
+/** Runs the user's module, calls the target, writes the JSON result to a file. */
+const PYTHON_HARNESS = `
 import json, math, sys, time, types
 spec = json.loads(sys.stdin.read())
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 100000))
@@ -216,8 +215,8 @@ def norm(value):
 started = time.perf_counter()
 result = fn(*spec['args'])
 elapsed = (time.perf_counter() - started) * 1000
-sys.stdout.flush()
-print('\n${RESULT_MARKER}' + json.dumps({'value': norm(result), 'ms': elapsed}))
+with open(spec['resultFile'], 'w', encoding='utf-8') as handle:
+    json.dump({'value': norm(result), 'ms': elapsed}, handle)
 `
 
 function jsFooter(target: string): string {
@@ -230,8 +229,8 @@ function jsFooter(target: string): string {
   return `\n;globalThis.__rooCheckTarget = (() => { try { return ${pick} } catch { return undefined } })();\n`
 }
 
-const JS_HARNESS = String.raw`
-import { readFileSync } from 'node:fs'
+const JS_HARNESS = `
+import { readFileSync, writeFileSync } from 'node:fs'
 const spec = JSON.parse(readFileSync(0, 'utf8'))
 const mod = await import(spec.file)
 const name = spec.function.split('.')[0]
@@ -250,13 +249,13 @@ const norm = (v) => {
 const started = performance.now()
 const result = await fn(...spec.args)
 const ms = performance.now() - started
-process.stdout.write('\n${RESULT_MARKER}' + JSON.stringify({ value: norm(result), ms }) + '\n')
+writeFileSync(spec.resultFile, JSON.stringify({ value: norm(result), ms }))
 `
 
 interface Prepared {
   /** argv for one test run. */
   argv: (input: TestCase) => string[]
-  stdinFor: (input: TestCase) => string
+  stdinFor: (input: TestCase, resultFile: string) => string
   memoryLimitBytes: number
   readable: string[]
   extraEnv?: Record<string, string>
@@ -365,12 +364,13 @@ async function prepare(
   const language = args.language
   const source = join(dir, sourceName(language, code))
   const memoryLimitBytes = memoryMb * 1024 * 1024
-  const stdinFor = (test: TestCase) =>
+  const stdinFor = (test: TestCase, resultFile: string) =>
     args.function
       ? JSON.stringify({
           file: source,
           function: args.function,
           args: test.args ?? [],
+          resultFile,
         })
       : (test.stdin ?? '')
 
@@ -478,19 +478,18 @@ function mb(bytes: number | undefined): string {
   return bytes === undefined ? '' : `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
-function parseFunctionResult(
+async function parseFunctionResult(
+  resultFile: string,
   stdout: string,
-): { value: unknown; ms: number; printed: string } | undefined {
-  const at = stdout.lastIndexOf(RESULT_MARKER)
-  if (at < 0) return undefined
+): Promise<{ value: unknown; ms: number; printed: string } | undefined> {
   try {
     const parsed = JSON.parse(
-      stdout.slice(at + RESULT_MARKER.length).split('\n')[0],
+      (await readWithoutLinks(resultFile)).toString('utf-8'),
     ) as {
       value: unknown
       ms: number
     }
-    return { ...parsed, printed: stdout.slice(0, at).replace(/\n$/, '') }
+    return { ...parsed, printed: stdout.replace(/\n$/, '') }
   } catch {
     return undefined
   }
@@ -500,15 +499,17 @@ function stderrTail(text: string, lines = 12): string {
   return text.trim().split('\n').slice(-lines).join('\n')
 }
 
-/** Verdict for a function test from the harness output. */
-function judgeFunction(
+/** Verdict for a function test from the harness result file. */
+async function judgeFunction(
   test: TestCase,
   result: RunLimitedResult,
   args: CodeCheckInput,
   base: Pick<TestOutcome, 'ms' | 'rssBytes'>,
   tolerance: number,
-): TestOutcome {
-  const parsed = parseFunctionResult(result.stdout)
+  resultFile: string,
+): Promise<TestOutcome> {
+  const parsed = await parseFunctionResult(resultFile, result.stdout)
+  await rm(resultFile, { force: true }).catch(() => {})
   if (result.exitCode !== 0 || !parsed) {
     return {
       ...base,
@@ -548,6 +549,7 @@ async function runTest(
   timeLimitMs: number,
   ctx: ComputeContext,
 ): Promise<TestOutcome> {
+  const resultFile = join(dir, `result-${randomUUID()}.json`)
   const result = await runLimited({
     argv: confinedArgv(
       prepared.argv(test),
@@ -555,7 +557,7 @@ async function runTest(
     ),
     cwd: dir,
     env: computeEnv({ workspace: dir, extra: prepared.extraEnv }),
-    stdin: prepared.stdinFor(test),
+    stdin: prepared.stdinFor(test, resultFile),
     timeLimitMs,
     memoryLimitBytes: prepared.memoryLimitBytes,
     signal: ctx.signal,
@@ -580,7 +582,8 @@ async function runTest(
     }
   }
   const tolerance = args.tolerance ?? 1e-6
-  if (args.function) return judgeFunction(test, result, args, base, tolerance)
+  if (args.function)
+    return judgeFunction(test, result, args, base, tolerance, resultFile)
   if (result.exitCode !== 0) {
     return {
       ...base,
