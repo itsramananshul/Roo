@@ -48,6 +48,27 @@ const INITIALIZE = {
   },
 }
 
+/**
+ * Ends a session the probe opened, before the real client connects: a server
+ * may allow only one. Best effort, it says nothing about the transport.
+ */
+async function endSession(
+  url: string,
+  sessionId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  try {
+    const response = await fetch(url, {
+      method: 'DELETE',
+      headers: { 'Mcp-Session-Id': sessionId },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(1_000)]),
+    })
+    await response.body?.cancel()
+  } catch {
+    // The server forgets the session by itself, as it had to before.
+  }
+}
+
 /** Posts one JSON-RPC request and reads from the answer what the server speaks. */
 async function probe(
   url: string,
@@ -79,6 +100,8 @@ async function probe(
     // Release the connection — avoid leaking open streams (especially SSE)
     await response.body?.cancel()
   }
+  const sessionId = response.headers.get('mcp-session-id')
+  if (sessionId) await endSession(url, sessionId, signal)
   logger.debug('MCP transport probe response', {
     url: loggableUrl(url),
     method: request.method,

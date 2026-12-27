@@ -110,6 +110,27 @@ describe('MCP transport detection', () => {
     await connected?.client.close()
   })
 
+  it('ends a session it had to open to find out', async () => {
+    const open = new Set<string>()
+    const url = serve(async (request) => {
+      if (request.method === 'DELETE') {
+        open.delete(request.headers.get('mcp-session-id') ?? '')
+        return new Response(null, { status: 204 })
+      }
+      const { method } = (await request.json()) as { method: string }
+      if (method !== 'initialize') return new Response(null, { status: 404 })
+      if (open.size > 0) return new Response(null, { status: 409 })
+      const id = crypto.randomUUID()
+      open.add(id)
+      return Response.json(
+        { jsonrpc: '2.0', id: 0, result: {} },
+        { headers: { 'mcp-session-id': id } },
+      )
+    })
+    expect(await detectMcpTransport(url)).toBe('streamable-http')
+    expect(open.size).toBe(0)
+  })
+
   it('does not take the server’s only session during the probe', async () => {
     let initialized = false
     const url = serve(async (request) => {
