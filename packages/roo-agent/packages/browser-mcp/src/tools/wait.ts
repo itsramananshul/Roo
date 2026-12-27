@@ -183,19 +183,38 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
   return `(() => {
   ${valid}
   const skipped = new Set(['script', 'style', 'noscript', 'template']);
+  const block = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
+  const visible = (el) => {
+    try {
+      if (typeof el.checkVisibility === 'function') {
+        return el.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true });
+      }
+      if (typeof getComputedStyle === 'function') {
+        const s = getComputedStyle(el);
+        if (s && (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse')) return false;
+      }
+    } catch {}
+    return true;
+  };
   const shadowText = (root) => {
     let text = '';
     const walk = (node) => {
       if (!node) return;
-      if (node.nodeType === 3) { text += node.nodeValue || ''; return; }
+      if (node.nodeType === 3) { text += (node.nodeValue || '').replace(/\\s+/g, ' '); return; }
       if (node.nodeType !== 1 && node.nodeType !== 11) return;
       const tag = node.tagName ? String(node.tagName).toLowerCase() : '';
       if (skipped.has(tag)) return;
+      if (node.nodeType === 1 && !visible(node)) return;
+      if (tag === 'br') { text += '\\n'; return; }
+      const isBlock = block.has(tag);
+      if (isBlock) text += '\\n';
       for (const child of node.childNodes || []) walk(child);
+      if (isBlock) text += '\\n';
     };
     const find = (base) => {
       for (const el of base.querySelectorAll ? base.querySelectorAll('*') : []) {
         if (!el.shadowRoot) continue;
+        if (!visible(el)) continue;
         walk(el.shadowRoot);
         find(el.shadowRoot);
       }
