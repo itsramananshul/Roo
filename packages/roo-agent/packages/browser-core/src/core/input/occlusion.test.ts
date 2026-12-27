@@ -136,6 +136,8 @@ interface FakeNode {
   assigned: FakeNode[]
 }
 
+const sharedDocument = {}
+
 function node(localName: string, parentNode: FakeNode | null, host?: FakeNode) {
   const self = {
     nodeType: host ? 11 : 1,
@@ -145,7 +147,7 @@ function node(localName: string, parentNode: FakeNode | null, host?: FakeNode) {
     assignedSlot: null,
     slots: [],
     assigned: [],
-    ownerDocument: {},
+    ownerDocument: sharedDocument,
     getAttribute: () => null,
     assignedNodes: () => self.assigned,
     querySelectorAll: () => self.slots,
@@ -189,6 +191,38 @@ async function coverOf(target: FakeNode, hit: FakeNode) {
   })
   return findCoveringElement(api, 7, { x: 1, y: 1 })
 }
+
+describe('a hit in another document', () => {
+  function framed() {
+    const outerDoc: Record<string, unknown> = {}
+    const innerDoc: Record<string, unknown> = {}
+    outerDoc.defaultView = { frameElement: null }
+    innerDoc.defaultView = { frameElement: null }
+    const outerBody = node('body', null)
+    outerBody.ownerDocument = outerDoc as never
+    const iframe = node('iframe', outerBody)
+    iframe.ownerDocument = outerDoc as never
+    const cover = node('div', outerBody)
+    cover.ownerDocument = outerDoc as never
+    ;(outerDoc.defaultView as { frameElement: unknown }).frameElement = null
+    ;(innerDoc.defaultView as { frameElement: unknown }).frameElement = iframe
+    const innerBody = node('body', null)
+    innerBody.ownerDocument = innerDoc as never
+    const target = node('button', innerBody)
+    target.ownerDocument = innerDoc as never
+    return { target, iframe, cover }
+  }
+
+  it('lets a click go into the frame element that holds the target', async () => {
+    const { target, iframe } = framed()
+    expect(await coverOf(target, iframe)).toBeNull()
+  })
+
+  it('says an overlay from the outer page covers the frame target', async () => {
+    const { target, cover } = framed()
+    expect(await coverOf(target, cover)).toContain('outside the target frame')
+  })
+})
 
 describe('what an ancestor hit means', () => {
   it('does not accept an ancestor that is not a label or shadow host', async () => {
