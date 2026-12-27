@@ -9,7 +9,12 @@
  * filled into a form are not part of the text layer and are read separately.
  */
 
-import { extractText, getDocumentProxy, getResolvedPDFJS } from 'unpdf'
+import {
+  extractTextItems,
+  getDocumentProxy,
+  getResolvedPDFJS,
+  type StructuredTextItem,
+} from 'unpdf'
 import { normalizeWhitespace } from './text'
 
 /**
@@ -81,10 +86,8 @@ export async function readPdfTextLayer(
   // the caller's bytes stay usable for OCR or a retry.
   const pdf = await getDocumentProxy(new Uint8Array(bytes))
   try {
-    const { totalPages, text } = await extractText(pdf, { mergePages: false })
-    const pages = (Array.isArray(text) ? text : [String(text)]).map((page) =>
-      normalizeWhitespace(String(page)),
-    )
+    const { totalPages, items } = await extractTextItems(pdf)
+    const pages = items.map((page) => normalizeWhitespace(layoutPdfItems(page)))
     const form = await readFormValues(pdf, totalPages)
     const stampedScans = await findStampedScans(pdf, pages, options)
     return {
@@ -96,6 +99,40 @@ export async function readPdfTextLayer(
   } finally {
     await pdf.loadingTask.destroy().catch(() => {})
   }
+}
+
+/**
+ * Rebuilds a page's text from its text items. Wide horizontal gaps become tabs
+ * so table columns (invoice line items) stay apart, and pdf.js's end-of-line
+ * marks keep rows separate.
+ */
+export function layoutPdfItems(items: readonly StructuredTextItem[]): string {
+  let text = ''
+  let previous: StructuredTextItem | undefined
+  for (const item of items) {
+    if (!item.str.trim()) {
+      if (item.hasEOL) {
+        text += '\n'
+        previous = undefined
+      }
+      continue
+    }
+    if (previous && !text.endsWith('\n')) {
+      const gap = item.x - (previous.x + previous.width)
+      const fontSize = previous.fontSize || previous.height || 10
+      const charWidth =
+        previous.width / Math.max(1, previous.str.length) || fontSize * 0.5
+      if (gap > charWidth * 1.5) text += '\t'
+      else if (gap > charWidth * 0.2) text += ' '
+    }
+    text += item.str
+    previous = item
+    if (item.hasEOL) {
+      text += '\n'
+      previous = undefined
+    }
+  }
+  return text
 }
 
 async function findStampedScans(
