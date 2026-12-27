@@ -114,6 +114,20 @@ it('keeps the review dialog open when clicked beside or escaped', async () => {
   await act(async () => root.unmount())
 })
 
+it('tells screen readers which tab is chosen to record', async () => {
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host as unknown as Element)
+  await act(async () => root.render(createElement(RecordDemonstration)))
+
+  await act(async () => click('Record'))
+  const tab = [...document.querySelectorAll('button')].find((button) =>
+    button.textContent?.includes('Example tab'),
+  )
+  expect(tab?.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => root.unmount())
+})
+
 it('does not restore a cached recording when its check failed', async () => {
   activeResult = {
     data: {
