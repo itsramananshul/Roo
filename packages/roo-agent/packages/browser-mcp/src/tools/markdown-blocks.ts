@@ -357,6 +357,7 @@ const NOT_POWER = String.raw`(?!(?<=\d)\*\*\d)`
 
 const INLINE = new RegExp(
   [
+    /\\(?<escaped>[!-/:-@[-`{-~])/.source,
     // Bare web addresses stay as they are.
     String.raw`(?:https?:\/\/|www\.)[^\s<>[\]\x60]+`,
     String.raw`${NOT_POWER}\*\*(?<boldStar>.+?)${NOT_POWER}\*\*(?!\*)`,
@@ -376,6 +377,7 @@ export function parseInline(text: string): InlineRun[] {
   let last = 0
   for (const match of text.matchAll(INLINE)) {
     const {
+      escaped,
       boldStar,
       boldLine,
       italicStar,
@@ -388,7 +390,9 @@ export function parseInline(text: string): InlineRun[] {
     const bold = boldStar ?? boldLine
     const italic = italicStar ?? italicLine
     let found: InlineRun[]
-    if (bold !== undefined) {
+    if (escaped !== undefined) {
+      found = [{ text: escaped }]
+    } else if (bold !== undefined) {
       found = parseInline(bold).map((run) => ({ ...run, bold: true }))
     } else if (italic !== undefined) {
       found = parseInline(italic).map((run) => ({ ...run, italic: true }))
@@ -411,5 +415,21 @@ export function parseInline(text: string): InlineRun[] {
     last = start + match[0].length
   }
   if (last < text.length) runs.push({ text: text.slice(last) })
-  return runs.filter((run) => run.text.length > 0)
+  const merged: InlineRun[] = []
+  for (const run of runs) {
+    if (!run.text) continue
+    const previous = merged[merged.length - 1]
+    if (
+      previous &&
+      previous.bold === run.bold &&
+      previous.italic === run.italic &&
+      previous.code === run.code &&
+      previous.link === run.link
+    ) {
+      previous.text += run.text
+    } else {
+      merged.push({ ...run })
+    }
+  }
+  return merged
 }
