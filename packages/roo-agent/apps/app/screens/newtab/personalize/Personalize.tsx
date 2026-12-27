@@ -70,8 +70,9 @@ export const Personalize = () => {
           className="styled-scrollbar h-96 overflow-y-auto"
         />
         <p className="text-muted-foreground text-xs">
-          Your information is saved locally and never leaves your device.
-          Markdown formatting is supported.
+          Your information is saved on this computer and sent to the AI provider
+          you choose with each chat and scheduled task. Markdown formatting is
+          supported.
         </p>
       </div>
 
