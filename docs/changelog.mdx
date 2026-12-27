@@ -3,6 +3,132 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
+## 0.0.202 · Dec 27, 2026
+
+Fixes across chats, the side panel, scheduled tasks and page reading, and a download that
+could be cut off while Roo read a page.
+
+**A bug fixed from 0.0.201**
+- While Roo read a page, a PDF or a video, a download you started could be cut off.
+
+**Chats**
+- Files attached to a chat are saved whole with the chat on your computer.
+- Copying text together with a picture pastes the text. Text dropped into the message box stays there.
+- A message ending in an @name is sent as written, and an attached tab's name and address update when the tab moves.
+- A new text selection is kept when a reply finishes, and a just-taken screenshot stays when a long run is shortened.
+- Angle brackets stay as typed in replies, and line breaks stay in your own messages.
+- Stopped steps show as stopped, a chat deleted in one view stays deleted in another, and Roo says when a chat from history cannot be opened.
+- An interrupted chat resumes without waiting for a slow agent, and shows saved history when it cannot start.
+- Search finds words with accents, vowel signs and combining marks, and keeps the last words of long questions.
+
+**Side panel**
+- Each tab keeps its own chat when you switch tabs or the panel reloads.
+- A chat stays on the AI it started with.
+- Suggestion cards shown by an agent appear in the panel.
+- Open questions stay visible in an idle panel, and long answer choices wrap inside the card.
+
+**Asking before changes**
+- In Auto, the agent is told which folder you picked.
+- A continued goal, a retry or a change of access mode no longer asks again for something you already said.
+- A follow-up keeps your earlier words.
+- While you finish a login or human check in a handed-over tab, Roo leaves that tab, its group and its window alone.
+- The page unlocks as soon as you answer.
+- A one-time code that Roo fills in is hidden from the text it reads back.
+- The hand-off card no longer promises that Full access asks before paying, sending or deleting.
+
+**Downloads**
+- Every file a single click downloads is reported, not only the first.
+- A download that fails says it did not finish instead of canceled.
+- Roo waits again on a stalled download when it starts receiving data.
+- Roo picks a finished download before an older stalled one.
+- Downloads Roo starts to read a page, PDF or video stay out of the download list.
+
+**Scheduled tasks**
+- Interval tasks keep their schedule after you edit only their name or prompt.
+- A task due while Roo was updating runs after the update and keeps its interval.
+- A new run that replaces a pending retry reports the failure once.
+- A prompt rewrite that is cut off or times out is rejected.
+- Edits you make while a prompt rewrite runs are kept.
+- Page watches read slow pages, PDFs, shadow-root text and message boxes, and leave your own downloads alone.
+- Each change to a watched page notifies you once.
+- Scheduled results show pictures and file previews.
+- A scheduled task says in its result when an app it needs is not connected.
+
+**Web pages and typing**
+- Roo only clicks an element when it is visible and can be reached, including inside frames and shadow roots.
+- Choosing from lists works in frames, with repeated or hidden options and long lists.
+- Forms fill dates, months, times, multiple choices, addresses, postcodes, fields revealed by a checkbox and fields further down the page better.
+- Typing a space sends a space.
+- A line break typed in a field counts as pressing Enter, so Roo does not repeat a send.
+- Rich-text and code editors keep pasted lists and read back their full text.
+- A repeat click on Send, Buy, Delete or Order is refused in more languages and inside frames.
+- Uploads handle folder inputs and background tabs, and refuse wrong files or folders.
+- Dropped text and HTML land in editable fields.
+- Marked screenshots and highlights draw above dialogs and follow the page after scrolling.
+- Find, grep and navigate search inside frames and shadow roots.
+- Find keeps whole rows and finds short Chinese words.
+- Reading a page keeps open shadow text, headings inside buttons and line breaks in code blocks.
+- If a page will not respond, Roo suggests closing the tab and opening the address in a new one.
+- Roo recognises Cloudflare Turnstile checks in shadow roots and will not close that tab, its group or window while you solve it.
+- Playbooks stop before icon-only buttons and typed line breaks, replay inside frames and shadow roots, and keep their site when saved over.
+- Extracted tables keep merged cells in their columns, wait for lazy lists, and report cells cut at the character limit and the row count.
+- Extracted CSV keeps signed temperatures as text.
+- Crawls keep hash addresses, report unreachable pages, keep load-more progress and the item limit, and stop on budget.
+
+**Files and PDFs**
+- Files attached as documents stay whole, and large transparent images stay readable on a white background.
+- PDF forms leave hidden fields out, name calculated fields, keep dropdown values, flatten unsigned signatures, and regenerate their look.
+- PDF forms place flattened values on their lines, and Japanese and Chinese PDFs keep their text.
+- PDF tables keep columns apart as tabs, a PDF tab saves its own file, and forwarded PDF links are fetched from the final address.
+- Word and PowerPoint keep line breaks, list start numbers and years, code lines, heading hashes, balanced link brackets, single-dash tables and right-to-left Arabic and Hebrew text.
+- Excel keeps formula references valid when sheet names change and prefixes newer functions for the file format.
+- Invoices use the total, read dates and numbers under their headings, and keep item names like "Taxi" and "Notebooks".
+- Invoices no longer take tax numbers for the tax amount or currency codes in item descriptions for the currency.
+- Two-column scanned invoices are read by column.
+- Files strip only their own extension, keep indentation on loose edits, wrap long lines when reading, match accented names, skip oversized or empty images and name folders they cannot open.
+- A PDF preview that cannot load says so.
+- Local file links and previews work in chats and show their paths.
+- Math handles absolute value equations, mixed numbers, decimal subscripts, longer reaction arrows, compound guesses, exact decimal matrices and bar chart categories.
+- Python keeps earlier figures after a restart.
+- Code checks compare large sets without order and find Java main classes in comments.
+- Results keep big numbers, maps, sets and repeated items, and a busy loop stops at the timeout.
+
+**Voice and video**
+- Dictations insert in the order they were spoken, and a hung dictation no longer holds later ones.
+- Caps Lock stays on while held to talk, a saved Caps Lock shortcut keeps working, and Caps Lock records normally on Windows and Linux.
+- Silent stretches in a recording or video no longer fail the whole transcript.
+- Video transcripts are not reused for live streams and note when captions cover only part of the video.
+- Numbered caption files are combined into one transcript.
+- Video transcripts choose the playing video, find phrases across caption lines and handle Chinese and Japanese words.
+- Live recordings count from the player's own clock, and a failed seek no longer keeps an old frame.
+- Muting the hidden copy of a video leaves your saved volume alone, and long signed media addresses stay whole.
+
+**Phone**
+- Typed answers and drafts stay on the phone page when it refreshes.
+- The phone shows readable errors, starts a new reply part each turn and removes a replayed reply.
+- The phone drops stale refreshes and keeps its focus.
+- A chat that fails to open offline can be retried, and agents and models reload after a failure.
+- Pairing with a new code works even when an old token remains, and a phone's model choice follows the agent.
+- A Send tapped while the agent list loads is not sent twice, and an older target refresh does not overwrite a newer one.
+- Roo's internal notes stay hidden on the phone.
+
+**Updates and installer**
+- A downloaded update stays ready and installs when GitHub is down.
+- Update checks and downloads stop after 15 seconds.
+- A timed-out check stays until you refresh, and Check now starts a new check.
+- A failed install is noticed even when the result has the same or older time.
+- On Windows, Setup stays open when it closes Roo.
+- On Windows, taskbar pins work from all-users installs, and uninstall removes the copied Start menu shortcut.
+- On Mac, the old bundled server is removed and a slow-starting browser is waited for.
+- First-start instructions name Open Anyway.
+
+**Privacy page**
+- The privacy page and Windows installer notice name every service Roo contacts, including package downloads and on-device voice.
+- Docs say the workspace folder is also the coding agent start folder, and that Full access can reach any file with no folder picked.
+- Sign-in errors no longer show provider codes.
+- Typed input and saved keys stay out of logs.
+- Roo keeps running when its log file cannot be opened.
+
 ## 0.0.201 · Dec 26, 2026
 
 Several hundred fixes across Roo, clearer questions before the agent changes something, and
