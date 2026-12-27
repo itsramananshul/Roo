@@ -12,6 +12,7 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
+import { stopRecordingTrace } from './performance'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -350,12 +351,16 @@ async function giveBack(
     )
   }
   const emulation = await clearPageEmulation(ctx.session, pageId)
+  const traceStopped = await stopRecordingTrace(ctx.session, pageId).catch(
+    () => false,
+  )
   await releaseTabLive(ctx.session, pageId)
   const notes = [
     ...(emulation.cleared ? [' Its emulation was reset.'] : []),
     ...(emulation.failed.length > 0
       ? [` Could not reset: ${emulation.failed.join(', ')}.`]
       : []),
+    ...(traceStopped ? [' Its performance recording was stopped.'] : []),
   ].join('')
   return textResult(
     mark === 'release'
