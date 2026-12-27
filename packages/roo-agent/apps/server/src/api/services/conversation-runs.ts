@@ -1050,6 +1050,24 @@ export class ConversationRuns {
     if (changed) this.publishPanelAssignments()
   }
 
+  /** The browser replaced a tab: keep its panel routing and work under the new id. */
+  replacePanelTab(fromTabId: number, toTabId: number): void {
+    if (fromTabId === toTabId) return
+    let changed = false
+    const record = this.panelByTab.get(fromTabId)
+    if (record) {
+      this.panelByTab.delete(fromTabId)
+      this.panelByTab.set(toTabId, record)
+      changed = true
+    }
+    for (const run of this.runs.values()) {
+      if (!run.workingTabIds.delete(fromTabId)) continue
+      run.workingTabIds.add(toTabId)
+      changed = true
+    }
+    if (changed) this.publishPanelAssignments()
+  }
+
   private currentPanelAssignments(): ConversationPanelAssignments {
     const workingTabs: ConversationPanelAssignments['workingTabs'] = []
     const runningConversations: ConversationPanelAssignments['runningConversations'] =

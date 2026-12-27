@@ -146,6 +146,59 @@ export class ConversationPanelBroker {
       throw new Error(`Panel cleanup failed (${response.status})`)
   }
 
+  /** A tab replaced by the browser keeps its panel routing and glow under the new id. */
+  async replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
+    if (addedTabId === removedTabId) return
+    const work = this.reconciliation
+      .catch(() => undefined)
+      .then(async () => {
+        await this.ensureLoaded()
+        const removedKey = String(removedTabId)
+        const addedKey = String(addedTabId)
+        const view = this.views[removedKey]
+        if (view) {
+          const nextViews = {
+            ...this.views,
+            [addedKey]: { ...view, tabId: addedTabId },
+          }
+          delete nextViews[removedKey]
+          await this.deps.writeViews(nextViews)
+          this.views = nextViews
+        }
+        const glow = this.glow[removedKey]
+        if (glow) {
+          const nextGlow = { ...this.glow, [addedKey]: glow }
+          delete nextGlow[removedKey]
+          await this.deps.writeGlow?.(nextGlow)
+          this.glow = nextGlow
+        }
+        const unlit = this.recentlyUnlit.get(removedTabId)
+        if (unlit !== undefined) {
+          this.recentlyUnlit.delete(removedTabId)
+          this.recentlyUnlit.set(addedTabId, unlit)
+        }
+        // Assignments already in flight carry the old id and must not bring it back.
+        this.closedTabs.add(removedTabId)
+        this.closedTabs.delete(addedTabId)
+        const serverUrl = await this.deps.resolveServerUrl()
+        const response = await this.deps.fetch(
+          `${serverUrl}/chat/panels/replace`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              fromTabId: removedTabId,
+              toTabId: addedTabId,
+            }),
+          },
+        )
+        if (!response.ok)
+          throw new Error(`Panel replace failed (${response.status})`)
+      })
+    this.reconciliation = work
+    await work
+  }
+
   private async applyAssignments(
     assignments: ConversationPanelAssignments,
   ): Promise<void> {

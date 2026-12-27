@@ -104,6 +104,22 @@ export function forgetConversationForTab(
   })
 }
 
+export function moveConversationForTab(
+  fromTabId: number,
+  toTabId: number,
+): Promise<void> {
+  if (fromTabId === toTabId) return Promise.resolve()
+  return updateConversationSelections((selections) => {
+    const fromKey = String(fromTabId)
+    const conversationId = selections[fromKey]
+    if (conversationId === undefined) return undefined
+    const next = { ...selections }
+    delete next[fromKey]
+    next[String(toTabId)] = conversationId
+    return next
+  })
+}
+
 /** A conversation the user asked to see in a tab's panel. */
 export interface RequestedConversation {
   tabId: number
