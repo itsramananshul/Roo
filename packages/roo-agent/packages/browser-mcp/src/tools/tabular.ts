@@ -124,10 +124,52 @@ export function autoColumnWidths(
   return widths
 }
 
-function toExcelValue(value: CellValue): ExcelJS.CellValue {
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function sheetReferenceRewriter(
+  original: readonly string[],
+  final: readonly string[],
+): (formula: string) => string {
+  const counts = new Map<string, number>()
+  for (const name of original) {
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  const replacements = new Map<string, string>()
+  const patterns: string[] = []
+  original.forEach((name, index) => {
+    const target = final[index]
+    if (!target || target === name || counts.get(name) !== 1) return
+    const quotedOld = `'${name.replace(/'/g, "''")}'!`
+    const unquotedOld = `${name}!`
+    const quotedNew = `'${target.replace(/'/g, "''")}'!`
+    const unquotedNew = /^[A-Za-z_\\][A-Za-z0-9_.]*$/.test(target)
+      ? `${target}!`
+      : quotedNew
+    patterns.push(escapeRegExp(quotedOld), escapeRegExp(unquotedOld))
+    replacements.set(quotedOld.toLowerCase(), quotedNew)
+    replacements.set(unquotedOld.toLowerCase(), unquotedNew)
+  })
+  if (patterns.length === 0) return (formula) => formula
+  const reference = new RegExp(
+    patterns.sort((a, b) => b.length - a.length).join('|'),
+    'gi',
+  )
+  return (formula) =>
+    formula.replace(
+      reference,
+      (match) => replacements.get(match.toLowerCase()) ?? match,
+    )
+}
+
+function toExcelValue(
+  value: CellValue,
+  rewriteFormula: (formula: string) => string = (formula) => formula,
+): ExcelJS.CellValue {
   if (value === null || typeof value !== 'object') return value
   return {
-    formula: value.formula.replace(/^=/, ''),
+    formula: rewriteFormula(value.formula.replace(/^=/, '')),
   } as ExcelJS.CellFormulaValue
 }
 
@@ -136,7 +178,9 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
   const workbook = new ExcelJS.Workbook()
   workbook.creator = 'Roo'
   workbook.created = new Date()
-  const names = sanitizeSheetNames(sheets.map((sheet) => sheet.name))
+  const originalNames = sheets.map((sheet) => sheet.name)
+  const names = sanitizeSheetNames(originalNames)
+  const rewrite = sheetReferenceRewriter(originalNames, names)
 
   sheets.forEach((sheet, index) => {
     const hasHeader = Boolean(sheet.header?.length)
@@ -153,7 +197,7 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
       headerRow.font = { bold: true }
     }
     for (const row of sheet.rows) {
-      worksheet.addRow(row.map(toExcelValue))
+      worksheet.addRow(row.map((value) => toExcelValue(value, rewrite)))
     }
   })
 
