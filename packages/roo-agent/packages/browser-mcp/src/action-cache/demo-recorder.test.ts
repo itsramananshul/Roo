@@ -134,6 +134,30 @@ describe('demonstration steps', () => {
     ])
   })
 
+  it('bounds the total value text kept across a recording', () => {
+    const steps: DemoStep[] = []
+    for (let index = 0; index < 6; index++) {
+      const value = `${index}`.repeat(90_000)
+      const event = parseDemoEvent(
+        payload({
+          type: 'fill',
+          value,
+          css: `#field-${index}`,
+          name: `Field ${index}`,
+        }),
+      )
+      if (event) appendDemoStep(steps, actionFromEvent(event))
+    }
+    const total = steps.reduce(
+      (sum, step) => sum + ((step.action.value as string) ?? '').length,
+      0,
+    )
+    expect(steps[0].action.value).toHaveLength(90_000)
+    expect(steps[4].action.value).toHaveLength(90_000)
+    expect(steps[5].action.value).toHaveLength(50_000)
+    expect(total).toBe(500_000)
+  })
+
   it('keeps typing into two different fields as two steps', () => {
     const steps: DemoStep[] = []
     const a = parseDemoEvent(payload({ type: 'fill', value: 'Ann' }))
