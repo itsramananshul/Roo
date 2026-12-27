@@ -148,6 +148,20 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('Image:')
   })
 
+  it('does not attach a too-large or empty image', async () => {
+    await writeFile(
+      join(tmpDir, 'photo.jpg'),
+      Buffer.alloc(4 * 1024 * 1024 + 1, 1),
+    )
+    const large = await exec({ path: 'photo.jpg' })
+    expect(large.images).toBeUndefined()
+    expect(large.text).toContain('too large')
+    await writeFile(join(tmpDir, 'empty.png'), Buffer.alloc(0))
+    const empty = await exec({ path: 'empty.png' })
+    expect(empty.images).toBeUndefined()
+    expect(empty.text).toContain('empty')
+  })
+
   it('returns error for nonexistent file', async () => {
     const result = await exec({ path: 'nonexistent.txt' })
     expect(result.isError).toBe(true)

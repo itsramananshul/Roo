@@ -19,6 +19,8 @@ import {
 } from './utils'
 
 const TOOL_NAME = 'filesystem_read'
+/** Images larger than this are not attached; they are too big for providers. */
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 /** Longer lines are wrapped so one minified line can be paginated. */
 const MAX_WRAPPED_LINE_CHARS = 2_000
 const WRAPPED_LINE_NOTE =
@@ -221,6 +223,18 @@ export function createReadTool(
 
         if (IMAGE_EXTENSIONS.has(ext)) {
           const buffer = await readWithoutLinks(resolved)
+          if (buffer.byteLength === 0) {
+            return {
+              text: `Image: ${params.path} is empty (0 bytes), so there is no image to attach.`,
+              isError: true,
+            }
+          }
+          if (buffer.byteLength > MAX_IMAGE_BYTES) {
+            return {
+              text: `Image: ${params.path} is ${buffer.byteLength} bytes, too large to attach (the limit is ${MAX_IMAGE_BYTES} bytes).`,
+              isError: true,
+            }
+          }
           return createImageResult(params.path, ext, buffer)
         }
 
