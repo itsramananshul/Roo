@@ -124,6 +124,23 @@ export function truncateLine(
   return `${line.slice(0, maxChars)} [truncated]`
 }
 
+/** Truncates a long line keeping the part around `matchIndex` visible. */
+export function truncateLineAround(
+  line: string,
+  matchIndex: number | undefined,
+  maxChars = GREP_MAX_LINE_LENGTH,
+): string {
+  if (line.length <= maxChars) return line
+  if (matchIndex === undefined) return truncateLine(line, maxChars)
+  const marker = ' [truncated]'
+  const budget = Math.max(1, maxChars - marker.length - 4)
+  const center = Math.max(0, Math.min(matchIndex, line.length - 1))
+  let start = Math.max(0, center - Math.floor(budget / 3))
+  const end = Math.min(line.length, start + budget)
+  start = Math.max(0, end - budget)
+  return `${start > 0 ? '... ' : ''}${line.slice(start, end)}${marker}`
+}
+
 const IGNORED_DIRS = new Set([
   'node_modules',
   '.git',

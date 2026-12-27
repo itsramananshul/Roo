@@ -19,6 +19,10 @@ import {
 } from './utils'
 
 const TOOL_NAME = 'filesystem_read'
+/** Longer lines are wrapped so one minified line can be paginated. */
+const MAX_WRAPPED_LINE_CHARS = 2_000
+const WRAPPED_LINE_NOTE =
+  '\n\n(Long lines were wrapped into pieces; line numbers count the pieces.)'
 
 export interface ReadToolOptions {
   allowedOutputPaths?: ReadonlySet<string>
@@ -35,6 +39,25 @@ function createImageResult(
     text: `Image: ${path} (${buffer.byteLength} bytes)`,
     images: [{ data: buffer.toString('base64'), mimeType }],
   }
+}
+
+function wrapLongLines(lines: string[]): {
+  lines: string[]
+  wrapped: boolean
+} {
+  const out: string[] = []
+  let wrapped = false
+  for (const line of lines) {
+    if (line.length <= MAX_WRAPPED_LINE_CHARS) {
+      out.push(line)
+      continue
+    }
+    wrapped = true
+    for (let start = 0; start < line.length; start += MAX_WRAPPED_LINE_CHARS) {
+      out.push(line.slice(start, start + MAX_WRAPPED_LINE_CHARS))
+    }
+  }
+  return { lines: out, wrapped }
 }
 
 function getStartIndex(offset?: number): number {
@@ -79,6 +102,7 @@ function formatReadResult(args: {
   startIdx: number
   totalLines: number
   limit?: number
+  cutByChars?: boolean
 }): FilesystemToolResult {
   const startLineNum = args.startIdx + 1
   const endLineNum = args.startIdx + args.selected.length
@@ -91,16 +115,13 @@ function formatReadResult(args: {
     .join('\n')
 
   let text = numbered
-  if (args.limit && endLineNum < args.totalLines) {
+  if (
+    (args.limit !== undefined || args.cutByChars) &&
+    endLineNum < args.totalLines
+  ) {
     text += `\n\n(${args.totalLines - endLineNum} more lines in file. Use offset=${endLineNum + 1} to continue reading.)`
   } else if (args.startIdx > 0) {
     text += `\n\n(Showing lines ${startLineNum}-${endLineNum} of ${args.totalLines})`
-  }
-
-  if (text.length > MAX_READ_CHARS) {
-    throw new Error(
-      `Requested lines ${startLineNum}-${endLineNum} produce ${text.length} characters in the response, above the ${MAX_READ_CHARS}-character limit for filesystem_read. Retry with a smaller limit or a later offset.`,
-    )
   }
 
   return { text }
@@ -167,8 +188,8 @@ export function createReadTool(
 
   return tool({
     description: cwd
-      ? `Read a file from the filesystem. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.${supportsGeneratedOutputs ? ' Also accepts absolute Roo-generated output file paths returned by browser tools.' : ''}`
-      : `Read Roo-generated tool output files by absolute path. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call. Use offset and limit to paginate through large files.`,
+      ? `Read a file from the filesystem. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call; long lines are wrapped into pieces. Use offset and limit to paginate through large files.${supportsGeneratedOutputs ? ' Also accepts absolute Roo-generated output file paths returned by browser tools.' : ''}`
+      : `Read Roo-generated tool output files by absolute path. Returns text content with line numbers, or image data for image files. Text reads are limited to ${MAX_READ_LINES} lines and ${MAX_READ_CHARS} characters per call; long lines are wrapped into pieces. Use offset and limit to paginate through large files.`,
     inputSchema: z.object({
       path: z
         .string()
@@ -206,7 +227,8 @@ export function createReadTool(
         const bytes = await readWithoutLinks(resolved)
         const utf8 = isUtf8(bytes)
         const content = utf8 ? bytes.toString('utf-8') : decodeText(bytes)
-        const allLines = content.split('\n')
+        const wrapped = wrapLongLines(content.split('\n'))
+        const allLines = wrapped.lines
         const totalLines = allLines.length
 
         const startIdx = getStartIndex(params.offset)
@@ -216,21 +238,44 @@ export function createReadTool(
           }
         }
 
-        const selected = getSelectedLines(allLines, startIdx, params.limit)
+        let selected = getSelectedLines(allLines, startIdx, params.limit)
         validateSelectedRange(selected, startIdx)
+        let cutByChars = false
+        if (selected.length > 0) {
+          const width = String(startIdx + selected.length).length
+          const budget = MAX_READ_CHARS - 200
+          let used = 0
+          let kept = 0
+          for (const line of selected) {
+            const cost = width + 3 + line.length + 1
+            if (kept > 0 && used + cost > budget) {
+              cutByChars = true
+              break
+            }
+            used += cost
+            kept++
+          }
+          if (kept < selected.length) {
+            selected = selected.slice(0, kept)
+            cutByChars = true
+          }
+        }
         const result = formatReadResult({
           selected,
           startIdx,
           totalLines,
           limit: params.limit,
+          ...(cutByChars && { cutByChars }),
         })
+        const wrapNote = wrapped.wrapped ? WRAPPED_LINE_NOTE : ''
         if (!cwd) {
           return {
             ...result,
-            text: wrapUntrusted(result.text, params.path),
+            text: wrapUntrusted(result.text + wrapNote, params.path),
           }
         }
-        return utf8 ? result : { ...result, text: result.text + NOT_UTF8_NOTE }
+        const text = result.text + wrapNote + (utf8 ? '' : NOT_UTF8_NOTE)
+        return { ...result, text }
       }),
     toModelOutput,
   })

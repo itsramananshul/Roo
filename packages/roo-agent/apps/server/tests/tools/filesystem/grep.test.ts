@@ -310,6 +310,18 @@ describe('filesystem_grep', () => {
     expect(result.text).toContain('[truncated]')
   })
 
+  it('shows the part of a long line around the match', async () => {
+    for (const length of [700, 1200]) {
+      const line = `${'a'.repeat(length)} NEEDLE ${'b'.repeat(length)}`
+      await writeFile(join(tmpDir, 'long.txt'), line)
+      const result = await exec({ pattern: 'NEEDLE' })
+      expect([length, result.text]).toEqual([
+        length,
+        expect.stringContaining('NEEDLE'),
+      ])
+    }
+  })
+
   it('rejects absolute search paths', async () => {
     const result = await exec({ pattern: 'anything', path: tmpDir })
     expect(result.isError).toBe(true)
@@ -360,11 +372,12 @@ describe('filesystem_grep', () => {
     }
   })
 
-  it('finds matches in very long lines', async () => {
+  it('finds matches in very long lines and shows them', async () => {
     await writeFile(join(tmpDir, 'app.js'), `short\r\n${MINIFIED}end\r\nend`)
     const result = await exec({ pattern: 'end$' })
-    expect(result.text).toStartWith('app.js:2:const a=1;')
-    expect(result.text).toEndWith('[truncated]\napp.js:3:end')
+    expect(result.text).toStartWith('app.js:2:')
+    expect(result.text).toContain('end [truncated]')
+    expect(result.text).toEndWith('end [truncated]\napp.js:3:end')
   })
 
   it('leaves the server free during a slow search and stops with the run', async () => {
