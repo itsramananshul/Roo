@@ -61,5 +61,29 @@ export const VISIBLE_RECT_WITH_POINT_FN = `function(inner){
       }
     }
   }catch(e){}
+  try{
+    var doc=this.ownerDocument;
+    if(doc&&typeof doc.elementFromPoint==='function'&&r){
+      var pt=r.point||{x:r.x+r.width/2,y:r.y+r.height/2};
+      var view=doc.defaultView||window;
+      if(pt.x>=0&&pt.y>=0&&pt.x<(view.innerWidth||1e9)&&pt.y<(view.innerHeight||1e9)){
+        var hit=doc.elementFromPoint(pt.x,pt.y);
+        for(var d=0;hit&&hit.shadowRoot&&hit.shadowRoot.elementFromPoint&&d<10;d++){
+          var inner=hit.shadowRoot.elementFromPoint(pt.x,pt.y);
+          if(!inner||inner===hit)break;
+          hit=inner;
+        }
+        if(hit){
+          var hitContainsThis=hit.contains&&hit.contains(this);
+          var ok=hit===this||hitContainsThis||(this.contains&&this.contains(hit));
+          if(!ok&&this.labels){
+            ok=Array.prototype.some.call(this.labels,function(l){return l===hit||l.contains(hit)||hit.contains(l);});
+          }
+          if(!ok&&hit.control===this)ok=true;
+          if(!ok)return null;
+        }
+      }
+    }
+  }catch(e){}
   return r;
 }`
