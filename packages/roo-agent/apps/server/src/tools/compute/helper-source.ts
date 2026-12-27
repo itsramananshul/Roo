@@ -1512,7 +1512,7 @@ def op_plot_function(req):
         if extra:
             raise UserError('%s has other free symbols (%s); substitute numbers first' % (text, ', '.join(s.name for s in extra)))
         _no_unknown_functions(expr)
-        f = sympy.lambdify(var, expr, modules=['numpy'])
+        f = sympy.lambdify(var, expr, modules=['scipy', 'numpy'])
 
         def values(at):
             with np.errstate(all='ignore'):

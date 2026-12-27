@@ -301,6 +301,25 @@ describe.skipIf(!pythonWorks())('plot helper', () => {
     expect(saved.calls.map((call) => call.label)).toEqual(['$y_1$'])
   })
 
+  it('draws special functions such as erf and gamma', async () => {
+    const erf = await runHelper({
+      op: 'plot_function',
+      functions: ['erf(x)'],
+      outdir: join(root, 'erf-out'),
+    })
+    expect(erf.text).toContain('erf(x)')
+    await savedPlot(erf)
+
+    const gamma = await runHelper({
+      op: 'plot_function',
+      functions: ['gamma(x)'],
+      range: [0.1, 5],
+      outdir: join(root, 'gamma-out'),
+    })
+    expect(gamma.text).toContain('gamma(x)')
+    await savedPlot(gamma)
+  })
+
   it('applies ylim to a fit plot', async () => {
     const reply = await runHelper({
       op: 'fit',
