@@ -2162,6 +2162,9 @@ ${REMOTE_STREAM_SCRIPT}
         if (cardId && ta) drafts[cardId] = ta.value;
       }
     }
+    var live = {};
+    for (var q = 0; q < requests.length; q++) live[requests[q].id] = true;
+    for (var known in drafts) if (!live[known]) delete drafts[known];
     var key = requests.map(function(r){ return r.id; }).join(',') + '|' + S.current;
     if (key === asksKey) return;
     asksKey = key;
@@ -2169,7 +2172,6 @@ ${REMOTE_STREAM_SCRIPT}
     var html = '';
     for (var i = 0; i < requests.length; i++) {
       var r = requests[i];
-      var draft = esc(drafts[r.id] || '');
       if (!asksSeen[r.id]) { asksSeen[r.id] = true; fresh = true; }
       var elsewhere = r.conversationId && r.conversationId !== S.current;
       html += '<div class="ask" data-id="' + esc(r.id) + '" data-kind="' + esc(r.kind) + '">';
@@ -2197,21 +2199,26 @@ ${REMOTE_STREAM_SCRIPT}
           }
           html += '</div>';
         }
-        html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '">' + draft + '</textarea>';
+        html += '<textarea rows="1" placeholder="' + (r.choices && r.choices.length ? 'Or type an answer' : 'Type an answer') + '"></textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="skip">Skip</button><button type="button" class="b-primary" data-act="send">Send answer</button></div>';
       } else if (r.kind === 'approval') {
         if (r.incomplete) html += '<div class="ask-help">Too long to show in full, so it cannot be approved.</div>';
-        html += '<textarea rows="1" placeholder="Add a note (optional)">' + draft + '</textarea>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-danger" data-act="deny">Deny</button>' +
           (r.incomplete ? '' : '<button type="button" class="b-primary" data-act="approve">Approve</button>') + '</div>';
       } else {
         html += '<div class="ask-help">Finish it in the tab on the computer (Screen shows it here), then tap Done.</div>';
-        html += '<textarea rows="1" placeholder="Add a note (optional)">' + draft + '</textarea>';
+        html += '<textarea rows="1" placeholder="Add a note (optional)"></textarea>';
         html += '<div class="ask-actions"><button type="button" class="b-secondary" data-act="cant">I can&#8217;t</button><button type="button" class="b-primary" data-act="done">Done</button></div>';
       }
       html += '<div class="alert hidden" role="alert"></div></div>';
     }
     box.innerHTML = html;
+    var restored = box.querySelectorAll ? box.querySelectorAll('.ask') : [];
+    for (var n = 0; n < restored.length; n++) {
+      var rid = restored[n].getAttribute('data-id'), area = restored[n].querySelector('textarea');
+      if (rid && area && drafts[rid] !== undefined) area.value = drafts[rid];
+    }
     box.classList.toggle('hidden', !requests.length);
     keepBottom();
     if (fresh && navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
