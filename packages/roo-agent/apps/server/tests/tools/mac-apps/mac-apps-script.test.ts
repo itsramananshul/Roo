@@ -398,6 +398,32 @@ describe('typing with tabs in the text', () => {
   })
 })
 
+describe('a ref whose element changes', () => {
+  it('reports a title that disappeared as stale', () => {
+    const button = element('AXButton', 'Archive', [100, 100, 40, 20])
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [element('AXWindow', 'Mail', [0, 0, 500, 400], [button])],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'press',
+      target: {
+        pid: 1,
+        root: { kind: 'window', index: 0, title: 'Mail' },
+        path: [0],
+        role: 'AXButton',
+        title: 'Archive',
+      },
+    }
+    button.title = ''
+    expect(mac.run(target)).toMatchObject({ error: 'stale' })
+    expect(mac.log).toEqual([])
+  })
+})
+
 describe('a text field named only by its value', () => {
   it('can be set twice with the same ref', () => {
     const field = element('AXTextField', '', [0, 0, 100, 20])
