@@ -1580,6 +1580,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (!isSettled || pendingMessagesRef.current.length === 0) return
     if (isRestoringConversation) return
 
+    // A message held for a conversation that did not open belongs to a
+    // restore that settled without showing that chat; do not send it later.
+    pendingMessagesRef.current = pendingMessagesRef.current.filter(
+      (pending) =>
+        pending.conversationId === undefined ||
+        pending.conversationId === conversationId,
+    )
+    if (pendingMessagesRef.current.length === 0) return
+
     if (!hasAnyTarget) {
       // The wait resolved to nothing connected. Say so, and keep the messages:
       // connecting a provider re-runs this and sends them, so a handoff whose
@@ -1590,17 +1599,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
     if (!isIntegrationsSynced || !agentServerUrl) return
 
-    // A message held for a conversation still loading is sent once that chat
-    // is the one shown; the others wait for their own chat.
-    const queued = pendingMessagesRef.current.filter(
-      (pending) =>
-        pending.conversationId === undefined ||
-        pending.conversationId === conversationId,
-    )
-    if (queued.length === 0) return
-    pendingMessagesRef.current = pendingMessagesRef.current.filter(
-      (pending) => !queued.includes(pending),
-    )
+    // Taken before the first await so a re-run cannot dispatch them twice.
+    const queued = pendingMessagesRef.current
+    pendingMessagesRef.current = []
 
     void drainPendingSends(queued, (pending) =>
       dispatchMessage(pending.text, pending.files, pending.action),

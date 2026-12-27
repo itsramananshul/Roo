@@ -375,6 +375,14 @@ export function useChatAccessMode({
    */
   const rememberServerMode = useCallback((id: string, mode: ChatAccessMode) => {
     const existing = ownModesRef.current.get(id)
+    // A pick made here, or still on its way to the server, stays the mode.
+    if (
+      existing?.picked ||
+      existing?.unconfirmed ||
+      existing?.replaces !== undefined
+    ) {
+      return
+    }
     if (existing && stricterMode(existing.mode, mode) !== mode) return
     if (existing?.mode === mode) return
     ownModesRef.current = new Map(ownModesRef.current).set(id, { mode })

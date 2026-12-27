@@ -785,6 +785,43 @@ describe('a panel reopened on its remembered chat', () => {
     await panel.unmount()
   })
 
+  it('drops a held message when the remembered chat cannot be restored', async () => {
+    connected.loading = true
+    const panel = await mountSession()
+    expect(panel.session().sendMessage({ text: 'held' })).toBe(true)
+    connected.loading = false
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.settle(300)
+    expect(turnsWith('held')).toEqual([])
+
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    await panel.run((s) => s.openConversation(A))
+    await panel.settle(300)
+    expect(turnsWith('held')).toEqual([])
+    await panel.unmount()
+  })
+
+  it('keeps a local pick when reopening a chat whose saved mode is stricter', async () => {
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    saveChat(B, 'full')
+    ;(server.saved.get(B) as Record<string, unknown>).accessMode = 'full'
+    const panel = await openChat(A)
+    refuseMode = true
+    await panel.run((s) => s.setAccessMode('full'))
+    refuseMode = false
+    await panel.run((s) => s.openConversation(B))
+    await panel.settle()
+    await panel.run((s) => s.openConversation(A))
+    await panel.settle()
+    expect(panel.session().accessMode).toBe('full')
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    await panel.settle()
+    expect(turnsWith('hello')).toEqual([[A, 'hello', 'full']])
+    await panel.unmount()
+  })
+
   it('sends a message typed in a new chat after switching before loading ends', async () => {
     saveChat(A, 'manual')
     ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
