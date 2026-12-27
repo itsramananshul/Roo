@@ -466,9 +466,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const sentActionsRef = useRef(sentActions)
   const workingDirRef = useRef<string | undefined>(undefined)
   const selectionMapRef = useRef<
-    Record<string, { text: string; url: string; title: string }>
+    Record<
+      string,
+      { text: string; url: string; title: string; timestamp?: number }
+    >
   >({})
-  const pendingSelectionTabKeyRef = useRef<string | null>(null)
+  const pendingSelectionRef = useRef<{
+    tabKey: string
+    text: string
+    timestamp?: number
+  } | null>(null)
   const messagesRef = useRef<UIMessage[]>([])
   // Every chat has its own mode, which the server keeps and can change while
   // a run is going.
@@ -491,14 +498,27 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   useEffect(() => {
     const toRef = (
-      map: Record<string, { text: string; pageUrl: string; pageTitle: string }>,
+      map: Record<
+        string,
+        {
+          text: string
+          pageUrl: string
+          pageTitle: string
+          timestamp?: number
+        }
+      >,
     ) => {
       const result: Record<
         string,
-        { text: string; url: string; title: string }
+        { text: string; url: string; title: string; timestamp?: number }
       > = {}
       for (const [k, v] of Object.entries(map)) {
-        result[k] = { text: v.text, url: v.pageUrl, title: v.pageTitle }
+        result[k] = {
+          text: v.text,
+          url: v.pageUrl,
+          title: v.pageTitle,
+          timestamp: v.timestamp,
+        }
       }
       return result
     }
@@ -758,9 +778,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           })
         }
 
-        // Track which tab's selection was sent so we can clear it on success
-        pendingSelectionTabKeyRef.current =
-          activeTabSelection && activeTab?.id ? String(activeTab.id) : null
+        // Track which exact selection was sent so we clear only that one.
+        pendingSelectionRef.current =
+          activeTabSelection && activeTab?.id
+            ? {
+                tabKey: String(activeTab.id),
+                text: activeTabSelection.text,
+                timestamp: activeTabSelection.timestamp,
+              }
+            : null
 
         return result
       },
@@ -1306,13 +1332,18 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
     if (!justFinished) return
 
-    // Clear the selected text that was sent with this request
-    const tabKey = pendingSelectionTabKeyRef.current
-    if (status === 'ready' && tabKey) {
-      pendingSelectionTabKeyRef.current = null
-      delete selectionMapRef.current[tabKey]
+    // Clear the selected text that was sent with this request, unless the
+    // user chose a different selection on that tab while it was working.
+    const pending = pendingSelectionRef.current
+    if (status === 'ready' && pending) {
+      pendingSelectionRef.current = null
+      const { tabKey } = pending
+      const isSame = (entry?: { text: string; timestamp?: number }) =>
+        entry?.text === pending.text && entry.timestamp === pending.timestamp
+      const local = selectionMapRef.current[tabKey]
+      if (isSame(local)) delete selectionMapRef.current[tabKey]
       selectedTextStorage.getValue().then((map) => {
-        if (map[tabKey]) {
+        if (isSame(map[tabKey])) {
           const { [tabKey]: _, ...rest } = map
           selectedTextStorage.setValue(rest)
         }
