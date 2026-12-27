@@ -231,9 +231,11 @@ export const Chat = () => {
       return
     }
 
-    const clearSent = () => {
+    const sentTabs = attachedTabs
+    const clearDraft = () => {
+      setInput((draft) => draftAfterSend(draft, customMessageText))
       setAttachedTabs((prev) =>
-        prev.filter((tab) => !attachedTabs.some((sent) => sent.id === tab.id)),
+        prev.filter((tab) => !sentTabs.some((sent) => sent.id === tab.id)),
       )
       replacePendingAttachments(
         pendingAttachmentsRef.current.filter(
@@ -243,23 +245,23 @@ export const Chat = () => {
     }
 
     // The goal must exist on the server before the turn that starts it. The
-    // text goes first: whatever is typed until then is the next message, and
-    // a screen left now must not bring this one back. The tabs and files stay
-    // until the send is accepted, so a refusal does not cost them.
+    // draft goes first: whatever is typed until then is the next message, and
+    // a screen left now must not bring this one back. A refused send puts the
+    // text, tabs and files back below.
     const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
     if (startsGoal) {
-      setInput((draft) => draftAfterSend(draft, customMessageText))
+      clearDraft()
       await saveGoal(goal)
     }
 
     const files = staged.length ? staged.map(toFilePart) : undefined
 
-    const sent = attachedTabs.length
+    const sent = sentTabs.length
       ? sendMessage({
           text: sendText,
           action: createRooAction({
             message: sendText,
-            tabs: attachedTabs,
+            tabs: sentTabs,
           }),
           files,
         })
@@ -271,13 +273,25 @@ export const Chat = () => {
     // Keep the draft when the send did not happen. Clearing unconditionally
     // threw away what the user typed whenever sendMessage refused, which is
     // every send made with nothing connected.
-    if (sent) {
-      if (!startsGoal) {
-        setInput((draft) => draftAfterSend(draft, customMessageText))
-      }
-      clearSent()
+    if (sent && !startsGoal) clearDraft()
+    if (!sent && startsGoal) {
+      setInput((typed) => typed || input)
+      setAttachedTabs((prev) => [
+        ...sentTabs.filter(
+          (sentTab) => !prev.some((tab) => tab.id === sentTab.id),
+        ),
+        ...prev,
+      ])
+      replacePendingAttachments([
+        ...staged.filter(
+          (sentEntry) =>
+            !pendingAttachmentsRef.current.some(
+              (entry) => entry.id === sentEntry.id,
+            ),
+        ),
+        ...pendingAttachmentsRef.current,
+      ])
     }
-    if (!sent && startsGoal) setInput((typed) => typed || input)
   }
 
   /** `now` ("steer now") only applies while the agent is working. */
