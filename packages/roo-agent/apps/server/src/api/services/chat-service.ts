@@ -4451,7 +4451,7 @@ export class ChatService {
           parts: [{ type: 'text', text: record.userRequest }],
         })
       }
-      return await this.persistConversation({
+      const saved = await this.persistConversation({
         id: conversationId,
         messages: [
           ...history,
@@ -4468,6 +4468,24 @@ export class ChatService {
             ? narrowerAccessMode(stored.accessMode, interrupted)
             : (stored?.accessMode ?? interrupted),
       })
+      // A run that failed to start left its panel routed here with no
+      // transcript; give it the history and note that were just saved.
+      if (saved) {
+        const snapshot = this.conversationRuns.getSnapshot(conversationId)
+        if (snapshot?.status === 'failed' && snapshot.messages.length === 0) {
+          const now = await this.getConversationStore()
+            .get(conversationId)
+            .catch(() => undefined)
+          if (now) {
+            this.conversationRuns.updateMessages(
+              conversationId,
+              snapshot.runId,
+              now.messages,
+            )
+          }
+        }
+      }
+      return saved
     } catch (error) {
       logger.warn('Failed to note an abandoned run', {
         conversationId,
