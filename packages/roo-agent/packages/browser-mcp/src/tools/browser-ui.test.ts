@@ -147,6 +147,7 @@ function fakeBrowser(
   const pages = [
     { pageId: 1, targetId: 'T1', url: 'https://shop.test/', title: 'Shop' },
   ]
+  const liveUrls = new Map<number, string>()
   const downloadHandlers: Record<string, (params: unknown) => void> = {}
   const session = {
     pageUi: tracker,
@@ -166,6 +167,13 @@ function fakeBrowser(
     pages: {
       getSession: async () => ({ session: pageSession, sessionId: 'S1' }),
       getInfo: (id: number) => pages.find((p) => p.pageId === id),
+      refresh: async (id: number) => {
+        const page = pages.find((p) => p.pageId === id)
+        if (!page) return undefined
+        const url = liveUrls.get(id)
+        if (url !== undefined) page.url = url
+        return { ...page }
+      },
       list: async () => pages,
       close: record('pages.close'),
     },
@@ -216,6 +224,9 @@ function fakeBrowser(
     },
     setProbe: (value: unknown) => {
       evaluateValue = value
+    },
+    setLiveUrl: (pageId: number, url: string) => {
+      liveUrls.set(pageId, url)
     },
     openDialog: (type: string, message: string, defaultPrompt?: string) =>
       emitSession('Page.javascriptDialogOpening', {
@@ -986,6 +997,39 @@ describe('http_auth', () => {
               .authChallengeResponse.response,
         ),
     ).toEqual(['ProvideCredentials', 'ProvideCredentials', 'CancelAuth'])
+  })
+
+  it('uses the page address after a link to another site without url', async () => {
+    const b = fakeBrowser()
+    b.pages[0] = {
+      ...b.pages[0],
+      url: 'http://127.0.0.1:53473/',
+    } as (typeof b.pages)[0]
+    b.setLiveUrl(1, 'http://127.0.0.1:53557/')
+    b.setClick(async (ref) => {
+      if (ref === 'reload') {
+        b.emitSession('Fetch.authRequired', {
+          requestId: 'r1',
+          authChallenge: {
+            origin: 'http://127.0.0.1:53557',
+            realm: 'B',
+            scheme: 'basic',
+            source: 'Server',
+          },
+        })
+      }
+    })
+    const result = await run(
+      http_auth,
+      { page: 1, username: 'ana', password: 'pw' },
+      b.session,
+    )
+    expect(result.structuredContent).toMatchObject({
+      url: 'http://127.0.0.1:53557/',
+      signedIn: true,
+    })
+    expect(text(result)).toContain('Signed in')
+    expect(text(result)).not.toContain('53473')
   })
 
   it('signs in with credentials and never echoes the password', async () => {
