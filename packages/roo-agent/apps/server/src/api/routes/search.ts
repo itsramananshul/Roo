@@ -24,6 +24,7 @@ import {
 import { logger } from '../../lib/logger'
 import {
   buildFtsQuery,
+  cjkSubstrings,
   dbMemoryStore,
   type MemoryNote,
   type MemoryStore,
@@ -92,9 +93,9 @@ async function searchPages(
   query: string,
   limit: number,
 ): Promise<BrowsingPageHit[] | null> {
-  // Without indexable words the store lists recent pages, which suits the
-  // recall tool but would read as matches in a search box.
-  if (!buildFtsQuery(query)) return []
+  // Without indexable words or unspaced-script pieces the store lists recent
+  // pages, which suits the recall tool but would read as matches in a search box.
+  if (!buildFtsQuery(query) && cjkSubstrings(query).length === 0) return []
   try {
     return await store.search({ query, limit: Math.min(limit, 20) })
   } catch (error) {

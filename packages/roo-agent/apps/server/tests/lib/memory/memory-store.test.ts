@@ -163,6 +163,15 @@ describe('memory store', () => {
       (await store.listNotes({ query: '東京' })).map((note) => note.text),
     ).toEqual(['ユーザーは東京に住んでいます'])
 
+    await store.addNote({ text: '서울역 근처 호텔을 좋아합니다' })
+    await store.addNote({ text: 'ชอบโรงแรมใกล้สถานี' })
+    expect(
+      (await store.listNotes({ query: '서울' })).map((note) => note.text),
+    ).toEqual(['서울역 근처 호텔을 좋아합니다'])
+    expect(
+      (await store.listNotes({ query: 'โรงแรม' })).map((note) => note.text),
+    ).toEqual(['ชอบโรงแรมใกล้สถานี'])
+
     const chinese = await store.retrieve('conversation-1', '帮我订靠窗的座位')
     expect(chinese.notes.map((note) => note.text)).toContain(
       '用户喜欢靠窗的座位',

@@ -15,10 +15,10 @@
  * if a purge has not run since it expired.
  */
 
-import { count, eq, sql } from 'drizzle-orm'
+import { count, eq, type SQL, sql } from 'drizzle-orm'
 import { getDb, getDbHandle } from '../db'
 import { browsingMemorySettings, browsingPages } from '../db/schema'
-import { buildFtsQuery } from '../memory/memory-store'
+import { buildFtsQuery, cjkSubstrings } from '../memory/memory-store'
 import {
   DEFAULT_EXCLUDED_DOMAINS,
   hostMatchesSuffix,
@@ -39,6 +39,8 @@ export const MAX_PAGE_TITLE_CHARS = 500
 export const MAX_SEARCH_LIMIT = 50
 /** Approximate words of context in a snippet (FTS5 snippet token count). */
 const SNIPPET_TOKENS = 24
+/** Most recent retained pages the substring fallback scans, to keep search bounded. */
+const MAX_SUBSTRING_SCAN_ROWS = 1000
 /** Control characters FTS5 wraps around matches; never present in page text after cleaning. */
 const MATCH_OPEN = '\u0001'
 const MATCH_CLOSE = '\u0002'
@@ -290,44 +292,66 @@ async function search(
   const siteFilter = site
     ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site.replace(/[!%_]/g, '!$&')}`} ESCAPE '!')`
     : sql``
-  const match = buildFtsQuery(options.query)
-  if (!match && options.query.trim()) return []
+  const query = options.query
+  const trimmed = query.trim()
+  const match = buildFtsQuery(query)
+  const pieces = cjkSubstrings(query)
+  if (trimmed && !match && pieces.length === 0) return []
 
-  const rows = match
-    ? await getDb().all<SearchRow>(sql`
-        SELECT
-          p.id AS id,
-          p.url AS url,
-          p.host AS host,
-          p.title AS title,
-          snippet(browsing_pages_fts, 2, ${MATCH_OPEN}, ${MATCH_CLOSE}, '…', ${SNIPPET_TOKENS}) AS marked,
-          p.visited_at AS visitedAt,
-          p.visit_count AS visitCount
-        FROM browsing_pages_fts f
-        JOIN browsing_pages p ON p.rowid = f.rowid
-        WHERE browsing_pages_fts MATCH ${match}
-          AND p.visited_at >= ${since}
-          ${siteFilter}
-        ORDER BY bm25(browsing_pages_fts, 8.0, 3.0, 1.0), p.visited_at DESC
-        LIMIT ${limit}
-      `)
-    : // Empty query: the most recent pages in the window, so `since`/`site`
-      // alone still answer.
-      await getDb().all<SearchRow>(sql`
-        SELECT
-          p.id AS id,
-          p.url AS url,
-          p.host AS host,
-          p.title AS title,
-          substr(p.content, 1, 240) AS marked,
-          p.visited_at AS visitedAt,
-          p.visit_count AS visitCount
-        FROM browsing_pages p
-        WHERE p.visited_at >= ${since}
-          ${siteFilter}
-        ORDER BY p.visited_at DESC
-        LIMIT ${limit}
-      `)
+  const rows: SearchRow[] =
+    trimmed && match
+      ? await getDb().all<SearchRow>(sql`
+          SELECT
+            p.id AS id,
+            p.url AS url,
+            p.host AS host,
+            p.title AS title,
+            snippet(browsing_pages_fts, 2, ${MATCH_OPEN}, ${MATCH_CLOSE}, '…', ${SNIPPET_TOKENS}) AS marked,
+            p.visited_at AS visitedAt,
+            p.visit_count AS visitCount
+          FROM browsing_pages_fts f
+          JOIN browsing_pages p ON p.rowid = f.rowid
+          WHERE browsing_pages_fts MATCH ${match}
+            AND p.visited_at >= ${since}
+            ${siteFilter}
+          ORDER BY bm25(browsing_pages_fts, 8.0, 3.0, 1.0), p.visited_at DESC
+          LIMIT ${limit}
+        `)
+      : !trimmed
+        ? // Empty query: the most recent pages in the window, so `since`/`site`
+          // alone still answer.
+          await getDb().all<SearchRow>(sql`
+            SELECT
+              p.id AS id,
+              p.url AS url,
+              p.host AS host,
+              p.title AS title,
+              substr(p.content, 1, 240) AS marked,
+              p.visited_at AS visitedAt,
+              p.visit_count AS visitCount
+            FROM browsing_pages p
+            WHERE p.visited_at >= ${since}
+              ${siteFilter}
+            ORDER BY p.visited_at DESC
+            LIMIT ${limit}
+          `)
+        : []
+
+  if (trimmed && pieces.length > 0 && rows.length < limit) {
+    const seen = new Set(rows.map((row) => row.id))
+    const extra = await searchPagesBySubstring(
+      pieces,
+      since,
+      siteFilter,
+      limit + seen.size,
+    )
+    for (const row of extra) {
+      if (seen.has(row.id)) continue
+      seen.add(row.id)
+      rows.push(row)
+      if (rows.length >= limit) break
+    }
+  }
 
   return rows.map((row) => {
     const { snippet, highlights } = parseMarkedSnippet(row.marked ?? '')
@@ -342,6 +366,104 @@ async function search(
       visitCount: row.visitCount,
     }
   })
+}
+
+interface SubstringPageRow {
+  id: string
+  url: string
+  host: string
+  title: string
+  content: string | null
+  visitedAt: number
+  visitCount: number
+}
+
+function escapeLike(term: string): string {
+  return term.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+/** Wraps substring matches in a short content window with snippet markers. */
+function markSnippetMatches(content: string, regex: RegExp): string {
+  regex.lastIndex = 0
+  const first = regex.exec(content)
+  if (!first) return content.slice(0, 240)
+  const anchor = first.index
+  const start = Math.max(0, anchor - 80)
+  const end = Math.min(content.length, start + 240)
+  const window = content.slice(start, end)
+  regex.lastIndex = 0
+  let marked = ''
+  let last = 0
+  for (const match of window.matchAll(regex)) {
+    const at = match.index ?? 0
+    marked += window.slice(last, at) + MATCH_OPEN + match[0] + MATCH_CLOSE
+    last = at + match[0].length
+  }
+  marked += window.slice(last)
+  return `${start > 0 ? '…' : ''}${marked}${end < content.length ? '…' : ''}`
+}
+
+async function searchPagesBySubstring(
+  pieces: readonly string[],
+  since: number,
+  siteFilter: SQL,
+  fetchLimit: number,
+): Promise<SearchRow[]> {
+  const patterns = pieces.map((piece) => `%${escapeLike(piece)}%`)
+  const matches = sql.join(
+    patterns.map(
+      (pattern) =>
+        sql`(p.title LIKE ${pattern} ESCAPE '!' OR p.url LIKE ${pattern} ESCAPE '!' OR p.content LIKE ${pattern} ESCAPE '!')`,
+    ),
+    sql` OR `,
+  )
+  const titleMatches = sql.join(
+    patterns.map((pattern) => sql`p.title LIKE ${pattern} ESCAPE '!'`),
+    sql` OR `,
+  )
+  const rows = await getDb().all<SubstringPageRow>(sql`
+    SELECT
+      p.id AS id,
+      p.url AS url,
+      p.host AS host,
+      p.title AS title,
+      p.content AS content,
+      p.visited_at AS visitedAt,
+      p.visit_count AS visitCount
+    FROM (
+      SELECT *
+      FROM browsing_pages p
+      WHERE p.visited_at >= ${since}
+        ${siteFilter}
+      ORDER BY p.visited_at DESC
+      LIMIT ${MAX_SUBSTRING_SCAN_ROWS}
+    ) p
+    WHERE (${matches})
+    ORDER BY
+      (CASE WHEN (${titleMatches}) THEN 1 ELSE 0 END) DESC,
+      p.visited_at DESC
+    LIMIT ${fetchLimit}
+  `)
+  const regex = new RegExp(
+    [...pieces]
+      .sort((left, right) => right.length - left.length)
+      .map(escapeRegExp)
+      .join('|'),
+    'giu',
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    url: row.url,
+    host: row.host,
+    title: row.title,
+    marked: markSnippetMatches(row.content ?? '', regex),
+    visitedAt: row.visitedAt,
+    visitCount: row.visitCount,
+  }))
 }
 
 async function countPages(): Promise<number> {

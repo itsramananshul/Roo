@@ -255,6 +255,12 @@ describe('/browsing-memory routes', () => {
     expect(body.pages).toEqual([
       expect.objectContaining({ title: 'about kelp' }),
     ])
+    const single = (await (await routes.request('/?q=猫')).json()) as {
+      pages: Array<{ title: string }>
+    }
+    expect(single.pages).toEqual([
+      expect.objectContaining({ title: 'about 猫' }),
+    ])
 
     const failing = createSearchRoutes({
       conversations: { search: async () => [] },
