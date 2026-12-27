@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { parseInvoiceText } from './invoice'
-import { readPdfTextLayer } from './pdf'
+import { layoutPdfItems, readPdfTextLayer } from './pdf'
 
 const OPTIONS = { maxStampedScans: 0 }
 
@@ -74,5 +74,24 @@ describe('PDF text layer', () => {
     expect(lines.find((line) => line.includes('Price per pot:'))).toContain(
       '5.00',
     )
+  })
+
+  it('orders a right-to-left row from right to left', () => {
+    const item = (str: string, x: number, dir: 'ltr' | 'rtl') => ({
+      str,
+      x,
+      y: 700,
+      width: 40,
+      height: 12,
+      fontSize: 12,
+      fontFamily: '',
+      dir,
+      hasEOL: false,
+    })
+    const text = layoutPdfItems([
+      item('עולם', 120, 'rtl'),
+      item('שלום', 170, 'rtl'),
+    ])
+    expect(text).toBe('שלום עולם')
   })
 })

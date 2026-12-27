@@ -129,8 +129,24 @@ export function layoutPdfItems(items: readonly StructuredTextItem[]): string {
   }
   return rows
     .sort((a, b) => b.y - a.y)
-    .map((row) => layoutRow(row.items.sort((a, b) => a.x - b.x)))
+    .map((row) => layoutRowInDirection(row.items))
     .join('\n')
+}
+
+function layoutRowInDirection(items: StructuredTextItem[]): string {
+  const rtl =
+    items.find((item) => item.dir === 'ltr' || item.dir === 'rtl')?.dir ===
+    'rtl'
+  if (!rtl) return layoutRow(items.sort((a, b) => a.x - b.x))
+  const right = Math.max(...items.map((item) => item.x + item.width))
+  return layoutRow(
+    items
+      .map((item) => ({
+        ...item,
+        x: right - (item.x + item.width),
+      }))
+      .sort((a, b) => a.x - b.x),
+  )
 }
 
 function layoutRow(items: readonly StructuredTextItem[]): string {
