@@ -68,10 +68,10 @@ export function screenshotScale(viewport: ViewportSize): number {
 
 /** Screenshot pixel -> viewport CSS pixel. */
 export function toViewport(
-  point: readonly [number, number],
+  point: readonly number[],
   scale: number,
 ): { x: number; y: number } {
-  return { x: point[0] / scale, y: point[1] / scale }
+  return { x: (point[0] ?? 0) / scale, y: (point[1] ?? 0) / scale }
 }
 
 const KEY_TOKENS: Record<string, string> = {
@@ -200,7 +200,7 @@ function imageResult(
   }
 }
 
-const point = z.tuple([z.number(), z.number()])
+const point = z.array(z.number()).length(2)
 
 export const computerInput = z
   .object({
@@ -251,7 +251,8 @@ export const computerInput = z
         'key/hold_key: "ctrl+a", "Return" or ["CTRL", "A"]; also modifiers held during click/scroll/drag.',
       ),
     region: z
-      .tuple([z.number(), z.number(), z.number(), z.number()])
+      .array(z.number())
+      .length(4)
       .optional()
       .describe('zoom: [x0, y0, x1, y1] in screenshot pixels.'),
     duration: z
@@ -414,7 +415,7 @@ async function zoom(
 ): Promise<ToolResult> {
   if (!args.region)
     return errorResult('computer zoom: region [x0, y0, x1, y1] is required.')
-  const [x0, y0, x1, y1] = args.region
+  const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region
   const from = toViewport([Math.min(x0, x1), Math.min(y0, y1)], state.scale)
   const to = toViewport([Math.max(x0, x1), Math.max(y0, y1)], state.scale)
   const width = to.x - from.x
