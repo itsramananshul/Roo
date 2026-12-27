@@ -290,6 +290,41 @@ describe('TabOwnership', () => {
     )
   })
 
+  it('refuses a close approval when no run is live', () => {
+    const ownership = new TabOwnership()
+    let fail = false
+    ownership.setLivenessProbe(() => {
+      if (fail) throw new Error('probe failed')
+      return false
+    })
+    ownership.grantClose(
+      [{ tabId: 5, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    expect(ownership.takeCloseGrant(5, alice, 'https://shop.test/cart')).toBe(
+      false,
+    )
+    fail = true
+    ownership.grantClose(
+      [{ tabId: 6, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    expect(ownership.takeCloseGrant(6, alice, 'https://shop.test/cart')).toBe(
+      false,
+    )
+  })
+
+  it('filters last used tabs without dropping other claims', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, alice)
+    ownership.claim(2, alice)
+    ownership.claim(3, bob)
+    expect(ownership.lastUsedBy(alice.id, (tabId) => tabId !== 2)).toBe(1)
+    expect(ownership.lastUsedBy(alice.id, () => false)).toBeUndefined()
+    expect(ownership.get(2)).toBeDefined()
+    expect(ownership.get(3)).toBeDefined()
+  })
+
   it('forgets closed tabs', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)
