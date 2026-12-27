@@ -82,8 +82,13 @@ export class PageWatchRunner {
       // Read after the list, so a check that just finished is not in the future.
       const now = (this.options.now ?? Date.now)()
       const due = selectDueWatches(watches, now)
-      for (const watch of due) {
+      for (const listed of due) {
         if (this.stopped) break
+        const watch =
+          typeof this.store.get === 'function'
+            ? await this.store.get(listed.id)
+            : listed
+        if (!watch?.enabled) continue
         const check = checkWatch(watch, {
           store: this.store,
           browserSession: this.options.browserSession,
@@ -92,7 +97,8 @@ export class PageWatchRunner {
           signal: this.abort.signal,
         })
         if (await settlesWithin(check, this.options.reportAfterMs ?? TICK_MS)) {
-          result.checked.push(watch.id)
+          const done = await check.catch(() => null)
+          if (!done?.skipped) result.checked.push(watch.id)
         } else {
           result.stillLoading.push(watch.id)
           logger.info('Page watch still loading; checking again next tick', {
