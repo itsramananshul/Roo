@@ -24,7 +24,16 @@ function valued(role: string, value: string, frame: Frame): FakeElement {
 function appWith(rows: FakeElement[]) {
   const window = element('AXWindow', 'Inbox', [0, 0, 400, 400], rows)
   window.subrole = 'AXStandardWindow'
-  const mac = fakeMac([{ pid: 11, name: 'FakeMail', windows: [window] }])
+  const item = element('AXMenuItem', 'Archive', [0, 20, 80, 20])
+  const menubar = element(
+    'AXMenuBar',
+    '',
+    [0, 0, 400, 20],
+    [element('AXMenuBarItem', 'Message', [0, 0, 80, 20], [item])],
+  )
+  const mac = fakeMac([
+    { pid: 11, name: 'FakeMail', windows: [window], menubar },
+  ])
   const apps = [
     {
       pid: 11,
@@ -248,6 +257,15 @@ describe('rows known only by the texts in them', () => {
         'is stale',
       )
     expect(app.log).toHaveLength(2)
+  })
+
+  it('keeps menu refs usable when they are read together with a row', async () => {
+    const app = appWith([row('Alice', 40), row('Bob', 60)])
+    const refs = refsOf(await app.tree(), 'Bob')
+    const both = await app.run({ action: 'tree', ref: refs.cell, menus: true })
+    const ref = refOf(both.text, '"Archive"')
+    expect((await app.run({ action: 'press', ref })).isError).toBeFalsy()
+    expect(app.log).toEqual(['AXPress Archive'])
   })
 
   it('leaves a row as big as a page alone', async () => {

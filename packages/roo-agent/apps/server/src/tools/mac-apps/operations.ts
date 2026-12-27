@@ -1196,9 +1196,8 @@ export function formatTree(
   const node = value.node as RawAxNode | undefined
   const menubar = value.menubar as RawAxNode | undefined
   session.resetApp(app.pid)
-  const outerRow = value.row as ListRow | undefined
   const assign =
-    (rootRef: ElementRoot, walked: RawAxNode) =>
+    (rootRef: ElementRoot, walked: RawAxNode, outerRow?: ListRow) =>
     (raw: RawAxNode, path: number[]) => {
       const row = listRowOf(walked, path, outerRow)
       return session.add({
@@ -1224,7 +1223,10 @@ export function formatTree(
     : 'no windows'
   parts.push(`${describeApp(app)} — ${windowList}`)
   if (node && root) {
-    const compact = compactTree(node, { maxRefs, assign: assign(root, node) })
+    const compact = compactTree(node, {
+      maxRefs,
+      assign: assign(root, node, value.row as ListRow | undefined),
+    })
     const scope =
       root.kind === 'window'
         ? `window [${root.index}] ${JSON.stringify(root.title ?? '')}`
