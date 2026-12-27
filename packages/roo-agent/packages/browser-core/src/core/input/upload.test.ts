@@ -43,4 +43,29 @@ describe('uploadFile', () => {
     await input.uploadFile('e1', ['/a', '/b'])
     expect(sent).toEqual([['/a', '/b']])
   })
+
+  it('reports a folder that a background tab did not list', async () => {
+    const { input } = fakeFileInput({
+      type: 'file',
+      webkitdirectory: true,
+      files: [],
+    })
+    await expect(input.uploadFile('e1', ['/folder'])).rejects.toThrow(
+      'tab is in front',
+    )
+  })
+
+  it('accepts a folder once the input lists its files', async () => {
+    const el: Record<string, unknown> = {
+      type: 'file',
+      webkitdirectory: true,
+      files: [],
+    }
+    const { sent, input } = fakeFileInput(el)
+    setTimeout(() => {
+      el.files = ['/folder/a.txt', '/folder/b.txt']
+    }, 20)
+    await input.uploadFile('e1', ['/folder'])
+    expect(sent).toEqual([['/folder']])
+  })
 })
