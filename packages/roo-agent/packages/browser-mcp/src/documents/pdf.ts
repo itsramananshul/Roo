@@ -85,9 +85,19 @@ export async function readPdfTextLayer(
 ): Promise<PdfTextLayer> {
   // pdf.js may transfer (detach) the buffer it is given; hand it a copy so
   // the caller's bytes stay usable for OCR or a retry.
-  const pdf = await getDocumentProxy(new Uint8Array(bytes), {
-    BinaryDataFactory: EmbeddedCMapBinaryDataFactory,
-  })
+  let pdf: PdfDocument
+  try {
+    pdf = await getDocumentProxy(new Uint8Array(bytes), {
+      BinaryDataFactory: EmbeddedCMapBinaryDataFactory,
+    })
+  } catch (error) {
+    if (error instanceof Error && error.name === 'PasswordException') {
+      throw new Error(
+        'This PDF is locked and needs a password to open. Open it in a PDF app and remove the password (or save an unlocked copy), then try again.',
+      )
+    }
+    throw error
+  }
   try {
     const { totalPages, items } = await extractTextItems(pdf)
     const pages = items.map((page) => normalizeWhitespace(layoutPdfItems(page)))
