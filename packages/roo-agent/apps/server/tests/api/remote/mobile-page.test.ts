@@ -163,4 +163,11 @@ describe('phone page document', () => {
       "headers: { authorization: 'Bearer ' + token }",
     )
   })
+
+  it('describes Auto as asking before risky steps, read-only and no shell', () => {
+    expect(REMOTE_MOBILE_PAGE).toContain(
+      "detail: 'Asks before it sends, buys or deletes; read-only, no shell'",
+    )
+    expect(REMOTE_MOBILE_PAGE).not.toContain('Browses freely')
+  })
 })

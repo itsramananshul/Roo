@@ -15,7 +15,7 @@ import type { ChatAccessMode } from '@/modules/chat/chat-types'
  * How much the agent may do on its own, chosen per conversation. There are no
  * per-action prompts in any mode; the mode is the whole permission model.
  */
-const ACCESS_MODES: Array<{
+export const ACCESS_MODES: Array<{
   value: ChatAccessMode
   label: string
   description: string
@@ -30,8 +30,7 @@ const ACCESS_MODES: Array<{
   {
     value: 'auto',
     label: 'Auto',
-    description:
-      'Asks before it sends, buys or deletes; leaves your files and shell alone',
+    description: 'Asks before it sends, buys or deletes; read-only, no shell',
     icon: ShieldHalf,
   },
   {
