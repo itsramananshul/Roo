@@ -167,6 +167,21 @@ describe('browsing memory search', () => {
     expect(await titles('उदाहरण.भारत')).toEqual(['Hindi'])
   })
 
+  it('finds pages by Hindi, Turkish dotted I and decomposed accented words', async () => {
+    useTempDb()
+    await page('https://hi.example/1', 'हिन्दी समाचार', 'दिल्ली में हिन्दी')
+    await page('https://tr.example/1', 'İstanbul guide', 'İzmir')
+    await page('https://fr.example/1', 'Café résumé', 'résumé')
+    const titles = async (query: string) =>
+      (await store.search({ query, now: NOW })).map((hit) => hit.title)
+    expect(await titles('हिन्दी')).toEqual(['हिन्दी समाचार'])
+    expect(await titles('दिल्ली')).toEqual(['हिन्दी समाचार'])
+    expect(await titles('İstanbul')).toEqual(['İstanbul guide'])
+    expect(await titles('İzmir')).toEqual(['İstanbul guide'])
+    expect(await titles('résumé')).toEqual(['Café résumé'])
+    expect(await titles('re\u0301sume\u0301')).toEqual(['Café résumé'])
+  })
+
   it('matches an underscore site literally rather than as a LIKE wildcard', async () => {
     useTempDb()
     await page('http://my_shop.test/a', 'Shop', 'words here', NOW)
