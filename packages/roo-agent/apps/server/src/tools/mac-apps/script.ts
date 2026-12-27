@@ -196,6 +196,7 @@ function info(el) {
   return out;
 }
 function label(i) { return i.title || i.description || i.help || (typeof i.value === 'string' ? i.value : '') || ''; }
+function namedLabel(i) { return i.title || i.description || i.help || ''; }
 function runningApp(pid) { return $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid); }
 function appInfo(pid) {
   var a = runningApp(pid);
@@ -280,7 +281,10 @@ function resolveTarget(t) {
   var el = walkPath(root.el, t.path);
   if (!el) return { stale: 'path' };
   var i = info(el);
-  if (i.role !== t.role || (t.title !== undefined && t.title !== null && label(i) !== t.title)) return { stale: 'changed', now: i };
+  // An element with no title, description or help is known only by its value,
+  // which Roo's own set_value or select may just have changed.
+  var named = namedLabel(i);
+  if (i.role !== t.role || (t.title !== undefined && t.title !== null && named !== '' && named !== t.title)) return { stale: 'changed', now: i };
   if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }

@@ -194,6 +194,9 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
         ref[0] = el.pid
         return 0
       },
+      NSNumber: {
+        numberWithBool: (value: boolean) => value,
+      },
       NSRunningApplication: {
         runningApplicationWithProcessIdentifier: (pid: number) => {
           const app = byPid(pid)
