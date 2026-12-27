@@ -30,10 +30,21 @@ function memoryStore(rows: PageWatchRow[]) {
   const recorded: Array<{ id: string; outcome: PageWatchCheckOutcome }> = []
   const store = {
     list: async () => rows,
+    get: async (id: string) =>
+      rows.find((candidate) => candidate.id === id) ?? null,
     recordCheck: async (id: string, outcome: PageWatchCheckOutcome) => {
       recorded.push({ id, outcome })
       const row = rows.find((candidate) => candidate.id === id)
-      if (row) row.lastCheckedAt = outcome.checkedAt
+      if (!row) return null
+      row.lastCheckedAt = outcome.checkedAt
+      if (!outcome.ok) {
+        row.lastError = outcome.error
+      } else {
+        row.lastError = null
+        row.lastContent = outcome.content
+        row.lastContentHash = outcome.contentHash
+        if (outcome.changed) row.lastChangedAt = outcome.checkedAt
+      }
       return null
     },
   } as unknown as PageWatchStore
@@ -89,6 +100,96 @@ describe('PageWatchRunner', () => {
     })
     expect((await runner.tick()).checked).toEqual([])
     expect(recorded).toEqual([])
+  })
+
+  it('does not save the same change twice when Check now ran during the round', async () => {
+    const { checkWatch } = await import(
+      '../../../src/lib/watches/watch-checker'
+    )
+    const { hashText } = await import('../../../src/lib/watches/text-diff')
+    const rows = [watch('slow'), watch('second')]
+    const clock = 100 * 60_000
+    for (const row of rows) {
+      row.lastContent = 'Price: $10'
+      row.lastContentHash = hashText('Price: $10')
+      row.lastCheckedAt = 0
+    }
+    const { store, recorded } = memoryStore(rows)
+    let finishSlow: (text: string) => void = () => {}
+    let slowStarted = false
+    let reads = 0
+    const runner = new PageWatchRunner({
+      store,
+      now: () => clock,
+      readText: (target) => {
+        reads++
+        if (target.id === 'slow') {
+          slowStarted = true
+          return new Promise<string>((resolve) => {
+            finishSlow = resolve
+          })
+        }
+        return Promise.resolve('Price: $20')
+      },
+    })
+
+    const tick = runner.tick()
+    while (!slowStarted) await new Promise((resolve) => setTimeout(resolve, 0))
+    await checkWatch(rows[1], {
+      store,
+      readText: async () => 'Price: $20',
+      now: () => clock,
+    })
+    finishSlow('Price: $10')
+    await tick
+
+    const changes = recorded.filter(
+      (entry) => entry.outcome.ok && entry.outcome.changed,
+    )
+    expect(changes.map((entry) => entry.id)).toEqual(['second'])
+    expect(reads).toBe(2)
+    expect(
+      recorded
+        .filter((entry) => entry.id === 'second')
+        .map((entry) => ({
+          changed: entry.outcome.ok && entry.outcome.changed,
+        })),
+    ).toEqual([{ changed: true }, { changed: false }])
+  })
+
+  it('does not open a watch paused while an earlier one was loading', async () => {
+    const rows = [watch('slow'), watch('second')]
+    rows[0].lastCheckedAt = 0
+    rows[1].lastCheckedAt = 0
+    const clock = 100 * 60_000
+    const { store, recorded } = memoryStore(rows)
+    let finishSlow: (text: string) => void = () => {}
+    let slowStarted = false
+    const read: string[] = []
+    const runner = new PageWatchRunner({
+      store,
+      now: () => clock,
+      readText: (target) => {
+        read.push(target.id)
+        if (target.id === 'slow') {
+          slowStarted = true
+          return new Promise<string>((resolve) => {
+            finishSlow = resolve
+          })
+        }
+        return Promise.resolve('second text')
+      },
+    })
+
+    const tick = runner.tick()
+    while (!slowStarted) await new Promise((resolve) => setTimeout(resolve, 0))
+    rows[1].enabled = false
+    finishSlow('slow text')
+    const result = await tick
+
+    expect(read).toEqual(['slow'])
+    expect(result.checked).toEqual(['slow'])
+    expect(recorded.some((entry) => entry.id === 'second')).toBe(false)
   })
 
   it('does not record an error for a load ended by stopping the runner', async () => {
