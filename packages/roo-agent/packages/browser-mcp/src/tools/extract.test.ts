@@ -219,6 +219,46 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('ends row spans at the table section and keeps rowspan=0 inside it', () => {
+    const bounds = {
+      mode: 'tables' as const,
+      maxRows: 100,
+      maxCellChars: 100,
+      maxTables: 10,
+    }
+    const sections = runExtract(
+      bounds,
+      `<html><body><table>
+        <thead><tr><th>Group</th><th>Name</th></tr></thead>
+        <tbody><tr><td rowspan="9">A</td><td>a1</td></tr><tr><td>a2</td></tr></tbody>
+        <tbody><tr><td>B</td><td>b1</td></tr></tbody>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(sections.header).toEqual(['Group', 'Name'])
+    expect(sections.rows).toEqual([
+      ['A', 'a1'],
+      ['A', 'a2'],
+      ['B', 'b1'],
+    ])
+
+    const zeroSpan = runExtract(
+      bounds,
+      `<html><body><table>
+        <thead><tr><th>Group</th><th>Name</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="0">A</td><td>a1</td></tr>
+          <tr><td>a2</td></tr>
+          <tr><td>a3</td></tr>
+        </tbody>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(zeroSpan.rows).toEqual([
+      ['A', 'a1'],
+      ['A', 'a2'],
+      ['A', 'a3'],
+    ])
+  })
+
   describe('ARIA grids that place their rows by position', () => {
     const gridOf = (inner: string) =>
       runExtract(
