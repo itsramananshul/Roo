@@ -302,6 +302,14 @@ describe('filesystem_grep', () => {
     expect((await exec({ pattern: 'foo\\r' })).text).toBe('win.txt:1:alpha foo')
   })
 
+  it('finds the start of the first line in a file with a byte order mark', async () => {
+    await writeFile(join(tmpDir, 'bom.txt'), '\uFEFFhello\nx\n')
+    expect((await exec({ pattern: '^hello', path: 'bom.txt' })).text).toBe(
+      'bom.txt:1:hello',
+    )
+    expect((await exec({ pattern: '^hello' })).text).toBe('bom.txt:1:hello')
+  })
+
   it('names the files it left out for their size', async () => {
     await writeFile(
       join(tmpDir, 'large.log'),
