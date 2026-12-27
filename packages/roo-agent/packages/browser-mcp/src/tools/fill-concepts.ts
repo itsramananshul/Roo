@@ -382,6 +382,9 @@ export const CONCEPTS: Readonly<Record<Concept, ConceptSpec>> = {
       'personal website',
       'portfolio url',
       'website url',
+      'website address',
+      'web site address',
+      'web address',
     ],
   },
   linkedin: {
@@ -694,9 +697,20 @@ export function conceptFromText(text: string): TextConcept | undefined {
 /** Every label of a table is looked at several times. */
 const concepts = new Map<string, Readonly<TextConcept> | undefined>()
 
+/** Technical addresses ("IP address", "MAC address") are not postal addresses. */
+const NON_POSTAL_ADDRESS =
+  /\b(?:ip|mac|network|server|proxy|host|device)\s+address\b/
+
+/** Whether a label names a technical address rather than a street address. */
+export function isNonPostalAddress(text: string): boolean {
+  return NON_POSTAL_ADDRESS.test(normalizeLabel(text))
+}
+
 function readConcept(text: string): TextConcept | undefined {
   const normalized = normalizeLabel(text)
   const best = bestConcept(normalized)
+  if (best?.concept === 'street-address' && NON_POSTAL_ADDRESS.test(normalized))
+    return undefined
   // "Phone (with area code)" and "Phone/Fax" ask for the whole number.
   if (best && isPhonePart(best.concept)) {
     const main = bestConcept(normalizeLabel(text.replace(PART_BESIDE, ' ')))

@@ -149,6 +149,27 @@ describe('fill vocabulary', () => {
     expect(normalizeLabel('Prénom')).toBe('prenom')
   })
 
+  it('takes website and web address as a website, not a street address', () => {
+    expect(conceptFromText('Website address')?.concept).toBe('url')
+    expect(conceptFromText('Web address')?.concept).toBe('url')
+    expect(conceptFromText('IP address')).toBeUndefined()
+    const fields = fieldsOf(
+      '<html><body><label>Website address <input></label><label>Web address <input></label><label>IP address <input></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromData({
+        website: 'https://ada.dev',
+        address: '12 Main St',
+      }),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual([
+      'https://ada.dev',
+      'https://ada.dev',
+      undefined,
+    ])
+  })
+
   it('prefers the most specific concept and ignores generic words inside long labels', () => {
     expect(conceptFromText('Last name')?.concept).toBe('family-name')
     expect(conceptFromText('Email address')?.concept).toBe('email')
