@@ -4,6 +4,7 @@ import { downloadsFromPage, downloadsOf } from './downloads-tracker'
 import { setIntercept } from './file-chooser'
 import {
   type DialogRace,
+  formatBlockedPopupNote,
   formatDialogNote,
   formatFileChooserNote,
   formatPopupNote,
@@ -134,8 +135,14 @@ export async function runWithBrowserUi<T>(
       .popupsSince(popupCursor)
       .filter((popup) => popup.openerPageId === pageId)
   }
-  if (opened.length > 0) {
-    const resolved = await resolvePopups(session, opened)
+  const blocked = opened.filter((popup) => popup.targetId === undefined)
+  for (const popup of blocked) notes.push(formatBlockedPopupNote(popup))
+  if (blocked.length > 0) {
+    data.blockedPopups = blocked.map((popup) => popup.url)
+  }
+  const reachable = opened.filter((popup) => popup.targetId !== undefined)
+  if (reachable.length > 0) {
+    const resolved = await resolvePopups(session, reachable)
     for (const entry of resolved) {
       notes.push(
         formatPopupNote({ ...entry.popup, url: entry.url }, entry.pageId),

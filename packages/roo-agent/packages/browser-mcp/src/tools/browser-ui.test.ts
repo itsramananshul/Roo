@@ -792,6 +792,31 @@ describe('popups', () => {
     const closed = await run(popups, { action: 'close', page: 2 }, b.session)
     expect(text(closed)).toContain('Closed popup page 2')
   })
+
+  it('says when the browser blocked a popup instead of calling it a tab', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Page.windowOpen', {
+        url: 'https://blocked.test/',
+        windowName: '',
+        windowFeatures: [],
+        userGesture: true,
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', diff: 'none' },
+      b.session,
+    )
+    const note = text(acted)
+    expect(note).toContain('browser blocked a popup')
+    expect(note).toContain('https://blocked.test/')
+    expect(note).not.toContain('Opened a new tab')
+    expect(note).not.toContain('tabs list')
+    expect(acted.structuredContent).toMatchObject({
+      blockedPopups: ['https://blocked.test/'],
+    })
+  }, 10_000)
 })
 
 describe('downloads', () => {
