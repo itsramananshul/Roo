@@ -141,7 +141,10 @@ function foldWithPositions(original: string): {
 
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
-  const tokens = foldText(query).match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
+  const tokens =
+    foldText(query).match(
+      /[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}+#]*|\p{Extended_Pictographic}+/gu,
+    ) ?? []
   const meaningful =
     tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
   const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
