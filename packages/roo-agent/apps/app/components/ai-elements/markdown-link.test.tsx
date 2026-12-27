@@ -61,4 +61,44 @@ describe('MarkdownLink', () => {
     expect(prevented).toBe(1)
     expect(scrolled).toBe(1)
   })
+
+  it('scrolls to the heading in its own reply, not an earlier one', async () => {
+    await act(async () =>
+      root.render(
+        createElement(
+          'div',
+          null,
+          createElement(
+            'div',
+            { 'data-message-id': 'm1' },
+            createElement(MarkdownLink, { href: '#summary' }, 'first'),
+          ),
+          createElement(
+            'div',
+            { 'data-message-id': 'm2' },
+            createElement(MarkdownLink, { href: '#summary' }, 'second'),
+          ),
+        ),
+      ),
+    )
+    const scrolls = [0, 0]
+    for (const [index, id] of ['m1', 'm2'].entries()) {
+      const message = document.querySelector(
+        `[data-message-id="${id}"]`,
+      ) as HTMLElement
+      const heading = document.createElement('h2')
+      heading.id = 'summary'
+      heading.scrollIntoView = () => {
+        scrolls[index] += 1
+      }
+      message.prepend(heading)
+    }
+    const second = [...document.querySelectorAll('a')][1]
+    await act(async () => {
+      second?.dispatchEvent(
+        new dom.window.Event('click', { bubbles: true, cancelable: true }),
+      )
+    })
+    expect(scrolls).toEqual([0, 1])
+  })
 })

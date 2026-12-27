@@ -63,7 +63,21 @@ export const MarkdownLink: FC<MarkdownLinkProps> = ({
             // Keep the id as written when it is not percent-encoded.
           }
           if (!id) return
-          document.getElementById(id)?.scrollIntoView({ block: 'start' })
+          const link = event.currentTarget
+          const messageRoot = link.closest('[data-message-id]')
+          let target: Element | null = null
+          for (
+            let container = link.parentElement;
+            container;
+            container = container.parentElement
+          ) {
+            target =
+              Array.from(container.querySelectorAll('[id]')).find(
+                (element) => element.id === id,
+              ) ?? null
+            if (target || container === messageRoot) break
+          }
+          target?.scrollIntoView({ block: 'start' })
         }}
       >
         {children}
