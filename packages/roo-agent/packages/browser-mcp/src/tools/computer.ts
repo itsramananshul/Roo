@@ -230,6 +230,14 @@ async function resetPinchZoom(session: ProtocolApi): Promise<void> {
   await emulation.resetPageScaleFactor().catch(() => {})
 }
 
+/** Measured in the capture queue: a running capture changes the tab's size. */
+function measureForCapture(session: ProtocolApi) {
+  return runExclusiveScreenshotCapture(session, async () => {
+    await resetPinchZoom(session)
+    return viewportOf(session)
+  })
+}
+
 async function capture(
   session: ProtocolApi,
   clip: { x: number; y: number; width: number; height: number },
@@ -459,8 +467,7 @@ async function screenshot(
   state: PageState,
   page: number,
 ): Promise<ToolResult> {
-  await resetPinchZoom(session)
-  const view = await viewportOf(session)
+  const view = await measureForCapture(session)
   const scale = screenshotScale(view)
   const data = await capture(
     session,
@@ -510,8 +517,7 @@ async function zoom(
   const height = to.y - from.y
   if (width < 1 || height < 1)
     return errorResult('computer zoom: the region is empty.')
-  await resetPinchZoom(session)
-  const view = await viewportOf(session)
+  const view = await measureForCapture(session)
   const scale = Math.min(
     SCREENSHOT_LIMITS.MAX_ZOOM,
     SCREENSHOT_LIMITS.MAX_EDGE / Math.max(width, height),

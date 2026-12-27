@@ -119,12 +119,21 @@ describe('computer on a scaled display', () => {
     })
   }
 
-  it('takes its picture after the one another tool is taking of the tab', async () => {
+  it('measures and takes its picture after the one another tool is taking', async () => {
     const page = pageAt(1, { width: 1200, height: 800 })
+    // A running capture changes the size of the tab until it has ended.
+    const { getLayoutMetrics } = page.session.Page
+    page.session.Page.getLayoutMetrics = pageAt(1, {
+      width: 300,
+      height: 9000,
+    }).session.Page.getLayoutMetrics
     const other = Promise.withResolvers<void>()
     const running = runExclusiveScreenshotCapture(
       page.session as never,
-      () => other.promise,
+      async () => {
+        await other.promise
+        page.session.Page.getLayoutMetrics = getLayoutMetrics
+      },
     )
     const shot = page.run({ action: 'screenshot' })
     await Bun.sleep(20)
@@ -132,6 +141,7 @@ describe('computer on a scaled display', () => {
     other.resolve()
     await Promise.all([running, shot])
     expect(page.clips).toHaveLength(1)
+    expect(page.clips[0]).toMatchObject({ width: 1200, height: 800 })
   })
 
   it('says so when the page does not answer the picture', async () => {

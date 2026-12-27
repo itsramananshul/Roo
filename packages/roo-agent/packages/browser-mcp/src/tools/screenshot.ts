@@ -3,6 +3,7 @@ import type {
   ScreenshotCaptureOptions,
   ScreenshotCaptureResult,
 } from '@roo/browser-core/core/screenshot'
+import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { readImageDimensions } from '../documents/image'
@@ -80,9 +81,9 @@ async function buildScreenshotClip(
   session: ProtocolApi,
   target?: ScreenshotSize,
 ): Promise<PageClip | undefined> {
-  const metrics = await layoutMetricsWithin(
-    session,
-    screenshotTiming.layoutProbeMs,
+  // In the capture queue: a running capture changes the tab's size.
+  const metrics = await runExclusiveScreenshotCapture(session, () =>
+    layoutMetricsWithin(session, screenshotTiming.layoutProbeMs),
   )
   if (!metrics) return undefined
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
@@ -118,7 +119,10 @@ export async function buildRegionClip(
   session: ProtocolApi,
   region: ScreenshotRegion,
 ): Promise<PageClip | string> {
-  const metrics = await session.Page.getLayoutMetrics()
+  // In the capture queue: a running capture changes the tab's size.
+  const metrics = await runExclusiveScreenshotCapture(session, () =>
+    session.Page.getLayoutMetrics(),
+  )
   const viewport = metrics.cssLayoutViewport ?? metrics.layoutViewport
   const zoom = pageZoom(metrics)
   const left = Math.max(0, region.x)
