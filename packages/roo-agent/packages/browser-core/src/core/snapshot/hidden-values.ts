@@ -28,7 +28,11 @@ export function hideValueInSnapshots(
   }
 }
 
-export function isHiddenValue(value: string, now = Date.now()): boolean {
+export function isHiddenValue(
+  value: string,
+  now = Date.now(),
+  splitDigits = false,
+): boolean {
   const compact = compactValue(value)
   for (const [hiddenValue, until] of hidden) {
     if (until <= now) {
@@ -38,10 +42,12 @@ export function isHiddenValue(value: string, now = Date.now()): boolean {
     if (value === hiddenValue) return true
     const hiddenCompact = compactValue(hiddenValue)
     if (compact && compact === hiddenCompact) return true
-    // A code split across fields shows one or a few digits in each.
+    // A code split across text fields shows one or a few digits in each.
     if (
+      splitDigits &&
       digitsOnly(compact) &&
       digitsOnly(hiddenCompact) &&
+      hiddenCompact.length >= 4 &&
       compact.length < hiddenCompact.length &&
       hiddenCompact.includes(compact)
     ) {

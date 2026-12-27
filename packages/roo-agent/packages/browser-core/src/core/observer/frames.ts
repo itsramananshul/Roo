@@ -17,6 +17,8 @@ export interface FrameTarget {
   axParams: { frameId?: FrameId }
   /** Set when the frame runs in its own process, where node ids are its own. */
   frameSession?: SessionId
+  /** Set when the frame's document is the session's top document. */
+  sessionTopDocument?: boolean
 }
 
 /** How long to search the open pages for a frame. */
@@ -119,6 +121,7 @@ export class FrameRegistry {
         session: this.cdp.session(pageSessionId),
         sessionId: pageSessionId,
         axParams: {},
+        sessionTopDocument: true,
       }
     }
     const oopif = this.oopifSessions.get(frameId)
@@ -128,6 +131,7 @@ export class FrameRegistry {
         sessionId: oopif,
         axParams: {},
         frameSession: oopif,
+        sessionTopDocument: true,
       }
     }
     const owner =

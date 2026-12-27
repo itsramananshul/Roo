@@ -97,4 +97,26 @@ describe('hidden snapshot values', () => {
     expect(text.match(/\[hidden one-time code\]/g)?.length).toBe(6)
     expect(isHiddenValue('7')).toBe(false)
   })
+
+  it('keeps unrelated short numbers outside code fields visible', () => {
+    hideValueInSnapshots('482913')
+    const { text } = renderSnapshot(
+      [
+        {
+          nodeId: '1',
+          role: { type: 'role', value: 'RootWebArea' },
+          childIds: ['2'],
+        },
+        {
+          nodeId: '2',
+          role: { type: 'role', value: 'spinbutton' },
+          name: { type: 'computedString', value: 'Quantity' },
+          value: { type: 'string', value: '3' },
+          backendDOMNodeId: 7,
+        },
+      ],
+      { refs: new RefMap() },
+    )
+    expect(text).toBe('- spinbutton "Quantity" [ref=e1]: "3"')
+  })
 })
