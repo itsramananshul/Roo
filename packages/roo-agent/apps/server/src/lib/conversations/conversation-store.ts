@@ -12,6 +12,7 @@ import {
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
 import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
+import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
 import { partsOf } from '../../agent/message-validation'
 import {
   historyOwner,
@@ -632,12 +633,14 @@ function isInternalNote(message: UIMessage): boolean {
         runResumed?: unknown
         turnContinued?: unknown
         accessModeChanged?: unknown
+        goalContinued?: unknown
       }
     | undefined
   return (
     metadata?.runResumed === true ||
     metadata?.turnContinued === true ||
-    metadata?.accessModeChanged === true
+    metadata?.accessModeChanged === true ||
+    metadata?.goalContinued === true
   )
 }
 
@@ -655,10 +658,13 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
       }
       continue
     }
-    const text = partsOf(message)
+    const raw = partsOf(message)
       .map((part) => (part.type === 'text' ? part.text : ''))
       .join(' ')
       .trim()
+    const text = raw.endsWith(GOAL_CONTINUE_MESSAGE)
+      ? raw.slice(0, -GOAL_CONTINUE_MESSAGE.length).trim()
+      : raw
     if (text) return text.slice(0, MAX_SNIPPET_CHARS)
   }
   return undefined

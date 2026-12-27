@@ -53,6 +53,16 @@ export function isAccessModeChangedMessage(message: {
   )
 }
 
+/** The internal user message that kept a goal loop going by itself. */
+export function isGoalContinuedMessage(message: {
+  role: string
+  metadata?: unknown
+}): boolean {
+  return (
+    message.role === 'user' && metadataFlag(message, 'goalContinued') === true
+  )
+}
+
 /**
  * The request a resume note carries when the run was cut off before its
  * first saved step, so the user's message never reached the history.
@@ -83,7 +93,7 @@ export function isServerNote(message: {
 }): boolean {
   return (
     message.role === 'user' &&
-    ['runResumed', 'turnContinued', 'accessModeChanged'].some(
+    ['runResumed', 'turnContinued', 'accessModeChanged', 'goalContinued'].some(
       (flag) => metadataFlag(message, flag) === true,
     )
   )
