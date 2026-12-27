@@ -51,18 +51,33 @@ export const UpdatesPage: FC = () => {
   const [installWhenReady, setInstallWhenReady] = useState(false)
 
   const phase = status?.download.phase
-  const readyForLatest =
-    phase === 'ready' && status?.download.version === status?.latest
+  const downloadForLatest = status?.download.version === status?.latest
+  const readyForLatest = phase === 'ready' && downloadForLatest
 
   useEffect(() => {
-    if (!installWhenReady || !readyForLatest) return
-    setInstallWhenReady(false)
-    install.mutate({})
-  }, [installWhenReady, readyForLatest, install])
-
-  useEffect(() => {
-    if (phase === 'failed') setInstallWhenReady(false)
-  }, [phase])
+    if (!installWhenReady) return
+    if (phase === 'failed' && !download.isPending) {
+      setInstallWhenReady(false)
+      return
+    }
+    if (readyForLatest) {
+      setInstallWhenReady(false)
+      install.mutate({})
+      return
+    }
+    if (phase === 'ready' && !downloadForLatest && !download.isPending) {
+      // A newer release appeared while the older one was downloading: fetch
+      // the one that is current now, then install it as asked.
+      download.mutate(undefined, { onError: () => setInstallWhenReady(false) })
+    }
+  }, [
+    installWhenReady,
+    phase,
+    readyForLatest,
+    downloadForLatest,
+    download,
+    install,
+  ])
 
   const startDownloadAndInstall = () => {
     if (readyForLatest) {
@@ -196,6 +211,7 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
   onDownloadAndInstall,
 }) => {
   const phase = status.download.phase
+  const forLatest = status.download.version === status.latest
   const busyError = install.error?.message.includes('busy')
   const downloadsError = install.error instanceof RunningDownloadsError
   const percent =
@@ -243,7 +259,7 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
           </p>
         )}
 
-        {phase === 'downloading' && (
+        {phase === 'downloading' && forLatest && (
           <div className="space-y-1">
             <Progress value={percent} />
             <p className="text-muted-foreground text-xs">
@@ -252,7 +268,13 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
             </p>
           </div>
         )}
-        {phase === 'failed' && status.download.error && (
+        {phase === 'ready' && !forLatest && status.download.version && (
+          <p className="text-muted-foreground text-sm">
+            Roo {status.download.version} was downloaded, but Roo{' '}
+            {status.latest} is available now.
+          </p>
+        )}
+        {phase === 'failed' && forLatest && status.download.error && (
           <p className="text-destructive text-sm">
             Download failed: {status.download.error}
           </p>
@@ -277,7 +299,7 @@ const ReleaseCard: FC<ReleaseCardProps> = ({
               disabled={
                 !status.asset ||
                 !status.install.supported ||
-                phase === 'downloading' ||
+                (phase === 'downloading' && forLatest) ||
                 download.isPending ||
                 install.isPending
               }

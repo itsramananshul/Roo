@@ -31,11 +31,37 @@ mock.module('@/lib/updates/update-notice-storage', () => ({
 let downloads: string | null = null
 let busy = false
 let lastResult: { result: string; reason: string; at: string } | null = null
+let latestVersion = '0.0.201'
 let downloadPhase = 'ready'
+let downloadVersion = '0.0.201'
 let installerGone = false
+let oldDownloadFinishes = false
 /** Every request that starts an install, as its query. */
 let installs: string[] = []
 let downloadsRequested = 0
+
+function updateStatus() {
+  if (
+    oldDownloadFinishes &&
+    downloadPhase === 'downloading' &&
+    downloadVersion !== latestVersion
+  ) {
+    downloadPhase = 'ready'
+  }
+  return {
+    current: '0.0.200',
+    latest: latestVersion,
+    available: true,
+    asset: { name: `Roo-${latestVersion}-arm64.dmg`, size: 1 },
+    download: {
+      phase: downloadPhase,
+      version: downloadVersion,
+      received: 1,
+      total: 2,
+    },
+    install: { supported: true, lastResult },
+  }
+}
 
 globalThis.fetch = (async (input: string) => {
   const url = new URL(input)
@@ -67,36 +93,10 @@ globalThis.fetch = (async (input: string) => {
   if (url.pathname === '/updates/download') {
     downloadsRequested++
     downloadPhase = 'downloading'
-    return Response.json(
-      {
-        current: '0.0.200',
-        latest: '0.0.201',
-        available: true,
-        asset: { name: 'Roo-0.0.201-arm64.dmg', size: 1 },
-        download: {
-          phase: downloadPhase,
-          version: '0.0.201',
-          received: 0,
-          total: 1,
-        },
-        install: { supported: true, lastResult },
-      },
-      { status: 202 },
-    )
+    downloadVersion = downloadsRequested === 1 ? '0.0.201' : latestVersion
+    return Response.json(updateStatus(), { status: 202 })
   }
-  return Response.json({
-    current: '0.0.200',
-    latest: '0.0.201',
-    available: true,
-    asset: { name: 'Roo-0.0.201-arm64.dmg', size: 1 },
-    download: {
-      phase: downloadPhase,
-      version: '0.0.201',
-      received: 1,
-      total: 1,
-    },
-    install: { supported: true, lastResult },
-  })
+  return Response.json(updateStatus())
 }) as unknown as typeof fetch
 
 // Loaded only now: without a window the query library never polls.
@@ -134,8 +134,11 @@ beforeEach(async () => {
   downloads = null
   busy = false
   lastResult = null
+  latestVersion = '0.0.201'
   downloadPhase = 'ready'
+  downloadVersion = '0.0.201'
   installerGone = false
+  oldDownloadFinishes = false
   installs = []
   downloadsRequested = 0
   const container = dom.document.createElement('div')
@@ -210,6 +213,25 @@ describe('installing from the updates page', () => {
     await press('Install anyway')
     await until('progress', () => text().includes('Installing…'))
     expect(installs).toEqual(['', '?downloads=stop', '?downloads=stop&force=1'])
+  })
+
+  it('downloads the newer release when one appears during the download', async () => {
+    downloadPhase = 'idle'
+    downloadVersion = null
+    await until('check enabled', () => {
+      const check = button('Check now')
+      return Boolean(check) && !check?.hasAttribute('disabled')
+    })
+    await press('Check now')
+    await press('Download & install')
+    await until('download started', () => text().includes('Downloading'))
+    latestVersion = '0.0.202'
+    await press('Check now')
+    await until('newer release', () => text().includes('Roo 0.0.202'))
+    expect(downloadsRequested).toBe(1)
+    oldDownloadFinishes = true
+    await until('second download', () => downloadsRequested === 2, 3000)
+    expect(downloadVersion).toBe('0.0.202')
   })
 
   it('offers the download again when the installer is gone', async () => {
