@@ -213,6 +213,10 @@ describe('rankTools', () => {
     expect(rankTools(catalogue, 'take a screenshot')[0]).toBe('screenshot')
     expect(rankTools(catalogue, 'download a file')[0]).toBe('download')
   })
+
+  it('ignores words that name an object property', () => {
+    expect(rankTools(catalogue, 'constructor')).toEqual([])
+  })
 })
 
 describe('shortenText', () => {
