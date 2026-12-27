@@ -1,4 +1,5 @@
-import type { CdpConnection } from './connection'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { CdpConnection, SessionId } from './connection'
 import { DownloadCauses } from './download-causes'
 import { Input } from './input/input'
 import { Navigation } from './navigation'
@@ -96,6 +97,29 @@ export class BrowserSession {
    */
   runFirstInCrossOriginFrames(pageId: number, source: string): Promise<void> {
     return this.frames.runFirstInFrames(pageId, source)
+  }
+
+  /** The page's own session and the sessions of its cross-origin frames. */
+  pageSessions(
+    pageId: number,
+  ): Array<{ sessionId: SessionId; session: ProtocolApi }> {
+    return this.frames.sessionIdsForPage(pageId).map((sessionId) => ({
+      sessionId,
+      session: this.connection.session(sessionId),
+    }))
+  }
+
+  /** Subscribes to a CDP event from the page or any of its cross-origin frames. */
+  onPageSessionEvent(
+    pageId: number,
+    method: string,
+    handler: (params: unknown, sessionId: SessionId) => void,
+  ): (() => void) | null {
+    const ids = new Set(this.frames.sessionIdsForPage(pageId))
+    if (!this.connection.onSessionEvent || ids.size === 0) return null
+    return this.connection.onSessionEvent(method, (params, sessionId) => {
+      if (ids.has(sessionId)) handler(params, sessionId)
+    })
   }
 
   /** Calls `listener` now if a dialog is open on the page, else when one opens. */

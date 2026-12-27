@@ -180,25 +180,28 @@ async function describePick(
   browser: BrowserSession,
   pageId: number,
   session: ProtocolApi,
+  pickSession: ProtocolApi,
   picked: number,
 ): Promise<{ element: PickedElement; target: number }> {
-  await session.DOM.scrollIntoViewIfNeeded({ backendNodeId: picked }).catch(
+  await pickSession.DOM.scrollIntoViewIfNeeded({ backendNodeId: picked }).catch(
     () => {},
   )
-  const match = await nearestRef(browser, pageId, session, picked)
+  const match = await nearestRef(browser, pageId, pickSession, picked)
   const backendNodeId = match.target
   const identity = match.role
     ? { role: match.role, name: match.name ?? '' }
-    : ((await axIdentity(session, backendNodeId).catch(() => undefined)) ?? {
+    : ((await axIdentity(pickSession, backendNodeId).catch(
+        () => undefined,
+      )) ?? {
         role: '',
         name: '',
       })
 
-  const resolved = await session.DOM.resolveNode({ backendNodeId })
+  const resolved = await pickSession.DOM.resolveNode({ backendNodeId })
   const objectId = resolved.object?.objectId
   const box = objectId
     ? ((
-        await session.Runtime.callFunctionOn({
+        await pickSession.Runtime.callFunctionOn({
           functionDeclaration: DESCRIBE_FN,
           objectId,
           returnByValue: true,
@@ -215,7 +218,7 @@ async function describePick(
         | undefined)
     : undefined
   if (objectId)
-    await session.Runtime.releaseObject({ objectId }).catch(() => {})
+    await pickSession.Runtime.releaseObject({ objectId }).catch(() => {})
 
   let crop: PickedElement['crop']
   if (box && box.width > 0 && box.height > 0) {
@@ -270,24 +273,67 @@ export async function pickElement(
   pageId: number,
   options: { prompt?: string; signal?: AbortSignal } = {},
 ): Promise<PickOutcome> {
-  const { session } = await browser.pages.getSession(pageId)
+  const page = await browser.pages.getSession(pageId)
+  const session = page.session
+  const mainSessionId = page.sessionId
+  const frameAware = browser as BrowserSession & {
+    pageSessions?: (pageId: number) => Array<{
+      sessionId?: string
+      session: ProtocolApi
+    }>
+    onPageSessionEvent?: (
+      pageId: number,
+      method: string,
+      handler: (params: unknown, sessionId: string) => void,
+    ) => (() => void) | null
+  }
+  const listed =
+    typeof frameAware.pageSessions === 'function'
+      ? frameAware.pageSessions(pageId)
+      : []
+  const targets: Array<{ sessionId?: string; session: ProtocolApi }> = []
+  for (const target of [{ sessionId: mainSessionId, session }, ...listed]) {
+    if (
+      target.sessionId &&
+      targets.some((t) => t.sessionId === target.sessionId)
+    )
+      continue
+    if (targets.some((t) => t.session === target.session)) continue
+    targets.push(target)
+  }
   const binding = `__rooPoint_${crypto.randomUUID().replace(/-/g, '')}`
   const unsubscribers: Array<() => void> = []
-  let settle: (outcome: { picked?: number; reason?: string }) => void = () => {}
-  const settled = new Promise<{ picked?: number; reason?: string }>(
-    (resolve) => {
-      settle = resolve
-    },
-  )
-  const listen = (method: string, handler: (params: unknown) => void) => {
-    const off = browser.pageUi.onPageEvent(pageId, method, handler)
+  let settle: (outcome: {
+    picked?: number
+    pickedSessionId?: string
+    reason?: string
+  }) => void = () => {}
+  const settled = new Promise<{
+    picked?: number
+    pickedSessionId?: string
+    reason?: string
+  }>((resolve) => {
+    settle = resolve
+  })
+  const listen = (
+    method: string,
+    handler: (params: unknown, sessionId?: string) => void,
+  ) => {
+    const off =
+      typeof frameAware.onPageSessionEvent === 'function'
+        ? frameAware.onPageSessionEvent(pageId, method, (params, sessionId) =>
+            handler(params, sessionId),
+          )
+        : browser.pageUi.onPageEvent(pageId, method, (params) =>
+            handler(params, mainSessionId),
+          )
     if (off) unsubscribers.push(off)
     return off
   }
 
-  const pickedOff = listen('Overlay.inspectNodeRequested', (params) => {
+  const pickedOff = listen('Overlay.inspectNodeRequested', (params, sid) => {
     const id = (params as { backendNodeId?: number }).backendNodeId
-    if (typeof id === 'number') settle({ picked: id })
+    if (typeof id === 'number') settle({ picked: id, pickedSessionId: sid })
   })
   if (!pickedOff) {
     throw new Error('Cannot listen to this tab; reload it and try again.')
@@ -305,9 +351,17 @@ export async function pickElement(
   if (options.signal?.aborted) onAbort()
 
   try {
-    await session.DOM.enable()
-    await session.Overlay.enable()
-    await session.Runtime.enable()
+    for (const target of targets) {
+      if (target.session === session) {
+        await target.session.DOM.enable()
+        await target.session.Overlay.enable()
+        await target.session.Runtime.enable()
+      } else {
+        await target.session.DOM.enable().catch(() => {})
+        await target.session.Overlay.enable().catch(() => {})
+        await target.session.Runtime.enable().catch(() => {})
+      }
+    }
     await session.Runtime.addBinding({
       name: binding,
       executionContextName: WORLD,
@@ -329,29 +383,38 @@ export async function pickElement(
       ],
       returnByValue: true,
     })
-    await session.Overlay.setInspectMode({
-      mode: 'searchForNode',
-      highlightConfig: {
-        showInfo: true,
-        showAccessibilityInfo: true,
-        contentColor: { r: 249, g: 115, b: 22, a: 0.2 },
-        borderColor: { r: 249, g: 115, b: 22, a: 0.9 },
-      },
-    })
+    for (const target of targets) {
+      const inspect = target.session.Overlay.setInspectMode({
+        mode: 'searchForNode',
+        highlightConfig: {
+          showInfo: true,
+          showAccessibilityInfo: true,
+          contentColor: { r: 249, g: 115, b: 22, a: 0.2 },
+          borderColor: { r: 249, g: 115, b: 22, a: 0.9 },
+        },
+      })
+      if (target.session === session) await inspect
+      else await inspect.catch(() => {})
+    }
 
     const outcome = await settled
-    await stopPicker(session, binding)
+    const stopSessions = targets.map((target) => target.session)
+    await stopPicker(stopSessions, session, binding)
     if (outcome.picked === undefined) {
       return { status: 'cancelled', reason: outcome.reason ?? 'Cancelled.' }
     }
+    const pickedSession =
+      targets.find((target) => target.sessionId === outcome.pickedSessionId)
+        ?.session ?? session
     const { element, target } = await describePick(
       browser,
       pageId,
       session,
+      pickedSession,
       outcome.picked,
     )
     await flash(
-      session,
+      pickedSession,
       target,
       element.name ? `You picked: ${element.name}` : 'You picked this',
     ).catch(() => {})
@@ -359,19 +422,31 @@ export async function pickElement(
   } finally {
     options.signal?.removeEventListener('abort', onAbort)
     for (const off of unsubscribers) off()
-    await stopPicker(session, binding)
+    await stopPicker(
+      targets.map((target) => target.session),
+      session,
+      binding,
+    )
   }
 }
 
-async function stopPicker(session: ProtocolApi, binding: string) {
+async function stopPicker(
+  sessions: ProtocolApi[],
+  mainSession: ProtocolApi,
+  binding: string,
+) {
   // Chromium refuses 'none' without a highlightConfig, and then the picker
   // stays on and swallows every later click on the tab.
-  await session.Overlay.setInspectMode({
-    mode: 'none',
-    highlightConfig: {},
-  }).catch(() => {})
-  await session.Runtime.removeBinding({ name: binding }).catch(() => {})
-  await session.Runtime.evaluate({
+  await Promise.all(
+    sessions.map((session) =>
+      session.Overlay.setInspectMode({
+        mode: 'none',
+        highlightConfig: {},
+      }).catch(() => {}),
+    ),
+  )
+  await mainSession.Runtime.removeBinding({ name: binding }).catch(() => {})
+  await mainSession.Runtime.evaluate({
     expression: `document.querySelectorAll('[${BANNER_ATTR}]').forEach(function(e){e.remove()})`,
   }).catch(() => {})
 }
