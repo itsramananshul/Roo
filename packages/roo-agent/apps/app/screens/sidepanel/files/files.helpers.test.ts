@@ -105,4 +105,23 @@ describe('downloadFileAndWait', () => {
     expect(downloads.listeners.size).toBe(0)
     expect(downloads.erased).toEqual([4])
   })
+
+  it('still reports the failure when erasing the entry throws at once', async () => {
+    const downloads = fakeDownloads(5)
+    downloads.api.erase = () => {
+      throw new Error('erase failed')
+    }
+    const done = downloadFileAndWait(downloads.api, {
+      url: 'http://127.0.0.1/files/raw?path=/out/zap.pdf&download=1',
+      filename: 'zap.pdf',
+    })
+    await Promise.resolve()
+    downloads.emit({
+      id: 5,
+      state: { current: 'interrupted' },
+      error: { current: 'SERVER_BAD_CONTENT' },
+    })
+    await expect(done).rejects.toThrow('SERVER_BAD_CONTENT')
+    expect(downloads.listeners.size).toBe(0)
+  })
 })

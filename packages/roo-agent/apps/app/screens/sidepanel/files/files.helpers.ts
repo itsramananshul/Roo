@@ -108,10 +108,14 @@ export async function downloadFileAndWait(
     } else if (delta.state?.current === 'interrupted') {
       settled = true
       downloads.onChanged.removeListener(listener)
-      if (downloads.erase) {
-        void Promise.resolve(downloads.erase({ id })).catch(() => undefined)
-      }
       reject(new Error(delta.error?.current ?? 'Download interrupted'))
+      if (downloads.erase) {
+        try {
+          void Promise.resolve(downloads.erase({ id })).catch(() => undefined)
+        } catch {
+          // Cleanup is best effort; the download error is already reported.
+        }
+      }
     }
   }
   downloads.onChanged.addListener(listener)
