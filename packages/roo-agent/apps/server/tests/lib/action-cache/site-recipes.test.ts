@@ -193,12 +193,47 @@ describe('submit steps nobody can name', () => {
 
 describe('submit steps that type a line end', () => {
   it('stops before typing that presses Enter', () => {
-    const step = (kind: 'type' | 'fill', value: string | null) =>
-      isSubmitLikeStep({ kind, value })
+    const step = (
+      kind: 'type' | 'fill',
+      value: string | null,
+      locator?: LocatorBundle,
+    ) => isSubmitLikeStep({ kind, value, ...(locator && { locator }) })
     expect(step('type', 'Happy birthday\n')).toBe(true)
     expect(step('fill', 'Happy birthday\r\n')).toBe(true)
     expect(step('type', 'Happy birthday')).toBe(false)
     expect(step('fill', null)).toBe(false)
+  })
+
+  it('replays multi-line text into a textarea or rich-text field', () => {
+    const text = 'Line one\nLine two'
+    const textarea = locator({
+      name: 'Message',
+      role: 'textbox',
+      tag: 'textarea',
+    })
+    const editor = locator({ name: 'Note', role: 'textbox', tag: 'div' })
+    const input = locator({ name: 'Subject', role: 'textbox', tag: 'input' })
+    expect(
+      isSubmitLikeStep({ kind: 'fill', value: text, locator: textarea }),
+    ).toBe(false)
+    expect(
+      isSubmitLikeStep({ kind: 'fill', value: text, locator: editor }),
+    ).toBe(false)
+    expect(
+      isSubmitLikeStep({ kind: 'fill', value: text, locator: input }),
+    ).toBe(true)
+    expect(
+      isSubmitLikeStep(
+        { kind: 'type', value: text },
+        { kind: 'focus', locator: editor, forKeys: true },
+      ),
+    ).toBe(false)
+    expect(
+      isSubmitLikeStep(
+        { kind: 'type', value: text },
+        { kind: 'focus', locator: input, forKeys: true },
+      ),
+    ).toBe(true)
   })
 })
 

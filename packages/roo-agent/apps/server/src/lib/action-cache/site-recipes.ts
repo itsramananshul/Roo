@@ -312,21 +312,47 @@ const SUBMIT_ROLES = new Set(['button', 'link', 'menuitem'])
 const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
 
 /**
+ * Text that may take several lines itself (a textarea or rich-text editor):
+ * a line break there is content, not a submit.
+ */
+function isMultilineTarget(locator: LocatorBundle | undefined): boolean {
+  if (!locator) return false
+  const tag = locator.tag?.toLowerCase() ?? ''
+  return (
+    tag === 'textarea' ||
+    (tag !== 'input' && locator.role.toLowerCase() === 'textbox')
+  )
+}
+
+/**
  * A step that would send, pay, order, delete or otherwise submit: a click or
  * key press on a button or link whose name says so or that has no name, or
  * pressing Enter (which submits the form it is typed in), also as a line end
- * in typed text. Site recipe replay never performs one.
+ * in typed text outside a field that takes several lines. Site recipe replay
+ * never performs one.
  */
-export function isSubmitLikeStep(action: CachedAction): boolean {
+export function isSubmitLikeStep(
+  action: CachedAction,
+  previous?: CachedAction,
+): boolean {
   if (
     action.kind === 'press' &&
     /(^|\+)(enter|return|numpadenter)$/i.test(action.key ?? '')
   ) {
     return true
   }
-  // Typing presses Enter for every line end.
+  // Typing presses Enter for every line end; filling only does in fields that
+  // take text without line handling, so a multi-line field is not a submit.
   if (action.kind === 'type' || action.kind === 'fill') {
-    return /[\r\n]/.test(action.value ?? '')
+    if (!/[\r\n]/.test(action.value ?? '')) return false
+    const locator =
+      action.kind === 'fill'
+        ? action.locator
+        : (action.locator ??
+          (previous?.kind === 'focus' && previous.forKeys
+            ? previous.locator
+            : undefined))
+    return !isMultilineTarget(locator)
   }
   if (action.kind !== 'click' && action.kind !== 'press') return false
   const locator = action.locator
@@ -415,7 +441,7 @@ export function summarizeSteps(
         text.length > maxStepChars
           ? `${text.slice(0, maxStepChars - 1)}…`
           : text
-      const note = isSubmitLikeStep(action)
+      const note = isSubmitLikeStep(action, actions[index - 1])
         ? ' (submits: replay stops before it)'
         : ''
       return `${index + 1}. ${step}${note}`

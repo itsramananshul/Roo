@@ -473,6 +473,21 @@ export function createFakeBrowser(
         fire(target, 'input', pageOf(id))
         fire(target, 'change', pageOf(id))
       },
+      focusedNode: async () => {
+        const page = pageOf(id)
+        const el = page.document.activeElement as Element | null
+        if (
+          !el ||
+          el === page.document.body ||
+          el === page.document.documentElement
+        ) {
+          return null
+        }
+        return {
+          session: protocolFor(page),
+          backendNodeId: backendIdOf(el),
+        }
+      },
       readFocusedField: async () => null,
     }),
   }

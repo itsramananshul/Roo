@@ -268,6 +268,233 @@ const CJK_COMMIT_PHRASES = [
   '提交',
 ] as const
 
+/**
+ * Which labels get which extra fingerprint scoping, in English and the other
+ * languages COMMIT_PHRASES knows. Keeping them in step is what tells two
+ * messages apart outside a form and two products or delete buttons apart.
+ */
+const SEND_SCOPE = [
+  'send',
+  'post',
+  'publish',
+  'tweet',
+  'reply',
+  'submit',
+  'schedule send',
+  'enviar',
+  'enviar ahora',
+  'publicar',
+  'responder',
+  'senden',
+  'absenden',
+  'veröffentlichen',
+  'antworten',
+  'envoyer',
+  'publier',
+  'répondre',
+  'отправить',
+  'опубликовать',
+  'ответить',
+  'إرسال',
+  'ارسال',
+  'نشر',
+  'رد',
+  'enviar agora',
+  'inviare',
+] as const
+const PRODUCT_SCOPE = [
+  'buy',
+  'buy now',
+  'purchase',
+  'complete purchase',
+  'order',
+  'order now',
+  'complete order',
+  'book',
+  'book now',
+  'request to book',
+  'complete booking',
+  'reserve',
+  'complete reservation',
+  'register',
+  'sign up',
+  'create account',
+  'subscribe',
+  'comprar',
+  'comprar ahora',
+  'pedir',
+  'realizar pedido',
+  'hacer pedido',
+  'reservar',
+  'reservar ahora',
+  'registrarse',
+  'registrar',
+  'crear cuenta',
+  'suscribirse',
+  'suscribir',
+  'kaufen',
+  'jetzt kaufen',
+  'bestellen',
+  'jetzt bestellen',
+  'zahlungspflichtig bestellen',
+  'buchen',
+  'jetzt buchen',
+  'reservieren',
+  'registrieren',
+  'konto erstellen',
+  'abonnieren',
+  'acheter',
+  'acheter maintenant',
+  'commander',
+  'passer commande',
+  'valider la commande',
+  'réserver',
+  'réserver maintenant',
+  "s'inscrire",
+  'inscrire',
+  'créer un compte',
+  "s'abonner",
+  'купить',
+  'купить сейчас',
+  'заказать',
+  'оформить заказ',
+  'забронировать',
+  'записаться',
+  'зарегистрироваться',
+  'создать аккаунт',
+  'подписаться',
+  'شراء',
+  'اشتر',
+  'اشتري',
+  'طلب',
+  'اطلب',
+  'حجز',
+  'احجز',
+  'إنشاء حساب',
+  'انشاء حساب',
+  'تسجيل حساب',
+  'تسجيل جديد',
+  'comprar agora',
+  'finalizar pedido',
+  'concluir pedido',
+  'assinar',
+  'inscrever se',
+  'cadastrar',
+  'criar conta',
+  'acquistare',
+  'compra ora',
+  'ordinare',
+  'prenotare',
+  'iscriviti',
+  'registrati',
+  'crea account',
+] as const
+const DELETE_SCOPE = [
+  'delete',
+  'remove',
+  'eliminar',
+  'borrar',
+  'löschen',
+  'entfernen',
+  'supprimer',
+  'effacer',
+  'удалить',
+  'حذف',
+  'احذف',
+  'إزالة',
+  'ازالة',
+  'excluir',
+  'apagar',
+  'eliminare',
+] as const
+const REPLY_SCOPE = [
+  'reply',
+  'responder',
+  'antworten',
+  'répondre',
+  'ответить',
+  'رد',
+  'responder',
+] as const
+const CONFIRM_SCOPE = [
+  'confirm',
+  'confirmar',
+  'bestätigen',
+  'confirmer',
+  'подтвердить',
+  'تأكيد',
+  'conferma',
+] as const
+
+const CJK_SEND_SCOPE = [
+  '送信',
+  '投稿',
+  '返信',
+  '发送',
+  '发布',
+  '发表',
+  '回复',
+] as const
+const CJK_PRODUCT_SCOPE = [
+  '購入',
+  '買う',
+  '注文',
+  '予約',
+  '申し込む',
+  '応募',
+  '购买',
+  '立即购买',
+  '马上购买',
+  '下单',
+  '预订',
+  '预约',
+  '注册',
+  '创建账户',
+  '创建帐号',
+  '订阅',
+] as const
+const CJK_DELETE_SCOPE = ['削除', '删除', '移除'] as const
+const CJK_REPLY_SCOPE = ['返信', '回复'] as const
+const CJK_CONFIRM_SCOPE = ['確認', '确认'] as const
+
+function escapeScopeWord(word: string): string {
+  return word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function scopePattern(
+  words: readonly string[],
+  parts: readonly string[] = [],
+): string {
+  const unique = [...new Set(words)].sort((a, b) => b.length - a.length)
+  const wordSource = unique.length
+    ? `(?:^|[^\\p{L}\\p{N}\\p{M}])(?:${unique.map(escapeScopeWord).join('|')})(?![\\p{L}\\p{N}\\p{M}])`
+    : ''
+  const partSource = parts.length
+    ? `(?:${[...new Set(parts)].map(escapeScopeWord).join('|')})`
+    : ''
+  return [wordSource, partSource].filter(Boolean).join('|')
+}
+
+function scopeExactPattern(
+  words: readonly string[],
+  parts: readonly string[] = [],
+): string {
+  const all = [...new Set([...words, ...parts])]
+    .sort((a, b) => b.length - a.length)
+    .map(escapeScopeWord)
+    .join('|')
+  return `^(?:${all})$`
+}
+
+const SEND_SCOPE_PATTERN = scopePattern(SEND_SCOPE, CJK_SEND_SCOPE)
+const PRODUCT_SCOPE_PATTERN = scopePattern(PRODUCT_SCOPE, CJK_PRODUCT_SCOPE)
+const DELETE_SCOPE_PATTERN = scopePattern(DELETE_SCOPE, CJK_DELETE_SCOPE)
+const REPLY_SCOPE_PATTERN = scopePattern(REPLY_SCOPE, CJK_REPLY_SCOPE)
+const CONFIRM_SCOPE_PATTERN = scopeExactPattern(
+  CONFIRM_SCOPE,
+  CJK_CONFIRM_SCOPE,
+)
+
 /** Longer labels are prose (a link sentence), not a command button, unless they carry a price or detail. */
 export const MAX_COMMIT_LABEL_CHARS = 48
 
@@ -286,6 +513,7 @@ export function normalizeCommitLabel(label: string): string {
   return label
     .normalize('NFKC')
     .toLowerCase()
+    .replace(/[\u2018\u2019]/g, "'")
     .replace(/[-_\u2010-\u2015]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -364,7 +592,9 @@ interface ProbeResult {
 export const COMMIT_PROBE_FN = `function(mode,typedValue){
   var target=this;
   var MAX_FIELDS=200,MAX_VALUE=2000,MAX_DEPTH=10;
+  var SEND_RE=new RegExp(${JSON.stringify(SEND_SCOPE_PATTERN)},'u'),PRODUCT_RE=new RegExp(${JSON.stringify(PRODUCT_SCOPE_PATTERN)},'u'),DELETE_RE=new RegExp(${JSON.stringify(DELETE_SCOPE_PATTERN)},'u'),REPLY_RE=new RegExp(${JSON.stringify(REPLY_SCOPE_PATTERN)},'u'),CONFIRM_RE=new RegExp(${JSON.stringify(CONFIRM_SCOPE_PATTERN)},'u');
   function norm(s){return String(s==null?'':s).replace(/\\s+/g,' ').trim()}
+  function key(s){return norm(s).toLowerCase().replace(/\\u2019/g,"'").replace(/[-_\\u2010-\\u2015]+/g,' ').replace(/^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$/gu,'')}
   function attr(n,a){return (n&&n.getAttribute&&n.getAttribute(a))||''}
   function tag(n){return String((n&&(n.localName||n.tagName))||'').toLowerCase()}
   function parent(n){return n.parentElement||(n.parentNode&&n.parentNode.host)||null}
@@ -541,13 +771,13 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     return raw.toLowerCase().indexOf(name.split(' ')[0])>=0;
   }
   function placeOf(control,label){
-    var name=norm(label).toLowerCase();
-    if(!/^(delete|reply)(?![a-z0-9])/.test(name)&&name!=='confirm')return null;
+    var name=key(label),isDelete=DELETE_RE.test(name),isConfirm=CONFIRM_RE.test(name);
+    if(!isDelete&&!REPLY_RE.test(name)&&!isConfirm)return null;
     var root=(control.getRootNode&&control.getRootNode())||control.ownerDocument,same=[],at=-1;
     if(!root||!root.querySelectorAll)root=control.ownerDocument;
     var all=root.querySelectorAll('button,a[href],input,[role="button"],[role="link"],[role="menuitem"]');
     for(var i=0;i<all.length&&i<5000;i++){
-      if(all[i]!==control&&(!hints(all[i],name)||navigates(all[i])||norm(labelOf(all[i])).toLowerCase()!==name))continue;
+      if(all[i]!==control&&(!hints(all[i],name)||navigates(all[i])||key(labelOf(all[i]))!==name))continue;
       if(all[i]===control)at=same.length;
       same.push(all[i]);
     }
@@ -571,11 +801,11 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     for(k=0;self&&k<same.length;k++){
       var other=same[k]===control?null:thing(same[k]);
       if(!other)continue;
-      if(name==='confirm'&&(looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine))))continue;
+      if(isConfirm&&(looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine))))continue;
       h=sig(other);
       if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
     }
-    if(!others.length&&/^delete/.test(name)){
+    if(!others.length&&isDelete){
       var ticked=ticks(root);
       if(ticked.on.length)return {around:around.concat(ticked.on),self:fnv(ticked.on.join(' '),2166136261),others:ticked.off};
     }
@@ -628,13 +858,13 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     var near=control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null,row=scope?null:near;
     var basis=scope?values(scope):'path:'+path+(row?'\\nrow:'+textOf(row).slice(0,500):'');
     // Not for money: there a field that changed must not make an order new.
-    var name=norm(label).toLowerCase();
-    if(scope&&/^[^a-z0-9]*delete(?![a-z0-9])/.test(name))basis+='\\ndelete:'+deletes(control,near,path);
-    if(!scope&&/^(send|post|publish|tweet|reply|submit|schedule send)(?![a-z0-9])/.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
+    var name=key(label);
+    if(scope&&DELETE_RE.test(name))basis+='\\ndelete:'+deletes(control,near,path);
+    if(!scope&&SEND_RE.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
       var typed=values(row||(control.getRootNode&&control.getRootNode())||control.ownerDocument,true);
       if(norm(typed))basis+='\\ntyped:'+typed;
     }
-    if(/^(buy|purchase|order now|book|reserve|register|sign up)(?![a-z0-9])/.test(name)){
+    if(PRODUCT_RE.test(name)){
       var product=productOf(scope,path);
       if(product)basis+='\\nproduct:'+product;
     }
@@ -667,19 +897,44 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
   return label?result(submit,label):null;
 }`
 
-/** Deep focused element (through shadow roots and same-origin frames), probed in one evaluate. */
-const FOCUSED_PROBE_EXPR = (mode: string, typed?: string) => `(function(){
-  var el=document.activeElement;
-  for(;;){
-    if(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;continue}
-    if(el&&(el.tagName==='IFRAME'||el.tagName==='FRAME')){
-      try{var inner=el.contentDocument&&el.contentDocument.activeElement;if(inner){el=inner;continue}}catch(e){}
-    }
-    break;
+/**
+ * Installed at document start so corrections to password and file fields are
+ * counted even before this page's first probe (and after a reload).
+ */
+const EDIT_TRACKER_SCRIPT = `(function(){
+  if(document.__rooEditState)return;
+  var st={count:0};
+  try{var store=window.sessionStorage;if(store){st.store=store;var saved=store.getItem('__roo_commit_edits');if(saved)st.count=parseInt(saved,10)||0}}catch(e){}
+  function bump(ev){
+    var t=ev&&ev.target;
+    if(!t||!t.tagName)return;
+    var tag=String(t.localName||t.tagName||'').toLowerCase();
+    var type=String((t.getAttribute&&t.getAttribute('type'))||'').toLowerCase();
+    if(tag!=='input'||(type!=='password'&&type!=='file'))return;
+    st.count++;
+    try{if(st.store)st.store.setItem('__roo_commit_edits',String(st.count))}catch(e){}
   }
-  if(!el)return null;
-  return (${COMMIT_PROBE_FN}).call(el,${JSON.stringify(mode)}${typed === undefined ? '' : `,${JSON.stringify(typed)}`});
+  try{
+    document.addEventListener('input',bump,true);
+    document.addEventListener('change',bump,true);
+    document.__rooEditState=st;
+  }catch(e){}
 })()`
+
+const editTrackingInstalled = new WeakSet<object>()
+
+function ensureEditTracking(cdp: ProtocolApi): void {
+  if (editTrackingInstalled.has(cdp as unknown as object)) return
+  editTrackingInstalled.add(cdp as unknown as object)
+  try {
+    const added = cdp.Page?.addScriptToEvaluateOnNewDocument?.({
+      source: EDIT_TRACKER_SCRIPT,
+    })
+    void Promise.resolve(added).catch(() => {})
+  } catch {
+    // Best effort: the probe still attaches its listeners to the current page.
+  }
+}
 
 /** A held or very slow page must not stall the act; it then runs unguarded. */
 const PROBE_TIMEOUT_MS = 2_000
@@ -734,6 +989,8 @@ export async function probeCommitTarget(
   // A dialog freezes the page; act refuses to run behind it anyway.
   if (pageUiOf(session)?.pendingDialog(page)) return undefined
   try {
+    const { session: cdp } = await session.pages.getSession(page)
+    ensureEditTracking(cdp)
     const probe = await withTimeout(runProbe(session, page, args))
     if (!probe) return undefined
     const normalized = commitLabel(probe.label)
@@ -769,12 +1026,11 @@ async function focusedProbe(
   mode: 'press' | 'press-plain',
   typed?: string,
 ): Promise<ProbeResult | null> {
-  const { session: cdp } = await session.pages.getSession(page)
-  const evaluated = await cdp.Runtime.evaluate({
-    expression: FOCUSED_PROBE_EXPR(mode, typed),
-    returnByValue: true,
-  })
-  return asProbe(evaluated.result?.value)
+  // Resolves the focused element through shadow roots and frames in other
+  // processes, where the page's own document only sees the <iframe>.
+  const focused = await session.input(page).focusedNode()
+  if (!focused) return null
+  return probeNode(focused.session, focused.backendNodeId, mode, typed)
 }
 
 async function fillProbe(
@@ -910,7 +1166,7 @@ async function frameAt(
 async function probeNode(
   cdp: ProtocolApi,
   backendNodeId: number,
-  mode: 'click' | 'press-plain' = 'click',
+  mode: 'click' | 'press' | 'press-plain' = 'click',
   typed?: string,
 ): Promise<ProbeResult | null> {
   const resolved = await cdp.DOM.resolveNode({ backendNodeId })
