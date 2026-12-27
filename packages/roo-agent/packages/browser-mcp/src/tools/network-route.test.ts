@@ -258,7 +258,7 @@ describe('answering paused requests', () => {
 describe('replaying a request with a live answer stream', () => {
   const encoder = new TextEncoder()
   function pageRuntime(
-    response: () => Record<string, unknown>,
+    response: () => unknown,
   ): Parameters<typeof pageRequest>[0] {
     return {
       Runtime: {
