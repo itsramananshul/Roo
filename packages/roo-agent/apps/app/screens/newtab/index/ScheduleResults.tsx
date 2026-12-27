@@ -58,8 +58,17 @@ export const ScheduleResults: FC = () => {
   // showing it as running after it finished.
   const [viewingRunId, setViewingRunId] = useState<string | null>(null)
 
-  const { jobRuns, cancelJobRun } = useScheduledJobRuns()
-  const { jobs, runJob, toggleJob } = useScheduledJobs()
+  const {
+    jobRuns,
+    cancelJobRun,
+    isUnavailable: runsUnavailable,
+  } = useScheduledJobRuns()
+  const {
+    jobs,
+    runJob,
+    toggleJob,
+    isUnavailable: jobsUnavailable,
+  } = useScheduledJobs()
   const viewingRun = findRunWithJob(jobRuns, jobs, viewingRunId)
 
   const latestRuns = useMemo(() => latestRunByJob(jobRuns), [jobRuns])
@@ -125,9 +134,11 @@ export const ScheduleResults: FC = () => {
       </div>
 
       {jobs.length === 0 ? (
-        <p className="mb-2 text-[13.5px] text-foreground/75">
-          Have Roo do a task on its own, every morning or every hour.
-        </p>
+        jobsUnavailable || runsUnavailable ? null : (
+          <p className="mb-2 text-[13.5px] text-foreground/75">
+            Have Roo do a task on its own, every morning or every hour.
+          </p>
+        )
       ) : (
         <ul className="mb-2 space-y-1">
           {displayedJobs.map((job) => {

@@ -74,6 +74,8 @@ export const AgentCommandHome: FC = () => {
   const waitingForLlmCapabilities =
     selectedProvider?.kind === 'llm' && llmRoutingMode === 'wait'
   const noTarget = isSettled && !hasAnyTarget
+  const composerDisabled =
+    waitingForLlmCapabilities || (!selectedProvider && !noTarget)
   // This composer does not run through the chat session hook, so it carries its
   // own copy of the refused-send state.
   const [sendAttemptBlocked, setSendAttemptBlocked] = useState(false)
@@ -172,9 +174,7 @@ export const AgentCommandHome: FC = () => {
             // Stays usable with nothing connected so the task someone came to
             // write survives the trip to provider setup. Only a genuinely
             // pending load disables it.
-            disabled={
-              waitingForLlmCapabilities || (!selectedProvider && !noTarget)
-            }
+            disabled={composerDisabled}
             attachmentsEnabled={selectedProvider?.kind === 'acp'}
             placeholder={
               selectedProvider
@@ -198,7 +198,7 @@ export const AgentCommandHome: FC = () => {
             <button
               key={suggestion.label}
               type="button"
-              disabled={waitingForLlmCapabilities}
+              disabled={composerDisabled}
               onClick={() =>
                 handleSend({
                   text: suggestion.prompt,
