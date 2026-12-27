@@ -109,6 +109,21 @@ describe('captions', () => {
     expect(looksLikeCaptionFile('<html><body>nope</body></html>')).toBe(false)
   })
 
+  it('keeps words whole when a caption starts like the one before', () => {
+    const cues = normalizeCues([
+      { start: 0, end: 1, text: 'No' },
+      { start: 1, end: 2, text: 'Nobody is here' },
+      { start: 2, end: 3, text: 'I' },
+      { start: 3, end: 4, text: 'It was late' },
+    ])
+    expect(cues.map((cue) => cue.text)).toEqual([
+      'No',
+      'Nobody is here',
+      'I',
+      'It was late',
+    ])
+  })
+
   it('drops roll-up repeats and merges cues into timed lines', () => {
     const cues = normalizeCues([
       { start: 2, end: 3, text: 'hello there' },

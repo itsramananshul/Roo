@@ -131,7 +131,13 @@ export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
       previous.end = Math.max(previous.end, cue.end)
       continue
     }
-    if (previous && previousText && text.startsWith(previousText)) {
+    const nextChar = text[previousText.length]
+    if (
+      previous &&
+      previousText &&
+      text.startsWith(previousText) &&
+      (nextChar === undefined || !/[\p{L}\p{N}]/u.test(nextChar))
+    ) {
       const rest = text.slice(previousText.length).trim()
       previousText = text
       if (rest) out.push({ ...cue, text: rest })
