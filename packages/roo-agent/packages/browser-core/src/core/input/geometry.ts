@@ -60,6 +60,12 @@ interface Box {
 async function viewportOf(session: ProtocolApi): Promise<Box | null> {
   try {
     const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
+    if (
+      typeof v?.clientWidth !== 'number' ||
+      typeof v?.clientHeight !== 'number'
+    ) {
+      return null
+    }
     return { left: 0, top: 0, right: v.clientWidth, bottom: v.clientHeight }
   } catch {
     return null
@@ -75,8 +81,15 @@ export async function documentPoint(
   session: ProtocolApi,
   point: { x: number; y: number },
 ): Promise<{ x: number; y: number }> {
-  const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
-  return { x: Math.round(point.x + v.pageX), y: Math.round(point.y + v.pageY) }
+  try {
+    const { cssLayoutViewport: v } = await session.Page.getLayoutMetrics()
+    return {
+      x: Math.round(point.x + (v?.pageX ?? 0)),
+      y: Math.round(point.y + (v?.pageY ?? 0)),
+    }
+  } catch {
+    return { x: Math.round(point.x), y: Math.round(point.y) }
+  }
 }
 
 /** Whether input at `point` reaches the page. True when the viewport is unknown. */

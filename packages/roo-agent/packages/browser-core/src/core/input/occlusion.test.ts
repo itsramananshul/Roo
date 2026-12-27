@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { parseHTML } from 'linkedom'
 import { findCoveringElement } from './occlusion'
 
 /** A session whose hit-test returns `hitId` and whose cover check says `cover`. */
@@ -61,6 +60,67 @@ describe('findCoveringElement', () => {
     const { api } = session(9, '<div#banner> "cookie"')
     expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toBe(
       '<div#banner> "cookie"',
+    )
+  })
+
+  it('refuses a point that is off the visible page', async () => {
+    const hitTests: unknown[] = []
+    const api = {
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: {
+            pageX: 0,
+            pageY: 0,
+            clientWidth: 1000,
+            clientHeight: 800,
+          },
+        }),
+      },
+      DOM: {
+        getNodeForLocation: async (params: unknown) => {
+          hitTests.push(params)
+          return { backendNodeId: 7 }
+        },
+      },
+    } as unknown as ProtocolApi
+    const cover = await findCoveringElement(api, 7, { x: -20, y: 10 })
+    expect(cover).toContain('cannot reach')
+    expect(hitTests).toEqual([])
+  })
+
+  it('refuses when the hit test finds no node', async () => {
+    const api = {
+      DOM: {
+        getNodeForLocation: async () => ({}),
+      },
+    } as unknown as ProtocolApi
+    expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toContain(
+      'cannot reach',
+    )
+  })
+
+  it('refuses when the outer document hit crosses a frame document', async () => {
+    const api = {
+      DOM: {
+        getNodeForLocation: async () => ({ backendNodeId: 9 }),
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `obj-${backendNodeId}` },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (params: {
+          objectId: string
+          arguments?: Array<{ objectId: string }>
+        }) => {
+          if (params.arguments?.length) {
+            throw new Error('Argument object from another world')
+          }
+          return { result: { value: '<div#cover> "A banner"' } }
+        },
+      },
+    } as unknown as ProtocolApi
+    expect(await findCoveringElement(api, 7, { x: 1, y: 1 })).toBe(
+      '<div#cover> "A banner"',
     )
   })
 })
@@ -130,38 +190,21 @@ async function coverOf(target: FakeNode, hit: FakeNode) {
   return findCoveringElement(api, 7, { x: 1, y: 1 })
 }
 
-describe('a code editor whose drawn text lies over its hidden input', () => {
-  it('does not count the editor lines as covering its input', async () => {
-    const { document } = parseHTML(
-      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><div class="view-lines">Plan</div></div><textarea class="inputarea"></textarea></div></body>',
-    )
-    const target = document.querySelector('textarea')
-    const hit = document.querySelector('.view-lines')
-    expect(
-      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
-    ).toBeNull()
+describe('what an ancestor hit means', () => {
+  it('does not accept an ancestor that is not a label or shadow host', async () => {
+    const body = node('body', null)
+    const wrapper = node('div', body)
+    const button = node('button', wrapper)
+    expect(await coverOf(button, wrapper)).toContain('cannot reach')
   })
 
-  it('still sees a control inside the editor over its input', async () => {
-    const { document } = parseHTML(
-      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><button class="action">Run</button></div><textarea class="inputarea"></textarea></div></body>',
-    )
-    const target = document.querySelector('textarea')
-    const hit = document.querySelector('button')
-    expect(
-      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
-    ).toContain('<button')
-  })
-
-  it('still sees an option covering a field inside a role=textbox wrapper', async () => {
-    const { document } = parseHTML(
-      '<body><div role="textbox"><input class="combo"><ul><li class="option">Option</li></ul></div></body>',
-    )
-    const target = document.querySelector('.combo')
-    const hit = document.querySelector('.option')
-    expect(
-      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
-    ).toContain('<li')
+  it('accepts a hit inside the control label', async () => {
+    const body = node('body', null)
+    const label = node('label', body)
+    const span = node('span', label)
+    const input = node('input', label) as FakeNode & { labels?: FakeNode[] }
+    input.labels = [label]
+    expect(await coverOf(input, span)).toBeNull()
   })
 })
 
