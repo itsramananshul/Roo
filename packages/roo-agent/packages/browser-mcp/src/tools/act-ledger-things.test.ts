@@ -484,3 +484,67 @@ describe('a Send button whose name is in its picture', () => {
     })
   }
 })
+
+describe('typing text that ends with a line end', () => {
+  const URL = 'https://forum.example/new'
+  function page(body = '') {
+    const fake = createFakeBrowser({
+      [URL]: `<html><body><form action="/post"><input name="msg" data-ref="m" data-at="10,10">${body}<button data-ref="b">Post</button></form></body></html>`,
+    })
+    const id = fake.open(URL)
+    const ledger = new MemoryActionLedger()
+    const run = async (args: Record<string, unknown>) => {
+      const before = fake.inputCalls.length
+      await executeTool(
+        act,
+        { page: id, diff: 'none', ...args },
+        { session: fake.session, actionLedger: ledger },
+      )
+      return fake.inputCalls.length > before ? 'ran' : 'refused'
+    }
+    const focus = (selector: string) => {
+      const doc = fake.pages.get(id)?.document as Document
+      Object.defineProperty(doc, 'activeElement', {
+        value: doc.querySelector(selector),
+        configurable: true,
+      })
+    }
+    return { run, focus }
+  }
+
+  it('guards type with a line end, and lets plain text run', async () => {
+    const t = page()
+    t.focus('input[name="msg"]')
+    expect(await t.run({ kind: 'type', text: 'Great post\n' })).toBe('ran')
+    expect(await t.run({ kind: 'type', text: 'Great post\n' })).toBe('refused')
+    expect(await t.run({ kind: 'type', text: 'plain' })).toBe('ran')
+    expect(await t.run({ kind: 'type', text: 'plain' })).toBe('ran')
+  })
+
+  it('guards type_at and fill with a line end', async () => {
+    const typedAt = page()
+    expect(
+      await typedAt.run({
+        kind: 'type_at',
+        x: 10,
+        y: 10,
+        text: 'Great post\n',
+      }),
+    ).toBe('ran')
+    expect(
+      await typedAt.run({
+        kind: 'type_at',
+        x: 10,
+        y: 10,
+        text: 'Great post\n',
+      }),
+    ).toBe('refused')
+    const filled = page()
+    expect(
+      await filled.run({ kind: 'fill', ref: 'm', value: 'Great post\n' }),
+    ).toBe('ran')
+    expect(
+      await filled.run({ kind: 'fill', ref: 'm', value: 'Great post\n' }),
+    ).toBe('refused')
+  })
+})
