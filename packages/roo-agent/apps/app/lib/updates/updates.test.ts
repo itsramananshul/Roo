@@ -70,4 +70,30 @@ describe('installFailedSince', () => {
     expect(installFailedSince(after(null), started)).toBe(false)
     expect(installFailedSince(undefined, started)).toBe(false)
   })
+
+  it('reports a failure seen after an install started even with an older result time', () => {
+    const failed = {
+      result: 'failed' as const,
+      reason: 'no space',
+      at: '2026-12-26T00:00:00Z',
+    }
+    expect(installFailedSince(after(failed), started, null)).toBe(true)
+    const previous = { ...failed, at: '2026-12-26T09:00:00Z' }
+    expect(installFailedSince(after(failed), started, previous)).toBe(true)
+  })
+
+  it('ignores the failure that was already present when this install started', () => {
+    const failed = {
+      result: 'failed' as const,
+      reason: 'no space',
+      at: '2026-12-26T00:00:00Z',
+    }
+    expect(installFailedSince(after(failed), started, failed)).toBe(false)
+    const ok = {
+      result: 'ok' as const,
+      reason: 'installed',
+      at: '2026-12-26T09:00:00Z',
+    }
+    expect(installFailedSince(after(failed), started, ok)).toBe(true)
+  })
 })

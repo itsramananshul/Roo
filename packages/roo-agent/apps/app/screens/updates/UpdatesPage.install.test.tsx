@@ -136,6 +136,19 @@ describe('installing from the updates page', () => {
     expect(button('Install and restart')).toBeDefined()
   })
 
+  it('notices a new failed result even when its time is older than the start', async () => {
+    await press('Install and restart')
+    await until('progress', () => text().includes('Installing…'))
+    lastResult = {
+      result: 'failed',
+      reason: 'not enough free space',
+      at: '2026-12-26T00:00:00Z',
+    }
+    await until('reason', () => text().includes('not enough free space'), 4000)
+    expect(text()).not.toContain('Installing…')
+    expect(button('Install and restart')).toBeDefined()
+  })
+
   it('says that a running download would stop before it installs', async () => {
     downloads = "A download isn't finished and would stop."
     await press('Install and restart')
