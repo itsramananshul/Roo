@@ -531,15 +531,21 @@ function toolInputText(event: ToolCallEvent): string | undefined {
  * when it reports none.
  */
 function toolResultText(event: ToolCallEvent): string | undefined {
-  if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
-
   const terminal = isTerminalToolStatus(event.status)
   const hasInput = !isEmptyValue(event.rawInput)
   // Until the call ends, content sent with the call or with its input shows
   // what the tool is about to do: a prompt, a plan, a proposed diff.
   const describesInput =
     !terminal && (hasInput || event.tag !== 'tool_call_update')
-  if (event.content && !describesInput) return toolContentText(event.content)
+  const contentResult =
+    event.content && !describesInput
+      ? toolContentText(event.content)
+      : undefined
+  // Some agents (OpenCode 2) put the real output in content and only
+  // metadata in rawOutput; read the content first when it has text.
+  if (contentResult) return contentResult
+  if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
+  if (contentResult !== undefined) return contentResult
   if (event.rawOutput !== undefined && event.rawOutput !== null) return ''
 
   // Without output, acpx's detail summarises the input when there is one.
