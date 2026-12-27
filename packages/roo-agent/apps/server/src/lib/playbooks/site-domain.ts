@@ -41,6 +41,7 @@ export function normalizeDomain(
     .replace(/[/?#].*$/, '')
     .replace(/:\d+$/, '')
     .replace(/\.$/, '')
+    .replace(/^\*\./, '')
     .replace(/^www\./, '')
 
   if (value === 'localhost' || IPV4_PATTERN.test(value)) return value

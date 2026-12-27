@@ -23,6 +23,8 @@ describe('site domains', () => {
       'github.com',
     )
     expect(normalizeDomain('*.example.co.uk')).toBe('example.co.uk')
+    expect(normalizeDomain('https://*.github.com')).toBe('github.com')
+    expect(normalizeDomain('*.github.com')).toBe('github.com')
     expect(normalizeDomain('localhost:3000')).toBe('localhost')
     expect(normalizeDomain('münchen.de')).toBe('xn--mnchen-3ya.de')
     expect(normalizeDomain('https://münchen.de')).toBe('xn--mnchen-3ya.de')
