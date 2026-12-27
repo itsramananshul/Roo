@@ -52,7 +52,10 @@ export const PAGE_PROBE_EXPRESSION = `(function(){
   var hasPassword = false;
   var hasPayment = false;
   var cardName = /(card.?(number|num|no)|cc.?(num|number)|cvv|cvc|csc|security.?code|expir)/i;
-  var payHost = /(js\\.stripe\\.com|checkout\\.stripe\\.com|braintreegateway\\.com|assets\\.braintreegateway|checkoutshopper|adyen\\.com|paypal\\.com\\/sdk|squareup\\.com|checkout\\.com|recurly\\.com|chargebee\\.com)/i;
+  var payHost = /(checkout\\.stripe\\.com|braintreegateway\\.com|assets\\.braintreegateway|checkoutshopper|adyen\\.com|paypal\\.com\\/sdk|squareup\\.com|checkout\\.com|recurly\\.com|chargebee\\.com)/i;
+  var stripeHost = /js\\.stripe\\.com/i;
+  // Stripe.js also embeds invisible measuring/controller frames on every page.
+  var stripeHelper = /js\\.stripe\\.com\\/[^?#]*(?:m-outer|controller)/i;
   var fieldsChecked = 0;
   var framesChecked = 0;
   var elementsChecked = 0;
@@ -87,7 +90,7 @@ export const PAGE_PROBE_EXPRESSION = `(function(){
       framesChecked++;
       var frame = frames[j];
       var src = String((frame.getAttribute && frame.getAttribute('src')) || frame.src || '');
-      if (!hasPayment && src && payHost.test(src)) hasPayment = true;
+      if (!hasPayment && src && (payHost.test(src) || (stripeHost.test(src) && !stripeHelper.test(src)))) hasPayment = true;
       var frameDoc = null;
       try { frameDoc = frame.contentDocument; } catch (e) {}
       if (frameDoc && (frameDoc.body || frameDoc.querySelector)) scan(frameDoc);
