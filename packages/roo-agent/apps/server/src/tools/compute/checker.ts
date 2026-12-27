@@ -201,7 +201,7 @@ def norm(value):
     if isinstance(value, (list, tuple)):
         return [norm(v) for v in value]
     if isinstance(value, (set, frozenset)):
-        return sorted((norm(v) for v in value), key=lambda v: json.dumps(v, sort_keys=True))
+        return {'__roo_set__': [norm(v) for v in value]}
     if isinstance(value, dict):
         return {str(k): norm(v) for k, v in value.items()}
     if hasattr(value, 'tolist'):
@@ -238,7 +238,7 @@ const norm = (v) => {
   if (v === undefined) return null
   if (typeof v === 'number') return Number.isFinite(v) ? v : String(v)
   if (typeof v === 'bigint') return v.toString()
-  if (v instanceof Set) return [...v].map(norm).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)))
+  if (v instanceof Set) return { __roo_set__: [...v].map(norm) }
   if (v instanceof Map) return Object.fromEntries([...v].map(([k, x]) => [String(k), norm(x)]))
   if (Array.isArray(v) || ArrayBuffer.isView(v)) return Array.from(v, norm)
   if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, norm(x)]))

@@ -245,6 +245,39 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
     expect(result.text).toContain('2/2 tests passed')
   })
 
+  it('compares returned sets without order, also inside objects', async () => {
+    const python = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'def f(a):\n    return set(a)',
+        tests: [{ args: [[1, 2, 10]], expected: [1, 2, 10] }],
+      },
+      ctx,
+    )
+    expect(python.text).toContain('1/1 tests passed')
+    const nested = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'def f(a):\n    return {"k": set(a)}',
+        tests: [{ args: [[1, 2, 10]], expected: { k: [1, 2, 10] } }],
+      },
+      ctx,
+    )
+    expect(nested.text).toContain('1/1 tests passed')
+    const js = await runCodeCheck(
+      {
+        language: 'javascript',
+        function: 'f',
+        code: 'function f(a) { return { k: new Set(a) } }',
+        tests: [{ args: [[1, 2, 10]], expected: { k: [1, 2, 10] } }],
+      },
+      ctx,
+    )
+    expect(js.text).toContain('1/1 tests passed')
+  })
+
   it('stops infinite loops and memory hogs at their limits', async () => {
     const result = await runCodeCheck(
       {
