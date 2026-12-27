@@ -125,6 +125,13 @@ function injectStyles(): void {
     #${GLOW_STOP_BTN_ID}:hover {
       background: rgba(185, 28, 28, 1) !important;
     }
+
+    @media print {
+      #${GLOW_OVERLAY_ID},
+      #${GLOW_STOP_BTN_ID} {
+        display: none !important;
+      }
+    }
   `
   const appendStyle = () => document.head.appendChild(style)
 
