@@ -87,6 +87,39 @@ describe('matchOption', () => {
     })
   })
 
+  it('reports same labels with different values or groups as ambiguous', () => {
+    const sizes: SelectChoice[] = [
+      { label: 'Small', value: 'ms', group: 'Men' },
+      { label: 'Small', value: 'ws', group: 'Women' },
+    ]
+    expect(matchOption(sizes, 'Small')).toEqual({
+      kind: 'ambiguous',
+      indexes: [0, 1],
+    })
+    expect(resolveChoice(sizes, 'Small')).toMatchObject({
+      ok: false,
+      code: 'ambiguous',
+      matches: ['Small (Men, value "ms")', 'Small (Women, value "ws")'],
+    })
+  })
+
+  it('skips hidden options and takes an enabled one with the same label', () => {
+    const hidden: SelectChoice[] = [
+      { label: 'Other', value: 'a', hidden: true, disabled: true },
+      { label: 'Other', value: 'b' },
+    ]
+    expect(matchOption(hidden, 'Other')).toEqual({ kind: 'match', index: 1 })
+    expect(resolveChoice(hidden, 'Other')).toEqual({ index: 1 })
+    const disabledFirst: SelectChoice[] = [
+      { label: 'Other', value: 'a', disabled: true },
+      { label: 'Other', value: 'b' },
+    ]
+    expect(matchOption(disabledFirst, 'Other')).toEqual({
+      kind: 'match',
+      index: 1,
+    })
+  })
+
   it('treats a repeated identical label as one choice', () => {
     expect(
       matchOption(
@@ -757,6 +790,54 @@ describe('a native select read back', () => {
     }
     expect(await run(false)).toBe('Chose "Male"; the control now shows "Male".')
     expect(await run(true)).toContain(NOT_TAKEN)
+  })
+})
+
+describe('a native select with hidden, grouped and repeated options', () => {
+  it('reads their hidden state and group from the page', async () => {
+    const men = { localName: 'optgroup', label: 'Men' }
+    const women = { localName: 'optgroup', label: 'Women' }
+    const options = [
+      { label: 'Other', value: 'a', hidden: true, disabled: true },
+      { label: 'Other', value: 'b' },
+      { label: 'Small', value: 'ms', parentNode: men },
+      { label: 'Small', value: 'ws', parentNode: women },
+    ]
+    const element = {
+      localName: 'select',
+      isConnected: true,
+      getAttribute: () => null,
+      options,
+      selectedIndex: -1,
+      get selectedOptions() {
+        return [options[this.selectedIndex]].filter(Boolean)
+      },
+      dispatchEvent() {},
+    }
+    const session = {
+      DOM: { resolveNode: async () => ({ object: { objectId: 's' } }) },
+      Runtime: {
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          arguments: { value: unknown }[]
+        }) => {
+          const fn = new Function(`return (${call.functionDeclaration})`)()
+          const args = call.arguments.map((a) => a.value)
+          return { result: { value: fn.apply(element, args) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const press = async () => {}
+    const other = await selectInControl(session, { press }, 1, 'Other')
+    expect(other).toMatchObject({ ok: true, selected: 'Other', via: 'native' })
+    expect(element.selectedIndex).toBe(1)
+    expect(await selectInControl(session, { press }, 1, 'Small')).toMatchObject(
+      {
+        ok: false,
+        code: 'ambiguous',
+      },
+    )
+    expect(element.selectedIndex).toBe(1)
   })
 })
 

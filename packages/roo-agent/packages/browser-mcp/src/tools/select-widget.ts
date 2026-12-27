@@ -77,8 +77,10 @@ const INSPECT_FN = `function(){
     controls:el.getAttribute?(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||''):''};
   if(tag==='select'){
     out.options=[];
-    for(var i=0;i<el.options.length;i++){var o=el.options[i];
-      out.options.push({label:(o.label||o.textContent||'').trim(),value:o.value,disabled:!!(o.disabled||(o.parentNode&&o.parentNode.disabled))});}
+    for(var i=0;i<el.options.length;i++){var o=el.options[i],g=o.parentNode;
+      out.options.push({label:(o.label||o.textContent||'').trim(),value:o.value,
+        disabled:!!(o.disabled||(g&&g.disabled)),hidden:!!(o.hidden||(g&&g.hidden)),
+        group:g&&g.localName==='optgroup'?(g.label||'').trim():''});}
   }
   return out;
 }`

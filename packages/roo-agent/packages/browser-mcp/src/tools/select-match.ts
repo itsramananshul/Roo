@@ -31,6 +31,8 @@ export interface SelectChoice {
   label: string
   value?: string
   disabled?: boolean
+  hidden?: boolean
+  group?: string
 }
 
 /** Bounds on reading a widget's options: enough for real pickers, never a flood. */
@@ -73,19 +75,34 @@ export function matchOption(
     (option) => normalize(option.label) === normalize(value),
     (option) => hasWords(normalize(option.label), normalize(value)),
   ]
+  const visible = options
+    .map((option, index) => ({ option, index }))
+    .filter(({ option }) => !option.hidden)
   for (const tier of tiers) {
-    const indexes = options
-      .map((option, index) => (tier(option) ? index : -1))
-      .filter((index) => index >= 0)
-    if (indexes.length === 1) return { kind: 'match', index: indexes[0] ?? 0 }
-    if (indexes.length > 1) {
-      // Identical labels (a list that repeats an entry) are still one choice.
-      const labels = new Set(indexes.map((i) => options[i]?.label))
-      if (labels.size === 1) return { kind: 'match', index: indexes[0] ?? 0 }
-      return { kind: 'ambiguous', indexes }
+    const found = visible.filter(({ option }) => tier(option))
+    if (found.length === 0) continue
+    const enabled = found.filter(({ option }) => !option.disabled)
+    const matches = enabled.length > 0 ? enabled : found
+    if (matches.length === 1) {
+      return { kind: 'match', index: matches[0]?.index ?? 0 }
     }
+    // A list that repeats an entry is still one choice; different values or
+    // groups are not.
+    const first = matches[0]?.option
+    if (first && matches.every(({ option }) => sameChoice(option, first))) {
+      return { kind: 'match', index: matches[0]?.index ?? 0 }
+    }
+    return { kind: 'ambiguous', indexes: matches.map((match) => match.index) }
   }
   return { kind: 'none' }
+}
+
+function sameChoice(a: SelectChoice, b: SelectChoice): boolean {
+  return (
+    a.label === b.label &&
+    a.value === b.value &&
+    (a.group ?? '') === (b.group ?? '')
+  )
 }
 
 /** Turns a match result into an outcome or the typed refusal for it. */
@@ -102,11 +119,27 @@ export function resolveChoice(
     )
   }
   if (match.kind === 'ambiguous') {
+    const counts = new Map<string, number>()
+    for (const i of match.indexes) {
+      const label = options[i]?.label ?? ''
+      counts.set(label, (counts.get(label) ?? 0) + 1)
+    }
+    const matches = match.indexes.map((i) => {
+      const option = options[i]
+      if (!option) return ''
+      if ((counts.get(option.label) ?? 0) < 2) return option.label
+      const extra: string[] = []
+      if (option.group) extra.push(option.group)
+      if (option.value !== undefined) extra.push(`value "${option.value}"`)
+      return extra.length
+        ? `${option.label} (${extra.join(', ')})`
+        : option.label
+    })
     return refusal(
       'ambiguous',
-      `act select: "${value}" matches ${match.indexes.length} options; pass the exact label.`,
+      `act select: "${value}" matches ${match.indexes.length} options; pass the exact label or value.`,
       {
-        matches: match.indexes.map((i) => options[i]?.label ?? ''),
+        matches,
         options: listLabels(options),
       },
     )
@@ -203,7 +236,10 @@ function hasWords(text: string, words: string): boolean {
 }
 
 function listLabels(options: readonly SelectChoice[]): string[] {
-  return options.slice(0, MAX_LISTED_OPTIONS).map((option) => option.label)
+  return options
+    .filter((option) => !option.hidden)
+    .slice(0, MAX_LISTED_OPTIONS)
+    .map((option) => option.label)
 }
 
 /** The option asked for is chosen already, so the page was left as it was. */
