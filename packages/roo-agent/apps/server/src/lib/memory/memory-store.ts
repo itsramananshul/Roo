@@ -435,6 +435,8 @@ async function updateNote(
     .update(memoryNotes)
     .set({
       ...rest,
+      // A note whose text the user rewrote is theirs, not learned.
+      ...(patch.text !== undefined && { source: 'explicit' }),
       ...(scope !== undefined && { scope: normalizeScope(scope) }),
       updatedAt: Date.now(),
     })
