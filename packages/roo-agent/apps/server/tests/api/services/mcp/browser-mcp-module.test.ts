@@ -344,6 +344,28 @@ describe('BrowserMcpModule', () => {
     expect(runs.working).toEqual([])
   })
 
+  it('links the tab of a window the agent opens to its chat', async () => {
+    const session = browserSession()
+    Object.assign(session, {
+      windows: { create: async () => ({ windowId: 5, activeTabId: 205 }) },
+    })
+    const { browserMcp, runs } = moduleFixture({ session })
+    const conversationId = crypto.randomUUID()
+    const lease = browserMcp.createLease({
+      conversationId,
+      readOnly: false,
+      outputFileAccess: createBrowserOutputFileAccess(),
+    })
+    runs.start(conversationId, 'run-1')
+    const { windows } = inspect(
+      browserMcp.createMcpServer({ leaseToken: lease.token }),
+    )._registeredTools
+    await windows.handler({ action: 'create' })
+    expect(runs.associated).toEqual([
+      { conversationId, runId: 'run-1', tabIds: [205] },
+    ])
+  })
+
   it('publishes a created tab before tool completion even if loading later fails', async () => {
     const session = browserSession()
     let release!: () => void
