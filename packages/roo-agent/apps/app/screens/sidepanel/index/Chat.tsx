@@ -175,7 +175,8 @@ export const Chat = () => {
       // those still work with the text without it. React does not draw inside
       // an effect, so this waits for the effect to end.
       queueMicrotask(() => {
-        flushSync(() => {})
+        // First what waits to be drawn, as the box is read below.
+        flushSync(() => setInput((typed) => typed))
         flushSync(() => composerRef.current?.prepend(saved.text))
       })
       void chrome.tabs
