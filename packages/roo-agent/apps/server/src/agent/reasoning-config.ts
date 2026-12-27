@@ -207,6 +207,17 @@ export function buildAgentReasoningConfig(
         ? { providerOptions: { openrouter: { reasoning: { effort } } } }
         : {}
 
+    case LLM_PROVIDERS.MOONSHOT:
+      // OpenAI-compatible providers send reasoning_effort under their options key.
+      return effort
+        ? { providerOptions: { moonshot: { reasoningEffort: effort } } }
+        : {}
+
+    case LLM_PROVIDERS.GITHUB_COPILOT:
+      return effort
+        ? { providerOptions: { githubCopilot: { reasoningEffort: effort } } }
+        : {}
+
     // openai-compatible providers auto-surface reasoning_content.
     default:
       return {}
