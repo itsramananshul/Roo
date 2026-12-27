@@ -157,6 +157,75 @@ describe('saveDemonstration', () => {
 })
 
 describe('saving a recording', () => {
+  it('reports the running recording so the page can show it again', async () => {
+    let binding = ''
+    const session = {
+      Runtime: {
+        enable: async () => {},
+        addBinding: async ({ name }: { name: string }) => {
+          binding = name
+        },
+        removeBinding: async () => {},
+        evaluate: async ({ expression }: { expression: string }) =>
+          expression === 'location.href'
+            ? { result: { value: PATTERN } }
+            : { result: { objectId: 'el' } },
+        releaseObject: async () => ({}),
+      },
+      DOM: { describeNode: async () => ({ node: { backendNodeId: 7 } }) },
+      Accessibility: {
+        getPartialAXTree: async () => ({
+          nodes: [
+            {
+              backendNodeId: 7,
+              role: { value: 'button' },
+              name: { value: 'Sign in' },
+            },
+          ],
+        }),
+      },
+      Page: {
+        addScriptToEvaluateOnNewDocument: async () => ({ identifier: 's' }),
+        removeScriptToEvaluateOnNewDocument: async () => ({}),
+      },
+    }
+    const browser = {
+      pages: {
+        getSession: async () => ({ session }),
+        resolveTabIds: async (tabIds: number[]) =>
+          new Map(tabIds.map((tabId) => [tabId, tabId + 4])),
+      },
+      pageUi: { onPageEvent: () => () => {} },
+    } as unknown as BrowserSession
+    const playbooks = fakePlaybooks()
+    const app = createDemoRecordingRoutes({
+      browserSession: browser,
+      playbooks: playbooks.store as unknown as PlaybookStore,
+      cache: createMemoryActionCacheStore(),
+    })
+
+    expect((await app.request('/active')).status).toBe(404)
+    const started = await app.request('/start', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tabId: 3 }),
+    })
+    expect(started.status).toBe(201)
+    const { recordingId } = (await started.json()) as { recordingId: string }
+    expect(binding.length).toBeGreaterThan(0)
+
+    const active = await app.request('/active')
+    expect(active.status).toBe(200)
+    expect(await active.json()).toMatchObject({
+      recordingId,
+      tabId: 3,
+      startUrl: PATTERN,
+    })
+
+    await app.request(`/${recordingId}/stop`, { method: 'POST' })
+    expect((await app.request('/active')).status).toBe(404)
+  })
+
   it('keeps a long address, typed text and element name whole', async () => {
     const url = `https://shop.example/search?q=${'a'.repeat(2500)}`
     const value = 'Hello there. '.repeat(30).trim()

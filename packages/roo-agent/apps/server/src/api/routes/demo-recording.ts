@@ -6,6 +6,7 @@
  * "Record a demonstration" for the playbooks page:
  *
  *   POST /start {tabId}        start capturing the user's clicks and typing
+ *   GET  /active               the running recording, so a reopened page shows it
  *   GET  /:id                  steps so far (the page polls while recording)
  *   POST /:id/stop             stop; returns the steps for review
  *   POST /save {name, steps}   save the reviewed steps as a playbook + cache
@@ -181,6 +182,18 @@ export function createDemoRecordingRoutes(options: {
           500,
         )
       }
+    })
+    .get('/active', (c) => {
+      if (!active) {
+        return c.json({ error: 'No recording is running.' }, 404)
+      }
+      return c.json({
+        recordingId: active.id,
+        tabId: active.tabId,
+        startedAt: active.startedAt,
+        startUrl: active.recording.startUrl,
+        steps: publicSteps(active.recording.steps),
+      })
     })
     .get('/:recordingId', zValidator('param', IdParamSchema), (c) => {
       const { recordingId } = c.req.valid('param')

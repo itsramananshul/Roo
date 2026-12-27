@@ -1,6 +1,6 @@
 import { Circle, Lock, Square, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -25,6 +25,7 @@ import { logError } from '@/lib/log-error'
 import {
   type DemoStep,
   listRecordableTabs,
+  useActiveDemoRecording,
   useDemoRecordingSteps,
   useSaveDemonstration,
   useStartDemoRecording,
@@ -79,6 +80,44 @@ export const RecordDemonstration: FC = () => {
   const live = useDemoRecordingSteps(
     phase.kind === 'recording' ? phase.recordingId : null,
   )
+  const active = useActiveDemoRecording()
+
+  // Coming back to the page (or reloading it) while a recording is still
+  // running restores its card and Stop button.
+  useEffect(() => {
+    const running = active.data
+    if (phase.kind !== 'idle' || !running) return
+    let cancelled = false
+    let fallbackTitle = 'the tab'
+    try {
+      fallbackTitle = new URL(running.startUrl).hostname || fallbackTitle
+    } catch {
+      // Keep the generic tab name.
+    }
+    const restore = (title: string) => {
+      if (cancelled) return
+      setPhase((current) =>
+        current.kind === 'idle'
+          ? {
+              kind: 'recording',
+              recordingId: running.recordingId,
+              title,
+            }
+          : current,
+      )
+    }
+    if (typeof chrome !== 'undefined' && chrome.tabs?.get) {
+      chrome.tabs.get(running.tabId).then(
+        (tab) => restore(tab.title || fallbackTitle),
+        () => restore(fallbackTitle),
+      )
+    } else {
+      restore(fallbackTitle)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [active.data, phase.kind])
 
   const openPicker = async () => {
     try {
