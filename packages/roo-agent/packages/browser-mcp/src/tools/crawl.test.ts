@@ -1531,6 +1531,61 @@ describe('crawl tool', () => {
     expect(browser.visits).not.toContain('https://docs.test/blog/news')
   })
 
+  it('reads past the tenth sitemap file and says when it stops early', async () => {
+    const files = Array.from(
+      { length: 12 },
+      (_, index) => `https://s.test/sitemap-${index + 1}.xml`,
+    )
+    const site: FakeSite = {
+      'https://s.test/robots.txt': {
+        body: 'User-agent: *\nAllow: /\nSitemap: https://s.test/sitemap-index.xml\n',
+        contentType: 'text/plain',
+      },
+      'https://s.test/sitemap-index.xml': `<sitemapindex>${files.map((url) => `<sitemap><loc>${url}</loc></sitemap>`).join('')}</sitemapindex>`,
+      'https://s.test/blog/': '<html><body><h1>Blog</h1></body></html>',
+      'https://s.test/blog/hello':
+        '<html><head><meta name="description" content="Hello page."></head><body><h1>Hello</h1></body></html>',
+      'https://s.test/other.xml.gz': '',
+      ...Object.fromEntries(
+        files.map((url, index) => [
+          url,
+          index === files.length - 1
+            ? `<urlset><url><loc>https://s.test/blog/hello</loc></url></urlset>`
+            : `<urlset><url><loc>https://s.test/elsewhere/${index}</loc></url></urlset>`,
+        ]),
+      ),
+    }
+    const browser = createFakeBrowser(site)
+    const result = await executeTool(
+      crawl,
+      { url: 'https://s.test/blog/', mode: 'sitemap', fields: ['title'] },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(browser.visits).toContain('https://s.test/blog/hello')
+    expect(data.items).toBe(1)
+    expect(data.pagination.join(' ')).toContain('sitemap (')
+  })
+
+  it('says why a sitemap was skipped instead of only that none was found', async () => {
+    const browser = createFakeBrowser({
+      'https://s.test/robots.txt': {
+        body: 'User-agent: *\nAllow: /\nSitemap: https://s.test/sitemap-index.xml\n',
+        contentType: 'text/plain',
+      },
+      'https://s.test/sitemap-index.xml':
+        '<sitemapindex><sitemap><loc>https://s.test/sitemap.xml.gz</loc></sitemap></sitemapindex>',
+      'https://s.test/blog/': '<html><body><h1>Blog</h1></body></html>',
+    })
+    const result = await executeTool(
+      crawl,
+      { url: 'https://s.test/blog/', mode: 'sitemap', fields: ['title'] },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.pagination.join(' ')).toContain('gzip sitemap')
+  })
+
   it('validates input strictly', async () => {
     const browser = createFakeBrowser(SHOP)
     const unknown = await executeTool(
