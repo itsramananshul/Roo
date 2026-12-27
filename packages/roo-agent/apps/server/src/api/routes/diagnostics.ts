@@ -2,7 +2,6 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { platform, release } from 'node:os'
-import { promisify } from 'node:util'
 import { Hono } from 'hono'
 
 export function parseOsRelease(contents: string): {
@@ -27,12 +26,15 @@ export function parseOsRelease(contents: string): {
 async function systemDetails() {
   if (platform() === 'darwin') {
     // os.release() is the Darwin kernel, not the macOS release shown to users.
-    const result = await promisify(execFile)(
-      '/usr/bin/sw_vers',
-      ['-productVersion'],
-      { timeout: 1000 },
-    ).catch(() => null)
-    return { os: 'macOS', osVersion: result?.stdout.trim() || null }
+    const osVersion = await new Promise<string | null>((resolve) => {
+      execFile(
+        '/usr/bin/sw_vers',
+        ['-productVersion'],
+        { timeout: 1000 },
+        (error, stdout) => resolve(error ? null : stdout.trim() || null),
+      )
+    }).catch(() => null)
+    return { os: 'macOS', osVersion }
   }
   if (platform() === 'linux') {
     const contents = await readFile('/etc/os-release', 'utf8').catch(() => '')
