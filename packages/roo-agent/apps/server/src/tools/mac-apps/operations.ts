@@ -609,12 +609,20 @@ async function actOpen(kit: Kit): Promise<MacAppsToolResult> {
     !!args.app &&
     appParts.length >= (appParts.at(-1)?.toLowerCase() === 'app' ? 3 : 2) &&
     appParts.every((part) => /^[a-z0-9-]+$/i.test(part))
-  const resolved = await call({
+  let resolved = await call({
     mode: 'resolve_app',
     ...(args.app &&
       (looksLikeBundleId ? { bundleId: args.app } : { name: args.app })),
     ...(target && { target }),
   })
+  if (resolved.ok && looksLikeBundleId && args.app && !resolved.value.app) {
+    // A display name with a dot ("Foo.Bar") is not necessarily a bundle id.
+    resolved = await call({
+      mode: 'resolve_app',
+      name: args.app,
+      ...(target && { target }),
+    })
+  }
   if (!resolved.ok) return fail(failureText(resolved))
   const app = resolved.value.app as
     | { path: string; bundleId: string; name: string }
