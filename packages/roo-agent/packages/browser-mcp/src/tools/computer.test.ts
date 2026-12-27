@@ -106,6 +106,24 @@ describe('computer on a scaled display', () => {
     })
   }
 
+  it('refuses clicks, scrolls and zooms outside the last screenshot', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    await page.run({ action: 'screenshot' })
+    const failed = async (args: Record<string, unknown>) => {
+      const result = (await page.run(args)) as { isError?: boolean }
+      expect([args, result.isError]).toEqual([args, true])
+    }
+    await failed({ action: 'click', coordinate: [5000, 5000] })
+    await failed({ action: 'click', coordinate: [-50, 100] })
+    await failed({
+      action: 'scroll',
+      coordinate: [5000, 5000],
+      deltaY: 100,
+    })
+    await failed({ action: 'zoom', region: [3000, 3000, 3200, 3100] })
+    expect(page.clicks).toEqual([])
+  })
+
   it('drags through every point of the path', async () => {
     const page = pageAt(1, { width: 1200, height: 800 })
     const path = [

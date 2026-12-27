@@ -155,6 +155,9 @@ export function toKeyCombo(keys: string | readonly string[]): string {
 interface PageState {
   scale: number
   cursor: { x: number; y: number }
+  /** Size of the latest screenshot, in its own pixels. */
+  width?: number
+  height?: number
   /** The button `mouse_down` pressed and `mouse_up` has not released yet. */
   held?: MouseButton
 }
@@ -411,6 +414,22 @@ async function holdKeys(
   }
 }
 
+function outsideScreenshot(
+  state: PageState,
+  action: string,
+  points: readonly (readonly number[])[],
+): ToolResult | undefined {
+  const { width, height } = state
+  if (width === undefined || height === undefined) return undefined
+  const outside = points.find(([x = 0, y = 0]) => {
+    return x < 0 || y < 0 || x >= width || y >= height
+  })
+  if (!outside) return undefined
+  return errorResult(
+    `computer ${action}: coordinate [${outside.join(', ')}] is outside the last screenshot (${width}x${height}); scroll it into view or take a new screenshot first.`,
+  )
+}
+
 async function screenshot(
   session: ProtocolApi,
   state: PageState,
@@ -433,6 +452,8 @@ async function screenshot(
   }
   // From the image itself, so coordinates always match what the model sees.
   state.scale = width / view.width || 1
+  state.width = width
+  state.height = height
   return imageResult(
     data,
     `Screenshot of page ${page}, ${width}x${height}. Coordinates are in this image's pixels.`,
@@ -448,6 +469,17 @@ async function zoom(
   if (!args.region)
     return errorResult('computer zoom: region [x0, y0, x1, y1] is required.')
   const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = args.region
+  if (state.width !== undefined && state.height !== undefined) {
+    const left = Math.min(x0, x1)
+    const top = Math.min(y0, y1)
+    const right = Math.max(x0, x1)
+    const bottom = Math.max(y0, y1)
+    if (left < 0 || top < 0 || right > state.width || bottom > state.height) {
+      return errorResult(
+        `computer zoom: region [${args.region.join(', ')}] is outside the last screenshot (${state.width}x${state.height}); take a new screenshot first.`,
+      )
+    }
+  }
   const from = toViewport([Math.min(x0, x1), Math.min(y0, y1)], state.scale)
   const to = toViewport([Math.max(x0, x1), Math.max(y0, y1)], state.scale)
   const width = to.x - from.x
@@ -559,6 +591,8 @@ async function runAction(
         return errorResult(
           'computer drag: path needs a start and an end point.',
         )
+      const outside = outsideScreenshot(state, 'drag', path)
+      if (outside) return outside
       const points = path.map((p) => toViewport(p, state.scale))
       const first = points[0]
       const last = points.at(-1)
@@ -596,8 +630,13 @@ async function runAction(
     case 'wait':
       await sleep((args.duration ?? 1) * 1000, signal)
       return textResult(`Waited ${args.duration ?? 1} s.`)
-    default:
+    default: {
+      if (args.coordinate) {
+        const outside = outsideScreenshot(state, args.action, [args.coordinate])
+        if (outside) return outside
+      }
       return textResult(`${await mouseAction(session, state, args)}.`)
+    }
   }
 }
 
