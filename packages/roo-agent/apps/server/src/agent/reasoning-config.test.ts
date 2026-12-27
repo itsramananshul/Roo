@@ -122,6 +122,29 @@ describe('buildAgentReasoningConfig', () => {
     })
   })
 
+  test('GOOGLE latest flash aliases send a thinking level', () => {
+    const flash = buildAgentReasoningConfig(
+      cfg({
+        provider: LLM_PROVIDERS.GOOGLE,
+        model: 'gemini-flash-latest',
+        reasoningEffort: 'low',
+      }),
+    )
+    expect(flash.providerOptions?.google).toEqual({
+      thinkingConfig: { includeThoughts: true, thinkingLevel: 'low' },
+    })
+    const lite = buildAgentReasoningConfig(
+      cfg({
+        provider: LLM_PROVIDERS.GOOGLE,
+        model: 'gemini-flash-lite-latest',
+        reasoningEffort: 'high',
+      }),
+    )
+    expect(lite.providerOptions?.google).toEqual({
+      thinkingConfig: { includeThoughts: true, thinkingLevel: 'high' },
+    })
+  })
+
   test('GOOGLE non-thinking model gets no reasoning options', () => {
     expect(
       buildAgentReasoningConfig(

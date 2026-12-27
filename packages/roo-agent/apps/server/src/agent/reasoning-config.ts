@@ -87,6 +87,8 @@ function toThinkingBudget(effort: string | undefined): number {
 
 const GEMINI_2_5 = /(^|\/)gemini-2\.5(?:[.-]|$)/i
 const GEMINI_3_PLUS = /(^|\/)gemini-(3|[4-9])/i
+/** Latest aliases such as gemini-flash-latest follow the newer thinking level. */
+const GEMINI_LATEST = /(^|\/)gemini-(?:[a-z0-9]+-)*latest(?:$|[.-])/i
 
 /**
  * Builds the per-provider reasoning options attached at the single ToolLoopAgent
@@ -150,18 +152,6 @@ export function buildAgentReasoningConfig(
       }
 
     case LLM_PROVIDERS.GOOGLE: {
-      if (GEMINI_3_PLUS.test(model)) {
-        return {
-          providerOptions: {
-            google: {
-              thinkingConfig: {
-                includeThoughts: true,
-                thinkingLevel: toThinkingLevel(effort),
-              },
-            },
-          },
-        }
-      }
       if (GEMINI_2_5.test(model)) {
         return {
           providerOptions: {
@@ -169,6 +159,18 @@ export function buildAgentReasoningConfig(
               thinkingConfig: {
                 includeThoughts: true,
                 thinkingBudget: toThinkingBudget(effort),
+              },
+            },
+          },
+        }
+      }
+      if (GEMINI_3_PLUS.test(model) || GEMINI_LATEST.test(model)) {
+        return {
+          providerOptions: {
+            google: {
+              thinkingConfig: {
+                includeThoughts: true,
+                thinkingLevel: toThinkingLevel(effort),
               },
             },
           },
