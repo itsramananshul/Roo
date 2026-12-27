@@ -207,6 +207,8 @@ const ROW_ROLES = new Set(['row', 'listitem', 'article', 'option', 'treeitem'])
 const CARD_CLASS =
   /(?:^|[-_])(?:card|item|(?<!flex-)row)$|[a-z0-9](?:Card|Item|Row)$/
 const MAX_ROW_DEPTH = 8
+/** Bounds one row or card's text while keeping long descriptions searchable. */
+const MAX_TEXT_CHARS = 4000
 
 /** Indexes the main frame's DOM in one CDP call: attributes plus row text lookup. */
 export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
@@ -299,12 +301,17 @@ function isCard(node: DomNode): boolean {
 /** Visible-ish text under `node`, skipping the `exclude` subtree, scripts and styles. */
 function textOf(node: DomNode, exclude: number): string {
   const parts: string[] = []
+  let length = 0
   const visit = (current: DomNode) => {
-    if (current.backendNodeId === exclude) return
+    if (length >= MAX_TEXT_CHARS || current.backendNodeId === exclude) return
     if (current.nodeName === 'SCRIPT' || current.nodeName === 'STYLE') return
     if (current.nodeType === 3 && current.nodeValue) {
       const value = current.nodeValue.trim()
-      if (value) parts.push(value)
+      if (value) {
+        const piece = value.slice(0, MAX_TEXT_CHARS - length)
+        parts.push(piece)
+        length += piece.length
+      }
       return
     }
     for (const child of current.children ?? []) visit(child)
