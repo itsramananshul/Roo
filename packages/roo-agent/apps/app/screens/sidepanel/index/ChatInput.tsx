@@ -396,10 +396,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         onDragLeave={() => setIsDragging(false)}
         onDrop={(event) => {
           const files = Array.from(event.dataTransfer?.files ?? [])
+          const types = Array.from(event.dataTransfer?.types ?? [])
           setIsDragging(false)
-          if (files.length === 0) return
-          event.preventDefault()
-          if (canAttach) addFiles(files)
+          const textDrop =
+            event.target === textareaRef.current &&
+            types.includes('text/plain') &&
+            !types.includes('text/uri-list')
+          if (files.length > 0 || !textDrop) event.preventDefault()
+          if (files.length > 0 && canAttach) addFiles(files)
         }}
       >
         {(attachments.length > 0 || isDragging) && (

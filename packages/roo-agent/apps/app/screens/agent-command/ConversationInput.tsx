@@ -594,10 +594,14 @@ export const ConversationInput: FC<ConversationInputProps> = ({
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     const files = Array.from(event.dataTransfer?.files ?? [])
+    const types = Array.from(event.dataTransfer?.types ?? [])
     setIsDragOver(false)
-    if (files.length === 0) return
-    event.preventDefault()
-    void stageFiles(files)
+    const textDrop =
+      event.target === textareaRef.current &&
+      types.includes('text/plain') &&
+      !types.includes('text/uri-list')
+    if (files.length > 0 || !textDrop) event.preventDefault()
+    if (files.length > 0) void stageFiles(files)
   }
 
   const handleDragOver = (event: DragEvent<HTMLDivElement>) => {

@@ -195,7 +195,7 @@ it('pastes text from a clipboard that also holds a picture', async () => {
   expect(document.body.textContent).not.toContain('Attachments are not')
 })
 
-it('lets dropped text reach the box', async () => {
+it('lets dropped text reach the box and keeps link drops from navigating', async () => {
   let prevented = 0
   const element = document.querySelector('textarea') as HTMLTextAreaElement
   const section = element.closest('section') as HTMLElement
@@ -207,6 +207,7 @@ it('lets dropped text reach the box', async () => {
   )[sectionKey ?? '']
   await page.run(() =>
     props?.onDrop({
+      target: element,
       dataTransfer: { files: [], types: ['text/plain'] },
       preventDefault: () => {
         prevented += 1
@@ -214,4 +215,14 @@ it('lets dropped text reach the box', async () => {
     }),
   )
   expect(prevented).toBe(0)
+  await page.run(() =>
+    props?.onDrop({
+      target: element,
+      dataTransfer: { files: [], types: ['text/uri-list'] },
+      preventDefault: () => {
+        prevented += 1
+      },
+    }),
+  )
+  expect(prevented).toBe(1)
 })
