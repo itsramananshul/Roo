@@ -5,6 +5,7 @@
  */
 
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { readFile, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -12,6 +13,7 @@ import { readEnv } from '@roo/shared/env/roo-env'
 import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import { type AgentProbeResult, probeAgent as runProbe } from 'acp-probe'
+import { endAllAgentProcesses } from '../../../lib/agents/acp/acp-agent-runtime'
 import { markAgentError } from '../../../lib/agents/acp/agent-errors'
 import {
   describeStartFailure,
@@ -96,6 +98,8 @@ function resolveTimeout(requested?: number): number {
     : Math.min(Math.max(requested, MIN_PROBE_TIMEOUT_MS), MAX_PROBE_TIMEOUT_MS)
 }
 
+const activeProbePidFiles = new Set<string>()
+
 export async function probeAcpAgent(
   input: ServerAcpxProbeInput,
 ): Promise<ServerAcpxProbeResult> {
@@ -130,6 +134,7 @@ export async function probeAcpAgent(
   const argv = pidFile
     ? withPidFile(launcher.argv, pidFile.path, platform)
     : launcher.argv
+  if (pidFile) activeProbePidFiles.add(pidFile.path)
   const onAbort = () => {
     if (pidFile) void stopProbeChild(pidFile.path, platform)
   }
@@ -151,8 +156,33 @@ export async function probeAcpAgent(
       : normalizeProbeResult(result, cwd)
   } finally {
     signal?.removeEventListener('abort', onAbort)
+    if (pidFile) activeProbePidFiles.delete(pidFile.path)
     await pidFile?.dispose()
   }
+}
+
+/**
+ * Ends every probe adapter still running. Probes are started outside the
+ * agent runtimes, so a server stop has to stop their process trees too.
+ */
+export function endAllProbeAgents(): void {
+  const pids: number[] = []
+  for (const path of activeProbePidFiles) {
+    let pid: number
+    try {
+      pid = Number(readFileSync(path, 'utf8').trim())
+    } catch {
+      continue
+    }
+    if (!Number.isSafeInteger(pid) || pid <= 1) continue
+    try {
+      process.kill(pid, 0)
+      pids.push(pid)
+    } catch {
+      // Already gone.
+    }
+  }
+  endAllAgentProcesses(pids)
 }
 
 /*
