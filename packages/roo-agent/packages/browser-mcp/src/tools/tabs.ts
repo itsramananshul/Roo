@@ -85,10 +85,11 @@ export const tabs = defineTool({
   handler: async (args, ctx) => {
     switch (args.action) {
       case 'list': {
-        const pages = await ctx.session.pages.list()
+        const allPages = await ctx.session.pages.list({ includeHidden: true })
         const ownership = tabOwnershipOf(ctx.session)
-        ownership.retainOnly(pages.map((p) => p.tabId))
+        ownership.retainOnly(allPages.map((p) => p.tabId))
         claimOwnPopups(ctx.session, ctx.caller)
+        const pages = allPages.filter((p) => !p.hidden)
         const owners = pages.map((p) => ownership.view(p.tabId, ctx.caller))
         const lines = pages.map((p, i) =>
           formatPageLine(p, ctx.caller ? owners[i] : undefined),
