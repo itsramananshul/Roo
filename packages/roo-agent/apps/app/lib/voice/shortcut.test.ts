@@ -137,6 +137,22 @@ describe('HotkeyTracker', () => {
     expect(tracker.isActive).toBe(false)
   })
 
+  it('ignores Caps Lock, which stays down until switched off', () => {
+    const tracker = new HotkeyTracker(['AltRight'])
+    const plain = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }
+    // macOS reports Caps Lock going on as keydown and off as keyup.
+    expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBeNull()
+    expect(tracker.keyDown({ code: 'AltRight', ...plain, altKey: true })).toBe(
+      'press',
+    )
+    expect(tracker.keyUp({ code: 'AltRight', ...plain })).toBe('release')
+  })
+
   it('recovers from a lost keyup using the modifier flags', () => {
     const tracker = new HotkeyTracker(['Control', 'Alt'])
     const plain = {
@@ -271,6 +287,20 @@ describe('ShortcutCapture', () => {
     const keys = keyboard(new ShortcutCapture())
     keys.down('AltRight')
     expect(keys.up('AltRight')).toEqual(['AltRight'])
+  })
+
+  it('records a combo while Caps Lock is on', () => {
+    const capture = new ShortcutCapture()
+    const plain = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }
+    expect(capture.keyDown({ code: 'CapsLock', ...plain })).toBeNull()
+    expect(capture.current).toEqual([])
+    capture.keyDown({ code: 'AltRight', ...plain, altKey: true })
+    expect(capture.keyUp({ code: 'AltRight', ...plain })).toEqual(['AltRight'])
   })
 
   it('cancels on a bare Escape', () => {

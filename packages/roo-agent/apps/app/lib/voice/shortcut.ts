@@ -255,7 +255,9 @@ export class HotkeyTracker {
 
   keyDown(event: KeyLike): HotkeyEdge {
     this.reconcile(event)
-    if (event.repeat) return null
+    // macOS reports Caps Lock going on as keydown and off as keyup: held
+    // between the two it would block every shortcut.
+    if (event.code === 'CapsLock' || event.repeat) return null
     this.held.add(event.code)
     if (this.active) {
       if (this.satisfied()) return null
@@ -374,6 +376,7 @@ export class ShortcutCapture {
   private peak: string[] = []
 
   keyDown(event: KeyLike): { cancelled: true } | null {
+    if (event.code === 'CapsLock') return null
     if (event.code === 'Escape' && this.held.size === 0) {
       return { cancelled: true }
     }
