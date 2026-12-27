@@ -437,6 +437,26 @@ describe('pictures in the clipboard', () => {
     expect(attached.flat().map((file) => file.name)).toEqual(['real.png'])
   })
 
+  it('keeps a picture whose description contains the word hidden', async () => {
+    const attached: File[][] = []
+    const { loadPicture } = loaderFor()
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: [
+          '<p>hello</p>',
+          '<img alt="The hidden temple" src="https://example.com/a.png">',
+          `<img title='what is hidden' src="https://example.com/b.png">`,
+          '<img alt="The hidden temple" hidden src="https://example.com/c.png">',
+          '<img alt="x" hidden="" src="https://example.com/d.png">',
+        ].join(''),
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['a.png', 'b.png'])
+  })
+
   it('does not load more pictures than the attachment count allows', async () => {
     const attached: File[][] = []
     const errors: string[] = []
