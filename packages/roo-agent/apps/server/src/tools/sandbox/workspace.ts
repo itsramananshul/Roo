@@ -20,6 +20,7 @@ import fs, {
   writeFile,
 } from 'node:fs/promises'
 import { basename, dirname, join, parse, relative } from 'node:path'
+import { decodeText } from '@roo/browser-mcp/documents/text'
 import { getDataDir } from '../../lib/data-dir'
 import { encodeForFile } from '../filesystem/file-encoding'
 import {
@@ -118,11 +119,15 @@ export async function sandboxRead(
   const followLinks = resolvePath !== undefined
   const buffer = await readUnlessFolder(resolved, followLinks)
   if (!buffer) throw new Error(`${path} is a directory; use sandbox_list.`)
-  // A NUL byte in the first 8 KB is the usual binary-file heuristic.
-  if (buffer.subarray(0, 8192).includes(0)) {
+  // A NUL byte in the first 8 KB is the usual binary-file heuristic, but
+  // UTF-16 text (which has a byte order mark) is full of them.
+  const utf16 =
+    (buffer[0] === 0xff && buffer[1] === 0xfe) ||
+    (buffer[0] === 0xfe && buffer[1] === 0xff)
+  if (!utf16 && buffer.subarray(0, 8192).includes(0)) {
     return `${path} is a binary file (${buffer.byteLength} bytes); it cannot be shown as text.`
   }
-  const text = buffer.toString('utf-8')
+  const text = decodeText(buffer)
   const start = Math.max(0, Math.min(offset, text.length))
   const slice = text.slice(start, start + maxChars)
   const rest = text.length - (start + slice.length)
