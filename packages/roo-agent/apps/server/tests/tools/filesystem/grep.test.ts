@@ -322,6 +322,12 @@ describe('filesystem_grep', () => {
     }
   })
 
+  it('finds a file by glob whose name has separate accent marks', async () => {
+    await writeFile(join(tmpDir, 're\u0301sume\u0301.txt'), 'needle')
+    const result = await exec({ pattern: 'needle', glob: 'résumé.txt' })
+    expect(result.text).toContain('needle')
+  })
+
   it('rejects absolute search paths', async () => {
     const result = await exec({ pattern: 'anything', path: tmpDir })
     expect(result.isError).toBe(true)

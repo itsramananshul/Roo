@@ -44,13 +44,16 @@ export function createFindTool(cwd: string): Tool {
           effectivePattern = `**/${effectivePattern}`
         }
 
-        const glob = new Bun.Glob(effectivePattern)
+        const glob = new Bun.Glob(effectivePattern.normalize('NFC'))
         const prefix = await workspacePrefix(cwd, searchPath)
         const matches: string[] = []
 
         for await (const file of walkFiles(searchPath, searchPath)) {
           const path = join(prefix, file.path)
-          if (glob.match(file.path) || glob.match(path)) {
+          if (
+            glob.match(file.path.normalize('NFC')) ||
+            glob.match(path.normalize('NFC'))
+          ) {
             matches.push(path)
             if (matches.length >= limit) break
           }
