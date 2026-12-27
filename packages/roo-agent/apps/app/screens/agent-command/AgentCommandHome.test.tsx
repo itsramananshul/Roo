@@ -173,7 +173,12 @@ it('sends a suggestion once when it is clicked twice quickly', async () => {
   })
   expect(saves).toBe(1)
   await page.run(() => answer())
-  expect(path).toStartWith('/home/chat?q=Compare')
+  expect(path).toStartWith('/home/chat?handoff=')
+  expect(path).not.toContain('Compare')
+  const handoff = new URLSearchParams(path.split('?')[1] ?? '').get('handoff')
+  expect(consumePendingHomeMessage(handoff)?.text).toBe(
+    'Compare the laptops in my open tabs in a table: price, CPU, RAM, battery life and weight. Then tell me which one to buy.',
+  )
 })
 
 it('pastes text from a clipboard that also holds a picture', async () => {
