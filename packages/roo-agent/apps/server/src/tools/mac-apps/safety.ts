@@ -8,6 +8,9 @@
  *   the user's own words in their latest message, or their approval.
  */
 
+import type { ModelMessage } from 'ai'
+import { isToolResultMediaMessage } from '../../agent/message-normalization'
+
 export interface BlockedApp {
   bundleId: string
   name: string
@@ -173,6 +176,7 @@ export function latestUserRequest(messages: readonly unknown[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as { role?: string; content?: unknown }
     if (message?.role !== 'user') continue
+    if (isToolResultMediaMessage(message as ModelMessage)) continue
     const text =
       typeof message.content === 'string'
         ? message.content
