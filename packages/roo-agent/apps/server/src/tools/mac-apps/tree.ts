@@ -9,7 +9,7 @@
  * `tree` call; refs of other apps are untouched.
  */
 
-import type { ElementRoot } from './script'
+import type { ElementRoot, ListRow } from './script'
 
 export interface RawAxNode {
   role: string
@@ -30,6 +30,8 @@ export interface RawAxNode {
   path?: number[]
   /** Children exist that were not read (depth or node cap). */
   more?: boolean
+  /** Only on AXRow and AXCell: the texts in it, to recognise it again. */
+  rowText?: string
   c?: RawAxNode[]
 }
 
@@ -46,6 +48,29 @@ export interface RefTarget {
   /** False when the label came only from the element's value, which may change. */
   titleIsName?: boolean
   frame?: { x: number; y: number; w: number; h: number }
+  /** The list row it is in (or is): the same button is in every row. */
+  row?: ListRow
+}
+
+/**
+ * The list row of the node at `path`, chosen like the script's rowOf.
+ * `outer` is the row around the walked part when only a part was walked.
+ */
+export function listRowOf(
+  root: RawAxNode,
+  path: readonly number[],
+  outer?: ListRow,
+): ListRow | undefined {
+  let row = outer
+  let node: RawAxNode | undefined = root
+  for (let depth = root.path?.length ?? 0; node; depth++) {
+    if (node.role === 'AXRow' || (node.role === 'AXCell' && !row)) {
+      row = { depth, text: node.rowText }
+    }
+    if (depth >= path.length) break
+    node = node.c?.[path[depth] as number]
+  }
+  return row
 }
 
 /** Containers that only group: hoisted away unless they carry a label. */

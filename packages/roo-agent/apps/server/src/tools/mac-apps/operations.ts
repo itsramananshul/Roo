@@ -36,6 +36,7 @@ import {
 } from './safety'
 import {
   type ElementRoot,
+  type ListRow,
   runMacAppsScript,
   type ScriptOutcome,
   type ScriptRequest,
@@ -44,6 +45,7 @@ import {
 import {
   compactTree,
   isSecureNode,
+  listRowOf,
   type MacAppsSession,
   macAppsSessions,
   nodeLabel,
@@ -769,6 +771,10 @@ const TEXT_ENTRY_ROLES = new Set([
 ])
 
 function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
+  // The text in a text field may change under its ref. Only in a list, where
+  // the field may be another row's, does it have to be the text Roo knows.
+  const byText = !target.titleIsName && TEXT_ENTRY_ROLES.has(target.role)
+  const byTextInRow = byText && target.row !== undefined && target.label !== ''
   const op = args.action as
     | 'press'
     | 'click'
@@ -782,9 +788,9 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       root: target.root,
       path: target.path,
       role: target.role,
-      ...((target.titleIsName || !TEXT_ENTRY_ROLES.has(target.role)) && {
-        title: target.label,
-      }),
+      ...((!byText || byTextInRow) && { title: target.label }),
+      ...(target.row?.text !== undefined &&
+        !byTextInRow && { row: target.row }),
       ...(target.frame && { frame: target.frame }),
     },
     op,
@@ -1076,6 +1082,7 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
               frame?: { x: number; y: number; w: number; h: number }
             }
             path: number[]
+            row?: ListRow
           }
         >)
       : []
@@ -1096,6 +1103,7 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
           ...(match.subrole && { subrole: match.subrole }),
           label: nodeLabel(match),
           titleIsName: Boolean(match.title || match.description || match.help),
+          ...(match.row && { row: match.row }),
           ...(typeof match.x === 'number' &&
             typeof match.w === 'number' && {
               frame: {
@@ -1178,29 +1186,35 @@ export function formatTree(
   const node = value.node as RawAxNode | undefined
   const menubar = value.menubar as RawAxNode | undefined
   session.resetApp(app.pid)
-  const assign = (rootRef: ElementRoot) => (raw: RawAxNode, path: number[]) =>
-    session.add({
-      pid: app.pid,
-      appName: app.name,
-      bundleId: app.bundleId,
-      root: rootRef,
-      path,
-      role: raw.role,
-      ...(raw.subrole && { subrole: raw.subrole }),
-      label: nodeLabel(raw),
-      titleIsName: Boolean(raw.title || raw.description || raw.help),
-      ...(typeof raw.x === 'number' &&
-        typeof raw.w === 'number' && {
-          frame: { x: raw.x, y: raw.y ?? 0, w: raw.w, h: raw.h ?? 0 },
-        }),
-    })
+  const outerRow = value.row as ListRow | undefined
+  const assign =
+    (rootRef: ElementRoot, walked: RawAxNode) =>
+    (raw: RawAxNode, path: number[]) => {
+      const row = listRowOf(walked, path, outerRow)
+      return session.add({
+        pid: app.pid,
+        appName: app.name,
+        bundleId: app.bundleId,
+        root: rootRef,
+        path,
+        role: raw.role,
+        ...(raw.subrole && { subrole: raw.subrole }),
+        label: nodeLabel(raw),
+        titleIsName: Boolean(raw.title || raw.description || raw.help),
+        ...(typeof raw.x === 'number' &&
+          typeof raw.w === 'number' && {
+            frame: { x: raw.x, y: raw.y ?? 0, w: raw.w, h: raw.h ?? 0 },
+          }),
+        ...(row && { row }),
+      })
+    }
   const parts: string[] = []
   const windowList = windows.length
     ? `windows: ${windows.map((title, i) => `[${i}] ${JSON.stringify(title)}`).join(', ')}`
     : 'no windows'
   parts.push(`${describeApp(app)} — ${windowList}`)
   if (node && root) {
-    const compact = compactTree(node, { maxRefs, assign: assign(root) })
+    const compact = compactTree(node, { maxRefs, assign: assign(root, node) })
     const scope =
       root.kind === 'window'
         ? `window [${root.index}] ${JSON.stringify(root.title ?? '')}`
@@ -1221,7 +1235,7 @@ export function formatTree(
   if (menubar) {
     const compact = compactTree(menubar, {
       maxRefs: 500,
-      assign: assign({ kind: 'menubar' }),
+      assign: assign({ kind: 'menubar' }, menubar),
     })
     parts.push(
       'Menu bar (press a menu item ref, or use menu with a path):',

@@ -148,3 +148,118 @@ describe('elements whose value changes', () => {
     expect((await app.run({ action: 'click', ref })).text).toContain('is stale')
   })
 })
+
+describe('rows known only by the texts in them', () => {
+  const quantity = (row: FakeElement) => row.children[0]?.children[2]
+  /** Row > cell > name, size, a quantity field and a Delete button. */
+  const row = (name: string, y: number, size = '10 KB') =>
+    element(
+      'AXRow',
+      '',
+      [10, y, 300, 20],
+      [
+        element(
+          'AXCell',
+          '',
+          [10, y, 300, 20],
+          [
+            valued('AXStaticText', name, [10, y, 100, 20]),
+            valued('AXStaticText', size, [110, y, 50, 20]),
+            valued('AXTextField', name.toLowerCase(), [160, y, 50, 20]),
+            element('AXButton', 'Delete', [250, y, 40, 20]),
+          ],
+        ),
+      ],
+    )
+  /** The refs of row, cell, name, size, field and button of a listed row. */
+  const refsOf = (tree: string, name: string) => {
+    const lines = tree.split('\n')
+    const at = lines.findIndex((line) => line.includes(`"${name}"`))
+    const ref = (line: number) => refOf(lines[line] ?? '', '')
+    return {
+      row: ref(at - 2),
+      cell: ref(at - 1),
+      field: ref(at + 2),
+      button: ref(at + 3),
+    }
+  }
+
+  for (const [part, args] of [
+    ['row', { action: 'click' }],
+    ['row', { action: 'select' }],
+    ['cell', { action: 'click' }],
+    ['button', { action: 'press' }],
+    ['button', { action: 'click' }],
+    ['field', { action: 'click' }],
+    ['field', { action: 'set_value', text: '3' }],
+  ] as const)
+    it(`refuses to ${args.action} the ${part} of another row`, async () => {
+      const app = appWith([row('Alice', 40), row('Bob', 60)])
+      const refs = refsOf(await app.tree(), 'Bob')
+      app.arrive(row('Eve', 40))
+      const result = await app.run({ ...args, ref: refs[part] })
+      expect(result.isError).toBe(true)
+      expect(result.text).toContain('is stale')
+      expect(result.text).toContain('Nothing was done')
+      expect(app.log).toEqual([])
+    })
+
+  it('presses Delete in the row that stayed, also while its size changes', async () => {
+    const bob = row('Bob', 60)
+    const app = appWith([row('Alice', 40), bob])
+    const refs = refsOf(await app.tree(), 'Bob')
+    const size = bob.children[0]?.children[1]
+    if (size) size.value = '4711 KB'
+    const pressed = await app.run({ action: 'press', ref: refs.button })
+    expect(pressed.isError).toBeFalsy()
+    expect(app.log).toEqual(['AXPress Delete'])
+  })
+
+  it('sets the field of a row twice with the same ref', async () => {
+    const bob = row('Bob', 60)
+    const app = appWith([row('Alice', 40), bob])
+    const refs = refsOf(await app.tree(), 'Bob')
+    for (const text of ['one', 'two']) {
+      const set = await app.run({ action: 'set_value', ref: refs.field, text })
+      expect(set.isError).toBeFalsy()
+      expect(quantity(bob)?.value).toBe(text)
+    }
+  })
+
+  it('knows the row of refs from a part of the tree and from wait_for', async () => {
+    const app = appWith([row('Alice', 40), row('Bob', 60)])
+    const refs = refsOf(await app.tree(), 'Bob')
+    const part = await app.run({ action: 'tree', ref: refs.cell })
+    const found = await app.run({
+      action: 'wait_for',
+      app: 'FakeMail',
+      role: 'AXButton',
+    })
+    const buttons = [
+      refOf(part.text, '"Delete"'),
+      found.text.match(/- (e\d+) Button/g)?.[1]?.match(/e\d+/)?.[0],
+    ]
+    for (const ref of buttons)
+      expect((await app.run({ action: 'press', ref })).isError).toBeFalsy()
+    expect(app.log).toEqual(['AXPress Delete', 'AXPress Delete'])
+    app.arrive(row('Eve', 40))
+    for (const ref of buttons)
+      expect((await app.run({ action: 'press', ref })).text).toContain(
+        'is stale',
+      )
+    expect(app.log).toHaveLength(2)
+  })
+
+  it('leaves a row as big as a page alone', async () => {
+    const texts = Array.from({ length: 400 }, (_, i) =>
+      valued('AXStaticText', `line ${i}`, [10, 40, 10, 10]),
+    )
+    const button = element('AXButton', 'Reply', [10, 40, 40, 20])
+    const app = appWith([
+      element('AXRow', '', [10, 40, 300, 300], [button, ...texts]),
+    ])
+    const ref = refOf(await app.tree(), '"Reply"')
+    if (texts[0]) texts[0].value = 'changed'
+    expect((await app.run({ action: 'press', ref })).isError).toBeFalsy()
+  })
+})

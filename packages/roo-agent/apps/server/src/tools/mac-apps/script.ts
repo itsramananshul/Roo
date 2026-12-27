@@ -37,6 +37,14 @@ export interface ElementAddress {
   role: string
   title?: string
   frame?: { x: number; y: number; w: number; h: number }
+  /** The list row the element is in (or is), with the text the agent saw. */
+  row?: ListRow
+}
+
+/** `depth` is how much of the element's path leads to the row. */
+export interface ListRow {
+  depth: number
+  text?: string
 }
 
 export type ScriptRequest =
@@ -285,6 +293,10 @@ function resolveTarget(t) {
   // No title is sent for a text field known only by the text in it.
   if (i.role !== t.role || (t.title !== undefined && t.title !== null && (t.title ? label(i) : namedLabel(i)) !== t.title)) return { stale: 'changed', now: i };
   if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
+  if (t.row) {
+    var row = rowOf(root.el, t.path);
+    if (!row || row.depth !== t.row.depth || row.text !== t.row.text) return { stale: 'row' };
+  }
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
 function activate(pid) {
@@ -381,7 +393,37 @@ function walkTree(el, depth, budget, maxDepth, path) {
     if (budget.count >= budget.max) { node.more = true; budget.truncated = true; break; }
     node.c.push(walkTree(kids[i], depth + 1, budget, maxDepth, path.concat([i])));
   }
+  if (node.role === 'AXRow' || node.role === 'AXCell') node.rowText = contents(node);
   return node;
+}
+// The texts in a walked row, to tell it from the other rows of its list: the
+// first one exactly, the numbers in the others not (sizes and times tick).
+// Nothing for a row that was not read to its end or is as big as a page.
+var MAX_ROW_NODES = 300;
+function contents(node) {
+  var out = [], count = 0, cut = false;
+  var add = function (n) {
+    if (n.more || ++count > MAX_ROW_NODES) cut = true;
+    if (cut) return;
+    var text = label(n);
+    if (text) out.push(out.length ? text.replace(/\d+/g, '#') : text);
+    (n.c || []).forEach(add);
+  };
+  add(node);
+  return cut || !out.length ? undefined : out.join('\n').slice(0, 1000);
+}
+// The innermost AXRow on the way to an element, else its outermost AXCell.
+function rowOf(el, path) {
+  var best = null;
+  for (var i = 0; ; i++) {
+    var role = attr(el, 'AXRole');
+    if (role === 'AXRow' || (role === 'AXCell' && !best)) best = { el: el, depth: i };
+    if (i >= path.length) break;
+    el = children(el)[path[i]];
+    if (!el) return undefined;
+  }
+  if (!best) return undefined;
+  return { depth: best.depth, text: contents(walkTree(best.el, 0, { count: 0, max: MAX_ROW_NODES + 1 }, 40, [])) };
 }
 
 function bundleAt(url) {
@@ -431,6 +473,7 @@ function handle(req) {
       if (!start) return { error: 'stale' };
       res.root = req.under.root.kind === 'window' ? { kind: 'window', index: r0.index, title: String(attr(r0.el, 'AXTitle') || '') } : { kind: 'menubar' };
       if (res.root.kind === 'window') { var rf0 = frameOf(info(r0.el)); if (rf0) res.root.frame = rf0; }
+      res.row = rowOf(r0.el, req.under.path);
       res.node = walkTree(start, 0, budget, req.maxDepth, req.under.path);
     } else {
       var pw = pickWindow(app, req.window);
@@ -644,7 +687,7 @@ function handle(req) {
         seen.count++;
         var ii = info(item.el);
         var lab = label(ii).toLowerCase();
-        if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: fw, title: wTitle, ...(wFrame && { frame: wFrame }) }; ii.path = item.path; matches.push(ii); }
+        if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: fw, title: wTitle, ...(wFrame && { frame: wFrame }) }; ii.path = item.path; ii.row = rowOf(fws[fw], item.path); matches.push(ii); }
         var ks = children(item.el);
         for (var y = 0; y < ks.length; y++) queue.push({ el: ks[y], path: item.path.concat([y]) });
       }
