@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { dispatchDrag, dispatchScroll } from './mouse'
+import { dispatchClick, dispatchDrag, dispatchScroll } from './mouse'
 
 interface MouseEvent {
   type: string
@@ -35,6 +35,24 @@ function fakeSession(
     },
   } as unknown as ProtocolApi
 }
+
+describe('dispatchClick', () => {
+  it('sends a double click as two presses so pages that count presses see it', async () => {
+    const events: MouseEvent[] = []
+    await dispatchClick(fakeSession(events), 10, 20, 'left', 2, 0)
+    expect(
+      events
+        .filter((e) => e.type === 'mousePressed' || e.type === 'mouseReleased')
+        .map((e) => [e.type, e.clickCount]),
+    ).toEqual([
+      ['mousePressed', 1],
+      ['mouseReleased', 1],
+      ['mousePressed', 2],
+      ['mouseReleased', 2],
+    ])
+    expect(events.filter((e) => e.type === 'mouseMoved')).toHaveLength(1)
+  })
+})
 
 describe('dispatchDrag', () => {
   it('holds the left button on every move so Blink starts a drag', async () => {

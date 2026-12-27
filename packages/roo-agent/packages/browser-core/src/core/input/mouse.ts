@@ -20,22 +20,26 @@ export async function dispatchClick(
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
-  await session.Input.dispatchMouseEvent({
-    type: 'mousePressed',
-    x,
-    y,
-    button,
-    clickCount,
-    modifiers,
-  })
-  await session.Input.dispatchMouseEvent({
-    type: 'mouseReleased',
-    x,
-    y,
-    button,
-    clickCount,
-    modifiers,
-  })
+  // A real double or triple click is a press for each count: pages that count
+  // presses themselves never see a single press marked 2 as a double click.
+  for (let count = 1; count <= Math.max(1, clickCount); count++) {
+    await session.Input.dispatchMouseEvent({
+      type: 'mousePressed',
+      x,
+      y,
+      button,
+      clickCount: count,
+      modifiers,
+    })
+    await session.Input.dispatchMouseEvent({
+      type: 'mouseReleased',
+      x,
+      y,
+      button,
+      clickCount: count,
+      modifiers,
+    })
+  }
 }
 
 export async function dispatchHover(
