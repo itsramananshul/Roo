@@ -290,6 +290,8 @@ describe('crawl planning helpers', () => {
     const policy = parseRobots('User-agent: *\nDisallow: /privé/')
     expect(robotsAllows(policy, 'https://x.test/privé/a')).toBe(false)
     expect(robotsAllows(policy, 'https://x.test/public/a')).toBe(true)
+    const emoji = parseRobots('User-agent: *\nDisallow: /😀/')
+    expect(robotsAllows(emoji, 'https://x.test/😀/a')).toBe(false)
   })
 
   it('parses sitemaps and sitemap indexes', () => {
