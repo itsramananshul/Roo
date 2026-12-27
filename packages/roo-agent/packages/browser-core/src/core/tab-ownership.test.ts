@@ -163,6 +163,17 @@ describe('TabOwnership', () => {
     })
   })
 
+  it('lets a run use its tab after another run handed it back', () => {
+    const ownership = new TabOwnership(() => 100)
+    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => false }))
+    ownership.claim(1, alice)
+    ownership.mark(1, alice, 'released')
+    expect(ownership.checkDrive(1, { ...bob, grantedTabIds: [1] })).toEqual({
+      ok: true,
+      claimed: true,
+    })
+  })
+
   it('expires idle claims of callers without a liveness probe', () => {
     let now = 0
     const ownership = new TabOwnership(() => now)
