@@ -407,7 +407,17 @@ export const COMMIT_PROBE_FN = `function(mode){
       if(type==='image')return norm(attr(n,'alt'))||'Submit';
       return type==='submit'?'Submit':'';
     }
-    return textOf(n)||norm(attr(n,'title'));
+    var say=textOf(n);
+    if(!say&&n.querySelectorAll){
+      var pics=n.querySelectorAll('img[alt],svg title,[role="img"][aria-label]'),parts=[];
+      for(var j=0;j<pics.length&&j<20;j++){
+        var pic=pics[j],w=tag(pic)==='img'?attr(pic,'alt'):(tag(pic)==='title'?textOf(pic):attr(pic,'aria-label'));
+        w=norm(w);
+        if(w)parts.push(w);
+      }
+      say=norm(parts.join(' '));
+    }
+    return say||norm(attr(n,'title'));
   }
   function visible(n){
     try{
