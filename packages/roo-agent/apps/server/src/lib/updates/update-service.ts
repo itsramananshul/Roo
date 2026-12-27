@@ -189,6 +189,9 @@ export class UpdateService {
   }
   private downloadPath: string | null = null
   private downloading: Promise<void> | null = null
+  /** The release and asset of the verified download, kept for offline installs. */
+  private downloadedAsset: ReleaseAssetInfo | null = null
+  private lastRelease: GithubRelease | null = null
 
   constructor(private readonly options: UpdateServiceOptions) {
     const env = options.env ?? process.env
@@ -248,6 +251,7 @@ export class UpdateService {
           apiBase: this.options.apiBase,
           fetchImpl: this.options.fetchImpl,
         })
+        this.lastRelease = release
         return { at: this.now(), release, error: null }
       } catch (error) {
         const classified =
@@ -269,6 +273,42 @@ export class UpdateService {
       return this.cache
     } finally {
       this.inflight = null
+    }
+  }
+
+  /** Release details of a verified download, so it stays usable without GitHub. */
+  private readyDownloadRelease(): Pick<
+    UpdateStatus,
+    'latest' | 'notes' | 'releaseName' | 'releaseUrl' | 'publishedAt' | 'asset'
+  > | null {
+    const version = this.download.version
+    const asset = this.downloadedAsset
+    if (
+      this.download.phase !== 'ready' ||
+      !this.downloadPath ||
+      !asset ||
+      !version
+    ) {
+      return null
+    }
+    const release =
+      this.lastRelease &&
+      normalizeVersionTag(this.lastRelease.tagName) === version
+        ? this.lastRelease
+        : null
+    const sha256 = parseSha256Digest(asset.digest)
+    return {
+      latest: version,
+      notes: release?.body ?? null,
+      releaseName: release?.name ?? null,
+      releaseUrl: release?.htmlUrl ?? null,
+      publishedAt: release?.publishedAt ?? null,
+      asset: {
+        name: asset.name,
+        size: asset.size,
+        url: asset.url,
+        ...(sha256 ? { sha256 } : {}),
+      },
     }
   }
 
@@ -361,11 +401,13 @@ export class UpdateService {
       install: this.installSupport(),
     }
     if (check.error || !check.release) {
-      return {
-        ...base,
-        error: check.error?.message ?? 'Update check failed.',
-        errorKind: check.error?.kind ?? 'http_error',
+      const error = check.error?.message ?? 'Update check failed.'
+      const errorKind = check.error?.kind ?? 'http_error'
+      const ready = this.readyDownloadRelease()
+      if (ready) {
+        return { ...base, ...ready, available: true, error, errorKind }
       }
+      return { ...base, error, errorKind }
     }
 
     const release = check.release
@@ -419,6 +461,15 @@ export class UpdateService {
     const check = await this.check(false)
     const status = this.buildStatus(check)
     if (this.downloading) return status
+    if (
+      this.download.phase === 'ready' &&
+      this.downloadPath &&
+      this.downloadedAsset &&
+      this.download.version === status.latest &&
+      (await isVerifiedDownload(this.downloadPath, this.downloadedAsset))
+    ) {
+      return status
+    }
     if (!status.available || !status.latest || !check.release) {
       throw new UpdateActionError(
         status.error ?? 'No newer version is available to download.',
@@ -442,6 +493,7 @@ export class UpdateService {
     const finalPath = join(this.updatesDir, asset.name)
     if (await isVerifiedDownload(finalPath, asset)) {
       this.downloadPath = finalPath
+      this.downloadedAsset = asset
       this.download = {
         phase: 'ready',
         version,
@@ -457,6 +509,7 @@ export class UpdateService {
     if (this.downloading) return this.buildStatus(check)
 
     this.downloadPath = null
+    this.downloadedAsset = null
     this.download = {
       phase: 'downloading',
       version,
@@ -473,6 +526,7 @@ export class UpdateService {
     })
       .then((result) => {
         this.downloadPath = result.path
+        this.downloadedAsset = asset
         this.download = {
           phase: 'ready',
           version,
@@ -556,15 +610,25 @@ export class UpdateService {
     }
     const check = await this.check(false)
     const status = this.buildStatus(check)
-    const asset =
+    let asset =
       check.release && status.latest
         ? this.selectAsset(check.release, status.latest)
         : null
+    let version = status.latest
+    if (
+      !asset &&
+      this.download.phase === 'ready' &&
+      this.downloadedAsset &&
+      this.download.version
+    ) {
+      asset = this.downloadedAsset
+      version = this.download.version
+    }
     if (
       this.download.phase !== 'ready' ||
       !this.downloadPath ||
       !asset ||
-      this.download.version !== status.latest
+      this.download.version !== version
     ) {
       throw new UpdateActionError(
         'Download the update before installing it.',
