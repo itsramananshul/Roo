@@ -330,6 +330,7 @@ function fakePage(input: {
   media: PageMedia
   textTrack?: { cues: { start: number; end: number; text: string }[] }
   decoded?: Int16Array
+  recording?: { time: number }
 }) {
   const evaluated: string[] = []
   /** Scripts that ran as if the user had clicked the page. */
@@ -355,6 +356,24 @@ function fakePage(input: {
       }
     }
     if (expression.includes('captionUrl')) return []
+    if (input.recording) {
+      if (expression.includes('a recording is already running')) {
+        return { ok: true }
+      }
+      if (expression.includes('state.samples / state.context.sampleRate')) {
+        return {
+          running: true,
+          time: input.recording.time,
+          ended: true,
+          paused: false,
+          seconds: 0,
+          readyState: 4,
+        }
+      }
+      if (expression.includes('const pcm = new Int16Array(state.samples)')) {
+        return { samples: 0, marks: [], peak: 1, restored: true }
+      }
+    }
     if (expression.includes('OfflineAudioContext')) {
       return input.decoded
         ? {
@@ -675,6 +694,23 @@ describe('video tool', () => {
     expect(textOf(moment)).toContain('Reused the transcript')
     // The 1.4 s pause before "gradient" starts a new line.
     expect(textOf(moment)).toContain('  [00:01] we use the\n> [00:03] gradient')
+  })
+
+  it('does not ask to continue past the end of a stream', async () => {
+    setVideoSpeechTranscriber(async () => ({ text: 'hello', engine: 'test' }))
+    const { session } = fakePage({
+      media: pageMedia({
+        media: [mediaItem({ source: 'mse', duration: 8.04 })],
+      }),
+      recording: { time: 8.04 },
+    })
+    const result = await executeTool(
+      video,
+      { action: 'transcript', page: 1, source: 'audio', to: 60 },
+      { session },
+    )
+    expect(textOf(result)).not.toContain('Continue with')
+    expect((result.structuredContent as { next?: number }).next).toBeUndefined()
   })
 
   it('translates a transcript on this device, keeping the original', async () => {

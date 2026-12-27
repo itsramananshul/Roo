@@ -154,6 +154,21 @@ describe('audio tool', () => {
     expect(existsSync(outputs[0] as string)).toBe(false)
   })
 
+  it('does not offer to continue past the end of a file', async () => {
+    const memo = join(dir, 'long.m4a')
+    writeFileSync(memo, 'not really audio')
+    setAudioConverter(fakeConverter(300.5, []))
+    setVideoSpeechTranscriber(async () => ({ text: 'hello' }))
+    const result = await executeTool(
+      audio,
+      { path: memo, to: 600 },
+      { session: {} as BrowserSession },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).not.toContain('Continue with')
+    expect(result.structuredContent).not.toHaveProperty('next')
+  })
+
   it('refuses files outside the readable places', async () => {
     setAudioConverter(fakeConverter(5, []))
     setVideoSpeechTranscriber(async () => ({ text: 'x' }))

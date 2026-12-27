@@ -803,11 +803,11 @@ async function audioTranscript(input: {
     budget,
   })
   let next = recognized.next
-  if (
-    next === undefined &&
-    wantedTo !== null &&
-    captured.reached < wantedTo - 1
-  ) {
+  const realTo =
+    duration !== null && wantedTo !== null
+      ? Math.min(wantedTo, duration)
+      : wantedTo
+  if (next === undefined && realTo !== null && captured.reached < realTo - 1) {
     next = captured.reached
   }
   if (options.words && recognized.lines.length > 0) {
