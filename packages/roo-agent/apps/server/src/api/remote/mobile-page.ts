@@ -1577,8 +1577,18 @@ ${REMOTE_STREAM_SCRIPT}
     if (message.role === 'user') {
       // The server's own note that a run went on in another access mode or goal.
       if (message.metadata && (message.metadata.accessModeChanged || message.metadata.goalContinued)) return null;
-      var text = messageText(message);
-      var images = (message.parts || []).filter(isImageFile);
+      // Notes that continue or resume a run are Roo's, not the user's. A
+      // resumed run shows the request it carries when the user's own message
+      // was lost before it was saved.
+      var note = message.metadata && (message.metadata.turnContinued || message.metadata.runResumed);
+      var text = '';
+      if (note) {
+        if (message.metadata.runResumed && typeof message.metadata.request === 'string') text = message.metadata.request.trim();
+        if (!text) return null;
+      } else {
+        text = messageText(message);
+      }
+      var images = note ? [] : (message.parts || []).filter(isImageFile);
       if (!text && !images.length) return null;
       var userEl = document.createElement('div');
       userEl.className = 'msg user';
