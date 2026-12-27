@@ -84,7 +84,9 @@ function openChat(options: {
   const clicked: { mode?: ChatAccessMode; button: number }[] = []
   const create = spyOn(aiSdkAgentModule.AiSdkAgent, 'create')
   cleanups.push(() => create.mockRestore())
-  create.mockImplementation(async ({ resolvedConfig }) => {
+  /** What the tools are told the user asked for, at each model call. */
+  const asked: (string | undefined)[] = []
+  create.mockImplementation(async ({ resolvedConfig, userRequest }) => {
     const mode = resolvedConfig.accessMode
     return {
       messages: [] as UIMessage[],
@@ -105,6 +107,7 @@ function openChat(options: {
             await pause()
             abortSignal?.throwIfAborted()
             modelCalls.push({ mode, prompt: JSON.stringify(prompt) })
+            asked.push(userRequest?.())
             const parts = options.script(modelCalls.length - 1)
             return {
               stream: new ReadableStream<LanguageModelV3StreamPart>({
@@ -157,6 +160,7 @@ function openChat(options: {
   })
   return {
     conversationId,
+    asked,
     leaseModes,
     modelCalls,
     clicked,
@@ -214,6 +218,21 @@ describe.skipIf(!isolated)('changing the access mode while Roo works', () => {
     const saved = await chat.saved()
     expect(saved?.accessMode).toBe('manual')
     expect(saved?.lastUserMessage).toBe('send the form')
+  })
+
+  it("keeps the user's own request for the tools in the new mode", async () => {
+    const chat = openChat({
+      script: (call) => (call === 0 ? clicks(1) : answer),
+      onClick: () => chat.pick('auto').then(() => undefined),
+    })
+    await chat.send('delete the old drafts', 'full')
+    await chat.send('now sort the rest', 'full')
+    expect(chat.modelCalls.map((call) => call.mode)).toContain('auto')
+    expect(chat.asked).toEqual([
+      'delete the old drafts',
+      'delete the old drafts',
+      'now sort the rest',
+    ])
   })
 
   it('tells the click under way about every pick', async () => {

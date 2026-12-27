@@ -85,6 +85,11 @@ export interface AiSdkAgentConfig {
    * delivered instruction stays in place for the rest of the turn.
    */
   drainSteers?: () => string[]
+  /**
+   * What the user last asked, in their own words. The latest message of the
+   * prompt may be one that Roo wrote to go on with the task.
+   */
+  userRequest?: () => string | undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -446,7 +451,10 @@ export class AiSdkAgent {
         // Overrides the /mcp sandbox_* tools: this set knows the access mode.
         ...buildSandboxToolSet(config.resolvedConfig),
         // Native macOS apps; Full access on macOS only, never over /mcp.
-        ...buildMacAppsToolSet(config.resolvedConfig),
+        ...buildMacAppsToolSet({
+          ...config.resolvedConfig,
+          userRequest: config.userRequest,
+        }),
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),
         ...buildNudgeToolSet(),

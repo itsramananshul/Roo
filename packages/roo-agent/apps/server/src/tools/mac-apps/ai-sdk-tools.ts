@@ -27,6 +27,8 @@ import { latestUserRequest } from './safety'
 export interface MacAppsToolSetOptions {
   conversationId: string
   accessMode?: ChatAccessMode
+  /** The user's latest request; read from the prompt when it is unknown. */
+  userRequest?: () => string | undefined
   /** Test seam; defaults to the host platform. */
   platform?: NodeJS.Platform
 }
@@ -67,7 +69,8 @@ export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
       const ctx: MacAppsContext = {
         conversationId,
         signal: abortSignal,
-        userRequest: () => latestUserRequest(messages ?? []),
+        userRequest: () =>
+          options.userRequest?.() ?? latestUserRequest(messages ?? []),
         requestApproval: (question, signal) =>
           approveViaAskUser(conversationId, question, signal),
       }
