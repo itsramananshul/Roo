@@ -6,6 +6,7 @@ const stored: Record<string, unknown> = {
 type Message = { data: unknown; sender: { tab?: { id: number } } }
 let receive: (message: Message) => Promise<void>
 let closeTab: (tabId: number) => void
+let historyChanged: (details: { tabId: number }) => void
 
 mock.module('@wxt-dev/storage', () => ({
   storage: {
@@ -33,6 +34,13 @@ Reflect.set(globalThis, 'chrome', {
     onRemoved: {
       addListener: (listener: typeof closeTab) => {
         closeTab = listener
+      },
+    },
+  },
+  webNavigation: {
+    onHistoryStateUpdated: {
+      addListener: (listener: typeof historyChanged) => {
+        historyChanged = listener
       },
     },
   },
@@ -68,4 +76,50 @@ it('keeps marked text in memory only, for as long as its tab is open', async () 
   closeTab(2)
   await settled()
   expect(texts()).toEqual(['three'])
+})
+
+it('clears a tab selection on a history state change', async () => {
+  const { selectedText } = await import('./selectedText')
+  selectedText()
+  receive({
+    data: {
+      text: 'old view',
+      pageUrl: 'https://a.example/one',
+      pageTitle: 'A',
+    },
+    sender: { tab: { id: 9 } },
+  })
+  historyChanged({ tabId: 9 })
+  await settled()
+  await settled()
+  const map = stored['session:selectedTextMap'] as Record<string, unknown>
+  expect(map['9']).toBeUndefined()
+})
+
+it('does not lose a clear when several tabs send at once', async () => {
+  stored['session:selectedTextMap'] = {
+    '1': {
+      text: 'one',
+      pageUrl: 'https://a.example/',
+      pageTitle: 'A',
+      tabId: 1,
+      timestamp: 1,
+    },
+  }
+  const { selectedText } = await import('./selectedText')
+  selectedText()
+  await settled()
+  await Promise.all([
+    receive({ data: null, sender: { tab: { id: 1 } } }),
+    receive({
+      data: { text: 'two', pageUrl: 'https://b.example/', pageTitle: 'B' },
+      sender: { tab: { id: 2 } },
+    }),
+  ])
+  const map = stored['session:selectedTextMap'] as Record<
+    string,
+    { text: string }
+  >
+  expect(map['1']).toBeUndefined()
+  expect(map['2']?.text).toBe('two')
 })

@@ -26,17 +26,28 @@ export function selectedText(): void {
   chrome.tabs.onRemoved.addListener((tabId) => {
     void remember(tabId, null)
   })
+
+  chrome.webNavigation.onHistoryStateUpdated.addListener(({ tabId }) => {
+    void remember(tabId, null)
+  })
 }
 
-async function remember(
+let updates: Promise<void> = Promise.resolve()
+
+/** Applies changes one after another: two tabs must not overwrite each other's update. */
+function remember(
   tabId: number,
   selection: SelectedTextData | null,
 ): Promise<void> {
-  const key = String(tabId)
-  const { [key]: previous, ...rest } = await selectedTextStorage.getValue()
-  if (selection) {
-    await selectedTextStorage.setValue({ ...rest, [key]: selection })
-  } else if (previous) {
-    await selectedTextStorage.setValue(rest)
-  }
+  const update = updates.then(async () => {
+    const key = String(tabId)
+    const { [key]: previous, ...rest } = await selectedTextStorage.getValue()
+    if (selection) {
+      await selectedTextStorage.setValue({ ...rest, [key]: selection })
+    } else if (previous) {
+      await selectedTextStorage.setValue(rest)
+    }
+  })
+  updates = update.catch(() => undefined)
+  return update
 }
