@@ -203,7 +203,6 @@ const ROW_ROLES = new Set(['row', 'listitem', 'article', 'option', 'treeitem'])
 const CARD_CLASS =
   /(?:^|[-_])(?:card|item|(?<!flex-)row)$|[a-z0-9](?:Card|Item|Row)$/
 const MAX_ROW_DEPTH = 8
-const MAX_ROW_CHARS = 120
 
 /** Indexes the main frame's DOM in one CDP call: attributes plus row text lookup. */
 export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
@@ -262,7 +261,7 @@ function textAround(
     if (matches(entry.node)) {
       const text = textOf(entry.node, backendNodeId)
       if (!needs || needs.test(text)) {
-        return text ? text.slice(0, MAX_ROW_CHARS) : undefined
+        return text || undefined
       }
     }
     current = entry.parent
@@ -295,16 +294,12 @@ function isCard(node: DomNode): boolean {
 /** Visible-ish text under `node`, skipping the `exclude` subtree, scripts and styles. */
 function textOf(node: DomNode, exclude: number): string {
   const parts: string[] = []
-  let length = 0
   const visit = (current: DomNode) => {
-    if (length > MAX_ROW_CHARS * 2 || current.backendNodeId === exclude) return
+    if (current.backendNodeId === exclude) return
     if (current.nodeName === 'SCRIPT' || current.nodeName === 'STYLE') return
     if (current.nodeType === 3 && current.nodeValue) {
       const value = current.nodeValue.trim()
-      if (value) {
-        parts.push(value)
-        length += value.length
-      }
+      if (value) parts.push(value)
       return
     }
     for (const child of current.children ?? []) visit(child)
