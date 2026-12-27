@@ -14,7 +14,11 @@ import { tabs } from './tabs'
 type Call = [string, unknown]
 
 function fakeBrowser(
-  options: { byRuleFails?: boolean; localeFails?: boolean } = {},
+  options: {
+    byRuleFails?: boolean
+    localeFails?: boolean
+    refuseUserAgent?: RegExp
+  } = {},
 ) {
   const calls: Call[] = []
   let sessionId = 'session-1'
@@ -41,7 +45,13 @@ function fakeBrowser(
       ),
       setEmulatedMedia: record('Emulation.setEmulatedMedia'),
       setCPUThrottlingRate: record('Emulation.setCPUThrottlingRate'),
-      setUserAgentOverride: record('Emulation.setUserAgentOverride'),
+      setUserAgentOverride: async (params?: { userAgent?: string }) => {
+        calls.push(['Emulation.setUserAgentOverride', params])
+        if (options.refuseUserAgent?.test(String(params?.userAgent ?? ''))) {
+          throw new Error('Invalid characters found in userAgent')
+        }
+        return {}
+      },
     },
     Network: {
       emulateNetworkConditionsByRule: record(
@@ -345,6 +355,38 @@ describe('emulate tool', () => {
       )
       expect(status.structuredContent).toMatchObject({ overrides: {} })
     }
+  })
+
+  it('keeps reset working after a refused user agent', async () => {
+    const { browser, calls } = fakeBrowser({ refuseUserAgent: /\n/ })
+    await executeTool(
+      emulate,
+      { page: 1, device: 'pixel-8' },
+      { session: browser },
+    )
+    const refused = await executeTool(
+      emulate,
+      { page: 1, userAgent: 'MyAgent/1.0\n' },
+      { session: browser },
+    )
+    expect(refused.isError).toBe(true)
+    const reset = await executeTool(
+      emulate,
+      { page: 1, action: 'reset' },
+      { session: browser },
+    )
+    expect(reset.isError).toBeFalsy()
+    expect(reset.structuredContent).toMatchObject({ overrides: {} })
+    expect(calls).toContainEqual([
+      'Emulation.setUserAgentOverride',
+      { userAgent: '' },
+    ])
+    const locale = await executeTool(
+      emulate,
+      { page: 1, locale: 'de-DE' },
+      { session: browser },
+    )
+    expect(locale.isError).toBeFalsy()
   })
 
   it('gives a tab back clean after a set that failed halfway', async () => {
