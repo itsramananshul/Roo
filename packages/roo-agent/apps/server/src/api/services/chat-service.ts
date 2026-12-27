@@ -388,6 +388,12 @@ export class ChatService {
   private readonly newRequests = new WeakSet<HydratedChatRequest>()
   /** Turns that go on with a goal: nobody typed their message. */
   private readonly goalTurns = new WeakSet<HydratedChatRequest>()
+  /**
+   * By conversation, what the user last asked in their own words: the consent
+   * mac_apps reads before it deletes something. A turn that Roo opens itself
+   * (a goal that goes on, a retry, a changed access mode) leaves it as it is.
+   */
+  private readonly userRequests = new Map<string, string>()
   /** What an agent that took over from another one was told, for a restart. */
   private readonly handOvers = new WeakMap<HydratedChatRequest, string>()
   /** Chats the user deleted; a late save must not bring them back. */
@@ -938,6 +944,7 @@ export class ChatService {
     const pageId = this.acpScheduledPages.get(conversationId)?.pageId
     this.acpScheduledPages.delete(conversationId)
     if (pageId !== undefined) this.closeScheduledPage(pageId, conversationId)
+    this.userRequests.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.acpTurnGoals.delete(conversationId)
@@ -1631,6 +1638,7 @@ export class ChatService {
     }
     steer?.onInterrupt(() => interrupt('Interrupted by a new instruction'))
 
+    this.userRequests.set(request.conversationId, this.userTextOf(request))
     // The first turn is prepared before the stream is returned, so setup
     // errors (unknown agent, busy session) still answer the HTTP request.
     const first = await startTurn(request)
@@ -3228,6 +3236,7 @@ export class ChatService {
     const runDeleted = await this.conversationRuns.delete(conversationId)
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
+    this.userRequests.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
     this.sharedHistory.delete(conversationId)
@@ -3785,6 +3794,10 @@ export class ChatService {
     conversationId: string,
     messages: readonly RunMessage[],
   ): void {
+    this.userRequests.set(
+      conversationId,
+      messages.map(({ text }) => text).join('\n\n'),
+    )
     this.recordedRuns.get(conversationId)?.delivered.push(...messages)
     this.recordRunMessages(conversationId)
   }
@@ -4396,7 +4409,8 @@ export class ChatService {
         this.accessModes.get(request.conversationId) ??
         request.accessMode ??
         'full',
-      userRequest: request.message,
+      userRequest:
+        this.userRequests.get(request.conversationId) ?? request.message,
       workspaceDir,
     }
     const existing = this.acpToolLeases.get(request.conversationId)
@@ -4717,6 +4731,7 @@ export class ChatService {
         // landing it drains nothing: the queue is the next turn's message,
         // and folding it into the interrupted turn would leave it unanswered.
         drainSteers: () => this.drainSteers(agentConfig.conversationId),
+        userRequest: () => this.userRequests.get(agentConfig.conversationId),
       })
       return { agent, browserToolLease }
     } catch (error) {
