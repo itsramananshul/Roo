@@ -24,20 +24,33 @@ mock.module('@/modules/browser/agent-server-url.hooks', () => ({
   }),
 }))
 mock.module('@/lib/updates/update-notice-storage', () => ({
-  updateNoticeStorage: { setValue: async () => {} },
+  updateNoticeStorage: { getValue: async () => null, setValue: async () => {} },
 }))
 
 /** The server's warning about downloads, until it is accepted. */
 let downloads: string | null = null
 let busy = false
 let lastResult: { result: string; reason: string; at: string } | null = null
+let downloadPhase = 'ready'
+let installerGone = false
 /** Every request that starts an install, as its query. */
 let installs: string[] = []
+let downloadsRequested = 0
 
 globalThis.fetch = (async (input: string) => {
   const url = new URL(input)
   if (url.pathname === '/updates/install') {
     installs.push(url.search)
+    if (installerGone) {
+      downloadPhase = 'failed'
+      return Response.json(
+        {
+          error:
+            'The downloaded installer no longer verifies; download it again.',
+        },
+        { status: 409 },
+      )
+    }
     if (downloads && !url.searchParams.has('downloads')) {
       return Response.json(
         { error: downloads, downloads: true },
@@ -51,12 +64,37 @@ globalThis.fetch = (async (input: string) => {
         )
       : Response.json({ started: true, platform: 'darwin' })
   }
+  if (url.pathname === '/updates/download') {
+    downloadsRequested++
+    downloadPhase = 'downloading'
+    return Response.json(
+      {
+        current: '0.0.200',
+        latest: '0.0.201',
+        available: true,
+        asset: { name: 'Roo-0.0.201-arm64.dmg', size: 1 },
+        download: {
+          phase: downloadPhase,
+          version: '0.0.201',
+          received: 0,
+          total: 1,
+        },
+        install: { supported: true, lastResult },
+      },
+      { status: 202 },
+    )
+  }
   return Response.json({
     current: '0.0.200',
     latest: '0.0.201',
     available: true,
     asset: { name: 'Roo-0.0.201-arm64.dmg', size: 1 },
-    download: { phase: 'ready', version: '0.0.201', received: 1, total: 1 },
+    download: {
+      phase: downloadPhase,
+      version: '0.0.201',
+      received: 1,
+      total: 1,
+    },
     install: { supported: true, lastResult },
   })
 }) as unknown as typeof fetch
@@ -96,7 +134,10 @@ beforeEach(async () => {
   downloads = null
   busy = false
   lastResult = null
+  downloadPhase = 'ready'
+  installerGone = false
   installs = []
+  downloadsRequested = 0
   const container = dom.document.createElement('div')
   dom.document.body.appendChild(container)
   const root = createRoot(container as unknown as Element)
@@ -169,6 +210,16 @@ describe('installing from the updates page', () => {
     await press('Install anyway')
     await until('progress', () => text().includes('Installing…'))
     expect(installs).toEqual(['', '?downloads=stop', '?downloads=stop&force=1'])
+  })
+
+  it('offers the download again when the installer is gone', async () => {
+    installerGone = true
+    await press('Install and restart')
+    await until('installer error', () => text().includes('no longer verifies'))
+    await until('download button', () => Boolean(button('Download & install')))
+    expect(installs).toEqual([''])
+    await press('Download & install')
+    await until('download request', () => downloadsRequested === 1)
   })
 
   it('asks about a download that began while the agent was busy', async () => {
