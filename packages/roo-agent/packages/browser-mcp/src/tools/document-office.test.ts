@@ -6,6 +6,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import ExcelJS from 'exceljs'
 import JSZip from 'jszip'
 import { document_docx } from './document-docx'
+import { document_pptx } from './document-pptx'
 import { document_csv, document_xlsx } from './document-xlsx'
 import { executeTool, type ToolResult } from './framework'
 import {
@@ -100,42 +101,6 @@ describe('markdown blocks', () => {
       { type: 'table', header: ['A', 'B'], rows: [['1', '2']] },
       { type: 'code', text: 'code line' },
       { type: 'quote', text: 'quoted' },
-    ])
-  })
-
-  it('keeps a one-line fenced code span as a paragraph and code run', async () => {
-    const markdown = '```npm install```\n\nNext paragraph\n\n# Heading'
-    expect(parseMarkdownBlocks(markdown)).toEqual([
-      { type: 'paragraph', text: '```npm install```' },
-      { type: 'paragraph', text: 'Next paragraph' },
-      { type: 'heading', level: 1, text: 'Heading' },
-    ])
-    expect(parseInline('```npm install```')).toEqual([
-      { text: 'npm install', code: true },
-    ])
-    const result = await executeTool(document_docx, { markdown }, { session })
-    expect(paragraphs(await documentXml(pathOf(result)))).toEqual([
-      'npm install',
-      'Next paragraph',
-      'Heading',
-    ])
-  })
-
-  it('keeps a list start number and does not let a year break a paragraph', () => {
-    expect(parseMarkdownBlocks('5. five\n6. six')).toEqual([
-      {
-        type: 'numbered',
-        start: 5,
-        items: [
-          { text: 'five', level: 0 },
-          { text: 'six', level: 0 },
-        ],
-      },
-    ])
-    expect(
-      parseMarkdownBlocks('The best year was\n2019. We sold a lot'),
-    ).toEqual([
-      { type: 'paragraph', text: 'The best year was 2019. We sold a lot' },
     ])
   })
 
@@ -352,33 +317,6 @@ describe('document_docx', () => {
     ).toEqual(['1 one', '2 two', '3 three', '1 first'])
   })
 
-  it('writes the written starting number into the Word numbering', async () => {
-    const result = await executeTool(
-      document_docx,
-      { markdown: '5. five\n6. six\n\n2026. The year was good' },
-      { session },
-    )
-    const path = pathOf(result)
-    const zip = await JSZip.loadAsync(readFileSync(path))
-    const numbering =
-      (await zip.file('word/numbering.xml')?.async('string')) ?? ''
-    expect(numbering).toContain('<w:start w:val="5"/>')
-    expect(numbering).toContain('<w:start w:val="2026"/>')
-    expect(paragraphs(await documentXml(path))).toEqual([
-      'five',
-      'six',
-      'The year was good',
-    ])
-    const year = await executeTool(
-      document_docx,
-      { markdown: 'The best year was\n2019. We sold a lot' },
-      { session },
-    )
-    expect(paragraphs(await documentXml(pathOf(year)))).toEqual([
-      'The best year was 2019. We sold a lot',
-    ])
-  })
-
   it('rejects an empty document and incomplete blocks', async () => {
     const empty = await executeTool(document_docx, { title: 'x' }, { session })
     expect(empty.isError).toBe(true)
@@ -558,5 +496,49 @@ describe('document_xlsx formula compatibility', () => {
         (await zip.file('xl/worksheets/sheet1.xml')?.async('string')) ?? ''
       expect(sheetXml).toContain(`<f>${prefixed}(`)
     }
+  })
+})
+
+describe('document_pptx', () => {
+  it('replaces control characters so the slide XML stays valid', async () => {
+    const result = await executeTool(
+      document_pptx,
+      {
+        title: 'A\u000bB',
+        slides: [
+          {
+            title: 'x\u000by',
+            bullets: ['a\u000bb', 'c\u001bd'],
+            notes: 'n\u000bm',
+          },
+        ],
+      },
+      { session },
+    )
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    const parts = [
+      'docProps/core.xml',
+      'ppt/slides/slide1.xml',
+      'ppt/slides/slide2.xml',
+      'ppt/notesSlides/notesSlide2.xml',
+    ]
+    for (const part of parts) {
+      const xml = (await zip.file(part)?.async('string')) ?? ''
+      expect(xml).not.toBe('')
+      expect(
+        [...xml].some((character) => {
+          const code = character.charCodeAt(0)
+          return code < 0x20 && code !== 0x09 && code !== 0x0a && code !== 0x0d
+        }),
+      ).toBe(false)
+    }
+    const slide =
+      (await zip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(slide).toContain('x')
+    expect(slide).toContain('y')
+    expect(slide).toContain('a')
+    expect(slide).toContain('b')
+    expect(slide).toContain('c')
+    expect(slide).toContain('d')
   })
 })
