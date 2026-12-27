@@ -172,9 +172,10 @@ const INVALID_SELECTOR = 'invalid-selector'
  */
 export function waitExpression(kind: 'text' | 'selector', value: string) {
   const needle = JSON.stringify(value)
+  const text = value.replace(/\s+/g, ' ').trim()
   const check =
     kind === 'text'
-      ? `(d) => norm(d.body?.innerText ?? '').includes(norm(${needle})) || norm(shadowText(d)).includes(norm(${needle}))`
+      ? `(d) => shows(d.body?.innerText ?? '') || shows(shadowText(d))`
       : `(d) => !!d.querySelector(${needle}) || inShadow(d, (root) => !!root.querySelector(${needle}))`
   const valid =
     kind === 'text'
@@ -182,7 +183,12 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
       : `try { document.createDocumentFragment().querySelector(${needle}); } catch { return '${INVALID_SELECTOR}'; }`
   return `(() => {
   ${valid}
-  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim();
+  const anyCase = new RegExp(${JSON.stringify(wholeWords(text))}, 'u');
+  const shows = (s) => {
+    const shown = norm(s);
+    return shown.includes(${JSON.stringify(text)}) || anyCase.test(shown.toLowerCase());
+  };
   const skipped = new Set(['script', 'style', 'noscript', 'template']);
   const block = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
   const visible = (el) => {
@@ -258,6 +264,23 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
   };
   return visit(document, 0);
 })()`
+}
+
+/** Letters of scripts with capitals, their accents, and digits. */
+const WORD = '[\\p{Cased}\\p{M}\\p{N}_]'
+
+/**
+ * A pattern for the lower-cased page text that finds `text` in any case, but
+ * not inside a longer word: "Paid" is shown by "PAID", not by "Unpaid". A side
+ * that starts or ends with a symbol, or with a letter of a script without
+ * capitals (these often have no spaces either), needs no word boundary.
+ */
+function wholeWords(text: string): string {
+  const lower = text.toLowerCase()
+  const escaped = lower.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
+  const before = new RegExp(`^${WORD}`, 'u').test(lower) ? `(?<!${WORD})` : ''
+  const after = new RegExp(`${WORD}$`, 'u').test(lower) ? `(?!${WORD})` : ''
+  return `${before}${escaped}${after}`
 }
 
 /**
