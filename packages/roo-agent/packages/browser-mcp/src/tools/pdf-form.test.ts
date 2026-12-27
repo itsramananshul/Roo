@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { readPdfTextLayer } from '../documents/pdf'
 import { setDocumentReadScope } from '../documents/read-policy'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
 import {
@@ -276,6 +277,46 @@ describe('pdf_form', () => {
     expect(byName.Name).toMatchObject({ type: 'text', value: 'Ada' })
     expect(byName.Notes).toMatchObject({ type: 'text', value: null })
     expect(textOf(result)).toContain('"Notes"')
+  })
+
+  it('does not print hidden form fields when flattening', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    const name = form.createTextField('Name')
+    name.setText('Ada')
+    name.addToPage(page, { x: 50, y: 330, width: 200, height: 24 })
+    const internal = form.createTextField('internal')
+    internal.setText('SECRET HIDDEN NOTE')
+    internal.addToPage(page, {
+      x: 50,
+      y: 280,
+      width: 200,
+      height: 24,
+      hidden: true,
+    })
+    const hiddenPath = join(dir, 'hidden.pdf')
+    writeFileSync(hiddenPath, await doc.save())
+
+    const result = await executeTool(
+      pdf_form,
+      {
+        action: 'fill',
+        path: hiddenPath,
+        values: { Name: 'Ada' },
+        flatten: true,
+        filename: 'hidden-flat',
+      },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    const out = (result.structuredContent as { path: string }).path
+    const layer = await readPdfTextLayer(new Uint8Array(readFileSync(out)), {
+      maxStampedScans: 0,
+    })
+    const text = layer.pages[0] ?? ''
+    expect(text).not.toContain('SECRET HIDDEN NOTE')
+    expect(text).toContain('Ada')
   })
 
   it('rejects relative paths and non-PDF files', async () => {

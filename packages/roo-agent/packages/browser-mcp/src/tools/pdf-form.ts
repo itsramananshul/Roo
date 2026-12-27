@@ -296,8 +296,34 @@ export async function fillPdfForm(
   // A hybrid XFA form would make viewers that prefer XFA ignore the values
   // just written to the AcroForm, so the XFA layer is dropped.
   if (form.hasXFA()) form.deleteXFA()
-  if (flatten) form.flatten()
+  if (flatten) {
+    removeHiddenWidgets(form)
+    form.flatten()
+  }
   return { bytes: await doc.save(), filled }
+}
+
+const HIDDEN_WIDGET_FLAGS = (1 << 1) | (1 << 5)
+
+/** pdf-lib's flatten draws every widget, including hidden and NoView ones. */
+function removeHiddenWidgets(form: ReturnType<PDFDocument['getForm']>): void {
+  for (const field of form.getFields()) {
+    const widgets = field.acroField.getWidgets()
+    const hidden = widgets.filter(
+      (widget) => (widget.getFlags() & HIDDEN_WIDGET_FLAGS) !== 0,
+    )
+    if (hidden.length === 0) continue
+    if (hidden.length === widgets.length) {
+      form.removeField(field)
+      continue
+    }
+    for (let index = widgets.length - 1; index >= 0; index--) {
+      const widget = widgets[index]
+      if (widget && (widget.getFlags() & HIDDEN_WIDGET_FLAGS) !== 0) {
+        field.acroField.removeWidget(index)
+      }
+    }
+  }
 }
 
 const valueInput = z.union([z.string(), z.boolean(), z.array(z.string())])
