@@ -247,10 +247,60 @@ async function readOnce(
     const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
     if (status >= 400) return { status };
     const selector = ${JSON.stringify(selector ?? null)};
-    const nodes = selector ? Array.from(document.querySelectorAll(selector)) : [document.body];
-    const found = nodes.filter(Boolean);
-    if (found.length === 0) return { missing: true };
-    return { text: found.map((node) => node.innerText ?? node.textContent ?? '').join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
+    const canQuery = (scope) => Boolean(scope && typeof scope.querySelectorAll === 'function');
+    const shadowText = (root) => {
+      const parts = [];
+      for (const node of root.childNodes ? Array.from(root.childNodes) : []) {
+        if (node.nodeType === 3) { parts.push(node.textContent || ''); continue; }
+        if (node.nodeType !== 1) continue;
+        const tag = String(node.tagName || '').toLowerCase();
+        if (/^(script|style|noscript|template|svg)$/.test(tag)) continue;
+        if (node.shadowRoot) parts.push(shadowText(node.shadowRoot));
+        else parts.push(node.innerText ?? node.textContent ?? '');
+      }
+      return parts.join(' ');
+    };
+    const shadowRoots = [];
+    const gatherRoots = (scope) => {
+      if (!canQuery(scope)) return;
+      for (const el of scope.querySelectorAll('*')) {
+        if (el.shadowRoot) {
+          shadowRoots.push(el.shadowRoot);
+          gatherRoots(el.shadowRoot);
+        }
+      }
+    };
+    gatherRoots(document);
+    if (selector) {
+      const found = [];
+      for (const root of [document, ...shadowRoots]) {
+        if (!canQuery(root)) continue;
+        for (const el of root.querySelectorAll(selector)) {
+          if (!found.includes(el)) found.push(el);
+        }
+      }
+      if (found.length === 0) return { missing: true };
+      const text = found.map((node) => {
+        if (node.shadowRoot) return shadowText(node.shadowRoot);
+        const own = node.innerText ?? node.textContent ?? '';
+        if (!canQuery(node)) return own;
+        const extra = [];
+        for (const el of node.querySelectorAll('*')) {
+          if (el.shadowRoot) extra.push(shadowText(el.shadowRoot));
+        }
+        return [own, ...extra].filter(Boolean).join('\\n\\n');
+      }).join('\\n\\n');
+      return { text: text.slice(0, ${MAX_CONTENT_CHARS * 2}) };
+    }
+    if (!document.body) return { missing: true };
+    const base = document.body.innerText ?? document.body.textContent ?? '';
+    const extra = [];
+    if (canQuery(document)) {
+      for (const el of document.querySelectorAll('*')) {
+        if (el.shadowRoot) extra.push(shadowText(el.shadowRoot));
+      }
+    }
+    return { text: [base, ...extra].filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
   })()`
   const result = await session.Runtime.evaluate({
     expression,
