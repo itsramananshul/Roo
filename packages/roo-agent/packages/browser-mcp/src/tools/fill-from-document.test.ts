@@ -1171,6 +1171,40 @@ describe('fill_from_document tool', () => {
     }
   })
 
+  it('selects the country whose label matches when options share a value', async () => {
+    const browser = createFakeBrowser({
+      'https://forms.test/code': `<form>
+        <label for="c">Country code</label>
+        <select id="c" name="country">
+          <option value="">Select</option>
+          <option value="+1">United States (+1)</option>
+          <option value="+1">Canada (+1)</option>
+          <option value="+44">United Kingdom (+44)</option>
+        </select>
+      </form>`,
+    })
+    const page = browser.open('https://forms.test/code')
+    const result = await executeTool(
+      fill_from_document,
+      { page, data: { country: 'Canada' }, dryRun: false },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const doc = browser.pages.get(page)?.document as Document
+    const select = doc.querySelector('#c') as HTMLSelectElement
+    expect(select.options[select.selectedIndex]?.textContent?.trim()).toBe(
+      'Canada (+1)',
+    )
+    const structured = result.structuredContent as {
+      mismatches: unknown[]
+      readBack: Array<{ label: string; status: string }>
+    }
+    expect(structured.mismatches).toEqual([])
+    expect(
+      structured.readBack.find((item) => item.label === 'Country code'),
+    ).toMatchObject({ status: 'ok' })
+  })
+
   it('never fills in a formula that has no result yet', async () => {
     const browser = createFakeBrowser(
       {
