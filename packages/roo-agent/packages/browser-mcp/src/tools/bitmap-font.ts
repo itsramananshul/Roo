@@ -248,7 +248,7 @@ function composeAccented(char: string): boolean[][] | undefined {
 
 /** Whether text can be drawn without replacing a character with "?". */
 export function canDrawCharacter(char: string): boolean {
-  const mapped = normalizeCharacter(char)
+  const mapped = normalizeCharacter(char.normalize('NFC'))
   if (mapped === '') return true
   return GLYPHS[mapped] !== undefined || composeAccented(mapped) !== undefined
 }
@@ -256,7 +256,7 @@ export function canDrawCharacter(char: string): boolean {
 /** Characters in text that have no glyph and would be drawn as "?". */
 export function unsupportedCharacters(text: string): string[] {
   const missing: string[] = []
-  for (const char of text) {
+  for (const char of text.normalize('NFC')) {
     if (char === '\n') continue
     if (!canDrawCharacter(char) && !missing.includes(char)) {
       missing.push(char)
@@ -267,7 +267,7 @@ export function unsupportedCharacters(text: string): string[] {
 
 /** Ink rows for one character; unsupported characters render as "?". */
 export function glyph(char: string): boolean[][] {
-  const mapped = normalizeCharacter(char)
+  const mapped = normalizeCharacter(char.normalize('NFC'))
   if (mapped === '') return parseRows(GLYPHS[' '])
   const key = GLYPHS[mapped] !== undefined ? mapped : undefined
   if (key) {

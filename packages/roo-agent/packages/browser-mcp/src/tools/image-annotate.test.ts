@@ -88,6 +88,9 @@ describe('image_annotate helpers', () => {
   it('draws accents, currency and arrows, and folds curly punctuation', () => {
     expect(unsupportedCharacters('Größe: 5 €')).toEqual([])
     expect(unsupportedCharacters('Łódź café → it’s 5×3')).toEqual([])
+    expect(unsupportedCharacters('e\u0301')).toEqual([])
+    expect(glyph('e\u0301')).toEqual(glyph('é'))
+    expect(measureText('e\u0301', 1)).toEqual(measureText('é', 1))
     expect(normalizeCharacter('’')).toBe("'")
     expect(normalizeCharacter('—')).toBe('-')
     expect(glyph('ö')).not.toEqual(glyph('?'))

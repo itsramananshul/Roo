@@ -42,14 +42,16 @@ export function marksFromAnnotations(
     .sort((left, right) => left.mark - right.mark)
 }
 
+function cleanCell(value: string): string {
+  return value.replace(/\s+/g, ' ').replace(/\|/g, '/').slice(0, 80)
+}
+
 function formatMarkTable(marks: PageMark[]): string {
-  const clean = (value: string) =>
-    value.replace(/\s+/g, ' ').replace(/\|/g, '/').slice(0, 80)
   return [
     '| mark | role | name | ref | center x,y |',
     ...marks.map(
       (mark) =>
-        `| ${mark.mark} | ${mark.role} | ${clean(mark.name ?? '')} | ${mark.ref} | ${mark.centerX},${mark.centerY} |`,
+        `| ${mark.mark} | ${mark.role} | ${cleanCell(mark.name ?? '')} | ${mark.ref} | ${mark.centerX},${mark.centerY} |`,
     ),
   ].join('\n')
 }
@@ -127,12 +129,15 @@ export const screenshot_marks = defineTool({
     const scaleNote = await fileScaleNote(ctx.session, args.page)
     const skipped = capture.skipped ?? []
     const skippedNote = skipped.length
-      ? `\nNot numbered (${skipped.length} visible element(s) that numbered screenshots cannot place): ${skipped
-          .map(
-            (item) =>
-              `${item.ref} (${item.role}${item.name ? ` "${item.name}"` : ''}, ${item.reason})`,
-          )
-          .join('; ')}`
+      ? `\nNot numbered (${skipped.length} visible element(s) that numbered screenshots cannot place): ${wrapUntrusted(
+          skipped
+            .map(
+              (item) =>
+                `${item.ref} (${cleanCell(item.role)}${item.name ? ` "${cleanCell(item.name)}"` : ''}, ${item.reason})`,
+            )
+            .join('; '),
+          url ?? 'unknown',
+        )}`
       : ''
     const summary =
       marks.length === 0

@@ -214,7 +214,7 @@ export function measureText(
   text: string,
   scale: number,
 ): { width: number; height: number } {
-  const lines = text.split('\n')
+  const lines = text.normalize('NFC').split('\n')
   const longest = Math.max(...lines.map((line) => [...line].length), 0)
   return {
     width: longest ? (longest * (GLYPH_WIDTH + 1) - 1) * scale : 0,
@@ -230,27 +230,30 @@ function drawText(
   scale: number,
   color: Rgb,
 ) {
-  text.split('\n').forEach((line, lineIndex) => {
-    ;[...line].forEach((char, charIndex) => {
-      const rows = glyph(char)
-      const originX = x + charIndex * (GLYPH_WIDTH + 1) * scale
-      const originY = y + lineIndex * (GLYPH_HEIGHT + 1) * scale
-      rows.forEach((row, rowIndex) => {
-        row.forEach((ink, column) => {
-          if (ink) {
-            fillRect(
-              bitmap,
-              originX + column * scale,
-              originY + rowIndex * scale,
-              scale,
-              scale,
-              color,
-            )
-          }
+  text
+    .normalize('NFC')
+    .split('\n')
+    .forEach((line, lineIndex) => {
+      ;[...line].forEach((char, charIndex) => {
+        const rows = glyph(char)
+        const originX = x + charIndex * (GLYPH_WIDTH + 1) * scale
+        const originY = y + lineIndex * (GLYPH_HEIGHT + 1) * scale
+        rows.forEach((row, rowIndex) => {
+          row.forEach((ink, column) => {
+            if (ink) {
+              fillRect(
+                bitmap,
+                originX + column * scale,
+                originY + rowIndex * scale,
+                scale,
+                scale,
+                color,
+              )
+            }
+          })
         })
       })
     })
-  })
 }
 
 /** Draws a filled label box with contrasting text, kept inside the image. */

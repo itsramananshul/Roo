@@ -160,6 +160,7 @@ describe('screenshot_marks skipped frames', () => {
     const result = await executeTool(screenshot_marks, { page: 1 }, { session })
     const text = textOf(result)
     expect(text).toContain('Not numbered')
+    expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
     expect(text).toContain('e9')
     expect(text).toContain('inside a cross-site frame')
     expect(result.structuredContent).toMatchObject({
