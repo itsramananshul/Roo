@@ -42,7 +42,12 @@ function fakeBrowser(targetId = 'target-1') {
       calls[method] ??= []
       calls[method].push(args)
     }
-  const state = { url: 'https://app.example/login', documentId: 'doc-1' }
+  const state = {
+    url: 'https://app.example/login',
+    documentId: 'doc-1',
+    scrollX: 0,
+    scrollY: 0,
+  }
   let lastDocument: typeof state | undefined
   const session = {
     screenshot: async () => {
@@ -59,6 +64,7 @@ function fakeBrowser(targetId = 'target-1') {
       typeAt: record('typeAt'),
       fill: record('fill'),
       hover: record('hover'),
+      hoverAt: record('hoverAt'),
       drag: record('drag'),
       dragAt: record('dragAt'),
       focus: record('focus'),
@@ -70,6 +76,22 @@ function fakeBrowser(targetId = 'target-1') {
     }),
     pages: {
       getInfo: () => ({ url: 'https://app.example/login', targetId }),
+      getSession: async () => ({
+        session: {
+          Runtime: {
+            evaluate: async ({ expression }: { expression: string }) => {
+              if (expression.includes('scrollX')) {
+                return {
+                  result: {
+                    value: { x: state.scrollX, y: state.scrollY },
+                  },
+                }
+              }
+              return { result: { value: undefined } }
+            },
+          },
+        },
+      }),
     },
   } as unknown as BrowserSession
   return { session, calls, state }
@@ -206,6 +228,39 @@ describe('act with marks', () => {
       { session },
     )
     expect(textOf(stale)).toContain('marks are stale')
+  })
+
+  it('refuses coordinate marks after the page scrolled', async () => {
+    const { session, calls, state } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    state.scrollY = 360
+    const attempts = [
+      { kind: 'click_at', mark: 7 },
+      { kind: 'hover_at', mark: 7 },
+      { kind: 'type_at', mark: 3, text: 'hi' },
+      { kind: 'drag_at', mark: 3, targetMark: 7 },
+    ]
+    for (const args of attempts) {
+      const result = await executeTool(
+        act,
+        { page: 1, diff: 'none', ...args },
+        { session },
+      )
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain('page scrolled')
+    }
+    expect(calls.clickAt).toBeUndefined()
+    expect(calls.hoverAt).toBeUndefined()
+    expect(calls.typeAt).toBeUndefined()
+    expect(calls.dragAt).toBeUndefined()
+    // The ref behind the mark still works after scrolling.
+    const clicked = await executeTool(
+      act,
+      { page: 1, kind: 'click', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(clicked.isError).toBeFalsy()
+    expect(calls.click?.[0]?.[0]).toBe('e7')
   })
 
   it('refuses marks from before a reload at the same address', async () => {

@@ -2,7 +2,12 @@ import type { ScreenshotAnnotation } from '@roo/browser-core/core/screenshot'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool } from './framework'
-import { type PageMark, pageMarksKey, rememberMarks } from './marks-store'
+import {
+  type PageMark,
+  pageMarksKey,
+  pageScroll,
+  rememberMarks,
+} from './marks-store'
 import { writeTempToolOutputBinaryFile } from './output-file'
 import { wrapUntrusted } from './trust-boundary'
 
@@ -103,10 +108,12 @@ export const screenshot_marks = defineTool({
     // brought up to date now and then.
     const document = ctx.session.observe(args.page).lastDocument
     const url = document?.url ?? ctx.session.pages.getInfo(args.page)?.url
+    const scroll = await pageScroll(ctx.session, args.page)
     rememberMarks(pageMarksKey(ctx.session, args.page), {
       pageId: args.page,
       url,
       documentId: document?.documentId,
+      ...(scroll && { scrollX: scroll.x, scrollY: scroll.y }),
       capturedAt: Date.now(),
       marks,
     })
