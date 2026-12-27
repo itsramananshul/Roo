@@ -150,6 +150,7 @@ export class Observer {
         pageSession.session,
         before.frameDocuments,
         undefined,
+        0,
       )
       const after = await this.readMainFrameState(pageSession.session)
       if (!knownMainFrameChanged(before, after)) {
@@ -168,6 +169,7 @@ export class Observer {
     rootSession: ProtocolApi,
     frameDocuments: Map<FrameId | undefined, DocumentId>,
     ownerSession: SessionId | undefined,
+    frameDepth: number,
   ): Promise<string> {
     if (frameId !== undefined) {
       if (visited.has(frameId)) return ''
@@ -199,7 +201,7 @@ export class Observer {
       baseDepth,
       cursorHits,
     })
-    if (iframes.length === 0 || baseDepth >= MAX_FRAME_DEPTH) return text
+    if (iframes.length === 0 || frameDepth >= MAX_FRAME_DEPTH) return text
 
     const lines = text.split('\n')
     // Splice bottom-up so earlier line indices stay valid as we insert.
@@ -217,6 +219,7 @@ export class Observer {
         rootSession,
         frameDocuments,
         sessionId,
+        frameDepth + 1,
       ).catch(() => '')
       if (childText) lines.splice(stitch.lineIndex + 1, 0, childText)
     }

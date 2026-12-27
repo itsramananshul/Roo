@@ -260,4 +260,78 @@ describe('Observer stable refs', () => {
       ].join('\n'),
     )
   })
+
+  test('renders a frame inside a frame that stands deep in the page', async () => {
+    const nodesByFrame: Record<string, AXNode[]> = {
+      main: [
+        ax('1', 'RootWebArea', { children: ['2'] }),
+        ax('2', 'main', { name: name('Content'), children: ['3'] }),
+        ax('3', 'region', { name: name('Section'), children: ['4'] }),
+        ax('4', 'article', { name: name('Story'), children: ['5'] }),
+        ax('5', 'navigation', { name: name('Tools'), children: ['6'] }),
+        ax('6', 'form', { name: name('Box'), children: ['7'] }),
+        ax('7', 'Iframe', { backendDOMNodeId: 2 }),
+      ],
+      child: [
+        ax('c1', 'RootWebArea', { children: ['c2', 'c3'] }),
+        ax('c2', 'button', { name: name('In frame'), backendDOMNodeId: 10 }),
+        ax('c3', 'Iframe', { backendDOMNodeId: 3 }),
+      ],
+      grandchild: [
+        ax('g1', 'RootWebArea', { children: ['g2'] }),
+        ax('g2', 'button', { name: name('Leaf button'), backendDOMNodeId: 20 }),
+      ],
+    }
+    const frames: Record<number, string> = { 2: 'child', 3: 'grandchild' }
+    const session = {
+      Page: {
+        getFrameTree: async () => ({
+          frameTree: {
+            frame: {
+              id: 'main',
+              loaderId: 'loader-1',
+              url: 'https://example.com/',
+            },
+          },
+        }),
+      },
+      DOM: {
+        describeNode: async ({
+          backendNodeId,
+        }: {
+          backendNodeId?: number
+        }) => ({
+          node: {
+            contentDocument: {
+              frameId: frames[backendNodeId ?? -1] ?? 'banner',
+            },
+          },
+        }),
+      },
+      Accessibility: {
+        getFullAXTree: async ({ frameId }: { frameId?: string } = {}) => ({
+          nodes: nodesByFrame[frameId ?? 'main'] ?? [],
+        }),
+      },
+      Runtime: {
+        evaluate: async () => ({ result: { value: [] } }),
+      },
+    } as unknown as ProtocolApi
+    const pages = {
+      getSession: async () => ({ targetId: 'target-1', session }),
+      refresh: async () => ({ url: 'https://example.com/' }),
+    } as unknown as PageManager
+    const framesRegistry = {
+      resolveFrameTarget: (_pageId: number, frameId?: string) => ({
+        session,
+        sessionId: 'page-session',
+        axParams: frameId === undefined ? {} : { frameId },
+      }),
+    } as unknown as FrameRegistry
+
+    const { text } = await new Observer(pages, framesRegistry, 1).snapshot()
+
+    expect(text).toContain('- button "In frame" [ref=')
+    expect(text).toContain('- button "Leaf button" [ref=')
+  })
 })
