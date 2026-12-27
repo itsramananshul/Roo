@@ -501,6 +501,40 @@ describe('replies of a model provider', () => {
   })
 })
 
+describe('a view still showing a chat deleted elsewhere', () => {
+  it('keeps the history it sends when the chat row is gone', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    await f.native(id, 'one')
+    await f.native(id, 'two')
+    const previousConversation = f.rows
+      .get(id)
+      .messages.map((each: UIMessage) => ({
+        id: each.id,
+        role: each.role,
+        content: each.parts
+          .map((part) => (part.type === 'text' ? part.text : ''))
+          .join(''),
+      }))
+    await f.service.deleteSession(id)
+    f.rows.delete(id)
+
+    await f.native(id, 'three', { previousConversation })
+
+    expect(transcript(f.rows.get(id))).toEqual([
+      'user: one',
+      'assistant: ok',
+      'user: two',
+      'assistant: ok',
+      'user: three',
+      'assistant: ok',
+    ])
+    expect(prompts.at(-1)).toContain('one')
+    expect(prompts.at(-1)).toContain('two')
+    expect(prompts.at(-1)).toContain('three')
+  })
+})
+
 describe('a conversation sent to from another agent', () => {
   it('keeps the CLI agent history when a model provider answers in it', async () => {
     const f = fixture()

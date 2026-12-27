@@ -14,6 +14,7 @@ import {
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import { type ChatAction, createRooAction } from '@/lib/chat-actions/types'
+import { deletedConversationStorage } from '@/lib/conversations/deleted-conversation-storage'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
@@ -2204,6 +2205,20 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }
     resetConversationRef.current()
   }
+
+  const leaveDeletedConversationRef = useRef(leaveDeletedConversation)
+  useEffect(() => {
+    leaveDeletedConversationRef.current = leaveDeletedConversation
+  })
+
+  // The delete may have been asked for in another tab, window or the full-page
+  // chat, so every view listens for it.
+  useEffect(() => {
+    const unwatch = deletedConversationStorage.watch((event) => {
+      if (event) leaveDeletedConversationRef.current(event.conversationId)
+    })
+    return () => unwatch()
+  }, [])
 
   return {
     accessMode,
