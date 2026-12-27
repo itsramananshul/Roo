@@ -698,6 +698,38 @@ describe('tool_call — which report holds the result', () => {
     ).toBe('command failed')
   })
 
+  test('a placeholder in content does not hide a rawOutput result', () => {
+    expect(
+      outcome([
+        start({ rawInput: { path: '/a.txt' } }),
+        update({
+          status: 'completed',
+          rawOutput: 'the whole file',
+          content: [{ type: 'diff', path: '/a.txt', newText: 'the new file' }],
+        }),
+      ]).result,
+    ).toBe('the whole file')
+    expect(
+      outcome([
+        start({ rawInput: { path: '/a.txt' } }),
+        update({
+          status: 'completed',
+          content: [
+            {
+              type: 'content',
+              content: {
+                type: 'resource_link',
+                uri: 'file:///a.txt',
+                name: 'a.txt',
+                title: 'a.txt',
+              },
+            },
+          ],
+        }),
+      ]).result,
+    ).toBe('a.txt')
+  })
+
   test('a summary of the input is not taken for the result', () => {
     // acpx puts the input in `text` when an update has no output to summarise.
     expect(
