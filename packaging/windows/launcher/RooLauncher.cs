@@ -1104,9 +1104,21 @@ static class RooLauncher
                 string appId = BrowserAppUserModelId();
                 Log("browser taskbar id " + appId);
                 string launcher = Path.Combine(here, "Roo.exe");
+                string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+                string commonPrograms = Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms);
+                // An all-users install puts Roo.lnk in the common Start menu,
+                // which this user cannot write. A copy in their own Start menu
+                // gives the taskbar pin a shortcut that runs Roo.exe.
+                string own = Path.Combine(programs, "Roo.lnk");
+                string shared = Path.Combine(commonPrograms, "Roo.lnk");
+                if (programs.Length > 0 && commonPrograms.Length > 0 && !File.Exists(own) && File.Exists(shared))
+                {
+                    try { File.Copy(shared, own); }
+                    catch (Exception e) { Log("shortcut copy: " + e.Message); }
+                }
                 var links = new List<string>();
                 foreach (string dir in new string[] {
-                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                    programs,
                     Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory) })
                 {
                     string lnk = Path.Combine(dir, "Roo.lnk");
