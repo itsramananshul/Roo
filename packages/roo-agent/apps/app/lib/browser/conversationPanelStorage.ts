@@ -46,6 +46,15 @@ export const runningConversationsStorage = storage.defineItem<
   ConversationRunning[]
 >('session:roo.side_panel.running_conversations', { fallback: [] })
 
+/**
+ * Conversations the server reported deleted, so a view still showing one can
+ * leave it instead of continuing with a conversation that no longer exists.
+ */
+export const deletedConversationStorage = storage.defineItem<string[]>(
+  'session:roo.side_panel.deleted_conversations',
+  { fallback: [] },
+)
+
 /** A conversation the user asked to see in a tab's panel. */
 export interface RequestedConversation {
   tabId: number

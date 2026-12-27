@@ -10,6 +10,7 @@ import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
   conversationForTab,
   conversationPanelViewsStorage,
+  deletedConversationStorage,
 } from '@/lib/browser/conversationPanelStorage'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
@@ -2205,6 +2206,32 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }
     resetConversationRef.current()
   }
+  const leaveDeletedConversationRef = useRef(leaveDeletedConversation)
+  useEffect(() => {
+    leaveDeletedConversationRef.current = leaveDeletedConversation
+  })
+  useEffect(() => {
+    if (optionsRef.current?.origin === 'newtab') return
+    let cancelled = false
+    const check = (deleted: string[] | undefined) => {
+      const current = conversationIdRef.current
+      if (deleted?.includes(current))
+        leaveDeletedConversationRef.current(current)
+    }
+    const unwatch = deletedConversationStorage.watch((deleted) =>
+      check(deleted),
+    )
+    void deletedConversationStorage
+      .getValue()
+      .then((deleted) => {
+        if (!cancelled) check(deleted)
+      })
+      .catch((error) => logError(error))
+    return () => {
+      cancelled = true
+      unwatch()
+    }
+  }, [])
 
   return {
     accessMode,

@@ -235,6 +235,13 @@ export async function resetServer() {
   }
 }
 
+/** Tells panels a conversation was deleted, as the background worker does. */
+export async function announceDeletedConversation(...ids: string[]) {
+  await chromeFake.storage.session.set({
+    'roo.side_panel.deleted_conversations': ids,
+  })
+}
+
 /** Takes the panel's tab off the run routed to it, as a deletion does. */
 export async function unroutePanel() {
   await chromeFake.storage.session.set({

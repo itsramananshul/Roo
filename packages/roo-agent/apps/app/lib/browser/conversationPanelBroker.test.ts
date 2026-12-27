@@ -362,6 +362,21 @@ describe('ConversationPanelBroker', () => {
     expect(await fixture.broker.workingConversation(12)).toBeUndefined()
   })
 
+  it('passes deleted conversations to views, writing only when that changes', async () => {
+    const fixture = createFixture()
+    await fixture.broker.reconcile({ assignments: [] })
+    await fixture.broker.reconcile({ assignments: [] })
+    await fixture.broker.reconcile({
+      assignments: [],
+      deletedConversations: ['gone'],
+    })
+    await fixture.broker.reconcile({
+      assignments: [],
+      deletedConversations: ['gone'],
+    })
+    expect(fixture.deletedWrites).toEqual([['gone']])
+  })
+
   it('tells views which conversations run, writing only when that changes', async () => {
     const fixture = createFixture()
     const phoneRun = { conversationId: 'from-phone', runId: 'r1' }
@@ -492,6 +507,7 @@ function createFixture(options: FixtureOptions = {}) {
   let storedGlow: ConversationGlowTabs = {}
   const runningWrites: Array<Array<{ conversationId: string; runId: string }>> =
     []
+  const deletedWrites: string[][] = []
   const opened: Array<{ tabId: number; windowId: number }> = []
   const glow: Array<{
     tabId: number
@@ -533,6 +549,9 @@ function createFixture(options: FixtureOptions = {}) {
     writeRunning: async (next) => {
       runningWrites.push(next)
     },
+    writeDeleted: async (next) => {
+      deletedWrites.push(next)
+    },
     sendGlow: (tabId, message) => {
       glow.push({ tabId, ...message })
     },
@@ -547,6 +566,7 @@ function createFixture(options: FixtureOptions = {}) {
     errors,
     glow,
     markConfettiShown,
+    deletedWrites,
     opened,
     runningWrites,
     views,

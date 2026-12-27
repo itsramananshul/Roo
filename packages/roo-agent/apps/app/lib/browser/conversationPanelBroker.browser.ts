@@ -5,6 +5,7 @@ import { ConversationPanelBroker } from './conversationPanelBroker'
 import {
   conversationGlowTabsStorage,
   conversationPanelViewsStorage,
+  deletedConversationStorage,
   runningConversationsStorage,
 } from './conversationPanelStorage'
 import { getAgentServerUrl } from './helpers'
@@ -27,6 +28,7 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     readGlow: () => conversationGlowTabsStorage.getValue(),
     writeGlow: (glow) => conversationGlowTabsStorage.setValue(glow),
     writeRunning: (running) => runningConversationsStorage.setValue(running),
+    writeDeleted: (deleted) => deletedConversationStorage.setValue(deleted),
     onScheduleChange: bumpScheduleRevision,
     sendGlow: (tabId, message) => {
       chrome.tabs.sendMessage(tabId, message).catch(() => undefined)

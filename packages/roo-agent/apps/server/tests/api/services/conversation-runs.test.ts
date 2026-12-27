@@ -84,6 +84,26 @@ describe('ConversationRuns', () => {
     await panels.cancel()
   })
 
+  it('announces deleted conversations to every panel stream, heartbeats too', async () => {
+    const runs = new ConversationRuns({ panelAssignmentsHeartbeatMs: 10 })
+    const open = [1, 2].map(() => runs.subscribePanelAssignments().getReader())
+    const next = () =>
+      Promise.all(open.map(async (panels) => (await panels.read()).value))
+    expect(await next()).toEqual([{ assignments: [] }, { assignments: [] }])
+    runs.announceConversationDeleted('gone-1')
+    const announced = { assignments: [], deletedConversations: ['gone-1'] }
+    expect(await next()).toEqual([announced, announced])
+    // A heartbeat carries the deletion again, so a missed event is repaired.
+    expect(await next()).toEqual([announced, announced])
+    runs.announceConversationDeleted('gone-2')
+    const both = {
+      assignments: [],
+      deletedConversations: ['gone-1', 'gone-2'],
+    }
+    expect(await next()).toEqual([both, both])
+    await Promise.all(open.map((panels) => panels.cancel()))
+  })
+
   it('tells every open profile that a scheduled run has changed', async () => {
     const runs = new ConversationRuns()
     const open = [1, 2].map(() => runs.subscribePanelAssignments().getReader())

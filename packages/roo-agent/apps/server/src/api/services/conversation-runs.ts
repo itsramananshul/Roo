@@ -29,6 +29,7 @@ const DEFAULT_PANEL_ASSIGNMENTS_HEARTBEAT_MS = 5_000
 const DEFAULT_COMPLETED_PAYLOAD_RETENTION_MS = 30_000
 /** How long a finished run stays addressable before an idle one is dropped. */
 const DEFAULT_FINISHED_RUN_RETENTION_MS = 5 * 60_000
+const MAX_RECENTLY_DELETED = 100
 
 export interface ConversationRunSnapshot {
   conversationId: string
@@ -337,6 +338,7 @@ export class ConversationRuns {
   private readonly panelSubscribers = new Set<PanelAssignmentsSubscriber>()
   private readonly runEndedListeners: RunEndedListener[] = []
   private scheduleRevision = 0
+  private readonly deletedConversations: string[] = []
 
   constructor(private readonly deps: ConversationRunsDeps = {}) {}
 
@@ -1093,12 +1095,25 @@ export class ConversationRuns {
       ...(this.scheduleRevision > 0 && {
         scheduleRevision: this.scheduleRevision,
       }),
+      ...(this.deletedConversations.length > 0 && {
+        deletedConversations: [...this.deletedConversations],
+      }),
     }
   }
 
   /** Has every open profile load the scheduled runs again. */
   announceScheduleChange(): void {
     this.scheduleRevision++
+    this.publishPanelAssignments()
+  }
+
+  /** Tells views a conversation was deleted, so one still showing it leaves. */
+  announceConversationDeleted(conversationId: string): void {
+    const index = this.deletedConversations.indexOf(conversationId)
+    if (index !== -1) this.deletedConversations.splice(index, 1)
+    this.deletedConversations.push(conversationId)
+    while (this.deletedConversations.length > MAX_RECENTLY_DELETED)
+      this.deletedConversations.shift()
     this.publishPanelAssignments()
   }
 

@@ -11,6 +11,7 @@ import { createElement } from 'react'
 import { toast } from 'sonner'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
 import {
+  announceDeletedConversation,
   browserState,
   CLAUDE,
   connected,
@@ -79,6 +80,25 @@ describe('a chat in the side panel', () => {
       target: { type: 'browseros', providerId: OPENAI.id },
     })
     connected.defaultId = OPENAI.id
+    await panel.unmount()
+  })
+})
+
+describe('a chat deleted elsewhere', () => {
+  const id = '00000000-0000-4000-8000-0000000000b1'
+
+  it('is left when the panel was only showing it from history', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    await panel.run(() => announceDeletedConversation(id))
+    expect(panel.session().conversationId).not.toBe(id)
+    expect(panel.session().messages).toEqual([])
     await panel.unmount()
   })
 })
