@@ -447,7 +447,7 @@ describe('createCompactionPrepareStep', () => {
     expect(result.messages.some((m) => m.role === 'tool')).toBe(false)
   })
 
-  it('strips binary tool-result media before pruning', async () => {
+  it('strips binary tool-result media the model already saw before pruning', async () => {
     const messages = [
       userMsg('screenshot the page'),
       assistantToolCall('screenshot', {}),
@@ -459,6 +459,7 @@ describe('createCompactionPrepareStep', () => {
           mediaType: 'image/png',
         },
       ]),
+      assistantMsg('I can see the page.'),
     ]
 
     expect(countBinaryParts(messages)).toBe(1)
@@ -466,6 +467,55 @@ describe('createCompactionPrepareStep', () => {
     const result = await prepareStep({ messages, steps: NO_STEPS })
 
     expect(countBinaryParts(result.messages)).toBe(0)
+  })
+
+  it('keeps the picture of a tool result that has just arrived', async () => {
+    const step = createCompactionPrepareStep({ contextWindow })
+    const messages = [
+      ...buildBrowserConversation(4_000, 12),
+      assistantToolCall('screenshot', {}),
+      toolResultContent('screenshot', [
+        { type: 'text', text: 'Captured screenshot' },
+        {
+          type: 'image-data',
+          data: repeat('A', 120_000),
+          mediaType: 'image/png',
+        },
+      ]),
+    ]
+
+    const result = await step({ messages, steps: NO_STEPS })
+
+    expect(countBinaryParts(result.messages)).toBe(1)
+    expect(result.messages.at(-1)).toEqual(messages.at(-1) as ModelMessage)
+  })
+
+  it('keeps a just-arrived tool picture that was split into a user message', async () => {
+    const step = createCompactionPrepareStep({ contextWindow })
+    const raw = [
+      ...buildBrowserConversation(4_000, 12),
+      assistantToolCall('screenshot', {}),
+      toolResultContent('screenshot', [
+        { type: 'text', text: 'Captured screenshot' },
+        {
+          type: 'image-data',
+          data: repeat('A', 120_000),
+          mediaType: 'image/png',
+        },
+      ]),
+    ]
+    const messages = normalizeMessagesForModel(raw, {
+      supportsImages: true,
+      supportsMediaInToolResults: false,
+    })
+
+    const result = await step({ messages, steps: NO_STEPS })
+    const last = result.messages.at(-1)
+    expect(last?.role).toBe('user')
+    expect(Array.isArray(last?.content)).toBe(true)
+    if (last?.role === 'user' && Array.isArray(last.content)) {
+      expect(last.content.some((part) => part.type === 'image')).toBe(true)
+    }
   })
 
   it('keeps a picture attached to the current message', async () => {
