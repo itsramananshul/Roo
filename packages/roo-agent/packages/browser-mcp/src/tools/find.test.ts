@@ -460,6 +460,53 @@ describe('DOM info', () => {
     expect(info.rowText(1000 + 76 * 10 + 4)).toContain('Order number 77')
   })
 
+  it('leaves out hidden text in a row', async () => {
+    const session = {
+      DOM: {
+        getDocument: async () => ({
+          root: {
+            backendNodeId: 1,
+            nodeName: '#document',
+            children: [
+              {
+                backendNodeId: 10,
+                nodeName: 'LI',
+                children: [
+                  { backendNodeId: 11, nodeType: 3, nodeValue: 'Blue mug ' },
+                  {
+                    backendNodeId: 12,
+                    nodeName: 'SPAN',
+                    attributes: ['style', 'display:none'],
+                    children: [
+                      {
+                        backendNodeId: 13,
+                        nodeType: 3,
+                        nodeValue: 'Red kettle Red kettle',
+                      },
+                    ],
+                  },
+                  {
+                    backendNodeId: 14,
+                    nodeName: 'SPAN',
+                    attributes: ['aria-hidden', 'true'],
+                    children: [
+                      { backendNodeId: 15, nodeType: 3, nodeValue: 'Ghost' },
+                    ],
+                  },
+                  { backendNodeId: 20, nodeName: 'BUTTON' },
+                ],
+              },
+            ],
+          },
+        }),
+      },
+    }
+    const info = await collectDomInfo(
+      session as unknown as Parameters<typeof collectDomInfo>[0],
+    )
+    expect(info.rowText(20)).toBe('Blue mug')
+  })
+
   it('keeps the whole row text when the name comes after a long description', async () => {
     const session = {
       DOM: {
