@@ -172,6 +172,25 @@ describe('typed text and submit steps', () => {
   })
 })
 
+describe('submit steps nobody can name', () => {
+  it('stops before a button that is only an icon', () => {
+    const click = (over: Partial<LocatorBundle>) => ({
+      kind: 'click' as const,
+      locator: locator({ name: '', ...over }),
+    })
+    expect(isSubmitLikeStep(click({ tag: 'button' }))).toBe(true)
+    expect(isSubmitLikeStep(click({ text: '➤' }))).toBe(true)
+    expect(isSubmitLikeStep(click({ text: 'Next' }))).toBe(false)
+    expect(isSubmitLikeStep(click({ name: '2', role: 'link' }))).toBe(false)
+    expect(isSubmitLikeStep(click({ role: 'textbox', tag: 'input' }))).toBe(
+      false,
+    )
+    expect(isSubmitLikeStep(click({ role: 'checkbox', tag: 'input' }))).toBe(
+      false,
+    )
+  })
+})
+
 describe('submit steps on sites in any language', () => {
   const click = (name: string, role = 'button') => ({
     kind: 'click' as const,

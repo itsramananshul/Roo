@@ -313,8 +313,9 @@ const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
 
 /**
  * A step that would send, pay, order, delete or otherwise submit: a click or
- * key press on a button or link whose name says so, or pressing Enter (which
- * submits the form it is typed in). Site recipe replay never performs one.
+ * key press on a button or link whose name says so or that has no name, or
+ * pressing Enter (which submits the form it is typed in). Site recipe replay
+ * never performs one.
  */
 export function isSubmitLikeStep(action: CachedAction): boolean {
   if (
@@ -329,6 +330,9 @@ export function isSubmitLikeStep(action: CachedAction): boolean {
   const role = locator.role.toLowerCase()
   const tag = locator.tag?.toLowerCase() ?? ''
   if (!SUBMIT_ROLES.has(role) && !SUBMIT_TAGS.has(tag)) return false
+  // Only an icon: it could be the one that sends.
+  const says = `${locator.name}${locator.text ?? ''}`
+  if (SUBMIT_ROLES.has(role) && !/[\p{L}\p{N}]/u.test(says)) return true
   return saysSubmit(locator)
 }
 
