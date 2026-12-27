@@ -107,21 +107,30 @@ async function startTrace(monitor: PageMonitor, page: number): Promise<void> {
 
 async function stopTrace(
   monitor: PageMonitor,
+  flushWaitMs: number = TRACE_LIMITS.FLUSH_WAIT_MS,
 ): Promise<{ events: TraceEvent[]; dropped: number }> {
   const state = traceState(monitor)
   if (!state.recording) {
     throw new Error('no trace is recording on this page; use action "start"')
   }
+  let timer: ReturnType<typeof setTimeout> | undefined
   const done = new Promise<void>((resolve) => {
-    const timer = setTimeout(resolve, TRACE_LIMITS.FLUSH_WAIT_MS)
+    timer = setTimeout(resolve, flushWaitMs)
     state.complete = () => {
-      clearTimeout(timer)
+      if (timer !== undefined) clearTimeout(timer)
       resolve()
     }
   })
   state.recording = false
-  await monitor.session.Tracing.end()
-  await done
+  try {
+    await monitor.session.Tracing.end()
+    await done
+  } catch (error) {
+    if (timer !== undefined) clearTimeout(timer)
+    state.complete = undefined
+    state.recording = true
+    throw error
+  }
   state.complete = undefined
   const result = { events: state.events, dropped: state.dropped }
   state.events = []
@@ -129,16 +138,20 @@ async function stopTrace(
   return result
 }
 
-/** Ends a recording trace on a page that goes back to the user; true if one was found. */
+/** How long a tab handoff waits for a trace's buffered events. */
+export const TRACE_HANDOFF_FLUSH_WAIT_MS = 1_000
+
+/** Ends a recording trace on a page that goes back to the user; true if one was found and stopped. */
 export async function stopRecordingTrace(
   browser: Parameters<typeof existingPageMonitor>[0],
   pageId: number,
+  flushWaitMs: number = TRACE_LIMITS.FLUSH_WAIT_MS,
 ): Promise<boolean> {
   const monitor = await existingPageMonitor(browser, pageId)
   if (!monitor) return false
   const state = peekMonitorState<TraceState>(monitor, 'trace')
   if (!state?.recording) return false
-  await stopTrace(monitor).catch(() => {})
+  await stopTrace(monitor, flushWaitMs)
   return true
 }
 

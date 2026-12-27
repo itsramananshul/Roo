@@ -18,7 +18,7 @@ import {
 import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
-import { stopRecordingTrace } from './performance'
+import { stopRecordingTrace, TRACE_HANDOFF_FLUSH_WAIT_MS } from './performance'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -449,9 +449,11 @@ async function giveBack(
     : 0
   const capturing = monitor ? networkCaptureFor(monitor).active : false
   if (monitor) await stopNetworkCapture(monitor)
-  const traceStopped = await stopRecordingTrace(ctx.session, pageId).catch(
-    () => false,
-  )
+  const traceStopped = await stopRecordingTrace(
+    ctx.session,
+    pageId,
+    TRACE_HANDOFF_FLUSH_WAIT_MS,
+  ).catch(() => false)
   await releaseTabLive(ctx.session, pageId)
   const notes = [
     ...(emulation.cleared ? [' Its emulation was reset.'] : []),
