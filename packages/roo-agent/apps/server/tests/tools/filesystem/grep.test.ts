@@ -172,6 +172,26 @@ describe('filesystem_grep', () => {
   }, 20_000)
 
   it.skipIf(process.platform === 'win32')(
+    'names folders and files it was not allowed to open',
+    async () => {
+      await mkdir(join(tmpDir, 'locked'), { recursive: true })
+      await writeFile(join(tmpDir, 'locked', 'a.txt'), 'needle')
+      await writeFile(join(tmpDir, 'nr.txt'), 'needle')
+      await chmod(join(tmpDir, 'locked'), 0)
+      await chmod(join(tmpDir, 'nr.txt'), 0)
+      try {
+        const result = await exec({ pattern: 'needle' })
+        expect(result.text).toContain('No matches found.')
+        expect(result.text).toContain('locked')
+        expect(result.text).toContain('nr.txt')
+      } finally {
+        await chmod(join(tmpDir, 'locked'), 0o700)
+        await chmod(join(tmpDir, 'nr.txt'), 0o600)
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
     'names no link whose target it cannot prove to be inside',
     async () => {
       const outside = `${tmpDir}-outside`
