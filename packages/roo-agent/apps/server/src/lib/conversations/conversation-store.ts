@@ -225,12 +225,17 @@ export class DbConversationStore implements ConversationStore {
   }
 
   async list(): Promise<ConversationSummary[]> {
-    return this.db
-      .select(SUMMARY_COLUMNS)
-      .from(conversations)
-      .orderBy(desc(conversations.lastMessagedAt))
-      .all()
-      .map(toSummary)
+    return (
+      this.db
+        .select(SUMMARY_COLUMNS)
+        .from(conversations)
+        // An empty fork stays hidden until its first turn is saved; a failed
+        // edit or replay must not leave an Untitled conversation behind.
+        .where(sql`${conversations.messages} <> ${'[]'}`)
+        .orderBy(desc(conversations.lastMessagedAt))
+        .all()
+        .map(toSummary)
+    )
   }
 
   async get(id: string): Promise<ConversationDetail | null> {

@@ -162,6 +162,34 @@ describe('DbConversationStore fork', () => {
     expect(empty.conversation.messages).toEqual([])
   })
 
+  test('an empty fork stays out of the list until something is saved', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+    const result = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'u1',
+      mode: 'before',
+      newId: FORK_ID,
+    })
+    if (!result.ok) throw new Error(result.reason)
+    expect(
+      await store.list().then((rows) => rows.map((row) => row.id)),
+    ).toEqual([SOURCE_ID])
+
+    await store.save({
+      id: FORK_ID,
+      messages: [user('e1', 'edited first message'), assistant('e2', 'ok')],
+      targetType: 'browseros',
+    })
+    const rows = await store.list()
+    expect(rows.map((row) => row.id)).toContain(FORK_ID)
+    expect((await store.get(FORK_ID))?.forkedFromConversationId).toBe(SOURCE_ID)
+  })
+
   test('lineage survives later saves of the fork', async () => {
     const store = createStore(tempDirs)
     await store.save({
