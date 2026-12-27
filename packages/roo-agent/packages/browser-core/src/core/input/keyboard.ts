@@ -78,6 +78,18 @@ for (const [digit, char] of [...')!@#$%^&*('].entries()) {
   })
 }
 
+/** The US-layout character a key types while Shift is held. */
+function shiftedKey(key: string): string | undefined {
+  if (key.length !== 1) return undefined
+  if (key >= 'a' && key <= 'z') return key.toUpperCase()
+  if (key >= 'A' && key <= 'Z') return key
+  if (key >= '0' && key <= '9') return ')!@#$%^&*('[Number(key)]
+  for (const [, , plain, shifted] of PUNCTUATION_KEYS) {
+    if (key === plain) return shifted
+  }
+  return undefined
+}
+
 const KEY_ALIASES: Record<string, string> = {
   Return: 'Enter',
   Esc: 'Escape',
@@ -340,20 +352,23 @@ export async function pressCombo(
     })
   }
 
-  const mainInfo = getKeyInfo(mainKey)
+  // Shift turns a letter into its capital and a key into its shifted symbol.
+  const shifted = modBitmask & Shift ? shiftedKey(mainKey) : undefined
+  const keyName = shifted ?? mainKey
+  const mainInfo = getKeyInfo(keyName)
   const command = editingCommand(modBitmask, mainKey, os)
   // Control/Alt/Meta suppress character generation; Shift does not.
   const suppressChar = modifiers.some(
     (m) => m === 'Control' || m === 'Alt' || m === 'Meta',
   )
-  const text = suppressChar ? '' : getCharText(mainKey)
+  const text = suppressChar ? '' : getCharText(keyName)
   // "?" alone is Shift and "/"; a combo names its own modifiers.
   const mainModifiers =
     mainInfo.shift && modBitmask === 0 ? MODIFIER_BIT.Shift : modBitmask
 
   await session.Input.dispatchKeyEvent({
     type: 'keyDown',
-    key: mainKey,
+    key: keyName,
     code: mainInfo.code,
     modifiers: mainModifiers,
     windowsVirtualKeyCode: mainInfo.keyCode,
@@ -362,7 +377,7 @@ export async function pressCombo(
   })
   await session.Input.dispatchKeyEvent({
     type: 'keyUp',
-    key: mainKey,
+    key: keyName,
     code: mainInfo.code,
     modifiers: mainModifiers,
     windowsVirtualKeyCode: mainInfo.keyCode,

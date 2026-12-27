@@ -107,6 +107,56 @@ describe('the Space key', () => {
   })
 })
 
+describe('pressing a key with Shift', () => {
+  async function mainKey(combo: string) {
+    const events: KeyEvent[] = []
+    await pressCombo(fakeSession(events), combo)
+    const modifiers = new Set(['Shift', 'Control', 'Alt', 'Meta'])
+    return events.find(
+      (e) => e.type === 'keyDown' && !modifiers.has(e.key ?? ''),
+    )
+  }
+
+  it('types the shifted letter or symbol', async () => {
+    expect(await mainKey('Shift+a')).toMatchObject({
+      key: 'A',
+      code: 'KeyA',
+      text: 'A',
+      modifiers: 8,
+      windowsVirtualKeyCode: 65,
+    })
+    expect(await mainKey('Shift+1')).toMatchObject({
+      key: '!',
+      code: 'Digit1',
+      text: '!',
+      modifiers: 8,
+      windowsVirtualKeyCode: 49,
+    })
+    expect(await mainKey('Shift+;')).toMatchObject({
+      key: ':',
+      code: 'Semicolon',
+      text: ':',
+      modifiers: 8,
+    })
+    expect(await mainKey('Shift+/')).toMatchObject({
+      key: '?',
+      code: 'Slash',
+      text: '?',
+      modifiers: 8,
+      windowsVirtualKeyCode: 191,
+    })
+  })
+
+  it('still sends the uppercase key when Control is held too', async () => {
+    expect(await mainKey('Control+Shift+a')).toMatchObject({
+      key: 'A',
+      code: 'KeyA',
+      modifiers: 10,
+    })
+    expect((await mainKey('Control+Shift+a'))?.text).toBeUndefined()
+  })
+})
+
 describe('typeText', () => {
   it('types a Windows line ending as one new line', async () => {
     const events: KeyEvent[] = []
