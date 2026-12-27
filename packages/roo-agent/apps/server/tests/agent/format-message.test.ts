@@ -212,6 +212,36 @@ describe('formatUserMessage page content', () => {
     )
   })
 
+  it('says in the prompt when the page text or selection was cut', () => {
+    const long = 'x'.repeat(10009)
+    const message = formatUserMessage(
+      'Read this',
+      {
+        activeTab: {
+          id: 10,
+          url: 'https://example.com/long',
+          title: 'Long',
+          page: page({
+            text: long.slice(0, 5000),
+            textTruncated: true,
+            textTotalLength: long.length,
+          }),
+        },
+      },
+      long.slice(0, 5000),
+      { url: 'https://example.com/long', title: 'Long' },
+      undefined,
+      true,
+      long.length,
+    )
+    expect(message).toContain(
+      '[Page text was truncated: showing the first 5000 of 10009 characters.]',
+    )
+    expect(message).toContain(
+      '[Selected text was truncated: showing the first 5000 of 10009 characters.]',
+    )
+  })
+
   it('leaves the message unchanged when the tab carries no page', () => {
     const message = formatUserMessage('Plain question', {
       activeTab: { id: 10, url: 'https://example.com', title: 'Example' },

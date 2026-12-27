@@ -88,6 +88,12 @@ export function buildSidepanelPreparedSendMessagesRequest({
         messageId: common.messageId,
         declinedApps: common.declinedApps,
         selectedText: common.selectedText,
+        ...(common.selectedTextTruncated !== undefined
+          ? { selectedTextTruncated: common.selectedTextTruncated }
+          : {}),
+        ...(common.selectedTextTotalLength !== undefined
+          ? { selectedTextTotalLength: common.selectedTextTotalLength }
+          : {}),
         selectedTextSource: common.selectedTextSource,
         attachments: common.attachments?.length
           ? common.attachments

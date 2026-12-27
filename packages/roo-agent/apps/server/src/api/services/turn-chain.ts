@@ -320,6 +320,8 @@ export function followUpRequest(
     message,
     attachments: undefined,
     selectedText: undefined,
+    selectedTextTruncated: undefined,
+    selectedTextTotalLength: undefined,
     selectedTextSource: undefined,
     goal: undefined,
     retry: undefined,

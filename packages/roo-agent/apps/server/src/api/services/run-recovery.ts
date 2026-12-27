@@ -274,6 +274,8 @@ const UNSTORED_REQUEST_FIELDS = [
   'attachments',
   'previousConversation',
   'selectedText',
+  'selectedTextTruncated',
+  'selectedTextTotalLength',
   'selectedTextSource',
   'goal',
   'retry',

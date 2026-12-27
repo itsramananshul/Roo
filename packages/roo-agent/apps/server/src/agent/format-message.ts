@@ -97,6 +97,15 @@ function formatPageContent(tab: Tab): string {
         `${'#'.repeat(Math.min(Math.max(heading.level, 1), 3))} ${sanitizeForPrompt(heading.text)}`,
     )
 
+  const maxChars = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
+  const sanitizedText = sanitizeForPrompt(page.text)
+  const truncated =
+    page.textTruncated === true ||
+    sanitizedText.length > maxChars ||
+    (page.textTruncated === undefined && page.text.length >= maxChars)
+  const pageText = truncated
+    ? `${sanitizedText.slice(0, maxChars)}\n${pageTruncatedNote(page.textTotalLength, maxChars)}`
+    : sanitizedText
   const content = [
     `URL: ${sanitizeForPrompt(page.url)}`,
     `Title: ${sanitizeForPrompt(page.title)}`,
@@ -106,10 +115,7 @@ function formatPageContent(tab: Tab): string {
     page.siteName ? `Site: ${sanitizeForPrompt(page.siteName)}` : '',
     ...(headingLines.length ? ['Headings:', ...headingLines] : []),
     'Visible text:',
-    sanitizeForPrompt(page.text).slice(
-      0,
-      TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS,
-    ),
+    pageText,
   ]
     .filter(Boolean)
     .join('\n')
@@ -191,12 +197,32 @@ function formatSiteKnowledge(site?: MemoryPromptContext['site']): string {
   return `<site_knowledge domain="${domain}">\n${text}\n</site_knowledge>\n\n`
 }
 
+function pageTruncatedNote(
+  totalLength: number | undefined,
+  maxChars: number,
+): string {
+  return totalLength !== undefined
+    ? `[Page text was truncated: showing the first ${maxChars} of ${totalLength} characters.]`
+    : `[Page text was truncated at ${maxChars} characters.]`
+}
+
+function selectedTruncatedNote(
+  totalLength: number | undefined,
+  maxChars: number,
+): string {
+  return totalLength !== undefined
+    ? `[Selected text was truncated: showing the first ${maxChars} of ${totalLength} characters.]`
+    : `[Selected text was truncated at ${maxChars} characters.]`
+}
+
 export function formatUserMessage(
   message: string,
   browserContext?: BrowserContext,
   selectedText?: string,
   selectedTextSource?: { url: string; title: string },
   memory?: MemoryPromptContext,
+  selectedTextTruncated?: boolean,
+  selectedTextTotalLength?: number,
 ): string {
   const contextPrefix =
     formatMemory(memory) +
@@ -205,7 +231,16 @@ export function formatUserMessage(
 
   let selectedTextBlock = ''
   if (selectedText) {
+    const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
     const sanitizedText = sanitizeForPrompt(selectedText)
+    const truncated =
+      selectedTextTruncated === true ||
+      sanitizedText.length > maxChars ||
+      (selectedTextTruncated === undefined && selectedText.length >= maxChars)
+    const shown = truncated ? sanitizedText.slice(0, maxChars) : sanitizedText
+    const note = truncated
+      ? `\n${selectedTruncatedNote(selectedTextTotalLength, maxChars)}`
+      : ''
     const title = selectedTextSource?.title
       ? sanitizeForPrompt(selectedTextSource.title).replace(/"/g, "'")
       : ''
@@ -213,7 +248,7 @@ export function formatUserMessage(
       ? sanitizeForPrompt(selectedTextSource.url)
       : ''
     const source = title ? ` (from "${title}"${url ? ` — ${url}` : ''})` : ''
-    selectedTextBlock = `<selected_text${source}>\n${sanitizedText}\n</selected_text>\n\n`
+    selectedTextBlock = `<selected_text${source}>\n${shown}${note}\n</selected_text>\n\n`
   }
 
   return `${contextPrefix}${selectedTextBlock}<USER_QUERY>\n${message}\n</USER_QUERY>`

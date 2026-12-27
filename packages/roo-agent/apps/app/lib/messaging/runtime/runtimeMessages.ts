@@ -12,7 +12,7 @@ export const RuntimeMessageType = {
 /** What is marked on the sending page now, or null when nothing is. */
 export type RuntimeSelectedTextData = Pick<
   SelectedTextData,
-  'text' | 'pageUrl' | 'pageTitle'
+  'text' | 'pageUrl' | 'pageTitle' | 'truncated' | 'totalLength'
 > | null
 
 /** Which conversation's run works in the asking tab, if any. */

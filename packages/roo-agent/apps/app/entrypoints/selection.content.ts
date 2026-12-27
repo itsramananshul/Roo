@@ -6,8 +6,6 @@ import {
   sendRuntimeMessage,
 } from '@/lib/messaging/runtime/runtimeMessages'
 
-const MAX_SELECTED_TEXT_LENGTH = 5000
-
 /** Keeps the heading outline short enough that it stays a summary, not a page. */
 const MAX_HEADINGS = 40
 
@@ -36,10 +34,12 @@ function readPageSnapshot(): PageSnapshot {
     .filter((heading) => heading.text.length > 0)
     .slice(0, MAX_HEADINGS)
 
-  const text = (document.body?.innerText ?? '')
+  const fullText = (document.body?.innerText ?? '')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
-    .slice(0, TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS)
+  const maxChars = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
+  const textTruncated = fullText.length > maxChars
+  const text = textTruncated ? fullText.slice(0, maxChars) : fullText
 
   return {
     url: window.location.href,
@@ -50,6 +50,9 @@ function readPageSnapshot(): PageSnapshot {
     siteName: metaContent('meta[property="og:site_name"]'),
     headings,
     text,
+    ...(textTruncated
+      ? { textTruncated: true, textTotalLength: fullText.length }
+      : {}),
   }
 }
 
@@ -66,6 +69,8 @@ export default defineContentScript({
     document.addEventListener('mouseup', (event) => {
       if (!event.isTrusted) return
       const text = window.getSelection()?.toString().trim()
+      const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
+      const truncated = text ? text.length > maxChars : false
 
       // The background keeps it: pages cannot reach session storage. Fails
       // only when the extension was reloaded and this script is orphaned.
@@ -73,9 +78,12 @@ export default defineContentScript({
         RuntimeMessageType.selectedText,
         text
           ? {
-              text: text.slice(0, MAX_SELECTED_TEXT_LENGTH),
+              text: truncated ? text.slice(0, maxChars) : text,
               pageUrl: window.location.href,
               pageTitle: document.title,
+              ...(truncated
+                ? { truncated: true, totalLength: text.length }
+                : {}),
             }
           : null,
       ).catch(() => undefined)

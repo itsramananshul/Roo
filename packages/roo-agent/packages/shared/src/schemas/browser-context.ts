@@ -22,6 +22,8 @@ export const PageSnapshotSchema: z.ZodObject<{
   siteName: z.ZodOptional<z.ZodString>
   headings: z.ZodArray<z.ZodObject<{ level: z.ZodNumber; text: z.ZodString }>>
   text: z.ZodString
+  textTruncated: z.ZodOptional<z.ZodBoolean>
+  textTotalLength: z.ZodOptional<z.ZodNumber>
 }> = z.object({
   url: z.string(),
   title: z.string(),
@@ -29,6 +31,8 @@ export const PageSnapshotSchema: z.ZodObject<{
   siteName: z.string().optional(),
   headings: z.array(z.object({ level: z.number(), text: z.string() })),
   text: z.string(),
+  textTruncated: z.boolean().optional(),
+  textTotalLength: z.number().int().nonnegative().optional(),
 })
 
 export type PageSnapshot = z.infer<typeof PageSnapshotSchema>

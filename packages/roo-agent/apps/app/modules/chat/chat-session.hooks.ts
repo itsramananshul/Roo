@@ -468,7 +468,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const selectionMapRef = useRef<
     Record<
       string,
-      { text: string; url: string; title: string; timestamp?: number }
+      {
+        text: string
+        url: string
+        title: string
+        timestamp?: number
+        truncated?: boolean
+        totalLength?: number
+      }
     >
   >({})
   const pendingSelectionRef = useRef<{
@@ -505,12 +512,21 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           pageUrl: string
           pageTitle: string
           timestamp?: number
+          truncated?: boolean
+          totalLength?: number
         }
       >,
     ) => {
       const result: Record<
         string,
-        { text: string; url: string; title: string; timestamp?: number }
+        {
+          text: string
+          url: string
+          title: string
+          timestamp?: number
+          truncated?: boolean
+          totalLength?: number
+        }
       > = {}
       for (const [k, v] of Object.entries(map)) {
         result[k] = {
@@ -518,6 +534,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           url: v.pageUrl,
           title: v.pageTitle,
           timestamp: v.timestamp,
+          truncated: v.truncated,
+          totalLength: v.totalLength,
         }
       }
       return result
@@ -762,6 +780,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           acpModelIdOverride: acpModelIdRef.current,
           ...commonRequest,
           selectedText: activeTabSelection?.text,
+          selectedTextTruncated: activeTabSelection?.truncated,
+          selectedTextTotalLength: activeTabSelection?.totalLength,
           selectedTextSource: activeTabSelection
             ? {
                 url: activeTabSelection.url,

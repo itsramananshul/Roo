@@ -84,6 +84,8 @@ export interface ChatRequestBodyParams {
   messageId?: string
   declinedApps?: string[]
   selectedText?: string
+  selectedTextTruncated?: boolean
+  selectedTextTotalLength?: number
   selectedTextSource?: {
     url: string
     title: string
@@ -109,6 +111,8 @@ export const buildChatRequestBody = ({
   messageId,
   declinedApps,
   selectedText,
+  selectedTextTruncated,
+  selectedTextTotalLength,
   selectedTextSource,
   isScheduledTask,
   attachments,
@@ -140,6 +144,8 @@ export const buildChatRequestBody = ({
   messageId,
   declinedApps: declinedApps?.length ? declinedApps : undefined,
   selectedText,
+  ...(selectedTextTruncated !== undefined ? { selectedTextTruncated } : {}),
+  ...(selectedTextTotalLength !== undefined ? { selectedTextTotalLength } : {}),
   selectedTextSource,
   isScheduledTask,
   attachments: attachments?.length ? attachments : undefined,
