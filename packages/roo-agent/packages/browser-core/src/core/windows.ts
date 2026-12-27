@@ -24,8 +24,11 @@ export class WindowManager {
     try {
       const { windows } = await this.cdp.Browser.getWindows()
       browserContextId = (windows as WindowInfo[]).find(
-        (window) => window.windowType === 'normal' && window.browserProfileId,
-      )?.browserContextId
+        (window) =>
+          window.windowType === 'normal' &&
+          window.browserProfileId &&
+          window.liveBrowserContextId,
+      )?.liveBrowserContextId
     } catch {}
     const result = await this.cdp.Browser.createWindow(
       browserContextId !== undefined ? { browserContextId } : undefined,
