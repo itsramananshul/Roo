@@ -2211,7 +2211,46 @@ ${REMOTE_STREAM_SCRIPT}
       }
       html += '<div class="alert hidden" role="alert"></div></div>';
     }
+    var drafts = {};
+    var heights = {};
+    var activeArea = typeof document !== 'undefined' ? document.activeElement : null;
+    var activeCard = activeArea && activeArea.closest ? activeArea.closest('.ask') : null;
+    var activeId = activeCard ? activeCard.getAttribute('data-id') : null;
+    var activeStart = null;
+    var activeEnd = null;
+    if (activeId && activeArea && typeof activeArea.selectionStart === 'number') {
+      activeStart = activeArea.selectionStart;
+      activeEnd = activeArea.selectionEnd;
+    }
+    var oldCards = box.querySelectorAll ? box.querySelectorAll('.ask') : [];
+    for (var oldIndex = 0; oldIndex < oldCards.length; oldIndex++) {
+      var oldCard = oldCards[oldIndex];
+      var oldId = oldCard.getAttribute('data-id');
+      var oldArea = oldCard.querySelector('textarea');
+      if (!oldArea) continue;
+      drafts[oldId] = oldArea.value;
+      if (oldArea.style && oldArea.style.height) heights[oldId] = oldArea.style.height;
+    }
     box.innerHTML = html;
+    var cards = box.querySelectorAll ? box.querySelectorAll('.ask') : [];
+    var focusArea = null;
+    for (var cardIndex = 0; cardIndex < cards.length; cardIndex++) {
+      var card = cards[cardIndex];
+      var cardId = card.getAttribute('data-id');
+      var area = card.querySelector('textarea');
+      if (!area) continue;
+      if (Object.prototype.hasOwnProperty.call(drafts, cardId)) {
+        area.value = drafts[cardId];
+        if (heights[cardId]) area.style.height = heights[cardId];
+      }
+      if (cardId === activeId) focusArea = area;
+    }
+    if (focusArea && typeof focusArea.focus === 'function') {
+      try {
+        focusArea.focus();
+        if (activeStart != null) focusArea.setSelectionRange(activeStart, activeEnd);
+      } catch (e) {}
+    }
     box.classList.toggle('hidden', !requests.length);
     keepBottom();
     if (fresh && navigator.vibrate) { try { navigator.vibrate(200); } catch (e) {} }
