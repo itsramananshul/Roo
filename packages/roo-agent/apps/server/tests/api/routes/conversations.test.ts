@@ -147,6 +147,30 @@ describe('conversation routes', () => {
     expect(await store.get(CONVERSATION_ID)).toBeNull()
   })
 
+  it('tells panels a deleted conversation is gone only after its row is gone', async () => {
+    const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+    const calls: string[] = []
+    const routes = createConversationRoutes({
+      store,
+      afterDelete: async (conversationId) => {
+        calls.push(`announced:${conversationId}`)
+        calls.push(`row:${Boolean(await store.get(conversationId))}`)
+      },
+    })
+
+    expect(
+      (await routes.request(`/${CONVERSATION_ID}`, { method: 'DELETE' }))
+        .status,
+    ).toBe(200)
+    expect(calls).toEqual([`announced:${CONVERSATION_ID}`, 'row:false'])
+    // A delete that removed nothing announces nothing.
+    expect(
+      (await routes.request(`/${CONVERSATION_ID}`, { method: 'DELETE' }))
+        .status,
+    ).toBe(404)
+    expect(calls).toHaveLength(2)
+  })
+
   it('imports a conversation via put, preserving lastMessagedAt', async () => {
     const store = new MemoryConversationStore([])
     const routes = createConversationRoutes({ store })

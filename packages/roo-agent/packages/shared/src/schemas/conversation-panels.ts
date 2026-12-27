@@ -61,6 +61,8 @@ export const ConversationPanelAssignmentsSchema = z.object({
   runningConversations: z.array(ConversationRunningSchema).optional(),
   /** Another number when the server itself has changed the scheduled runs. */
   scheduleRevision: z.number().optional(),
+  /** Recently deleted conversations, so views still showing one leave it. */
+  deletedConversations: z.array(z.string()).optional(),
 })
 
 export type ConversationRunStatus = z.infer<typeof ConversationRunStatusSchema>

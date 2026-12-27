@@ -93,6 +93,8 @@ export function createConversationRoutes(
      * resumed after a restart (ChatService.deleteSession).
      */
     beforeDelete?: (conversationId: string) => Promise<void>
+    /** Runs after the row is gone, so views learn the conversation is gone. */
+    afterDelete?: (conversationId: string) => Promise<void> | void
   } = {},
 ) {
   const store = options.store ?? new DbConversationStore()
@@ -147,6 +149,14 @@ export function createConversationRoutes(
         }
         const deleted = await store.delete(conversationId)
         if (!deleted) return c.json({ error: 'Unknown conversation' }, 404)
+        try {
+          await options.afterDelete?.(conversationId)
+        } catch (error) {
+          logger.warn('Failed to tell views about a deleted conversation', {
+            conversationId,
+            ...agentErrorLog(error),
+          })
+        }
         return c.json({ success: true })
       },
     )

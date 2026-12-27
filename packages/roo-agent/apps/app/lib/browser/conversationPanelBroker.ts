@@ -39,6 +39,11 @@ export interface ConversationPanelBrokerDeps {
    */
   writeRunning?(running: ConversationRunning[]): Promise<void>
   /**
+   * Publishes the deleted conversations to views, written only when the list
+   * changes (heartbeats repeat it every few seconds).
+   */
+  writeDeleted?(deleted: string[]): Promise<void>
+  /**
    * The server may have changed the scheduled runs by itself: on each new
    * connection, as nobody listened before, and whenever it says so.
    */
@@ -78,6 +83,8 @@ export class ConversationPanelBroker {
   private running: ConversationRunning[] = []
   /** The running set last written; undefined until the first write. */
   private writtenRunning: string | undefined
+  /** The deleted list last written; playing back an empty list is a no-op. */
+  private writtenDeleted = '[]'
   /**
    * Tabs recently switched off, with the conversation that lit them, so a
    * later load can repeat an "off" the page may have missed (it was loading
@@ -208,6 +215,12 @@ export class ConversationPanelBroker {
       this.writtenRunning = runningKey
     }
     this.running = running
+    const deleted = assignments.deletedConversations ?? []
+    const deletedKey = JSON.stringify(deleted)
+    if (this.deps.writeDeleted && deletedKey !== this.writtenDeleted) {
+      await this.deps.writeDeleted(deleted)
+      this.writtenDeleted = deletedKey
+    }
 
     for (const stopped of unlit) {
       this.recentlyUnlit.delete(stopped.tabId)

@@ -268,6 +268,9 @@ export function createApiRoutes(deps: CreateApiRoutesDeps): Hono<Env> {
       beforeDelete: async (conversationId) => {
         await cleanUpConversation?.(conversationId)
       },
+      afterDelete: (conversationId) => {
+        conversationRuns.announceConversationDeleted(conversationId)
+      },
     }),
   )
   app.route('/database-notice', createDatabaseNoticeRoutes())
