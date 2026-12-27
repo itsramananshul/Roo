@@ -51,12 +51,9 @@ export async function detectMcpTransport(
       body: JSON.stringify({
         jsonrpc: '2.0',
         id: 0,
-        method: 'initialize',
-        params: {
-          protocolVersion: '2025-03-26',
-          capabilities: {},
-          clientInfo: { name: 'roo-probe', version: '1.0.0' },
-        },
+        // A ping, not initialize: it tells a Streamable HTTP endpoint from an
+        // SSE-only one without creating a session the probe would leave open.
+        method: 'ping',
       }),
       signal: AbortSignal.timeout(probeTimeoutMs),
     })
@@ -74,16 +71,20 @@ export async function detectMcpTransport(
       contentType,
     })
 
-    if (response.status === 200 && (isJsonResponse || isStreamResponse)) {
+    // An uninitialized Streamable HTTP server answers a ping with 400
+    // ("Server not initialized" / session header required) or rejects its
+    // headers with 406/415, still telling it apart from an SSE-only endpoint,
+    // which rejects the POST with 404/405.
+    if (
+      (response.status === 200 && (isJsonResponse || isStreamResponse)) ||
+      [400, 401, 403, 406, 415].includes(response.status) ||
+      response.status >= 500
+    ) {
       transport = 'streamable-http'
-    } else if (response.status === 401) {
-      transport = 'streamable-http'
-    } else if (response.status >= 500) {
-      transport = 'streamable-http'
-      shouldCache = false
     } else {
       transport = 'sse'
     }
+    if (response.status >= 500) shouldCache = false
   } catch (error) {
     logger.debug('MCP transport probe failed', {
       url,
