@@ -495,7 +495,7 @@ describe('registerBrowserTools', () => {
           session: {
             Runtime: {
               evaluate: async () => {
-                now += 20_000
+                now += 40_000
                 return { result: { value: false } }
               },
             },
