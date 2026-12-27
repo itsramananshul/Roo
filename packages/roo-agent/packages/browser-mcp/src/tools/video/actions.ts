@@ -4,6 +4,7 @@ import { wrapUntrusted } from '../trust-boundary'
 import {
   continueHint,
   drivePlayer,
+  earliestNext,
   mediaOf,
   slideScans,
   spill,
@@ -467,7 +468,11 @@ export async function chaptersResult(call: VideoCall): Promise<ToolResult> {
     ...problems.map((problem) => `Problem: ${problem}`),
     ...(path ? [`Full text saved to ${path}; showing the start.`] : []),
   ]
-  const hint = continueHint(call, 'chapters', transcript?.next ?? slides?.next)
+  const hint = continueHint(
+    call,
+    'chapters',
+    earliestNext(transcript?.next, slides?.next),
+  )
   return {
     content: [
       {
@@ -733,7 +738,7 @@ export async function findResult(call: VideoCall): Promise<ToolResult> {
       : await findShown(call, phrases, notes, problems)
   const speechHits = speech.hits
   const screenHits = screen.hits
-  const next = speech.next ?? screen.next
+  const next = earliestNext(speech.next, screen.next)
   const body = findLines(phrases, speechHits, screenHits).join('\n')
   const { inline, path } = await spill(body, call.page.url, call.args.maxChars)
   const header = [

@@ -133,6 +133,16 @@ export async function spill(
   return { inline: text.slice(0, cut > 0 ? cut : maxChars), path }
 }
 
+/** The earlier of the positions scans stopped at, so neither range is skipped. */
+export function earliestNext(
+  ...positions: (number | undefined)[]
+): number | undefined {
+  const stopped = positions.filter(
+    (position): position is number => position !== undefined,
+  )
+  return stopped.length > 0 ? Math.min(...stopped) : undefined
+}
+
 export function continueHint(
   call: VideoCall,
   action: string,
