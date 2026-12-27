@@ -160,7 +160,9 @@ export function createBrowserImportRoutes(deps: BrowserImportRouteDeps = {}) {
       }
     })
     .delete('/passwords/files', async (c) =>
-      c.json({ removed: await service.passwordFiles.clear() }),
+      c.json({
+        removed: await service.passwordFiles.clear(c.req.query('directory')),
+      }),
     )
     .post('/open-full-disk-access', async (c) => {
       if (platform !== 'darwin') {

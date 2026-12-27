@@ -146,11 +146,23 @@ export class PasswordExportFiles {
     return { directory, files, expiresAt: Date.now() + this.ttlMs }
   }
 
-  /** Deletes every export this server wrote. Returns how many folders went. */
-  async clear(): Promise<number> {
-    const left = [...this.exports]
+  /**
+   * Deletes one export this server wrote, or every export when no folder is
+   * named. Returns how many folders went.
+   */
+  async clear(directory?: string): Promise<number> {
+    const left: [
+      string,
+      { files: string[]; timer: ReturnType<typeof setTimeout> },
+    ][] =
+      directory === undefined
+        ? [...this.exports]
+        : (() => {
+            const entry = this.exports.get(directory)
+            return entry ? [[directory, entry]] : []
+          })()
     const results = await Promise.allSettled(
-      left.map(([directory, { files }]) => this.remove(directory, files)),
+      left.map(([dir, { files }]) => this.remove(dir, files)),
     )
     const failed = results.find((result) => result.status === 'rejected')
     if (failed) throw failed.reason
