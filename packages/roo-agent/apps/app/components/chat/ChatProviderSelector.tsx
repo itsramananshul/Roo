@@ -52,7 +52,13 @@ export const ChatProviderSelector: FC<
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>{children}</PopoverTrigger>
-      <PopoverContent side="bottom" align="start" className="w-56 p-0">
+      <PopoverContent
+        side="bottom"
+        align="start"
+        className="w-56 p-0"
+        role="dialog"
+        aria-label="Choose provider or agent"
+      >
         <Command>
           <CommandInput
             placeholder="Search providers or agents..."
