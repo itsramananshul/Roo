@@ -262,6 +262,54 @@ describe('waitExpression', () => {
       ),
     ).toBe(false)
   })
+
+  it('looks inside open shadow roots for text and selectors', () => {
+    const button = {
+      nodeType: 1,
+      tagName: 'BUTTON',
+      id: 'shadow-btn',
+      childNodes: [{ nodeType: 3, nodeValue: 'Shadow button' }],
+    }
+    const heading = {
+      nodeType: 1,
+      tagName: 'H2',
+      childNodes: [{ nodeType: 3, nodeValue: 'Shadow heading' }],
+    }
+    const paragraph = {
+      nodeType: 1,
+      tagName: 'P',
+      childNodes: [{ nodeType: 3, nodeValue: 'shadow para words' }],
+    }
+    const style = {
+      nodeType: 1,
+      tagName: 'STYLE',
+      childNodes: [{ nodeType: 3, nodeValue: '.x { color: red }' }],
+    }
+    const shadowRoot = {
+      nodeType: 11,
+      querySelector: (selector: string) =>
+        selector === '#shadow-btn' ? button : null,
+      querySelectorAll: () => [button],
+      childNodes: [style, heading, paragraph, button],
+    }
+    const host = { nodeType: 1, tagName: 'X-CARD', shadowRoot }
+    const doc = {
+      body: { innerText: 'Light text' },
+      createDocumentFragment: () => ({ querySelector: () => null }),
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+    }
+    const run = (kind: 'text' | 'selector', value: string) =>
+      new Function('document', `return ${waitExpression(kind, value)}`)(doc)
+    expect(run('text', 'Shadow heading')).toBe(true)
+    expect(run('text', 'shadow para words')).toBe(true)
+    expect(run('text', 'Shadow button')).toBe(true)
+    expect(run('text', 'Light text')).toBe(true)
+    expect(run('text', 'color')).toBe(false)
+    expect(run('text', 'Nope')).toBe(false)
+    expect(run('selector', '#shadow-btn')).toBe(true)
+    expect(run('selector', '#missing')).toBe(false)
+  })
 })
 
 describe('wait for a selector', () => {

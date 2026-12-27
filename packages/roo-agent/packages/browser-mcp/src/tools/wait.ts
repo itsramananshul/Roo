@@ -37,7 +37,7 @@ export const waitTiming = { checkInMs: CHECK_IN_MS }
 export const wait = defineTool({
   name: 'wait',
   description:
-    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" poll the page and same-origin frames (not PDF viewers or cross-origin frames); they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. They check back every 30s with stillWaiting: true; then look at the page before deciding, and call wait again with the arguments given only if the thing is still coming. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
+    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" poll the page, including open shadow roots, and same-origin frames (not PDF viewers or cross-origin frames); they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. They check back every 30s with stillWaiting: true; then look at the page before deciding, and call wait again with the arguments given only if the thing is still coming. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
   input: z
     .object({
       page: z.number().int(),
@@ -167,19 +167,50 @@ const INVALID_SELECTOR = 'invalid-selector'
 
 /**
  * The page check for a text/selector wait. It also looks inside same-origin
- * frames, where many course and form pages render their content.
+ * frames and open shadow roots, where many course, form and web-component
+ * pages render their content.
  */
 export function waitExpression(kind: 'text' | 'selector', value: string) {
+  const needle = JSON.stringify(value)
   const check =
     kind === 'text'
-      ? `(d) => (d.body?.innerText ?? '').includes(${JSON.stringify(value)})`
-      : `(d) => !!d.querySelector(${JSON.stringify(value)})`
+      ? `(d) => (d.body?.innerText ?? '').includes(${needle}) || shadowText(d).includes(${needle})`
+      : `(d) => !!d.querySelector(${needle}) || inShadow(d, (root) => !!root.querySelector(${needle}))`
   const valid =
     kind === 'text'
       ? ''
-      : `try { document.createDocumentFragment().querySelector(${JSON.stringify(value)}); } catch { return '${INVALID_SELECTOR}'; }`
+      : `try { document.createDocumentFragment().querySelector(${needle}); } catch { return '${INVALID_SELECTOR}'; }`
   return `(() => {
   ${valid}
+  const skipped = new Set(['script', 'style', 'noscript', 'template']);
+  const shadowText = (root) => {
+    let text = '';
+    const walk = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) { text += node.nodeValue || ''; return; }
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      const tag = node.tagName ? String(node.tagName).toLowerCase() : '';
+      if (skipped.has(tag)) return;
+      for (const child of node.childNodes || []) walk(child);
+    };
+    const find = (base) => {
+      for (const el of base.querySelectorAll ? base.querySelectorAll('*') : []) {
+        if (!el.shadowRoot) continue;
+        walk(el.shadowRoot);
+        find(el.shadowRoot);
+      }
+    };
+    find(root);
+    return text;
+  };
+  const inShadow = (root, test) => {
+    for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
+      if (!el.shadowRoot) continue;
+      try { if (test(el.shadowRoot)) return true; } catch {}
+      if (inShadow(el.shadowRoot, test)) return true;
+    }
+    return false;
+  };
   const check = ${check};
   const seen = new Set();
   const visit = (d, depth) => {
