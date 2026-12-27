@@ -778,6 +778,67 @@ describe('find tool', () => {
     })
   })
 
+  it('leaves a frame-relative position out of the text and viewport check', async () => {
+    const frameSession = {
+      DOM: {
+        getDocument: async () => ({
+          root: { backendNodeId: 1, children: [] },
+        }),
+        getContentQuads: async () => ({
+          quads: [[8, 8, 88, 8, 88, 29, 8, 29]],
+        }),
+      },
+    }
+    const mainSession = {
+      DOM: { getDocument: async () => ({ root: { backendNodeId: 1 } }) },
+      Page: {
+        getLayoutMetrics: async () => ({
+          layoutViewport: { clientWidth: 50, clientHeight: 50 },
+        }),
+      },
+    }
+    const ref = {
+      ref: 'e1',
+      backendNodeId: 50,
+      role: 'button',
+      name: 'Buy tickets',
+      nth: 0,
+      frameId: 'frame-1',
+    }
+    const session = {
+      observe: () => ({
+        snapshot: async () => ({
+          text: '- button "Buy tickets" [ref=e1]',
+          refs: { byRef: new Map([['e1', ref]]) },
+          url: 'https://a.test/',
+        }),
+        frameSession: async () => frameSession,
+        resolveRef: async () => ({ session: frameSession, backendNodeId: 50 }),
+      }),
+      pages: {
+        getSession: async () => ({ session: mainSession }),
+        getInfo: () => ({ url: 'https://a.test/' }),
+      },
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      find,
+      { page: 1, query: 'buy tickets' },
+      { session },
+    )
+    const text = (result.content[0] as { text: string }).text
+    expect(text).toContain('e1 button "Buy tickets"')
+    expect(text).not.toContain('at (8,8')
+    const data = result.structuredContent as {
+      candidates: Array<{
+        box?: { frameRelative?: boolean; inViewport: boolean }
+      }>
+    }
+    expect(data.candidates[0]?.box).toMatchObject({
+      frameRelative: true,
+      inViewport: true,
+    })
+  })
+
   it('finds an icon-only button by the icon it shows', async () => {
     const result = await executeTool(
       find,
