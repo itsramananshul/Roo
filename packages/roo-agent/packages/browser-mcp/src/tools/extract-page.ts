@@ -87,9 +87,62 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   }
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
+  const controlValue = (control: Element): string => {
+    const tag = control.tagName
+    if (tag === 'INPUT') {
+      const type = (control.getAttribute('type') || 'text').toLowerCase()
+      if (type === 'checkbox' || type === 'radio') {
+        const checked =
+          (control as HTMLInputElement).checked ||
+          control.hasAttribute('checked')
+        return checked ? 'checked' : ''
+      }
+      if (['button', 'submit', 'reset', 'image', 'file'].includes(type)) {
+        return ''
+      }
+      const value = (control as HTMLInputElement).value
+      return typeof value === 'string'
+        ? value
+        : (control.getAttribute('value') ?? '')
+    }
+    if (tag === 'TEXTAREA') {
+      const value = (control as HTMLTextAreaElement).value
+      return typeof value === 'string' ? value : (control.textContent ?? '')
+    }
+    if (tag === 'SELECT') {
+      const select = control as HTMLSelectElement
+      const options = select.options
+        ? Array.from(select.options)
+        : Array.from(control.querySelectorAll('option'))
+      let selected = options.filter(
+        (option) => option.selected || option.hasAttribute('selected'),
+      )
+      if (selected.length === 0 && !select.multiple && options.length > 0) {
+        selected = [options[0]]
+      }
+      return selected
+        .map((option) => squash(option.textContent))
+        .filter(Boolean)
+        .join(' / ')
+    }
+    return ''
+  }
   const textOf = (element: Element): string => {
     const inner = (element as HTMLElement).innerText
-    return clip(squash(typeof inner === 'string' ? inner : element.textContent))
+    const base = squash(typeof inner === 'string' ? inner : element.textContent)
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(element.tagName)) {
+      return clip(squash(controlValue(element)) || base)
+    }
+    const values: string[] = []
+    for (const control of Array.from(
+      element.querySelectorAll('input,select,textarea'),
+    )) {
+      const value = squash(controlValue(control))
+      if (value && !base.includes(value) && !values.includes(value)) {
+        values.push(value)
+      }
+    }
+    return clip(squash([base, ...values].filter(Boolean).join(' ')))
   }
   const ownText = (element: Element): string => {
     let text = ''
