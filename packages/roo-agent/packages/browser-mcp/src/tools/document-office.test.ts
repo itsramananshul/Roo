@@ -620,6 +620,15 @@ describe('document_xlsx and document_csv', () => {
     )
   })
 
+  it('does not write a blank CSV line for an empty header list', async () => {
+    const result = await executeTool(
+      document_csv,
+      { header: [], rows: [['a', 1]] },
+      { session },
+    )
+    expect(readFileSync(pathOf(result), 'utf8')).toBe('a,1\r\n')
+  })
+
   it('writes RFC 4180 CSV', async () => {
     const result = await executeTool(
       document_csv,
