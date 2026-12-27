@@ -35,3 +35,25 @@ it('drops chat text an older version saved', () => {
   hydrate(client, JSON.parse(saved(older)))
   expect(saved(client)).not.toContain('private')
 })
+
+it('drops saved recording steps and local file checks an older version kept', () => {
+  const older = new QueryClient()
+  older.setQueryData(['demo-recording', 'http://127.0.0.1:9', 'active'], {
+    recordingId: 'rec-1',
+    steps: [{ label: 'private note' }],
+  })
+  older.setQueryData(
+    [
+      'local-file-availability',
+      'http://127.0.0.1:9/files/raw?path=%2Ftmp%2Fprivate.pdf',
+    ],
+    { available: true },
+  )
+  expect(saved(older)).toContain('private note')
+  expect(saved(older)).toContain('private.pdf')
+
+  const client = createQueryClient()
+  hydrate(client, JSON.parse(saved(older)))
+  expect(saved(client)).not.toContain('private note')
+  expect(saved(client)).not.toContain('private.pdf')
+})
