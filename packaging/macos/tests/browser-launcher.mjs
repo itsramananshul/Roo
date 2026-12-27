@@ -5,7 +5,7 @@
 // macOS with the Xcode command line tools: node packaging/macos/tests/browser-launcher.mjs
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -68,6 +68,25 @@ try {
   assert.equal(start(app('both', 'Roo.app.previous'), ...args),
     `browser ${path.join(root, 'both/Roo.app.previous/Contents/Resources/Browser.app/Contents/MacOS/Roo Browser')} ${args.join(' ')}`)
   console.log('ok   a start with a profile keeps its browser')
+
+  // Once the earlier Roo is gone, a new link click opens it again at once.
+  const shared = app('shared', 'Roo.app')
+  rmSync(data, { recursive: true, force: true })
+  const startShared = () => {
+    rmSync(log, { force: true })
+    const run = spawnSync(path.join(shared.programs, 'Roo'), [], {
+      env: { HOME: root, PATH: '/usr/bin:/bin', ROO_LAUNCHER_SKIP_EVENTS: '1' }, timeout: 20000,
+    })
+    assert.equal(run.status, 0, String(run.stderr))
+    return existsSync(log) ? readFileSync(log, 'utf8').trim() : ''
+  }
+  assert.equal(startShared(), `open ${shared.at}`)
+  assert.equal(startShared(), `open ${shared.at}`)
+  console.log('ok   a second bare start opens Roo again when it is not running')
+  mkdirSync(path.join(data, 'profile'), { recursive: true })
+  symlinkSync(`host-${process.pid}`, path.join(data, 'profile', 'SingletonLock'))
+  assert.equal(startShared(), '')
+  console.log('ok   a bare start while Roo is running only queues its links')
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
