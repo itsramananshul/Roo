@@ -686,6 +686,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       },
       prepareSendMessagesRequest: async ({ messages, trigger }) => {
         const target = selectedChatTargetRef.current
+        // The first turn pins the chat to the AI it ran on, so picking another
+        // AI for new chats elsewhere does not switch this chat's target.
+        if (target) showConversationTarget(target)
         // No fabricated fallback. Sending a provider the user never configured
         // would run the turn on credentials they did not choose; sending
         // nothing lets the server resolve its own selection, or say there is
