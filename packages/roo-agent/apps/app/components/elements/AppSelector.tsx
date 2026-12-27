@@ -124,6 +124,11 @@ export const AppSelector: FC<AppSelectorProps> = ({
   const handleAddServer = async (name: string, description: string) => {
     try {
       const response = await addManagedServerMutation({ serverName: name })
+      if (!response.apiKeyUrl && !response.oauthUrl) {
+        toast.error(`Failed to add app: ${name}`)
+        return
+      }
+
       addServer({
         id: Date.now().toString(),
         displayName: name,
@@ -134,10 +139,6 @@ export const AppSelector: FC<AppSelectorProps> = ({
 
       if (response.apiKeyUrl) {
         setApiKeyServer({ name, apiKeyUrl: response.apiKeyUrl })
-        return
-      }
-      if (!response.oauthUrl) {
-        toast.error(`Failed to add app: ${name}`)
         return
       }
       window.open(response.oauthUrl, '_blank')?.focus()
