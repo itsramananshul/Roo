@@ -297,6 +297,7 @@ export async function fillPdfForm(
   // just written to the AcroForm, so the XFA layer is dropped.
   if (form.hasXFA()) form.deleteXFA()
   if (flatten) {
+    removeHiddenWidgets(form)
     // Generate the appearances of filled and prefilled fields first, so the
     // empty streams for widgets pdf-lib cannot draw do not hide them.
     form.updateFieldAppearances()
@@ -323,6 +324,29 @@ function giveMissingAppearancesEmptyStream(
         BBox: doc.context.obj([0, 0, Math.max(width, 1), Math.max(height, 1)]),
       })
       widget.setNormalAppearance(doc.context.register(stream))
+    }
+  }
+}
+
+const HIDDEN_WIDGET_FLAGS = (1 << 1) | (1 << 5)
+
+/** pdf-lib's flatten draws every widget, including hidden and NoView ones. */
+function removeHiddenWidgets(form: ReturnType<PDFDocument['getForm']>): void {
+  for (const field of form.getFields()) {
+    const widgets = field.acroField.getWidgets()
+    const hidden = widgets.filter(
+      (widget) => (widget.getFlags() & HIDDEN_WIDGET_FLAGS) !== 0,
+    )
+    if (hidden.length === 0) continue
+    if (hidden.length === widgets.length) {
+      form.removeField(field)
+      continue
+    }
+    for (let index = widgets.length - 1; index >= 0; index--) {
+      const widget = widgets[index]
+      if (widget && (widget.getFlags() & HIDDEN_WIDGET_FLAGS) !== 0) {
+        field.acroField.removeWidget(index)
+      }
     }
   }
 }
