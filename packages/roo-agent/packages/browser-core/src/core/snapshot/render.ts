@@ -223,6 +223,10 @@ function formatStates(node: AXNode): string[] {
       case 'required':
         if (v === true) states.push('required')
         break
+      case 'pressed':
+        if (v === true || v === 'true') states.push('pressed')
+        else if (v === 'mixed') states.push('indeterminate')
+        break
       case 'selected':
         if (v === true) states.push('selected')
         break
