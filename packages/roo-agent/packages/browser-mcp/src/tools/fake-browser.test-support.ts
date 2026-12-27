@@ -261,9 +261,44 @@ export function createFakeBrowser(
       }),
     },
     DOM: {
-      describeNode: async (params: { objectId: string }) => {
-        const node = objects.get(params.objectId)
-        return { node: { backendNodeId: backendIdOf(node) } }
+      describeNode: async (params: {
+        objectId?: string
+        backendNodeId?: number
+      }) => {
+        const node =
+          params.backendNodeId !== undefined
+            ? nodes.get(params.backendNodeId)
+            : objects.get(params.objectId ?? '')
+        const el = node as
+          | {
+              tagName?: string
+              nodeName?: string
+              getAttribute?: (name: string) => string | null
+            }
+          | undefined
+        const frameId = el?.getAttribute?.('data-frame') || undefined
+        return {
+          node: {
+            backendNodeId: backendIdOf(node),
+            nodeName: el?.tagName ?? el?.nodeName ?? '',
+            ...(frameId && { frameId }),
+          },
+        }
+      },
+      getBoxModel: async (params: { backendNodeId: number }) => {
+        const node = nodes.get(params.backendNodeId) as
+          | { getAttribute?: (name: string) => string | null }
+          | undefined
+        const [x = 0, y = 0, w = 0, h = 0] = (
+          node?.getAttribute?.('data-box') ?? '0,0,0,0'
+        )
+          .split(',')
+          .map(Number)
+        return {
+          model: {
+            content: [x, y, x + w, y, x + w, y + h, x, y + h],
+          },
+        }
       },
       resolveNode: async (params: { backendNodeId: number }) => {
         const node = nodes.get(params.backendNodeId)

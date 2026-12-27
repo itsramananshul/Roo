@@ -547,14 +547,21 @@ async function runProbe(
   }
   if (args.kind === 'click_at') {
     if (args.x === undefined || args.y === undefined) return null
-    const { session: cdp } = await session.pages.getSession(page)
-    const hit = await cdp.DOM.getNodeForLocation({
-      ...(await documentPoint(cdp, { x: args.x, y: args.y })),
-      includeUserAgentShadowDOM: false,
-      ignorePointerEventsNone: false,
-    })
-    if (!hit.backendNodeId) return null
-    return probeNode(cdp, hit.backendNodeId)
+    let { session: cdp } = await session.pages.getSession(page)
+    let point = { x: args.x, y: args.y }
+    for (let depth = 0; depth < 8; depth++) {
+      const hit = await cdp.DOM.getNodeForLocation({
+        ...(await documentPoint(cdp, point)),
+        includeUserAgentShadowDOM: false,
+        ignorePointerEventsNone: false,
+      })
+      if (!hit.backendNodeId) return null
+      const inner = await frameAt(session, page, cdp, hit.backendNodeId, point)
+      if (!inner) return probeNode(cdp, hit.backendNodeId)
+      cdp = inner.session
+      point = inner.point
+    }
+    return null
   }
   if (args.backendNodeId !== undefined) {
     const { session: cdp } = await session.pages.getSession(page)
@@ -563,6 +570,44 @@ async function runProbe(
   if (!args.ref) return null
   const target = await session.observe(page).resolveRef(args.ref)
   return probeNode(target.session, target.backendNodeId)
+}
+
+/**
+ * When `backendNodeId` is a frame that runs in its own process, the session
+ * that owns the frame's content and the click point within it.
+ */
+async function frameAt(
+  session: BrowserSession,
+  page: number,
+  cdp: ProtocolApi,
+  backendNodeId: number,
+  point: { x: number; y: number },
+): Promise<
+  { session: ProtocolApi; point: { x: number; y: number } } | undefined
+> {
+  const described = await cdp.DOM.describeNode({ backendNodeId })
+  const node = described.node
+  if (!node || !/^i?frame$/i.test(node.nodeName) || !node.frameId) return
+  const inner = session.observe(page).ownFrameSession(node.frameId)
+  if (!inner || inner === cdp) return
+  let content: number[] | undefined
+  try {
+    const quads = await cdp.DOM.getContentQuads({ backendNodeId })
+    content = quads.quads?.[0] as unknown as number[] | undefined
+  } catch {
+    // Fall back to the box model.
+  }
+  if (!content || content.length < 2) {
+    const box = await cdp.DOM.getBoxModel({ backendNodeId }).catch(
+      () => undefined,
+    )
+    content = box?.model?.content
+  }
+  if (!content || content.length < 2) return
+  return {
+    session: inner,
+    point: { x: point.x - content[0], y: point.y - content[1] },
+  }
 }
 
 async function probeNode(
