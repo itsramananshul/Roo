@@ -250,6 +250,7 @@ describe('reddit threads', () => {
 async function runProbe(options: {
   withInitialResponse: boolean
   timedtext: string
+  language?: string
 }): Promise<{ probe: YoutubeProbe; fetched: string[] }> {
   const html = fixture('youtube-watch.html')
   const fetched: string[] = []
@@ -287,7 +288,7 @@ async function runProbe(options: {
     'fetch',
     'performance',
     'navigator',
-    `return ${youtubeProbeExpression()}`,
+    `return ${youtubeProbeExpression(options.language)}`,
   )
   const probe = (await run(
     window,
@@ -332,6 +333,16 @@ describe('youtube transcripts', () => {
     expect(markdown).toContain(
       '[00:00] welcome back to the workshop today we assemble the first column each wheel holds one digit',
     )
+  })
+
+  it('picks the asked caption language, including a region tag', async () => {
+    const { probe, fetched } = await runProbe({
+      withInitialResponse: true,
+      timedtext: fixture('youtube-timedtext.json3'),
+      language: 'de-DE',
+    })
+    expect(probe.chosen).toEqual({ lang: 'de', name: 'German', kind: '' })
+    expect(fetched[0]).toContain('lang=de')
   })
 
   it('recovers the player response from the watch page HTML', async () => {

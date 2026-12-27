@@ -31,7 +31,7 @@ import {
   resolveTarget,
 } from './video/media'
 import { setTranscriptTranslator } from './video/native'
-import { PCM_SAMPLE_RATE } from './video/page-scripts'
+import { PCM_SAMPLE_RATE, readTextTrackExpression } from './video/page-scripts'
 import { youtubeWatchUrlForEmbed } from './video/transcript'
 
 function mediaItem(overrides: Partial<MediaItem> = {}): MediaItem {
@@ -338,6 +338,67 @@ function textOf(result: {
 }): string {
   return result.content.map((item) => item.text ?? '').join('\n')
 }
+
+describe('caption language', () => {
+  async function readTrack(
+    language: string | undefined,
+    tracks: {
+      language: string
+      label?: string
+      isDefault?: boolean
+      text: string
+    }[],
+  ): Promise<string | undefined> {
+    const textTracks = tracks.map((track) => ({
+      kind: 'captions',
+      label: track.label ?? '',
+      language: track.language,
+      mode: track.isDefault ? 'showing' : 'disabled',
+      cues: [{ startTime: 0, endTime: 1, text: track.text }],
+    }))
+    const videoEl = {
+      tagName: 'VIDEO',
+      querySelectorAll: (selector: string) =>
+        selector === 'track'
+          ? textTracks.map((track, index) => ({
+              track,
+              src: '',
+              readyState: 2,
+              default: Boolean(tracks[index]?.isDefault),
+            }))
+          : [],
+      textTracks,
+    }
+    const document = {
+      querySelectorAll: (selector: string) =>
+        selector === 'video, audio' ? [videoEl] : [],
+      documentElement: { lang: 'en' },
+    }
+    const navigator = { language: 'en-US' }
+    const location = { href: 'https://example.com/watch' }
+    const run = new Function(
+      'document',
+      'navigator',
+      'location',
+      `return ${readTextTrackExpression(0, language)}`,
+    )
+    const read = (await run(document, navigator, location)) as {
+      chosen: number | null
+      cues: { text: string }[]
+    }
+    return read.cues[0]?.text
+  }
+
+  it('matches a region tag like de-DE to a de caption track', async () => {
+    const tracks = [
+      { language: 'en', label: 'English', isDefault: true, text: 'Hello' },
+      { language: 'de', label: 'German', text: 'Hallo' },
+    ]
+    expect(await readTrack('de', tracks)).toBe('Hallo')
+    expect(await readTrack('de-DE', tracks)).toBe('Hallo')
+    expect(await readTrack(undefined, tracks)).toBe('Hello')
+  })
+})
 
 describe('video tool', () => {
   afterEach(() => {

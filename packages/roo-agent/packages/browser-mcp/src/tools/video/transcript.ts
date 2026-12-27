@@ -160,8 +160,12 @@ export function youtubeWatchUrlForEmbed(raw: string): string | undefined {
 
 async function youtubeFromPage(
   session: ProtocolApi,
+  language?: string,
 ): Promise<{ lines: TranscriptLine[]; probe: YoutubeProbe }> {
-  const probe = await evalPage<YoutubeProbe>(session, youtubeProbeExpression())
+  const probe = await evalPage<YoutubeProbe>(
+    session,
+    youtubeProbeExpression(language),
+  )
   return { lines: youtubeLines(probe), probe }
 }
 
@@ -205,7 +209,7 @@ export async function embedTranscript(
     ctx,
     watch,
     'settle',
-    (session) => youtubeFromPage(session),
+    (session) => youtubeFromPage(session, options.language),
   )
   if (lines.length === 0) {
     throw new Error(
@@ -259,7 +263,7 @@ async function captionsFor(
   const from = options.from ?? 0
   const to = options.to ?? null
   if (isYoutubeWatchUrl(pageUrl)) {
-    const { lines, probe } = await youtubeFromPage(session)
+    const { lines, probe } = await youtubeFromPage(session, options.language)
     if (lines.length > 0) {
       return {
         lines: clipLines(lines, from, to),
