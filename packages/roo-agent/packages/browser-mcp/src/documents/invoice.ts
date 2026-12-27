@@ -459,8 +459,22 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
 function findCurrency(text: string): ParsedInvoice['currency'] {
   const counts = new Map<string, number>()
   for (const code of CURRENCY_CODES) {
-    const matches = text.match(new RegExp(`\\b${code}\\b`, 'g'))
-    if (matches) counts.set(code, matches.length)
+    let count = 0
+    for (const match of text.matchAll(new RegExp(`\\b${code}\\b`, 'g'))) {
+      const index = match.index ?? 0
+      const before = text.slice(Math.max(0, index - 40), index)
+      const after = text.slice(index + code.length, index + code.length + 40)
+      if (
+        /^\s*[-+]?\s*(?:[$€£₹¥₩₺₽₪₦₱฿]|[A-Z]{1,2}\$)?\s*\d/.test(after) ||
+        /\d[\d.,]*\s*$/.test(before) ||
+        /\b(?:currency|total|amount|subtotal|due|balance|payable|price|net|gross|tax|vat|gst|in)\s*[:=]?\s*$/i.test(
+          before,
+        )
+      ) {
+        count++
+      }
+    }
+    if (count > 0) counts.set(code, count)
   }
   if (counts.size > 0) {
     const [code] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0] ?? []
