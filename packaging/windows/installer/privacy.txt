@@ -25,18 +25,36 @@ Uninstalling Roo removes the program but keeps this data folder. Delete
 
 WHAT LEAVES YOUR COMPUTER
 
-Only these, and only when you use them:
+Roo contacts only these services:
 
 - Your AI model provider: on every turn of Roo's own agent, your message,
   page context, attachments' text, relevant memory and tool results.
 - The CLI agent you choose (for example Claude Code, Codex or OpenCode) and
   whatever service it uses.
-- Your transcription provider, when you use voice input.
+- Voice input is transcribed on this computer by default (whisper.cpp ships
+  with Roo). If you choose the My AI provider engine or this computer cannot
+  transcribe on its own, your transcription provider receives the recording.
+  The experimental Browser engine can use Google's speech service when
+  Chromium has no on-device model for your language.
 - GitHub: update checks about every six hours, and update downloads.
 - Websites the agent browses for you, through your own browser session.
 - OpenAI, GitHub or Qwen sign-in pages, if you use those sign-ins.
 - Klavis Strata, through a hosted relay or with your own Klavis key, if you
   connect built-in apps.
+- The npm registry: if npx is on your PATH, the Windows launcher fetches the
+  Claude Code and Codex ACP adapter packages in the background after an
+  install or version change, even if you do not use those agents. Roo also
+  fetches them with bun x or npx when you use a CLI agent.
+- GitHub and PyPI, through uv: the first time the agent uses the Python
+  compute tools, a standalone Python and a fixed set of packages are
+  downloaded into Roo's data folder. The agent can also install extra
+  packages.
+- Google's favicon service: the new-tab page loads icons for your most
+  visited sites from www.google.com/s2/favicons.
+- DOI, Crossref, Open Library and PubChem: only when the agent uses the
+  citation or chemistry tools to look up a DOI, ISBN or compound.
+- MCP servers you add: whenever the agent uses their tools.
+- Roo's feedback survey page, only when you finish it and press send.
 
 No analytics or crash reports: Roo's agent server and extension send nothing
 about how you use Roo. In this Windows build the usage-metrics and
