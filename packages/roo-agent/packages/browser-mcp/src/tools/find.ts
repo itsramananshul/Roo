@@ -113,6 +113,7 @@ export const find = defineTool({
         ...(line?.context ?? []),
       ]
       const icon = hints.get(entry.ref)?.icon
+      const tag = dom?.tagOf(entry.backendNodeId)
       candidates.push({
         ref: entry.ref,
         role: entry.role,
@@ -123,6 +124,7 @@ export const find = defineTool({
         ...(context.length > 0 && { context }),
         ...(attrs && { attributes: attrs }),
         ...(icon && { icon }),
+        ...(tag && { tag }),
       })
     }
 
@@ -187,6 +189,8 @@ export interface DomInfo {
   rowText: (backendNodeId: number) => string | undefined
   /** The same for the nearest block whose class calls it a card, item or row. */
   cardText: (backendNodeId: number) => string | undefined
+  /** Native element tag name of the node. */
+  tagOf: (backendNodeId: number) => string | undefined
 }
 
 interface IndexedNode {
@@ -244,6 +248,7 @@ export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
     // A price row inside a card has no words, so the card itself is used.
     cardText: (backendNodeId) =>
       textAround(index, backendNodeId, isCard, /\p{L}/u),
+    tagOf: (backendNodeId) => index.get(backendNodeId)?.node.nodeName,
   }
 }
 

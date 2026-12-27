@@ -37,6 +37,8 @@ export interface FindCandidate {
   attributes?: FindAttributes
   /** Icon the control shows ("search", "trash"), from snapshot control hints. */
   icon?: string
+  /** Native element tag name, e.g. "SELECT", "INPUT", "TEXTAREA". */
+  tag?: string
   /** Document order, used to break ties. */
   order: number
 }
@@ -452,7 +454,7 @@ export function rankCandidates(
 
 /** The `act` call most likely wanted for this control. */
 export function suggestAction(
-  candidate: Pick<FindCandidate, 'ref' | 'role' | 'states'>,
+  candidate: Pick<FindCandidate, 'ref' | 'role' | 'states' | 'tag'>,
   page: number,
 ): SuggestedAction {
   const { ref, role } = candidate
@@ -460,6 +462,13 @@ export function suggestAction(
     return { tool: 'act', args: { page, kind: 'fill', ref, value: '<text>' } }
   }
   if (role === 'combobox' || role === 'listbox') {
+    const tag = candidate.tag?.toUpperCase()
+    if (tag === 'INPUT' || tag === 'TEXTAREA') {
+      return {
+        tool: 'act',
+        args: { page, kind: 'fill', ref, value: '<text>' },
+      }
+    }
     return {
       tool: 'act',
       args: { page, kind: 'select', ref, value: '<option>' },
