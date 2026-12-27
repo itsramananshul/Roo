@@ -164,4 +164,12 @@ describe('buildFtsQuery', () => {
     )
     expect(buildFtsQuery('a b !!!')).toBeNull()
   })
+
+  test('keeps word marks and normalises accents and Turkish dotted I', () => {
+    expect(buildFtsQuery('हिन्दी')).toBe('"हिन्दी"')
+    expect(buildFtsQuery('दिल्ली')).toBe('"दिल्ली"')
+    expect(buildFtsQuery('re\u0301sume\u0301')).toBe('"résumé"')
+    expect(buildFtsQuery('İstanbul')).not.toContain('"stanbul"')
+    expect(buildFtsQuery('İstanbul')).not.toBeNull()
+  })
 })

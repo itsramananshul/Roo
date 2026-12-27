@@ -258,8 +258,10 @@ const STOP_WORDS = new Set([
  */
 export function buildFtsQuery(text: string): string | null {
   const tokens = text
+    .normalize('NFC')
     .toLowerCase()
-    .match(/[\p{L}\p{N}]+/gu)
+    .normalize('NFC')
+    .match(/[\p{L}\p{M}\p{N}]+/gu)
     ?.filter((token) => token.length > 1 && !STOP_WORDS.has(token))
   if (!tokens?.length) return null
 
