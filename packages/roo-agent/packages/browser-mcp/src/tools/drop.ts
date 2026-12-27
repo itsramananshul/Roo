@@ -10,6 +10,7 @@ import {
   errorResult,
   textResult,
 } from './framework'
+import { missingUploadFiles } from './upload'
 import { requestedUploadFiles } from './upload-files'
 
 /**
@@ -87,12 +88,11 @@ export const drop = defineTool({
     if (files.length === 0 && items.length === 0) {
       return errorResult('drop: provide file(s), text, html or url.')
     }
-    const missing = await missingFiles(files)
-    if (missing.length > 0) {
-      return errorResult(
-        `drop: file(s) not found on this computer: ${missing.join(', ')}`,
-      )
+    const missing = await missingUploadFiles(files)
+    if (missing) {
+      return errorResult(`drop: ${missing}`)
     }
+    const folders = await foldersIn(files)
 
     const { session, backendNodeId } = await ctx.session
       .observe(args.page)
@@ -133,6 +133,23 @@ export const drop = defineTool({
           ...native,
           accepted: native.drop,
         })
+      }
+      if (folders.length > 0) {
+        return textResult(
+          `The target ${args.ref} did not receive the folder(s) from a native drop, and a scripted drop cannot carry folders, so nothing was dropped. Check that the target accepts dropped folders; for a folder file input use upload.`,
+          {
+            page: args.page,
+            ref: args.ref,
+            via: 'native',
+            files: files.length,
+            types: items.map((item) => item.mimeType),
+            received: {
+              files: native.files,
+              types: native.types,
+              handled: false,
+            },
+          },
+        )
       }
 
       const synthetic = await syntheticDrop(
@@ -239,13 +256,14 @@ export function dataItems(args: {
   return items
 }
 
-async function missingFiles(files: string[]): Promise<string[]> {
-  const missing: string[] = []
+async function foldersIn(files: string[]): Promise<string[]> {
+  const folders: string[] = []
   for (const file of files) {
-    const info = await stat(file).catch(() => undefined)
-    if (!info?.isFile()) missing.push(file)
+    if ((await stat(file).catch(() => undefined))?.isDirectory()) {
+      folders.push(file)
+    }
   }
-  return missing
+  return folders
 }
 
 async function objectIdFor(
@@ -283,7 +301,9 @@ const INSTALL_PROBE = `function(key,fileCount,itemCount){
       rec.accepted=ev.defaultPrevented||rec.input||(itemCount>0&&editable(t));
       if(rec.input)listen(true);},0);}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
-    rec.files=dt&&dt.files?dt.files.length:0;rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
+    rec.files=dt&&dt.files?dt.files.length:0;
+    if(dt&&dt.items){var n=0;for(var i=0;i<dt.items.length;i++){if(dt.items[i].kind==='file')n++;}if(n>rec.files)rec.files=n;}
+    rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
   w.addEventListener('dragover',over,true);
   w.addEventListener('drop',dropped,true);
   rec.remove=function(){w.removeEventListener('dragover',over,true);w.removeEventListener('drop',dropped,true);
