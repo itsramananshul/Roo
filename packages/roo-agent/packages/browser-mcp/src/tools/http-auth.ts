@@ -106,8 +106,12 @@ export const http_auth = defineTool({
       return errorResult('http_auth: browser UI tracking is unavailable.')
     }
     const { session } = await ctx.session.pages.getSession(args.page)
-    const currentUrl = ctx.session.pages.getInfo(args.page)?.url ?? ''
-    const targetUrl = args.url ?? currentUrl
+    const targetUrl =
+      args.url ??
+      (await ctx.session.pages.refresh(args.page).catch(() => undefined))
+        ?.url ??
+      ctx.session.pages.getInfo(args.page)?.url ??
+      ''
     const origin = originOf(targetUrl)
     if (!origin || !/^https?:/.test(targetUrl)) {
       return errorResult('http_auth: url must be an http(s) URL.')
