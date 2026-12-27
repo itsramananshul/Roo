@@ -748,6 +748,138 @@ describe('whose options they are', () => {
   })
 })
 
+describe('a dropdown list kept in the page and faded in', () => {
+  function hiddenOptionsPage() {
+    const { document } = parseHTML(
+      '<html><body><button id="c" role="combobox" aria-expanded="false">pick</button><div id="list" role="listbox"><p role="option">Alpha</p><p role="option">Beta</p><p role="option">Gamma</p></div></body></html>',
+    )
+    let visible = false
+    const elements = [...document.querySelectorAll('button,p,div')]
+    const idOf = new Map(elements.map((element, index) => [element, index + 1]))
+    const optionOf = (x: number, y: number) =>
+      visible
+        ? elements.find((element) => {
+            if (element.getAttribute('role') !== 'option') return false
+            const row = Math.floor(element.getBoundingClientRect().top / 10)
+            return x >= 0 && x < 50 && Math.floor(y / 10) === row
+          })
+        : undefined
+    for (const element of elements) {
+      const id = idOf.get(element) as number
+      Object.defineProperty(element, 'innerText', {
+        get: () => element.textContent,
+      })
+      Object.defineProperty(element, 'readOnly', {
+        get: () => element.hasAttribute('readonly'),
+      })
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        value: () => ({ left: 0, top: id * 10, width: 50, height: 10 }),
+      })
+    }
+    Object.defineProperty(document, 'elementFromPoint', {
+      value: (x: number, y: number) => optionOf(x, y) ?? document.body,
+    })
+    const axNodes = (element: Element): object[] => {
+      const id = idOf.get(element) as number
+      const role =
+        element.getAttribute('role') ??
+        { select: 'combobox', option: 'option' }[
+          element.localName as 'select' | 'option'
+        ] ??
+        'generic'
+      return [
+        {
+          nodeId: String(id),
+          backendDOMNodeId: id,
+          role: { value: role },
+          name: { value: element.textContent },
+          childIds: [...element.children].map((child) =>
+            String(idOf.get(child)),
+          ),
+        },
+        ...[...element.children].flatMap(axNodes),
+      ]
+    }
+    const nodes = axNodes(document.body)
+    const control = document.getElementById('c') as Element
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+        describeNode: async ({ objectId }: { objectId: string }) => ({
+          node: { backendNodeId: Number(objectId) },
+        }),
+        scrollIntoViewIfNeeded: async () => {},
+        getContentQuads: async (node: { backendNodeId: number }) => {
+          const y = node.backendNodeId * 10
+          return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: {
+          type: string
+          x: number
+          y: number
+        }) => {
+          if (event.type !== 'mouseReleased') return
+          const hit = optionOf(event.x, event.y)
+          if (!hit) {
+            if (event.y >= 10 && event.y < 20) visible = true
+            return
+          }
+          control.textContent = hit.textContent
+          visible = false
+        },
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: axNodes(control).slice(0, 1) }),
+        getFullAXTree: async () => ({
+          nodes: [
+            {
+              nodeId: '0',
+              childIds: nodes.map((n) => (n as { nodeId: string }).nodeId),
+            },
+            ...nodes,
+          ],
+        }),
+      },
+      Runtime: {
+        evaluate: async () => ({ result: {} }),
+        releaseObject: async () => {},
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          objectId: string
+          arguments?: { value: unknown }[]
+        }) => {
+          const element = elements[Number(call.objectId) - 1] as Element
+          const fn = new Function(
+            'CSS',
+            'getComputedStyle',
+            'requestAnimationFrame',
+            `return (${call.functionDeclaration})`,
+          )(
+            { escape: (id: string) => id },
+            () => ({ overflow: 'visible' }),
+            (next: () => void) => setTimeout(next, 16),
+          )
+          const args = (call.arguments ?? []).map((a) => a.value)
+          return { result: { value: await fn.apply(element, args) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    return selectInControl(session, { press: async () => {} }, 1, 'Beta')
+  }
+
+  it('finds the options that became visible after the click', async () => {
+    expect(await hiddenOptionsPage()).toMatchObject({
+      ok: true,
+      selected: 'Beta',
+      via: 'widget',
+    })
+  })
+})
+
 describe('a native select read back', () => {
   const native = (...labels: string[]): ShownChoice => ({ labels })
 
