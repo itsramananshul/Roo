@@ -731,15 +731,16 @@ export class GatedCall {
       this.decisions.add(decision)
       void decision.finally(() => this.decisions.delete(decision))
     }
-    /** Held before the watch was sure to work; undefined from then on. */
-    let early: PausedRequest[] | undefined = []
+    /** Held before the watch was sure to work. */
+    const early: PausedRequest[] = []
+    let take = (paused: PausedRequest) => {
+      early.push(paused)
+    }
     const unsubscribe = connection.onSessionEvent(
       'Fetch.requestPaused',
       (params, from) => {
         if (from !== sessionId) return
-        const paused = params as PausedRequest
-        if (early) early.push(paused)
-        else decide(paused)
+        take(params as PausedRequest)
       },
     )
     const stop = async () => {
@@ -752,17 +753,23 @@ export class GatedCall {
       })
     } catch (error) {
       // Letting go of the page would let what it holds load.
-      await Promise.allSettled(
-        early.map(({ requestId }) =>
-          session.Fetch.failRequest({ requestId, errorReason: 'Aborted' }),
-        ),
-      )
+      const refusals: Promise<unknown>[] = []
+      take = ({ requestId }) => {
+        refusals.push(
+          session.Fetch.failRequest({
+            requestId,
+            errorReason: 'Aborted',
+          }).catch(() => {}),
+        )
+      }
+      early.forEach(take)
+      // Also those that come while it waits.
+      for (const refusal of refusals) await refusal
       await stop().catch(() => {})
       throw error
     }
-    const waiting = early
-    early = undefined
-    waiting.forEach(decide)
+    take = decide
+    early.forEach(decide)
     return stop
   }
 
@@ -1102,7 +1109,11 @@ export class GatedCall {
     if (RAW_NAVIGATIONS.has(method)) {
       const pageId = await this.rawPage(on)
       if (pageId !== undefined) await this.touch(pageId)
-      const to = url ?? (await this.historyEntry(params.entryId, on))
+      // The browser goes by the entry, whatever address comes with it.
+      const to =
+        method === 'Page.navigate'
+          ? url
+          : await this.historyEntry(params.entryId, on)
       if (typeof to === 'string') await this.admitDestination(pageId, to)
     } else if (typeof url === 'string') await this.admit(url)
     if (HOUSEKEEPING.has(method) && !script) return given

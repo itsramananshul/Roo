@@ -670,6 +670,13 @@ describe('page gate', () => {
           failRequest: async ({ requestId }: { requestId: string }) => {
             expect(detachedWatches()).toBe(0)
             failed.push(requestId)
+            // The page asks for another one meanwhile.
+            if (requestId !== 'held') return
+            protocol.emit('Fetch.requestPaused', {
+              requestId: 'held later',
+              request: { url: PHOTO },
+              resourceType: 'Image',
+            })
           },
         },
       })
@@ -687,7 +694,7 @@ describe('page gate', () => {
       const attached = fails === 'Fetch.enable'
       expect(watchers()).toBe(before)
       expect(detachedWatches()).toBe(attached ? 1 : 0)
-      expect(failed).toEqual(attached ? ['held'] : [])
+      expect(failed).toEqual(attached ? ['held', 'held later'] : [])
     }
   })
 
@@ -1236,6 +1243,13 @@ describe('page gate', () => {
         session.cdp('Page.navigate', { url: doc }, 'session-1'),
       'cdp to an earlier page': (session) =>
         session.cdp('Page.navigateToHistoryEntry', { entryId: 0 }, 'session-1'),
+      // The browser goes by the entry and ignores the address.
+      'cdp to an earlier page, naming another': (session) =>
+        session.cdp(
+          'Page.navigateToHistoryEntry',
+          { entryId: 0, url: page },
+          'session-1',
+        ),
       'the connection of a page': async (session) =>
         (await session.pages.getSession(1)).session.Page.navigate({ url: doc }),
       'an earlier page on the connection': async (session) =>
