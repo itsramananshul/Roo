@@ -68,4 +68,17 @@ describe('uploadFile', () => {
     await input.uploadFile('e1', ['/folder'])
     expect(sent).toEqual([['/folder']])
   })
+
+  it('refuses several folders for a folder input', async () => {
+    const { sent, input } = fakeFileInput({
+      type: 'file',
+      multiple: true,
+      webkitdirectory: true,
+      files: ['/already/there.txt'],
+    })
+    await expect(input.uploadFile('e1', ['/one', '/two'])).rejects.toThrow(
+      'one folder',
+    )
+    expect(sent).toEqual([])
+  })
 })

@@ -12,16 +12,17 @@ export async function assertTakesFiles(
   count: number,
 ): Promise<void> {
   if (count < 2) return
-  const single = await callOnElement(
+  const refusal = await callOnElement(
     session,
     backendNodeId,
-    "function(){return this.type==='file'&&!this.multiple&&!this.webkitdirectory}",
+    `function(){
+      if(this.type!=='file') return null;
+      if(this.webkitdirectory) return 'this folder input takes one folder at a time, but ${count} were given, so none was sent. Upload one.';
+      if(!this.multiple) return 'this file input takes one file, but ${count} were given, so none was sent. Upload one.';
+      return null;
+    }`,
   )
-  if (single === true) {
-    throw new Error(
-      `this file input takes one file, but ${count} were given, so none was sent. Upload one.`,
-    )
-  }
+  if (typeof refusal === 'string' && refusal) throw new Error(refusal)
 }
 
 const TYPED_FIELD_FN = `function(){
