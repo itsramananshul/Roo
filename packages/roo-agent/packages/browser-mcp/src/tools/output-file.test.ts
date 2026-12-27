@@ -59,6 +59,19 @@ it.each([
   expect(basename(path)).toBe(expected)
 })
 
+it.each([
+  ['Rechnung 26.12.2026', 'Rechnung-26-12-2026.csv'],
+  ['Bericht 24.12', 'Bericht-24-12.csv'],
+  ['Plan v1.2', 'Plan-v1-2.csv'],
+])('keeps dates and version numbers in %p', async (filename, expected) => {
+  const path = await writeNamedToolOutputFile({
+    filename,
+    extension: 'csv',
+    content: new Uint8Array([1]),
+  })
+  expect(basename(path)).toBe(expected)
+})
+
 it('saves two documents with one very long title', async () => {
   const document = {
     filename: '季度报告'.repeat(50),
