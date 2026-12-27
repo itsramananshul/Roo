@@ -89,7 +89,7 @@ const LocatorSchema = z.object({
 const ActionSchema = z.object({
   kind: z.enum(CACHED_ACTION_KINDS as [string, ...string[]]),
   locator: LocatorSchema.optional(),
-  value: z.string().max(2000).nullable().optional(),
+  value: z.string().max(MAX_TEXT_CHARS).nullable().optional(),
   secret: z.boolean().optional(),
   url: z.string().max(MAX_TEXT_CHARS).optional(),
   key: z.string().max(32).optional(),
