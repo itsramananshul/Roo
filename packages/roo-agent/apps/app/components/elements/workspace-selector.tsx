@@ -117,7 +117,7 @@ export const WorkspaceSelector: FC<
                 <div className="min-w-0 flex-1">
                   <span className="block text-sm">No workspace</span>
                   <span className="block text-muted-foreground text-xs">
-                    AI works with tabs only
+                    No folder selected
                   </span>
                 </div>
                 {!selectedFolder && (

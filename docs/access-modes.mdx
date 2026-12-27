@@ -46,9 +46,12 @@ For a **native model agent** (a provider you added in Roo):
 | Sandbox file tools reach outside the sandbox (absolute and `~` paths) | Yes | No | No |
 | `sandbox_exec` shell | Yes, unconfined | No | No |
 
-The workspace tools exist only when you have picked a folder with the workspace control in
-the composer. Without one, the file tools can read only the files Roo's own tools produced
-(and `document_read` can also open files in your Downloads folder).
+The workspace tools (`filesystem_*`) exist only when you have picked a folder with the
+workspace control in the composer. Without a folder, Roo's own agent still has its sandbox
+tools: in **Full access** they can read, write and run commands anywhere your user account
+can, while in **Auto** and **Manual** they stay inside the conversation's sandbox folder and
+can read only relative paths there. `document_read` can also open files in your Downloads
+folder.
 
 The compute tools run code the model writes. On macOS they are sandboxed in every mode: no
 network, and writes only in the conversation's folder. On Windows there is no such sandbox, so
