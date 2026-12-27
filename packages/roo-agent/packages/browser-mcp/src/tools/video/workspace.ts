@@ -115,6 +115,7 @@ export function showsOtherVideo(original: MediaItem, copy: MediaItem): boolean {
 export function matchMediaItem(
   original: MediaItem,
   copy: MediaItem[],
+  viewport?: { width: number; height: number },
 ): MediaItem | undefined {
   if (original.source === 'url' && original.src) {
     const same = copy.find((item) => item.src === original.src)
@@ -123,7 +124,7 @@ export function matchMediaItem(
   const possible = copy.filter((item) => !showsOtherVideo(original, item))
   const sameSlot = possible.find((item) => item.index === original.index)
   if (sameSlot) return sameSlot
-  const main = defaultMediaIndex(possible)
+  const main = defaultMediaIndex(possible, viewport)
   return main === undefined ? undefined : copy[main]
 }
 

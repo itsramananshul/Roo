@@ -215,6 +215,35 @@ describe('target choice', () => {
     expect(defaultMediaIndex(media)).toBe(2)
   })
 
+  it('picks the video in view that is playing by default', () => {
+    const viewport = { width: 1280, height: 763 }
+    const feed = (playingIndex: number) =>
+      [-763, 0, 763].map((top, index) =>
+        mediaItem({
+          index,
+          rect: { x: 0, y: top, width: 1280, height: 763 },
+          paused: index !== playingIndex,
+        }),
+      )
+    expect(defaultMediaIndex(feed(1), viewport)).toBe(1)
+    // An off-screen player still loses to the one on screen.
+    expect(defaultMediaIndex(feed(0), viewport)).toBe(1)
+    // With two players in view, the one playing wins over the bigger paused one.
+    const two = [
+      mediaItem({
+        index: 0,
+        rect: { x: 0, y: 0, width: 1280, height: 800 },
+        paused: true,
+      }),
+      mediaItem({
+        index: 1,
+        rect: { x: 600, y: 0, width: 640, height: 360 },
+        paused: false,
+      }),
+    ]
+    expect(defaultMediaIndex(two, { width: 1280, height: 800 })).toBe(1)
+  })
+
   it('numbers embeds after media and explains bad indexes', () => {
     const page = pageMedia({
       embeds: [
