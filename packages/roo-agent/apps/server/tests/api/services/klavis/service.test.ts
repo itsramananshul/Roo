@@ -413,6 +413,35 @@ describe('KlavisService', () => {
     expect(service.getProxyStatus()).toEqual({ state: 'stopped' })
   })
 
+  it('gives a tool call the stop signal of its turn', async () => {
+    const callTool = mock(async () => ({
+      content: [{ type: 'text', text: 'done' }],
+    }))
+    const handle = createHandle({ callTool })
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      client: asClient(new StubKlavisClient()),
+      connect: async () => handle,
+    })
+
+    service.start()
+    await nextTick()
+
+    const controller = new AbortController()
+    const tool = service.buildAiSdkToolSet().gmail_search
+    await tool.execute?.(
+      { q: 'from:me' },
+      { toolCallId: 'call-1', messages: [], abortSignal: controller.signal },
+    )
+
+    expect(callTool).toHaveBeenCalledWith(
+      'gmail_search',
+      { q: 'from:me' },
+      controller.signal,
+    )
+    await service.stop()
+  })
+
   it('keeps the new key connection when the old attempt finishes late', async () => {
     const oldClient = { key: 'old' } as unknown as KlavisClient
     const newClient = { key: 'new' } as unknown as KlavisClient

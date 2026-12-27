@@ -18,6 +18,9 @@ import type { KlavisClient } from './client'
 import type { KlavisStrataCache } from './strata-cache'
 import type { KlavisSessionHandle } from './types'
 
+/** Agent work has no clock: only Stop ends a Klavis tool call. */
+const NO_TOOL_TIMEOUT_MS = 2_147_483_647
+
 function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
   let timerId: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<T>((_, reject) => {
@@ -93,16 +96,17 @@ export async function connectKlavisStrataSession(
     connection: StrataConnection,
     name: string,
     args: Record<string, unknown>,
+    signal: AbortSignal | undefined,
   ) => {
     connection.pending++
     try {
-      return await withTimeout(
-        connection.client.callTool({
+      return (await connection.client.callTool(
+        {
           name,
           arguments: args,
-        }) as Promise<CallToolResult>,
-        `callTool(${name})`,
-      )
+        },
+        { signal, timeout: NO_TOOL_TIMEOUT_MS },
+      )) as CallToolResult
     } finally {
       connection.pending--
       closeIfReplaced(connection)
@@ -134,10 +138,10 @@ export async function connectKlavisStrataSession(
     get tools() {
       return current.tools
     },
-    callTool: async (name, args) => {
+    callTool: async (name, args, signal) => {
       const used = current
       try {
-        return await callOn(used, name, args)
+        return await callOn(used, name, args, signal)
       } catch (error) {
         if (closed || !isSessionEnded(error)) throw error
       }
@@ -148,7 +152,7 @@ export async function connectKlavisStrataSession(
         })
         await reopening
       }
-      return callOn(current, name, args)
+      return callOn(current, name, args, signal)
     },
     close: () => {
       closed = true
