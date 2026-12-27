@@ -161,6 +161,28 @@ describe('typed refusals', () => {
     expect(checkSelectValue('Canada')).toBeNull()
   })
 
+  it('says when the listed options are only the first of many', () => {
+    const many = Array.from({ length: 120 }, (_, i) => ({
+      label: `Item ${String(i + 1).padStart(3, '0')}`,
+    }))
+    const outcome = resolveChoice(many, 'Item 200')
+    expect(outcome).toMatchObject({
+      ok: false,
+      code: 'option_not_found',
+      optionsTotal: 120,
+    })
+    if (!('ok' in outcome) || outcome.ok) throw new Error('expected a refusal')
+    const result = selectRefusal(outcome)
+    const text = (result.content[0] as { text: string }).text
+    expect(text).toContain('"Item 050"')
+    expect(text).not.toContain('"Item 051"')
+    expect(text).toContain('first 50 of 120')
+    expect(result.structuredContent).toMatchObject({
+      code: 'option_not_found',
+      optionsTotal: 120,
+    })
+  })
+
   it('renders as an error result with the code first and in structured content', () => {
     const outcome = resolveChoice(COUNTRIES, 'Mexico')
     if (!('ok' in outcome) || outcome.ok) throw new Error('expected a refusal')
