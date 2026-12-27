@@ -48,7 +48,10 @@ function createStore(initial: MemoryRetrieval = { notes: [], summaries: [] }) {
       return state.settings
     },
     listNotes: async () => state.notes,
-    getNote: async (id) => state.notes.find((n) => n.id === id) ?? null,
+    getNote: async (id) =>
+      state.notes.find((n) => n.id === id) ??
+      state.retrieval.notes.find((n) => n.id === id) ??
+      null,
     addNote: async (input: AddMemoryNoteInput) => {
       const created = note({
         text: input.text,
@@ -249,6 +252,37 @@ describe('MemoryService', () => {
       { text: 'User lives in Mumbai', pinned: true },
       { text: 'Prefers window seats', pinned: false },
     ])
+  })
+
+  test('an edit made during extraction is not deleted when the turn ends', async () => {
+    const original = note({
+      id: 'edited',
+      text: 'Ships on Fridays',
+      updatedAt: 1,
+    })
+    const candidates = { notes: [original], summaries: [] }
+    const { store, state } = createStore(candidates)
+    state.notes.push(
+      note({ id: 'edited', text: 'Ships on Thursdays', updatedAt: 2 }),
+    )
+    const service = new MemoryService({
+      store,
+      extract: async () =>
+        ({
+          notes: [
+            {
+              text: 'Ships on Mondays',
+              kind: 'preference',
+              supersedes: ['edited'],
+            },
+          ],
+        }) satisfies MemoryExtraction,
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.deleted).toEqual([])
+    expect(state.notes.map((n) => n.text)).toContain('Ships on Thursdays')
   })
 
   test('a chat deleted while its summary was being written stays forgotten', async () => {
