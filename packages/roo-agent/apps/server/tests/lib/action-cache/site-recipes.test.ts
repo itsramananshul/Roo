@@ -170,6 +170,31 @@ describe('typed text and submit steps', () => {
     expect(isSubmitLikeStep(click('Send', 'textbox'))).toBe(false)
     expect(isSubmitLikeStep({ kind: 'press', key: 'Tab' })).toBe(false)
   })
+
+  it('treats a line break typed into a one-line field as submitting', () => {
+    expect(isSubmitLikeStep({ kind: 'type', value: 'thanks everyone\n' })).toBe(
+      true,
+    )
+    expect(isSubmitLikeStep({ kind: 'type', value: 'thanks everyone' })).toBe(
+      false,
+    )
+    const field = (tag: string) =>
+      locator({ role: 'textbox', name: 'Message', tag })
+    expect(
+      isSubmitLikeStep({
+        kind: 'fill',
+        locator: field('input'),
+        value: 'thanks everyone\n',
+      }),
+    ).toBe(true)
+    expect(
+      isSubmitLikeStep({
+        kind: 'fill',
+        locator: field('textarea'),
+        value: 'line one\nline two',
+      }),
+    ).toBe(false)
+  })
 })
 
 describe('submit steps on sites in any language', () => {

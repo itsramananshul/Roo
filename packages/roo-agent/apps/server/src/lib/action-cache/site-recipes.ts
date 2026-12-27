@@ -313,8 +313,10 @@ const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
 
 /**
  * A step that would send, pay, order, delete or otherwise submit: a click or
- * key press on a button or link whose name says so, or pressing Enter (which
- * submits the form it is typed in). Site recipe replay never performs one.
+ * key press on a button or link whose name says so, pressing Enter (which
+ * submits the form it is typed in), or a value with a line break (typed as
+ * Enter; a fill in a textarea stays an edit). Site recipe replay never
+ * performs one.
  */
 export function isSubmitLikeStep(action: CachedAction): boolean {
   if (
@@ -322,6 +324,16 @@ export function isSubmitLikeStep(action: CachedAction): boolean {
     /(^|\+)(enter|return|numpadenter)$/i.test(action.key ?? '')
   ) {
     return true
+  }
+  if (
+    (action.kind === 'type' || action.kind === 'fill') &&
+    typeof action.value === 'string' &&
+    /[\r\n]/.test(action.value)
+  ) {
+    return (
+      action.kind === 'type' ||
+      action.locator?.tag?.toLowerCase() !== 'textarea'
+    )
   }
   if (action.kind !== 'click' && action.kind !== 'press') return false
   const locator = action.locator
