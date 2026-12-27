@@ -156,6 +156,31 @@ describe('tabular helpers', () => {
     ).toEqual(['Sales Q1', 'Sales Q1 (2)', 'Sheet3', 'x'.repeat(31)])
   })
 
+  it('makes sheet names valid for the reserved History name and cut quotes', async () => {
+    const names = sanitizeSheetNames([
+      'History',
+      "It's a very long caption of 31' x",
+      'history',
+    ])
+    expect(names.map((name) => name.toLowerCase())).not.toContain('history')
+    for (const name of names) {
+      expect(name.length).toBeLessThanOrEqual(31)
+      expect(name.startsWith("'")).toBe(false)
+      expect(name.endsWith("'")).toBe(false)
+    }
+    const bytes = await buildXlsx([
+      { name: 'History', header: ['Item'], rows: [['a']] },
+      {
+        name: "It's a very long caption of 31' x",
+        header: ['Item'],
+        rows: [['b']],
+      },
+    ])
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(Buffer.from(bytes)))
+    expect(workbook.worksheets).toHaveLength(2)
+  })
+
   it('sizes columns from content within bounds', () => {
     expect(autoColumnWidths(['a', 'bb'], [['x'.repeat(100), 'y']])).toEqual([
       60, 6,
