@@ -175,6 +175,34 @@ describe('sandbox workspace', () => {
     expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024)
   })
 
+  it('names a missing working folder instead of blaming the shell', async () => {
+    const outside = mkdtempSync(join(stateDir, 'cwd-'))
+    try {
+      const missing = join(outside, 'no-such-folder')
+      const result = await runSandboxExec(
+        conversationId,
+        { command: 'echo hi', cwd: missing },
+        undefined,
+        { fullAccess: true },
+      )
+      expect(result.isError).toBe(true)
+      expect(result.text).toBe(`Working directory ${missing} does not exist.`)
+
+      const file = join(outside, 'a-file.txt')
+      writeFileSync(file, 'x')
+      const notFolder = await runSandboxExec(
+        conversationId,
+        { command: 'echo hi', cwd: file },
+        undefined,
+        { fullAccess: true },
+      )
+      expect(notFolder.isError).toBe(true)
+      expect(notFolder.text).toBe(`Working directory ${file} is not a folder.`)
+    } finally {
+      rmSync(outside, { recursive: true, force: true })
+    }
+  })
+
   it('rejects traversal, absolute paths and symlink escapes', async () => {
     const outside = await runSandboxWrite(conversationId, {
       path: '../escape.txt',
