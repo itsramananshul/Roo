@@ -196,3 +196,57 @@ describe('parseInvoiceText', () => {
     expect(invoice.issueDate).toEqual({ raw: '03/04/2026' })
   })
 })
+
+describe('line items that begin like summary labels', () => {
+  it('keeps rows for Notebooks, Taxi and Tax preparation in a headed table', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Description\tQty\tUnit Price\tAmount',
+        'Pens\t1\t$10.00\t$10.00',
+        'Notebooks A5\t2\t$5.00\t$10.00',
+        'Taxi to airport\t1\t$30.00\t$30.00',
+        'Tax preparation\t2\t$50.00\t$100.00',
+        'Stapler\t1\t$8.00\t$8.00',
+        'Subtotal\t$158.00',
+      ].join('\n'),
+    )
+    expect(invoice.lineItems.map((item) => item.description)).toEqual([
+      'Pens',
+      'Notebooks A5',
+      'Taxi to airport',
+      'Tax preparation',
+      'Stapler',
+    ])
+  })
+
+  it('keeps a first row named Notebook and Payment gateway setup', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Description\tQty\tUnit Price\tAmount',
+        'Notebook\t1\t$3.00\t$3.00',
+        'Payment gateway setup\t1\t$25.00\t$25.00',
+        'Total\t$28.00',
+      ].join('\n'),
+    )
+    expect(invoice.lineItems.map((item) => item.description)).toEqual([
+      'Notebook',
+      'Payment gateway setup',
+    ])
+  })
+
+  it('keeps them in a table without a header too', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Pens\t1\t$10.00\t$10.00',
+        'Notebooks A5\t2\t$5.00\t$10.00',
+        'Payment gateway setup\t1\t$25.00\t$25.00',
+        'Total\t$45.00',
+      ].join('\n'),
+    )
+    expect(invoice.lineItems.map((item) => item.description)).toEqual([
+      'Pens',
+      'Notebooks A5',
+      'Payment gateway setup',
+    ])
+  })
+})
