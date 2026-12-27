@@ -65,6 +65,22 @@ describe('a chat in the side panel', () => {
     ])
     await panel.unmount()
   })
+
+  it('keeps the AI of its first turn when another tab picks another for new chats', async () => {
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    connected.defaultId = CLAUDE.id
+    // Any render reads the new default, as a provider revision broadcast does.
+    await panel.run((s) => s.setMemoryEnabled(false))
+    expect(panel.session().selectedProvider?.id).toBe(OPENAI.id)
+    await panel.run((s) => s.sendMessage({ text: 'again' }))
+    expect(server.turns[1]).toMatchObject({
+      conversationId: server.turns[0]?.conversationId,
+      target: { type: 'browseros', providerId: OPENAI.id },
+    })
+    connected.defaultId = OPENAI.id
+    await panel.unmount()
+  })
 })
 
 describe('an old chat reopened in the side panel', () => {
