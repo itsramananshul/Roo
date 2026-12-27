@@ -310,3 +310,24 @@ describe('tax lines and tax numbers', () => {
     expect(invoice.taxRate).toBeUndefined()
   })
 })
+
+describe('currency codes in item descriptions', () => {
+  it('does not read PHP in a description over dollar amounts', () => {
+    const invoice = parseInvoiceText('PHP development\t10\t$50.00\t$500.00')
+    expect(invoice.currency).toEqual({ symbol: '$' })
+  })
+
+  it('does not read CAD in a description over euro amounts', () => {
+    const invoice = parseInvoiceText('CAD drawings\t10\t€50.00\t€500.00')
+    expect(invoice.currency).toEqual({ code: 'EUR', symbol: '€' })
+  })
+
+  it('still reads a code next to an amount or a currency label', () => {
+    expect(parseInvoiceText('Total 1430 USD').currency).toEqual({
+      code: 'USD',
+    })
+    expect(parseInvoiceText('Currency: CAD\nTotal 50.00').currency).toEqual({
+      code: 'CAD',
+    })
+  })
+})
