@@ -879,6 +879,71 @@ describe('ChatService resume after restart', () => {
   })
 })
 
+describe('ChatService resume that fails to start', () => {
+  it('keeps the saved conversation and note in the failed run snapshot', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = undefined
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        progress: {
+          saved: true,
+          tabs: [],
+          panelTabs: [{ id: 7, url: 'https://shop.test' }],
+        },
+      }),
+    ])
+    const conversationStore = createConversationStore(
+      new Map([
+        [
+          conversationId,
+          {
+            targetType: 'browseros',
+            messages: [
+              {
+                id: 'u1',
+                role: 'user',
+                parts: [{ type: 'text', text: 'check out my cart' }],
+              },
+              {
+                id: 'a1',
+                role: 'assistant',
+                parts: [{ type: 'text', text: 'Opened the cart.' }],
+              },
+            ],
+          },
+        ],
+      ]),
+    )
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+      pages: [
+        { tabId: 7, windowId: 1, url: 'https://shop.test', title: 'Shop' },
+      ],
+    })
+    const result = await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.abandoned).toEqual([
+      { conversationId, reason: 'resume_failed' },
+    ])
+    const saved = conversationStore.saves.at(-1)
+    expect(saved?.messages).toHaveLength(3)
+    expect(JSON.stringify(saved?.messages[2])).toContain(
+      'was not resumed automatically',
+    )
+    const snapshot = await service.getRunSnapshot(conversationId)
+    expect(snapshot?.status).toBe('failed')
+    expect(snapshot?.messages).toHaveLength(3)
+    expect(JSON.stringify(snapshot?.messages)).toContain('Opened the cart.')
+    expect(JSON.stringify(snapshot?.messages.at(-1))).toContain(
+      'was not resumed automatically',
+    )
+  })
+})
+
 describe('ChatService resume in parallel', () => {
   it('resumes another interrupted chat while one agent is slow to start', async () => {
     agentStreamCalls.length = 0
