@@ -92,6 +92,44 @@ describe('stop-on-failure rules in memory', () => {
         text: "Can't attend Friday meetings; tell Maya instead",
       }),
     ).toBe(false)
+    // Ordinary preferences that merely contain two unrelated words.
+    expect(
+      isStopOnFailureRule({
+        kind: 'preference',
+        text: "I can't eat gluten, ask restaurants for gluten-free options when booking",
+      }),
+    ).toBe(false)
+    expect(
+      isStopOnFailureRule({
+        kind: 'instruction',
+        text: 'always report failed builds in the weekly email',
+      }),
+    ).toBe(false)
+  })
+
+  test('learn stores ordinary preferences that mention failure and asking', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const texts = [
+      "I can't eat gluten, ask restaurants for gluten-free options when booking",
+      'Always report failed builds in the weekly email',
+      'Can share the staging password with Maya, ask her first',
+      'Tell the team about failed builds on Fridays',
+    ]
+    const service = new MemoryService({
+      store,
+      extract: async () =>
+        ({
+          notes: texts.map((text) => ({
+            text,
+            kind: text.startsWith('Always') ? 'instruction' : 'preference',
+          })),
+        }) satisfies MemoryExtraction,
+    })
+
+    await service.learn(turn(candidates, 'remember these preferences'))
+
+    expect(state.added).toEqual(texts)
   })
 
   test('learn never stores one, even when the extractor returns it', async () => {
