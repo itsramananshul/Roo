@@ -17,6 +17,7 @@ import {
   deriveAcpSessionKey,
 } from '../../../src/lib/agents/storage/acp-agent-store'
 import { closeDb, initializeDb } from '../../../src/lib/db'
+import { trackStatements } from '../../../src/lib/db/statements'
 
 describe('DbAcpAgentStore', () => {
   const tempDirs: string[] = []
@@ -156,7 +157,7 @@ describe('DbAcpAgentStore', () => {
       )
     }
 
-    const legacySqlite = new Database(dbPath)
+    const legacySqlite = trackStatements(new Database(dbPath))
     migrate(drizzle(legacySqlite), { migrationsFolder: legacyMigrations })
     legacySqlite.run(`
       INSERT INTO agent_definitions (
