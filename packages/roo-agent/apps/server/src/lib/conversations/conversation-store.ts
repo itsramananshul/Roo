@@ -429,9 +429,10 @@ export class DbConversationStore implements ConversationStore {
       .get()
     if (!found) return null
     const { text, ...summary } = found
+    const target = cleanTarget(summary)
     const { messages, isBroken } = parseStoredMessages(text)
     return {
-      row: { ...summary, messages },
+      row: { ...summary, ...target, messages },
       isBroken,
       // Where bytes were no text any more, SQLite's answer has this character.
       mayBeDamaged: isBroken || text.includes('\uFFFD'),
@@ -485,6 +486,20 @@ export class DbConversationStore implements ConversationStore {
     const messages = existing
       ? withUnnamedMessages(existing, input)
       : input.messages
+    const sameTarget =
+      existing !== undefined &&
+      existing.targetType === input.targetType &&
+      (existing.agentId ?? null) === (input.agentId ?? null)
+    // A turn carries the target it ran on, but not necessarily a pin; keep
+    // the stored pin only when the target did not change.
+    const providerId =
+      input.targetType === 'browseros'
+        ? (input.providerId ??
+          (sameTarget ? existing?.providerId : null) ??
+          null)
+        : null
+    const modelId =
+      input.modelId ?? (sameTarget ? existing?.modelId : null) ?? null
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -492,12 +507,14 @@ export class DbConversationStore implements ConversationStore {
       origin: input.origin ?? null,
       targetType: input.targetType,
       agentId: input.agentId ?? null,
-      // A turn carries the target it ran on, but not necessarily a pin; keep
-      // the stored pin when the caller did not name one.
-      providerId: input.providerId ?? existing?.providerId ?? null,
-      modelId: input.modelId ?? existing?.modelId ?? null,
+      providerId,
+      modelId,
       pinnedAt:
-        input.providerId || input.modelId ? now : (existing?.pinnedAt ?? null),
+        input.providerId || input.modelId
+          ? now
+          : sameTarget
+            ? (existing?.pinnedAt ?? null)
+            : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.
@@ -550,15 +567,33 @@ interface StoredConversation {
 
 type SummaryFields = Omit<ConversationRow, 'messages'>
 
+/**
+ * Drops browser provider/model fields on an agent row (older versions copied
+ * them across when a chat moved to an ACP agent) and ignores a stale
+ * provider/model pair on a row whose target is not browseros.
+ */
+function cleanTarget(
+  row: Pick<SummaryFields, 'targetType' | 'providerId' | 'modelId'>,
+): { providerId: string | null; modelId: string | null } {
+  if (row.targetType === 'browseros') {
+    return { providerId: row.providerId, modelId: row.modelId }
+  }
+  return {
+    providerId: null,
+    modelId: row.providerId === null ? row.modelId : null,
+  }
+}
+
 function toSummary(row: SummaryFields): ConversationSummary {
+  const target = cleanTarget(row)
   return {
     id: row.id,
     lastUserMessage: row.lastUserMessage ?? undefined,
     origin: row.origin ?? undefined,
     targetType: row.targetType,
     agentId: row.agentId ?? undefined,
-    providerId: row.providerId ?? undefined,
-    modelId: row.modelId ?? undefined,
+    providerId: target.providerId ?? undefined,
+    modelId: target.modelId ?? undefined,
     pinnedAt: row.pinnedAt ?? undefined,
     accessMode: toAccessMode(row.accessMode),
     forkedFromConversationId: row.forkedFromConversationId ?? undefined,

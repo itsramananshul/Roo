@@ -339,6 +339,93 @@ describe('DbConversationStore', () => {
     ).toBeNull()
   })
 
+  test('drops a provider and model when the conversation moves to an agent', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'browseros',
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+    })
+
+    const moved = await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+      targetType: 'claude',
+      agentId: 'claude-1',
+    })
+    expect(moved).toMatchObject({ targetType: 'claude', agentId: 'claude-1' })
+    expect(moved.providerId).toBeUndefined()
+    expect(moved.modelId).toBeUndefined()
+    expect(moved.pinnedAt).toBeUndefined()
+    const detail = await store.get(CONVERSATION_ID)
+    expect(detail?.providerId).toBeUndefined()
+    expect(detail?.modelId).toBeUndefined()
+  })
+
+  test('keeps a model when the target stays the same', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'browseros',
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+    })
+    const sameProvider = await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+      targetType: 'browseros',
+    })
+    expect(sameProvider.providerId).toBe('openai-1')
+    expect(sameProvider.modelId).toBe('gpt-5.5')
+
+    await store.save({
+      id: idFor(2),
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'claude',
+      agentId: 'claude-1',
+      modelId: 'claude-opus-4-1',
+    })
+    const sameAgent = await store.save({
+      id: idFor(2),
+      messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+      targetType: 'claude',
+      agentId: 'claude-1',
+    })
+    expect(sameAgent.providerId).toBeUndefined()
+    expect(sameAgent.modelId).toBe('claude-opus-4-1')
+  })
+
+  test('ignores a browser provider and model left on an agent row', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello')],
+      targetType: 'browseros',
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+    })
+    getDb().run(
+      "UPDATE conversations SET target_type = 'claude', agent_id = 'claude-1'",
+    )
+
+    const detail = await store.get(CONVERSATION_ID)
+    expect(detail?.providerId).toBeUndefined()
+    expect(detail?.modelId).toBeUndefined()
+    const [summary] = await store.list()
+    expect(summary?.providerId).toBeUndefined()
+    expect(summary?.modelId).toBeUndefined()
+    const saved = await store.save({
+      id: CONVERSATION_ID,
+      messages: [userMessage('u1', 'hello'), assistantMessage('a1', 'hi')],
+      targetType: 'claude',
+      agentId: 'claude-1',
+    })
+    expect(saved.modelId).toBeUndefined()
+  })
+
   test('keeps the access mode picked for each conversation', async () => {
     const store = createStore()
     const save = (id: string, accessMode?: 'auto' | 'manual') =>
