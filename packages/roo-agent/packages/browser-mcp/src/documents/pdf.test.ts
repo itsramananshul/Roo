@@ -41,4 +41,38 @@ describe('PDF text layer', () => {
     ])
     expect(invoice.checks.lineItemsSumMatchesSubtotal).toBe(true)
   })
+
+  it('keeps the values of flattened form fields apart', async () => {
+    const doc = await PDFDocument.create()
+    const font = await doc.embedFont(StandardFonts.Helvetica)
+    const page = doc.addPage([600, 800])
+    page.drawText('Order form', { x: 40, y: 760, size: 18, font })
+    const form = doc.getForm()
+    const fields = [
+      ['Pots', '12', 700],
+      ['Plants', '34', 670],
+      ['Price per pot', '5.00', 640],
+    ] as const
+    for (const [name, value, y] of fields) {
+      page.drawText(`${name}:`, { x: 40, y, size: 12, font })
+      const field = form.createTextField(name)
+      field.setText(value)
+      field.addToPage(page, { x: 160, y: y - 5, width: 80, height: 20 })
+    }
+    form.flatten()
+
+    const layer = await readPdfTextLayer(await doc.save(), OPTIONS)
+    const text = layer.pages[0] ?? ''
+    expect(text).not.toContain('12345.00')
+    expect(text).toContain('Pots:')
+    expect(text).toContain('12')
+    expect(text).toContain('34')
+    expect(text).toContain('5.00')
+    const lines = text.split('\n')
+    expect(lines.find((line) => line.includes('Pots:'))).toContain('12')
+    expect(lines.find((line) => line.includes('Plants:'))).toContain('34')
+    expect(lines.find((line) => line.includes('Price per pot:'))).toContain(
+      '5.00',
+    )
+  })
 })

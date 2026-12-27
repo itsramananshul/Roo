@@ -102,22 +102,42 @@ export async function readPdfTextLayer(
 }
 
 /**
- * Rebuilds a page's text from its text items. Wide horizontal gaps become tabs
- * so table columns (invoice line items) stay apart, and pdf.js's end-of-line
- * marks keep rows separate.
+ * Rebuilds a page's text from its text items. Items on the same baseline form
+ * a row, top to bottom; a wide horizontal gap becomes a tab so table columns
+ * stay apart, and pdf.js's end-of-line marks are replaced by positions.
  */
 export function layoutPdfItems(items: readonly StructuredTextItem[]): string {
+  const rows: Array<{
+    y: number
+    height: number
+    items: StructuredTextItem[]
+  }> = []
+  for (const item of items) {
+    if (!item.str.trim()) continue
+    const height = item.fontSize || item.height || 10
+    const row = rows.find(
+      (candidate) =>
+        Math.abs(candidate.y - item.y) <=
+        Math.max(2, Math.max(candidate.height, height) * 0.35),
+    )
+    if (row) {
+      row.items.push(item)
+      row.height = Math.max(row.height, height)
+    } else {
+      rows.push({ y: item.y, height, items: [item] })
+    }
+  }
+  return rows
+    .sort((a, b) => b.y - a.y)
+    .map((row) => layoutRow(row.items.sort((a, b) => a.x - b.x)))
+    .join('\n')
+}
+
+function layoutRow(items: readonly StructuredTextItem[]): string {
   let text = ''
   let previous: StructuredTextItem | undefined
   for (const item of items) {
-    if (!item.str.trim()) {
-      if (item.hasEOL) {
-        text += '\n'
-        previous = undefined
-      }
-      continue
-    }
-    if (previous && !text.endsWith('\n')) {
+    if (previous) {
       const gap = item.x - (previous.x + previous.width)
       const fontSize = previous.fontSize || previous.height || 10
       const charWidth =
@@ -127,12 +147,8 @@ export function layoutPdfItems(items: readonly StructuredTextItem[]): string {
     }
     text += item.str
     previous = item
-    if (item.hasEOL) {
-      text += '\n'
-      previous = undefined
-    }
   }
-  return text
+  return text.trimEnd()
 }
 
 async function findStampedScans(
