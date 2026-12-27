@@ -153,11 +153,19 @@ export class StorageStateStore {
   }
 
   private async read(id: string): Promise<StoredState> {
+    let state: StoredState & { url?: string }
     try {
-      return JSON.parse(await readFile(this.path(id), 'utf8')) as StoredState
+      state = JSON.parse(await readFile(this.path(id), 'utf8')) as StoredState
     } catch {
       throw new Error(`No saved session ${id}.`)
     }
+    if (state && typeof state === 'object' && Object.hasOwn(state, 'url')) {
+      delete state.url
+      await writePrivateFile(this.path(id), JSON.stringify(state)).catch(
+        () => {},
+      )
+    }
+    return state
   }
 
   async list(): Promise<StorageStateInfo[]> {

@@ -113,6 +113,7 @@ describe('StorageStateStore', () => {
     const record = JSON.parse(readFileSync(path, 'utf8'))
     writeFileSync(path, JSON.stringify({ ...record, url: secretUrl }))
     expect(JSON.stringify(await store.list())).not.toContain('FAKE-TOKEN')
+    expect(readFileSync(path, 'utf8')).not.toContain('FAKE-TOKEN')
     expect((await store.load(saved.id)).payload.url).toBe(secretUrl)
   })
 
