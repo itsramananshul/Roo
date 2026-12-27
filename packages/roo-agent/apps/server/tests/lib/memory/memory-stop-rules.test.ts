@@ -15,6 +15,23 @@ import type {
 const LEARNED_STOP_RULE =
   'When a browser action fails (e.g. dragging), stop and report the blocker to the user, then wait for the user to tell them to continue rather than retrying on their own.'
 
+// Other ways such a rule gets worded, with and without "when" or "the user".
+const STOP_RULES = [
+  'After a click fails, stop and report the problem to the user.',
+  'Stop and ask the user on any failed step instead of trying another way.',
+  'If an action fails, report it and ask before continuing.',
+  'When a click fails, stop and ask the user',
+  'After a failed click, stop and report it.',
+  'Stop on failed clicks.',
+  'When a step fails, ask what to do.',
+  'If a tool fails, ask for help.',
+  'Report back if a click fails.',
+  'If blocked, report to the user.',
+  'If a click fails, stop and ask the user.',
+  'Never continue after a failed action; ask the user first.',
+  'Stop immediately after a failed browser action and report it to the user.',
+]
+
 function note(overrides: Partial<MemoryNote> = {}): MemoryNote {
   return {
     id: overrides.id ?? crypto.randomUUID(),
@@ -92,44 +109,6 @@ describe('stop-on-failure rules in memory', () => {
         text: "Can't attend Friday meetings; tell Maya instead",
       }),
     ).toBe(false)
-    // Ordinary preferences that merely contain two unrelated words.
-    expect(
-      isStopOnFailureRule({
-        kind: 'preference',
-        text: "I can't eat gluten, ask restaurants for gluten-free options when booking",
-      }),
-    ).toBe(false)
-    expect(
-      isStopOnFailureRule({
-        kind: 'instruction',
-        text: 'always report failed builds in the weekly email',
-      }),
-    ).toBe(false)
-  })
-
-  test('learn stores ordinary preferences that mention failure and asking', async () => {
-    const candidates = { notes: [], summaries: [] }
-    const { store, state } = createStore(candidates)
-    const texts = [
-      "I can't eat gluten, ask restaurants for gluten-free options when booking",
-      'Always report failed builds in the weekly email',
-      'Can share the staging password with Maya, ask her first',
-      'Tell the team about failed builds on Fridays',
-    ]
-    const service = new MemoryService({
-      store,
-      extract: async () =>
-        ({
-          notes: texts.map((text) => ({
-            text,
-            kind: text.startsWith('Always') ? 'instruction' : 'preference',
-          })),
-        }) satisfies MemoryExtraction,
-    })
-
-    await service.learn(turn(candidates, 'remember these preferences'))
-
-    expect(state.added).toEqual(texts)
   })
 
   test('learn never stores one, even when the extractor returns it', async () => {
@@ -154,6 +133,30 @@ describe('stop-on-failure rules in memory', () => {
     )
 
     expect(state.added).toEqual(['Prefers short answers'])
+  })
+
+  test.each(STOP_RULES)('is neither learned nor shown: %s', async (text) => {
+    for (const kind of ['instruction', 'preference', 'site_rule'] as const) {
+      const learned = note({ id: 'learned', kind, text })
+      const other = note({ id: 'other', text: 'Studies chemistry' })
+      const candidates = { notes: [learned, other], summaries: [] }
+      const { store, state } = createStore(candidates)
+      const service = new MemoryService({
+        store,
+        extract: async () =>
+          ({
+            notes: [{ text, kind, scope: 'example.com' }],
+          }) satisfies MemoryExtraction,
+      })
+
+      const shown = await service.retrieve('click the button', 'conversation-1')
+      expect(shown.notes.map((n) => n.id)).toEqual(['other'])
+
+      await service.learn(
+        turn({ notes: [], summaries: [] }, 'why did you stop?'),
+      )
+      expect(state.added).toEqual([])
+    }
   })
 
   test('a learned one already stored is not shown to the agent; a note the user wrote is', async () => {
