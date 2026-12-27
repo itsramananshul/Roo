@@ -196,7 +196,10 @@ function formatLine(
   if (VALUE_ROLES.has(role)) {
     const value = strVal(node.value)
     if (value) {
-      line += `: ${JSON.stringify(isHiddenValue(value) ? HIDDEN_VALUE_TEXT : value)}`
+      const shown = isHiddenValue(value, Date.now(), role === 'textbox')
+        ? HIDDEN_VALUE_TEXT
+        : value
+      line += `: ${JSON.stringify(shown)}`
     }
   }
 
