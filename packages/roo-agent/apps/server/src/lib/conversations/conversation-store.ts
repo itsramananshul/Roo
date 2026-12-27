@@ -11,7 +11,7 @@ import {
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
-import { and, desc, eq, or, type SQL, sql } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
 import { partsOf } from '../../agent/message-validation'
 import {
@@ -30,9 +30,9 @@ import {
 import { logger } from '../logger'
 import {
   type ConversationSearchHit,
-  escapeLikePattern,
   extractMessageText,
   searchConversationMessages,
+  searchPrefilter,
   tokenizeSearchQuery,
   truncateText,
 } from './conversation-search'
@@ -191,25 +191,6 @@ const SUMMARY_COLUMNS = {
 const MAX_SNIPPET_CHARS = 200
 /** Chats read per query while searching, with a turn for other work after each. */
 const SEARCH_BATCH_ROWS = 16
-
-/** The LIKE-ready spellings of a lowercase term the pre-filter tries. */
-function likeSpellings(term: string): string[] {
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII range test
-  if (/^[\x00-\x7f]*$/.test(term)) {
-    const escaped = escapeLikePattern(term)
-    // Accented letters and the Turkish dotted I are not folded by SQLite LIKE.
-    const flexible = escaped.replace(/[a-z]/g, '_')
-    return flexible === escaped ? [escaped] : [escaped, flexible]
-  }
-  const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
-  const forms = new Set<string>()
-  // Stored JSON is not normalised, so try both Unicode forms.
-  for (const spelling of [term, capitalised, term.toUpperCase()]) {
-    forms.add(escapeLikePattern(spelling))
-    forms.add(escapeLikePattern(spelling.normalize('NFD')))
-  }
-  return [...forms]
-}
 
 export class DbConversationStore implements ConversationStore {
   private readonly injectedDb?: RooDatabase
@@ -404,16 +385,8 @@ export class DbConversationStore implements ConversationStore {
     const terms = tokenizeSearchQuery(query)
     if (terms.length === 0 || limit <= 0) return []
     // A coarse pre-filter over the stored JSON (it also matches keys and tool
-    // payloads); real matching happens on extracted message text below. It
-    // folds case for ASCII letters, so other letters also try their
-    // capitalised and upper-case spellings.
-    const filters: SQL[] = terms.flatMap((term) =>
-      likeSpellings(term).map(
-        (pattern) =>
-          sql`${conversations.messages} LIKE ${`%${pattern}%`} ESCAPE '\\'`,
-      ),
-    )
-    const prefilter = filters.length === 1 ? filters[0] : or(...filters)
+    // payloads); real matching happens on extracted message text below.
+    const mayMatch = searchPrefilter(terms)
     const hits: ConversationSearchHit[] = []
     let cursor = 0
     // Read a few chats at a time and let other work run between them, so a
@@ -438,15 +411,11 @@ export class DbConversationStore implements ConversationStore {
           lastMessagedAt: conversations.lastMessagedAt,
         })
         .from(conversations)
-        .where(
-          and(
-            sql`rowid >= ${first.rowid} AND rowid <= ${last.rowid}`,
-            prefilter,
-          ),
-        )
+        .where(sql`rowid >= ${first.rowid} AND rowid <= ${last.rowid}`)
         .orderBy(sql`rowid`)
         .all()
       for (const row of rows) {
+        if (!mayMatch.test(row.raw)) continue
         try {
           const { messages } = parseStoredMessages(row.raw)
           hits.push(

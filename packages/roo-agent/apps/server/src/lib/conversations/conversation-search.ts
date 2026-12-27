@@ -5,8 +5,8 @@
  *
  * Message-level search over stored conversations.
  *
- * The store pre-filters rows with LIKE over the raw JSON blob, which is cheap
- * but also matches JSON keys, tool payloads and base64 screenshots. This
+ * The store pre-filters rows with a pattern over the raw JSON text, which is
+ * cheap but also matches JSON keys, tool payloads and base64 screenshots. This
  * module does the real work on what a person actually reads: it extracts the
  * text parts of each message, scores them against the query, and cuts a
  * snippet around the match so the panel can jump straight to that message.
@@ -124,13 +124,15 @@ function foldWithPositions(original: string): {
   let index = 0
   while (index < original.length) {
     const codePoint = original.codePointAt(index) ?? 0
+    if (codePoint < 0x80) {
+      folded += original.charAt(index).toLowerCase()
+      positions.push(index)
+      index += 1
+      continue
+    }
     const char = String.fromCodePoint(codePoint)
     const next = index + char.length
-    const piece = char
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase()
-      .normalize('NFC')
+    const piece = foldText(char)
     for (let unit = 0; unit < piece.length; unit++) positions.push(index)
     folded += piece
     index = next
@@ -166,9 +168,65 @@ export function truncateText(text: string, maxUnits: number): string {
   return cut
 }
 
-/** Escapes LIKE wildcards for a pattern used with `ESCAPE '\'`. */
-export function escapeLikePattern(term: string): string {
-  return term.replace(/[\\%_]/g, (char) => `\\${char}`)
+/** What a character is compared as: `foldText`, and one form for all cases. */
+function foldChar(char: string): string {
+  const folded = foldText(char)
+  const upper = folded.toUpperCase()
+  return [...upper].length === 1 ? upper.toLowerCase() : folded
+}
+
+interface Spellings {
+  /** The non-ASCII characters compared as each character. */
+  of: Map<string, string>
+  /** Characters not compared as exactly one, such as combining accents. */
+  irregular: string
+}
+
+let spellings: Spellings | undefined
+
+/** Built once, in a few milliseconds, from the characters themselves. */
+function getSpellings(): Spellings {
+  if (spellings) return spellings
+  const of = new Map<string, string>()
+  let irregular = ''
+  // The ranges with letters that have cases or accents; not CJK or Hangul.
+  for (const [from, to] of [
+    [0x80, 0x33ff],
+    [0xa000, 0xabff],
+    [0xf900, 0xffff],
+  ]) {
+    for (let code = from; code <= to; code += 1) {
+      const char = String.fromCharCode(code)
+      const folded = foldChar(char)
+      if ([...folded].length !== 1) irregular += char
+      else if (folded !== char) of.set(folded, (of.get(folded) ?? '') + char)
+    }
+  }
+  spellings = { of, irregular }
+  return spellings
+}
+
+/**
+ * Tells from a chat's stored JSON whether it may hold one of the terms. It must
+ * let through every chat `searchConversationMessages` finds something in, so
+ * each letter stands for all its spellings: "e" also for "É". Text with
+ * combining accents is rare and always let through.
+ */
+export function searchPrefilter(terms: readonly string[]): RegExp {
+  const { of, irregular } = getSpellings()
+  const anySpelling = (char: string) => {
+    const folded = foldChar(char)
+    const upper = folded.toUpperCase()
+    const cases = [...upper].length === 1 ? upper : ''
+    return `[${escapeRegExp(char + folded + cases)}${of.get(folded) ?? ''}]`
+  }
+  const patterns = terms.flatMap((term) =>
+    // Stored text is not normalised, so a term is tried in both forms.
+    [...new Set([term, term.normalize('NFD')])].map((form) =>
+      [...form].map(anySpelling).join(''),
+    ),
+  )
+  return new RegExp([...patterns, `[${irregular}]`].join('|'), 'u')
 }
 
 /** The human-readable text of a message: its text parts, in order. */
