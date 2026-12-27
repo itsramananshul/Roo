@@ -108,8 +108,8 @@ const FILLER_WORDS = new Set([
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
   const tokens = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
-  const meaningful =
-    tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
+  const longTokens = tokens.filter((token) => token.length > 1)
+  const meaningful = longTokens.length > 0 ? longTokens : tokens
   const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
   // A query of only filler words still searches for what was typed.
   return [...new Set(useful.length > 0 ? useful : meaningful)].slice(

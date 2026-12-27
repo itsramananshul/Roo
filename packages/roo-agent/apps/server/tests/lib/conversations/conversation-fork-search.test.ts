@@ -597,6 +597,30 @@ describe('conversation search scoring', () => {
     expect(hits.map((hit) => hit.messageId)).toEqual(['m1', 'm3', 'm2'])
   })
 
+  test('keeps one-character words when a query has only those', () => {
+    expect(tokenizeSearchQuery('B C')).toEqual(['b', 'c'])
+    expect(tokenizeSearchQuery('猫 狗')).toEqual(['猫', '狗'])
+    for (const [text, query] of [
+      ['plan B or C', 'B C'],
+      ['我想要 猫 狗 图片', '猫 狗'],
+      ['compare C++ and C#', 'C++ C#'],
+    ]) {
+      const hits = searchConversationMessages(
+        [
+          {
+            id: 'c1',
+            updatedAt: 1,
+            lastMessagedAt: 1,
+            messages: [user('m1', text)],
+          },
+        ],
+        query,
+        10,
+      )
+      expect(hits.map((hit) => hit.messageId)).toEqual(['m1'])
+    }
+  })
+
   test('cuts a snippet around the match with highlight ranges', () => {
     const filler = 'lorem ipsum dolor sit amet '.repeat(20)
     const [hit] = searchConversationMessages(
