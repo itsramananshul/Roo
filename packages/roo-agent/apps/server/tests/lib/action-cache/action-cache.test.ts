@@ -502,6 +502,11 @@ describe('writing recorded steps', () => {
       // The steps before are gone, or are those of the edited playbook.
       await store.writeSteps('s', 'v', 5, press('Z'))
       expect(await keys()).toEqual(['A', 'X', 'Y'])
+      // A stale step is removed and the later steps close the gap.
+      await store.removeStep('s', 'v', 1)
+      expect(await keys()).toEqual(['A', 'Y'])
+      await store.removeStep('s', 'other-version', 0)
+      expect(await keys()).toEqual(['A', 'Y'])
       await store.replaceScope('s', 'v2', press('N'))
       await store.writeSteps('s', 'v', 0, press('Z'))
       expect(await keys('v2')).toEqual(['N'])
