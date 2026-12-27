@@ -18,7 +18,11 @@
 import { count, eq, sql } from 'drizzle-orm'
 import { getDb } from '../db'
 import { browsingMemorySettings, browsingPages } from '../db/schema'
-import { buildFtsQuery } from '../memory/memory-store'
+import {
+  buildFtsQuery,
+  buildSubstringTerms,
+  usesUnspacedScript,
+} from '../memory/memory-store'
 import {
   DEFAULT_EXCLUDED_DOMAINS,
   hostMatchesSuffix,
@@ -288,6 +292,60 @@ async function search(
   const siteFilter = site
     ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site}`})`
     : sql``
+  if (usesUnspacedScript(options.query)) {
+    const terms = buildSubstringTerms(options.query)
+    if (terms.length > 0) {
+      const conditions = terms.map((term) => {
+        const pattern = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+        return sql`(p.title LIKE ${pattern} ESCAPE '\\' OR p.url LIKE ${pattern} ESCAPE '\\' OR p.content LIKE ${pattern} ESCAPE '\\')`
+      })
+      const titleConditions = terms.map((term) => {
+        const pattern = `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+        return sql`p.title LIKE ${pattern} ESCAPE '\\'`
+      })
+      const rows = await getDb().all<SearchRow & { content?: string }>(sql`
+        SELECT
+          p.id AS id,
+          p.url AS url,
+          p.host AS host,
+          p.title AS title,
+          p.content AS content,
+          '' AS marked,
+          p.visited_at AS visitedAt,
+          p.visit_count AS visitCount
+        FROM browsing_pages p
+        WHERE p.visited_at >= ${since}
+          ${siteFilter}
+          AND (${sql.join(conditions, sql` OR `)})
+        ORDER BY (CASE WHEN (${sql.join(titleConditions, sql` OR `)}) THEN 1 ELSE 0 END) DESC,
+          p.visited_at DESC
+        LIMIT ${limit}
+      `)
+      const regex = new RegExp(
+        terms
+          .slice()
+          .sort((left, right) => right.length - left.length)
+          .map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+          .join('|'),
+        'giu',
+      )
+      return rows.map((row) => {
+        const { snippet, highlights } = parseMarkedSnippet(
+          markSnippetMatches(row.content ?? '', regex),
+        )
+        return {
+          id: row.id,
+          url: row.url,
+          host: row.host,
+          title: row.title,
+          snippet,
+          highlights,
+          visitedAt: row.visitedAt,
+          visitCount: row.visitCount,
+        }
+      })
+    }
+  }
   const match = buildFtsQuery(options.query)
 
   const rows = match
@@ -339,6 +397,27 @@ async function search(
       visitCount: row.visitCount,
     }
   })
+}
+
+/** Wraps substring matches in a short content window with snippet markers. */
+function markSnippetMatches(content: string, regex: RegExp): string {
+  regex.lastIndex = 0
+  const first = regex.exec(content)
+  if (!first) return content.slice(0, 240)
+  const anchor = first.index
+  const start = Math.max(0, anchor - 80)
+  const end = Math.min(content.length, start + 240)
+  const window = content.slice(start, end)
+  regex.lastIndex = 0
+  let marked = ''
+  let last = 0
+  for (const match of window.matchAll(regex)) {
+    const at = match.index ?? 0
+    marked += window.slice(last, at) + MATCH_OPEN + match[0] + MATCH_CLOSE
+    last = at + match[0].length
+  }
+  marked += window.slice(last)
+  return `${start > 0 ? '…' : ''}${marked}${end < content.length ? '…' : ''}`
 }
 
 async function countPages(): Promise<number> {
