@@ -308,16 +308,21 @@ export const emulate = defineTool({
     if (args.action === 'reset') {
       const keys = args.only ?? OVERRIDE_KEYS
       const cleared: string[] = []
+      const failed: string[] = []
       for (const key of keys) {
-        await clearOverride(session, key, overrides, realUserAgent)
-        cleared.push(key)
+        try {
+          await clearOverride(session, key, overrides, realUserAgent)
+          cleared.push(key)
+        } catch {
+          failed.push(key)
+        }
       }
       states.set(args.page, { sessionId, overrides })
       return report(
         args.page,
         overrides,
         cleared.map((k) => `reset ${k}`),
-        [],
+        failed.length > 0 ? [`Could not reset: ${failed.join(', ')}.`] : [],
       )
     }
 
@@ -556,6 +561,7 @@ export function validateSetArgs(args: {
   network?: string
   networkConditions?: unknown
   only?: unknown
+  userAgent?: string
 }): string | undefined {
   if (args.only) return '`only` applies to action=reset.'
   if (args.network && args.networkConditions) {
@@ -575,8 +581,14 @@ export function validateSetArgs(args: {
       return `invalid locale "${args.locale}"; use a BCP 47 tag like "fr-FR".`
     }
   }
-  for (const name of Object.keys(args.headers ?? {})) {
+  if (args.userAgent !== undefined && /[\r\n\0]/.test(args.userAgent)) {
+    return 'userAgent contains a line break or null character.'
+  }
+  for (const [name, value] of Object.entries(args.headers ?? {})) {
     if (!headerName.test(name)) return `invalid header name "${name}".`
+    if (/[\r\n\0]/.test(value)) {
+      return `the value of header ${name} contains a line break or null character.`
+    }
   }
   if (Object.keys(args.headers ?? {}).length > 50) {
     return 'at most 50 extra headers.'
