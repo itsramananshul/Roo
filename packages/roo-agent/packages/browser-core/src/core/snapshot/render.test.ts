@@ -304,4 +304,39 @@ describe('renderSnapshot', () => {
       ].join('\n'),
     )
   })
+
+  test('shows whether a toggle button is pressed', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '3', '4'] }),
+      ax('2', 'button', {
+        name: name('Mute'),
+        backendDOMNodeId: 211,
+        properties: [
+          { name: 'pressed', value: { type: 'boolean', value: true } },
+        ],
+      }),
+      ax('3', 'button', {
+        name: name('Bold'),
+        backendDOMNodeId: 212,
+        properties: [
+          { name: 'pressed', value: { type: 'boolean', value: false } },
+        ],
+      }),
+      ax('4', 'button', {
+        name: name('Some'),
+        backendDOMNodeId: 213,
+        properties: [
+          { name: 'pressed', value: { type: 'tristate', value: 'mixed' } },
+        ],
+      }),
+    ]
+    const out = renderSnapshot(nodes, { refs: new RefMap() })
+    expect(out.text).toBe(
+      [
+        '- button "Mute" [pressed] [ref=e1]',
+        '- button "Bold" [ref=e2]',
+        '- button "Some" [indeterminate] [ref=e3]',
+      ].join('\n'),
+    )
+  })
 })
