@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { screenshot, screenshotTiming } from './screenshot'
@@ -40,6 +41,54 @@ function fakeBrowser() {
   } as unknown as BrowserSession
   return { browser, captures }
 }
+
+describe('a screenshot while another picture is being taken', () => {
+  for (const [name, args] of [
+    ['the page', {}],
+    ['a region', { region: { x: 100, y: 50, width: 200, height: 100 } }],
+  ] as const) {
+    it(`measures ${name} once that picture is done`, async () => {
+      let measured = 0
+      const session = {
+        Page: {
+          getLayoutMetrics: async () => {
+            measured += 1
+            return {
+              cssLayoutViewport: {
+                pageX: 0,
+                pageY: 0,
+                clientWidth: 1000,
+                clientHeight: 800,
+              },
+            }
+          },
+        },
+      }
+      const browser = {
+        screenshot: fakeBrowser().browser.screenshot,
+        pages: {
+          getSession: async () => ({ session }),
+          getInfo: () => undefined,
+        },
+      } as unknown as BrowserSession
+      const other = Promise.withResolvers<void>()
+      const running = runExclusiveScreenshotCapture(
+        session as never,
+        () => other.promise,
+      )
+      const shot = executeTool(
+        screenshot,
+        { page: 1, ...args },
+        { session: browser },
+      )
+      await Bun.sleep(20)
+      expect(measured).toBe(0)
+      other.resolve()
+      await Promise.all([running, shot])
+      expect(measured).toBe(1)
+    })
+  }
+})
 
 describe('screenshot region zoom', () => {
   it('clips a viewport region in document coordinates at 2x by default', async () => {
