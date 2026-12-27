@@ -96,6 +96,24 @@ describe('memory store', () => {
     expect(await store.listNotes({ query: '!!!' })).toEqual([])
   })
 
+  test('searches note prefixes, names that are stop words, and a blank query', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: 'Will Smith is my manager' })
+    await store.addNote({ text: 'Uses JavaScript daily' })
+    await store.addNote({ text: 'Prefers aisle seats' })
+
+    const texts = async (query: string) =>
+      (await store.listNotes({ query })).map((note) => note.text)
+    expect(await texts('manag')).toContain('Will Smith is my manager')
+    expect(await texts('Java')).toContain('Uses JavaScript daily')
+    expect(await texts('JavaSc')).toContain('Uses JavaScript daily')
+    expect(await texts('Will')).toContain('Will Smith is my manager')
+    expect(await texts('Smith')).toContain('Will Smith is my manager')
+    expect(await texts('javascript')).toContain('Uses JavaScript daily')
+    expect(await texts('   ')).toHaveLength(3)
+    expect(await texts('')).toHaveLength(3)
+  })
+
   test('finds Hindi and Arabic words with combining marks', async () => {
     const store = useTempDb()
     await store.addNote({ text: 'मुझे हिन्दी में मौसम बताओ' })

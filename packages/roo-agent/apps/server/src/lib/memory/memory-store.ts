@@ -127,6 +127,8 @@ export interface ListNotesOptions {
   query?: string
   limit?: number
   kind?: MemoryNoteKind
+  /** Match the last word as a prefix; on for the search box, off for recall. */
+  prefix?: boolean
 }
 
 export interface MemoryStore {
@@ -256,17 +258,31 @@ const STOP_WORDS = new Set([
  * token makes FTS treat them as literals, and OR (not implicit AND) keeps a
  * note that matches one important word, which is what recall wants.
  */
-export function buildFtsQuery(text: string): string | null {
-  const tokens = text
+export function buildFtsQuery(
+  text: string,
+  options: { prefixLast?: boolean } = {},
+): string | null {
+  const raw = text
     .normalize('NFC')
     .toLowerCase()
     .normalize('NFC')
     .match(/[\p{L}\p{M}\p{N}]+/gu)
-    ?.filter((token) => token.length > 1 && !STOP_WORDS.has(token))
-  if (!tokens?.length) return null
+  if (!raw?.length) return null
+  const meaningful = raw.filter((token) => token.length > 1)
+  const useful = meaningful.filter((token) => !STOP_WORDS.has(token))
+  // A query of only short or filler words still searches for what was typed.
+  const tokens = useful.length > 0 ? useful : meaningful
+  if (!tokens.length) return null
 
   const unique = [...new Set(tokens)].slice(0, MAX_FTS_TERMS)
-  return unique.map((token) => `"${token.replaceAll('"', '""')}"`).join(' OR ')
+  return unique
+    .map((token, index) => {
+      const quoted = `"${token.replaceAll('"', '""')}"`
+      return options.prefixLast && index === unique.length - 1
+        ? `${quoted}*`
+        : quoted
+    })
+    .join(' OR ')
 }
 
 /**
@@ -382,13 +398,17 @@ async function listNotes(
   options: ListNotesOptions = {},
 ): Promise<MemoryNote[]> {
   const limit = options.limit ?? 200
-  if (options.query !== undefined) {
+  const query = options.query?.trim()
+  if (query) {
+    const match = buildFtsQuery(query, {
+      prefixLast: options.prefix !== false,
+    })
     // A search with no indexable terms matches nothing; falling back to the
     // unfiltered list would make a nonsense query look like "show everything".
-    if (!buildFtsQuery(options.query) && !cjkSubstrings(options.query).length) {
+    if (!match && !cjkSubstrings(query).length) {
       return []
     }
-    return await findNotes(options.query, limit, options.kind)
+    return await findNotes(query, limit, options.kind, match)
   }
 
   return await getDb()
@@ -403,10 +423,10 @@ async function findNotes(
   query: string,
   limit: number,
   kind?: MemoryNoteKind,
+  match = buildFtsQuery(query),
 ): Promise<MemoryNote[]> {
   const results: MemoryNote[] = []
   const seen = new Set<string>()
-  const match = buildFtsQuery(query)
   if (match) {
     const kindFilter = kind ? sql`AND n.kind = ${kind}` : sql``
     const rows = await getDb().all<MemoryNoteRow>(sql`
@@ -678,7 +698,11 @@ async function retrieve(
 
     // Over-fetch: site rules are filtered out below, and a page of them must
     // not crowd out the general notes this turn should see.
-    const matched = await listNotes({ query, limit: MAX_TURN_NOTES * 2 })
+    const matched = await listNotes({
+      query,
+      limit: MAX_TURN_NOTES * 2,
+      prefix: false,
+    })
     const seen = new Set(notes.map((note) => note.id))
     for (const note of matched) {
       if (notes.length >= MAX_TURN_NOTES) break
