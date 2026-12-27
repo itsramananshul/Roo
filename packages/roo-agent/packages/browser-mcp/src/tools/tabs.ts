@@ -5,6 +5,7 @@ import {
   tabOwnershipOf,
 } from '@roo/browser-core/core/tab-ownership'
 import { z } from 'zod/v4'
+import { removeLogpoint } from './console-logpoints'
 import { clearPageEmulation } from './emulate'
 import {
   defineTool,
@@ -12,6 +13,8 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
+import { clearRoutes } from './network-route'
+import { findPageMonitor } from './page-monitor'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -350,12 +353,19 @@ async function giveBack(
     )
   }
   const emulation = await clearPageEmulation(ctx.session, pageId)
+  const monitor = findPageMonitor(ctx.session, info.targetId)
+  const routes = monitor ? await clearRoutes(monitor) : 0
+  const logpoints = monitor
+    ? (await removeLogpoint(monitor, undefined)).length
+    : 0
   await releaseTabLive(ctx.session, pageId)
   const notes = [
     ...(emulation.cleared ? [' Its emulation was reset.'] : []),
     ...(emulation.failed.length > 0
       ? [` Could not reset: ${emulation.failed.join(', ')}.`]
       : []),
+    ...(routes > 0 ? [' Its routes were removed.'] : []),
+    ...(logpoints > 0 ? [' Its logpoints were removed.'] : []),
   ].join('')
   return textResult(
     mark === 'release'

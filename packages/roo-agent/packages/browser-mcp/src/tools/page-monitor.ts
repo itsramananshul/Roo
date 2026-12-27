@@ -205,6 +205,21 @@ async function evictOverflow(
   }
 }
 
+/**
+ * The live monitor for a page target if one exists. Never attaches: a page
+ * no tool observed has no state to clean up.
+ */
+export function findPageMonitor(
+  browser: BrowserSession,
+  targetId: string,
+): PageMonitor | undefined {
+  const protocol = browser.protocol as object | undefined
+  if (!protocol) return undefined
+  const monitor = registries.get(protocol)?.monitors.get(targetId)
+  if (!monitor || monitor.closed) return undefined
+  return monitor.epoch === browser.connectionEpoch() ? monitor : undefined
+}
+
 /** Attaches named state to a monitor, created on first access. */
 export function monitorState<T>(
   monitor: PageMonitor,

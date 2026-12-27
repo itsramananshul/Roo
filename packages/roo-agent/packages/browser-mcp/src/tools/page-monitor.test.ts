@@ -4,6 +4,7 @@ import { consoleTool } from './console'
 import { executeTool } from './framework'
 import { network } from './network'
 import { network_route } from './network-route'
+import { tabs } from './tabs'
 
 type Handler = (params: unknown, sessionId: string) => void
 
@@ -66,6 +67,7 @@ function fakePages() {
       }),
       getInfo: (pageId: number) => ({
         pageId,
+        targetId: `t${pageId}`,
         url: url(pageId),
         tabId: 100 + pageId,
       }),
@@ -136,5 +138,70 @@ describe('page monitor eviction', () => {
     expect(textOf(logpoints)).toContain('lp1')
     expect(fake.detached).not.toContain('m1')
     expect(fake.detached).toContain('m2')
+  })
+
+  it('clears routes and logpoints when a tab is given back', async () => {
+    const fake = fakePages()
+    const caller = {
+      id: 'conversation:x',
+      label: 'run x',
+      grantedTabIds: [101],
+    }
+    const ctx = { session: fake.session, caller }
+    await executeTool(
+      network_route,
+      { page: 1, action: 'add', urlPattern: '*/pay', effect: 'block' },
+      ctx,
+    )
+    await executeTool(
+      consoleTool,
+      {
+        page: 1,
+        action: 'logpoint',
+        file: 'app.js',
+        line: 1,
+        expression: '"LP"',
+      },
+      ctx,
+    )
+    expect(
+      fake.calls.some(
+        (c) => c.method === 'Fetch.enable' && c.sessionId === 'm1',
+      ),
+    ).toBe(true)
+    expect(
+      fake.calls.some(
+        (c) =>
+          c.method === 'Debugger.setBreakpointByUrl' && c.sessionId === 'm1',
+      ),
+    ).toBe(true)
+
+    const back = await executeTool(tabs, { action: 'handoff', page: 1 }, ctx)
+    expect(back.isError).toBeFalsy()
+    expect(textOf(back)).toContain('Its routes were removed.')
+    expect(textOf(back)).toContain('Its logpoints were removed.')
+    expect(
+      fake.calls.some(
+        (c) => c.method === 'Fetch.disable' && c.sessionId === 'm1',
+      ),
+    ).toBe(true)
+    expect(
+      fake.calls.some(
+        (c) => c.method === 'Debugger.removeBreakpoint' && c.sessionId === 'm1',
+      ),
+    ).toBe(true)
+    const reader = { session: fake.session }
+    const routes = await executeTool(
+      network_route,
+      { page: 1, action: 'list' },
+      reader,
+    )
+    expect(textOf(routes)).toContain('No routes on this page.')
+    const logpoints = await executeTool(
+      consoleTool,
+      { page: 1, action: 'logpoints' },
+      reader,
+    )
+    expect(textOf(logpoints)).not.toContain('lp1')
   })
 })
