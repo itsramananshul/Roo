@@ -1,21 +1,33 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { BROWSER_PREFS } from '@roo/shared/constants/browser-interface'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { LlmHubProvider } from '@/lib/llm-hub/storage'
 
 let stored: LlmHubProvider[] = []
+let selected = 1
 let readFails = false
 let writeSucceeds = true
 
 mock.module('@/lib/browser/adapter', () => ({
   getRooAdapter: () => ({
-    getPref: async () => {
+    getPref: async (name: string) => {
       if (readFails) throw new Error('unavailable')
-      return { value: stored }
+      return {
+        value:
+          name === BROWSER_PREFS.THIRD_PARTY_LLM_SELECTED_PROVIDER
+            ? selected
+            : stored,
+      }
     },
-    setPref: async (_name: string, value: LlmHubProvider[]) => {
-      if (writeSucceeds) stored = value
-      return writeSucceeds
+    setPref: async (name: string, value: LlmHubProvider[] | number) => {
+      if (!writeSucceeds) return false
+      if (name === BROWSER_PREFS.THIRD_PARTY_LLM_SELECTED_PROVIDER) {
+        selected = value as number
+      } else {
+        stored = value as LlmHubProvider[]
+      }
+      return true
     },
   }),
 }))
@@ -41,8 +53,25 @@ function hub() {
 
 beforeEach(() => {
   stored = [chatgpt, claude, gemini]
+  selected = 1
   readFails = false
   writeSucceeds = true
+})
+
+describe('keeping the selected chat on the same provider', () => {
+  it('lowers the saved position when a provider above it is removed', async () => {
+    const { deleteProvider } = hub()
+    await deleteProvider(chatgpt)
+    expect(stored).toEqual([claude, gemini])
+    expect(selected).toBe(0)
+  })
+
+  it('leaves the saved position when a provider below it is removed', async () => {
+    const { deleteProvider } = hub()
+    await deleteProvider(gemini)
+    expect(stored).toEqual([chatgpt, claude])
+    expect(selected).toBe(1)
+  })
 })
 
 // The list is a browser pref that another settings tab can change while this

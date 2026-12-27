@@ -23,6 +23,30 @@ export async function loadProviders(): Promise<LlmHubProvider[]> {
   }
 }
 
+/** The position the browser's chat panel has selected, when readable. */
+export async function loadSelectedProvider(): Promise<number | undefined> {
+  try {
+    const pref = await getRooAdapter().getPref(
+      BROWSER_PREFS.THIRD_PARTY_LLM_SELECTED_PROVIDER,
+    )
+    return typeof pref?.value === 'number' ? pref.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** Moves the browser's selected chat position, keeping the stored list. */
+export async function saveSelectedProvider(index: number): Promise<boolean> {
+  try {
+    return await getRooAdapter().setPref(
+      BROWSER_PREFS.THIRD_PARTY_LLM_SELECTED_PROVIDER,
+      index,
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
  * Applies a change to the stored list and returns the list as saved.
  *
