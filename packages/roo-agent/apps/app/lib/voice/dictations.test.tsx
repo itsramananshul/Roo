@@ -330,6 +330,18 @@ describe('a dictation that could not be transcribed', () => {
   })
 })
 
+describe('two dictations in a row', () => {
+  it('land in the order they were spoken', async () => {
+    const finish = byHand()
+    await dictate('first')
+    await dictate('second')
+    await finish.second?.()
+    expect(texts()).toEqual([])
+    await finish.first?.()
+    expect(texts()).toEqual(['first', 'second'])
+  })
+})
+
 describe('opening the history', () => {
   it('keeps the recording and its notice', async () => {
     failure = unreachable()
