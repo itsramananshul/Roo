@@ -9,6 +9,20 @@ describe('describeTool', () => {
     expect(describeTool('navigate', { action: 'back' }).verb).toBe('Went back')
   })
 
+  it('says when tabs were opened, closed or shown rather than only checked', () => {
+    const label = (args: Record<string, unknown>) => {
+      const { verb, detail } = describeTool('tabs', args)
+      return detail ? `${verb} ${detail}` : verb
+    }
+    expect(label({ action: 'close', page: 3 })).toBe('Closed a tab')
+    expect(label({ action: 'close', pages: [3, 4] })).toBe('Closed 2 tabs')
+    expect(label({ action: 'new', url: 'https://example.com' })).toBe(
+      'Opened a new tab on example.com',
+    )
+    expect(label({ action: 'show', page: 3 })).toBe('Showed you a tab')
+    expect(label({ action: 'list' })).toBe('Checked your tabs')
+  })
+
   it('describes page actions in plain words', () => {
     expect(describeTool('act', { kind: 'click', ref: 'e12' }).verb).toBe(
       'Clicked on the page',
