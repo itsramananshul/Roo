@@ -15,8 +15,13 @@ import type {
 } from '@/lib/default-browser/default-browser'
 import { useDefaultBrowser } from '@/modules/default-browser/default-browser.hooks'
 
-function describe(status: DefaultBrowserStatus | undefined): string {
-  if (!status) return 'Checking…'
+function describe(
+  status: DefaultBrowserStatus | undefined,
+  failed: boolean,
+): string {
+  if (!status) {
+    return failed ? 'Default browser status is unknown.' : 'Checking…'
+  }
   if (!status.supported) return status.reason ?? 'Not available here.'
   if (status.isDefault) return 'Roo is your default browser.'
   return status.currentBrowser
@@ -73,7 +78,7 @@ export const DefaultBrowserPage: FC = () => {
             Links open in
           </CardTitle>
           <CardDescription>
-            {isLoading ? 'Checking…' : describe(status)}
+            {isLoading ? 'Checking…' : describe(status, Boolean(error))}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

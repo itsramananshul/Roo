@@ -14,6 +14,8 @@ import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
  */
 const WATCH_MS = 2_000
 const WATCH_FOR_MS = 120_000
+/** How often to try again while the server cannot be reached. */
+const ERROR_RETRY_MS = 2_000
 
 export function useDefaultBrowser() {
   const { baseUrl, error: urlError } = useAgentServerUrl()
@@ -25,7 +27,9 @@ export function useDefaultBrowser() {
     enabled: Boolean(baseUrl),
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
-      if (watchingSince === null || query.state.data?.isDefault) return false
+      if (query.state.data?.isDefault) return false
+      if (query.state.status === 'error') return ERROR_RETRY_MS
+      if (watchingSince === null) return false
       return Date.now() - watchingSince < WATCH_FOR_MS ? WATCH_MS : false
     },
   })
