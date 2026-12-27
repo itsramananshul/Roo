@@ -171,6 +171,20 @@ async function viewportOf(session: ProtocolApi) {
   }
 }
 
+/**
+ * A screenshot drops a pinch zoom after it was taken; reset it before
+ * measuring the viewport, so the picture shows the page the click
+ * coordinates then match.
+ */
+async function resetPinchZoom(session: ProtocolApi): Promise<void> {
+  const metrics = await session.Page.getLayoutMetrics().catch(() => undefined)
+  const scale = metrics?.cssVisualViewport?.scale
+  if (typeof scale !== 'number' || Math.abs(scale - 1) <= 0.001) return
+  const emulation = (session as Partial<ProtocolApi>).Emulation
+  if (typeof emulation?.resetPageScaleFactor !== 'function') return
+  await emulation.resetPageScaleFactor().catch(() => {})
+}
+
 async function capture(
   session: ProtocolApi,
   clip: { x: number; y: number; width: number; height: number },
@@ -385,6 +399,7 @@ async function screenshot(
   state: PageState,
   page: number,
 ): Promise<ToolResult> {
+  await resetPinchZoom(session)
   const view = await viewportOf(session)
   const scale = screenshotScale(view)
   const data = await capture(
@@ -422,6 +437,7 @@ async function zoom(
   const height = to.y - from.y
   if (width < 1 || height < 1)
     return errorResult('computer zoom: the region is empty.')
+  await resetPinchZoom(session)
   const view = await viewportOf(session)
   const scale = Math.min(
     SCREENSHOT_LIMITS.MAX_ZOOM,
