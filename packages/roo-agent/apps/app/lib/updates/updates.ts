@@ -115,7 +115,35 @@ function versionOf(value: string | null | undefined): string | null {
   return text || null
 }
 
-/** Drops a notice for the version that is now installed. */
+function parseVersion(value: string): {
+  parts: number[]
+  prerelease: string | null
+} | null {
+  const match =
+    /^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value)
+  if (!match) return null
+  const parts = (match[1] as string).split('.').map(Number)
+  if (parts.some((part) => !Number.isSafeInteger(part))) return null
+  return { parts, prerelease: match[2] ?? null }
+}
+
+function compareVersions(a: string, b: string): number {
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  if (!left || !right) return a === b ? 0 : -1
+  const length = Math.max(left.parts.length, right.parts.length)
+  for (let index = 0; index < length; index += 1) {
+    const l = left.parts[index] ?? 0
+    const r = right.parts[index] ?? 0
+    if (l !== r) return l < r ? -1 : 1
+  }
+  if (left.prerelease === right.prerelease) return 0
+  if (left.prerelease === null) return 1
+  if (right.prerelease === null) return -1
+  return left.prerelease < right.prerelease ? -1 : 1
+}
+
+/** Drops a notice for the running version or an older one. */
 export function noticeForRunningVersion(
   notice: UpdateNotice | null,
   running: string | null | undefined,
@@ -123,7 +151,8 @@ export function noticeForRunningVersion(
   if (!notice) return null
   const latest = versionOf(notice.latest)
   const now = versionOf(running)
-  return latest && now && latest === now ? null : notice
+  if (!latest || !now) return notice
+  return compareVersions(now, latest) >= 0 ? null : notice
 }
 
 /**
