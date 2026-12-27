@@ -48,7 +48,6 @@ export const MessagePreviews: FC<{ message: UIMessage; text: string }> = ({
   message,
   text,
 }) => {
-  const baseUrl = useAgentBaseUrl()
   const fileTargets = findFilePartTargets(message)
   const textTargets =
     message.role === 'assistant' ? findTextPreviewTargets(text) : []
@@ -57,7 +56,11 @@ export const MessagePreviews: FC<{ message: UIMessage; text: string }> = ({
     MAX_PREVIEWS_PER_MESSAGE,
   )
   if (targets.length === 0) return null
+  return <MessagePreviewList targets={targets} />
+}
 
+const MessagePreviewList: FC<{ targets: PreviewTarget[] }> = ({ targets }) => {
+  const baseUrl = useAgentBaseUrl()
   return (
     <div className="flex w-full flex-col gap-2">
       {targets.map((target) => (
@@ -554,11 +557,9 @@ const LocalAwareImage: FC<ComponentProps<'img'> & { node?: unknown }> = ({
   )
 }
 
-const LocalFileAnchor: FC<ComponentProps<'span'> & { path: string }> = ({
-  path,
-  children,
-  ...props
-}) => {
+const LocalFileAnchor: FC<
+  Omit<ComponentProps<'span'>, 'ref'> & { path: string }
+> = ({ path, children, ...props }) => {
   const baseUrl = useAgentBaseUrl()
   const href = baseUrl ? rawFileUrl(baseUrl, path) : undefined
   const availability = useFileAvailability(href, !!href)

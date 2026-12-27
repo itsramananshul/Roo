@@ -28,6 +28,14 @@ mock.module('@/modules/chat/conversation-runs.hooks', () => ({
   useRunningConversations: () => ({ data: [] }),
 }))
 
+const BASE = 'http://127.0.0.1:9100'
+const realQueries = await import('@/modules/chat/chat-platform-queries')
+mock.module('@/modules/chat/chat-platform-queries', () => ({
+  ...realQueries,
+  useAgentBaseUrl: () => BASE,
+}))
+
+const { rawFileUrl } = await import('@/modules/chat/message-previews')
 const { RunResultDialog } = await import('./run-result-dialog')
 
 const NOTICE = 'Roo downloaded `setup.exe`'
@@ -72,6 +80,19 @@ it('puts no backticks around a file name', () => {
   // The typography style would draw them with ::before and ::after.
   expect(html).toContain('prose-code:before:content-none')
   expect(html).toContain('prose-code:after:content-none')
+})
+
+it('loads a picture in the result through the agent server', () => {
+  const html = show({
+    result: 'Saved:\n\n![chart](/Users/me/out/chart.png)',
+  })
+  expect(html).toContain(`src="${rawFileUrl(BASE, '/Users/me/out/chart.png')}"`)
+})
+
+it('shows a card for a PDF named in the result', () => {
+  const html = show({ result: 'The report is at /Users/me/out/report.pdf' })
+  expect(html).toContain('report.pdf')
+  expect(html).toContain('max-w-sm')
 })
 
 it('shows a waiting question together with what Roo told already', () => {
