@@ -100,7 +100,12 @@ export async function waitForLoad(
   try {
     for (;;) {
       if (dialogOpen) return { complete: false, ...state, dialog: true }
-      const read = await readLoadState(session, dialogOpened)
+      const read = await readBefore(
+        readLoadState(session, dialogOpened),
+        returnAt,
+        opts.signal,
+      )
+      if (read === 'return') return { complete: false, ...state }
       if (read === 'dialog') return { complete: false, ...state, dialog: true }
       if (read) state = read
       if (state.readyState === 'complete') return { complete: true, ...state }
@@ -132,6 +137,55 @@ async function readLoadState(
   } finally {
     reading.catch(() => {})
   }
+}
+
+/**
+ * Races a load-state read against the return point and Stop, so a renderer
+ * that is stuck in a script does not make the read wait out the CDP request
+ * timeout past the time the caller asked to get control back.
+ */
+function readBefore(
+  reading: Promise<{ readyState: string; url: string } | 'dialog' | undefined>,
+  returnAt: number,
+  signal?: AbortSignal,
+): Promise<
+  { readyState: string; url: string } | 'dialog' | undefined | 'return'
+> {
+  const wait = returnAt - Date.now()
+  if (wait <= 0) {
+    reading.catch(() => {})
+    return Promise.resolve('return')
+  }
+  return new Promise((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const onAbort = () => {
+      cleanup()
+      reject(abortError(signal))
+    }
+    const cleanup = () => {
+      if (timer) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
+    if (Number.isFinite(wait)) {
+      timer = setTimeout(() => {
+        cleanup()
+        resolve('return')
+      }, wait)
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+    if (signal?.aborted) onAbort()
+    else
+      reading.then(
+        (value) => {
+          cleanup()
+          resolve(value)
+        },
+        (error) => {
+          cleanup()
+          reject(error)
+        },
+      )
+  })
 }
 
 function isSessionGone(error: unknown): boolean {

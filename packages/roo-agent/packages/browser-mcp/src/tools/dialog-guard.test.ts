@@ -213,6 +213,12 @@ describe('executeTool returns when the page waits on a silent server', () => {
     expect(await heldByServer(true, true)).toContain('Repeat the call')
   })
 
+  it('does not advise reloading a page whose server never answered', async () => {
+    const shown = await heldByServer(true, true)
+    expect(shown).not.toContain('action="reload"')
+    expect(shown).toContain('close the tab')
+  })
+
   it('lets the call finish when the server answers in time, and leaves navigate alone', async () => {
     pageHoldGuard.navigationGraceMs = 100
     const browser = sessionWithDialogs()
@@ -283,6 +289,23 @@ describe('executeTool returns when the page main thread stays busy', () => {
     parkedWorkOf(browser.session).take(
       parkKey('page_work', 4, undefined, { page: 4 }),
     )
+  })
+
+  it('does not advise reloading a page stuck in a script', async () => {
+    pageHoldGuard.busyProbeAfterMs = 20
+    pageHoldGuard.busyGraceMs = 100
+    const browser = sessionWithDialogs()
+    busyPage(browser)
+    const shown = text(
+      await executeTool(
+        pageWorkTool({}),
+        { page: 4 },
+        { session: browser.session },
+      ),
+    )
+    expect(shown).toContain('page 4 has not responded')
+    expect(shown).not.toContain('action="reload"')
+    expect(shown).toContain('close the tab')
   })
 
   it('lets slow work finish on a page that keeps answering, and never probes for evaluate', async () => {
