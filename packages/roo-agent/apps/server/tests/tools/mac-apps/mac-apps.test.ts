@@ -1100,6 +1100,55 @@ describe('runMacApps refusals', () => {
     expect(act && act.mode === 'act' && 'title' in act.target).toBe(false)
   })
 
+  it('keeps the menu tree when a requested window title is not found', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'tree')
+        return {
+          app: {
+            pid: 101,
+            name: 'TextEdit',
+            bundleId: 'com.apple.TextEdit',
+          },
+          windows: ['Inbox', 'Draft'],
+          truncated: false,
+          menubar: {
+            role: 'AXMenuBar',
+            title: '',
+            x: 0,
+            y: 0,
+            w: 0,
+            h: 0,
+            path: [],
+            c: [
+              {
+                role: 'AXMenuBarItem',
+                title: 'File',
+                x: 0,
+                y: 0,
+                w: 40,
+                h: 33,
+              },
+            ],
+          },
+        }
+      return {}
+    })
+    const result = await runMacApps(
+      input({
+        action: 'tree',
+        app: 'TextEdit',
+        window: 'Drafts folder',
+        menus: true,
+      }),
+      ctxWith(fake.run),
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.text).toContain('Inbox')
+    expect(result.text).toContain('Menu bar')
+    expect(result.text).toContain('"File"')
+  })
+
   it('reports a stale ref instead of acting on something else', async () => {
     const fake = fakeRunner((req) => {
       if (req.mode === 'apps') return APPS
