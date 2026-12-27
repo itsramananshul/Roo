@@ -36,6 +36,16 @@ function toolKey(frameId: string, name: string): string {
   return `${frameId}\u0000${name}`
 }
 
+function forgetFrameTools(state: WebMcpState, frameId?: string): void {
+  if (frameId === undefined) {
+    state.tools.clear()
+    return
+  }
+  for (const [key, tool] of state.tools) {
+    if (tool.frameId === frameId) state.tools.delete(key)
+  }
+}
+
 function stateFor(monitor: PageMonitor): WebMcpState {
   return monitorState(monitor, 'webmcp', () => ({
     tools: new Map(),
@@ -68,6 +78,17 @@ async function enableWebMcp(
       if (resolve) resolve(event)
       else state.early.set(event.invocationId, event)
     })
+    // A document that goes away sends no toolsRemoved: forget its tools.
+    monitor.on('Page.frameNavigated', (params) => {
+      const frame = (params as { frame?: { id?: string; parentId?: string } })
+        .frame
+      if (!frame?.id) return
+      forgetFrameTools(state, frame.parentId ? frame.id : undefined)
+    })
+    monitor.on('Page.frameDetached', (params) => {
+      const frameId = (params as { frameId?: string }).frameId
+      if (frameId) forgetFrameTools(state, frameId)
+    })
     state.listening = true
   }
   try {
@@ -76,6 +97,9 @@ async function enableWebMcp(
       fresh = true
       await monitor.session.WebMCP.enable()
     })
+    await monitor
+      .enableOnce('Page', () => monitor.session.Page.enable())
+      .catch(() => {})
     if (fresh) await abortableDelay(TOOLS_SETTLE_MS, signal)
     return { state }
   } catch (error) {
