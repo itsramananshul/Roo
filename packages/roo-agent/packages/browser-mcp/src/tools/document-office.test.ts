@@ -104,6 +104,51 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps a one-line fenced code span as a paragraph and code run', async () => {
+    const markdown = '```npm install```\n\nNext paragraph\n\n# Heading'
+    expect(parseMarkdownBlocks(markdown)).toEqual([
+      { type: 'paragraph', text: '```npm install```' },
+      { type: 'paragraph', text: 'Next paragraph' },
+      { type: 'heading', level: 1, text: 'Heading' },
+    ])
+    expect(parseInline('```npm install```')).toEqual([
+      { text: 'npm install', code: true },
+    ])
+    const result = await executeTool(document_docx, { markdown }, { session })
+    expect(paragraphs(await documentXml(pathOf(result)))).toEqual([
+      'npm install',
+      'Next paragraph',
+      'Heading',
+    ])
+  })
+
+  it('keeps a list start number and does not let a year break a paragraph', () => {
+    expect(parseMarkdownBlocks('5. five\n6. six')).toEqual([
+      {
+        type: 'numbered',
+        start: 5,
+        items: [
+          { text: 'five', level: 0 },
+          { text: 'six', level: 0 },
+        ],
+      },
+    ])
+    expect(
+      parseMarkdownBlocks('The best year was\n2019. We sold a lot'),
+    ).toEqual([
+      { type: 'paragraph', text: 'The best year was 2019. We sold a lot' },
+    ])
+  })
+
+  it('keeps a heading ending in a hash sign but drops spaced closing hashes', () => {
+    expect(parseMarkdownBlocks('## Learn C#')).toEqual([
+      { type: 'heading', level: 2, text: 'Learn C#' },
+    ])
+    expect(parseMarkdownBlocks('# Title ###')).toEqual([
+      { type: 'heading', level: 1, text: 'Title' },
+    ])
+  })
+
   it('keeps bullets nested in a numbered list, and the numbering going', () => {
     expect(
       parseMarkdownBlocks('1. one\n    - detail\n\n2. two\n   goes on'),
