@@ -261,7 +261,11 @@ function fromApiCallError(
 
   // Network failures carry no status, and some providers report a context or
   // content refusal as a plain 400: the wording and codes say what it is.
-  const matched = fromMessage(errorMatchText(error), ctx)
+  const matched = fromMessage(
+    errorMatchText(error),
+    ctx,
+    error.statusCode === undefined,
+  )
   if (matched) {
     return {
       ...matched,
@@ -298,10 +302,14 @@ const CONNECTION_FAILED_TEXT =
   /failed to fetch|fetch failed|cannot connect to api|unable to connect|is the computer able to access the url|econnrefused|econnreset|enotfound|eai_again|getaddrinfo|etimedout|epipe|socket hang up|socket connection was closed|other side closed|network error|ehostunreach|enetunreach/i
 
 /** Last-resort rungs for errors that carry no structured evidence at all. */
-function fromMessage(message: string, ctx: ChatErrorContext): ChatError | null {
+function fromMessage(
+  message: string,
+  ctx: ChatErrorContext,
+  allowConnection = true,
+): ChatError | null {
   const lower = message.toLowerCase()
 
-  if (CONNECTION_FAILED_TEXT.test(lower)) {
+  if (allowConnection && CONNECTION_FAILED_TEXT.test(lower)) {
     return connectionFailed(ctx, toDetails(message))
   }
 
