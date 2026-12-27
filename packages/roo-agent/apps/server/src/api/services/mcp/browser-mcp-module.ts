@@ -349,23 +349,22 @@ export class BrowserMcpModule {
       },
     })
 
-    this.deps.klavis?.registerMcpTools(
-      server,
-      { selectedServerNames },
-      {
-        // Managed connectors bypass the browser executor, so repeat the two
-        // endpoint-wide guards at that protocol seam.
-        authorizeCall: () => {
-          if (lease && !this.runFor(lease)) {
-            return 'MCP tools require an active conversation run.'
-          }
-          if (readOnly) {
-            return 'Managed connector tools are unavailable in read-only mode.'
-          }
-          return undefined
+    if (!readOnly) {
+      this.deps.klavis?.registerMcpTools(
+        server,
+        { selectedServerNames },
+        {
+          // Managed connectors bypass the browser executor, so repeat the two
+          // endpoint-wide guards at that protocol seam.
+          authorizeCall: () => {
+            if (lease && !this.runFor(lease)) {
+              return 'MCP tools require an active conversation run.'
+            }
+            return undefined
+          },
         },
-      },
-    )
+      )
+    }
     return server
   }
 
