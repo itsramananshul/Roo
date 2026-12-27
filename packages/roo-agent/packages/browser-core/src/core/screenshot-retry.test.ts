@@ -66,6 +66,20 @@ describe('a screenshot capture left waiting by navigation', () => {
     expect(calls).toBe(2)
   })
 
+  it('fails at once when both captures reject', async () => {
+    screenshotCaptureTiming.attemptMs = 30
+    let calls = 0
+    const started = Date.now()
+    await expect(
+      captureWith(() => {
+        calls += 1
+        return Promise.reject(new Error('old page gone'))
+      }),
+    ).rejects.toThrow('old page gone')
+    expect(calls).toBe(2)
+    expect(Date.now() - started).toBeLessThan(500)
+  })
+
   it('gives up after the retry and releases the capture queue', async () => {
     screenshotCaptureTiming.attemptMs = 30
     let calls = 0
