@@ -231,19 +231,24 @@ export const Chat = () => {
       return
     }
 
-    const clearDraft = () => {
-      setInput((draft) => draftAfterSend(draft, customMessageText))
-      setAttachedTabs([])
-      replacePendingAttachments([])
+    const clearSent = () => {
+      setAttachedTabs((prev) =>
+        prev.filter((tab) => !attachedTabs.some((sent) => sent.id === tab.id)),
+      )
+      replacePendingAttachments(
+        pendingAttachmentsRef.current.filter(
+          (entry) => !staged.some((sent) => sent.id === entry.id),
+        ),
+      )
     }
 
     // The goal must exist on the server before the turn that starts it. The
-    // draft goes first: whatever is typed until then is the next message, and
-    // a screen left now must not bring this one back. With nothing connected
-    // the send below is refused, and the draft stays.
+    // text goes first: whatever is typed until then is the next message, and
+    // a screen left now must not bring this one back. The tabs and files stay
+    // until the send is accepted, so a refusal does not cost them.
     const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
     if (startsGoal) {
-      clearDraft()
+      setInput((draft) => draftAfterSend(draft, customMessageText))
       await saveGoal(goal)
     }
 
@@ -266,7 +271,12 @@ export const Chat = () => {
     // Keep the draft when the send did not happen. Clearing unconditionally
     // threw away what the user typed whenever sendMessage refused, which is
     // every send made with nothing connected.
-    if (sent && !startsGoal) clearDraft()
+    if (sent) {
+      if (!startsGoal) {
+        setInput((draft) => draftAfterSend(draft, customMessageText))
+      }
+      clearSent()
+    }
     if (!sent && startsGoal) setInput((typed) => typed || input)
   }
 
