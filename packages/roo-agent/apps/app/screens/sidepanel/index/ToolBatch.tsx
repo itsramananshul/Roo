@@ -68,9 +68,12 @@ export const ToolBatch: FC<ToolBatchProps> = ({
   isLastMessage,
   isStreaming,
 }) => {
-  const shouldBeOpen = isLastMessage && isLastBatch && isStreaming
-  // Only the newest batch of a turn that is still streaming can be running.
+  const turnStreaming = isLastMessage && isStreaming
+  const shouldBeOpen = turnStreaming && isLastBatch
+  // Parallel calls can still be running in an older batch of the same turn.
   const isLive = shouldBeOpen
+  const hasRunningTool =
+    turnStreaming && tools.some((tool) => isToolUnfinished(tool.state))
   const [isOpen, setIsOpen] = useState(shouldBeOpen)
   const [hasUserInteracted, setHasUserInteracted] = useState(false)
 
@@ -120,6 +123,11 @@ export const ToolBatch: FC<ToolBatchProps> = ({
         <CollapsibleTrigger className="flex cursor-pointer items-center gap-1.5 px-1.5 py-0.5 text-muted-foreground text-xs hover:text-foreground">
           {completedCount === tools.length ? (
             <Check className="h-3.5 w-3.5 text-green-500" />
+          ) : hasRunningTool ? (
+            <Loader2
+              className="h-3.5 w-3.5 animate-spin text-[var(--accent-orange)]"
+              aria-label="Running"
+            />
           ) : (
             <CircleStop className="h-3.5 w-3.5" />
           )}
@@ -137,7 +145,7 @@ export const ToolBatch: FC<ToolBatchProps> = ({
           {tools.map((tool) => {
             const label = describeTool(tool.toolName, tool.input)
             const Icon = TOOL_ICONS[label.icon]
-            const stopped = isToolStopped(tool, isLive)
+            const stopped = isToolStopped(tool, turnStreaming)
             const running = !stopped && isToolInProgress(tool.state)
             // A coding agent's step stays in `input-streaming` while it runs.
             const unfinished = !stopped && isToolUnfinished(tool.state)
@@ -201,10 +209,10 @@ const isToolUnfinished = (state: ToolInvocationState) =>
  * longer streaming (the live stream ended before that record arrived, or an
  * older history) has stopped as well, and must not spin forever.
  */
-const isToolStopped = (tool: ToolInvocationInfo, isLive: boolean) =>
+const isToolStopped = (tool: ToolInvocationInfo, turnStreaming: boolean) =>
   (tool.state === 'output-error' &&
     tool.errorText === STOPPED_TOOL_ERROR_TEXT) ||
-  (!isLive && isToolUnfinished(tool.state))
+  (!turnStreaming && isToolUnfinished(tool.state))
 
 const ToolStatusIcon: FC<{ state: ToolInvocationState; stopped: boolean }> = ({
   state,
