@@ -352,6 +352,66 @@ describe('DOM info', () => {
     expect(info.rowText(60)).toBe('Green bowl')
     expect(info.attributes.get(30)).toEqual({ testId: 'wishlist-open' })
   })
+
+  it('keeps row text near the top of a very long page', async () => {
+    const rows = Array.from({ length: 6000 }, (_, index) => {
+      const base = 1000 + index * 10
+      return {
+        backendNodeId: base,
+        nodeName: 'TR',
+        children: [
+          {
+            backendNodeId: base + 1,
+            nodeName: 'TD',
+            children: [
+              {
+                backendNodeId: base + 2,
+                nodeType: 3,
+                nodeValue: `Order number ${index + 1} `,
+              },
+            ],
+          },
+          {
+            backendNodeId: base + 3,
+            nodeName: 'TD',
+            children: [
+              {
+                backendNodeId: base + 4,
+                nodeName: 'BUTTON',
+                children: [
+                  { backendNodeId: base + 5, nodeType: 3, nodeValue: 'Remove' },
+                ],
+              },
+            ],
+          },
+          {
+            backendNodeId: base + 6,
+            nodeName: 'TD',
+            children: [
+              {
+                backendNodeId: base + 7,
+                nodeName: 'A',
+                children: [
+                  { backendNodeId: base + 8, nodeType: 3, nodeValue: 'Open' },
+                ],
+              },
+            ],
+          },
+        ],
+      }
+    })
+    const session = {
+      DOM: {
+        getDocument: async () => ({
+          root: { backendNodeId: 1, nodeName: '#document', children: rows },
+        }),
+      },
+    }
+    const info = await collectDomInfo(
+      session as unknown as Parameters<typeof collectDomInfo>[0],
+    )
+    expect(info.rowText(1000 + 76 * 10 + 4)).toContain('Order number 77')
+  })
 })
 
 describe('find tool', () => {

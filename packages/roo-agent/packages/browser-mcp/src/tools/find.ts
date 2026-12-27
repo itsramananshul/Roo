@@ -15,7 +15,7 @@ import { wrapUntrusted } from './trust-boundary'
 const DEFAULT_LIMIT = 5
 const MAX_LIMIT = 25
 /** Safety bound on the DOM walk used for attribute matching. */
-const MAX_DOM_NODES = 50_000
+const MAX_DOM_NODES = 100_000
 
 interface DomNode {
   backendNodeId?: number
@@ -226,13 +226,14 @@ export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
         if (attrs) attributes.set(id, attrs)
       }
     }
-    for (const child of node.children ?? [])
-      stack.push({ node: child, parent: id })
-    for (const shadow of node.shadowRoots ?? []) {
-      stack.push({ node: shadow, parent: id })
-    }
-    if (node.contentDocument) {
-      stack.push({ node: node.contentDocument, parent: id })
+    const inner = [
+      ...(node.children ?? []),
+      ...(node.shadowRoots ?? []),
+      ...(node.contentDocument ? [node.contentDocument] : []),
+    ]
+    for (let i = inner.length - 1; i >= 0; i--) {
+      const child = inner[i] as DomNode
+      if (child.nodeType !== 3) stack.push({ node: child, parent: id })
     }
   }
   return {
