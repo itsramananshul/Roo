@@ -191,7 +191,7 @@ function searchableMessageText(message: UIMessage): string {
   ) {
     const request = metadata.request
     return typeof request === 'string'
-      ? request.replace(/\s+/g, ' ').trim()
+      ? request.replace(/\s+/g, ' ').trim().normalize('NFC')
       : ''
   }
   return extractMessageText(message)
@@ -358,9 +358,12 @@ function findAnchor(
 }
 
 function conversationTitle(messages: readonly UIMessage[]): string | undefined {
-  const first = messages.find((message) => message.role === 'user')
-  const text = first ? searchableMessageText(first) : ''
-  return text ? text.slice(0, MAX_TITLE_CHARS) : undefined
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const text = searchableMessageText(message)
+    if (text) return text.slice(0, MAX_TITLE_CHARS)
+  }
+  return undefined
 }
 
 function countMatches(text: string, pattern: RegExp): number {
