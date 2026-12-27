@@ -516,12 +516,29 @@ export const ConversationInput: FC<ConversationInputProps> = ({
 
     const maxHeight = isConversation ? 176 : 168
     const collapsedHeight = isConversation ? 56 : 72
-    element.style.height = '0px'
-    const nextHeight = Math.min(element.scrollHeight, maxHeight)
-    element.style.height = `${nextHeight}px`
-    element.style.overflowY =
-      element.scrollHeight > maxHeight ? 'auto' : 'hidden'
-    setIsExpandedDraft(nextHeight > collapsedHeight)
+    const measure = () => {
+      element.style.height = '0px'
+      const nextHeight = Math.min(element.scrollHeight, maxHeight)
+      element.style.height = `${nextHeight}px`
+      element.style.overflowY =
+        element.scrollHeight > maxHeight ? 'auto' : 'hidden'
+      setIsExpandedDraft(nextHeight > collapsedHeight)
+    }
+    measure()
+
+    let lastWidth = element.clientWidth
+    const onWidthChange = () => {
+      if (element.clientWidth === lastWidth) return
+      lastWidth = element.clientWidth
+      measure()
+    }
+    if (typeof ResizeObserver !== 'undefined') {
+      const observer = new ResizeObserver(onWidthChange)
+      observer.observe(element)
+      return () => observer.disconnect()
+    }
+    window.addEventListener('resize', onWidthChange)
+    return () => window.removeEventListener('resize', onWidthChange)
   })
 
   useEffect(() => {
