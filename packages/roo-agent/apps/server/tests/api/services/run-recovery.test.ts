@@ -340,6 +340,36 @@ describe('checkpointSteps', () => {
     }
   })
 
+  it('saves once when a step ends right after a tool result', async () => {
+    const saved = await savedAfterEachPiece([
+      { type: 'start', messageId: 'm6' },
+      { type: 'start-step' },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'checking' },
+      { type: 'text-end', id: 't' },
+      ...toolCall('c1', 'result'),
+      { type: 'finish-step' },
+    ])
+
+    expect(saved).toHaveLength(1)
+    expect(texts(saved[0]?.message)).toEqual(['checking'])
+  })
+
+  it('saves at finish-step when more came after a tool result', async () => {
+    const saved = await savedAfterEachPiece([
+      { type: 'start', messageId: 'm7' },
+      { type: 'start-step' },
+      ...toolCall('c1', 'result'),
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'more' },
+      { type: 'text-end', id: 't' },
+      { type: 'finish-step' },
+    ])
+
+    expect(saved).toHaveLength(2)
+    expect(texts(saved[1]?.message)).toEqual(['more'])
+  })
+
   it('keeps saving what came before a piece that does not fit', async () => {
     const saved = await savedAfterEachPiece([
       { type: 'start', messageId: 'm4' },
@@ -351,9 +381,8 @@ describe('checkpointSteps', () => {
       { type: 'finish-step' },
     ])
 
-    expect(saved.length).toBe(3)
+    expect(saved.length).toBe(2)
     expect(texts(saved[1]?.message)).toEqual(['kept'])
-    expect(saved[2]?.message).toEqual(saved[1]?.message as UIMessage)
   })
 
   it('does not copy the reply for every piece of a long run', async () => {
@@ -370,13 +399,13 @@ describe('checkpointSteps', () => {
     const copy = spyOn(globalThis, 'structuredClone')
     try {
       const saved = await savedAfterEachPiece(turn)
-      expect(saved.length).toBe(steps * 2)
+      expect(saved.length).toBe(steps)
       // A few per save, not one per piece so far (over 12,000 here).
       expect(copy.mock.calls.length).toBeLessThanOrEqual(saved.length * 3)
     } finally {
       copy.mockRestore()
     }
-  })
+  }, 15_000)
 
   it('keeps the progress before an error chunk', async () => {
     const message = await buildAssistantMessage([

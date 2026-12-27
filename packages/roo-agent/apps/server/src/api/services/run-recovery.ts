@@ -476,12 +476,15 @@ export function checkpointSteps(
   const reply = trackAssistantMessage()
   let scheduled = false
   let chain: Promise<void> = Promise.resolve()
+  let version = 0
+  let savedVersion = 0
   const schedule = () => {
     if (scheduled) return
     scheduled = true
     chain = chain
       .then(async () => {
         scheduled = false
+        savedVersion = version
         const assistant = await reply.snapshot()
         if (assistant) await checkpoint(assistant)
       })
@@ -495,7 +498,14 @@ export function checkpointSteps(
       transform(chunk, controller) {
         reply.push(chunk)
         controller.enqueue(chunk)
-        if (CHECKPOINT_CHUNKS.has(chunk.type)) schedule()
+        // Step markers carry nothing; a step that ends right after its last
+        // tool result would save the same reply (and rewrite the chat) twice.
+        if (chunk.type !== 'start-step' && chunk.type !== 'finish-step') {
+          version += 1
+        }
+        if (CHECKPOINT_CHUNKS.has(chunk.type) && version !== savedVersion) {
+          schedule()
+        }
       },
     }),
   )
