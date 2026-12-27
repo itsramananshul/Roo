@@ -127,6 +127,63 @@ describe('KlavisService', () => {
     expect(connects).toBe(1)
   })
 
+  it('starts a new attempt after an outage from the next build, check or tool list', async () => {
+    let down = true
+    let connects = 0
+    const client = new StubKlavisClient()
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      client: asClient(client),
+      retryDelaysMs: [],
+      connect: async () => {
+        connects++
+        if (down) throw new Error('outage')
+        return createHandle()
+      },
+    })
+    const makeUnavailable = async () => {
+      if (service.getProxyStatus().state !== 'stopped') await service.stop()
+      down = true
+      service.activate()
+      await nextTick()
+      expect(service.getProxyStatus().state).toBe('unavailable')
+    }
+
+    service.activate()
+    await nextTick()
+    expect(service.getProxyStatus().state).toBe('unavailable')
+
+    down = false
+    expect(service.buildAiSdkToolSet().gmail_search).toBeUndefined()
+    await nextTick()
+    expect(service.getProxyStatus().state).toBe('ready')
+    expect(service.buildAiSdkToolSet().gmail_search).toBeDefined()
+
+    await makeUnavailable()
+    connects = 0
+    down = false
+    await service.getUserIntegrations()
+    await nextTick()
+    expect(connects).toBe(1)
+    expect(service.getProxyStatus().state).toBe('ready')
+
+    await makeUnavailable()
+    connects = 0
+    down = false
+    const registered: string[] = []
+    const server = {
+      registerTool: (name: string) => {
+        registered.push(name)
+      },
+    } as never
+    service.registerMcpTools(server)
+    await nextTick()
+    expect(connects).toBe(1)
+    expect(service.getProxyStatus().state).toBe('ready')
+    service.registerMcpTools(server)
+    expect(registered).toContain('gmail_search')
+  })
+
   it('tells listeners when the MCP tool catalogue changes', async () => {
     const service = new KlavisService({
       rooId: 'roo-1',

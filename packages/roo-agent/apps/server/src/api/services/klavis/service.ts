@@ -306,7 +306,17 @@ export class KlavisService {
       ),
       ...now.filter((name) => !before.includes(name)),
     ])
+    // A good answer means the service is back after a failed connection.
+    this.restartIfUnavailable()
     return integrations
+  }
+
+  /**
+   * Starts another connection attempt after an outage stopped retrying, so
+   * the next MCP list, chat build or app check brings the tools back.
+   */
+  private restartIfUnavailable(): void {
+    if (this.active && this.status.state === 'unavailable') this.start()
   }
 
   async getConnectorInventory(
@@ -376,10 +386,12 @@ export class KlavisService {
 
   /** Empty until built-in apps are in use, so listing tools never calls out. */
   buildAiSdkToolSet(scope: ConnectorToolScope = {}): ToolSet {
-    if (!this.isConfigured() || !this.active) {
-      return {}
-    }
-    return buildKlavisToolSet(this.toolAdapterDeps(scope))
+    const toolSet =
+      !this.isConfigured() || !this.active
+        ? {}
+        : buildKlavisToolSet(this.toolAdapterDeps(scope))
+    this.restartIfUnavailable()
+    return toolSet
   }
 
   registerMcpTools(
@@ -401,6 +413,7 @@ export class KlavisService {
       sessionToolCount: this.session?.tools.length ?? 0,
     })
     registerKlavisTools(server, this.toolAdapterDeps(scope), options)
+    this.restartIfUnavailable()
   }
 
   private async attemptConnect(
