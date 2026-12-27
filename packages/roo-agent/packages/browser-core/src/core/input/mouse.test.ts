@@ -52,6 +52,16 @@ describe('dispatchClick', () => {
     ])
     expect(events.filter((e) => e.type === 'mouseMoved')).toHaveLength(1)
   })
+
+  it('clamps a large click count so one click cannot hang', async () => {
+    const events: MouseEvent[] = []
+    await dispatchClick(fakeSession(events), 10, 20, 'left', 100, 0)
+    expect(
+      events
+        .filter((e) => e.type === 'mousePressed' || e.type === 'mouseReleased')
+        .map((e) => e.clickCount),
+    ).toEqual([1, 1, 2, 2, 3, 3])
+  })
 })
 
 describe('dispatchDrag', () => {

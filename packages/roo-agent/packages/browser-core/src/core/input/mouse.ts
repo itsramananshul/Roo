@@ -22,7 +22,9 @@ export async function dispatchClick(
   await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
   // A real double or triple click is a press for each count: pages that count
   // presses themselves never see a single press marked 2 as a double click.
-  for (let count = 1; count <= Math.max(1, clickCount); count++) {
+  // More than three would be only repeated round-trips and no gesture.
+  const clicks = Math.min(3, Math.max(1, Math.floor(clickCount) || 1))
+  for (let count = 1; count <= clicks; count++) {
     await session.Input.dispatchMouseEvent({
       type: 'mousePressed',
       x,

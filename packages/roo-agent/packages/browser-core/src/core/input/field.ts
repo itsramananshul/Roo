@@ -80,21 +80,26 @@ const READ_FIELD_FN = `function(){
     return null;
   }
   function codeEditorField(el){
-    var cm5=el.closest?el.closest('.CodeMirror'):null;
-    if(cm5&&cm5.CodeMirror&&typeof cm5.CodeMirror.getValue==='function'){
-      var five=cm5.CodeMirror.getValue()||'';
-      return {kind:'textarea',text:five,length:five.length,secret:false};
+    var cm5=el.closest?el.closest('.CodeMirror textarea'):null;
+    if(cm5){
+      var wrapper=cm5.closest('.CodeMirror');
+      if(wrapper&&wrapper.CodeMirror&&typeof wrapper.CodeMirror.getValue==='function'){
+        var five=wrapper.CodeMirror.getValue()||'';
+        return {kind:'textarea',text:five,length:five.length,secret:false};
+      }
     }
-    var cm6=el.closest?el.closest('.cm-editor'):null;
+    var cm6=el.closest?el.closest('.cm-content'):null;
     if(cm6){
-      var six=codeView(cm6);
+      var editor=cm6.closest('.cm-editor');
+      var six=editor?codeView(editor):null;
       if(six!=null)return {kind:'contenteditable',text:six,length:six.length,secret:false};
     }
-    var monaco=el.closest?el.closest('.monaco-editor'):null;
-    if(monaco){
-      var full=monacoText(monaco);
+    var monacoInput=el.closest?el.closest('.monaco-editor .inputarea,.monaco-editor .native-edit-context'):null;
+    if(monacoInput){
+      var monaco=monacoInput.closest('.monaco-editor');
+      var full=monaco?monacoText(monaco):null;
       if(full!=null)return {kind:'contenteditable',text:full,length:full.length,secret:false};
-      var lines=monaco.querySelector?monaco.querySelector('.view-lines'):null;
+      var lines=monaco&&monaco.querySelector?monaco.querySelector('.view-lines'):null;
       var visible=lines?String(lines.innerText||lines.textContent||'').replace(/\\u00a0/g,' '):'';
       return {kind:'contenteditable',text:visible,length:visible.length,secret:false,partial:true};
     }
