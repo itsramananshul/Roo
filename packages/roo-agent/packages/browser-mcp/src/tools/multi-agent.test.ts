@@ -335,6 +335,27 @@ describe('the current page with several agents', () => {
       page: { pageId: elsewhere },
     })
   })
+
+  it('answers tabs active with its own open page after its newest tab was closed elsewhere', async () => {
+    const browser = createMultiAgentBrowser()
+    const bank = browser.openUserTab('https://bank.example')
+    const run = agent('worker')
+    const work = await openOwn(browser, run, 'https://work.example')
+    await Bun.sleep(2)
+    const article = await openOwn(browser, run, 'https://article.example')
+    // A read in a hidden tab closes it without forgetting its claim.
+    await browser.session.pages.close(article)
+    await browser.session.pages.activate(bank)
+    const active = await executeTool(
+      tabs,
+      { action: 'active' },
+      { session: browser.session, caller: run },
+    )
+    expect(active.structuredContent).toMatchObject({
+      page: { pageId: work },
+      source: 'recent',
+    })
+  })
 })
 
 describe("tools that cannot drive another agent's tab through `page`", () => {
