@@ -34,6 +34,7 @@ async function openPhone(
     search?: string
     token?: string | null
     blockTargets?: boolean
+    rejectToken?: boolean
   } = {},
 ) {
   const server = {
@@ -49,6 +50,7 @@ async function openPhone(
       { id: 'm-two', name: 'M Two' },
     ],
     blockTargets: options.blockTargets ?? false,
+    rejectToken: options.rejectToken ?? false,
     asks: [] as Array<Record<string, unknown>>,
     sent: [] as Array<Record<string, unknown>>,
   }
@@ -63,6 +65,10 @@ async function openPhone(
   })
   const fetch = async (url: string, init: RequestInit = {}) => {
     const path = url.replace('/remote/api', '')
+    const headers = init.headers as Record<string, string> | undefined
+    if (server.rejectToken && headers?.authorization) {
+      return Response.json({ error: 'pairing required' }, { status: 401 })
+    }
     if (init.method === 'POST') {
       if (path === '/chat') {
         server.sent.push(JSON.parse(String(init.body)))
@@ -176,6 +182,23 @@ async function openPhone(
     },
   }
 }
+
+describe('a phone that was removed on the computer', () => {
+  it('fills a newly scanned code on the first scan', async () => {
+    const phone = await openPhone({
+      chat: 'new',
+      search: '?code=123456',
+      rejectToken: true,
+    })
+    expect(
+      phone.document.getElementById('pairView')?.classList.contains('hidden'),
+    ).toBe(false)
+    expect(
+      (phone.document.getElementById('pairCode') as HTMLInputElement).value,
+    ).toBe('123456')
+    expect(phone.document.getElementById('pairErr')?.textContent).toBe('')
+  })
+})
 
 describe('the phone target list', () => {
   it('loads agents and models again after a failed start and when the picker opens', async () => {
