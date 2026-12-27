@@ -158,6 +158,63 @@ describe('computer on a scaled display', () => {
   }
 })
 
+describe('computer hold_key', () => {
+  function keysPage() {
+    const events: Array<Record<string, unknown>> = []
+    const session = {
+      Input: {
+        dispatchKeyEvent: async (event: Record<string, unknown>) => {
+          events.push({ ...event })
+        },
+      },
+      Runtime: { evaluate: async () => ({ result: {} }) },
+      Emulation: { setFocusEmulationEnabled: async () => {} },
+    }
+    const ctx = {
+      session: {
+        protocol: {},
+        pages: { getSession: async () => ({ session }) },
+      },
+    }
+    const run = (args: Record<string, unknown>) =>
+      computer.handler(
+        { page: 1, duration: 0, ...args } as never,
+        ctx as never,
+        {} as never,
+      )
+    return { events, run }
+  }
+
+  it('presses ordinary keys and the space bar, not only modifiers', async () => {
+    const page = keysPage()
+    await page.run({ action: 'hold_key', keys: 'w' })
+    expect(page.events.map((e) => `${e.type}:${e.key}`)).toEqual([
+      'keyDown:w',
+      'keyUp:w',
+    ])
+    expect(page.events[0]).toMatchObject({
+      code: 'KeyW',
+      windowsVirtualKeyCode: 87,
+    })
+    page.events.length = 0
+    await page.run({ action: 'hold_key', keys: 'space' })
+    expect(page.events.map((e) => `${e.type}:${e.key}`)).toEqual([
+      'keyDown: ',
+      'keyUp: ',
+    ])
+    expect(page.events[0]).toMatchObject({
+      code: 'Space',
+      windowsVirtualKeyCode: 32,
+    })
+    page.events.length = 0
+    await page.run({ action: 'hold_key', keys: 'shift' })
+    expect(page.events.map((e) => `${e.type}:${e.key}`)).toEqual([
+      'keyDown:Shift',
+      'keyUp:Shift',
+    ])
+  })
+})
+
 describe('toKeyCombo', () => {
   it('accepts xdotool and OpenAI key names', () => {
     expect(toKeyCombo('ctrl+shift+t')).toBe('Control+Shift+t')

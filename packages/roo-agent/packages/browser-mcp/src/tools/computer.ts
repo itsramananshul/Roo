@@ -312,6 +312,61 @@ async function withModifiers<T>(
   }
 }
 
+async function holdKeys<T>(
+  session: ProtocolApi,
+  keys: ComputerArgs['keys'],
+  run: () => Promise<T>,
+): Promise<T> {
+  const combo = keys ? toKeyCombo(keys).split('+').filter(Boolean) : []
+  const pressed: Array<{
+    key: string
+    code: string
+    keyCode: number | undefined
+    modifier: boolean
+  }> = []
+  let modifiers = 0
+  for (const key of combo) {
+    const modifier = key in MODIFIER_BITS
+    const info = getKeyInfo(key)
+    const normalized = normalizeKey(key)
+    if (modifier) modifiers |= MODIFIER_BITS[key] ?? 0
+    const activeModifiers =
+      modifiers | (info.shift && !modifier ? (MODIFIER_BITS.Shift ?? 0) : 0)
+    await session.Input.dispatchKeyEvent({
+      type: 'keyDown',
+      key: normalized,
+      code: info.code,
+      ...(info.keyCode !== undefined && {
+        windowsVirtualKeyCode: info.keyCode,
+      }),
+      modifiers: activeModifiers,
+      ...(!modifier && normalized.length === 1 && { text: normalized }),
+    })
+    pressed.push({
+      key: normalized,
+      code: info.code,
+      keyCode: info.keyCode,
+      modifier,
+    })
+  }
+  try {
+    return await run()
+  } finally {
+    for (const held of pressed.reverse()) {
+      if (held.modifier) modifiers &= ~(MODIFIER_BITS[held.key] ?? 0)
+      await session.Input.dispatchKeyEvent({
+        type: 'keyUp',
+        key: held.key,
+        code: held.code,
+        ...(held.keyCode !== undefined && {
+          windowsVirtualKeyCode: held.keyCode,
+        }),
+        modifiers,
+      }).catch(() => {})
+    }
+  }
+}
+
 async function screenshot(
   session: ProtocolApi,
   state: PageState,
@@ -480,7 +535,7 @@ async function runAction(
       return textResult(`Pressed ${toKeyCombo(args.keys)}.`)
     case 'hold_key': {
       if (!args.keys) return errorResult('computer hold_key: keys is required.')
-      await withModifiers(session, args.keys, () =>
+      await holdKeys(session, args.keys, () =>
         sleep((args.duration ?? 1) * 1000, signal),
       )
       return textResult(
