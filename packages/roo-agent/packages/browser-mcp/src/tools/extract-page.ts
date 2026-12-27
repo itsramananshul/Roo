@@ -1019,19 +1019,23 @@ export function scrollPassInPage(
 ): ScrollPosition {
   const doc = document.scrollingElement ?? document.documentElement
   let target: Element = doc
-  if (doc.scrollHeight <= window.innerHeight + 4) {
-    let bestRoom = 0
-    for (const element of Array.from(document.querySelectorAll('*')).slice(
-      0,
-      30000,
-    )) {
-      const room = element.scrollHeight - element.clientHeight
-      if (room <= bestRoom) continue
-      const overflow = getComputedStyle(element).overflowY
-      if (overflow === 'auto' || overflow === 'scroll') {
-        target = element
-        bestRoom = room
-      }
+  let bestRoom = Math.max(
+    0,
+    doc.scrollHeight - (window.innerHeight || doc.clientHeight || 0),
+  )
+  for (const element of Array.from(document.querySelectorAll('*')).slice(
+    0,
+    30000,
+  )) {
+    const room = element.scrollHeight - element.clientHeight
+    if (!(room > bestRoom)) continue
+    const overflow =
+      typeof getComputedStyle === 'function'
+        ? getComputedStyle(element).overflowY
+        : ''
+    if (overflow === 'auto' || overflow === 'scroll') {
+      target = element
+      bestRoom = room
     }
   }
   if (move === true) target.scrollTop = target.scrollHeight

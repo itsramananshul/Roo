@@ -11,6 +11,7 @@ import {
   type ExtractPageResult,
   type ExtractSpec,
   extractInPage,
+  scrollPassInPage,
 } from './extract-page'
 import { executeTool } from './framework'
 import {
@@ -1024,6 +1025,92 @@ describe('extract tool', () => {
       { session: fixtureSession() },
     )
     expect(result.isError).toBe(true)
+  })
+})
+
+function runScrollPassInPage(
+  move: boolean | 'top' | 'down',
+  options: {
+    docHeight: number
+    windowHeight: number
+    listHeight: number
+    listClientHeight: number
+  },
+): {
+  position: { height: number; top: number; bottom: number }
+  docTop: () => number
+  listTop: () => number
+} {
+  let docTop = 0
+  let listTop = 0
+  const doc = {
+    tagName: 'HTML',
+    scrollHeight: options.docHeight,
+    clientHeight: options.windowHeight,
+    get scrollTop() {
+      return docTop
+    },
+    set scrollTop(value: number) {
+      docTop = Math.min(
+        Math.max(0, value),
+        options.docHeight - options.windowHeight,
+      )
+    },
+    scrollTo(to: { top: number }) {
+      this.scrollTop = to.top
+    },
+  }
+  const list = {
+    tagName: 'DIV',
+    scrollHeight: options.listHeight,
+    clientHeight: options.listClientHeight,
+    get scrollTop() {
+      return listTop
+    },
+    set scrollTop(value: number) {
+      listTop = Math.min(
+        Math.max(0, value),
+        options.listHeight - options.listClientHeight,
+      )
+    },
+    scrollTo(to: { top: number }) {
+      this.scrollTop = to.top
+    },
+  }
+  const document = {
+    scrollingElement: doc,
+    documentElement: doc,
+    querySelectorAll: () => [list],
+  }
+  const window = { innerHeight: options.windowHeight }
+  const getComputedStyle = (element: { tagName: string }) => ({
+    overflowY: element === list ? 'auto' : 'visible',
+  })
+  const run = new Function(
+    'document',
+    'window',
+    'getComputedStyle',
+    `return (${scrollPassInPage.toString()})(${JSON.stringify(move)})`,
+  )
+  const position = run(document, window, getComputedStyle)
+  return {
+    position,
+    docTop: () => docTop,
+    listTop: () => listTop,
+  }
+}
+
+describe('scrollPassInPage', () => {
+  it('scrolls the list box when the page is only a little taller than the window', () => {
+    const run = runScrollPassInPage(true, {
+      docHeight: 940,
+      windowHeight: 900,
+      listHeight: 600,
+      listClientHeight: 200,
+    })
+    expect(run.listTop()).toBeGreaterThan(0)
+    expect(run.docTop()).toBe(0)
+    expect(run.position.height).toBe(600)
   })
 })
 
