@@ -7,6 +7,7 @@ import {
   describeSolverState,
   handoffBlocksCall,
   handoffBlocksCallAsync,
+  markChallengeHandoffAnswered,
   settleChallengeHandoff,
 } from './challenge-handoff'
 import { executeTool } from './framework'
@@ -225,6 +226,28 @@ describe('captcha hand-off solver state', () => {
       ).toBeNull()
     }
     abandonChallengeHandoff(session, 2)
+  })
+
+  it('does not block after the user has answered the handoff', async () => {
+    const broken = {
+      pages: {
+        getInfo: () => undefined,
+        list: async () => {
+          throw new Error('CDP busy')
+        },
+      },
+    }
+    beginChallengeHandoff(broken, 2, detection)
+    markChallengeHandoffAnswered(broken, 2)
+    expect(handoffBlocksCall(broken, 'run', { code: '1' })).toBeNull()
+    expect(handoffBlocksCall(broken, 'navigate', { page: 2 })).toBeNull()
+    expect(
+      await handoffBlocksCallAsync(broken, 'windows', {
+        action: 'close',
+        windowId: 7,
+      }),
+    ).toBeNull()
+    abandonChallengeHandoff(broken, 2)
   })
 
   it('stops a tab group or window close check when Stop comes during it', async () => {

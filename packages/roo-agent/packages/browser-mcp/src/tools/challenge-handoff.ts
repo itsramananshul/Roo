@@ -153,7 +153,7 @@ function numericPages(value: unknown): number[] {
 
 function solvingPageIds(session: object): number[] {
   return [...registryFor(session).entries()]
-    .filter(([, handoff]) => handoff.state === 'solving')
+    .filter(([, handoff]) => handoff.state === 'solving' && !handoff.answered)
     .map(([pageId]) => pageId)
 }
 
@@ -289,7 +289,7 @@ export async function handoffBlocksCallAsync(
     }
   } catch {
     const solving = [...registryFor(session).entries()]
-      .filter(([, handoff]) => handoff.state === 'solving')
+      .filter(([, handoff]) => handoff.state === 'solving' && !handoff.answered)
       .map(([pageId]) => pageId)
     if (solving.length > 0) {
       return `could not check whether this close would affect page ${solving.join(', ')}, where the user is solving a check right now (solver state: solving). Wait for their answer (ask_user_wait) and continue afterwards.`
