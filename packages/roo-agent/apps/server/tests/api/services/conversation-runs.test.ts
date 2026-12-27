@@ -84,6 +84,43 @@ describe('ConversationRuns', () => {
     await panels.cancel()
   })
 
+  it('moves a replaced tab routing and working glow to the new tab id', async () => {
+    const source = controlledSource()
+    const runs = new ConversationRuns()
+    const panels = runs.subscribePanelAssignments().getReader()
+    expect((await panels.read()).value).toEqual({ assignments: [] })
+    const started = await runs.start({
+      conversationId: 'conversation-1',
+      messages: [],
+      panelTabIds: [10],
+      createStream: () => source.stream,
+    })
+    expect((await panels.read()).value).toMatchObject({
+      assignments: [{ tabId: 10, runId: started.runId }],
+    })
+    expect(runs.activeRun('conversation-1')?.markWorkingTabs([10])).toBe(true)
+    expect((await panels.read()).value?.workingTabs).toEqual([
+      { tabId: 10, conversationId: 'conversation-1', runId: started.runId },
+    ])
+    runs.replacePanelTab(10, 20)
+    expect((await panels.read()).value).toMatchObject({
+      assignments: [
+        {
+          tabId: 20,
+          conversationId: 'conversation-1',
+          runId: started.runId,
+          status: 'running',
+        },
+      ],
+      workingTabs: [
+        { tabId: 20, conversationId: 'conversation-1', runId: started.runId },
+      ],
+    })
+    expect(runs.panelTabsOf('conversation-1')).toEqual([20])
+    await runs.stop('conversation-1')
+    await panels.cancel()
+  })
+
   it('tells every open profile that a scheduled run has changed', async () => {
     const runs = new ConversationRuns()
     const open = [1, 2].map(() => runs.subscribePanelAssignments().getReader())

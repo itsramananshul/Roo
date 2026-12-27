@@ -362,6 +362,34 @@ describe('ConversationPanelBroker', () => {
     expect(await fixture.broker.workingConversation(12)).toBeUndefined()
   })
 
+  it('moves a replaced tab panel and glow to its new id', async () => {
+    const fixture = createFixture()
+    await fixture.broker.reconcile(
+      working(assignments([assignment(10, 'chat', 'r1', 'running')]), [10]),
+    )
+    fixture.opened.length = 0
+
+    await fixture.broker.replaceTab(20, 10)
+
+    expect(fixture.fetchCalls).toEqual([
+      {
+        url: 'http://127.0.0.1:9000/chat/panels/replace',
+        method: 'POST',
+        body: JSON.stringify({ fromTabId: 10, toTabId: 20 }),
+      },
+    ])
+    expect(fixture.views['10']).toBeUndefined()
+    expect(fixture.views['20']).toMatchObject({
+      tabId: 20,
+      conversationId: 'chat',
+      runId: 'r1',
+      autoOpenAttempted: 'created-10',
+    })
+    expect(await fixture.broker.workingConversation(20)).toBe('chat')
+    expect(await fixture.broker.workingConversation(10)).toBeUndefined()
+    expect(fixture.opened).toEqual([])
+  })
+
   it('tells views which conversations run, writing only when that changes', async () => {
     const fixture = createFixture()
     const phoneRun = { conversationId: 'from-phone', runId: 'r1' }
@@ -492,6 +520,11 @@ function createFixture(options: FixtureOptions = {}) {
   let storedGlow: ConversationGlowTabs = {}
   const runningWrites: Array<Array<{ conversationId: string; runId: string }>> =
     []
+  const fetchCalls: Array<{
+    url: string
+    method?: string
+    body?: BodyInit | null
+  }> = []
   const opened: Array<{ tabId: number; windowId: number }> = []
   const glow: Array<{
     tabId: number
@@ -509,7 +542,10 @@ function createFixture(options: FixtureOptions = {}) {
   let openPanelCalls = 0
   const deps: ConversationPanelBrokerDeps = {
     resolveServerUrl: async () => 'http://127.0.0.1:9000',
-    fetch: mock(async () => new Response()),
+    fetch: async (url, init) => {
+      fetchCalls.push({ url, method: init.method, body: init.body })
+      return new Response()
+    },
     getTab: async (tabId) => ({ id: tabId, windowId: 1 }),
     openPanel: async (target) => {
       openPanelCalls += 1
@@ -547,6 +583,7 @@ function createFixture(options: FixtureOptions = {}) {
     errors,
     glow,
     markConfettiShown,
+    fetchCalls,
     opened,
     runningWrites,
     views,
