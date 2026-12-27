@@ -255,14 +255,14 @@ async function callerCurrentPage(
   if (!caller) return undefined
   const ownership = tabOwnershipOf(ctx.session)
   const pages = await ctx.session.pages.list()
-  // Claims of tabs closed by other tools, such as a background read, must
-  // not be taken for the caller's newest page.
-  ownership.retainOnly(pages.map((page) => page.tabId))
+  const openTabs = new Set(pages.map((page) => page.tabId))
   const candidates: Array<{ tabId: number; source: 'task' | 'recent' }> = []
   if (caller.contextTabId !== undefined) {
     candidates.push({ tabId: caller.contextTabId, source: 'task' })
   }
-  const recent = ownership.lastUsedBy(caller.id)
+  // Claims of tabs closed by other tools, such as a background read, must
+  // not be taken for the caller's newest page.
+  const recent = ownership.lastUsedBy(caller.id, (tabId) => openTabs.has(tabId))
   if (recent !== undefined) candidates.push({ tabId: recent, source: 'recent' })
   if (candidates.length === 0) return undefined
   for (const candidate of candidates) {

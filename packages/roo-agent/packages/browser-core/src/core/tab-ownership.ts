@@ -214,10 +214,14 @@ export class TabOwnership {
   }
 
   /** The tab `callerId` used most recently among those it still owns. */
-  lastUsedBy(callerId: string): number | undefined {
+  lastUsedBy(
+    callerId: string,
+    isOpen?: (tabId: number) => boolean,
+  ): number | undefined {
     let best: { tabId: number; at: number } | undefined
     for (const [tabId, claim] of this.claims) {
       if (claim.ownerId !== callerId || claim.mark) continue
+      if (isOpen && !isOpen(tabId)) continue
       if (!best || claim.lastUsedAt >= best.at) {
         best = { tabId, at: claim.lastUsedAt }
       }
@@ -340,12 +344,17 @@ export class TabOwnership {
     callerId: string,
   ): void {
     let runStartedAt: number | undefined
-    try {
-      const live = this.liveness?.(callerId)
-      if (typeof live === 'object' && live !== null) {
-        runStartedAt = live.startedAt
-      }
-    } catch {}
+    if (this.liveness) {
+      try {
+        const live = this.liveness(callerId)
+        if (typeof live === 'object' && live !== null) {
+          runStartedAt = live.startedAt
+        }
+      } catch {}
+      // An approval must belong to a live run; one without a run would
+      // outlive the run that asked for it.
+      if (runStartedAt === undefined) return
+    }
     for (const tab of tabIds) {
       const tabId = typeof tab === 'number' ? tab : tab.tabId
       const url = typeof tab === 'number' ? undefined : tab.url
