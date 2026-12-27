@@ -958,7 +958,8 @@ describe('extract tool', () => {
         }
         Object.defineProperty(document, 'scrollingElement', { value: scroller })
         const run = new Function('document', 'window', `return ${expression}`)
-        return { result: { value: run(document, { innerHeight: VIEW }) } }
+        const value = await run(document, { innerHeight: VIEW })
+        return { result: { value } }
       }
       return {
         pages: {
@@ -1028,21 +1029,24 @@ describe('extract tool', () => {
   })
 })
 
-function runScrollPassInPage(
+async function runScrollPassInPage(
   move: boolean | 'top' | 'down',
   options: {
     docHeight: number
     windowHeight: number
     listHeight: number
     listClientHeight: number
+    markerY?: number
   },
-): {
+): Promise<{
   position: { height: number; top: number; bottom: number }
   docTop: () => number
   listTop: () => number
-} {
+  sawMarker: () => boolean
+}> {
   let docTop = 0
   let listTop = 0
+  let sawMarker = false
   const doc = {
     tagName: 'HTML',
     scrollHeight: options.docHeight,
@@ -1055,6 +1059,12 @@ function runScrollPassInPage(
         Math.max(0, value),
         options.docHeight - options.windowHeight,
       )
+      if (
+        options.markerY !== undefined &&
+        options.markerY >= docTop &&
+        options.markerY <= docTop + options.windowHeight
+      )
+        sawMarker = true
     },
     scrollTo(to: { top: number }) {
       this.scrollTop = to.top
@@ -1092,17 +1102,18 @@ function runScrollPassInPage(
     'getComputedStyle',
     `return (${scrollPassInPage.toString()})(${JSON.stringify(move)})`,
   )
-  const position = run(document, window, getComputedStyle)
+  const position = await run(document, window, getComputedStyle)
   return {
     position,
     docTop: () => docTop,
     listTop: () => listTop,
+    sawMarker: () => sawMarker,
   }
 }
 
 describe('scrollPassInPage', () => {
-  it('scrolls the list box when the page is only a little taller than the window', () => {
-    const run = runScrollPassInPage(true, {
+  it('scrolls the list box when the page is only a little taller than the window', async () => {
+    const run = await runScrollPassInPage(true, {
       docHeight: 940,
       windowHeight: 900,
       listHeight: 600,
@@ -1111,6 +1122,18 @@ describe('scrollPassInPage', () => {
     expect(run.listTop()).toBeGreaterThan(0)
     expect(run.docTop()).toBe(0)
     expect(run.position.height).toBe(600)
+  })
+
+  it('scrolls down in window steps so a marker above a tall footer is shown', async () => {
+    const run = await runScrollPassInPage(true, {
+      docHeight: 2400,
+      windowHeight: 900,
+      listHeight: 0,
+      listClientHeight: 0,
+      markerY: 1200,
+    })
+    expect(run.sawMarker()).toBe(true)
+    expect(run.docTop()).toBe(1500)
   })
 })
 
