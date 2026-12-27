@@ -126,3 +126,12 @@ it('does not send a page late after browsing memory was turned off', async () =>
   expect(attempts).toBe(1)
   expect(captures).toEqual([])
 })
+
+it('stops retrying a page once the wait for the server runs out', async () => {
+  listener?.(7, { status: 'complete' }, tab)
+  await waitFor(() => attempts >= 1)
+  clock += 6 * 60_000
+  failing = false
+  await Bun.sleep(200)
+  expect(captures).toEqual([])
+})
