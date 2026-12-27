@@ -62,6 +62,7 @@ function isMarkdownResponse(contentType: string, text: string): boolean {
 
 /** `<url>.md`, or `<dir>/index.md` for a directory URL; null when n/a. */
 export function markdownSiblingUrl(url: URL): string | null {
+  if (url.search) return null
   if (/\.(md|markdown|txt)$/i.test(url.pathname)) return null
   const path = url.pathname.endsWith('/')
     ? `${url.pathname}index.md`
@@ -106,8 +107,7 @@ function normalize(url: string): string {
   try {
     const parsed = new URL(url)
     parsed.hash = ''
-    parsed.search = ''
-    return `${parsed.origin}${parsed.pathname.replace(/\/(index)?(\.md)?$/, '').replace(/\.md$/, '')}`
+    return `${parsed.origin}${parsed.pathname.replace(/\/(index)?(\.md)?$/, '').replace(/\.md$/, '')}${parsed.search}`
   } catch {
     return url
   }
