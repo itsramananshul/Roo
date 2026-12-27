@@ -22,23 +22,33 @@ const store: KnownConversationStore =
       }
 
 const known = new Set<string>()
-const pending = new Set<string>()
+let writtenCount = 0
 let writes: Promise<void> = Promise.resolve()
 
+/** Two views write the same session store, so read and write under one lock. */
+async function withWriteLock<T>(work: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
+  if (locks?.request) {
+    return locks.request('roo-known-conversations', () => work())
+  }
+  return work()
+}
+
 export function rememberKnownConversation(conversationId: string): void {
-  if (!conversationId) return
+  if (!conversationId || known.has(conversationId)) return
   known.add(conversationId)
-  pending.add(conversationId)
   writes = writes
-    .then(async () => {
-      if (pending.size === 0) return
-      const stored = await store.getValue().catch(() => [] as string[])
-      const merged = new Set(Array.isArray(stored) ? stored : [])
-      for (const id of known) merged.add(id)
-      for (const id of pending) merged.add(id)
-      pending.clear()
-      await store.setValue([...merged])
-    })
+    .then(() =>
+      withWriteLock(async () => {
+        if (known.size === writtenCount) return
+        const stored = await store.getValue().catch(() => [] as string[])
+        const merged = new Set(Array.isArray(stored) ? stored : [])
+        for (const id of known) merged.add(id)
+        const count = known.size
+        await store.setValue([...merged])
+        writtenCount = Math.max(writtenCount, count)
+      }),
+    )
     .catch(() => undefined)
 }
 

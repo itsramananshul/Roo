@@ -443,8 +443,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const viewGenerationRef = useRef(0)
   /** The conversation the user is opening, until its history has loaded. */
   const openingConversationRef = useRef<string | undefined>(undefined)
-  /** The shown conversation, if it was deleted while another one loads. */
-  const deletedWhileOpeningRef = useRef<string | undefined>(undefined)
+  /** Conversations deleted while another one loads. */
+  const deletedWhileOpeningRef = useRef<Set<string>>(new Set())
   /** The run this view resumed and is following, as `conversation:run`. */
   const followedRunRef = useRef<string | undefined>(undefined)
   const owningTab = () => {
@@ -1385,17 +1385,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // switch of conversation cancels it instead.
         void attachLiveRun(id, () => conversationIdRef.current !== id)
       },
-      onMissing: async () => {
+      onMissing: async (stillWanted) => {
         // A chat that was never saved (incognito, or one not written yet) is
         // not a chat that went missing.
         if (options?.origin === 'newtab') {
-          if (!(await isKnownConversation(conversationIdParam))) return
+          const known = await isKnownConversation(conversationIdParam)
+          if (!stillWanted() || !known) return
           setRestoreError(
             'This conversation is no longer available. Choose another conversation or start a new one.',
           )
         } else {
-          if (await isKnownConversation(conversationIdParam))
-            toast.error('This conversation is no longer available.')
+          const known = await isKnownConversation(conversationIdParam)
+          if (!stillWanted()) return
+          if (known) toast.error('This conversation is no longer available.')
           forgetConversation(conversationIdParam)
         }
       },
@@ -1410,10 +1412,10 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           openingConversationRef.current = undefined
         setRestoredConversationId(conversationIdParam)
         if (options?.origin !== 'newtab') setSearchParams({}, { replace: true })
-        const deleted = deletedWhileOpeningRef.current
-        deletedWhileOpeningRef.current = undefined
-        // The other one did not load, so the deleted one is still shown.
-        if (deleted) leaveDeletedConversation(deleted)
+        const deleted = [...deletedWhileOpeningRef.current]
+        deletedWhileOpeningRef.current = new Set()
+        // The one that did not load left its deleted chat on screen.
+        for (const id of deleted) leaveDeletedConversation(id)
       },
     })
     return () => {
@@ -2307,7 +2309,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         openingConversationRef.current === id ||
         conversationIdRef.current === id
       ) {
-        deletedWhileOpeningRef.current = id
+        deletedWhileOpeningRef.current.add(id)
       }
       return
     }

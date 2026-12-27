@@ -1321,6 +1321,25 @@ describe('a chat deleted while it is still opening', () => {
     expect(panel.session().messages).toEqual([])
     await panel.unmount()
   })
+
+  it('also leaves the shown chat when both it and the opening chat are deleted', async () => {
+    savedConversation({ id: open, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(undefined, `/?conversationId=${open}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(open)
+    savedConversation({ id: target, targetType: 'browseros' }, 'new', 'one')
+    server.delay = (request) =>
+      request === `GET /conversations/${target}` ? 150 : 0
+    await panel.run((s) => s.openConversation(target))
+    server.saved.delete(target)
+    await panel.run((s) => s.leaveDeletedConversation(open))
+    await panel.run((s) => s.leaveDeletedConversation(target))
+    await panel.settle(250)
+    expect(panel.session().conversationId).not.toBe(open)
+    expect(panel.session().conversationId).not.toBe(target)
+    expect(panel.session().messages).toEqual([])
+    await panel.unmount()
+  })
 })
 
 describe('a message sent while a run is streaming', () => {

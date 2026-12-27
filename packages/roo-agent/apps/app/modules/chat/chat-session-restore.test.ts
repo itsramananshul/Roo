@@ -45,6 +45,25 @@ describe('restoreServerConversation', () => {
     expect(onMissing).toHaveBeenCalledTimes(1)
   })
 
+  it('tells onMissing when the restore is no longer wanted after it waits', async () => {
+    let cancelled = false
+    let stillWanted: (() => boolean) | undefined
+    await restoreServerConversation({
+      conversationId: 'deleted',
+      fetchConversation: async () => null,
+      isCancelled: () => cancelled,
+      onRestore: () => {},
+      onMissing: async (check) => {
+        stillWanted = check
+        await Promise.resolve()
+        cancelled = true
+      },
+      onError: () => {},
+      onSettled: () => {},
+    })
+    expect(stillWanted?.()).toBe(false)
+  })
+
   it('does not settle a view cancelled while selecting its target', async () => {
     let cancelled = false
     const onSettled = mock(() => {})

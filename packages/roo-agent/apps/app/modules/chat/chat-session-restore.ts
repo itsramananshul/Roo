@@ -21,7 +21,7 @@ interface RestoreServerConversationOptions {
   ) => Promise<RestoredServerConversation | null>
   isCancelled: () => boolean
   onRestore: (conversation: RestoredServerConversation) => void | Promise<void>
-  onMissing?: () => void | Promise<void>
+  onMissing?: (stillWanted: () => boolean) => void | Promise<void>
   onError: (error: unknown) => void
   onSettled: () => void
   /** How long to wait for a server that is not up yet. */
@@ -78,7 +78,7 @@ export async function restoreServerConversation({
     )
     if (isCancelled()) return
     if (conversation) await onRestore(conversation)
-    else await onMissing?.()
+    else await onMissing?.(() => !isCancelled())
   } catch (error) {
     if (isCancelled()) return
     onError(error)
