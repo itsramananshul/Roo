@@ -4,21 +4,27 @@ import type { FrameId } from '../connection'
 const WORLD = 'rooCursorScan'
 
 // Finds elements that behave as interactive but carry no ARIA role (cursor:pointer divs, onclick
-// handlers, tabindex, contenteditable) — the SPA pattern the accessibility tree misses. Tags each
-// match with a temporary attribute, reads their backend ids from one DOM tree snapshot, then cleans up.
-const CLEAN_MARKERS_JS = `(function(){
-  function clean(root){
-    var all=root.querySelectorAll('*');
-    for(var i=0;i<all.length;i++){
-      var el=all[i];
-      if(el.hasAttribute('data-__bcid'))el.removeAttribute('data-__bcid');
-      if(el.shadowRoot)clean(el.shadowRoot);
+// handlers, tabindex, contenteditable) — the SPA pattern the accessibility tree misses. Each scan
+// tags matches with an attribute of its own so overlapping scans never share or clear each other's
+// marks, reads their backend ids from one DOM tree snapshot, then cleans its mark up.
+let scanCounter = 0
+function cleanMarkersJs(attr: string): string {
+  const name = JSON.stringify(attr)
+  return `(function(){
+    function clean(root){
+      var all=root.querySelectorAll('*');
+      for(var i=0;i<all.length;i++){
+        var el=all[i];
+        if(el.hasAttribute(${name}))el.removeAttribute(${name});
+        if(el.shadowRoot)clean(el.shadowRoot);
+      }
     }
-  }
-  if(document.body)clean(document.body);
-})()`
+    if(document.body)clean(document.body);
+  })()`
+}
 
-const CURSOR_SCAN_JS = `(function(){
+function cursorScanJs(attr: string): string {
+  return `(function(){
   var interactiveTags=new Set(['a','button','input','select','textarea','details','summary']);
   var interactiveRoles=new Set(['button','link','textbox','checkbox','radio','combobox','listbox',
     'menuitem','menuitemcheckbox','menuitemradio','option','searchbox','slider','spinbutton','switch','tab','treeitem']);
@@ -51,7 +57,7 @@ const CURSOR_SCAN_JS = `(function(){
     }
     var rect=el.getBoundingClientRect();
     if(rect.width===0||rect.height===0)continue;
-    el.setAttribute('data-__bcid',String(i));
+    el.setAttribute(${JSON.stringify(attr)},String(i));
     var reasons=[];
     if(hasCursor)reasons.push('cursor:pointer');
     if(hasOnClick)reasons.push('onclick');
@@ -61,6 +67,7 @@ const CURSOR_SCAN_JS = `(function(){
   }
   return out;
 })()`
+}
 
 interface ScanHit {
   marker: string
@@ -75,8 +82,11 @@ interface DomTreeNode {
   contentDocument?: DomTreeNode
 }
 
-/** marker → backendNodeId for every element carrying a scan marker. */
-function markerBackendIds(root: DomTreeNode | undefined): Map<string, number> {
+/** marker → backendNodeId for every element carrying this scan's marker attribute. */
+function markerBackendIds(
+  root: DomTreeNode | undefined,
+  attr: string,
+): Map<string, number> {
   const ids = new Map<string, number>()
   const stack: DomTreeNode[] = root ? [root] : []
   while (stack.length > 0) {
@@ -84,7 +94,7 @@ function markerBackendIds(root: DomTreeNode | undefined): Map<string, number> {
     const attrs = node.attributes
     if (attrs && node.backendNodeId !== undefined) {
       for (let i = 0; i + 1 < attrs.length; i += 2) {
-        if (attrs[i] === 'data-__bcid') {
+        if (attrs[i] === attr) {
           ids.set(attrs[i + 1] as string, node.backendNodeId)
           break
         }
@@ -119,11 +129,12 @@ export async function findCursorHits(
     return hits
   }
   const inContext = contextId === undefined ? {} : { contextId }
+  const markerAttr = `data-__bcid-${(scanCounter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
   let found: ScanHit[] | undefined
   try {
     const result = await session.Runtime.evaluate({
-      expression: CURSOR_SCAN_JS,
+      expression: cursorScanJs(markerAttr),
       ...inContext,
       returnByValue: true,
     })
@@ -135,7 +146,10 @@ export async function findCursorHits(
 
   try {
     const tree = await session.DOM.getDocument({ depth: -1, pierce: true })
-    const markers = markerBackendIds(tree.root as unknown as DomTreeNode)
+    const markers = markerBackendIds(
+      tree.root as unknown as DomTreeNode,
+      markerAttr,
+    )
     for (const hit of found) {
       const backendNodeId = markers.get(hit.marker)
       if (backendNodeId !== undefined) hits.set(backendNodeId, hit.reasons)
@@ -145,7 +159,7 @@ export async function findCursorHits(
   }
 
   await session.Runtime.evaluate({
-    expression: CLEAN_MARKERS_JS,
+    expression: cleanMarkersJs(markerAttr),
     ...inContext,
     returnByValue: true,
   }).catch(() => {})
