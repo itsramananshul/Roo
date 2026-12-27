@@ -18,7 +18,7 @@ import {
   hostCandidates,
   normalizeDomain,
 } from '../playbooks/site-domain'
-import { assertNoSecrets } from './credential-guard'
+import { assertNoSecrets, redactSecrets } from './credential-guard'
 
 /** Every note kind, in the order the settings page lists them. */
 export const MEMORY_NOTE_KINDS = [
@@ -564,22 +564,20 @@ async function upsertSummary(
   input: UpsertSummaryInput,
 ): Promise<ConversationSummary> {
   const now = Date.now()
+  const summary = redactSecrets(input.summary)
+  const topics = (input.topics ?? []).map((topic) => redactSecrets(topic))
   const [row] = await getDb()
     .insert(conversationSummaries)
     .values({
       conversationId: input.conversationId,
-      summary: input.summary,
-      topics: input.topics ?? [],
+      summary,
+      topics,
       createdAt: now,
       updatedAt: now,
     })
     .onConflictDoUpdate({
       target: conversationSummaries.conversationId,
-      set: {
-        summary: input.summary,
-        topics: input.topics ?? [],
-        updatedAt: now,
-      },
+      set: { summary, topics, updatedAt: now },
     })
     .returning(SUMMARY_COLUMNS)
   return row
