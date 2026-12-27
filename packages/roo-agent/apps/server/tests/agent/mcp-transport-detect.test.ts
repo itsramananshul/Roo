@@ -49,6 +49,67 @@ describe('MCP transport detection', () => {
     }
   })
 
+  // What servers without a session may say to a ping, and the 0.0.202 result.
+  const initialized = () =>
+    Response.json({ jsonrpc: '2.0', id: 0, result: { capabilities: {} } })
+  const refusals: Array<[string, () => Response]> = [
+    ...[202, 204, 400, 403, 404, 405, 406, 409, 415, 422].map(
+      (status): [string, () => Response] => [
+        `${status}`,
+        () => new Response(null, { status }),
+      ],
+    ),
+    ['200 without a type', () => new Response('')],
+  ]
+  for (const [name, refuse] of refusals) {
+    it(`finds streamable HTTP behind a ping answered with ${name}`, async () => {
+      const url = serve(async (request) => {
+        const { method } = (await request.json()) as { method: string }
+        return method === 'initialize' ? initialized() : refuse()
+      })
+      expect(await detectMcpTransport(url)).toBe('streamable-http')
+    })
+  }
+
+  for (const status of [400, 403, 404, 405, 406, 415]) {
+    it(`uses SSE when every POST is refused with ${status}`, async () => {
+      const url = serve(() => new Response('refused', { status }))
+      expect(await detectMcpTransport(url)).toBe('sse')
+    })
+  }
+
+  it('keeps the tools of a server that wants initialize first', async () => {
+    const url = serve(async (request) => {
+      if (request.method !== 'POST') return new Response(null, { status: 401 })
+      const message = (await request.json()) as { id?: number; method: string }
+      if (
+        message.method !== 'initialize' &&
+        !request.headers.get('mcp-session-id')
+      ) {
+        return new Response('Unexpected message, expect initialize request', {
+          status: 422,
+        })
+      }
+      if (message.id === undefined) return new Response(null, { status: 202 })
+      const result =
+        message.method === 'initialize'
+          ? {
+              protocolVersion: '2025-03-26',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'rust', version: '1' },
+            }
+          : { tools: [{ name: 'add_note', inputSchema: { type: 'object' } }] }
+      return Response.json(
+        { jsonrpc: '2.0', id: message.id, result },
+        { headers: { 'mcp-session-id': 's1' } },
+      )
+    })
+    const transport = await detectMcpTransport(url)
+    const connected = await connectMcpClient({ name: 'rust', url, transport })
+    expect(Object.keys(connected?.tools ?? {})).toEqual(['add_note'])
+    await connected?.client.close()
+  })
+
   it('does not take the server’s only session during the probe', async () => {
     let initialized = false
     const url = serve(async (request) => {
