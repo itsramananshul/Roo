@@ -5,7 +5,7 @@ import { webMcpCatalogNotice, webmcp } from './webmcp'
 
 /** A browser whose monitor session reports WebMCP tools on enable. */
 function fakeBrowser(
-  tools: (() => { name: string; frameId: string; description?: string })[],
+  tools: () => { name: string; frameId: string; description?: string }[],
   options: {
     pageEnable?: () => Promise<void>
     invokeTool?: () => Promise<{ invocationId: string }>
@@ -105,6 +105,64 @@ describe('WebMCP tools when the page changes', () => {
       { session },
     )
     expect(textOf(afterNav)).toContain('no WebMCP tools')
+  })
+})
+
+describe('WebMCP call failures', () => {
+  it('shows the reason when errorText is empty', async () => {
+    const { session, fire } = fakeBrowser(() => [
+      { name: 'thr', frameId: 'f', description: 'Buy' },
+    ])
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+    const call = executeTool(
+      webmcp,
+      { page: 1, action: 'call', tool: 'thr', input: {} },
+      { session },
+    )
+    setTimeout(() => {
+      fire('WebMCP.toolResponded', {
+        invocationId: 'inv-1',
+        status: 'Error',
+        errorText: '',
+        exception: { type: 'string', value: 'out of stock' },
+      })
+    }, 30)
+    const result = await call
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('out of stock')
+  })
+
+  it('shows an Error description when errorText is empty', async () => {
+    const { session, fire } = fakeBrowser(() => [
+      { name: 'order', frameId: 'f', description: 'Order' },
+    ])
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+    const call = executeTool(
+      webmcp,
+      { page: 1, action: 'call', tool: 'order', input: {} },
+      { session },
+    )
+    setTimeout(() => {
+      fire('WebMCP.toolResponded', {
+        invocationId: 'inv-1',
+        status: 'Error',
+        errorText: '',
+        exception: {
+          type: 'object',
+          subtype: 'error',
+          description: 'Error: Card declined\n    at sell',
+        },
+      })
+    }, 30)
+    const result = await call
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('Card declined')
   })
 })
 
