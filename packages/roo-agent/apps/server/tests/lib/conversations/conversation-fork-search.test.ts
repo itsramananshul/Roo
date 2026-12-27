@@ -748,8 +748,13 @@ describe('conversation search scoring', () => {
 
   test('the pre-filter lets through every spelling the search finds', () => {
     const missed: string[] = []
-    for (let code = 0x41; code < 0x2000; code += 1) {
-      const char = String.fromCharCode(code)
+    const codes = [
+      ...Array.from({ length: 0x1fbf }, (_, index) => 0x41 + index),
+      // Beyond U+FFFF: Deseret, Todhri, Adlam, a compatibility ideograph.
+      ...[0x10400, 0x105c9, 0x105e4, 0x1e900, 0x2f800],
+    ]
+    for (const code of codes) {
+      const char = String.fromCodePoint(code)
       const forms = [
         char,
         char.toLowerCase(),

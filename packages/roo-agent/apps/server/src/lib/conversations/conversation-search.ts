@@ -193,10 +193,11 @@ function getSpellings(): Spellings {
   for (const [from, to] of [
     [0x80, 0x33ff],
     [0xa000, 0xabff],
-    [0xf900, 0xffff],
+    [0xf900, 0x1ffff],
+    [0x2f800, 0x2fa1f],
   ]) {
     for (let code = from; code <= to; code += 1) {
-      const char = String.fromCharCode(code)
+      const char = String.fromCodePoint(code)
       const folded = foldChar(char)
       if ([...folded].length !== 1) irregular += char
       else if (folded !== char) of.set(folded, (of.get(folded) ?? '') + char)
