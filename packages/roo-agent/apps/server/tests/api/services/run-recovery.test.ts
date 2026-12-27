@@ -477,6 +477,29 @@ describe('storedRunHydrator', () => {
     if (result.ok) expect(result.request).toMatchObject({ apiKey: 'sk-stored' })
   })
 
+  it('reads back a run whose saved provider uses minimal reasoning effort', async () => {
+    const minimal = {
+      ...row,
+      reasoningEffort: 'minimal',
+      reasoningSummary: null,
+    } as unknown as ProviderRow
+    const sent = ChatRequestSchema.parse({
+      conversationId: crypto.randomUUID(),
+      message: 'hi',
+      target: { type: 'browseros', providerId: 'p1' },
+    }) as RooChatRequest
+    const hydrated = await hydrateChatProvider(sent, lookup(minimal))
+    if (!hydrated.ok) throw new Error(hydrated.error)
+    const recorded = JSON.parse(
+      JSON.stringify(sanitizeRunRequest(hydrated.request)),
+    )
+    expect(recorded.reasoningEffort).toBe('minimal')
+
+    const result = await storedRunHydrator(lookup(minimal))(recorded)
+    expect(result.ok).toBe(true)
+    if (result.ok) expect(result.request).toMatchObject({ apiKey: 'sk-stored' })
+  })
+
   it('refuses a provider whose key only ever arrived inline', async () => {
     expect(await storedRunHydrator(lookup(null))(stored)).toEqual({
       ok: false,

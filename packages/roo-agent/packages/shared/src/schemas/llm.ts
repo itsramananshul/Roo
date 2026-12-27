@@ -93,7 +93,7 @@ export const LLMConfigSchema = z.object({
   secretAccessKey: z.string().optional(),
   sessionToken: z.string().optional(),
   reasoningEffort: z
-    .enum(['none', 'low', 'medium', 'high', 'xhigh', 'max'])
+    .enum(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
     .optional(),
   reasoningSummary: z.enum(['auto', 'concise', 'detailed']).optional(),
 })
