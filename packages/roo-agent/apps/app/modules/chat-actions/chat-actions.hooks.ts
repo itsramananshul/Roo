@@ -104,17 +104,16 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     // "Up next" queue, the same as in the side panel. "Send now" cuts the
     // current turn short and makes it the next turn.
     if (status === 'streaming' || status === 'submitted') {
+      if (goal) await saveGoal(goal)
       if (!steerMessage({ text: sendText, now: options.now })) return
       // It joins as text only: attached tabs wait for the next turn.
       setInput((draft) => draftAfterSend(draft, customMessageText))
-      if (goal) await saveGoal(goal)
       return
     }
 
     const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
     if (startsGoal) {
       setInput((draft) => draftAfterSend(draft, customMessageText))
-      setAttachedTabs([])
       await saveGoal(goal)
     }
 
@@ -129,13 +128,13 @@ export function useChatActions(config: ChatActionsConfig = {}) {
       : sendMessage({ text: sendText })
 
     // Keep the draft when the send did not happen, so a refusal does not cost
-    // the user what they typed.
+    // the user what they typed or attached.
     if (!sent && startsGoal) setInput((typed) => typed || input)
     if (!sent) return
     if (!startsGoal) {
       setInput((draft) => draftAfterSend(draft, customMessageText))
-      setAttachedTabs([])
     }
+    setAttachedTabs([])
   }
 
   const handleSubmit = (e: React.FormEvent) => {

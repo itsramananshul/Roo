@@ -295,7 +295,7 @@ export function goalOutcomeFromText(
     const nonEmpty = rest.filter((line) => line.trim())
     if (
       nonEmpty.length > MAX_LINES_AFTER_GOAL_MARKER &&
-      !nonEmpty.every((line) => GOAL_BLOCK_LINE.test(line))
+      !(nonEmpty[0] && GOAL_BLOCK_LINE.test(nonEmpty[0]))
     ) {
       return undefined
     }

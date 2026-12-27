@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { createElement } from 'react'
 import {
+  holdReply,
   mountTree,
   resetServer,
   server,
@@ -68,5 +69,25 @@ describe('goal commands in the full-page chat actions', () => {
     expect(server.turns).toEqual([])
     expect(goalPosts()).toHaveLength(0)
     expect(actions.input).toBe('')
+  })
+
+  it('saves the goal before handing it to a streaming run', async () => {
+    server.answer = holdReply
+    await mounted.run(() => actions.setInput('start the goal'))
+    await mounted.run(submit)
+    await mounted.settle()
+    expect(actions.status).toBe('streaming')
+    await mounted.run(() => actions.setInput('/goal export invoices'))
+    await mounted.run(submit)
+    await mounted.settle()
+    const goalAt = server.requests.findIndex(
+      (request) => request.startsWith('POST ') && request.endsWith('/goal'),
+    )
+    const steerAt = server.requests.findIndex(
+      (request) => request.startsWith('POST ') && request.endsWith('/steer'),
+    )
+    expect(goalAt).toBeGreaterThanOrEqual(0)
+    expect(steerAt).toBeGreaterThan(goalAt)
+    expect(server.steered).toContain('export invoices')
   })
 })
