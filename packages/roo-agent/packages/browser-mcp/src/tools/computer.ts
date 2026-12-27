@@ -311,6 +311,58 @@ async function withModifiers<T>(
   }
 }
 
+async function holdKeys(
+  session: ProtocolApi,
+  keys: NonNullable<ComputerArgs['keys']>,
+  seconds: number,
+  signal?: AbortSignal,
+): Promise<void> {
+  const pressed = toKeyCombo(keys).split('+').filter(Boolean)
+  if (pressed.length === 0) return
+  const mask = modifierMask(keys)
+  await ensureInputFocus(session)
+  const down: string[] = []
+  try {
+    for (const [index, key] of pressed.entries()) {
+      const info = getKeyInfo(key)
+      const modifier = key in MODIFIER_BITS
+      const last = index === pressed.length - 1
+      const text =
+        last &&
+        !modifier &&
+        key.length === 1 &&
+        !(
+          mask &
+          (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta)
+        )
+          ? key
+          : ''
+      await session.Input.dispatchKeyEvent({
+        type: 'keyDown',
+        key,
+        code: info.code,
+        windowsVirtualKeyCode: info.keyCode,
+        ...(!modifier && mask ? { modifiers: mask } : {}),
+        ...(text ? { text } : {}),
+      })
+      down.push(key)
+    }
+    await sleep(seconds * 1000, signal)
+  } finally {
+    for (const key of down.reverse()) {
+      const info = getKeyInfo(key)
+      const modifier = key in MODIFIER_BITS
+      await session.Input.dispatchKeyEvent({
+        type: 'keyUp',
+        key,
+        code: info.code,
+        windowsVirtualKeyCode: info.keyCode,
+        ...(!modifier && mask ? { modifiers: mask } : {}),
+      }).catch(() => {})
+    }
+  }
+}
+
 async function screenshot(
   session: ProtocolApi,
   state: PageState,
@@ -479,9 +531,7 @@ async function runAction(
       return textResult(`Pressed ${toKeyCombo(args.keys)}.`)
     case 'hold_key': {
       if (!args.keys) return errorResult('computer hold_key: keys is required.')
-      await withModifiers(session, args.keys, () =>
-        sleep((args.duration ?? 1) * 1000, signal),
-      )
+      await holdKeys(session, args.keys, args.duration ?? 1, signal)
       return textResult(
         `Held ${toKeyCombo(args.keys)} for ${args.duration ?? 1} s.`,
       )
