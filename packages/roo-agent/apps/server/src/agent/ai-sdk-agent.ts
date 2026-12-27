@@ -441,10 +441,6 @@ export class AiSdkAgent {
           outputFileAccess,
         },
       )
-      const workspaceDirForPrompt =
-        'filesystem_write' in filesystemTools
-          ? config.resolvedConfig.workingDir
-          : undefined
       const goalStep: GoalStep = {}
       const ownTools = {
         ...filesystemTools,
@@ -492,7 +488,8 @@ export class AiSdkAgent {
         exclude: excludeSections,
         isScheduledTask: config.resolvedConfig.isScheduledTask,
         scheduledTaskPageId: config.browserContext?.activeTab?.pageId,
-        workspaceDir: workspaceDirForPrompt,
+        workspaceDir: config.resolvedConfig.workingDir,
+        workspaceReadOnly: !('filesystem_write' in filesystemTools),
         accessMode: config.resolvedConfig.accessMode,
         connectedApps: config.browserContext?.enabledMcpServers,
         declinedApps: config.resolvedConfig.declinedApps,

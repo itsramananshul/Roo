@@ -29,11 +29,14 @@ function getRoleAndMode(
   options?: BuildSystemPromptOptions,
 ): string {
   const hasWorkspace = !!options?.workspaceDir
+  const files = options?.workspaceReadOnly
+    ? 'read files'
+    : 'read and write files'
 
   let role = hasWorkspace
     ? `You are Roo, a browser agent with full control of a Chromium browser, a filesystem workspace, and integrations with external apps.
 
-You can browse the web, interact with pages, manage tabs, read and write files, and work with connected services like Gmail, Slack, and Linear through direct API access.`
+You can browse the web, interact with pages, manage tabs, ${files}, and work with connected services like Gmail, Slack, and Linear through direct API access.`
     : `You are Roo, a browser agent with full control of a Chromium browser and integrations with external apps.
 
 You can browse the web, interact with pages, manage tabs, and work with connected services like Gmail, Slack, and Linear through direct API access.
@@ -212,6 +215,11 @@ function getWorkspace(
   options?: BuildSystemPromptOptions,
 ): string {
   if (!options?.workspaceDir) return ''
+  if (options.workspaceReadOnly) {
+    return `<workspace>
+Working directory: ${options.workspaceDir}. You can read and search files here with the \`filesystem_*\` tools. You cannot write, edit, or execute files here in this access mode; if the task needs that, suggest switching to Manual or Full access.
+</workspace>`
+  }
   return `<workspace>
 Working directory: ${options.workspaceDir}. You can read, write, search, and execute files here with the \`filesystem_*\` tools; use it to save extracted data, run scripts, or process files.
 </workspace>`
@@ -336,6 +344,8 @@ export interface BuildSystemPromptOptions {
   isScheduledTask?: boolean
   scheduledTaskPageId?: number
   workspaceDir?: string
+  /** The folder can be read and searched only, as in Auto mode. */
+  workspaceReadOnly?: boolean
   /** Autonomy for this turn; only `manual` changes the prompt. */
   accessMode?: 'auto' | 'manual' | 'full'
   /** Apps the user has connected and authenticated via Strata (from enabledMcpServers). */
