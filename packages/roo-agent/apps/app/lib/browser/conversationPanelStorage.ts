@@ -56,7 +56,10 @@ export interface ConversationPanelLocalState {
   open: Record<string, { conversationId?: string }>
   /** Home-page chat tabs, which show a chat without a side panel. */
   homeChats: Record<string, string>
-  /** Tabs replaced while asleep, whose panel opens when the tab is ready. */
+  /**
+   * Panels that open when their tab is ready: it was replaced while asleep, or
+   * its panel was just closing.
+   */
   pendingOpen: Record<string, string>
 }
 

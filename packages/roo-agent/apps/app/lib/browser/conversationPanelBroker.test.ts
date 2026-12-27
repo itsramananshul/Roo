@@ -757,6 +757,7 @@ describe('ConversationPanelBroker panel following', () => {
 
       expect(f.opened).toEqual([])
       expect(f.local.closed).toEqual({ '11:chat': true })
+      expect(f.local.pendingOpen).toEqual({})
     })
   }
 
@@ -794,9 +795,37 @@ describe('ConversationPanelBroker panel following', () => {
     await f.broker.reconcile(routed)
     expect(f.opened).toEqual([])
     await judged
-
-    await f.broker.reconcile(routed)
     expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+    expect(f.local.pendingOpen).toEqual({})
+  })
+
+  it('takes a home chat along to a website opened while a close is judged', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'https://example.com/'
+    f.local.homeChats['10'] = 'chat'
+    // Another tab closing told of a close here too.
+    await f.broker.removeTab(12, 1, false)
+    const judged = f.broker.notePanelClosing(10, 1)
+    await f.broker.noteTabUpdated(10, 'https://example.com/', 1)
+    expect(f.opened).toEqual([])
+    await judged
+    expect(f.opened).toEqual([{ tabId: 10, windowId: 1 }])
+    expect(f.requests).toEqual([{ tabId: 10, conversationId: 'chat' }])
+  })
+
+  it('opens a held back panel only once its tab is in front', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'https://example.com/'
+    f.local.homeChats['10'] = 'chat'
+    await f.broker.removeTab(12, 1, false)
+    const judged = f.broker.notePanelClosing(10, 1)
+    await f.broker.noteTabUpdated(10, 'https://example.com/', 1)
+    f.tabs[0].active = false
+    await judged
+    expect(f.opened).toEqual([])
+    f.tabs[0].active = true
+    await f.broker.noteTabActivated(10, 1)
+    expect(f.opened).toEqual([{ tabId: 10, windowId: 1 }])
   })
 
   it('opens the panel by itself again after a close that was not the user', async () => {

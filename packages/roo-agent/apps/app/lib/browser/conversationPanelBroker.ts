@@ -477,9 +477,13 @@ export class ConversationPanelBroker {
       const left = (this.closingPanels.get(tabId) ?? 1) - 1
       if (left > 0) this.closingPanels.set(tabId, left)
       else this.closingPanels.delete(tabId)
-      // An open held back meanwhile gets its turn with the next heartbeat.
-      this.interactiveScanKey = undefined
     }
+    // An open held back meanwhile gets its turn, unless the user closed the
+    // panel. In a background tab it waits until the user is back there.
+    await this.enqueue(async () => {
+      const tab = await this.safeGetTab(tabId)
+      if (tab?.active) await this.resumePendingOpen(tabId)
+    })
   }
 
   /** The panel closed natively: a user's close keeps this tab's chats closed in it. */
@@ -762,8 +766,12 @@ export class ConversationPanelBroker {
     if (!tab || this.isShowingHomeChat(tab) || isExtensionAppUrl(tab.url))
       return
     if (await this.isTabPanelOpen(tabId)) return
-    if (this.closingPanels.has(tabId) && !options.tabRemoved) return
     const key = String(tabId)
+    if (this.closingPanels.has(tabId) && !options.tabRemoved) {
+      this.localState.pendingOpen[key] = conversationId
+      await this.deps.writeLocalState?.(this.localState)
+      return
+    }
     const failed = this.failedOpens.get(key)
     if (
       failed &&
