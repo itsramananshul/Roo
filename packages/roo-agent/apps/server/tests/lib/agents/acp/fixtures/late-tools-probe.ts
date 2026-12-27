@@ -66,16 +66,26 @@ async function until(condition: () => boolean, what: string): Promise<void> {
 }
 
 let tabsOpened = 0
+const openedPages = new Map<
+  number,
+  { pageId: number; tabId: number; url: string; windowId: number }
+>()
 const runs = new ConversationRuns()
 const browserMcp = new BrowserMcpModule({
   version: 'test',
   browserSession: {
     pages: {
       list: async () => [],
-      getInfo: () => undefined,
-      getTabId: () => undefined,
+      getInfo: (pageId: number) => openedPages.get(pageId),
+      getTabId: (pageId: number) => openedPages.get(pageId)?.tabId,
       newPage: async () => {
         tabsOpened += 1
+        openedPages.set(tabsOpened, {
+          pageId: tabsOpened,
+          tabId: 100 + tabsOpened,
+          url: 'about:blank',
+          windowId: 1,
+        })
         return tabsOpened
       },
     },
