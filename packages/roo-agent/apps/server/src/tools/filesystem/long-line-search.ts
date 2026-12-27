@@ -16,13 +16,17 @@ const SLOW_TOTAL_MS = 30_000
 
 const HELPER_CODE = `process.on('message', ({ source, flags, lines }) => {
   const regex = new RegExp(source, flags)
-  process.send(lines.map((line) => regex.test(line)))
+  process.send(lines.map((line) => {
+    regex.lastIndex = 0
+    const match = regex.exec(line)
+    return match ? match.index : -1
+  }))
 })`
 
 interface Helper {
   process: Bun.Subprocess
   /** Gets null when the process ends. */
-  onAnswer: (matches: boolean[] | null) => void
+  onAnswer: (matches: number[] | null) => void
 }
 
 /** Tests the long lines of one search in a process that can be ended. */
@@ -36,18 +40,18 @@ export class LongLineSearch implements Disposable {
     private slowTimeLeft = SLOW_TOTAL_MS,
   ) {}
 
-  /** Which of `lines` match; null when that took too long or was stopped. */
-  async test(lines: string[]): Promise<boolean[] | null> {
+  /** Match start index of each line, or -1; null when timed out or stopped. */
+  async positions(lines: string[]): Promise<number[] | null> {
     if (this.slowTimeLeft <= 0 || this.signal?.aborted) return null
     const startedAt = performance.now()
     const helper = this.start()
-    const answer = await new Promise<boolean[] | null>((done) => {
+    const answer = await new Promise<number[] | null>((done) => {
       const giveUp = () => finish(null)
       const timer = setTimeout(
         giveUp,
         Math.min(this.fileTimeoutMs, this.slowTimeLeft),
       )
-      const finish = (matches: boolean[] | null) => {
+      const finish = (matches: number[] | null) => {
         clearTimeout(timer)
         this.signal?.removeEventListener('abort', giveUp)
         done(matches)
@@ -62,6 +66,12 @@ export class LongLineSearch implements Disposable {
     // With little time left the timer ends a file before it counts as slow.
     if (!answer || took > SLOW_FILE_MS) this.slowTimeLeft -= took
     return answer
+  }
+
+  /** Which of `lines` match; null when that took too long or was stopped. */
+  async test(lines: string[]): Promise<boolean[] | null> {
+    const positions = await this.positions(lines)
+    return positions === null ? null : positions.map((index) => index >= 0)
   }
 
   [Symbol.dispose](): void {
@@ -81,7 +91,7 @@ export class LongLineSearch implements Disposable {
         cwd: dirname(process.execPath),
         stdio: ['ignore', 'ignore', 'ignore'],
         windowsHide: true,
-        ipc: (matches) => helper.onAnswer(matches as boolean[]),
+        ipc: (matches) => helper.onAnswer(matches as number[]),
       }),
     }
     this.helper = helper

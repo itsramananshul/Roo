@@ -15,6 +15,7 @@ import {
   runFilesystemTool,
   toModelOutput,
   truncateLine,
+  truncateLineAround,
   walkFiles,
   workspacePrefix,
 } from './utils'
@@ -35,6 +36,7 @@ interface GrepMatch {
   lineNum: number
   line: string
   isMatch: boolean
+  matchIndex?: number
 }
 
 /**
@@ -95,8 +97,13 @@ function fileNote(what: string, files: string[]): string {
 async function findLongMatches(
   lines: string[],
   longLines: LongLineSearch,
-): Promise<{ matches: Set<number>; searched: boolean }> {
+): Promise<{
+  matches: Set<number>
+  offsets: Map<number, number>
+  searched: boolean
+}> {
   const matches = new Set<number>()
+  const offsets = new Map<number, number>()
   const candidates: string[] = []
   const indices: number[] = []
   for (const [index, line] of lines.entries()) {
@@ -106,12 +113,17 @@ async function findLongMatches(
       indices.push(index)
     }
   }
-  if (candidates.length === 0) return { matches, searched: true }
-  const found = await longLines.test(candidates)
-  found?.forEach((isMatch, i) => {
-    if (isMatch) matches.add(indices[i])
+  if (candidates.length === 0) return { matches, offsets, searched: true }
+  const found = await longLines.positions(candidates)
+  found?.forEach((position, i) => {
+    if (position < 0) return
+    const lineIndex = indices[i] as number
+    if (!matches.has(lineIndex)) {
+      matches.add(lineIndex)
+      offsets.set(lineIndex, position)
+    }
   })
-  return { matches, searched: found !== null }
+  return { matches, offsets, searched: found !== null }
 }
 
 /**
@@ -136,12 +148,23 @@ async function searchFileLines(
   if (!long.searched) tooSlow.push(filePath)
 
   const matchIndices: number[] = []
+  const matchOffsets = new Map<number, number>(long.offsets)
   for (let i = 0; i < lines.length && matchIndices.length < maxMatches; i++) {
+    let shortOffset: number | undefined
     const isMatch =
       lines[i].length > LONG_LINE_LENGTH
         ? long.matches.has(i)
-        : spellings(lines[i]).some((line) => regex.test(line))
-    if (isMatch) matchIndices.push(i)
+        : spellings(lines[i]).some((line) => {
+            regex.lastIndex = 0
+            const match = regex.exec(line)
+            if (!match) return false
+            shortOffset = match.index
+            return true
+          })
+    if (isMatch) {
+      matchIndices.push(i)
+      if (shortOffset !== undefined) matchOffsets.set(i, shortOffset)
+    }
   }
 
   if (matchIndices.length === 0) return []
@@ -165,6 +188,7 @@ async function searchFileLines(
       lineNum: i + 1,
       line: withoutCarriageReturn(lines[i]),
       isMatch: matchSet.has(i),
+      ...(matchOffsets.has(i) && { matchIndex: matchOffsets.get(i) }),
     }))
 }
 
@@ -185,7 +209,10 @@ function formatMatches(matches: GrepMatch[], context: number): string {
     }
 
     const sep = m.isMatch ? ':' : '-'
-    const displayLine = truncateLine(m.line, GREP_MAX_LINE_LENGTH)
+    const displayLine =
+      m.isMatch && m.matchIndex !== undefined
+        ? truncateLineAround(m.line, m.matchIndex, GREP_MAX_LINE_LENGTH)
+        : truncateLine(m.line, GREP_MAX_LINE_LENGTH)
     lines.push(`${m.file}${sep}${m.lineNum}${sep}${displayLine}`)
     prevLineNum = m.lineNum
   }

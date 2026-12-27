@@ -352,12 +352,49 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('greater than 0')
   })
 
-  it('errors when a requested range exceeds the character limit', async () => {
+  it('wraps a requested line longer than the character limit', async () => {
     const longLine = 'x'.repeat(MAX_READ_CHARS + 100)
     await writeFile(join(tmpDir, 'chars.txt'), longLine)
     const result = await exec({ path: 'chars.txt', limit: 1 })
-    expect(result.isError).toBe(true)
-    expect(result.text).toContain(`${MAX_READ_CHARS}-character limit`)
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('1 | xxxx')
+    expect(result.text).toContain('more lines in file')
+    expect(result.text).toContain('Use offset=2')
+  })
+
+  it('reads a single very long line by wrapping and paginating it', async () => {
+    const data = JSON.stringify(
+      Array.from({ length: 2000 }, (_, index) => ({
+        id: index,
+        name: `item ${index}`,
+      })),
+    )
+    expect(data.length).toBeGreaterThan(MAX_READ_CHARS * 3)
+    await writeFile(join(tmpDir, 'data.json'), data)
+    const first = await exec({ path: 'data.json', limit: 1 })
+    expect(first.isError).toBeUndefined()
+    expect(first.text).toContain('1 | ')
+    expect(first.text).toContain(data.slice(0, 100))
+    expect(first.text).toMatch(/offset=2/)
+    const next = await exec({ path: 'data.json', offset: 2, limit: 1 })
+    expect(next.isError).toBeUndefined()
+    expect(next.text).toContain(data.slice(2000, 2100))
+  })
+
+  it('reads a very long line of a saved output without a workspace', async () => {
+    const outputDir = await getToolOutputDir()
+    const outputPath = join(outputDir, 'long-line.txt')
+    await writeFile(outputPath, `first line\n${'x'.repeat(30_000)}`)
+    const noWorkspaceExec = createReadExec(undefined, {
+      allowedOutputPaths: new Set([outputPath]),
+    })
+    const result = await noWorkspaceExec({
+      path: outputPath,
+      offset: 2,
+      limit: 1,
+    })
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('x'.repeat(100))
   })
 
   it('handles files with UTF-8 BOM', async () => {
