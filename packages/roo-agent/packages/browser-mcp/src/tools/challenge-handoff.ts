@@ -71,6 +71,9 @@ function watchNavigation(
         // Sub-frame loads keep the page; a new document loses the old solve.
         if (frame?.parentId) return
         if (registryFor(session).get(pageId) !== handoff) return
+        // A login moves through several pages (user name, then password): the
+        // tab stays the user's until they answer or the question closes.
+        if (handoff.state === 'solving' && !handoff.answered) return
         abandonChallengeHandoff(session, pageId)
       },
     )

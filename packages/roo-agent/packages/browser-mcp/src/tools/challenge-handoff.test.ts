@@ -229,7 +229,7 @@ describe('captcha hand-off solver state', () => {
     abandonChallengeHandoff(session, 2)
   })
 
-  it('clears a hand-off when the tab loads another page', () => {
+  it('stays locked across page loads until the user has answered', () => {
     let navigated: ((params: unknown) => void) | undefined
     let unsubscribed = 0
     const session = {
@@ -251,10 +251,43 @@ describe('captcha hand-off solver state', () => {
     )
     navigated?.({ frame: { id: 'sub', parentId: 'main' } })
     expect(challengeHandoffOf(session, 2)?.state).toBe('solving')
+    // The login moves on to its password page.
+    navigated?.({ frame: { id: 'main' } })
+    expect(challengeHandoffOf(session, 2)?.state).toBe('solving')
+    for (const [tool, args] of [
+      ['navigate', { page: 2, url: 'https://elsewhere.test/' }],
+      ['act', { page: 2, kind: 'click', ref: 'e1' }],
+      ['tabs', { action: 'close', page: 2 }],
+    ] as const)
+      expect(handoffBlocksCall(session, tool, args)).toContain('solving')
+    expect(unsubscribed).toBe(0)
+
+    markChallengeHandoffAnswered(session, 2)
+    expect(handoffBlocksCall(session, 'navigate', { page: 2 })).toBeNull()
     navigated?.({ frame: { id: 'main' } })
     expect(challengeHandoffOf(session, 2)).toBeUndefined()
-    expect(handoffBlocksCall(session, 'navigate', { page: 2 })).toBeNull()
     expect(unsubscribed).toBe(1)
+  })
+
+  it('forgets a settled hand-off when the tab loads another page', () => {
+    for (const stillShowing of [null, detection]) {
+      let navigated: ((params: unknown) => void) | undefined
+      const session = {
+        onPageSessionEvent: (
+          _pageId: number,
+          _method: string,
+          handler: (params: unknown) => void,
+        ) => {
+          navigated = handler
+          return () => {}
+        },
+      }
+      beginChallengeHandoff(session, 2, detection)
+      settleChallengeHandoff(session, 2, stillShowing)
+      expect(challengeHandoffOf(session, 2)).toBeDefined()
+      navigated?.({ frame: { id: 'main' } })
+      expect(challengeHandoffOf(session, 2)).toBeUndefined()
+    }
   })
 
   it('reports no old solved state for a check found later', async () => {
