@@ -36,8 +36,45 @@ function browser(input: {
   failNewPage?: boolean
   /** What the page shows each time it is read, user's tab or copy. */
   media?: (where: 'user' | 'copy') => Partial<MediaItem>
+  onNavigate?: (pageId: number, url: string) => Promise<unknown> | unknown
 }) {
   const log: string[] = []
+  const canceled: string[] = []
+  const behaviorCalls: Array<{ behavior?: string; eventsEnabled?: boolean }> =
+    []
+  const pageBehaviors: string[] = []
+  const handlers = new Map<
+    string,
+    Array<(event: Record<string, unknown>) => void>
+  >()
+  const fire = (event: string, payload: Record<string, unknown>) => {
+    for (const handler of [...(handlers.get(event) ?? [])]) handler(payload)
+  }
+  const protocol = {
+    Browser: {
+      on: (
+        event: string,
+        handler: (payload: Record<string, unknown>) => void,
+      ) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler])
+        return () => {
+          handlers.set(
+            event,
+            (handlers.get(event) ?? []).filter((item) => item !== handler),
+          )
+        }
+      },
+      setDownloadBehavior: async (params: {
+        behavior?: string
+        eventsEnabled?: boolean
+      }) => {
+        behaviorCalls.push(params)
+      },
+      cancelDownload: async ({ guid }: { guid: string }) => {
+        canceled.push(guid)
+      },
+    },
+  }
   const pageSession = (pageId: number) =>
     ({
       Runtime: {
@@ -77,7 +114,9 @@ function browser(input: {
         },
       },
       Page: {
-        setDownloadBehavior: async () => ({}),
+        setDownloadBehavior: async ({ behavior }: { behavior: string }) => {
+          pageBehaviors.push(behavior)
+        },
         addScriptToEvaluateOnNewDocument: async ({
           source,
         }: {
@@ -88,17 +127,34 @@ function browser(input: {
         },
         navigate: async ({ url }: { url: string }) => {
           log.push(`navigate ${pageId} ${url}`)
-          return { frameId: 'f' }
+          const custom = await input.onNavigate?.(pageId, url)
+          return custom ?? { frameId: 'f' }
         },
         setWebLifecycleState: async () => ({}),
       },
       Emulation: { setFocusEmulationEnabled: async () => ({}) },
     }) as unknown as ProtocolApi
+  const info = (pageId: number, tabId: number, targetId: string) => ({
+    pageId,
+    tabId,
+    targetId,
+  })
   const session = {
+    protocol,
     pages: {
       list: async () => [],
       getInfo: (pageId: number) =>
-        pageId === 1 ? { isActive: input.shown, tabId: 11 } : undefined,
+        pageId === 1
+          ? { ...info(1, 11, 'target-1'), isActive: input.shown }
+          : pageId === 7
+            ? { ...info(7, 77, 'target-7'), isActive: false }
+            : undefined,
+      getInfoByTarget: (targetId: string) =>
+        targetId === 'target-7'
+          ? info(7, 77, 'target-7')
+          : targetId === 'other-tab'
+            ? info(2, 22, 'other-tab')
+            : undefined,
       newPage: async (url: string, options: { background?: boolean }) => {
         log.push(`new ${url} background=${options.background}`)
         if (input.failNewPage) throw new Error('tabs are not available')
@@ -106,6 +162,7 @@ function browser(input: {
       },
       getSession: async (pageId: number) => ({
         session: pageSession(pageId),
+        targetId: pageId === 7 ? 'target-7' : 'target-1',
         sessionId: `s${pageId}`,
       }),
       close: async (pageId: number) => {
@@ -117,7 +174,15 @@ function browser(input: {
     },
   } as unknown as BrowserSession
   const ctx: ToolContext = { session }
-  return { ctx, log, userTab: pageSession(1) }
+  return {
+    ctx,
+    log,
+    userTab: pageSession(1),
+    fire,
+    canceled,
+    behaviorCalls,
+    pageBehaviors,
+  }
 }
 
 describe('VideoWorkspace', () => {
@@ -221,6 +286,51 @@ describe('VideoWorkspace', () => {
       'a hidden copy could not be used (tabs are not available)',
     )
     expect(workspace.notes[0]).toContain('the user may have seen it move')
+  })
+
+  it('cancels only the hidden copy download and stops watching when it closes', async () => {
+    let fire: (event: string, payload: Record<string, unknown>) => void =
+      () => {}
+    const b = browser({
+      shown: true,
+      onNavigate: async (pageId) => {
+        if (pageId === 7) {
+          fire('downloadWillBegin', {
+            guid: 'other',
+            frameId: 'other-tab',
+            url: 'https://example.com/talk.mp4',
+          })
+          fire('downloadWillBegin', {
+            guid: 'own',
+            frameId: 'target-7',
+            url: 'https://example.com/talk.mp4',
+          })
+        }
+      },
+    })
+    fire = b.fire
+    const workspace = new VideoWorkspace(
+      b.ctx,
+      1,
+      'https://example.com/watch',
+      b.userTab,
+      VIDEO,
+    )
+    const target = await workspace.drive()
+    expect(target.where).toBe('copy')
+    expect(b.canceled).toEqual(['own'])
+    expect(b.pageBehaviors).toEqual([])
+    expect(b.behaviorCalls.every((call) => call.behavior === 'default')).toBe(
+      true,
+    )
+    await workspace.close()
+    b.fire('downloadWillBegin', {
+      guid: 'after',
+      frameId: 'target-7',
+      url: 'https://example.com/talk.mp4',
+    })
+    await Bun.sleep(0)
+    expect(b.canceled).toEqual(['own'])
   })
 
   it('does not reopen pages that have no address to open', async () => {

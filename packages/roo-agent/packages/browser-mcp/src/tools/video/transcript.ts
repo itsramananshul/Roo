@@ -190,7 +190,7 @@ export async function inBackgroundTab<T>(
     throwIfAborted(ctx.signal)
     return await work(session)
   } finally {
-    release()
+    await release()
     await ctx.session.pages.close(pageId).catch(() => {})
   }
 }

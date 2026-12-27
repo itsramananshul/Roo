@@ -14,6 +14,7 @@ import { writeTempToolOutputBinaryFile } from './output-file'
 import { ownFile } from './own-file'
 import { answerDialogsOnOwnTab } from './page-ui-notes'
 import { guardedFetch, readBody, type StallWatch } from './stall-guard'
+import { watchTabDownloads } from './tab-downloads'
 import { wrapUntrusted } from './trust-boundary'
 import { evaluateValue } from './web-read/page-access'
 
@@ -172,9 +173,11 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
   let lastFailure = ''
   // Nobody sees this background tab: answer any dialog so reads don't freeze.
   const releaseDialogs = answerDialogsOnOwnTab(ctx.session, pageId)
+  let stopWatchingDownloads: (immediate?: boolean) => Promise<void> =
+    async () => {}
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
-    await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(() => {})
+    stopWatchingDownloads = await watchTabDownloads(ctx.session, pageId)
     const navigation = await session.Page.navigate({ url })
     if (navigation.isDownload || navigation.errorText) {
       await session.Page.navigate({ url: `${new URL(url).origin}/` })
@@ -209,8 +212,10 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
     }
     if (fallback) return fallback
   } finally {
+    const stopping = stopWatchingDownloads(Boolean(ctx.signal?.aborted))
     releaseDialogs()
     await ctx.session.pages.close(pageId).catch(() => {})
+    await stopping
   }
 
   const { response, watch } = await guardedFetch(url, {}, ctx.signal)

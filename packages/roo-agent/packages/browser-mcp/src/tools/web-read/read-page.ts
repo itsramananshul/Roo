@@ -10,6 +10,7 @@ import {
 } from '../framework'
 import { answerDialogsOnOwnTab } from '../page-ui-notes'
 import { guardedFetch, readText } from '../stall-guard'
+import { watchTabDownloads } from '../tab-downloads'
 import { planRead, type ReadMode, type StrategyId } from './extractor-registry'
 import { feedToMarkdown, looksLikeFeed, parseFeed } from './feeds'
 import { parseGithubUrl, readGithub } from './github'
@@ -358,6 +359,8 @@ export async function runWebRead(
   let openedTab = false
   let keep = options.keepOpen
   let releaseDialogs = () => {}
+  let stopWatchingDownloads: (immediate?: boolean) => Promise<void> =
+    async () => {}
   if (options.url) {
     pageId = await ctx.session.pages.newPage('about:blank', {
       background: true,
@@ -377,9 +380,7 @@ export async function runWebRead(
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
     if (options.url) {
-      await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(
-        () => {},
-      )
+      stopWatchingDownloads = await watchTabDownloads(ctx.session, pageId)
       const navigation = await navigateWithinLimit(
         session,
         options.url,
@@ -556,15 +557,12 @@ export async function runWebRead(
       ...pageRef(),
     }
   } finally {
+    const stopping = stopWatchingDownloads(Boolean(ctx.signal?.aborted))
     releaseDialogs()
     if (openedTab && !keep) {
       await ctx.session.pages.close(pageId).catch(() => {})
-    } else if (openedTab) {
-      const attached = ctx.session.pages.getAttachedSession(pageId)
-      await attached?.Page.setDownloadBehavior({ behavior: 'default' }).catch(
-        () => {},
-      )
     }
+    await stopping
   }
 }
 
