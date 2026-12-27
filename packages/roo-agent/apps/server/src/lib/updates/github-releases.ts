@@ -109,7 +109,11 @@ function rateLimitReset(response: Response): number | undefined {
   return undefined
 }
 
-async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
+async function getJson(
+  url: string,
+  fetchImpl: typeof fetch,
+  signal?: AbortSignal,
+): Promise<unknown> {
   let response: Response
   try {
     response = await fetchImpl(url, {
@@ -118,6 +122,7 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
         'X-GitHub-Api-Version': '2022-11-28',
         'User-Agent': 'Roo-Updater',
       },
+      signal,
     })
   } catch (error) {
     throw new ReleaseCheckError(
@@ -153,11 +158,22 @@ async function getJson(url: string, fetchImpl: typeof fetch): Promise<unknown> {
       'GitHub response too large.',
     )
   }
+  let text: string
   try {
-    const text = await response.text()
-    if (text.length > MAX_RESPONSE_BYTES) {
-      throw new Error('response too large')
-    }
+    text = await response.text()
+  } catch (error) {
+    throw new ReleaseCheckError(
+      'offline',
+      `Could not reach GitHub: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  if (text.length > MAX_RESPONSE_BYTES) {
+    throw new ReleaseCheckError(
+      'invalid_response',
+      'GitHub returned an unreadable release.',
+    )
+  }
+  try {
     return JSON.parse(text)
   } catch {
     throw new ReleaseCheckError(
@@ -177,6 +193,7 @@ export async function fetchLatestRelease(options: {
   repo: string
   apiBase?: string
   fetchImpl?: typeof fetch
+  signal?: AbortSignal
 }): Promise<GithubRelease> {
   const apiBase = options.apiBase ?? GITHUB_API_BASE
   const fetchImpl = options.fetchImpl ?? fetch
@@ -184,7 +201,11 @@ export async function fetchLatestRelease(options: {
 
   try {
     const latest = toRelease(
-      (await getJson(`${root}/releases/latest`, fetchImpl)) as RawRelease,
+      (await getJson(
+        `${root}/releases/latest`,
+        fetchImpl,
+        options.signal,
+      )) as RawRelease,
     )
     if (!latest) {
       throw new ReleaseCheckError(
@@ -199,7 +220,11 @@ export async function fetchLatestRelease(options: {
     }
   }
 
-  const list = await getJson(`${root}/releases?per_page=20`, fetchImpl)
+  const list = await getJson(
+    `${root}/releases?per_page=20`,
+    fetchImpl,
+    options.signal,
+  )
   if (!Array.isArray(list)) {
     throw new ReleaseCheckError(
       'invalid_response',

@@ -157,8 +157,13 @@ export async function downloadReleaseAsset(options: {
   })
   writeFailed.catch(() => undefined)
 
+  const reader = response.body.getReader()
+  const cancelRead = () => {
+    void reader.cancel().catch(() => undefined)
+  }
+  options.signal?.addEventListener('abort', cancelRead, { once: true })
+  if (options.signal?.aborted) cancelRead()
   try {
-    const reader = response.body.getReader()
     while (true) {
       const { done, value } = await reader.read()
       if (done) break
@@ -191,6 +196,8 @@ export async function downloadReleaseAsset(options: {
     throw new AssetDownloadError(
       `Download failed: ${error instanceof Error ? error.message : String(error)}`,
     )
+  } finally {
+    options.signal?.removeEventListener('abort', cancelRead)
   }
 
   if (received !== asset.size) {
