@@ -135,39 +135,47 @@ export function clipToolOutput(result: unknown, maxChars: number): unknown {
   }
   if (!result || typeof result !== 'object') return result
   const record = result as Record<string, unknown>
-  if (!Array.isArray(record.content)) return result
-  let remaining = maxChars
-  let clipped = false
-  const content = record.content.map((part: unknown) => {
+  if (Array.isArray(record.content)) {
+    let remaining = maxChars
+    let clipped = false
+    const content = record.content.map((part: unknown) => {
+      if (
+        !part ||
+        typeof part !== 'object' ||
+        (part as { type?: unknown }).type !== 'text' ||
+        typeof (part as { text?: unknown }).text !== 'string'
+      ) {
+        return part
+      }
+      const text = (part as { text: string }).text
+      if (text.length <= remaining) {
+        remaining -= text.length
+        return part
+      }
+      clipped = true
+      const kept = text.slice(0, Math.max(0, remaining))
+      remaining = 0
+      return { ...(part as object), text: kept + clipNote(maxChars) }
+    })
+    const next: Record<string, unknown> = { ...record, content }
+    // Structured output repeats the text in another form; drop it when large.
     if (
-      !part ||
-      typeof part !== 'object' ||
-      (part as { type?: unknown }).type !== 'text' ||
-      typeof (part as { text?: unknown }).text !== 'string'
+      record.structuredContent !== undefined &&
+      JSON.stringify(record.structuredContent).length > maxChars
     ) {
-      return part
+      delete next.structuredContent
     }
-    const text = (part as { text: string }).text
-    if (text.length <= remaining) {
-      remaining -= text.length
-      return part
-    }
-    clipped = true
-    const kept = text.slice(0, Math.max(0, remaining))
-    remaining = 0
-    return { ...(part as object), text: kept + clipNote(maxChars) }
-  })
-  const next: Record<string, unknown> = { ...record, content }
-  // Structured output repeats the text in another form; drop it when large.
-  if (
-    record.structuredContent !== undefined &&
-    JSON.stringify(record.structuredContent).length > maxChars
-  ) {
-    delete next.structuredContent
+    return clipped || next.structuredContent !== record.structuredContent
+      ? next
+      : result
   }
-  return clipped || next.structuredContent !== record.structuredContent
-    ? next
-    : result
+  if (typeof record.text === 'string' && record.text.length > maxChars) {
+    return {
+      ...record,
+      text: record.text.slice(0, maxChars) + clipNote(maxChars),
+    }
+  }
+  return result
 }
 
 type AnyTool = ToolSet[string]
