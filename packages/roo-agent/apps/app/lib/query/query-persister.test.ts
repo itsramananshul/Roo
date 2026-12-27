@@ -42,3 +42,35 @@ it('does not rewrite the saved cache when only answers kept off disk change', as
   expect(writes).toBe(initial + 1)
   unsubscribe()
 })
+
+it('tries the same snapshot again after a failed write', async () => {
+  let value: string | null = null
+  let fail = true
+  const persister = createQueryPersister(
+    {
+      getItem: async () => value,
+      setItem: async (_key, next) => {
+        if (fail) throw new Error('disk full')
+        value = next
+      },
+      removeItem: async () => {
+        value = null
+      },
+    },
+    1,
+  )
+  const client = createQueryClient()
+  const unsubscribe = persistQueryClientSubscribe({
+    queryClient: client,
+    persister,
+  })
+  client.setQueryData(['memory'], 'kept')
+  await Bun.sleep(30)
+  expect(value).toBeNull()
+  fail = false
+
+  client.setQueryData(['chat-platform', 'steers', 'c1'], [{ id: 1 }])
+  await Bun.sleep(30)
+  expect(value).not.toBeNull()
+  unsubscribe()
+})
