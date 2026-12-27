@@ -40,6 +40,21 @@ describe('describeTool', () => {
     expect(describeTool('Bash', { command: 'ls -la' }).detail).toBe('“ls -la”')
   })
 
+  it('reads MCP tools named "<server>: <tool>" like Claude Code does', () => {
+    const url = 'https://www.amazon.com/s?k=x'
+    expect(describeTool('roo: navigate', { url })).toEqual({
+      icon: 'open',
+      verb: 'Opened',
+      detail: 'amazon.com',
+    })
+    expect(describeTool('Roo: act', { kind: 'click' }).verb).toBe(
+      'Clicked on the page',
+    )
+    expect(workingHost([{ toolName: 'roo: navigate', input: { url } }])).toBe(
+      'amazon.com',
+    )
+  })
+
   it('reads the titles Claude Code gives its steps', () => {
     const label = (title: string, input: Record<string, unknown>) => {
       const { verb, detail } = describeTool(title, input)
