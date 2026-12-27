@@ -296,11 +296,45 @@ function findLabeledDate(
         continue
       }
       const after = line.slice(match.index + match[0].length)
-      const date = findDate(after) ?? findDate(lines[index + 1] ?? '')
-      if (date) return date
+      const sameLine = findDate(after)
+      if (sameLine) return sameLine
+      const nextLine = lines[index + 1] ?? ''
+      const headers = dateHeadersInLine(line)
+      if (headers.length >= 2) {
+        const column = headers.findIndex(
+          (header) => match.index >= header.start && match.index < header.end,
+        )
+        const dates = findDates(nextLine)
+        if (column !== -1 && dates.length >= headers.length) {
+          return dates[column]?.date
+        }
+      }
+      const next = findDate(nextLine)
+      if (next) return next
     }
   }
   return undefined
+}
+
+interface DateHeader {
+  start: number
+  end: number
+}
+
+function dateHeadersInLine(line: string): DateHeader[] {
+  const matches: DateHeader[] = []
+  for (const label of [...ISSUE_DATE_LABELS, ...DUE_DATE_LABELS]) {
+    const match = label.exec(line)
+    if (match) {
+      matches.push({ start: match.index, end: match.index + match[0].length })
+    }
+  }
+  return matches
+    .sort((a, b) => a.start - b.start || b.end - a.end)
+    .filter(
+      (header, index, sorted) =>
+        index === 0 || header.start >= (sorted[index - 1]?.end ?? 0),
+    )
 }
 
 const DATE_PATTERNS: Array<{
@@ -364,22 +398,30 @@ function isoDate(year: number, month: number, day: number): string | undefined {
   return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`
 }
 
-function findDate(text: string): InvoiceDate | undefined {
-  let best: { index: number; date: InvoiceDate } | undefined
+function findDates(text: string): Array<{ index: number; date: InvoiceDate }> {
+  const found: Array<{ index: number; date: InvoiceDate }> = []
   for (const { pattern, toIso } of DATE_PATTERNS) {
-    const match = pattern.exec(text)
-    if (!match) continue
-    const iso = toIso(match)
-    // A month-name pattern that matched a non-month word is not a date.
-    if (iso === undefined && /[A-Za-z]/.test(match[0])) continue
-    if (!best || match.index < best.index) {
-      best = {
-        index: match.index,
+    const global = new RegExp(pattern.source, `${pattern.flags}g`)
+    for (const match of text.matchAll(global)) {
+      const iso = toIso(match as RegExpExecArray)
+      // A month-name pattern that matched a non-month word is not a date.
+      if (iso === undefined && /[A-Za-z]/.test(match[0])) continue
+      found.push({
+        index: match.index ?? 0,
         date: iso ? { raw: match[0], iso } : { raw: match[0] },
-      }
+      })
     }
   }
-  return best?.date
+  return found
+    .sort((a, b) => a.index - b.index)
+    .filter(
+      (entry, index, sorted) =>
+        index === 0 || entry.index > (sorted[index - 1]?.index ?? -1),
+    )
+}
+
+function findDate(text: string): InvoiceDate | undefined {
+  return findDates(text)[0]?.date
 }
 
 // ------------------------------------------------------- invoice number
@@ -388,12 +430,24 @@ function findInvoiceNumber(lines: readonly string[]): string | undefined {
   const labeled =
     /\b(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\s*[:#.,]?\s*([A-Z0-9][A-Z0-9\-/_.]*[A-Z0-9]|[A-Z0-9])/i
   const hashed = /\b(?:invoice|inv)\s*#\s*([A-Z0-9][A-Z0-9\-/_.]*)/i
+  const invoiceLabel =
+    /\b(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\b/i
+  const invoiceCell =
+    /^(?:invoice|inv|bill|receipt)\.?\s*(?:no\.?|number|num\.?|nr\.?|#|id)\s*:?$/i
   for (const [index, line] of lines.entries()) {
     const match = labeled.exec(line) ?? hashed.exec(line)
     if (match?.[1] && /\d/.test(match[1])) return match[1]
-    // Label alone on its line, value on the next ("Invoice Number" / "INV-7").
-    if (/\binvoice\s*(?:no\.?|number|#)\s*:?\s*$/i.test(line)) {
-      const next = lines[index + 1]?.trim().split(/\s+/)[0]
+    // Label alone on its line or as a column heading, value on the next line
+    // ("Invoice Number" / "INV-7", or a row of headings above a row of values).
+    if (invoiceLabel.test(line) && !/\d/.test(line)) {
+      const headerCells = splitColumns(line)
+      const nextCells = splitColumns(lines[index + 1] ?? '')
+      let next: string | undefined
+      if (headerCells.length >= 2 && nextCells.length === headerCells.length) {
+        const column = headerCells.findIndex((cell) => invoiceCell.test(cell))
+        if (column !== -1) next = nextCells[column]?.split(/\s+/)[0]
+      }
+      next ??= lines[index + 1]?.trim().split(/\s+/)[0]
       if (next && /\d/.test(next)) return next
     }
   }
