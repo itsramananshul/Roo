@@ -206,6 +206,21 @@ describe('value normalization', () => {
     expect(parseDate('31/02/2020')).toBeUndefined()
   })
 
+  it('reads a list of date options in the order dateOrder says', () => {
+    const options = [
+      { value: '', label: 'Pick a day' },
+      { value: '03/04/2026', label: '03/04/2026' },
+      { value: '04/03/2026', label: '04/03/2026' },
+    ]
+    expect(
+      matchOption('2026-04-03', options, undefined, 'mdy')?.option.value,
+    ).toBe('04/03/2026')
+    expect(
+      matchOption('2026-04-03', options, undefined, 'dmy')?.option.value,
+    ).toBe('03/04/2026')
+    expect(matchOption('2026-04-03', options, undefined)).toBeUndefined()
+  })
+
   it('formats dates for the control', () => {
     const shape = {
       kind: 'text' as const,
