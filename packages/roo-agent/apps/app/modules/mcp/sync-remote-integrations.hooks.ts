@@ -23,8 +23,13 @@ export interface SyncStatus {
  * Returns sync status so consumers can gate behavior on sync completion.
  */
 export function useSyncRemoteIntegrations(): SyncStatus {
-  const { data: userMCPIntegrations, isLoading: isIntegrationsLoading } =
-    useGetUserMCPIntegrations()
+  const {
+    data: userMCPIntegrations,
+    isLoading: isIntegrationsLoading,
+    isFetching,
+    isError,
+    isFetchedAfterMount,
+  } = useGetUserMCPIntegrations()
   const { data: serversList } = useGetMCPServersList()
   const integrationsRef = useRef(userMCPIntegrations)
   const serversListRef = useRef(serversList)
@@ -39,8 +44,10 @@ export function useSyncRemoteIntegrations(): SyncStatus {
   const integrationCount = userMCPIntegrations?.integrations?.length ?? 0
 
   useEffect(() => {
-    // Still loading data — keep isSyncing: true
-    if (isIntegrationsLoading) return
+    // Wait for a fresh answer, never a cached list from an earlier page
+    // (another panel may still have an app that was since removed).
+    if (isIntegrationsLoading || isError || isFetching) return
+    if (!isFetchedAfterMount) return
 
     // No integrations at all — nothing to sync, mark done
     if (!integrationCount) {
@@ -85,7 +92,13 @@ export function useSyncRemoteIntegrations(): SyncStatus {
     }
 
     syncMissing()
-  }, [isIntegrationsLoading, integrationCount])
+  }, [
+    isIntegrationsLoading,
+    isFetching,
+    isError,
+    isFetchedAfterMount,
+    integrationCount,
+  ])
 
   return syncState
 }
