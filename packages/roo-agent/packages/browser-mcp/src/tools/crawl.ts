@@ -884,9 +884,14 @@ class CrawlRunner {
     const wasBusy = worker.busy
     worker.busy = true
     try {
-      await this.ctx.session
+      const navigation = await this.ctx.session
         .nav(worker.page)
-        .goto(`${new URL(site).origin}/robots.txt`, { signal: this.signal })
+        .goto(`${new URL(site).origin}/robots.txt`, {
+          signal: this.signal,
+          returnAfterMs: CRAWL_LOAD_WAIT_MS,
+        })
+      if (navigation?.awaitingResponse)
+        return { rules: [], sitemaps: [], disallowAll: true }
       const page = await this.evaluate<{ status?: number; text: string }>(
         worker.page,
         `(() => { const e = performance.getEntriesByType('navigation')[0]; const root = document.body || document.documentElement; return { status: e && e.responseStatus > 0 ? e.responseStatus : undefined, text: String((root && root.textContent) || '').slice(0, ${MAX_TEXT_BYTES}) } })()`,
@@ -996,9 +1001,17 @@ class CrawlRunner {
       const current = this.ctx.session.pages.getInfo(worker.page)?.url ?? ''
       if (!sameOrigin(current, site)) {
         site = await this.findSite(worker)
-        await this.ctx.session
+        const navigation = await this.ctx.session
           .nav(worker.page)
-          .goto(`${new URL(site).origin}/robots.txt`, { signal: this.signal })
+          .goto(`${new URL(site).origin}/robots.txt`, {
+            signal: this.signal,
+            returnAfterMs: CRAWL_LOAD_WAIT_MS,
+          })
+        if (navigation?.awaitingResponse)
+          throw new StopCrawl({
+            reason: 'robots',
+            detail: `robots.txt at ${new URL(site).origin} did not answer in ${Math.round(CRAWL_LOAD_WAIT_MS / 1000)} s. Pass respectRobots=false only if the user said to ignore robots.txt.`,
+          })
       }
       const { origin } = new URL(site)
       const listed = this.robotsFor(site)?.sitemaps ?? []

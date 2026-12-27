@@ -1017,6 +1017,60 @@ describe('crawl tool', () => {
     expect(grownData.stopReason).toBe('maxItems')
   })
 
+  it('bounds and handles a robots.txt that never answers', async () => {
+    const browser = createFakeBrowser({
+      'https://slowrobots.test/robots.txt': 'User-agent: *\nAllow: /\n',
+      'https://slowrobots.test/list': `<main id="results">${[1, 2, 3]
+        .map((id) => product(id, `Item ${id}`, `$${id}`, '4'))
+        .join('')}</main>`,
+    })
+    const session = new Proxy(browser.session, {
+      get(target, key, receiver) {
+        const value = Reflect.get(target, key, receiver)
+        if (key !== 'nav') return value
+        return (page: number) => {
+          const nav = (target as typeof browser.session).nav(page)
+          return new Proxy(nav, {
+            get(navTarget, navKey, navReceiver) {
+              const fn = Reflect.get(navTarget, navKey, navReceiver)
+              if (navKey !== 'goto') return fn
+              return async (url: string, opts?: { returnAfterMs?: number }) => {
+                if (
+                  url.endsWith('/robots.txt') &&
+                  opts?.returnAfterMs === undefined
+                )
+                  return new Promise(() => {})
+                if (url.endsWith('/robots.txt'))
+                  return {
+                    complete: false,
+                    readyState: 'unknown',
+                    url,
+                    awaitingResponse: true,
+                  }
+                return (fn as (...args: unknown[]) => unknown).apply(
+                  navTarget,
+                  [url, opts],
+                )
+              }
+            },
+          })
+        }
+      },
+    })
+    const result = await Promise.race([
+      executeTool(crawl, { url: 'https://slowrobots.test/list' }, { session }),
+      new Promise<'stuck'>((resolve) =>
+        setTimeout(() => resolve('stuck'), 500),
+      ),
+    ])
+    expect(result).not.toBe('stuck')
+    if (result === 'stuck') return
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('robots')
+    expect(textOf(result)).toContain('robots.txt')
+    expect(browser.pages.size).toBe(0)
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(
