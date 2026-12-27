@@ -224,6 +224,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
                   <TabListItem
                     tab={tab}
                     isSelected={selectedTabIds.has(tab.id)}
+                    onToggle={() => onToggleTab(tab)}
                     className={index === focusedIndex ? 'bg-accent' : undefined}
                   />
                 </CommandItem>
@@ -324,6 +325,7 @@ const TabPickerSelectorPopover: FC<TabPickerSelectorPopoverProps> = ({
                   <TabListItem
                     tab={tab}
                     isSelected={selectedTabIds.has(tab.id)}
+                    onToggle={() => onToggleTab(tab)}
                     className="p-3"
                   />
                 </CommandItem>
