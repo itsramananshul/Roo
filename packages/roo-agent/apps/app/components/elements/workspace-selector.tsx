@@ -158,7 +158,7 @@ export const WorkspaceSelector: FC<
                         onClick={(e) => handleRemoveFolder(e, folder.id)}
                         className={cn(
                           'rounded p-0.5 transition-opacity hover:bg-muted-foreground/20',
-                          'opacity-0 group-hover:opacity-100',
+                          'opacity-0 focus-visible:opacity-100 group-hover:opacity-100',
                         )}
                         aria-label={`Remove ${folder.name} from recents`}
                       >
