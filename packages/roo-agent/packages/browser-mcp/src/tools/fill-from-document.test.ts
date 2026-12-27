@@ -935,6 +935,33 @@ describe('fill_from_document tool', () => {
     ).toMatchObject({ status: 'ok' })
   })
 
+  it('accepts a selected option whose label is empty when its value matches', async () => {
+    const browser = createFakeBrowser({
+      'https://forms.test/code': `<form>
+        <label for="c">Country</label>
+        <select id="c" name="country">
+          <option value="">Choose</option>
+          <option value="GB"></option>
+        </select>
+      </form>`,
+    })
+    const page = browser.open('https://forms.test/code')
+    const result = await executeTool(
+      fill_from_document,
+      { page, data: { country: 'GB' }, dryRun: false },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      mismatches: unknown[]
+      readBack: Array<{ label: string; status: string }>
+    }
+    expect(structured.mismatches).toEqual([])
+    expect(
+      structured.readBack.find((item) => item.label === 'Country'),
+    ).toMatchObject({ status: 'ok' })
+  })
+
   it('never fills in a formula that has no result yet', async () => {
     const browser = createFakeBrowser(
       {

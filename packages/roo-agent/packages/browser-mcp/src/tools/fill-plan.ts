@@ -1442,6 +1442,7 @@ function readBackStatus(
         sameChoice(label, wanted) ||
         showsChoice(actual, wanted)
       : sameChoice(label, wanted) ||
+        (label === '' && actual === expected) ||
         (!field.options?.length && actual === expected)
     return { status: ok ? 'ok' : 'mismatch', actual: label }
   }

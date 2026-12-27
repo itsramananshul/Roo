@@ -711,7 +711,7 @@ export function selectValueInPage(
   const squash = (text: string | null | undefined) =>
     (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
   const wanted = squash(label)
-  const labelled =
+  let labelled =
     wanted === ''
       ? undefined
       : matches.find(
@@ -719,6 +719,18 @@ export function selectValueInPage(
             squash(option.label) === wanted ||
             squash(option.textContent) === wanted,
         )
+  if (!labelled && wanted !== '') {
+    // A long label was cut in the plan with an ellipsis; match its start.
+    const prefix = wanted.replace(/(?:…|\.\.\.)$/u, '')
+    if (prefix !== '' && prefix !== wanted) {
+      const near = matches.filter(
+        ({ option }) =>
+          squash(option.label).startsWith(prefix) ||
+          squash(option.textContent).startsWith(prefix),
+      )
+      if (near.length === 1) labelled = near[0]
+    }
+  }
   const picked = labelled ?? matches[0]
   if (!picked) return null
   this.selectedIndex = picked.index
