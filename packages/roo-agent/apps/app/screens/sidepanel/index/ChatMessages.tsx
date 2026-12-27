@@ -246,6 +246,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
                     <MessageResponse
                       key={segment.key}
                       components={LOCAL_FILE_MARKDOWN_COMPONENTS}
+                      isStreaming={isStreaming}
                     >
                       {segment.text}
                     </MessageResponse>
