@@ -6,7 +6,14 @@ import { executeTool } from './framework'
 
 type Handler = (event: Record<string, unknown>) => void
 
-function setup() {
+function setup(
+  options: {
+    onCancel?: (
+      guid: string,
+      fire: (event: string, payload: Record<string, unknown>) => void,
+    ) => void
+  } = {},
+) {
   const handlers = new Map<string, Handler[]>()
   const fire = (event: string, payload: Record<string, unknown>) => {
     for (const handler of handlers.get(event) ?? []) handler(payload)
@@ -18,7 +25,9 @@ function setup() {
           handlers.set(event, [...(handlers.get(event) ?? []), handler])
         },
         async setDownloadBehavior() {},
-        async cancelDownload() {},
+        async cancelDownload({ guid }: { guid: string }) {
+          options.onCancel?.(guid, fire)
+        },
       },
     },
     connectionEpoch: () => 0,
@@ -82,6 +91,43 @@ describe('downloads wait collects the oldest uncollected download', () => {
     })
     const result = await executeTool(downloads, { action: 'wait' }, { session })
     expect(text(result)).toContain('late.bin')
+  })
+
+  it('skips a download it just canceled on the next plain wait', async () => {
+    const { session, fire } = setup({
+      onCancel: (guid, emit) =>
+        emit('downloadProgress', {
+          guid,
+          state: 'canceled',
+          receivedBytes: 0,
+          totalBytes: 1,
+        }),
+    })
+    await executeTool(downloads, { action: 'list' }, { session })
+    fire('downloadWillBegin', {
+      guid: 'mine.iso',
+      url: 'u',
+      suggestedFilename: 'mine.iso',
+    })
+    fire('downloadWillBegin', {
+      guid: 'after.bin',
+      url: 'u',
+      suggestedFilename: 'after.bin',
+    })
+    const canceled = await executeTool(
+      downloads,
+      { action: 'cancel', guid: 'mine.iso' },
+      { session },
+    )
+    expect(text(canceled)).toContain('Canceled download')
+    fire('downloadProgress', {
+      guid: 'after.bin',
+      state: 'completed',
+      filePath: '/tmp/after.bin',
+    })
+    const next = await executeTool(downloads, { action: 'wait' }, { session })
+    expect(text(next)).toContain('after.bin')
+    expect(text(next)).not.toContain('mine.iso')
   })
 
   it('waits for the next download when every earlier one was collected', async () => {

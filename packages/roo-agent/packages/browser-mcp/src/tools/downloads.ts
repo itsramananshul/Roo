@@ -153,6 +153,8 @@ export const downloads = defineTool({
         )
       }
       await tracker.cancel(target.guid)
+      // The caller has been told; a plain wait moves on to the next download.
+      tracker.claim(target.guid, claimer)
       return textResult(
         `Canceled download ${formatDownload(target, claimer)}`,
         {
