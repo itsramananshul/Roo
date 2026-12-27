@@ -81,7 +81,10 @@ export class PageWatchRunner {
       const watches = await this.store.list()
       // Read after the list, so a check that just finished is not in the future.
       const now = (this.options.now ?? Date.now)()
-      const due = selectDueWatches(watches, now)
+      // A check records when it finished, a few seconds into its tick. Without
+      // this allowance a minute watch would miss the next tick and run every
+      // two minutes instead.
+      const due = selectDueWatches(watches, now, TICK_MS)
       for (const listed of due) {
         if (this.stopped) break
         const watch =
