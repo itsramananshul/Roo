@@ -561,6 +561,7 @@ async function replay(
     status: response.status,
     contentType: response.contentType,
     length: response.text.length,
+    ...(response.truncated && { truncated: true }),
   }
   if (response.text.length <= REPLAY_INLINE_MAX_CHARS) {
     return textResult(
@@ -573,8 +574,11 @@ async function replay(
     extension: 'txt',
     content: wrapUntrusted(response.text, entry.url),
   })
+  const saved = response.truncated
+    ? `The site's answer was cut at ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS} characters; only ${response.text.length} characters were kept and saved to: ${path}. The rest of the answer is missing.`
+    : `Body too long to show inline; ${response.text.length} chars saved to: ${path}`
   return textResult(
-    `${head}\n${wrapUntrusted(responseContent(response, response.text.slice(0, REPLAY_INLINE_MAX_CHARS)), entry.url)}\n\nBody truncated; ${response.text.length} chars saved to: ${path}`,
+    `${head}\n${wrapUntrusted(responseContent(response, response.text.slice(0, REPLAY_INLINE_MAX_CHARS)), entry.url)}\n\n${saved}`,
     { ...structured, path },
   )
 }

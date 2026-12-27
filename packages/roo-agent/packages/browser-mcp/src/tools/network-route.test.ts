@@ -422,6 +422,29 @@ describe('replaying a request with a large body', () => {
     },
   )
 
+  it('says when the answer itself was cut at the size limit', async () => {
+    const page = fakePage(undefined, {
+      'Runtime.evaluate': {
+        result: {
+          value: {
+            ok: true,
+            status: 200,
+            statusText: 'OK',
+            contentType: 'text/plain',
+            text: 'a'.repeat(20_001),
+            truncated: true,
+          },
+        },
+      },
+    })
+    await page.capture({ postData: 'a=1' })
+    const result = await page.run({ action: 'replay', requestId: '7' })
+    const text = result.content.map((c) => ('text' in c ? c.text : '')).join('')
+    expect(text).toContain('cut at 2000000 characters')
+    expect(text).toContain('missing')
+    expect(result.structuredContent).toMatchObject({ truncated: true })
+  })
+
   it('sends an Authorization header the caller asks for, not the redacted one', async () => {
     const page = fakePage(undefined, answered)
     await page.capture({
