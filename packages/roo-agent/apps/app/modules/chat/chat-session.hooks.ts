@@ -1260,7 +1260,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // reopened chat does not silently switch models. Only apply it when the
         // agent that will actually run is the one the conversation belongs to.
         setAcpModelId(
-          target?.kind === 'acp' && target.agentId === conversation.agentId
+          target?.kind === 'acp' &&
+            target.agentId === conversation.agentId &&
+            !conversation.providerId
             ? conversation.modelId
             : undefined,
         )
