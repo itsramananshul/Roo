@@ -233,6 +233,7 @@ function fakeBrowser(first = WEB) {
     return {}
   }
   const protocol = {
+    emit,
     Target: {
       attachToTarget: async () => ({ sessionId: 'watch' }),
       detachFromTarget: async () => {
@@ -355,6 +356,9 @@ function fakeBrowser(first = WEB) {
     open,
     urlOf,
     detachedWatches: () => detached,
+    /** How many listen for files the browser holds. */
+    watchers: () =>
+      [...handlers].filter(({ on }) => on === 'Fetch.requestPaused').length,
     /** What a link, script or redirect in the page does. */
     follow(pageId: number, url: string, frameId = `target-${pageId}`) {
       if (!holding || !url.startsWith('file:')) return load(pageId, url)
@@ -630,6 +634,60 @@ describe('page gate', () => {
       )
       expect(textOf(result)).toContain(`no to ${FILE_A}`)
       expect(browser.urlOf(1)).toBe(endsOn)
+    }
+  })
+
+  it('opens no file and leaves nothing behind when it cannot be watched', async () => {
+    for (const fails of ['attachToTarget', 'Fetch.enable']) {
+      const { session, loads, detachedWatches, watchers, arrived } =
+        fakeBrowser(FILE_A)
+      const { gate, asked } = fakeGate([FILE_A, FILE_B])
+      const protocol = session.protocol as unknown as {
+        Target: Record<string, unknown>
+        session(id: string): { Fetch: Record<string, unknown> }
+        emit(event: string, params: unknown): void
+      }
+      const failed: string[] = []
+      const { Fetch, ...domains } = protocol.session('watch')
+      if (fails === 'attachToTarget') {
+        protocol.Target.attachToTarget = async () => {
+          throw new Error('no answer')
+        }
+      }
+      protocol.session = () => ({
+        ...domains,
+        Fetch: {
+          ...Fetch,
+          // The browser did hold a file, but its answer never came.
+          enable: async () => {
+            protocol.emit('Fetch.requestPaused', {
+              requestId: 'held',
+              request: { url: PHOTO },
+              resourceType: 'Image',
+            })
+            throw new Error('no answer')
+          },
+          failRequest: async ({ requestId }: { requestId: string }) => {
+            expect(detachedWatches()).toBe(0)
+            failed.push(requestId)
+          },
+        },
+      })
+
+      const before = watchers()
+      const result = await executeTool(
+        navigate,
+        { page: 1, action: 'url', url: FILE_B },
+        { session, pageGate: gate },
+      )
+      expect(result.isError).toBe(true)
+      expect(loads).toEqual([])
+      expect(arrived(1)).toEqual([])
+      expect(asked).not.toContain(PHOTO)
+      const attached = fails === 'Fetch.enable'
+      expect(watchers()).toBe(before)
+      expect(detachedWatches()).toBe(attached ? 1 : 0)
+      expect(failed).toEqual(attached ? ['held'] : [])
     }
   })
 
