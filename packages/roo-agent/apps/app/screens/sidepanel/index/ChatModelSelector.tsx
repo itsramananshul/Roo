@@ -1,6 +1,6 @@
 import { ChevronDown, Cpu, Search } from 'lucide-react'
-import type { FC } from 'react'
-import { useMemo, useState } from 'react'
+import type { FC, KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -44,6 +44,8 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const inputRef = useRef<HTMLInputElement>(null)
+  const focusSearchPending = useRef(false)
   // The agent's configured default arrives as a model id (or the literal
   // "Agent default"), not a display name.
   const defaultModelId =
@@ -69,12 +71,39 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
     Boolean(id) && models.length > 0 && !models.some((model) => model.id === id)
   const chosenUnlisted = isUnlisted(modelId)
   const defaultUnlisted = isUnlisted(defaultModelId)
+  const firstShownValue = searching ? shownModels[0]?.id : 'default'
+
+  const modelCount = models.length
+  useEffect(() => {
+    if (!open || !focusSearchPending.current || modelCount === 0) return
+    const input = inputRef.current
+    if (!input) return
+    focusSearchPending.current = false
+    input.focus()
+  }, [open, modelCount])
+
+  const menuItems = () => {
+    const content = inputRef.current?.closest(
+      '[data-slot="dropdown-menu-content"]',
+    )
+    return content
+      ? [...content.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      : []
+  }
+
+  const returnToSearch = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowUp') return
+    event.preventDefault()
+    event.stopPropagation()
+    inputRef.current?.focus()
+  }
 
   return (
     <DropdownMenu
       open={open}
       onOpenChange={(next) => {
         setOpen(next)
+        focusSearchPending.current = next
         if (!next) setQuery('')
       }}
     >
@@ -93,17 +122,33 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
           <ChevronDown className={HEADER_PILL_CHEVRON_CLASS} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
+      <DropdownMenuContent
+        align="start"
+        className="w-64"
+        onOpenAutoFocus={(event) => {
+          if (!inputRef.current) return
+          event.preventDefault()
+          focusSearchPending.current = false
+          inputRef.current.focus()
+        }}
+      >
         <DropdownMenuLabel>Model</DropdownMenuLabel>
         {models.length > 0 && (
           <div className="relative px-1 pb-1">
             <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-[calc(50%+2px)] text-muted-foreground" />
             <input
+              ref={inputRef}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== 'Escape' && event.key !== 'ArrowDown') {
-                  event.stopPropagation()
+                if (event.key === 'Escape') return
+                event.stopPropagation()
+                if (event.key === 'ArrowDown') {
+                  event.preventDefault()
+                  menuItems()[0]?.focus()
+                } else if (event.key === 'Enter') {
+                  event.preventDefault()
+                  menuItems()[0]?.click()
                 }
               }}
               placeholder="Search models"
@@ -125,7 +170,13 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
             }
           >
             {!searching && (
-              <DropdownMenuRadioItem value="default" className="items-start">
+              <DropdownMenuRadioItem
+                value="default"
+                className="items-start"
+                onKeyDown={
+                  firstShownValue === 'default' ? returnToSearch : undefined
+                }
+              >
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">Agent default</span>
                   <span className="text-muted-foreground text-xs">
@@ -145,6 +196,9 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
                 key={model.id}
                 value={model.id}
                 className="items-start"
+                onKeyDown={
+                  firstShownValue === model.id ? returnToSearch : undefined
+                }
               >
                 <div className="flex flex-col gap-0.5">
                   <span className="font-medium">{model.name ?? model.id}</span>
