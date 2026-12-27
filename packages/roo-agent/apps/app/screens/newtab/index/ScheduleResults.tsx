@@ -58,11 +58,7 @@ export const ScheduleResults: FC = () => {
   // showing it as running after it finished.
   const [viewingRunId, setViewingRunId] = useState<string | null>(null)
 
-  const {
-    jobRuns,
-    cancelJobRun,
-    isUnavailable: runsUnavailable,
-  } = useScheduledJobRuns()
+  const { jobRuns, cancelJobRun } = useScheduledJobRuns()
   const {
     jobs,
     runJob,
@@ -134,7 +130,7 @@ export const ScheduleResults: FC = () => {
       </div>
 
       {jobs.length === 0 ? (
-        jobsUnavailable || runsUnavailable ? null : (
+        jobsUnavailable ? null : (
           <p className="mb-2 text-[13.5px] text-foreground/75">
             Have Roo do a task on its own, every morning or every hour.
           </p>
