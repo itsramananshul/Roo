@@ -32,10 +32,10 @@ const FORMULA_TRIGGER = /^[=+@\t\r]/
 const NUMERIC = /^-?\d+(?:[.,]\d+)*(?:[eE][-+]?\d+)?%?$/
 /**
  * Amounts, phone numbers and lone dashes: nothing in them can name a function,
- * a cell or a program. "+1-555-0100" is left out, because a spreadsheet would
- * work it out as a sum.
+ * a cell or a program. "+1-555-0100" and "+(1) - 5" are left out, because a
+ * spreadsheet would work them out as sums.
  */
-const SIGNED_NUMBER = /^[-+](?!\d+-)[\d\s.,()\p{Sc}%-]*$/u
+const SIGNED_NUMBER = /^[-+](?![\s(-]*[\d.,]+[\s%)]*-)[\d\s.,()\p{Sc}%-]*$/u
 /** "@name" without brackets calls nothing. */
 const HANDLE = /^@[\w.]+$/
 
