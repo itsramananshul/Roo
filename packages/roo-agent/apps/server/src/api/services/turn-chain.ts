@@ -73,6 +73,8 @@ export interface TurnOutcome {
    * asks the user something, or the provider cut it short.
    */
   openEnded?: boolean
+  /** The turn ended on a tool call that waits for the user, such as a connect card. */
+  waitingForUser?: boolean
 }
 
 export interface ChainTurnOptions {
@@ -336,6 +338,12 @@ function recordChunk(
     chunk.type === 'tool-output-available'
   ) {
     outcome.produced = true
+    if (
+      chunk.type === 'tool-input-start' ||
+      chunk.type === 'tool-input-available'
+    ) {
+      outcome.waitingForUser = chunk.toolName === 'suggest_app_connection'
+    }
   }
   return true
 }

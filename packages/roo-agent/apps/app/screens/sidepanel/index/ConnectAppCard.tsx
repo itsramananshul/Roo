@@ -34,7 +34,13 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
     isLastMessage ? '' : `${(data.appName as string) ?? 'App'} suggested`,
   )
 
-  const { sendMessage } = useChatSessionContext()
+  const { sendMessage, steerMessage, status } = useChatSessionContext()
+  const sendCardMessage = (text: string) => {
+    if (status === 'streaming' || status === 'submitted') {
+      if (steerMessage({ text })) return
+    }
+    sendMessage({ text })
+  }
   const { addServer } = useMcpServers()
   const { trigger: addManagedServerMutation } = useAddManagedServer()
   const { trigger: submitApiKeyMutation, isMutating: isSubmittingApiKey } =
@@ -104,9 +110,7 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
       setApiKeyServer(null)
       setResolvedText(`Connected ${appName}`)
       setPhase('resolved')
-      sendMessage({
-        text: `I've connected ${appName}, continue with the task`,
-      })
+      sendCardMessage(`I've connected ${appName}, continue with the task`)
     } catch (e) {
       toast.error(
         `Failed to connect ${apiKeyServer.name}: ${e instanceof Error ? e.message : 'Unknown error'}`,
@@ -118,9 +122,7 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
   const handleOAuthComplete = () => {
     setResolvedText(`Connected ${appName}`)
     setPhase('resolved')
-    sendMessage({
-      text: `I've connected ${appName}, continue with the task`,
-    })
+    sendCardMessage(`I've connected ${appName}, continue with the task`)
   }
 
   const handleManual = async () => {
@@ -130,9 +132,9 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
     }
     setResolvedText(`Continuing without ${appName}`)
     setPhase('resolved')
-    sendMessage({
-      text: `Continue without connecting ${appName}, do it manually with browser automation`,
-    })
+    sendCardMessage(
+      `Continue without connecting ${appName}, do it manually with browser automation`,
+    )
   }
 
   if (phase === 'resolved') {

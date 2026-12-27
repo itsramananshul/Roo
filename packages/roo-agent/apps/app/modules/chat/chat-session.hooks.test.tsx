@@ -1195,6 +1195,37 @@ describe('an open chat deleted while another one is loading', () => {
   })
 })
 
+describe('a message sent while a run is streaming', () => {
+  it('hands the connect-card text to the live run instead of showing an error', async () => {
+    server.answer = holdReply
+    const panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'start the goal' }))
+    const id = panel.session().conversationId
+    expect(panel.session().status).toBe('streaming')
+    server.answer = () => ({
+      status: 409,
+      error: 'An agent turn is already running',
+    })
+    server.runs.set(id, {
+      conversationId: id,
+      runId: 'run-1',
+      status: 'running',
+      messages: [],
+    })
+    server.follow = holdReply
+    await panel.run((s) =>
+      s.sendMessage({
+        text: "I've connected Gmail, continue with the task",
+      }),
+    )
+    await panel.settle()
+    expect(panel.session().status).not.toBe('error')
+    expect(panel.session().chatError).toBeUndefined()
+    expect(server.requests).toContain(`POST /chat/${id}/steer`)
+    await panel.unmount()
+  })
+})
+
 describe('an incognito chat', () => {
   it('sends what was said before along, without the message itself', async () => {
     browserState.incognito = true
