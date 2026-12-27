@@ -330,6 +330,165 @@ function fakeFrameTab() {
   return { session, emit, until, called, inspectMode }
 }
 
+/** A page with a same-process iframe: its button sits at (20,20) inside a frame at (300,300). */
+function fakeFrameOffsetTab() {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+  const topWindow = {}
+  const frameWindow = { frameElement: null as unknown }
+  const frameElement = {
+    getBoundingClientRect: () => ({
+      left: 300,
+      top: 300,
+      width: 200,
+      height: 200,
+    }),
+    clientLeft: 0,
+    clientTop: 0,
+    offsetWidth: 200,
+    offsetHeight: 200,
+    ownerDocument: { defaultView: topWindow },
+  }
+  frameWindow.frameElement = frameElement
+  const inner = {
+    localName: 'button',
+    innerText: 'inner',
+    getBoundingClientRect: () => ({
+      left: 20,
+      top: 20,
+      width: 160,
+      height: 60,
+    }),
+    ownerDocument: { defaultView: frameWindow },
+  }
+  const protocol = new Proxy(
+    {},
+    {
+      get: (_target, domain: string) =>
+        new Proxy(
+          {},
+          {
+            get:
+              (_inner, method: string) =>
+              async (params: Record<string, unknown> = {}) => {
+                const name = `${domain}.${method}`
+                calls.push({ method: name, params })
+                switch (name) {
+                  case 'Page.getFrameTree':
+                    return { frameTree: { frame: { id: 'F1' } } }
+                  case 'Page.createIsolatedWorld':
+                    return { executionContextId: 9 }
+                  case 'DOM.resolveNode':
+                    return {
+                      object: {
+                        objectId: `node-${String(params.backendNodeId)}`,
+                      },
+                    }
+                  case 'Runtime.callFunctionOn': {
+                    const fn = String(params.functionDeclaration)
+                    if (fn.includes('getRootNode'))
+                      return { result: { objectId: 'chain' } }
+                    if (fn.includes('getBoundingClientRect')) {
+                      const run = new Function(
+                        'window',
+                        'getComputedStyle',
+                        `return (${fn}).call(this)`,
+                      ) as (
+                        this: unknown,
+                        window: unknown,
+                        getComputedStyle: (el: unknown) => {
+                          paddingLeft: string
+                          paddingTop: string
+                        },
+                      ) => unknown
+                      return {
+                        result: {
+                          value: run.call(inner, topWindow, () => ({
+                            paddingLeft: '0px',
+                            paddingTop: '0px',
+                          })),
+                        },
+                      }
+                    }
+                    return { result: { value: true } }
+                  }
+                  case 'Runtime.getProperties':
+                    return { result: [] }
+                  case 'Accessibility.getPartialAXTree':
+                    return {
+                      nodes: [
+                        {
+                          nodeId: '1',
+                          backendDOMNodeId: 60,
+                          ignored: false,
+                          role: { value: 'button' },
+                          name: { value: 'inner' },
+                        },
+                      ],
+                    }
+                  case 'Page.getLayoutMetrics':
+                    return {
+                      cssLayoutViewport: {
+                        pageX: 0,
+                        pageY: 0,
+                        clientWidth: 800,
+                        clientHeight: 600,
+                      },
+                      cssVisualViewport: { zoom: 1 },
+                    }
+                  case 'Page.captureScreenshot':
+                    return { data: 'UE5H' }
+                  case 'Runtime.evaluate':
+                    return params.expression === 'location.href'
+                      ? { result: { value: 'https://app.example/settings' } }
+                      : { result: {} }
+                  default:
+                    return {}
+                }
+              },
+          },
+        ),
+    },
+  )
+  const byRef = new Map([
+    [
+      'e9',
+      {
+        ref: 'e9',
+        backendNodeId: 60,
+        role: 'button',
+        name: 'inner',
+        frameId: 'F2',
+      },
+    ],
+  ])
+  const session = {
+    pages: {
+      getSession: async () => ({ session: protocol, sessionId: 'S1' }),
+    },
+    pageUi: {
+      onPageEvent: (
+        _pageId: number,
+        method: string,
+        handler: (params: unknown) => void,
+      ) => {
+        handlers.set(method, handler)
+        return () => handlers.delete(method)
+      },
+    },
+    observe: () => ({
+      snapshot: async () => ({}),
+      lastRefs: { byRef },
+    }),
+  } as unknown as BrowserSession
+  const handlers = new Map<string, (params: unknown) => void>()
+  const emit = (method: string, params: unknown) =>
+    handlers.get(method)?.(params)
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(1)
+  }
+  return { session, emit, until, calls }
+}
+
 const methods = (calls: Array<{ method: string }>) =>
   calls.map((call) => call.method)
 
@@ -428,6 +587,32 @@ describe('pickElement', () => {
     })
     expect(tab.inspectMode('S1')).toBe('none')
     expect(tab.inspectMode('S2')).toBe('none')
+  })
+
+  it('uses page coordinates and the frame ref for a same-site iframe pick', async () => {
+    const tab = fakeFrameOffsetTab()
+    const picking = pickElement(tab.session, 1)
+    await tab.until(() => methods(tab.calls).includes('Overlay.setInspectMode'))
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 60 })
+    const picked = await picking
+    expect(picked).toMatchObject({
+      status: 'picked',
+      ref: 'e9',
+      role: 'button',
+      name: 'inner',
+      bbox: { x: 320, y: 320, width: 160, height: 60 },
+      crop: { data: 'UE5H', mimeType: 'image/png' },
+    })
+    const shot = tab.calls.find(
+      (call) => call.method === 'Page.captureScreenshot',
+    )
+    expect(shot?.params.clip).toEqual({
+      x: 308,
+      y: 308,
+      width: 184,
+      height: 84,
+      scale: 1,
+    })
   })
 
   it('stops when the signal aborts', async () => {
