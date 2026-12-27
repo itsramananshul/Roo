@@ -331,6 +331,47 @@ describe('sandbox_exec', () => {
       .trim()
 
   it.if(!isWindows)(
+    'Stop kills a command that ignores SIGTERM when its output is redirected',
+    async () => {
+      const marker = `65.${Math.floor(Math.random() * 1e6)}`
+      const root = await ensureSandboxWorkspace(conversationId)
+      const pidFile = join(root, `pid-${marker}`)
+      const controller = new AbortController()
+      const running = runSandboxCommand({
+        command: `/bin/sh -c 'trap "" TERM; echo $$ > "${pidFile}"; exec sleep ${marker}' > /dev/null 2>&1`,
+        cwd: root,
+        confine: false,
+        signal: controller.signal,
+      })
+      const deadline = Date.now() + 5_000
+      while (!existsSync(pidFile)) {
+        expect(Date.now()).toBeLessThan(deadline)
+        await Bun.sleep(20)
+      }
+      const pid = Number(readFileSync(pidFile, 'utf8').trim())
+      try {
+        controller.abort()
+        expect(await raceHang(running, 4_000)).not.toBe('hung')
+        await Bun.sleep(2_500)
+        let alive = true
+        try {
+          process.kill(pid, 0)
+        } catch {
+          alive = false
+        }
+        expect(alive).toBe(false)
+      } finally {
+        try {
+          process.kill(pid, 'SIGKILL')
+        } catch {
+          // Already gone.
+        }
+      }
+    },
+    20_000,
+  )
+
+  it.if(!isWindows)(
     'hands back when a background process keeps the output open',
     async () => {
       const marker = `62.${Math.floor(Math.random() * 1e6)}`

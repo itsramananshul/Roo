@@ -281,11 +281,17 @@ export function runSandboxCommand(
         setTimeout(() => signalGroups(otherGroups, 'SIGKILL'), KILL_GRACE_MS)
       }
       // A process that ignores SIGTERM still has to stop when the user asks,
-      // and one that cannot be reached must not hold up the answer.
+      // and one that cannot be reached must not hold up the answer. The timer
+      // stays alive after the call returns, because the shell may end and
+      // close the pipes while what it started ignores SIGTERM.
       forceKill = setTimeout(
         () => {
+          forceKill = undefined
           tree.kill('SIGKILL')
-          clearTimeout(drain)
+          ended()
+          tree.release()
+          if (settled) return
+          if (drain) clearTimeout(drain)
           drain = setTimeout(
             () => finish(child.exitCode, child.signalCode),
             STOPPED_OUTPUT_MS,
@@ -298,10 +304,14 @@ export function runSandboxCommand(
     options.signal?.addEventListener('abort', onAbort, { once: true })
     const cleanup = () => {
       options.signal?.removeEventListener('abort', onAbort)
-      if (forceKill) clearTimeout(forceKill)
       if (drain) clearTimeout(drain)
-      ended()
-      tree.release()
+      // Once stopped, the kill timer keeps following the command until it
+      // has ended it.
+      if (!aborted) {
+        if (forceKill) clearTimeout(forceKill)
+        ended()
+        tree.release()
+      }
     }
     const finish = (
       exitCode: number | null,
