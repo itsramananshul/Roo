@@ -190,7 +190,7 @@ export const ConnectMCP: FC = () => {
   })
 
   const unauthenticatedServers: { name: string; description: string }[] = []
-  if (!isUserMCPIntegrationsLoading) {
+  if (!isUserMCPIntegrationsLoading && userMCPIntegrations) {
     for (const server of createdServers) {
       if (server.type !== 'managed' || !server.managedServerName) continue
       const integration = userMCPIntegrations?.integrations?.find(
@@ -283,25 +283,27 @@ export const ConnectMCP: FC = () => {
                 {server.type === 'managed' &&
                   (isUserMCPIntegrationsLoading ? (
                     <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-                  ) : userMCPIntegrations?.integrations?.find(
+                  ) : userMCPIntegrations ? (
+                    userMCPIntegrations.integrations?.find(
                       (i) => i.name === server.managedServerName,
                     )?.is_authenticated ? (
-                    <span className="flex items-center gap-1 rounded-full bg-green-500/10 px-2 py-1 font-medium text-green-600 text-xs">
-                      <Check className="h-3 w-3" />
-                      Authenticated
-                    </span>
-                  ) : (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() =>
-                        server.managedServerName &&
-                        openAuthUrlForMCP(server.managedServerName)
-                      }
-                    >
-                      Authenticate
-                    </Button>
-                  ))}
+                      <span className="flex items-center gap-1 rounded-full bg-green-500/10 px-2 py-1 font-medium text-green-600 text-xs">
+                        <Check className="h-3 w-3" />
+                        Authenticated
+                      </span>
+                    ) : (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() =>
+                          server.managedServerName &&
+                          openAuthUrlForMCP(server.managedServerName)
+                        }
+                      >
+                        Authenticate
+                      </Button>
+                    )
+                  ) : null)}
                 <Button
                   variant="ghost"
                   size="icon"

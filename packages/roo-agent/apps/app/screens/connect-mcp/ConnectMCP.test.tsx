@@ -8,10 +8,18 @@ let serversList: {
 }
 
 const trigger = { trigger: async () => ({}), isMutating: false }
+let mcpServers: unknown[] = []
+let integrationState = {
+  data: undefined as
+    | { integrations: { name: string; is_authenticated: boolean }[] }
+    | undefined,
+  isLoading: false,
+  mutate: () => {},
+}
 
 mock.module('@/lib/mcp/mcpServerStorage', () => ({
   useMcpServers: () => ({
-    servers: [],
+    servers: mcpServers,
     addServer: () => {},
     removeServer: () => {},
   }),
@@ -29,11 +37,7 @@ mock.module('@/modules/mcp/sync-remote-integrations.hooks', () => ({
   useSyncRemoteIntegrations: () => {},
 }))
 mock.module('@/modules/mcp/user-integrations.hooks', () => ({
-  useGetUserMCPIntegrations: () => ({
-    data: undefined,
-    isLoading: false,
-    mutate: () => {},
-  }),
+  useGetUserMCPIntegrations: () => integrationState,
 }))
 mock.module('@/modules/mcp/managed-mcp-servers.hooks', () => ({
   useGetMCPServersList: () => serversList,
@@ -46,6 +50,8 @@ const render = () => renderToStaticMarkup(createElement(ConnectMCP))
 
 beforeEach(() => {
   serversList = { data: undefined, isLoading: false }
+  mcpServers = []
+  integrationState = { data: undefined, isLoading: false, mutate: () => {} }
 })
 
 describe('ConnectMCP built-in apps', () => {
@@ -70,5 +76,19 @@ describe('ConnectMCP built-in apps', () => {
     }
 
     expect(render()).toContain('1 app available')
+  })
+
+  it('does not offer to sign in again when the app list failed to load', () => {
+    mcpServers = [
+      {
+        id: '1',
+        displayName: 'Gmail',
+        type: 'managed',
+        managedServerName: 'Gmail',
+      },
+    ]
+    integrationState = { data: undefined, isLoading: false, mutate: () => {} }
+
+    expect(render()).not.toContain('Authenticate')
   })
 })
