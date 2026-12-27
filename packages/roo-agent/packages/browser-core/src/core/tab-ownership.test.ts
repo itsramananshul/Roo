@@ -174,6 +174,74 @@ describe('TabOwnership', () => {
     })
   })
 
+  it('does not let a run reclaim its handed-back tab after another run used it', () => {
+    let now = 100
+    let aliceStartedAt = 50
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe((id) => ({
+      startedAt: id === alice.id ? aliceStartedAt : 50,
+      isBusy: () => false,
+    }))
+    ownership.claim(1, alice)
+    expect(ownership.mark(1, alice, 'released')).toBe(true)
+    const aliceTurn = { ...alice, grantedTabIds: [1] }
+    const bobTurn = { ...bob, grantedTabIds: [1] }
+    // Another chat takes the tab the user handed it and hands it back.
+    expect(ownership.checkDrive(1, bobTurn)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+    now = 120
+    expect(ownership.mark(1, bob, 'handoff')).toBe(true)
+    expect(ownership.checkDrive(1, bobTurn)).toMatchObject({
+      ok: false,
+      reason: 'user-tab',
+    })
+    // Alice's own hand-back in this run still holds after Bob's claim is gone.
+    expect(ownership.checkDrive(1, aliceTurn)).toMatchObject({
+      ok: false,
+      reason: 'user-tab',
+    })
+    // The user starts a new run of Alice on it: that hand-over is new.
+    aliceStartedAt = 200
+    now = 200
+    expect(ownership.checkDrive(1, aliceTurn)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+  })
+
+  it("keeps an adopted handle's hand-back with that client", () => {
+    let now = 100
+    let startedAt = 50
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe(() => ({ startedAt, isBusy: () => false }))
+    const first = {
+      id: 'mcp:anonymous',
+      label: 'MCP client',
+      newHandle: 'handle-1',
+      grantedTabIds: [1],
+    }
+    expect(ownership.checkDrive(1, first)).toEqual({ ok: true, claimed: true })
+    expect(ownership.mark(1, first, 'released')).toBe(true)
+    const adopted = {
+      id: 'mcp:handle-1',
+      label: 'MCP client',
+      grantedTabIds: [1],
+    }
+    ownership.adopt('handle-1', adopted)
+    expect(ownership.checkDrive(1, adopted)).toMatchObject({
+      ok: false,
+      reason: 'user-tab',
+    })
+    startedAt = 200
+    now = 200
+    expect(ownership.checkDrive(1, adopted)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+  })
+
   it('expires idle claims of callers without a liveness probe', () => {
     let now = 0
     const ownership = new TabOwnership(() => now)

@@ -117,6 +117,11 @@ export class TabOwnership {
   private readonly closeGrants = new Map<number, CloseGrant>()
   /** When agents acted in each tab's page, oldest first. */
   private readonly actions = new Map<number, ActionSpan[]>()
+  /**
+   * Each owner's latest hand-back of a tab, kept when another owner claims
+   * the tab, so the same run still cannot take back what it gave away.
+   */
+  private readonly handedBack = new Map<number, Map<string, number>>()
   private liveness:
     | ((ownerId: string) => OwnerRun | boolean | undefined)
     | undefined
@@ -158,10 +163,20 @@ export class TabOwnership {
    * of the tab its first call opened, as if another agent had it.
    */
   adopt(handle: string, caller: TabCaller): void {
-    for (const claim of this.claims.values()) {
+    for (const [tabId, claim] of this.claims) {
       if (claim.handle !== handle) continue
+      const previousOwner = claim.ownerId
       claim.ownerId = caller.id
       claim.handle = undefined
+      const handedBack = this.handedBack.get(tabId)
+      const markedAt = handedBack?.get(previousOwner)
+      if (handedBack && markedAt !== undefined) {
+        handedBack.delete(previousOwner)
+        handedBack.set(
+          caller.id,
+          Math.max(markedAt, handedBack.get(caller.id) ?? 0),
+        )
+      }
     }
   }
 
@@ -285,12 +300,17 @@ export class TabOwnership {
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
     if (caller.grantedTabIds?.includes(tabId)) {
-      const handedBack = claim?.mark && claim.ownerId === caller.id
-      const startedAt = handedBack ? this.runStartedAt(caller.id) : undefined
+      const markedAt =
+        this.handedBack.get(tabId)?.get(caller.id) ??
+        (claim?.mark && claim.ownerId === caller.id
+          ? claim.markedAt
+          : undefined)
+      const startedAt =
+        markedAt !== undefined ? this.runStartedAt(caller.id) : undefined
       if (
-        claim?.markedAt !== undefined &&
+        markedAt !== undefined &&
         startedAt !== undefined &&
-        claim.markedAt >= startedAt
+        markedAt >= startedAt
       ) {
         // The grant came before the caller handed the tab back in this run.
         return { ok: false, reason: 'user-tab', claim }
@@ -345,8 +365,15 @@ export class TabOwnership {
   mark(tabId: number, caller: TabCaller, mark: TabMark): boolean {
     const claim = this.claims.get(tabId)
     if (!claim || claim.ownerId !== caller.id || claim.mark) return false
+    const at = this.now()
     claim.mark = mark
-    claim.markedAt = this.now()
+    claim.markedAt = at
+    let handedBack = this.handedBack.get(tabId)
+    if (!handedBack) {
+      handedBack = new Map()
+      this.handedBack.set(tabId, handedBack)
+    }
+    handedBack.set(caller.id, at)
     return true
   }
 
@@ -458,6 +485,7 @@ export class TabOwnership {
     this.claims.delete(tabId)
     this.closeGrants.delete(tabId)
     this.actions.delete(tabId)
+    this.handedBack.delete(tabId)
   }
 
   /** Drops claims for tabs that no longer exist. */
@@ -471,6 +499,9 @@ export class TabOwnership {
     }
     for (const tabId of this.actions.keys()) {
       if (!live.has(tabId)) this.actions.delete(tabId)
+    }
+    for (const tabId of this.handedBack.keys()) {
+      if (!live.has(tabId)) this.handedBack.delete(tabId)
     }
   }
 }
