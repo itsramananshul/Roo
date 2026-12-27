@@ -872,6 +872,57 @@ describe('crawl tool', () => {
     expect(links.visits).not.toContain('https://more.test/p/1')
   })
 
+  it('continues a long "Load more" list on resume', async () => {
+    const card = (id: number) =>
+      `<div class="card product"><h3 class="title"><a href="/p/${id}">Item ${id}</a></h3><span class="price">$${id}.00</span></div>`
+    const url = 'https://resume.test/list'
+    const browser = createFakeBrowser(
+      {
+        [url]: `<html><body><main id="results">${[1, 2, 3].map(card).join('')}</main><button id="more">Load more</button></body></html>`,
+      },
+      {
+        [url]: (page: FakePage) => {
+          const doc = page.document
+          const button = doc.querySelector('#more') as Element
+          const results = doc.querySelector('#results') as Element
+          button.addEventListener('click', () => {
+            const current = results.querySelectorAll('.card.product').length
+            if (current >= 30) return
+            for (let id = current + 1; id <= Math.min(current + 3, 30); id++)
+              results.insertAdjacentHTML('beforeend', card(id))
+            if (results.querySelectorAll('.card.product').length >= 30)
+              button.remove()
+          })
+        },
+      },
+    )
+    const args = {
+      url,
+      target: 'products: name, price, url',
+      maxPages: 5,
+    }
+    const first = await executeTool(crawl, args, { session: browser.session })
+    const one = first.structuredContent as Structured
+    expect(one.items).toBe(15)
+    expect(one.stopReason).toBe('maxPages')
+    const second = await executeTool(
+      crawl,
+      { ...args, resume: true },
+      { session: browser.session },
+    )
+    const two = second.structuredContent as Structured
+    expect(two.items).toBe(27)
+    expect(two.stopReason).toBe('maxPages')
+    const third = await executeTool(
+      crawl,
+      { ...args, resume: true },
+      { session: browser.session },
+    )
+    const three = third.structuredContent as Structured
+    expect(three.items).toBe(30)
+    expect(three.stopReason).toBe('complete')
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(

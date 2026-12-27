@@ -286,6 +286,8 @@ interface FrontierEntry {
   seq: number
   url: string
   kind: PageKind
+  /** List pages: load-more / scroll expansions already applied. */
+  expanded?: number
 }
 
 interface PageRecord extends FrontierEntry {
@@ -1231,12 +1233,21 @@ class CrawlRunner {
     let rows = initialRows
     let pagination = await this.pagination(worker, false, schema.itemSelector)
     let scrolledOnce = false
+    // A resumed page is loaded fresh: repeat earlier expansions without
+    // counting them again, then continue the list from where it stopped.
+    const replay = entry.expanded ?? 0
+    let replayed = 0
     for (;;) {
       throwIfAborted(this.signal)
-      if (this.itemsWith(entry.seq, rows) >= this.args.maxItems) break
+      const replaying = replayed < replay
+      if (!replaying && this.itemsWith(entry.seq, rows) >= this.args.maxItems)
+        break
       const step = this.expansionStep(pagination, scrolledOnce)
       if (step === 'stop') break
-      if (this.pagesThisCall >= this.args.maxPages || this.windingDown()) {
+      if (
+        !replaying &&
+        (this.pagesThisCall >= this.args.maxPages || this.windingDown())
+      ) {
         return { rows, complete: false, pagination }
       }
       const before = rows.length
@@ -1262,8 +1273,13 @@ class CrawlRunner {
         GROWTH_QUIET_MS,
       )
       if (!grown.grew) break
-      this.pagesThisCall += 1
-      this.state.pagesVisited += 1
+      if (replaying) {
+        replayed += 1
+      } else {
+        entry.expanded = (entry.expanded ?? 0) + 1
+        this.pagesThisCall += 1
+        this.state.pagesVisited += 1
+      }
       this.note(
         step === 'load-more'
           ? `load more ("${pagination.loadMore}")`
