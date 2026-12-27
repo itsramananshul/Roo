@@ -305,6 +305,58 @@ describe('the browser Windows opens links with', () => {
   }
 })
 
+describe('other browsers on Windows', () => {
+  const association =
+    'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
+  function serviceFor(progId: string, applicationName?: string) {
+    const { run } = fakeRun((args) => {
+      if (args[1] === 'HKCU\\Software\\RegisteredApplications') {
+        return ok('    Roo    REG_SZ    Software\\Roo\\Capabilities\r\n')
+      }
+      if (args[1] === association) {
+        return ok(`    ProgId    REG_SZ    ${progId}\r\n`)
+      }
+      if (
+        args[1] === `HKCR\\${progId}\\Application` &&
+        applicationName !== undefined
+      ) {
+        return ok(`    ApplicationName    REG_SZ    ${applicationName}\r\n`)
+      }
+      return { code: 1, stdout: '', stderr: 'ERROR: not found' }
+    })
+    return new DefaultBrowserService({
+      platform: 'win32',
+      env: { ROO_APP_INSTALL_DIR: 'C:\\Roo' },
+      run,
+      exists: () => true,
+    })
+  }
+
+  it('names Chrome Beta, Dev and Canary by their ProgIDs', async () => {
+    for (const [progId, name] of [
+      ['ChromeBHTML', 'Google Chrome Beta'],
+      ['ChromeDHTML', 'Google Chrome Dev'],
+      ['ChromeSSHTM.X', 'Google Chrome Canary'],
+    ] as const) {
+      expect((await serviceFor(progId).getStatus()).currentBrowser).toBe(name)
+    }
+  })
+
+  it('reads another browser name where Windows registers it', async () => {
+    const status = await serviceFor(
+      'SomeBrowserHTML.X',
+      'Some Browser',
+    ).getStatus()
+    expect(status.currentBrowser).toBe('Some Browser')
+  })
+
+  it('leaves the name out when it cannot be read', async () => {
+    const status = await serviceFor('UnknownBrowserHTM').getStatus()
+    expect(status.isDefault).toBe(false)
+    expect(status.currentBrowser).toBeUndefined()
+  })
+})
+
 describe('Windows registry helpers', () => {
   it('reads a value from reg query output', () => {
     const out =
