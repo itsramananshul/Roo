@@ -55,11 +55,12 @@ function fileName(path: unknown): string | undefined {
 
 /**
  * The bare tool name: MCP and agent prefixes ("mcp__roo__navigate",
- * "browser_navigate") are dropped and the result lowercased.
+ * "roo: navigate", "browser_navigate") are dropped and the result lowercased.
  */
 export function baseToolName(name: string): string {
   const afterMcp = name.split('__').pop() ?? name
-  return afterMcp.replace(/^browser_/, '').toLowerCase()
+  const afterServer = afterMcp.replace(/^[^:\s]+:\s+/, '')
+  return afterServer.replace(/^browser_/, '').toLowerCase()
 }
 
 function sentenceCase(name: string): string {
