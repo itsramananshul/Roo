@@ -283,3 +283,14 @@ describe('an @name at the end of a message', () => {
     expect(text).toBe('write to @bob')
   })
 })
+
+describe('typing @ just before a word', () => {
+  it('filters by what was typed and keeps the word after it', async () => {
+    await open('compare these shops', 'compare '.length)
+    await type('@zeb')
+    expect(picker.isOpen).toBe(true)
+    expect(picker.filterText).toBe('zeb')
+    await act(async () => picker.onClose())
+    expect(text).toBe('compare @zebthese shops')
+  })
+})
