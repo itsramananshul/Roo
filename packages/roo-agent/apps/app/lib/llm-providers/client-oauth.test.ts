@@ -95,6 +95,22 @@ describe('startTokenPolling', () => {
     expect(calls).toHaveLength(1)
   })
 
+  it('does not show the provider error code in the message', async () => {
+    spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({ error: 'invalid_grant' }),
+    )
+    const { calls } = firstPoll()
+    const onError = mock((_message: string) => {})
+    startTokenPolling(auth, device, 'verifier', () => {}, onError)
+
+    await calls[0]()
+
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError.mock.calls[0]?.[0]).toContain('Sign-in failed')
+    expect(onError.mock.calls[0]?.[0]).not.toContain('invalid_grant')
+    expect(calls).toHaveLength(1)
+  })
+
   it('keeps polling quietly while the sign-in is still pending', async () => {
     spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({ error: 'authorization_pending' }),

@@ -136,11 +136,7 @@ export function startTokenPolling(
         onError(expired)
         return
       }
-      onError(
-        data.error
-          ? `Sign-in failed: ${data.error}`
-          : 'Sign-in failed. Please try again.',
-      )
+      onError('Sign-in failed. Please try again.')
     } catch {
       setTimeout(poll, (interval + safetyMargin) * 1000)
     }
