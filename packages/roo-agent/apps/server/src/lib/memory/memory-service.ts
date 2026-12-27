@@ -456,9 +456,9 @@ export class MemoryService {
 
       const accepted = acceptExtractedNotes(extraction, input)
 
-      const allowedIds = new Set(
-        candidateNotes(input.candidates).map((n) => n.id),
-      )
+      const candidates = candidateNotes(input.candidates)
+      const candidateById = new Map(candidates.map((n) => [n.id, n]))
+      const allowedIds = new Set(candidateById.keys())
       const superseded = new Set<string>()
       for (const { note } of accepted) {
         for (const id of note.supersedes ?? []) {
@@ -477,12 +477,17 @@ export class MemoryService {
           await this.store.deleteNote(id)
         }
         for (const { note, scope } of accepted.slice(0, 5)) {
+          // A replacement stays pinned when the note it replaces was pinned.
+          const pinned = (note.supersedes ?? []).some(
+            (id) => allowedIds.has(id) && candidateById.get(id)?.pinned,
+          )
           await this.store.addNote({
             text: note.text,
             kind: note.kind,
             source: 'auto',
             conversationId: input.conversationId,
             scope,
+            pinned,
           })
         }
       }
