@@ -11,6 +11,7 @@ import {
   errorResult,
   type ToolContext,
   textResult,
+  throwIfAborted,
 } from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { getPageMonitor, monitorState, type PageMonitor } from './page-monitor'
@@ -166,6 +167,7 @@ export const webmcp = defineTool({
   handler: async (args, ctx) => {
     const monitor = await getPageMonitor(ctx.session, args.page)
     const { state, unavailable } = await enableWebMcp(monitor, ctx.signal)
+    throwIfAborted(ctx.signal)
     if (unavailable) {
       return textResult(
         'This site exposes no WebMCP tools (WebMCP is not available in this browser build).',
@@ -228,7 +230,9 @@ export const webmcp = defineTool({
     const gone = await watchInvocationGone(ctx, monitor, target)
     let response: ToolRespondedEvent | { lost: string }
     let invocationId = ''
+    let stopListening = () => {}
     try {
+      throwIfAborted(ctx.signal)
       ;({ invocationId } = await monitor.session.WebMCP.invokeTool({
         frameId: target.frameId,
         toolName: target.name,
@@ -236,22 +240,30 @@ export const webmcp = defineTool({
       }))
       response = await Promise.race([
         new Promise<ToolRespondedEvent>((resolve, reject) => {
-          const early = state.early.get(invocationId)
-          if (early) {
-            state.early.delete(invocationId)
-            resolve(early)
-            return
-          }
           const onAbort = () => {
+            stopListening()
             state.pending.delete(invocationId)
             void monitor.session.WebMCP.cancelInvocation({
               invocationId,
             }).catch(() => {})
             reject(ctx.signal?.reason ?? new Error('aborted'))
           }
+          stopListening = () =>
+            ctx.signal?.removeEventListener('abort', onAbort)
+          if (ctx.signal?.aborted) {
+            onAbort()
+            return
+          }
+          const early = state.early.get(invocationId)
+          if (early) {
+            state.early.delete(invocationId)
+            stopListening()
+            resolve(early)
+            return
+          }
           ctx.signal?.addEventListener('abort', onAbort, { once: true })
           state.pending.set(invocationId, (event) => {
-            ctx.signal?.removeEventListener('abort', onAbort)
+            stopListening()
             state.pending.delete(invocationId)
             resolve(event)
           })
@@ -259,6 +271,7 @@ export const webmcp = defineTool({
         gone.promise.then((lost) => ({ lost })),
       ])
     } finally {
+      stopListening()
       gone.dispose()
       state.pending.delete(invocationId)
     }

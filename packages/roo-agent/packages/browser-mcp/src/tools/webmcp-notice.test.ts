@@ -4,7 +4,13 @@ import { executeTool } from './framework'
 import { webMcpCatalogNotice, webmcp } from './webmcp'
 
 /** A browser whose monitor session reports WebMCP tools on enable. */
-function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
+function fakeBrowser(
+  tools: (() => { name: string; frameId: string; description?: string })[],
+  options: {
+    pageEnable?: () => Promise<void>
+    invokeTool?: () => Promise<{ invocationId: string }>
+  } = {},
+) {
   const handlers = new Map<
     string,
     ((params: unknown, sessionId: string) => void)[]
@@ -12,6 +18,8 @@ function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
   const fire = (event: string, params: unknown) => {
     for (const handler of handlers.get(event) ?? []) handler(params, 'monitor')
   }
+  const invokeCalls: unknown[] = []
+  const cancelCalls: unknown[] = []
   const protocol = {
     Target: {
       on: () => () => {},
@@ -30,10 +38,23 @@ function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
           fire('WebMCP.toolsAdded', { tools: tools() })
         },
         // The page never answers on its own.
-        invokeTool: async () => ({ invocationId: 'inv-1' }),
-        cancelInvocation: async () => ({}),
+        invokeTool: async (params: unknown) => {
+          invokeCalls.push(params)
+          return options.invokeTool
+            ? await options.invokeTool()
+            : { invocationId: 'inv-1' }
+        },
+        cancelInvocation: async (params: unknown) => {
+          cancelCalls.push(params)
+          return {}
+        },
       },
-      Page: { enable: async () => ({}) },
+      Page: {
+        enable: async () => {
+          if (options.pageEnable) await options.pageEnable()
+          return {}
+        },
+      },
     }),
   }
   const session = {
@@ -41,7 +62,7 @@ function fakeBrowser(tools: () => { name: string; frameId: string }[]) {
     connectionEpoch: () => 0,
     pages: { getSession: async () => ({ targetId: 't1', sessionId: 'page' }) },
   } as unknown as BrowserSession
-  return { session, fire }
+  return { session, fire, invokeCalls, cancelCalls }
 }
 
 describe('WebMCP catalog announcement', () => {
@@ -80,6 +101,72 @@ describe('WebMCP catalog announcement', () => {
       },
     } as unknown as BrowserSession
     expect(await webMcpCatalogNotice(broken, 1)).toBeNull()
+  })
+})
+
+describe('a WebMCP call stopped by the user', () => {
+  it('does not invoke the tool when Stop came while Page.enable was pending', async () => {
+    let release = () => {}
+    const pageEnable = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { session, invokeCalls } = fakeBrowser(
+      () => [{ name: 'search_items', frameId: 'f' }],
+      { pageEnable: () => pageEnable },
+    )
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+    const controller = new AbortController()
+    const call = Promise.resolve(
+      webmcp.handler(
+        { page: 1, action: 'call', tool: 'search_items', input: {} },
+        { session, signal: controller.signal },
+        undefined as never,
+      ),
+    ).catch((error: Error) => error)
+    await Bun.sleep(20)
+    controller.abort()
+    release()
+    const result = await Promise.race([
+      call,
+      Bun.sleep(500).then(() => undefined),
+    ])
+    expect(result).toBeInstanceOf(Error)
+    expect(invokeCalls).toEqual([])
+  })
+
+  it('cancels the invocation when Stop came while it was being sent', async () => {
+    let release = () => {}
+    const sent = new Promise<{ invocationId: string }>((resolve) => {
+      release = () => resolve({ invocationId: 'inv-1' })
+    })
+    const { session, invokeCalls, cancelCalls } = fakeBrowser(
+      () => [{ name: 'search_items', frameId: 'f' }],
+      { invokeTool: () => sent },
+    )
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+    const controller = new AbortController()
+    const call = Promise.resolve(
+      webmcp.handler(
+        { page: 1, action: 'call', tool: 'search_items', input: {} },
+        { session, signal: controller.signal },
+        undefined as never,
+      ),
+    ).catch((error: Error) => error)
+    while (invokeCalls.length === 0) await Bun.sleep(5)
+    controller.abort()
+    release()
+    const result = await Promise.race([
+      call,
+      Bun.sleep(500).then(() => undefined),
+    ])
+    expect(result).toBeInstanceOf(Error)
+    expect(cancelCalls).toEqual([{ invocationId: 'inv-1' }])
   })
 })
 
