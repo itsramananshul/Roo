@@ -220,54 +220,67 @@ export async function addLogpoint(
 
   // Original sources behind a source map: set the breakpoint on each
   // generated script position the map gives for that line.
-  for (const script of state.scripts.values()) {
-    if (!script.sourceMapURL || fileMatches(script.url, input.file)) continue
-    const map = await loadSourceMap(monitor, script.url, script.sourceMapURL)
-    if (!map) continue
-    const positions = generatedPositions(
-      map,
-      (source) => fileMatches(source, input.file),
-      input.line - 1,
-    )
-    const first = positions.sort((a, b) => a.line - b.line)[0]
-    if (!first) continue
-    const set = await monitor.session.Debugger.setBreakpointByUrl({
-      url: script.url,
-      lineNumber: first.line,
-      columnNumber: first.column,
-      condition,
-    })
-    logpoint.breakpointIds.push(set.breakpointId)
-    logpoint.resolved.push({
-      url: script.url,
-      line: first.line + 1,
-      column: first.column + 1,
-      mapped: true,
-    })
-  }
-
-  // Plain scripts (and scripts loaded later) by URL suffix.
-  if (logpoint.breakpointIds.length === 0) {
-    const escaped = input.file
-      .replace(/^\.?\//, '')
-      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const set = await monitor.session.Debugger.setBreakpointByUrl({
-      urlRegex: `${escaped}(\\?.*)?$`,
-      lineNumber: input.line - 1,
-      ...(input.column !== undefined && { columnNumber: input.column - 1 }),
-      condition,
-    })
-    logpoint.breakpointIds.push(set.breakpointId)
-    for (const location of set.locations ?? []) {
+  const triedUrls = new Set<string>()
+  try {
+    for (const script of state.scripts.values()) {
+      if (!script.sourceMapURL || fileMatches(script.url, input.file)) continue
+      if (triedUrls.has(script.url)) continue
+      triedUrls.add(script.url)
+      const map = await loadSourceMap(monitor, script.url, script.sourceMapURL)
+      if (!map) continue
+      const positions = generatedPositions(
+        map,
+        (source) => fileMatches(source, input.file),
+        input.line - 1,
+      )
+      const first = positions.sort((a, b) => a.line - b.line)[0]
+      if (!first) continue
+      const set = await monitor.session.Debugger.setBreakpointByUrl({
+        url: script.url,
+        lineNumber: first.line,
+        columnNumber: first.column,
+        condition,
+      })
+      logpoint.breakpointIds.push(set.breakpointId)
       logpoint.resolved.push({
-        url: state.scripts.get(location.scriptId)?.url ?? input.file,
-        line: location.lineNumber + 1,
-        ...(location.columnNumber !== undefined && {
-          column: location.columnNumber + 1,
-        }),
-        mapped: false,
+        url: script.url,
+        line: first.line + 1,
+        column: first.column + 1,
+        mapped: true,
       })
     }
+
+    // Plain scripts (and scripts loaded later) by URL suffix.
+    if (logpoint.breakpointIds.length === 0) {
+      const escaped = input.file
+        .replace(/^\.?\//, '')
+        .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const set = await monitor.session.Debugger.setBreakpointByUrl({
+        urlRegex: `${escaped}(\\?.*)?$`,
+        lineNumber: input.line - 1,
+        ...(input.column !== undefined && { columnNumber: input.column - 1 }),
+        condition,
+      })
+      logpoint.breakpointIds.push(set.breakpointId)
+      for (const location of set.locations ?? []) {
+        logpoint.resolved.push({
+          url: state.scripts.get(location.scriptId)?.url ?? input.file,
+          line: location.lineNumber + 1,
+          ...(location.columnNumber !== undefined && {
+            column: location.columnNumber + 1,
+          }),
+          mapped: false,
+        })
+      }
+    }
+  } catch (error) {
+    // Never leave a breakpoint behind that no logpoint can remove.
+    for (const breakpointId of logpoint.breakpointIds) {
+      await monitor.session.Debugger.removeBreakpoint({ breakpointId }).catch(
+        () => {},
+      )
+    }
+    throw error
   }
   state.logpoints.push(logpoint)
   return logpoint
