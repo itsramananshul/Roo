@@ -231,7 +231,6 @@ export class OAuthTokenManager {
 
     logger.info('OAuth authentication successful', {
       provider: flow.provider,
-      email,
     })
 
     return { tokens, redirectBackUrl: flow.redirectBackUrl }
