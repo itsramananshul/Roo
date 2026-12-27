@@ -1897,6 +1897,8 @@ export class ChatService {
     // In place, because internal notes are found by the request object.
     if (!isSame) {
       request.selectedText = undefined
+      request.selectedTextTruncated = undefined
+      request.selectedTextTotalLength = undefined
       request.selectedTextSource = undefined
       request.attachments = attachmentsOf(plan.request)
     }
@@ -2893,6 +2895,8 @@ export class ChatService {
         request.selectedText,
         request.selectedTextSource,
         memory,
+        request.selectedTextTruncated,
+        request.selectedTextTotalLength,
       ) + attachedDocuments
 
     // A scheduled run records its browser actions into the action cache, or
@@ -3427,6 +3431,8 @@ export class ChatService {
         request.selectedText,
         request.selectedTextSource,
         memory,
+        request.selectedTextTruncated,
+        request.selectedTextTotalLength,
       ) + attachedDocuments
     const promptBase = [
       request.userSystemPrompt?.trim(),

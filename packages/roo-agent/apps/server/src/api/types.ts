@@ -97,6 +97,8 @@ const ChatInputSchema = z.object({
    */
   messageId: z.string().trim().min(1).max(200).optional(),
   selectedText: z.string().optional(),
+  selectedTextTruncated: z.boolean().optional(),
+  selectedTextTotalLength: z.number().int().nonnegative().optional(),
   selectedTextSource: z
     .object({
       url: z.string(),

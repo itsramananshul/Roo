@@ -6,6 +6,9 @@ export interface SelectedTextData {
   pageTitle: string
   tabId: number
   timestamp: number
+  /** The page selection was longer and only its start was kept. */
+  truncated?: boolean
+  totalLength?: number
 }
 
 /**
