@@ -219,6 +219,24 @@ async function readAxOptions(
   return options
 }
 
+async function optionsAtCentre(
+  session: ProtocolApi,
+  options: readonly AxOption[],
+): Promise<Set<number>> {
+  const found = new Set<number>()
+  await Promise.all(
+    options.map(async (option) => {
+      const at = await callOn(
+        session,
+        option.backendNodeId,
+        AT_CENTRE_FN,
+      ).catch(() => false)
+      if (at === true) found.add(option.backendNodeId)
+    }),
+  )
+  return found
+}
+
 /** The element an `aria-controls` id points at in the control's own document. */
 async function controlledElement(
   session: ProtocolApi,
@@ -382,6 +400,16 @@ const HAS_ROOM_FN = `function(){
   return true;
 }`
 
+/** Whether the element is drawn at the centre of its own box (not hidden or covered by a faded parent). */
+const AT_CENTRE_FN = `function(){
+  var r=this.getBoundingClientRect?this.getBoundingClientRect():null;
+  if(!r||r.width<=1||r.height<=1) return false;
+  var doc=this.ownerDocument||null;
+  if(!doc||typeof doc.elementFromPoint!=='function') return false;
+  var hit=doc.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+  return !!hit&&this.contains(hit);
+}`
+
 /** What the select needs from the page besides reading it. */
 export interface SelectActions {
   /** Presses a key on the focused element (Escape closes a popup it opened). */
@@ -492,13 +520,14 @@ async function openWidgetOptions(
   axParams: { frameId?: string },
 ): Promise<AxOption[] | undefined> {
   const opens = info.expanded !== 'true'
-  const before = new Set(
-    opens
-      ? (await readAxOptions(session, undefined, axParams)).map(
-          (o) => o.backendNodeId,
-        )
-      : [],
-  )
+  const earlier = opens ? await readAxOptions(session, undefined, axParams) : []
+  const before = new Set(earlier.map((o) => o.backendNodeId))
+  // Options of a list already in the page but hidden (opacity 0, pointer-events
+  // none) are in the tree before and after the click; remember which were
+  // already at their own centre so those that became visible can be used.
+  const visibleBefore = opens
+    ? await optionsAtCentre(session, earlier)
+    : new Set<number>()
   // react-select keeps an input without a size beside the box it draws.
   const byKey =
     opens &&
@@ -524,7 +553,19 @@ async function openWidgetOptions(
         shown.filter((option) => !before.has(option.backendNodeId)),
         opens,
       )
-      if (!own || own.length > 0) return own
+      if (!own) return undefined
+      if (own.length > 0) return own
+      if (earlier.length > 0) {
+        const fresh = earlier.filter(
+          (option) => !visibleBefore.has(option.backendNodeId),
+        )
+        const nowAt = await optionsAtCentre(session, fresh)
+        const becameVisible = fresh.filter((option) =>
+          nowAt.has(option.backendNodeId),
+        )
+        const ownEarlier = await ownOptions(session, becameVisible, opens)
+        if (ownEarlier && ownEarlier.length > 0) return ownEarlier
+      }
     }
     await pause(OPTION_POLL_MS)
   }
