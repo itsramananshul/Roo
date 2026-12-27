@@ -1283,14 +1283,11 @@ describe('page gate', () => {
 
   it('says so when the browser shows a new tab page instead', async () => {
     const browser = fakeBrowser()
-    browser.landsOn.set('/docs/a.html', NEW_TAB)
+    const address = 'https://shop.test/docs/a.html'
+    browser.landsOn.set(address, NEW_TAB)
     const { gate, asked } = fakeGate()
     const ctx = { session: browser.session, pageGate: gate }
-    const failed = await executeTool(
-      tabs,
-      { action: 'new', url: '/docs/a.html' },
-      ctx,
-    )
+    const failed = await executeTool(tabs, { action: 'new', url: address }, ctx)
     expect(textOf(failed)).toContain('could not open that address')
 
     for (const url of [NEW_TAB, 'about:newtab']) {
