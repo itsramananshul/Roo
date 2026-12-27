@@ -173,8 +173,11 @@ export function createBashTool(cwd: string): Tool {
           const ending = timedOut
             ? `timed out after ${params.timeout || DEFAULT_BASH_TIMEOUT}s`
             : 'stopped by the user'
+          const kept = truncated.truncated
+            ? `(Output truncated. Showing last ${truncated.keptLines} of ${truncated.totalLines} lines)\n${truncated.content}`
+            : truncated.content
           return {
-            text: `Command ${ending}\n\n${truncated.content}${note}`,
+            text: `Command ${ending}\n\n${kept}${note}`,
             isError: true,
           }
         }
