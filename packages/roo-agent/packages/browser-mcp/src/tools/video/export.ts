@@ -111,9 +111,23 @@ export async function recordClip(input: {
   const { ctx, from, budget } = input
   const notes: string[] = []
   const duration = durationOf(input.item)
+  if (duration !== null && from >= duration) {
+    throw new Error(
+      `The media is ${clock(duration)} long, so a clip cannot start at ${clock(from)} (past its end).`,
+    )
+  }
   let to = Math.min(input.to, from + EXPORT_LIMITS.MAX_CLIP_SECONDS)
-  if (duration !== null) to = Math.min(to, duration)
-  if (to < input.to - 0.5) {
+  const limitedByMax = to < input.to - 0.5
+  if (duration !== null) {
+    const before = to
+    to = Math.min(to, duration)
+    if (to < before - 0.5 && !limitedByMax) {
+      notes.push(
+        `The media ends at ${clock(duration)}; recorded to ${clock(to)}.`,
+      )
+    }
+  }
+  if (limitedByMax) {
     notes.push(
       `Clips are at most ${EXPORT_LIMITS.MAX_CLIP_SECONDS / 60} minutes per call (recording takes real time); recorded to ${clock(to)}.`,
     )
@@ -211,6 +225,8 @@ export interface GifOutcome {
   width: number
   height: number
   fps: number
+  from: number
+  to: number
   notes: string[]
 }
 
@@ -229,9 +245,23 @@ export async function makeGif(input: {
   const notes: string[] = []
   if (item.tag === 'audio')
     throw new Error('this is an audio element; it has no picture.')
-  let to = Math.min(input.to, input.from + EXPORT_LIMITS.MAX_GIF_SECONDS)
   const duration = durationOf(item)
-  if (duration !== null) to = Math.min(to, duration)
+  if (duration !== null && input.from >= duration) {
+    throw new Error(
+      `The media is ${clock(duration)} long, so a GIF cannot start at ${clock(input.from)} (past its end).`,
+    )
+  }
+  let to = Math.min(input.to, input.from + EXPORT_LIMITS.MAX_GIF_SECONDS)
+  const limitedByMax = to < input.to - 0.5
+  if (duration !== null) {
+    const before = to
+    to = Math.min(to, duration)
+    if (to < before - 0.5 && !limitedByMax) {
+      notes.push(
+        `The media ends at ${clock(duration)}; the GIF ends at ${clock(to)}.`,
+      )
+    }
+  }
   let fps = input.fps
   if ((to - input.from) * fps > EXPORT_LIMITS.MAX_GIF_FRAMES) {
     fps = Math.max(
@@ -242,7 +272,7 @@ export async function makeGif(input: {
       `Lowered to ${fps} frames per second to stay within ${EXPORT_LIMITS.MAX_GIF_FRAMES} frames.`,
     )
   }
-  if (to < input.to - 0.5) {
+  if (limitedByMax) {
     notes.push(
       `GIFs cover at most ${EXPORT_LIMITS.MAX_GIF_SECONDS} s; this one ends at ${clock(to)}.`,
     )
@@ -300,6 +330,8 @@ export async function makeGif(input: {
     width,
     height,
     fps,
+    from: input.from,
+    to,
     notes,
   }
 }
