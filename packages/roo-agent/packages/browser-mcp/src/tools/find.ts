@@ -133,7 +133,10 @@ export const find = defineTool({
       }),
     )
 
-    const origin = ctx.session.pages.getInfo(args.page)?.url ?? snapshot.url
+    const origin =
+      snapshot.url && snapshot.url !== 'unknown'
+        ? snapshot.url
+        : (ctx.session.pages.getInfo(args.page)?.url ?? 'unknown')
     if (results.length === 0) {
       return textResult(
         `No element matched "${args.query}" among ${candidates.length} controls. Try other words, snapshot, or grep.`,

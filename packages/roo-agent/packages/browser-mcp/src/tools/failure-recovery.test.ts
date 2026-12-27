@@ -74,6 +74,29 @@ describe('failure recovery', () => {
     expect(fake.snapshots()).toBe(1)
   })
 
+  it('quotes the address the fresh snapshot came from, not the cached tab address', async () => {
+    const session = {
+      observe: () => ({
+        snapshot: async () => ({
+          text: '- button "Pay" [ref=e2]',
+          url: 'https://shop.test/checkout/pay',
+        }),
+      }),
+      pages: {
+        getInfo: () => ({ url: 'https://shop.test/cart' }),
+        getTabId: () => undefined,
+      },
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      failingAct('Unknown ref e9; take a new snapshot.'),
+      { page: 3, ref: 'e9' },
+      { session },
+    )
+    const text = textOf(result)
+    expect(text).toContain('origin=https://shop.test/checkout/pay')
+    expect(text).not.toContain('origin=https://shop.test/cart')
+  })
+
   it('also recovers from an error result the handler returns', async () => {
     const fake = sessionWithSnapshot('- link "Home" [ref=e2]')
     const marks = defineTool({
