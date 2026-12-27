@@ -147,6 +147,42 @@ describe('memory store', () => {
     ).toEqual([])
   })
 
+  test('finds Chinese and Japanese notes and summaries by substring', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: '用户喜欢靠窗的座位' })
+    await store.addNote({ text: 'ユーザーは東京に住んでいます' })
+    await store.addNote({ text: 'Prefers aisle seats' })
+
+    expect(
+      (await store.listNotes({ query: '靠窗' })).map((note) => note.text),
+    ).toEqual(['用户喜欢靠窗的座位'])
+    expect(
+      (await store.listNotes({ query: '座位' })).map((note) => note.text),
+    ).toEqual(['用户喜欢靠窗的座位'])
+    expect(
+      (await store.listNotes({ query: '東京' })).map((note) => note.text),
+    ).toEqual(['ユーザーは東京に住んでいます'])
+
+    const chinese = await store.retrieve('conversation-1', '帮我订靠窗的座位')
+    expect(chinese.notes.map((note) => note.text)).toContain(
+      '用户喜欢靠窗的座位',
+    )
+    const japanese = await store.retrieve('conversation-1', '東京の天気')
+    expect(japanese.notes.map((note) => note.text)).toEqual([
+      'ユーザーは東京に住んでいます',
+    ])
+
+    await store.upsertSummary({
+      conversationId: 'conv-cjk',
+      summary: '東京の天気について話した',
+      topics: ['天気'],
+    })
+    const withSummary = await store.retrieve('conversation-2', '東京の天気')
+    expect(
+      withSummary.summaries.map((summary) => summary.conversationId),
+    ).toEqual(['conv-cjk'])
+  })
+
   test("rewriting a learned note makes it the user's own", async () => {
     const store = useTempDb()
     const learned = await store.addNote({

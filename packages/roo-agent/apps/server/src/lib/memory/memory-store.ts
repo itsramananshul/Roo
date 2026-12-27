@@ -269,6 +269,48 @@ export function buildFtsQuery(text: string): string | null {
   return unique.map((token) => `"${token.replaceAll('"', '""')}"`).join(' OR ')
 }
 
+/**
+ * CJK text has no spaces between words, so unicode61 stores a whole run as
+ * one token and only an identical run matches. Without changing the index,
+ * bigrams of the query's CJK runs are also matched as substrings.
+ */
+const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu
+
+export function cjkSubstrings(text: string): string[] {
+  const pieces = new Set<string>()
+  for (const [run] of text.matchAll(CJK_RUN)) {
+    const chars = [...run]
+    if (chars.length === 1) {
+      pieces.add(chars[0])
+      continue
+    }
+    for (let i = 0; i < chars.length - 1; i++) {
+      pieces.add(chars[i] + chars[i + 1])
+    }
+  }
+  return [...pieces].slice(0, MAX_FTS_TERMS)
+}
+
+function likePattern(piece: string): string {
+  return `%${piece.replaceAll('!', '!!').replaceAll('%', '!%').replaceAll('_', '!_')}%`
+}
+
+function toMemoryNote(row: MemoryNoteRow): MemoryNote {
+  // Raw rows carry the integer 0/1 that SQLite stores for the boolean column.
+  return { ...row, pinned: Boolean(row.pinned) }
+}
+
+function toConversationSummary(
+  row: ConversationSummaryRow,
+): ConversationSummary {
+  return {
+    ...row,
+    // The column is JSON text at rest; raw reads bypass Drizzle's mapping.
+    topics:
+      typeof row.topics === 'string' ? JSON.parse(row.topics) : row.topics,
+  }
+}
+
 const DEFAULT_SETTINGS: MemorySettings = {
   notesEnabled: true,
   historyEnabled: true,
@@ -339,11 +381,12 @@ async function listNotes(
 ): Promise<MemoryNote[]> {
   const limit = options.limit ?? 200
   if (options.query !== undefined) {
-    const match = buildFtsQuery(options.query)
     // A search with no indexable terms matches nothing; falling back to the
     // unfiltered list would make a nonsense query look like "show everything".
-    if (!match) return []
-    return await findNotes(match, limit, options.kind)
+    if (!buildFtsQuery(options.query) && !cjkSubstrings(options.query).length) {
+      return []
+    }
+    return await findNotes(options.query, limit, options.kind)
   }
 
   return await getDb()
@@ -355,32 +398,75 @@ async function listNotes(
 }
 
 async function findNotes(
-  match: string,
+  query: string,
   limit: number,
   kind?: MemoryNoteKind,
 ): Promise<MemoryNote[]> {
-  const kindFilter = kind ? sql`AND n.kind = ${kind}` : sql``
-  const rows = await getDb().all<MemoryNoteRow>(sql`
-    SELECT
-      n.id AS id,
-      n.text AS text,
-      n.kind AS kind,
-      n.source AS source,
-      n.conversation_id AS conversationId,
-      n.created_at AS createdAt,
-      n.updated_at AS updatedAt,
-      n.last_used_at AS lastUsedAt,
-      n.use_count AS useCount,
-      n.pinned AS pinned,
-      n.scope AS scope
-    FROM memory_notes_fts f
-    JOIN memory_notes n ON n.rowid = f.rowid
-    WHERE memory_notes_fts MATCH ${match} ${kindFilter}
-    ORDER BY bm25(memory_notes_fts)
-    LIMIT ${limit}
-  `)
-  // Raw rows carry the integer 0/1 that SQLite stores for the boolean column.
-  return rows.map((row) => ({ ...row, pinned: Boolean(row.pinned) }))
+  const results: MemoryNote[] = []
+  const seen = new Set<string>()
+  const match = buildFtsQuery(query)
+  if (match) {
+    const kindFilter = kind ? sql`AND n.kind = ${kind}` : sql``
+    const rows = await getDb().all<MemoryNoteRow>(sql`
+      SELECT
+        n.id AS id,
+        n.text AS text,
+        n.kind AS kind,
+        n.source AS source,
+        n.conversation_id AS conversationId,
+        n.created_at AS createdAt,
+        n.updated_at AS updatedAt,
+        n.last_used_at AS lastUsedAt,
+        n.use_count AS useCount,
+        n.pinned AS pinned,
+        n.scope AS scope
+      FROM memory_notes_fts f
+      JOIN memory_notes n ON n.rowid = f.rowid
+      WHERE memory_notes_fts MATCH ${match} ${kindFilter}
+      ORDER BY bm25(memory_notes_fts)
+      LIMIT ${limit}
+    `)
+    for (const row of rows) {
+      const note = toMemoryNote(row)
+      seen.add(note.id)
+      results.push(note)
+    }
+  }
+
+  const pieces = cjkSubstrings(query)
+  if (results.length < limit && pieces.length) {
+    const kindFilter = kind ? sql`AND n.kind = ${kind}` : sql``
+    const likes = sql.join(
+      pieces.map((piece) => sql`n.text LIKE ${likePattern(piece)} ESCAPE '!'`),
+      sql` OR `,
+    )
+    const rows = await getDb().all<MemoryNoteRow>(sql`
+      SELECT
+        n.id AS id,
+        n.text AS text,
+        n.kind AS kind,
+        n.source AS source,
+        n.conversation_id AS conversationId,
+        n.created_at AS createdAt,
+        n.updated_at AS updatedAt,
+        n.last_used_at AS lastUsedAt,
+        n.use_count AS useCount,
+        n.pinned AS pinned,
+        n.scope AS scope
+      FROM memory_notes n
+      WHERE (${likes}) ${kindFilter}
+      ORDER BY n.updated_at DESC
+      LIMIT ${limit}
+    `)
+    for (const row of rows) {
+      const note = toMemoryNote(row)
+      if (seen.has(note.id)) continue
+      seen.add(note.id)
+      results.push(note)
+      if (results.length >= limit) break
+    }
+  }
+  return results
 }
 
 async function getNote(id: string): Promise<MemoryNote | null> {
@@ -501,27 +587,59 @@ async function findSummaries(
   query: string,
   limit: number,
 ): Promise<ConversationSummary[]> {
+  const results: ConversationSummary[] = []
+  const seen = new Set<string>()
   const match = buildFtsQuery(query)
-  if (!match) return []
-  const rows = await getDb().all<ConversationSummaryRow>(sql`
-    SELECT
-      s.conversation_id AS conversationId,
-      s.summary AS summary,
-      s.topics AS topics,
-      s.created_at AS createdAt,
-      s.updated_at AS updatedAt
-    FROM conversation_summaries_fts f
-    JOIN conversation_summaries s ON s.rowid = f.rowid
-    WHERE conversation_summaries_fts MATCH ${match}
-    ORDER BY bm25(conversation_summaries_fts)
-    LIMIT ${limit}
-  `)
-  return rows.map((row) => ({
-    ...row,
-    // The column is JSON text at rest; raw reads bypass Drizzle's mapping.
-    topics:
-      typeof row.topics === 'string' ? JSON.parse(row.topics) : row.topics,
-  }))
+  if (match) {
+    const rows = await getDb().all<ConversationSummaryRow>(sql`
+      SELECT
+        s.conversation_id AS conversationId,
+        s.summary AS summary,
+        s.topics AS topics,
+        s.created_at AS createdAt,
+        s.updated_at AS updatedAt
+      FROM conversation_summaries_fts f
+      JOIN conversation_summaries s ON s.rowid = f.rowid
+      WHERE conversation_summaries_fts MATCH ${match}
+      ORDER BY bm25(conversation_summaries_fts)
+      LIMIT ${limit}
+    `)
+    for (const row of rows) {
+      const summary = toConversationSummary(row)
+      seen.add(summary.conversationId)
+      results.push(summary)
+    }
+  }
+
+  const pieces = cjkSubstrings(query)
+  if (results.length < limit && pieces.length) {
+    const likes = sql.join(
+      pieces.map((piece) => {
+        const pattern = likePattern(piece)
+        return sql`(s.summary LIKE ${pattern} ESCAPE '!' OR s.topics LIKE ${pattern} ESCAPE '!')`
+      }),
+      sql` OR `,
+    )
+    const rows = await getDb().all<ConversationSummaryRow>(sql`
+      SELECT
+        s.conversation_id AS conversationId,
+        s.summary AS summary,
+        s.topics AS topics,
+        s.created_at AS createdAt,
+        s.updated_at AS updatedAt
+      FROM conversation_summaries s
+      WHERE (${likes})
+      ORDER BY s.updated_at DESC
+      LIMIT ${limit}
+    `)
+    for (const row of rows) {
+      if (seen.has(row.conversationId)) continue
+      seen.add(row.conversationId)
+      results.push(toConversationSummary(row))
+      if (results.length >= limit) break
+    }
+  }
+  return results
 }
 
 async function listSiteRules(url: string): Promise<MemoryNote[]> {
