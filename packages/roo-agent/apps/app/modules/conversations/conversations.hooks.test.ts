@@ -13,6 +13,10 @@ const removeExecutionHistory = mock(async () => {})
 mock.module('@/lib/execution-history/storage', () => ({
   removeConversationExecutionHistory: removeExecutionHistory,
 }))
+const announceDeleted = mock(async () => {})
+mock.module('@/lib/conversations/deleted-conversation-storage', () => ({
+  announceDeletedConversation: announceDeleted,
+}))
 
 const {
   fetchServerConversations,
@@ -32,6 +36,8 @@ const originalFetch = globalThis.fetch
 describe('server conversations api', () => {
   beforeEach(() => {
     removeExecutionHistory.mockClear()
+    announceDeleted.mockClear()
+    removeExecutionHistory.mockImplementation(async () => {})
   })
 
   afterEach(() => {
@@ -90,6 +96,17 @@ describe('server conversations api', () => {
     ) as never
     await deleteServerConversation('missing')
     expect(removeExecutionHistory).toHaveBeenCalledWith('missing')
+  })
+
+  it('announces a deletion even when clearing history fails', async () => {
+    globalThis.fetch = mock(async () =>
+      jsonResponse({ success: true }),
+    ) as never
+    removeExecutionHistory.mockImplementationOnce(async () => {
+      throw new Error('quota')
+    })
+    await expect(deleteServerConversation('a')).rejects.toThrow('quota')
+    expect(announceDeleted).toHaveBeenCalledWith('a')
   })
 
   it('throws when the list request fails', async () => {
