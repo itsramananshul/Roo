@@ -19,6 +19,7 @@ import {
   notificationFor,
   revealQuestion,
 } from '@/modules/ask-user/ask-user.helpers'
+import { pendingQuestionsStorage } from '@/modules/ask-user/pending-questions.storage'
 
 /**
  * Desktop notifications for `ask_user` questions, so a paused run is noticed
@@ -77,6 +78,11 @@ function parseNotificationId(id: string) {
 }
 
 async function applySnapshot(requests: AskUserRequest[]): Promise<void> {
+  // Panels already open follow the same list, including a question answered
+  // elsewhere or one from an agent without a chat.
+  await pendingQuestionsStorage()
+    .setValue(requests)
+    .catch(() => undefined)
   const announced = await announcedStorage.getValue()
   const fresh = newQuestions(requests, new Set(announced))
   for (const request of fresh) {
