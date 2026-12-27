@@ -66,6 +66,13 @@ describe('a conversation asked for outside the panel', () => {
     expect(panel.session().selectedProvider?.id).toBe(CLAUDE.id)
     await panel.unmount()
 
+    // Taken: the request is cleared, so only the tab's remembered chat could
+    // open it again.
+    const stored = await chrome.storage.session.get()
+    expect(stored['roo.side_panel.requested_conversation']).toBeUndefined()
+    await chrome.storage.session.remove(
+      'roo.side_panel.conversation_selections',
+    )
     const later = await mountSession()
     expect(later.session().conversationId).not.toBe(CHAT)
     await later.unmount()
