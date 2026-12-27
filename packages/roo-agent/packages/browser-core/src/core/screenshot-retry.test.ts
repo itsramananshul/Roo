@@ -2,96 +2,150 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import {
   captureScreenshotWithAnnotations,
-  screenshotCaptureTiming,
+  type ScreenshotCaptureOptions,
 } from './screenshot'
+import {
+  runExclusiveScreenshotCapture,
+  screenshotCaptureTiming,
+} from './screenshot-queue'
 
-const savedAttemptMs = screenshotCaptureTiming.attemptMs
+const savedGiveUpMs = screenshotCaptureTiming.giveUpMs
 
 afterEach(() => {
-  screenshotCaptureTiming.attemptMs = savedAttemptMs
+  screenshotCaptureTiming.giveUpMs = savedGiveUpMs
 })
 
-function captureWith(
-  captureScreenshot: () => Promise<{ data: string }>,
-): Promise<{ data: string }> {
-  const pageSession = {
-    Page: { captureScreenshot },
+const NORMAL = { view: '1280x800', scrollbars: 'shown' }
+
+/**
+ * A tab that, like Chromium, saves its size and scrollbars before each
+ * capture, changes them for a clip, and puts back what that capture saved.
+ */
+function tab(capture: (count: number) => Promise<{ data: string }>) {
+  let state = { ...NORMAL }
+  let running = 0
+  const seen = { captures: 0, atOnce: 0 }
+  const session = {
+    Page: {
+      getLayoutMetrics: async () => ({
+        contentSize: { width: 1280, height: 20_000 },
+        cssContentSize: { width: 1280, height: 20_000 },
+        visualViewport: { clientWidth: 1280 },
+        cssVisualViewport: { clientWidth: 1280, zoom: 1 },
+      }),
+      captureScreenshot: async (params: { clip?: { height: number } }) => {
+        seen.captures += 1
+        running += 1
+        seen.atOnce = Math.max(seen.atOnce, running)
+        const saved = state
+        if (params.clip) {
+          state = { view: `1280x${params.clip.height}`, scrollbars: 'hidden' }
+        }
+        try {
+          return await capture(seen.captures)
+        } finally {
+          state = saved
+          running -= 1
+        }
+      },
+    },
+    Runtime: { evaluate: async () => ({ result: { value: 1 } }) },
   } as unknown as ProtocolApi
-  return captureScreenshotWithAnnotations({
-    pageSession,
-    observer: {} as never,
-    options: { format: 'jpeg' },
-  })
+  const take = (options: ScreenshotCaptureOptions = {}) =>
+    captureScreenshotWithAnnotations({
+      pageSession: session,
+      observer: {
+        snapshot: async () => ({ refs: { byRef: new Map() } }),
+      } as never,
+      options: { format: 'jpeg', ...options },
+    })
+  return { session, take, seen, state: () => state }
 }
 
-describe('a screenshot capture left waiting by navigation', () => {
-  it('tries once more on the new page instead of waiting for the CDP timeout', async () => {
-    screenshotCaptureTiming.attemptMs = 30
-    let calls = 0
-    const started = Date.now()
-    const result = await captureWith(() => {
-      calls += 1
-      if (calls === 1) return new Promise(() => {})
-      return Promise.resolve({ data: 'aGVsbG8=' })
-    })
-    expect(result.data).toBe('aGVsbG8=')
-    expect(calls).toBe(2)
-    expect(Date.now() - started).toBeLessThan(1_000)
-  })
+const picture = { data: 'b2s=' }
+const never = () => new Promise<{ data: string }>(() => {})
+const region = { x: 0, y: 600, width: 1280, height: 400, scale: 1 }
 
-  it('retries when the first capture fails as the old page goes away', async () => {
-    screenshotCaptureTiming.attemptMs = 30
-    let calls = 0
-    const result = await captureWith(() => {
-      calls += 1
-      if (calls === 1)
-        return Promise.reject(new Error('Execution context was destroyed'))
-      return Promise.resolve({ data: 'b2s=' })
-    })
-    expect(result.data).toBe('b2s=')
-    expect(calls).toBe(2)
-  })
-
-  it('returns a slow capture that answers after the retry started', async () => {
-    screenshotCaptureTiming.attemptMs = 30
-    let calls = 0
-    const result = await captureWith(() => {
-      calls += 1
-      if (calls === 1) {
-        return Bun.sleep(200).then(() => ({ data: 'c2xvdw==' }))
-      }
-      return new Promise(() => {})
-    })
-    expect(result.data).toBe('c2xvdw==')
-    expect(calls).toBe(2)
-  })
-
-  it('fails at once when both captures reject', async () => {
-    screenshotCaptureTiming.attemptMs = 30
-    let calls = 0
-    const started = Date.now()
-    await expect(
-      captureWith(() => {
-        calls += 1
-        return Promise.reject(new Error('old page gone'))
+describe('a screenshot of a slow page', () => {
+  it('is taken once and leaves the tab as it was', async () => {
+    const kinds: ScreenshotCaptureOptions[] = [
+      { fullPage: true },
+      { clip: region },
+      { annotate: true, fullPage: true },
+    ]
+    await Promise.all(
+      kinds.map(async (options) => {
+        const kind = JSON.stringify(options)
+        const page = tab(() => Bun.sleep(1_300).then(() => picture))
+        expect((await page.take(options)).data, kind).toBe(picture.data)
+        await Bun.sleep(1_000)
+        expect(page.seen, kind).toEqual({ captures: 1, atOnce: 1 })
+        expect(page.state(), kind).toEqual(NORMAL)
       }),
-    ).rejects.toThrow('old page gone')
-    expect(calls).toBe(2)
-    expect(Date.now() - started).toBeLessThan(500)
+    )
   })
 
-  it('gives up after the retry and releases the capture queue', async () => {
-    screenshotCaptureTiming.attemptMs = 30
-    let calls = 0
-    await expect(
-      captureWith(() => {
-        calls += 1
-        if (calls <= 2) return new Promise(() => {})
-        return Promise.resolve({ data: 'b2s=' })
-      }),
-    ).rejects.toThrow('did not answer the screenshot')
-    expect(calls).toBe(2)
-    const next = await captureWith(() => Promise.resolve({ data: 'b2s=' }))
-    expect(next.data).toBe('b2s=')
+  it('waits for the pictures of other callers', async () => {
+    const page = tab(() => Bun.sleep(30).then(() => picture))
+    await Promise.all([
+      page.take({ fullPage: true }),
+      page.take({ annotate: true }),
+      runExclusiveScreenshotCapture(page.session, () =>
+        page.session.Page.captureScreenshot({ clip: region }),
+      ),
+    ])
+    expect(page.seen).toEqual({ captures: 3, atOnce: 1 })
+    expect(page.state()).toEqual(NORMAL)
+  })
+})
+
+describe('a screenshot capture that fails', () => {
+  it('is taken once more when the old page went away', async () => {
+    const page = tab(async (count) => {
+      if (count === 1) throw new Error('Execution context was destroyed')
+      return picture
+    })
+    expect((await page.take()).data).toBe(picture.data)
+    expect(page.seen).toEqual({ captures: 2, atOnce: 1 })
+  })
+
+  it('fails at once when the second one fails too', async () => {
+    const page = tab(async () => {
+      throw new Error('old page gone')
+    })
+    await expect(page.take()).rejects.toThrow('old page gone')
+    expect(page.seen.captures).toBe(2)
+  })
+})
+
+describe('a screenshot capture that gets no answer', () => {
+  it('ends with a clear error and is not repeated', async () => {
+    screenshotCaptureTiming.giveUpMs = 30
+    const page = tab(never)
+    await expect(page.take()).rejects.toThrow('did not answer the screenshot')
+    await Bun.sleep(50)
+    expect(page.seen.captures).toBe(1)
+  })
+
+  it('makes the next picture wait until it has ended', async () => {
+    screenshotCaptureTiming.giveUpMs = 200
+    const page = tab(async (count) => {
+      if (count === 1) await Bun.sleep(300)
+      return picture
+    })
+    await expect(page.take({ fullPage: true })).rejects.toThrow(
+      'did not answer the screenshot',
+    )
+    expect((await page.take({ fullPage: true })).data).toBe(picture.data)
+    expect(page.seen).toEqual({ captures: 2, atOnce: 1 })
+    expect(page.state()).toEqual(NORMAL)
+  })
+
+  it('does not let the next picture wait for ever', async () => {
+    screenshotCaptureTiming.giveUpMs = 30
+    const page = tab(never)
+    await expect(page.take()).rejects.toThrow('did not answer the screenshot')
+    await expect(page.take()).rejects.toThrow('did not answer the screenshot')
+    expect(page.seen.captures).toBe(1)
   })
 })

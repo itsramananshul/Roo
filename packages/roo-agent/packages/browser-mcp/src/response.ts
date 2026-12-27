@@ -1,3 +1,4 @@
+import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { SnapshotDiff } from '@roo/browser-core/core/snapshot/diff'
 import { type DiffDetail, formatDiffResult } from './tools/diff-format'
@@ -137,10 +138,12 @@ export class ToolResponse {
         const { session: pageSession } = await session.pages.getSession(
           action.page,
         )
-        const result = await pageSession.Page.captureScreenshot({
-          format: 'png',
-          captureBeyondViewport: false,
-        })
+        const result = await runExclusiveScreenshotCapture(pageSession, () =>
+          pageSession.Page.captureScreenshot({
+            format: 'png',
+            captureBeyondViewport: false,
+          }),
+        )
         this.text(`[Page ${action.page} screenshot]`)
         this.image(result.data, 'image/png')
         return
