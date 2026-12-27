@@ -826,6 +826,22 @@ describe('extractInPage', () => {
     })
   })
 
+  it('keeps column names unique when a base name looks like a suffix', () => {
+    const item = (n: number) =>
+      `<div class="item"><b class="price x">$${n}</b><i class="price y">was ${n}</i><u class="price_2">per kg ${n}</u></div>`
+    const result = runExtract(
+      { mode: 'auto', maxRows: 100, maxCellChars: 100 },
+      `<html><body><div class="list">${item(1)}${item(2)}${item(3)}</div></body></html>`,
+    )
+    const dataset = result.datasets[0]
+    expect(dataset.header).toHaveLength(3)
+    expect(new Set(dataset.header).size).toBe(3)
+    expect(dataset.rows[0]).toEqual(['$1', 'was 1', 'per kg 1'])
+    expect(Object.keys(dataset.fields ?? {}).sort()).toEqual(
+      [...dataset.header].sort(),
+    )
+  })
+
   it('is deterministic', () => {
     const spec: ExtractSpec = { mode: 'auto', maxRows: 100, maxCellChars: 100 }
     expect(runExtract(spec)).toEqual(runExtract(spec))
