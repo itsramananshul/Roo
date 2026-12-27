@@ -27,7 +27,6 @@ interface WebMcpState {
   /** Responses that arrived before their invokeTool call resolved. */
   early: Map<string, ToolRespondedEvent>
   listening: boolean
-  unavailable?: string
   /** Fingerprint of the catalog last announced in a normal tool result. */
   announced?: string
 }
@@ -121,13 +120,8 @@ export async function webMcpCatalogNotice(
 ): Promise<string | null> {
   try {
     const monitor = await getPageMonitor(session, pageId)
-    // A build without WebMCP fails the enable every time; ask only once.
-    if (stateFor(monitor).unavailable) return null
     const { state, unavailable } = await enableWebMcp(monitor, signal)
-    if (unavailable) {
-      state.unavailable = unavailable
-      return null
-    }
+    if (unavailable) return null
     const names = [
       ...new Set([...state.tools.values()].map((t) => t.name)),
     ].sort()
