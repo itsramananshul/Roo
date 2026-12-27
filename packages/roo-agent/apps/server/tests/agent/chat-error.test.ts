@@ -151,6 +151,14 @@ describe('toChatError', () => {
       }),
     )
     expect(hourDate.retryAfterSeconds).toBe(3600)
+
+    const zeroMs = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: { 'retry-after': '20', 'retry-after-ms': '0' },
+      }),
+    )
+    expect(zeroMs.retryAfterSeconds).toBe(20)
   })
 
   it('classifies HTTP 400 context-length refusals from providers', () => {

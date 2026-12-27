@@ -140,7 +140,7 @@ function retryAfterSeconds(
   const retryAfterMs = headers['retry-after-ms']
   if (retryAfterMs) {
     const value = Number.parseFloat(retryAfterMs)
-    if (Number.isFinite(value)) milliseconds = value
+    if (Number.isFinite(value) && value > 0) milliseconds = value
   }
   const retryAfter = headers['retry-after']
   if (retryAfter && milliseconds === undefined) {
