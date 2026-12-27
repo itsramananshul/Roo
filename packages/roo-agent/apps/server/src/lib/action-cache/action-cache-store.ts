@@ -62,6 +62,11 @@ export interface ActionCacheStore {
     action: CachedAction,
     status: ActionCacheStatus,
   ): Promise<void>
+  /**
+   * Removes one step that no longer applies and shifts the later steps down
+   * by one. Does nothing when the stored steps are no longer the version read.
+   */
+  removeStep(scope: string, version: string, stepIndex: number): Promise<void>
   /** Counts a replay outcome for a step that was not rewritten. */
   markStatus(
     scope: string,
@@ -246,6 +251,54 @@ export const dbActionCacheStore: ActionCacheStore = {
       .run()
   },
 
+  async removeStep(scope, version, stepIndex) {
+    getDb().transaction(
+      (tx) => {
+        const rows = tx
+          .select()
+          .from(actionCacheEntries)
+          .where(eq(actionCacheEntries.scope, scope))
+          .orderBy(asc(actionCacheEntries.stepIndex))
+          .all()
+        if (
+          rows.length <= stepIndex ||
+          rows.some((row) => row.scopeVersion !== version)
+        )
+          return
+        const target = rows.find((row) => row.stepIndex === stepIndex)
+        if (!target) return
+        const actions = new Map<string, CachedAction>()
+        for (const row of rows) {
+          const parsed = parseAction(row.action)
+          if (!parsed) return
+          actions.set(row.id, parsed)
+        }
+        tx.delete(actionCacheEntries)
+          .where(
+            and(
+              eq(actionCacheEntries.scope, scope),
+              eq(actionCacheEntries.stepIndex, stepIndex),
+            ),
+          )
+          .run()
+        const now = Date.now()
+        for (const row of rows) {
+          if (row.stepIndex <= stepIndex) continue
+          const nextIndex = row.stepIndex - 1
+          const action = actions.get(row.id) as CachedAction
+          tx.update(actionCacheEntries)
+            .set({
+              stepIndex: nextIndex,
+              cacheKey: cacheKey(scope, nextIndex, action),
+              updatedAt: now,
+            })
+            .where(eq(actionCacheEntries.id, row.id))
+            .run()
+        }
+      },
+      { behavior: 'immediate' },
+    )
+  },
   async deleteScope(scope) {
     getDb()
       .delete(actionCacheEntries)
@@ -315,6 +368,30 @@ export function createMemoryActionCacheStore(): ActionCacheStore & {
         ...list.filter((row) => row.stepIndex !== stepIndex),
         next,
       ])
+    },
+    async removeStep(scope, version, stepIndex) {
+      const list = rows.get(scope) ?? []
+      if (
+        list.length <= stepIndex ||
+        list.some((row) => row.version !== version)
+      )
+        return
+      if (!list.some((row) => row.stepIndex === stepIndex)) return
+      rows.set(
+        scope,
+        list
+          .filter((row) => row.stepIndex !== stepIndex)
+          .map((row) => {
+            if (row.stepIndex < stepIndex) return row
+            const next = row.stepIndex - 1
+            return {
+              ...row,
+              stepIndex: next,
+              cacheKey: cacheKey(scope, next, row.action),
+            }
+          })
+          .sort((a, b) => a.stepIndex - b.stepIndex),
+      )
     },
     async markStatus(scope, stepIndex, status) {
       const row = rows.get(scope)?.find((each) => each.stepIndex === stepIndex)

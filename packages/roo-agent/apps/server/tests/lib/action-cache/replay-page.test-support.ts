@@ -156,6 +156,7 @@ export async function replayPage(
     page,
     session,
     recorder,
+    document,
     /** How each recipe replay was counted. */
     outcomes,
     answer: (accept: boolean) => answer(accept),

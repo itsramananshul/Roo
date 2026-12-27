@@ -54,6 +54,10 @@ interface Draft extends RecordingScope {
   keepRest?: boolean
   /** The new way cannot be replayed, so the stored steps are out of date. */
   obsolete?: boolean
+  /** A step that was skipped without an action; remove it when complete. */
+  skippable?: boolean
+  /** Set when the skipped step is removed instead of rewritten. */
+  removeStep?: number
 }
 
 /** One finished browser-tool call as the dispatcher saw it. */
@@ -368,6 +372,9 @@ export class RequestRecording {
       // The model's steps fill the gap exactly: they replace those only.
       if (done > 0 && draft.from + done === startAt) {
         this.held.push({ ...draft, keepRest: true })
+      } else if (done === 0 && draft.skippable && draft.from + 1 === startAt) {
+        // The step no longer applies and the model went straight on.
+        this.held.push({ ...draft, removeStep: draft.from })
       }
     }
     this.hold()
@@ -385,7 +392,7 @@ export class RequestRecording {
   resumeAt(
     { scope, version }: RecordingScope,
     index: number,
-    options: { oneStep?: boolean } = {},
+    options: { oneStep?: boolean; skippable?: boolean } = {},
   ): void {
     if (this.closed || this.refused.has(scope)) return
     this.active = { scope, version, from: index, steps: [], ...options }
@@ -513,6 +520,14 @@ export class ActionCacheRecorder {
     for (const draft of drafts) {
       if (draft.obsolete) {
         await this.store.deleteScope(draft.scope)
+        continue
+      }
+      if (draft.removeStep !== undefined) {
+        await this.store.removeStep(
+          draft.scope,
+          draft.version,
+          draft.removeStep,
+        )
         continue
       }
       await this.store.writeSteps(

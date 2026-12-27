@@ -44,6 +44,39 @@ describe('a replay step that opens a dialog', () => {
     expect(done).toEqual(['deleted Alice', 'refreshed'])
   })
 
+  it('removes a step that no longer applies when resuming after it', async () => {
+    const done: string[] = []
+    const list = await replayPage(
+      { banner: 'Close banner', report: 'Open report' },
+      ['banner', 'report'],
+      (id) => {
+        done.push(id)
+      },
+    )
+    list.document.getElementById('banner')?.remove()
+
+    const first = await list.replay()
+    expect(first.structured).toMatchObject({
+      replay: { stoppedAt: { step: 1, reason: 'needs_model' } },
+    })
+    expect(first.text).toContain('resumeFrom=2')
+
+    const second = await list.replay({ resumeFrom: 2 })
+    expect(second.structured).toMatchObject({ replay: { completed: true } })
+    expect(done).toEqual(['report'])
+
+    const recording = list.recorder.current('c1')
+    if (!recording) throw new Error('expected a recording')
+    await list.recorder.finish(recording, true)
+    list.recorder.start('c1')
+
+    const nextRun = await list.replay()
+    expect(nextRun.structured).toMatchObject({
+      replay: { total: 1, completed: true },
+    })
+    expect(done).toEqual(['report', 'report'])
+  })
+
   it('does the same for a site recipe', async () => {
     const steps = ['delete', 'refresh']
     const list = await replayPage(BUTTONS, steps, async (id, confirm) => {

@@ -264,10 +264,12 @@ export function createPlaybookReplayTool(
         const { index, reason } = outcome.stoppedAt
         // After a dialog or a refused repeat the stored steps stay as they are.
         const keepsSteps = reason === 'dialog' || reason === 'refused'
-        if (!keepsSteps && (reason !== 'needs_model' || healUsed)) {
+        if (!keepsSteps) {
           recording?.resumeAt(target, index, {
             // Only this one is followed by "call playbook_replay again".
             oneStep: reason === 'needs_value',
+            // A stale target may be skipped outright with resumeFrom=step+1.
+            skippable: reason === 'needs_model',
           })
         }
       }
