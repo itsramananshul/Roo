@@ -113,13 +113,24 @@ async function prune(
   keep: number = MAX_RUNS_PER_JOB,
 ): Promise<number> {
   const rows = await getDb()
-    .select({ id: scheduledJobRuns.id })
+    .select({
+      id: scheduledJobRuns.id,
+      startedAt: scheduledJobRuns.startedAt,
+    })
     .from(scheduledJobRuns)
     .where(eq(scheduledJobRuns.jobId, jobId))
     .orderBy(desc(scheduledJobRuns.startedAt))
     .all()
 
-  const stale = rows.slice(keep).map((row) => row.id)
+  // A clock that was ahead left runs stamped in the future. Drop those first so
+  // they cannot push out runs written once the clock is right again.
+  const now = Date.now()
+  const current = rows.filter((row) => row.startedAt <= now)
+  const future = rows.filter((row) => row.startedAt > now)
+  const kept = new Set(
+    [...current, ...future].slice(0, keep).map((row) => row.id),
+  )
+  const stale = rows.filter((row) => !kept.has(row.id)).map((row) => row.id)
   if (stale.length === 0) return 0
 
   await getDb()

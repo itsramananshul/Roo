@@ -209,6 +209,30 @@ describe('dbScheduledJobRunStore', () => {
     expect(await dbScheduledJobRunStore.list()).toHaveLength(1)
   })
 
+  test('prune drops runs with times in the future before a new run', async () => {
+    await useTempDbWithJob()
+    const now = Date.now()
+    for (let i = 0; i < MAX_RUNS_PER_JOB; i += 1) {
+      await dbScheduledJobRunStore.upsert(
+        baseRun({
+          id: `future-${i}`,
+          startedAt: now + 8 * 60 * 60 * 1000 + i * 5 * 60 * 1000,
+        }),
+      )
+    }
+    for (let i = 0; i < 20; i += 1) {
+      await dbScheduledJobRunStore.upsert(
+        baseRun({ id: `real-${i}`, startedAt: now - (20 - i) * 60 * 1000 }),
+      )
+      await dbScheduledJobRunStore.prune(JOB_ID)
+      expect(await dbScheduledJobRunStore.get(`real-${i}`)).not.toBeNull()
+    }
+
+    const remaining = await dbScheduledJobRunStore.list()
+    expect(remaining).toHaveLength(MAX_RUNS_PER_JOB)
+    expect(remaining.every((run) => run.id.startsWith('real-'))).toBe(true)
+  })
+
   test('prune only touches the job it was given', async () => {
     await useTempDbWithJob()
     await dbScheduledJobStore.upsert({ ...baseJob(), id: 'job-2' })
