@@ -42,5 +42,5 @@ See [Access modes](access-modes.mdx). Documents the agent creates with its docum
 to the tool-output folder and the [Files shelf](side-panel.mdx#the-files-shelf), not into your
 workspace.
 
-CLI agents (Claude Code, Codex and others) work in their own working directory with their
-own file tools; this folder applies to Roo's own agent.
+CLI agents (Claude Code, Codex and others) also start in the chosen folder, where they can
+change files; it overrides the working directory set on the agent.
