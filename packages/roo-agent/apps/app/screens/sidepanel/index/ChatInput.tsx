@@ -74,6 +74,8 @@ export interface ChatInputHandle {
   closeTabMention: () => void
   toggleTabMention: () => void
   focus: () => void
+  /** Puts text in front of what is in the box, up to the last key pressed. */
+  prepend: (text: string) => void
 }
 
 export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
@@ -115,6 +117,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       startPosition: 0,
     })
 
+    // A changing default would fill an untouched box and leave the caret in
+    // front of the text. Later text is written below, which puts it behind.
+    const [firstInput] = useState(input)
     const inputRef = useRef(input)
     const mentionStateRef = useRef(mentionState)
     /** A tab was picked in the open mention, so its `@…` is not message text. */
@@ -195,6 +200,32 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       openMentionAtCursor()
     }, [closeMention, openMentionAtCursor])
 
+    // Straight into the box: a key pressed before the next render would
+    // otherwise replace the text with what the box still holds.
+    const prepend = useCallback(
+      (text: string) => {
+        const textarea = textareaRef.current
+        if (!textarea) return
+        const start = text.length + textarea.selectionStart
+        const end = text.length + textarea.selectionEnd
+        const nextInput = text + textarea.value
+        textarea.value = nextInput
+        textarea.setSelectionRange?.(start, end)
+        if (mentionStateRef.current.isOpen) {
+          const { startPosition } = mentionStateRef.current
+          const nextMentionState = {
+            ...mentionStateRef.current,
+            startPosition: text.length + startPosition,
+          }
+          mentionStateRef.current = nextMentionState
+          setMentionState(nextMentionState)
+        }
+        inputRef.current = nextInput
+        onInputChange(nextInput)
+      },
+      [onInputChange],
+    )
+
     useImperativeHandle(
       ref,
       () => ({
@@ -202,8 +233,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         closeTabMention: closeMention,
         toggleTabMention: toggleMentionAtCursor,
         focus: () => textareaRef.current?.focus(),
+        prepend,
       }),
-      [closeMention, openMentionAtCursor, toggleMentionAtCursor],
+      [closeMention, openMentionAtCursor, toggleMentionAtCursor, prepend],
     )
 
     const isBusy = status !== 'ready' && status !== 'error'
@@ -493,7 +525,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             <textarea
               ref={textareaRef}
               className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
-              defaultValue={input}
+              defaultValue={firstInput}
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {

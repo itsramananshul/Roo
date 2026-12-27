@@ -27,6 +27,7 @@ import { buildChatErrorProps } from './Chat.helpers'
 import { ChatEmptyState } from './ChatEmptyState'
 import { ChatError, UnansweredTurn } from './ChatError'
 import { ChatFooter } from './ChatFooter'
+import type { ChatInputHandle } from './ChatInput'
 import { ChatMessages } from './ChatMessages'
 import { GoalBanner } from './GoalBanner'
 import { IncognitoNotice } from './IncognitoNotice'
@@ -159,6 +160,7 @@ export const Chat = () => {
     [],
   )
   const hasRestoredDraftRef = useRef(false)
+  const composerRef = useRef<Pick<ChatInputHandle, 'prepend'>>(null)
   usePanelDraft({
     conversationId,
     isRestoring: isRestoringConversation,
@@ -168,7 +170,7 @@ export const Chat = () => {
     restore: (saved) => {
       hasRestoredDraftRef.current = true
       // Typing went on while the page was reloaded: this is what came after.
-      setInput((typed) => saved.text + typed)
+      composerRef.current?.prepend(saved.text)
       void chrome.tabs
         .query({})
         .then((tabs) =>
@@ -478,6 +480,7 @@ export const Chat = () => {
         onAddFiles={addFiles}
         onRemoveAttachment={removeAttachment}
         onAttachmentError={(message) => toast.error(message)}
+        composerRef={composerRef}
       />
     </>
   )

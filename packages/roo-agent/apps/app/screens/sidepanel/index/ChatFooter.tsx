@@ -1,6 +1,6 @@
 import { Folder, Plus } from 'lucide-react'
-import type { FC, FormEvent } from 'react'
-import { useEffect, useRef, useState } from 'react'
+import type { FC, FormEvent, Ref } from 'react'
+import { useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { AppSelector } from '@/components/elements/AppSelector'
 import { WorkspaceSelector } from '@/components/elements/workspace-selector'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
@@ -45,6 +45,8 @@ export interface ChatFooterProps {
   onAddFiles?: (files: File[]) => unknown
   onRemoveAttachment?: (id: string) => void
   onAttachmentError?: (message: string) => void
+  /** Lets the owner put text in front of what is in the box. */
+  composerRef?: Ref<Pick<ChatInputHandle, 'prepend'>>
 }
 
 const FOOTER_PILL =
@@ -70,11 +72,17 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   onAddFiles,
   onRemoveAttachment,
   onAttachmentError,
+  composerRef,
 }) => {
   const { selectedFolder } = useWorkspace()
   const { servers: mcpServers } = useMcpServers()
   const { data: userMCPIntegrations } = useGetUserMCPIntegrations()
   const chatInputRef = useRef<ChatInputHandle>(null)
+  useImperativeHandle(
+    composerRef,
+    () => ({ prepend: (text) => chatInputRef.current?.prepend(text) }),
+    [],
+  )
   const [selectionMap, setSelectionMap] = useState<
     Record<string, SelectedTextData>
   >({})

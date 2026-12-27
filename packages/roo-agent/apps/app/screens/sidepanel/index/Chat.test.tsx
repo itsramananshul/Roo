@@ -37,6 +37,9 @@ const nothing = () => null
 mock.module('./ChatFooter', () => ({
   ChatFooter: (props: ChatFooterProps) => {
     footer = props
+    useImperativeHandle(props.composerRef, () => ({
+      prepend: (text) => footer.onInputChange(text + footer.input),
+    }))
     return null
   },
 }))
@@ -56,7 +59,7 @@ mock.module('@/modules/jtbd-popup/jtbd-popup.hooks', () => ({
   }),
 }))
 
-const { createElement, useState } = await import('react')
+const { createElement, useImperativeHandle, useState } = await import('react')
 const { Chat } = await import('./Chat')
 const { ChatSessionProvider, useChatSessionContext } = await import(
   '@/modules/chat/chat-session-context'

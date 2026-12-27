@@ -42,6 +42,22 @@ describe('a stored draft', () => {
   })
 })
 
+describe('typing before the chat is open', () => {
+  it('does not push out the draft that waits for it', async () => {
+    await writePanelDraft(7, draft)
+    const keeper = new PanelDraftKeeper('first')
+    await keeper.load()
+    const opening = { ...chat, conversationId: 'first', isRestoring: true }
+    expect(keeper.take(opening)).toBeUndefined()
+    keeper.keep(opening, 'z', [])
+    expect((await readPanelDraft(7))?.text).toBe('half a thought')
+    expect(keeper.take({ ...chat, hasMessages: true })).toEqual(draft)
+    keeper.keep({ ...chat, hasMessages: true }, 'half a thought z', [])
+    keeper.flush()
+    expect((await readPanelDraft(7))?.text).toBe('half a thought z')
+  })
+})
+
 describe('writing the draft while typing', () => {
   const session = chrome.storage.session
   const { set } = session
