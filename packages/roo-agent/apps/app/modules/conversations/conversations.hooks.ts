@@ -5,6 +5,7 @@ import { hc } from 'hono/client'
 import { removeConversationExecutionHistory } from '@/lib/execution-history/storage'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
+import { CHAT_PLATFORM_QUERY_KEYS } from '@/modules/chat/chat-platform-queries'
 
 export const SERVER_CONVERSATIONS_QUERY_KEY = 'server-conversations'
 
@@ -157,6 +158,16 @@ export function useDeleteServerConversation(
     mutationFn: deleteServerConversation,
     onSuccess: (_result, conversationId) => {
       callbacks.onDeleted?.(conversationId)
+      // A deleted chat must not come back from a cached search or timeline.
+      for (const queryKey of [
+        CHAT_PLATFORM_QUERY_KEYS.conversation(conversationId),
+        CHAT_PLATFORM_QUERY_KEYS.storedMessages(conversationId),
+        CHAT_PLATFORM_QUERY_KEYS.executionSteps(conversationId),
+        CHAT_PLATFORM_QUERY_KEYS.steers(conversationId),
+        CHAT_PLATFORM_QUERY_KEYS.searchPrefix,
+      ]) {
+        queryClient.removeQueries({ queryKey })
+      }
       return queryClient.invalidateQueries({
         queryKey: [SERVER_CONVERSATIONS_QUERY_KEY],
       })
