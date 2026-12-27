@@ -378,6 +378,28 @@ describe('DbConversationStore search beyond ASCII', () => {
     tempDirs.length = 0
   })
 
+  test('finds words written with combining marks', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'हिन्दी में मौसम बताओ'),
+        user('u2', 'বাংলা খবর'),
+        user('u3', 'مُحَمَّد'),
+      ],
+      targetType: 'browseros',
+    })
+
+    for (const [query, messageId] of [
+      ['हिन्दी', 'u1'],
+      ['বাংলা', 'u2'],
+      ['مُحَمَّد', 'u3'],
+    ]) {
+      const hits = await store.search(query as string, 10)
+      expect(hits.map((hit) => hit.messageId)).toEqual([messageId])
+    }
+  })
+
   test('finds capitalised non-ASCII words typed in lower case', async () => {
     const store = createStore(tempDirs)
     await store.save({
