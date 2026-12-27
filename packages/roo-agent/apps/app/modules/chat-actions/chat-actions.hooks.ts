@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createRooAction } from '@/lib/chat-actions/types'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
+import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { draftAfterSend } from './draft-after-send'
 
 export interface ChatActionsConfig {
@@ -11,8 +12,17 @@ export interface ChatActionsConfig {
 
 export function useChatActions(config: ChatActionsConfig = {}) {
   const session = useChatSessionContext()
-  const { accessMode, setAccessMode, sendMessage, stop, status, steerMessage } =
-    session
+  const {
+    accessMode,
+    setAccessMode,
+    sendMessage,
+    stop,
+    status,
+    steerMessage,
+    setConversationGoal,
+    hasAnyTarget,
+    isSettled,
+  } = session
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
@@ -55,51 +65,90 @@ export function useChatActions(config: ChatActionsConfig = {}) {
     setAttachedTabs((prev) => prev.filter((t) => t.id !== tabId))
   }
 
-  const executeMessage = (
+  // Saving a goal before its turn starts; pressing Enter twice must not send
+  // it again meanwhile.
+  const savingGoalRef = useRef<string | undefined>(undefined)
+  const saveGoal = async (goal: string) => {
+    savingGoalRef.current = goal
+    try {
+      await setConversationGoal(goal)
+    } finally {
+      savingGoalRef.current = undefined
+    }
+  }
+
+  const executeMessage = async (
     customMessageText?: string,
     options: { now?: boolean } = {},
   ) => {
-    const messageText = customMessageText ? customMessageText : input.trim()
+    const raw = customMessageText ?? input
+    const messageText = raw.trim()
     if (!messageText) return
+
+    const goalCommand = parseGoalCommand(messageText)
+    if (goalCommand?.kind === 'status') {
+      setInput('')
+      return
+    }
+    if (goalCommand?.kind === 'clear') {
+      setInput('')
+      await setConversationGoal(null)
+      return
+    }
+    const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
+    if (goal && goal === savingGoalRef.current) return
+    const sendText = goal ?? messageText
+    if (!sendText) return
 
     // A message typed while the agent works joins that run and waits in the
     // "Up next" queue, the same as in the side panel. "Send now" cuts the
     // current turn short and makes it the next turn.
     if (status === 'streaming' || status === 'submitted') {
-      if (!steerMessage({ text: messageText, now: options.now })) return
+      if (!steerMessage({ text: sendText, now: options.now })) return
       // It joins as text only: attached tabs wait for the next turn.
       setInput((draft) => draftAfterSend(draft, customMessageText))
+      if (goal) await saveGoal(goal)
       return
+    }
+
+    const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
+    if (startsGoal) {
+      setInput((draft) => draftAfterSend(draft, customMessageText))
+      setAttachedTabs([])
+      await saveGoal(goal)
     }
 
     const sent = attachedTabs.length
       ? sendMessage({
-          text: messageText,
+          text: sendText,
           action: createRooAction({
-            message: messageText,
+            message: sendText,
             tabs: attachedTabs,
           }),
         })
-      : sendMessage({ text: messageText })
+      : sendMessage({ text: sendText })
 
     // Keep the draft when the send did not happen, so a refusal does not cost
     // the user what they typed.
+    if (!sent && startsGoal) setInput((typed) => typed || input)
     if (!sent) return
-    setInput((draft) => draftAfterSend(draft, customMessageText))
-    setAttachedTabs([])
+    if (!startsGoal) {
+      setInput((draft) => draftAfterSend(draft, customMessageText))
+      setAttachedTabs([])
+    }
   }
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    executeMessage()
+    void executeMessage()
   }
 
   const handleSteerNow = () => {
-    executeMessage(undefined, { now: true })
+    void executeMessage(undefined, { now: true })
   }
 
   const handleSuggestionClick = (suggestion: string) => {
-    executeMessage(suggestion)
+    void executeMessage(suggestion)
   }
 
   const { stop: _stop, ...restSession } = session
