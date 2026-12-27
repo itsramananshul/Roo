@@ -114,6 +114,7 @@ export const grep = defineTool({
       }
     }
 
+    haystack = haystack.replace(/[\u00A0\u202F]/g, ' ')
     const limit = clampLimit(args.limit)
     const { matches, complete } = await searchPageLines(
       regex,

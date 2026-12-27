@@ -291,6 +291,23 @@ describe('grep tool', () => {
     expect(textOf(result)).toContain('Shadow total: 77 euro')
   })
 
+  it('treats non-breaking spaces as normal spaces', async () => {
+    const session = sessionWithDocument(
+      '<html><body><p>Total:&nbsp;100&nbsp;€</p><button>Pay&nbsp;now</button><p>Prix: 1\u202f000 €</p></body></html>',
+    )
+    for (const pattern of ['Total: 100', 'Pay now', 'Prix: 1 000']) {
+      const result = await executeTool(
+        grep,
+        { page: 4, pattern, over: 'content' },
+        { session },
+      )
+      expect([pattern, textOf(result)]).toEqual([
+        pattern,
+        expect.stringContaining(pattern),
+      ])
+    }
+  })
+
   it('notes iframes that could not be searched', async () => {
     const session = sessionWithDocument(
       '<html><body><p>Hello</p><iframe src="https://other.test/a"></iframe></body></html>',
