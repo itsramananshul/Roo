@@ -33,6 +33,29 @@ function read(body: string, includeLinks = true): string {
   )(document, { innerHeight: 800, innerWidth: 1200 }, getComputedStyle)
 }
 
+/** Runs the in-page walker with a viewport, putting elements marked data-far far below it. */
+function readInViewport(body: string): string {
+  const { document } = parseHTML(`<html><body>${body}</body></html>`)
+  const getComputedStyle = (el: HTMLElement) => ({
+    display: el.style.display || DISPLAY[el.tagName] || 'inline',
+    visibility: 'visible',
+  })
+  for (const el of document.querySelectorAll('*')) {
+    Object.assign(el, {
+      getBoundingClientRect: () =>
+        el.hasAttribute('data-far')
+          ? { top: 5100, bottom: 5120, left: 0, right: 100 }
+          : { top: 10, bottom: 30, left: 0, right: 100 },
+    })
+  }
+  return new Function(
+    'document',
+    'window',
+    'getComputedStyle',
+    `return ${buildContentMarkdownExpression({ viewportOnly: true })}`,
+  )(document, { innerHeight: 800, innerWidth: 1200 }, getComputedStyle)
+}
+
 describe('page markdown keeps separate things apart', () => {
   it('puts neighbouring blocks on their own lines', () => {
     expect(
@@ -51,6 +74,14 @@ describe('page markdown keeps separate things apart', () => {
     expect(read('<div>Price <span>$</span><span>10</span></div>')).toBe(
       'Price $10',
     )
+  })
+
+  it('leaves out text in blocks and links far below the viewport', () => {
+    expect(
+      readInViewport(
+        '<div>Top line on screen</div><div style="height:5000px"></div><div data-far>Far below text</div><p data-far>Far below paragraph</p><a data-far href="https://a.test/">Far below link</a>',
+      ),
+    ).toBe('Top line on screen')
   })
 
   it('keeps a table caption', () => {
