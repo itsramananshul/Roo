@@ -14,12 +14,21 @@ const STOPWORDS = new Set(
 
 /** Lower case, accents and punctuation removed, spaces collapsed. */
 export function normalizeText(text: string): string {
-  return text
-    .normalize('NFKD')
-    .replace(/[̀-ͯ]/g, '')
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim()
+  return (
+    text
+      .normalize('NFKD')
+      .replace(/[̀-ͯ]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      // Chinese and Japanese are written without spaces between words:
+      // one token per character lets a phrase match inside a sentence.
+      .replace(
+        /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/gu,
+        ' $& ',
+      )
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 }
 
 const SUFFIXES = [

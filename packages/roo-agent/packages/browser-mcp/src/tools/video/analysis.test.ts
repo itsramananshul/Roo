@@ -396,6 +396,53 @@ describe('search', () => {
     ])
   })
 
+  it('finds words in Chinese and Japanese text', () => {
+    expect(
+      searchSpeech(
+        [{ start: 2, end: 4, text: '今日は機械学習について話します' }],
+        ['機械学習'],
+      ),
+    ).toEqual([
+      {
+        phrase: '機械学習',
+        time: 2,
+        end: 4,
+        context: '今日は機械学習について話します',
+        approximate: true,
+      },
+    ])
+    expect(
+      searchSpeech(
+        [{ start: 5, end: 7, text: '今天我们讨论机器学习的基础' }],
+        ['机器学习'],
+      ),
+    ).toEqual([
+      {
+        phrase: '机器学习',
+        time: 5,
+        end: 7,
+        context: '今天我们讨论机器学习的基础',
+        approximate: true,
+      },
+    ])
+    const slide: Slide = {
+      number: 1,
+      start: 0,
+      end: 10,
+      appearances: [{ start: 0, end: 10 }],
+      frameTime: 9,
+      path: '/tmp/s.jpg',
+      width: 1280,
+      height: 720,
+      text: '第一章 机器学习的基础',
+      lines: [],
+      signature: flat(0),
+    }
+    expect(
+      searchScreen([slide], ['机器学习']).map((hit) => hit.context),
+    ).toEqual(['第一章 机器学习的基础'])
+  })
+
   it('picks the line being said at a time', () => {
     const lines = [
       { start: 0, end: 3, text: 'one' },
