@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { Jimp } from 'jimp'
 import { FrameGrabber } from './frames'
+import { grabFrameExpression } from './page-scripts'
 
 describe('frames taken from the screen', () => {
   for (const zoom of [undefined, 1.25]) {
@@ -52,4 +53,27 @@ describe('frames taken from the screen', () => {
       ])
     })
   }
+})
+
+describe('frames that did not load', () => {
+  it('does not return an old picture as the requested time', async () => {
+    const session = {
+      Runtime: {
+        evaluate: async () => ({
+          result: { value: { time: 9, seeked: false } },
+        }),
+      },
+    } as unknown as ProtocolApi
+    const grabber = new FrameGrabber(session, 0, [])
+    await expect(grabber.grab(9, true)).rejects.toThrow('did not reach 00:09')
+    expect(
+      grabFrameExpression({
+        index: 0,
+        time: 9,
+        image: true,
+        maxEdge: 1280,
+        quality: 0.85,
+      }),
+    ).toContain('if (!seeked)')
+  })
 })
