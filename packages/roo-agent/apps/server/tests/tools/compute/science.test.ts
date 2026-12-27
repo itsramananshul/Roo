@@ -53,6 +53,12 @@ describe('significant figures', () => {
     expect(evaluateSigFigs('3.0^2').text).toBe('9.0')
   })
 
+  it('counts the figures of a sum that rounds up a digit', () => {
+    const result = evaluateSigFigs('5.16 + 4.8')
+    expect(result.text).toBe('10.0')
+    expect(result.sig).toBe(3)
+  })
+
   it('rounds only at the end and handles carries', () => {
     expect(evaluateSigFigs('9.996 * 1.00').text).toBe('10.0')
     expect(evaluateSigFigs('9.96 + 0.04').text).toBe('10.00')
