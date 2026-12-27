@@ -81,6 +81,11 @@ export interface BrowserToolLeaseInput {
   userRequest?: string
   /** The folder the user chose for the agent; its files need no yes. */
   workspaceDir?: string
+  /**
+   * Whether the chat may read memory notes and site rules. False when the
+   * chat's memory switch is off or the chat is incognito; unset means allowed.
+   */
+  memoryAllowed?: boolean
 }
 
 /** Per-turn facts an ACP lease carries for the server tools. */
@@ -88,6 +93,7 @@ export interface BrowserToolLeaseTurn {
   accessMode?: ChatAccessMode
   userRequest?: string
   workspaceDir?: string
+  memoryAllowed?: boolean
 }
 
 /**
@@ -212,11 +218,14 @@ export class BrowserMcpModule {
       },
       updateTurn: (turn) => {
         if (this.leases.get(record.token) !== record) return
-        this.applyAccessMode(record, turn.accessMode)
+        if ('accessMode' in turn) this.applyAccessMode(record, turn.accessMode)
         // A change of the mode alone, mid-run, says nothing about the folder.
         if ('workspaceDir' in turn) record.workspaceDir = turn.workspaceDir
         if (turn.userRequest !== undefined) {
           record.userRequest = turn.userRequest
+        }
+        if (turn.memoryAllowed !== undefined) {
+          record.memoryAllowed = turn.memoryAllowed
         }
       },
       beginTurn: (signal) => {
@@ -272,6 +281,7 @@ export class BrowserMcpModule {
           getAccessMode: () =>
             lease?.source === 'acp' ? lease.accessMode : undefined,
           getUserRequest: () => lease?.userRequest,
+          memoryAllowed: lease?.memoryAllowed !== false,
         },
         readOnly,
       ),

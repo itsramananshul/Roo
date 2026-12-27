@@ -53,6 +53,11 @@ export interface ServerToolScope {
   getAccessMode?: () => ChatAccessMode | undefined
   /** The user's latest message text, for tools that need their consent. */
   getUserRequest?: () => string | undefined
+  /**
+   * Whether the calling chat may read memory notes and site rules: false when
+   * its memory switch is off or the chat is incognito. Unset means allowed.
+   */
+  memoryAllowed?: boolean
 }
 
 /**

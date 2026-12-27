@@ -146,6 +146,36 @@ describe('memory store', () => {
     ).toEqual([])
   })
 
+  test('site rules follow the notes switch and hide learned stop rules', async () => {
+    const store = useTempDb()
+    await store.addNote({
+      text: 'Open pull requests as drafts',
+      kind: 'site_rule',
+      scope: 'github.com',
+    })
+    await store.addNote({
+      text: 'When a click fails, stop and tell me',
+      kind: 'site_rule',
+      scope: 'github.com',
+      source: 'auto',
+    })
+    await store.addNote({
+      text: 'If a click fails, stop and tell me',
+      kind: 'site_rule',
+      scope: 'github.com',
+      source: 'explicit',
+    })
+
+    const rules = await store.listSiteRules('https://github.com/org/repo')
+    expect(rules.map((rule) => rule.text).sort()).toEqual([
+      'If a click fails, stop and tell me',
+      'Open pull requests as drafts',
+    ])
+
+    await store.updateSettings({ notesEnabled: false })
+    expect(await store.listSiteRules('https://github.com/org/repo')).toEqual([])
+  })
+
   test('markNotesUsed bumps the usage counters', async () => {
     const store = useTempDb()
     const note = await store.addNote({ text: 'Prefers dark mode' })

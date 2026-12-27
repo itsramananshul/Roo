@@ -2842,6 +2842,10 @@ export class ChatService {
     // so request-scoped MCP servers use the current targeting defaults.
     session.browserContext = resolvedMessageContext
     session.browserToolLease.updateBrowserContext(resolvedMessageContext)
+    // Site rules read through tools follow the same switch as the prompt.
+    session.browserToolLease.updateTurn?.({
+      memoryAllowed: this.shouldUseMemory(request),
+    })
     // Memory is read before the message is wrapped, so the prompt carries it
     // alongside the page. A disabled toggle or an incognito turn skips the
     // read entirely rather than leaving the block empty.
@@ -4376,6 +4380,10 @@ export class ChatService {
       conversationId: string
       accessMode?: ChatAccessMode
       message?: string
+      persist?: boolean
+      historyMode?: 'local' | 'cloud'
+      isScheduledTask?: boolean
+      memoryEnabled?: boolean
     },
     browserContext: BrowserContext | undefined,
     workingDirectory: string | undefined,
@@ -4398,6 +4406,7 @@ export class ChatService {
         'full',
       userRequest: request.message,
       workspaceDir,
+      memoryAllowed: this.shouldUseMemory(request),
     }
     const existing = this.acpToolLeases.get(request.conversationId)
     if (existing) {
@@ -4416,6 +4425,7 @@ export class ChatService {
       accessMode: turn.accessMode,
       userRequest: turn.userRequest,
       workspaceDir,
+      memoryAllowed: turn.memoryAllowed,
     })
     this.acpToolLeases.set(request.conversationId, { lease, outputFileAccess })
     return lease
