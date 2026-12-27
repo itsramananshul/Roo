@@ -218,12 +218,48 @@ export const COMMIT_PROBE_FN = `function(mode){
   function scopeOf(n){
     return formOf(n)||(n.closest?n.closest('[role="dialog"],[role="alertdialog"],dialog'):null);
   }
+  // Edits to password and file fields since the page loaded, kept in page
+  // storage so a reload does not look like a different form. Never the value
+  // of a password.
+  function edits(doc){
+    var st=doc.__rooEditState;
+    if(st)return st;
+    st={count:0};
+    try{
+      var store=typeof window!=='undefined'&&window.sessionStorage;
+      if(store){st.store=store;var saved=store.getItem('__roo_commit_edits');if(saved)st.count=parseInt(saved,10)||0}
+    }catch(e){}
+    function bump(ev){
+      var t=ev&&ev.target;
+      if(!t||!t.tagName)return;
+      var ty=attr(t,'type').toLowerCase();
+      if(tag(t)!=='input'||(ty!=='password'&&ty!=='file'))return;
+      st.count++;
+      try{if(st.store)st.store.setItem('__roo_commit_edits',String(st.count))}catch(e){}
+    }
+    try{
+      doc.addEventListener('input',bump,true);
+      doc.addEventListener('change',bump,true);
+      doc.__rooEditState=st;
+    }catch(e){}
+    return st;
+  }
   function values(scope,typed){
     var out=[],list=scope.querySelectorAll('input,textarea,select,[contenteditable]');
     for(var i=0;i<list.length&&out.length<MAX_FIELDS;i++){
       var f=list[i],t=tag(f),type=attr(f,'type').toLowerCase(),v;
-      if(t==='input'&&/^(hidden|password|submit|button|image|reset|file)$/.test(type))continue;
+      if(t==='input'&&/^(hidden|submit|button|image|reset)$/.test(type))continue;
       if(!visible(f))continue;
+      if(t==='input'&&type==='password'){
+        out.push('password-edits:'+edits(f.ownerDocument||scope.ownerDocument).count);
+        continue;
+      }
+      if(t==='input'&&type==='file'){
+        var files=f.files||[],names=[];
+        for(var j=0;j<files.length&&j<20;j++)names.push(norm(files[j].name)+':'+(files[j].size||0));
+        out.push('file:'+names.join(','));
+        continue;
+      }
       if(typed&&(/^(checkbox|radio|search)$/.test(type)||t==='select'||f.readOnly||f.disabled||
         attr(f,'role').toLowerCase()==='searchbox'||f.closest('[role="search"]')))continue;
       if(t==='input'&&(type==='checkbox'||type==='radio')){

@@ -29,7 +29,18 @@ function open(body: string) {
     }
   }
   show(body)
-  return { click, show, ledger }
+  return {
+    click,
+    show,
+    ledger,
+    doc: () => fake.pages.get(page)?.document as Document,
+    fire: (target: Element, type: string) => {
+      const pageWindow = fake.pages.get(page)?.window as unknown as {
+        Event: typeof Event
+      }
+      target.dispatchEvent(new pageWindow.Event(type, { bubbles: true }))
+    },
+  }
 }
 
 const card = (name: string, label = 'Delete', extra = '') =>
@@ -387,5 +398,35 @@ describe('a delete in a plain pop-up without a dialog role', () => {
     expect(await t.click('open')).toBe('ran')
     expect(await t.click('confirm')).toBe('ran')
     expect(await t.click('confirm')).toBe('refused')
+  })
+})
+
+describe('a form corrected after it was rejected', () => {
+  const signUp = (pw: string) =>
+    `<main><form action="/signup"><input name="email" value="me@example.com"><input type="password" name="pw" value="${pw}"><button data-ref="b">Create account</button></form></main>`
+  const application = `<main><form action="/apply"><input name="name" value="Ann"><input type="file" name="cv"><button data-ref="b">Submit application</button></form></main>`
+
+  it('sends a corrected password and then refuses an unchanged retry', async () => {
+    const t = open(signUp('short'))
+    expect(await t.click('b')).toBe('ran')
+    const input = t.doc().querySelector('input[name="pw"]') as HTMLInputElement
+    input.value = 'long enough password'
+    t.fire(input, 'input')
+    expect(await t.click('b')).toBe('ran')
+    expect(await t.click('b')).toBe('refused')
+  })
+
+  it('sends an application with an added file and then refuses an unchanged retry', async () => {
+    const t = open(application)
+    expect(await t.click('b')).toBe('ran')
+    const input = t
+      .doc()
+      .querySelector('input[type="file"]') as HTMLInputElement
+    Object.defineProperty(input, 'files', {
+      value: [{ name: 'cv.pdf', size: 1234 }],
+      configurable: true,
+    })
+    expect(await t.click('b')).toBe('ran')
+    expect(await t.click('b')).toBe('refused')
   })
 })
