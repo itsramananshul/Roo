@@ -38,7 +38,6 @@ const FORBIDDEN_REQUEST_HEADERS = new Set([
   'upgrade',
   'user-agent',
   'via',
-  'authorization',
   'proxy-authorization',
 ])
 
