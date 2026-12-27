@@ -111,5 +111,10 @@ export class WatchNotificationClaims {
     for (const [watchId, at] of this.#watchNotifiedAt) {
       if (at <= cutoff) this.#watchNotifiedAt.delete(watchId)
     }
+    while (this.#watchNotifiedAt.size > MAX_DONE) {
+      const oldest = this.#watchNotifiedAt.keys().next().value
+      if (oldest === undefined) break
+      this.#watchNotifiedAt.delete(oldest)
+    }
   }
 }
