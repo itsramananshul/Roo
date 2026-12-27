@@ -134,6 +134,25 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return { marks }
   }
 
+  /** An element the page does not draw, or one inside a hidden ancestor. */
+  const isHidden = (element: Element): boolean => {
+    const rects = (
+      element as unknown as { getClientRects?: () => { length: number } }
+    ).getClientRects
+    if (typeof rects === 'function' && rects.call(element).length === 0)
+      return true
+    for (let node: Element | null = element; node; node = node.parentElement) {
+      const style = (node as HTMLElement).style
+      if (
+        style?.display === 'none' ||
+        style?.visibility === 'hidden' ||
+        style?.visibility === 'collapse' ||
+        node.hasAttribute('hidden')
+      )
+        return true
+    }
+    return false
+  }
   const isCell = (element: Element) =>
     element.tagName === 'TD' || element.tagName === 'TH'
   const cellsOf = (tr: Element) => Array.from(tr.children).filter(isCell)
@@ -723,6 +742,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const children = Array.from(parent.children)
     for (const child of children) {
       if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
+      if (isHidden(child)) continue
       const signature = signatureOf(child)
       const variant = variants.get(signature)
       if (variant) variant.items.push(child)
@@ -776,6 +796,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     let best: ItemGroup | undefined
     for (const parent of [root, ...elements]) {
       if (SKIP_TAGS.has(parent.tagName.toUpperCase())) continue
+      if (isHidden(parent)) continue
       if (parent.children.length < 3) continue
       for (const { selector, items } of siblingGroups(parent)) {
         const score = scoreGroup(items)
