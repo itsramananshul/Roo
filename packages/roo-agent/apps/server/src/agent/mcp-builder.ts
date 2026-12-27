@@ -1,4 +1,4 @@
-import { createMCPClient } from '@ai-sdk/mcp'
+import { createMCPClient, type MCPClient } from '@ai-sdk/mcp'
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import type { ToolSet } from 'ai'
@@ -80,6 +80,47 @@ export interface McpClientBundle {
   toolsByServer: Array<{ name: string; tools: ToolSet }>
   /** URLs of the optional servers that did not connect. */
   unavailable: string[]
+  /** Re-reads the custom apps' tool lists; true when one changed. */
+  customToolsChanged?: () => Promise<boolean>
+}
+
+type McpClientHandle =
+  | Pick<MCPClient, 'close' | 'listTools'>
+  | { close(): Promise<void> }
+
+const TOOL_LIST_CHECK_TIMEOUT_MS = 1_000
+
+/** A raw tool definition as the server sends it, for change detection. */
+type ToolDefinition = { name?: string }
+
+async function listToolDefinitions(
+  client: McpClientHandle,
+  timeoutMs: number,
+): Promise<ToolDefinition[]> {
+  if (!('listTools' in client) || typeof client.listTools !== 'function') {
+    throw new Error('This MCP client cannot list its tools again.')
+  }
+  const signal = AbortSignal.timeout(Math.max(1, timeoutMs))
+  const definitions: ToolDefinition[] = []
+  let cursor: string | undefined
+  do {
+    const page = await client.listTools({
+      params: cursor === undefined ? undefined : { cursor },
+      options: { signal },
+    })
+    definitions.push(...(page.tools as ToolDefinition[]))
+    cursor = page.nextCursor
+  } while (cursor)
+  return definitions
+}
+
+function toolDefinitionsSignature(
+  definitions: readonly ToolDefinition[],
+): string {
+  return definitions
+    .map((tool) => JSON.stringify(tool))
+    .sort()
+    .join('\n')
 }
 
 /** Builds the sole production browser-tool connection used by Roo chat. */
@@ -162,7 +203,10 @@ export async function connectMcpClient(
     create?: typeof createMCPClient
     timeoutMs?: number
   } = {},
-): Promise<{ client: { close(): Promise<void> }; tools: ToolSet } | null> {
+): Promise<{
+  client: McpClientHandle
+  tools: ToolSet
+} | null> {
   const timeout =
     deps.timeoutMs ?? spec.connectTimeoutMs ?? TIMEOUTS.MCP_CLIENT_CONNECT
   const manageFailureCache = !deps.create
@@ -196,7 +240,7 @@ export async function connectMcpClient(
     })
   }
   logger.debug('Connecting MCP client', logContext)
-  let connectedClient: { close(): Promise<void> } | undefined
+  let connectedClient: McpClientHandle | undefined
   let connecting: ReturnType<typeof createMCPClient> | undefined
   try {
     connecting = (deps.create ?? createMCPClient)({
@@ -278,14 +322,17 @@ function isMcpSessionExpiredError(error: unknown): boolean {
  */
 function withReconnectingMcpTools(
   spec: McpServerSpec,
-  initial: { client: { close(): Promise<void> }; tools: ToolSet },
-): { client: { close(): Promise<void> }; tools: ToolSet } {
+  initial: { client: McpClientHandle; tools: ToolSet },
+): {
+  client: { close(): Promise<void> }
+  tools: ToolSet
+  readToolDefinitions: (
+    timeoutMs: number,
+  ) => Promise<ToolDefinition[] | undefined>
+} {
   let current = initial
   let pending:
-    | Promise<{
-        client: { close(): Promise<void> }
-        tools: ToolSet
-      } | null>
+    | Promise<{ client: McpClientHandle; tools: ToolSet } | null>
     | undefined
   let closed = false
   const reconnect = async () => {
@@ -341,13 +388,28 @@ function withReconnectingMcpTools(
     }
   }
   return {
-    tools,
     client: {
       async close() {
         closed = true
         if (pending) await pending.catch(() => null)
         await current.client.close().catch(() => undefined)
       },
+    },
+    tools,
+    async readToolDefinitions(timeoutMs) {
+      if (closed) return undefined
+      try {
+        return await listToolDefinitions(current.client, timeoutMs)
+      } catch (error) {
+        if (!isMcpSessionExpiredError(error)) return undefined
+        const next = await reconnect()
+        if (!next) return undefined
+        try {
+          return await listToolDefinitions(next.client, timeoutMs)
+        } catch {
+          return undefined
+        }
+      }
     },
   }
 }
@@ -388,17 +450,49 @@ export async function createMcpClients(
     result.status === 'fulfilled' ? [result.value] : [],
   )
   const unavailable: string[] = []
+  const initialSignatures = await Promise.all(
+    results.map(async (result, index) => {
+      const spec = specs[index]
+      if (!result || spec.required) return undefined
+      try {
+        return toolDefinitionsSignature(
+          await listToolDefinitions(result.client, TOOL_LIST_CHECK_TIMEOUT_MS),
+        )
+      } catch {
+        return undefined
+      }
+    }),
+  )
+  const toolChangeChecks: Array<() => Promise<boolean>> = []
   for (const [index, result] of results.entries()) {
     if (result) {
       const spec = specs[index]
-      const managed = spec.required
-        ? result
-        : withReconnectingMcpTools(spec, result)
+      if (spec.required) {
+        clients.push(result.client)
+        toolsByServer.push({
+          name: spec.name,
+          tools: result.tools,
+        })
+        continue
+      }
+      const managed = withReconnectingMcpTools(spec, result)
       clients.push(managed.client)
       toolsByServer.push({
         name: spec.appName ?? spec.name.replace(/^custom-/, ''),
         tools: managed.tools,
       })
+      const signature = initialSignatures[index]
+      if (signature) {
+        toolChangeChecks.push(async () => {
+          const current = await managed.readToolDefinitions(
+            TOOL_LIST_CHECK_TIMEOUT_MS,
+          )
+          return (
+            current !== undefined &&
+            toolDefinitionsSignature(current) !== signature
+          )
+        })
+      }
     } else {
       unavailable.push(specs[index].url)
     }
@@ -418,5 +512,18 @@ export async function createMcpClients(
     })
   }
 
-  return { clients, tools, toolsByServer, unavailable }
+  return {
+    clients,
+    tools,
+    toolsByServer,
+    unavailable,
+    ...(toolChangeChecks.length > 0 && {
+      customToolsChanged: async () =>
+        (
+          await Promise.all(
+            toolChangeChecks.map((check) => check().catch(() => false)),
+          )
+        ).some(Boolean),
+    }),
+  }
 }

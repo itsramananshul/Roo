@@ -127,7 +127,10 @@ describe('formatSnapshotResult', () => {
         snapshot,
         'https://example.com/cut',
       )
-      expect(result.text.isWellFormed()).toBe(true)
+      expect(
+        new TextDecoder().decode(new TextEncoder().encode(result.text)) ===
+          result.text,
+      ).toBe(true)
     })
   })
 })

@@ -178,7 +178,9 @@ describe('failure recovery', () => {
   it('does not split an emoji when the snapshot has no line break', async () => {
     const tree = `${'a'.repeat(5_999)}😀${'b'.repeat(100)}`
     const text = await formatRecoverySnapshot(2, tree, 'https://shop.test')
-    expect(text.isWellFormed()).toBe(true)
+    expect(
+      new TextDecoder().decode(new TextEncoder().encode(text)) === text,
+    ).toBe(true)
     expect(text).toContain(`of ${tree.length} chars`)
   })
 
