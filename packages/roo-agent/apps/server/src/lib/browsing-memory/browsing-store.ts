@@ -289,6 +289,7 @@ async function search(
     ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site.replace(/[!%_]/g, '!$&')}`} ESCAPE '!')`
     : sql``
   const match = buildFtsQuery(options.query)
+  if (!match && options.query.trim()) return []
 
   const rows = match
     ? await getDb().all<SearchRow>(sql`
@@ -308,8 +309,8 @@ async function search(
         ORDER BY bm25(browsing_pages_fts, 8.0, 3.0, 1.0), p.visited_at DESC
         LIMIT ${limit}
       `)
-    : // No indexable words ("what did I read yesterday"): the most recent
-      // pages in the window, so `since`/`site` alone still answer.
+    : // Empty query: the most recent pages in the window, so `since`/`site`
+      // alone still answer.
       await getDb().all<SearchRow>(sql`
         SELECT
           p.id AS id,
