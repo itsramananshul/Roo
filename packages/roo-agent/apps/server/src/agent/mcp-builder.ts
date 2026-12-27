@@ -147,7 +147,7 @@ export function buildInternalBrowserMcpSpec(
 function summarizeMcpUrl(value: string): string {
   try {
     const url = new URL(value)
-    return `${url.origin}${url.pathname}`
+    return url.origin
   } catch {
     return '(invalid url)'
   }
