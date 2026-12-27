@@ -181,6 +181,40 @@ describe('buildAgentReasoningConfig', () => {
     ).toEqual({})
   })
 
+  test('MOONSHOT and GITHUB_COPILOT forward a configured effort', () => {
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.MOONSHOT,
+          model: 'kimi-k3',
+          reasoningEffort: 'max',
+        }),
+      ),
+    ).toEqual({
+      providerOptions: { moonshot: { reasoningEffort: 'max' } },
+    })
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.GITHUB_COPILOT,
+          model: 'gpt-5.5',
+          reasoningEffort: 'xhigh',
+        }),
+      ),
+    ).toEqual({
+      providerOptions: { githubCopilot: { reasoningEffort: 'xhigh' } },
+    })
+  })
+
+  test('MOONSHOT and GITHUB_COPILOT without an effort leave the model default', () => {
+    for (const provider of [
+      LLM_PROVIDERS.MOONSHOT,
+      LLM_PROVIDERS.GITHUB_COPILOT,
+    ]) {
+      expect(buildAgentReasoningConfig(cfg({ provider }))).toEqual({})
+    }
+  })
+
   test('openai-compatible gets no agent-level reasoning options', () => {
     expect(
       buildAgentReasoningConfig(
