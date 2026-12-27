@@ -314,7 +314,10 @@ describe('formatDiffResult detail modes (#2700)', () => {
         'https://example.com/emoji',
         { maxChars: 100 },
       )
-      expect(result.text.isWellFormed()).toBe(true)
+      expect(
+        new TextDecoder().decode(new TextEncoder().encode(result.text)) ===
+          result.text,
+      ).toBe(true)
     })
   })
 })

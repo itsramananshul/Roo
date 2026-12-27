@@ -2794,12 +2794,19 @@ export class ChatService {
         await session.mcpServerRetry.findConnectable(missingMcpServers)
       abortSignal.throwIfAborted()
     }
+    const customMcpToolsChanged =
+      !!session &&
+      !mcpChanged &&
+      connectableMcpServers.length === 0 &&
+      (await session.agent.customMcpToolsChanged())
+    abortSignal.throwIfAborted()
 
     // One rebuild reflects every change, because rebuildSession reads the
     // current agentConfig, mcpServerKey, and request.
     if (
       session &&
       (mcpChanged ||
+        customMcpToolsChanged ||
         workspaceChanged ||
         accessModeChanged ||
         modelConfigChanged ||
@@ -2809,6 +2816,7 @@ export class ChatService {
       logger.info('Rebuilding session for mid-conversation input changes', {
         conversationId: request.conversationId,
         mcpChanged,
+        customMcpToolsChanged,
         workspaceChanged,
         accessModeChanged,
         modelConfigChanged,
