@@ -366,6 +366,22 @@ describe('external integrations', () => {
     const prompt = buildRegular()
     expect(prompt).not.toContain('## All Available Services')
   })
+
+  it('tells scheduled runs to use the browser instead of the missing connect tool', () => {
+    const prompt = buildScheduled({
+      connectedApps: ['Slack'],
+      declinedApps: ['Gmail'],
+    })
+    expect(prompt).not.toContain('suggest_app_connection')
+    expect(prompt).toContain('Connected apps (use Strata for these): Slack.')
+    expect(prompt).toContain(
+      'Declined apps (use browser automation, never Strata): Gmail.',
+    )
+    expect(prompt).toContain('use browser automation')
+    expect(prompt).toContain('report')
+    expect(prompt).toContain('reconnect')
+    expect(buildRegular()).toContain('suggest_app_connection')
+  })
 })
 
 // ---------------------------------------------------------------------------
