@@ -178,6 +178,48 @@ describe('takeover solver lock', () => {
     expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
   })
 
+  it('survives the login loading its next page, and ends with the question', async () => {
+    const endings: Array<(broker: AskUserBroker) => unknown> = [
+      (broker) =>
+        broker.answer(broker.list('conv-1')[0]?.id ?? '', { done: true }),
+      (broker) =>
+        broker.answer(broker.list('conv-1')[0]?.id ?? '', { declined: true }),
+      // The run was stopped or ended.
+      (broker) => broker.withdrawConversation('conv-1'),
+      // This one question was dropped.
+      (broker) => broker.withdraw(broker.list('conv-1')[0]?.id ?? ''),
+    ]
+    for (const end of endings) {
+      const broker = new AskUserBroker()
+      let navigated: ((params: unknown) => void) | undefined
+      const session = Object.assign(loginSession(), {
+        onPageSessionEvent: (
+          _pageId: number,
+          _method: string,
+          handler: (params: unknown) => void,
+        ) => {
+          navigated = handler
+          return () => {}
+        },
+      }) as BrowserSession
+      await executeTool(
+        takeoverTool(broker, 20),
+        { question: 'Please sign in', kind: 'takeover', page: PAGE },
+        { session },
+      )
+      expect(navigated).toBeDefined()
+      navigated?.({ frame: { id: 'main' } })
+      expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+      // A script may touch any page, so it waits too.
+      expect(handoffBlocksCall(session, 'run', {})).not.toBeNull()
+
+      end(broker)
+
+      expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
+      expect(handoffBlocksCall(session, 'run', {})).toBeNull()
+    }
+  })
+
   it('is released when Stop withdraws a waiting takeover', async () => {
     const broker = new AskUserBroker()
     const session = captchaSession()
