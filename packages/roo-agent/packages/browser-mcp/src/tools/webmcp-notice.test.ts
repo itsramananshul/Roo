@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { webMcpCatalogNotice, webmcp } from './webmcp'
@@ -165,6 +168,50 @@ describe('WebMCP call failures', () => {
     const result = await call
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('Card declined')
+  })
+})
+
+describe('WebMCP call whose long answer cannot be saved', () => {
+  it('still reports the finished call and its answer', async () => {
+    const previous = process.env.ROO_DIR
+    const dir = mkdtempSync(join(tmpdir(), 'webmcp-test-'))
+    const notDir = join(dir, 'not-a-directory')
+    writeFileSync(notDir, 'x')
+    process.env.ROO_DIR = notDir
+    try {
+      const { session, fire } = fakeBrowser(() => [
+        { name: 'search_items', frameId: 'f' },
+      ])
+      Object.assign(session.pages, {
+        getInfo: () => ({ url: 'https://shop.test/' }),
+      })
+      await executeTool(webmcp, { page: 1, action: 'list' }, { session })
+      const call = executeTool(
+        webmcp,
+        { page: 1, action: 'call', tool: 'search_items', input: {} },
+        { session },
+      )
+      setTimeout(() => {
+        fire('WebMCP.toolResponded', {
+          invocationId: 'inv-1',
+          status: 'Completed',
+          output: 'y'.repeat(20_000),
+        })
+      }, 30)
+      const result = await call
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toContain('could not be saved')
+      expect(result.structuredContent).toMatchObject({
+        page: 1,
+        tool: 'search_items',
+        status: 'Completed',
+        outputWriteFailed: true,
+      })
+    } finally {
+      if (previous === undefined) delete process.env.ROO_DIR
+      else process.env.ROO_DIR = previous
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
 
