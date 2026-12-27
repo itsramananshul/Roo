@@ -52,6 +52,20 @@ describe('a screenshot capture left waiting by navigation', () => {
     expect(calls).toBe(2)
   })
 
+  it('returns a slow capture that answers after the retry started', async () => {
+    screenshotCaptureTiming.attemptMs = 30
+    let calls = 0
+    const result = await captureWith(() => {
+      calls += 1
+      if (calls === 1) {
+        return Bun.sleep(200).then(() => ({ data: 'c2xvdw==' }))
+      }
+      return new Promise(() => {})
+    })
+    expect(result.data).toBe('c2xvdw==')
+    expect(calls).toBe(2)
+  })
+
   it('gives up after the retry and releases the capture queue', async () => {
     screenshotCaptureTiming.attemptMs = 30
     let calls = 0

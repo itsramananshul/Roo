@@ -81,40 +81,98 @@ export interface CaptureInput {
  * How long one Page.captureScreenshot waits before trying once more. A
  * capture that is waiting when the page navigates can be left unanswered by
  * Chromium until the CDP request timeout, so a short wait and one retry on
- * the new page keeps the tool responsive.
+ * the new page keeps the tool responsive. The first capture is not abandoned:
+ * a slow page's late answer still counts, and only a capture that never
+ * answers fails after a much longer budget.
  */
 export const screenshotCaptureTiming = { attemptMs: 1_000 }
+
+/** How many attempt windows a slow capture may take before giving up. */
+const CAPTURE_GIVE_UP_FACTOR = 40
+
+interface CapturedScreenshot {
+  result: Awaited<ReturnType<ProtocolApi['Page']['captureScreenshot']>>
+  retried: boolean
+}
 
 async function captureScreenshotWithin(
   pageSession: ProtocolApi,
   params: Parameters<ProtocolApi['Page']['captureScreenshot']>[0],
-): Promise<Awaited<ReturnType<ProtocolApi['Page']['captureScreenshot']>>> {
-  let lastError: unknown
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const capture = pageSession.Page.captureScreenshot(params)
-    capture.catch(() => {})
-    let timer: ReturnType<typeof setTimeout> | undefined
-    try {
-      const answer = await Promise.race([
-        capture,
-        new Promise<undefined>((resolve) => {
-          timer = setTimeout(
-            () => resolve(undefined),
-            screenshotCaptureTiming.attemptMs,
-          )
-        }),
-      ])
-      if (answer) return answer
-    } catch (error) {
-      lastError = error
-    } finally {
-      if (timer) clearTimeout(timer)
+  options: { allowRetry?: boolean } = {},
+): Promise<CapturedScreenshot> {
+  const attemptMs = screenshotCaptureTiming.attemptMs
+  const allowRetry = options.allowRetry ?? true
+  return await new Promise<CapturedScreenshot>((resolve, reject) => {
+    let settled = false
+    let retried = false
+    let firstPending = true
+    let secondStarted = false
+    let firstRejected = false
+    let secondRejected = false
+    let lastError: unknown
+    let attemptTimer: ReturnType<typeof setTimeout> | undefined
+    let giveUpTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (value?: CapturedScreenshot, error?: unknown) => {
+      if (settled) return
+      settled = true
+      if (attemptTimer) clearTimeout(attemptTimer)
+      if (giveUpTimer) clearTimeout(giveUpTimer)
+      if (value) {
+        resolve(value)
+        return
+      }
+      reject(
+        error ??
+          lastError ??
+          new Error(
+            'The page did not answer the screenshot because it is navigating or not responding. Try again once it has loaded.',
+          ),
+      )
     }
-  }
-  if (lastError) throw lastError
-  throw new Error(
-    'The page did not answer the screenshot because it is navigating or not responding. Try again once it has loaded.',
-  )
+    const checkRejected = () => {
+      if (!settled && secondStarted && firstRejected && secondRejected) {
+        finish(undefined, lastError)
+      }
+    }
+    const startSecond = () => {
+      if (settled || secondStarted || !allowRetry) return
+      secondStarted = true
+      retried = true
+      const retry = pageSession.Page.captureScreenshot(params)
+      retry.then(
+        (result) => {
+          if (!settled && result) finish({ result, retried: true })
+        },
+        (error) => {
+          secondRejected = true
+          lastError = error
+          checkRejected()
+        },
+      )
+    }
+    const first = pageSession.Page.captureScreenshot(params)
+    first.then(
+      (result) => {
+        firstPending = false
+        if (!settled && result) finish({ result, retried })
+      },
+      (error) => {
+        firstPending = false
+        firstRejected = true
+        lastError = error
+        if (allowRetry) startSecond()
+        else finish(undefined, error)
+      },
+    )
+    if (allowRetry) {
+      attemptTimer = setTimeout(() => {
+        if (!settled && firstPending) startSecond()
+      }, attemptMs)
+    }
+    giveUpTimer = setTimeout(() => {
+      if (!settled) finish(undefined, lastError)
+    }, attemptMs * CAPTURE_GIVE_UP_FACTOR)
+  })
 }
 
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
@@ -151,7 +209,7 @@ async function capturePlainScreenshot(
   const whole = fullPage ? await fullPageClip(pageSession) : undefined
   const clip = captureClip(options, whole)
 
-  const result = await captureScreenshotWithin(pageSession, {
+  const { result } = await captureScreenshotWithin(pageSession, {
     format,
     fromSurface: true,
     ...(format !== 'png' &&
@@ -215,23 +273,33 @@ async function captureAnnotatedScreenshot({
 
     const whole = fullPage ? await fullPageClip(pageSession) : undefined
     const clip = captureClip(options, whole)
-    const result = await captureScreenshotWithin(pageSession, {
-      format,
-      fromSurface: true,
-      ...(format !== 'png' &&
-        options.quality !== undefined && { quality: options.quality }),
-      captureBeyondViewport: fullPage,
-      ...(clip && { clip }),
-    })
+    const { result, retried } = await captureScreenshotWithin(
+      pageSession,
+      {
+        format,
+        fromSurface: true,
+        ...(format !== 'png' &&
+          options.quality !== undefined && { quality: options.quality }),
+        captureBeyondViewport: fullPage,
+        ...(clip && { clip }),
+      },
+      // Retrying after navigation would pair the new page's picture with
+      // boxes collected from the old page.
+      { allowRetry: annotations.length === 0 },
+    )
     return {
       data: result.data,
       mimeType: `image/${format}`,
-      annotations: projectAnnotations(
-        annotations,
-        scroll,
-        fullPage ? whole?.cssScale : options.clip && pictureScale(options.clip),
-      ),
-      ...(skipped.length > 0 && { skipped }),
+      annotations: retried
+        ? []
+        : projectAnnotations(
+            annotations,
+            scroll,
+            fullPage
+              ? whole?.cssScale
+              : options.clip && pictureScale(options.clip),
+          ),
+      ...(skipped.length > 0 && !retried && { skipped }),
       ...(whole && { page: whole.page }),
       ...(whole?.shrunk && { shrunk: whole.shrunk }),
     }
