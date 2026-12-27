@@ -13,7 +13,7 @@ import { executeTool, type ToolContext, type ToolResult } from './framework'
 const MAIL = 'https://mail.example/compose'
 
 const PAGE = `<html><body>
-  <form id="compose" method="post">
+  <form id="compose">
     <input name="to" value="bob@example.com">
     <textarea name="body">Hello Bob</textarea>
     <input type="hidden" name="csrf" value="token-1">
@@ -26,8 +26,7 @@ const PAGE = `<html><body>
   <a href="#" data-ref="e8">Delete draft</a>
   <div role="button" data-ref="e4" data-at="40,50">Place order</div>
   <form id="search" role="search"><input data-ref="e5" name="q" value="shoes"></form>
-  <form id="note" method="post"><input data-ref="e6" name="title" value="Groceries"></form>
-  <form id="lookup" action="/search"><input name="q2" value="shoes"></form>
+  <form id="note"><input data-ref="e6" name="title" value="Groceries"></form>
 </body></html>`
 
 function textOf(result: ToolResult): string {
@@ -309,15 +308,6 @@ describe('act with an action ledger', () => {
     await t.run({ kind: 'press', key: 'Enter' })
     const again = await t.run({ kind: 'press', key: 'Enter' })
     expect(textOf(again)).toContain('repeat of "Submit form"')
-  })
-
-  it('leaves a plain GET form without a submit button alone', async () => {
-    const t = setup()
-    t.focus('input[name="q2"]')
-    await t.run({ kind: 'press', key: 'Enter' })
-    await t.run({ kind: 'press', key: 'Enter' })
-    expect(t.presses()).toBe(2)
-    expect(t.ledger?.entries()).toEqual([])
   })
 
   it('leaves search forms and plain Enter in a textarea alone', async () => {

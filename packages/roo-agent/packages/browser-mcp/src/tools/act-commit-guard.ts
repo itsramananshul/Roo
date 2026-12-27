@@ -886,7 +886,6 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
   if(mode==='press-plain'&&(t==='textarea'||editable(el)))return null;
   var form=formOf(el);
   if(!form||attr(form,'role').toLowerCase()==='search')return null;
-  if(norm(attr(form,'method')).toLowerCase()!=='post')return null;
   var submit=null,controls=form.querySelectorAll('button,input'),searchField=false;
   for(var i=0;i<controls.length;i++){
     var c=controls[i],ct=tag(c),type=attr(c,'type').toLowerCase();
