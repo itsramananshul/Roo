@@ -518,6 +518,18 @@ describe('a control with no options yet', () => {
     expect(outcome).toMatchObject({ ok: false, code: 'option_not_found' })
     expect(page.pressed).not.toContain('Escape')
   })
+
+  it('presses Escape for an opened control that has no aria-expanded', async () => {
+    const page = fakePage(
+      '<button id="c" role="combobox">Pick</button>',
+      () => {},
+      false,
+      [],
+    )
+    const outcome = await page.outcome('Anna')
+    expect(outcome).toMatchObject({ ok: false, code: 'option_not_found' })
+    expect(page.pressed).toContain('Escape')
+  })
 })
 
 describe('a read-only input that opens a list', () => {
@@ -797,11 +809,13 @@ describe('a native select with hidden, grouped and repeated options', () => {
   it('reads their hidden state and group from the page', async () => {
     const men = { localName: 'optgroup', label: 'Men' }
     const women = { localName: 'optgroup', label: 'Women' }
+    const hiddenSelect = { localName: 'select', hidden: true }
     const options = [
       { label: 'Other', value: 'a', hidden: true, disabled: true },
       { label: 'Other', value: 'b' },
       { label: 'Small', value: 'ms', parentNode: men },
       { label: 'Small', value: 'ws', parentNode: women },
+      { label: 'Visible', value: 'c', parentNode: hiddenSelect },
     ]
     const element = {
       localName: 'select',
@@ -838,6 +852,13 @@ describe('a native select with hidden, grouped and repeated options', () => {
       },
     )
     expect(element.selectedIndex).toBe(1)
+    expect(
+      await selectInControl(session, { press }, 1, 'Visible'),
+    ).toMatchObject({
+      ok: true,
+      selected: 'Visible',
+    })
+    expect(element.selectedIndex).toBe(4)
   })
 })
 

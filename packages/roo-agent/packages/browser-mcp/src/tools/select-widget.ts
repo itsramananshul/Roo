@@ -79,7 +79,7 @@ const INSPECT_FN = `function(){
     out.options=[];
     for(var i=0;i<el.options.length;i++){var o=el.options[i],g=o.parentNode;
       out.options.push({label:(o.label||o.textContent||'').trim(),value:o.value,
-        disabled:!!(o.disabled||(g&&g.disabled)),hidden:!!(o.hidden||(g&&g.hidden)),
+        disabled:!!(o.disabled||(g&&g.disabled)),hidden:!!(o.hidden||(g&&g.localName==='optgroup'&&g.hidden)),
         group:g&&g.localName==='optgroup'?(g.label||'').trim():''});}
   }
   return out;
@@ -577,7 +577,9 @@ async function selectWidget(
       const now = (await callOn(session, backendNodeId, INSPECT_FN).catch(
         () => undefined,
       )) as ControlInfo | undefined
-      if (now?.expanded === 'true') await input.press('Escape').catch(() => {})
+      if (now && (now.expanded === 'true' || !now.expanded)) {
+        await input.press('Escape').catch(() => {})
+      }
     }
     return refusal(
       'option_not_found',
