@@ -11,7 +11,7 @@ import {
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
-import { desc, eq, or, type SQL, sql } from 'drizzle-orm'
+import { desc, eq, sql } from 'drizzle-orm'
 import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
 import { partsOf } from '../../agent/message-validation'
 import {
@@ -30,9 +30,7 @@ import {
 import { logger } from '../logger'
 import {
   type ConversationSearchHit,
-  escapeLikePattern,
   extractMessageText,
-  type SearchableConversation,
   searchConversationMessages,
   tokenizeSearchQuery,
 } from './conversation-search'
@@ -189,6 +187,8 @@ const SUMMARY_COLUMNS = {
 } as const
 
 const MAX_SNIPPET_CHARS = 200
+/** Chats read per query while searching, with a turn for other work after each. */
+const SEARCH_BATCH_ROWS = 16
 
 /** The spellings of a lowercase term the LIKE pre-filter tries (see search). */
 function likeSpellings(term: string): string[] {
@@ -371,52 +371,69 @@ export class DbConversationStore implements ConversationStore {
 
   async search(query: string, limit: number): Promise<ConversationSearchHit[]> {
     const terms = tokenizeSearchQuery(query)
-    if (terms.length === 0) return []
-    // LIKE is a coarse pre-filter over the JSON blob (it also matches keys and
-    // tool payloads); real matching happens on extracted message text below.
-    // SQLite's LIKE folds case for ASCII letters only, so a term with other
-    // letters also tries its capitalised and upper-case spellings; otherwise
-    // `über` would never find "Über" (or `привет` "Привет").
-    const filters: SQL[] = terms.flatMap((term) =>
-      likeSpellings(term).map(
-        (spelling) =>
-          sql`${conversations.messages} LIKE ${`%${escapeLikePattern(spelling)}%`} ESCAPE '\\'`,
-      ),
-    )
-    // Every match is scored: a cut by date here would drop the best one when
-    // enough newer chats share a common word with the query.
-    const ids = this.db
-      .select({ id: conversations.id })
-      .from(conversations)
-      .where(filters.length === 1 ? filters[0] : or(...filters))
-      .all()
-      .map((row) => row.id)
-    return searchConversationMessages(this.readForSearch(ids), query, limit)
-  }
-
-  /** One chat at a time, so a long history is never in memory as a whole. */
-  private *readForSearch(ids: string[]): Generator<SearchableConversation> {
-    for (const id of ids) {
-      try {
-        const row = this.db
-          .select({
-            id: conversations.id,
-            messages: conversations.messages,
-            updatedAt: conversations.updatedAt,
-            lastMessagedAt: conversations.lastMessagedAt,
-          })
-          .from(conversations)
-          .where(eq(conversations.id, id))
-          .get()
-        if (!row) continue
-        yield { ...row, messages: withMessageIds(row.messages) }
-      } catch {
-        // One damaged chat must not hide the matches in all the others.
-        logger.warn('Skipped an unreadable conversation in search', {
-          conversationId: id,
+    if (terms.length === 0 || limit <= 0) return []
+    // A coarse pre-filter over the stored JSON (it also matches keys and tool
+    // payloads); real matching happens on extracted message text below. It
+    // folds case for ASCII letters, so other letters also try their
+    // capitalised and upper-case spellings, as SQLite's LIKE did.
+    const spellings = [
+      ...new Set(terms.flatMap((term) => likeSpellings(term))),
+    ].map((spelling) => spelling.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    const prefilter = new RegExp(spellings.join('|'), 'i')
+    const hits: ConversationSearchHit[] = []
+    let cursor = 0
+    // Read a few chats at a time and let other work run between them, so a
+    // large history never blocks the server while it is searched.
+    while (true) {
+      const rows = this.db
+        .select({
+          rowid: sql<number>`rowid`,
+          id: conversations.id,
+          raw: sql<string>`${conversations.messages}`,
+          updatedAt: conversations.updatedAt,
+          lastMessagedAt: conversations.lastMessagedAt,
         })
+        .from(conversations)
+        .where(sql`rowid > ${cursor}`)
+        .orderBy(sql`rowid`)
+        .limit(SEARCH_BATCH_ROWS)
+        .all()
+      if (rows.length === 0) break
+      for (const row of rows) {
+        cursor = row.rowid
+        try {
+          if (!prefilter.test(row.raw)) continue
+          const { messages } = parseStoredMessages(row.raw)
+          hits.push(
+            ...searchConversationMessages(
+              [
+                {
+                  id: row.id,
+                  messages: withMessageIds(messages),
+                  updatedAt: row.updatedAt,
+                  lastMessagedAt: row.lastMessagedAt,
+                },
+              ],
+              query,
+              limit,
+            ),
+          )
+        } catch {
+          // One damaged chat must not hide the matches in all the others.
+          logger.warn('Skipped an unreadable conversation in search', {
+            conversationId: row.id,
+          })
+        }
+        await Bun.sleep(0)
       }
     }
+    return hits
+      .sort(
+        (left, right) =>
+          right.score - left.score ||
+          right.lastMessagedAt - left.lastMessagedAt,
+      )
+      .slice(0, limit)
   }
 
   private read(id: string): StoredConversation | null {
