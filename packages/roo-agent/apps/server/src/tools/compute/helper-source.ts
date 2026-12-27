@@ -326,7 +326,7 @@ def _plain_signs(text):
     return ''.join(_SIGNS.get(c, c) for c in text)
 
 
-_MIXED_NUMBER = re.compile(r'(?<![\w.])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\d.])')
+_MIXED_NUMBER = re.compile(r'(?<![\w./])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\d.])')
 
 
 # "3 1/2" is 3 + 1/2, not 3 * 1/2: a whole number and a fraction.
@@ -470,7 +470,11 @@ def _bracket_functions(text, local, known):
                         elif depth == 0 and value in _ARGUMENT_ENDS:
                             break
                     if depth == 0 and seen and callable_name(pieces[end]):
-                        break
+                        previous_kind, previous = pieces[end - 1]
+                        if (previous_kind == tokenize.OP and previous in (')', ']', '}')) or (
+                                previous_kind in (tokenize.NAME, tokenize.NUMBER)
+                                and previous not in ('and', 'or', 'not', 'in', 'is', 'if', 'else', 'lambda')):
+                            break
                     if depth == 0 and kind in (tokenize.NAME, tokenize.NUMBER):
                         seen = True
                     end += 1
@@ -1095,12 +1099,13 @@ def _sympy_reply(req):
         if op == 'eigen':
             vals = value.eigenvals()
             vects = value.eigenvects()
-            lines = ['eigenvalue %s (multiplicity %d): %s' % (sympy.sstr(v), m, sympy.sstr([list(vec) for vec in vs])) for v, m, vs in vects]
-            latex = ',\\ '.join('\\lambda = %s' % sympy.latex(v) for v in vals)
+            lines = ['eigenvalue %s (multiplicity %d): %s' % (sympy.sstr(display(v)), m, sympy.sstr(display([list(vec) for vec in vs]))) for v, m, vs in vects]
+            latex = ',\\ '.join('\\lambda = %s' % sympy.latex(display(v)) for v in vals)
             return {'text': '\n'.join(lines), 'latex': latex}
         if op == 'charpoly':
             lam = sympy.Symbol('lambda')
-            return _out(display(value.charpoly(lam).as_expr()))
+            poly = value.charpoly(lam).as_expr()
+            return _out(sympy.N(poly, digits) if approximate else poly)
         lines = ['%d x %d matrix' % (value.rows, value.cols), 'rank: %d' % value.rank()]
         latex = [sympy.latex(shown)]
         if value.rows == value.cols:

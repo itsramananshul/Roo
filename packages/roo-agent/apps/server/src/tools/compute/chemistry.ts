@@ -222,34 +222,31 @@ function splitCharge(text: string): { body: string; charge: number } {
 export function formulaLatex(formula: string): string {
   const { body, charge } = splitCharge(formula.trim().replace(/\s+/g, ''))
   if (!body && charge === -1) return '\\mathrm{e^{-}}'
-  const subscripted = body
-    .split(/([·•*.])/)
-    .map((part) =>
-      /^[·•*.]$/.test(part)
-        ? '\\cdot '
-        : part.replace(/([A-Za-z)\]}])(\d+)/g, '$1_{$2}'),
-    )
-    .join('')
+  const subscripted = splitHydrateParts(body)
+    .map((part) => part.replace(/([A-Za-z)\]}])(\d+(?:\.\d+)?)/g, '$1_{$2}'))
+    .join('\\cdot ')
   const size = Math.abs(charge)
   const sup =
     charge === 0 ? '' : `^{${size > 1 ? size : ''}${charge > 0 ? '+' : '-'}}`
   return `\\mathrm{${subscripted}${sup}}`
 }
 
-function isPositiveFormula(text: string): boolean {
-  if (!text) return false
+function positiveFormula(text: string): Map<string, number> | undefined {
+  if (!text) return undefined
   try {
     const counts = parseGroup(text, text)
     return counts.size > 0 && [...counts.values()].every((count) => count > 0)
+      ? counts
+      : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
 /**
  * Splits a formula into hydrate parts. A dot is a decimal point next to a
  * decimal number (Fe0.95O, O6.5, 0.5H2O), but stays a hydrate dot before a
- * whole multiplier and another formula (CuSO4.5H2O).
+ * whole multiplier and another formula (CuSO4.5H2O, CuSO4·5H2O).
  */
 function splitHydrateParts(body: string): string[] {
   const parts: string[] = []
@@ -272,7 +269,13 @@ function splitHydrateParts(body: string): string[] {
       const left = window.slice(0, i - start)
       const right = window.slice(i - start + 1)
       const hydrate = /^([1-9]\d*)((?:[A-Z]|\(|\[).*)$/.exec(right)
-      if (hydrate && isPositiveFormula(left) && isPositiveFormula(hydrate[2])) {
+      const leftCounts = positiveFormula(left)
+      if (
+        hydrate &&
+        leftCounts &&
+        leftCounts.size > 1 &&
+        positiveFormula(hydrate[2])
+      ) {
         parts.push(left)
         start = i + 1
       }

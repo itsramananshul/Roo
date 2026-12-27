@@ -155,6 +155,16 @@ describe('chemistry', () => {
       O: 9,
       H: 10,
     })
+    expect(Object.fromEntries(parseFormula('Fe1.5O').counts)).toEqual({
+      Fe: 1.5,
+      O: 1,
+    })
+    expect(Object.fromEntries(parseFormula('La1.5Sr0.5CuO4').counts)).toEqual({
+      La: 1.5,
+      Sr: 0.5,
+      Cu: 1,
+      O: 4,
+    })
   })
 
   it('computes molar masses from IUPAC abridged weights', () => {
@@ -226,6 +236,10 @@ describe('chemistry', () => {
   it('writes formula LaTeX with subscripts and charges', () => {
     expect(formulaLatex('SO4^2-')).toBe('\\mathrm{SO_{4}^{2-}}')
     expect(formulaLatex('CuSO4·5H2O')).toBe('\\mathrm{CuSO_{4}\\cdot 5H_{2}O}')
+    expect(formulaLatex('Fe0.95O')).toBe('\\mathrm{Fe_{0.95}O}')
+    expect(formulaLatex('CaSO4·0.5H2O')).toBe(
+      '\\mathrm{CaSO_{4}\\cdot 0.5H_{2}O}',
+    )
   })
 
   it('finds the limiting reagent and the excess', () => {

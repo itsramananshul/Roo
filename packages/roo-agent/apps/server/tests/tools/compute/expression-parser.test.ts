@@ -151,6 +151,7 @@ describe.skipIf(!available)('expressions', () => {
         (await compute({ op: 'sympy', action: 'evaluate', expr: 'sqrt 2 * 3' }))
           .text,
       ).toContain('3*sqrt(2)')
+      expect((await simplify('sin x ^ cos x')).text).toBe('sin(x**cos(x))')
     },
     TIMEOUT_MS,
   )
@@ -181,6 +182,21 @@ describe.skipIf(!available)('expressions', () => {
         expr: '[[0.1,0.2],[0.3,0.5]]',
       })
       expect(Number(det.text)).toBeCloseTo(-0.01, 6)
+      const poly = await compute({
+        op: 'sympy',
+        action: 'matrix',
+        matrixOp: 'charpoly',
+        expr: '[[0.1,0.2],[0.3,0.5]]',
+      })
+      expect(poly.text).toBe('lambda**2 - 0.6*lambda - 0.01')
+      const eigen = await compute({
+        op: 'sympy',
+        action: 'matrix',
+        matrixOp: 'eigen',
+        expr: '[[0.1,0.2],[0.3,0.5]]',
+      })
+      expect(eigen.text).toContain('eigenvalue -0.0162')
+      expect(eigen.text).not.toContain('sqrt')
     },
     TIMEOUT_MS,
   )
@@ -209,6 +225,15 @@ describe.skipIf(!available)('expressions', () => {
           })
         ).text,
       ).toStartWith('7/2 = 3.5')
+      expect(
+        (
+          await compute({
+            op: 'sympy',
+            action: 'evaluate',
+            expr: '1/2 3/4',
+          })
+        ).text,
+      ).toStartWith('3/8')
     },
     TIMEOUT_MS,
   )
