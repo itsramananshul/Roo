@@ -32,6 +32,7 @@ import {
 } from '../../lib/watches/watch-input'
 import {
   dbPageWatchStore,
+  MAX_CHANGES_PER_POLL,
   type PageWatchStore,
   toPublicWatch,
 } from '../../lib/watches/watch-store'
@@ -102,7 +103,7 @@ const NotificationClaimSchema = z.object({
       }),
     )
     .min(1)
-    .max(20),
+    .max(MAX_CHANGES_PER_POLL),
 })
 
 export interface WatchRoutesOptions {

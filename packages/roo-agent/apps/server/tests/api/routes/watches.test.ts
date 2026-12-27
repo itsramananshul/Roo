@@ -208,4 +208,20 @@ describe('watch routes', () => {
     now += 15 * 60_000
     expect(await claim('one', [later])).toEqual({ 'c-price-2': 'granted' })
   })
+
+  it('accepts a claim for every change in one poll page', async () => {
+    const routes = setup()
+    const changes = Array.from({ length: 50 }, (_, index) => ({
+      watchId: `w-${index}`,
+      checkId: `c-${index}`,
+    }))
+    const response = await routes.request(
+      '/notifications/claim',
+      json('POST', { workerId: 'one', changes }),
+    )
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as { statuses: Record<string, string> }
+    expect(Object.keys(body.statuses)).toHaveLength(50)
+    expect(Object.values(body.statuses)).toEqual(Array(50).fill('granted'))
+  })
 })
