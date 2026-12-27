@@ -283,24 +283,26 @@ async function homeFolders(): Promise<string[]> {
   return [home, await realpath(home).catch(() => home)]
 }
 
-/** What the last look that got through found, by the folder it began in. */
-const lastFound = new Map<string, string[]>()
+/** The folders a look has got through before. */
+const lookedThrough = new Set<string>()
+/** For those: a busy computer, not the size, is what makes a look slow. */
+const PATIENT = { ...BELOW, ms: 10_000 }
 
 /**
  * The skills below `cwd`, which Claude Code loads once it works on files
  * there; undefined when that cannot be said.
  *
  * Each message waits for a look of its own: a skill may have come since the
- * one before. When a busy computer does not get through this time, the last
- * answer counts. Going back and forth between that and "everything" would
- * start Claude Code again with each message.
+ * one before, so an earlier answer never stands in for a look that failed.
  */
 async function currentSkillsBelow(cwd: string): Promise<string[] | undefined> {
   const start = await realpath(resolve(cwd)).catch(() => undefined)
   if (!start) return []
-  const found = await skillsBelow(start)
-  if (!found) return lastFound.get(start)
-  lastFound.set(start, found)
+  const found = await skillsBelow(
+    start,
+    lookedThrough.has(start) ? PATIENT : BELOW,
+  )
+  if (found) lookedThrough.add(start)
   return found
 }
 
