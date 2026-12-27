@@ -451,16 +451,52 @@ export class OAuthTokenManager {
 
     logger.debug('Refreshing OAuth token', { provider })
 
-    const response = await fetch(providerConfig.tokenEndpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        grant_type: 'refresh_token',
-        client_id: providerConfig.clientId,
-        refresh_token: tokens.refreshToken,
-      }),
-    })
-    const body = await response.text()
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let response: Response
+    let body: string
+    try {
+      const answer = (async () => {
+        const res = await fetch(providerConfig.tokenEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            grant_type: 'refresh_token',
+            client_id: providerConfig.clientId,
+            refresh_token: tokens.refreshToken,
+          }),
+          signal: controller.signal,
+        })
+        return { res, text: await res.text() }
+      })()
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort()
+          reject(new Error('OAuth token refresh got no answer'))
+        }, TIMEOUTS.OAUTH_REFRESH)
+      })
+      const result = await Promise.race([answer, timeout])
+      response = result.res
+      body = result.text
+    } catch {
+      // No answer says nothing about the sign-in itself. Keep it, and keep
+      // using the saved token while it has not expired yet.
+      if (Date.now() < tokens.expiresAt) {
+        logger.warn(
+          'OAuth token refresh got no answer; using the saved token',
+          {
+            provider,
+          },
+        )
+        return tokens
+      }
+      const providerName = providerConfig.name
+      throw new Error(
+        `${providerName} could not renew the sign-in right now (no answer). Try again in a moment. If this keeps happening, sign in to ${providerName} again.`,
+      )
+    } finally {
+      clearTimeout(timer)
+    }
 
     // The user may have signed in again or disconnected meanwhile. This answer
     // is about the old sign-in, so it must not replace or bring back anything.
