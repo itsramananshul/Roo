@@ -46,6 +46,7 @@ const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
 const INDENTED = /^(?: ?\t|\s{2})/
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
+const SETEXT_UNDERLINE = /^\s*(=+|-+)\s*$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 
 /**
@@ -200,6 +201,19 @@ const readQuote: BlockReader = (lines, index) => {
   return { block: { type: 'quote', text: paragraphs.join('\n') }, next }
 }
 
+const readUnderlinedHeading: BlockReader = (lines, index) => {
+  const underline = lines[index + 1]?.match(SETEXT_UNDERLINE)
+  if (!underline) return undefined
+  return {
+    block: {
+      type: 'heading',
+      level: underline[1].startsWith('=') ? 1 : 2,
+      text: lines[index].trim(),
+    },
+    next: index + 2,
+  }
+}
+
 /** Blocks that stand on their own even when they are indented under an item. */
 const ITEM_BLOCK_READERS: BlockReader[] = [
   readFence,
@@ -295,6 +309,7 @@ const BLOCK_READERS: BlockReader[] = [
   readTable,
   readList,
   readQuote,
+  readUnderlinedHeading,
 ]
 
 /** Parses Markdown into document blocks. Unknown constructs degrade to paragraphs. */

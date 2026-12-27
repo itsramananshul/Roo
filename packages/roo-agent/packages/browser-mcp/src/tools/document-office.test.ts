@@ -104,6 +104,16 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('reads headings underlined with = or -', () => {
+    expect(parseMarkdownBlocks('Title\n=====')).toEqual([
+      { type: 'heading', level: 1, text: 'Title' },
+    ])
+    expect(parseMarkdownBlocks('Title\n---\ntext')).toEqual([
+      { type: 'heading', level: 2, text: 'Title' },
+      { type: 'paragraph', text: 'text' },
+    ])
+  })
+
   it('ends a code block only at a fence as long as its opening one', () => {
     expect(
       parseMarkdownBlocks('````md\n```js\nx\n```\nafter\n````\nend'),
