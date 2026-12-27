@@ -305,6 +305,7 @@ describe('waitExpression', () => {
     expect(run('text', 'shadow para words')).toBe(true)
     expect(run('text', 'Shadow button')).toBe(true)
     expect(run('text', 'Light text')).toBe(true)
+    expect(run('text', 'Shadow headingshadow para words')).toBe(false)
     expect(run('text', 'color')).toBe(false)
     expect(run('text', 'Nope')).toBe(false)
     expect(run('selector', '#shadow-btn')).toBe(true)
@@ -391,7 +392,7 @@ describe('waitExpression', () => {
     expect(run('alpha')).toBe(true)
   })
 
-  it('does not check visibility of every plain element on a large page', () => {
+  it('walks a large page without materializing every element', () => {
     let styleChecks = 0
     const plain = Array.from({ length: 5000 }, () => ({
       nodeType: 1,
@@ -405,11 +406,21 @@ describe('waitExpression', () => {
       body: { innerText: 'Light text' },
       createDocumentFragment: () => ({ querySelector: () => null }),
       querySelector: () => null,
-      querySelectorAll: (selector: string) => (selector === '*' ? plain : []),
+      createTreeWalker: () => {
+        let index = 0
+        return {
+          nextNode: () => plain[index++] ?? null,
+        }
+      },
+      querySelectorAll: (selector: string) => {
+        if (selector === '*') throw new Error('materialized all elements')
+        return []
+      },
     }
-    const run = (value: string) =>
-      new Function('document', `return ${waitExpression('text', value)}`)(doc)
-    expect(run('Missing')).toBe(false)
+    const run = (kind: 'text' | 'selector', value: string) =>
+      new Function('document', `return ${waitExpression(kind, value)}`)(doc)
+    expect(run('text', 'Missing')).toBe(false)
+    expect(run('selector', '#missing')).toBe(false)
     expect(styleChecks).toBe(0)
   })
 })

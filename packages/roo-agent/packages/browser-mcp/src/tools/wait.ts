@@ -196,6 +196,19 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
     } catch {}
     return true;
   };
+  const eachElement = (base, fn) => {
+    if (typeof base.createTreeWalker === 'function') {
+      const walker = base.createTreeWalker(base, 1);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (fn(node)) return true;
+      }
+      return false;
+    }
+    for (const node of base.querySelectorAll ? base.querySelectorAll('*') : []) {
+      if (fn(node)) return true;
+    }
+    return false;
+  };
   const shadowText = (root) => {
     let text = '';
     const walk = (node) => {
@@ -212,23 +225,22 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
       if (isBlock) text += '\\n';
     };
     const find = (base) => {
-      for (const el of base.querySelectorAll ? base.querySelectorAll('*') : []) {
-        if (!el.shadowRoot) continue;
-        if (!visible(el)) continue;
+      eachElement(base, (el) => {
+        if (!el.shadowRoot || !visible(el)) return false;
         walk(el.shadowRoot);
         find(el.shadowRoot);
-      }
+        return false;
+      });
     };
     find(root);
     return text;
   };
   const inShadow = (root, test) => {
-    for (const el of root.querySelectorAll ? root.querySelectorAll('*') : []) {
-      if (!el.shadowRoot) continue;
+    return eachElement(root, (el) => {
+      if (!el.shadowRoot) return false;
       try { if (test(el.shadowRoot)) return true; } catch {}
-      if (inShadow(el.shadowRoot, test)) return true;
-    }
-    return false;
+      return inShadow(el.shadowRoot, test);
+    });
   };
   const check = ${check};
   const seen = new Set();
