@@ -20,6 +20,7 @@ import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import { z } from 'zod/v4'
+import { UNKNOWN_CLIENT_CALL_BUDGET_MS } from '../../../lib/agents/acp/mcp-tool-timeouts'
 import {
   type AskUserBroker,
   askUserBroker,
@@ -63,6 +64,8 @@ export interface BrowserMcpModuleDeps {
   executionDir?: string
   /** Knows which questions are open. Defaults to the process-wide broker. */
   askUser?: Pick<AskUserBroker, 'list'>
+  /** Test seam for the budget used by unleased clients without one. */
+  defaultCallBudgetMs?: number
 }
 
 export interface BrowserToolLeaseInput {
@@ -261,13 +264,18 @@ export class BrowserMcpModule {
     // The query may further restrict a caller but can never weaken a lease.
     const readOnly = Boolean(lease?.readOnly || input.requestedReadOnly)
     const source = lease?.source ?? 'mcp'
+    const toolCallBudgetMs =
+      input.toolCallBudgetMs ??
+      (lease
+        ? undefined
+        : (this.deps.defaultCallBudgetMs ?? UNKNOWN_CLIENT_CALL_BUDGET_MS))
     const tools = [
       ...(readOnly ? READ_ONLY_BROWSER_TOOLS : BROWSER_TOOLS),
       ...buildServerTools(
         {
           conversationId: lease?.conversationId,
           getBrowserContext: () => lease?.browserContext,
-          toolCallBudgetMs: input.toolCallBudgetMs,
+          toolCallBudgetMs,
           // Roo's own agent has mode-dependent tools such as mac_apps already.
           getAccessMode: () =>
             lease?.source === 'acp' ? lease.accessMode : undefined,
@@ -285,7 +293,7 @@ export class BrowserMcpModule {
       browserSession: this.deps.browserSession,
       defaultWindowId: lease?.browserContext?.windowId,
       // Long browser tools (crawl, wait, downloads) hand back before it.
-      callBudgetMs: input.toolCallBudgetMs,
+      callBudgetMs: toolCallBudgetMs,
       instructions: MCP_INSTRUCTIONS,
       registration: {
         tools,
