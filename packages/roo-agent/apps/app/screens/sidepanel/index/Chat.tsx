@@ -11,6 +11,7 @@ import {
   toFilePart,
 } from '@/lib/attachments'
 import { createRooAction } from '@/lib/chat-actions/types'
+import { useFollowAttachedTabs } from '@/modules/chat/attached-tabs.hooks'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import {
@@ -79,6 +80,7 @@ export const Chat = () => {
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>(
     draft?.attachedTabs ?? [],
   )
+  useFollowAttachedTabs(setAttachedTabs)
   // Files are validated, read and (for large images) downscaled once, when
   // attached, by the shared composer helpers; sending only maps them to parts.
   const [pendingAttachments, setPendingAttachments] = useState<

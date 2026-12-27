@@ -23,6 +23,7 @@ import {
   mountTree,
   resetServer,
   server,
+  updateTab,
 } from '@/modules/chat/chat-session.test-harness'
 
 type ChatFooterProps = Parameters<
@@ -255,5 +256,23 @@ describe('the side panel composer', () => {
     expect(opened).toHaveBeenLastCalledWith(null)
     opened.mockRestore()
     panel = await mountPanel()
+  })
+})
+
+describe('the attached tab when it moves to another page', () => {
+  it('shows the new name and address', async () => {
+    const before = footer.attachedTabs
+    expect(before.map((tab) => tab.id)).toEqual([7])
+    await panel.run(() =>
+      updateTab(7, { title: 'Page beta', url: 'https://b.test/beta' }, {
+        id: 7,
+        windowId: 1,
+        title: 'Page beta',
+        url: 'https://b.test/beta',
+      } as chrome.tabs.Tab),
+    )
+    expect(footer.attachedTabs.map((tab) => [tab.title, tab.url])).toEqual([
+      ['Page beta', 'https://b.test/beta'],
+    ])
   })
 })

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { createRooAction } from '@/lib/chat-actions/types'
+import { useFollowAttachedTabs } from '@/modules/chat/attached-tabs.hooks'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import type { ChatAccessMode } from '@/modules/chat/chat-types'
 import { draftAfterSend } from './draft-after-send'
@@ -16,6 +17,7 @@ export function useChatActions(config: ChatActionsConfig = {}) {
 
   const [input, setInput] = useState('')
   const [attachedTabs, setAttachedTabs] = useState<chrome.tabs.Tab[]>([])
+  useFollowAttachedTabs(setAttachedTabs)
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
