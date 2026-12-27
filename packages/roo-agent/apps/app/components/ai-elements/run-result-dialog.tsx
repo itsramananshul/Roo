@@ -25,6 +25,10 @@ import type { ScheduledJobRun } from '@/lib/schedules/scheduleTypes'
 import { cn } from '@/lib/utils'
 import { useScheduledRunQuestions } from '@/modules/ask-user/ask-user.hooks'
 import { AskUserCard } from '@/screens/sidepanel/index/AskUserCard'
+import {
+  LOCAL_FILE_MARKDOWN_COMPONENTS,
+  MessagePreviews,
+} from '@/screens/sidepanel/index/MessagePreviews'
 import { MessageResponse } from './message'
 
 dayjs.extend(duration)
@@ -137,7 +141,17 @@ export const RunResultDialog: FC<RunResultDialogProps> = ({
                 isFailure && 'mt-3',
               )}
             >
-              <MessageResponse>{markdown}</MessageResponse>
+              <MessageResponse components={LOCAL_FILE_MARKDOWN_COMPONENTS}>
+                {markdown}
+              </MessageResponse>
+              <MessagePreviews
+                message={{
+                  id: run.id,
+                  role: 'assistant',
+                  parts: [{ type: 'text', text: markdown }],
+                }}
+                text={markdown}
+              />
             </div>
           )}
           {run.status === 'running' ? (
