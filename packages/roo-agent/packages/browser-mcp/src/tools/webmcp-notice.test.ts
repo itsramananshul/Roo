@@ -262,6 +262,20 @@ describe('WebMCP catalog announcement', () => {
     expect(await webMcpCatalogNotice(flaky.session, 1)).toContain(
       'declares 1 WebMCP tool(s)',
     )
+
+    let lostAttempts = 0
+    const lostSession = fakeBrowser(tools, {
+      webMcpEnable: async () => {
+        lostAttempts += 1
+        if (lostAttempts === 1) {
+          throw new Error('Session with given id not found')
+        }
+      },
+    })
+    expect(await webMcpCatalogNotice(lostSession.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(lostSession.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
+    )
   })
 
   it('does not retry enabling WebMCP on a browser without it', async () => {

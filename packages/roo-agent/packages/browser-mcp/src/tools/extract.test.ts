@@ -417,6 +417,25 @@ describe('extractInPage', () => {
     expect(result.rows).toEqual([['User', '', '', 'ok']])
   })
 
+  it('keeps an input value that appears inside the cell text', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>Total 10 <input value="0"></td><td><input value="3"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([['Total 10 0', '3']])
+  })
+
+  it('keeps a table inside a grid that has no rows of its own', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid"><table><tr><td>Milk</td><td>3</td></tr></table></div></body></html>`,
+    )
+    expect(result.datasets).toHaveLength(1)
+    expect(result.datasets[0].rows).toEqual([['Milk', '3']])
+  })
+
   it('follows a checked box the user unchecked and a select they changed', () => {
     const { document, window } = parseHTML(
       '<html><body><table><tr><td><input type="checkbox" checked></td><td><select><option selected>Default</option><option>Chosen</option></select></td></tr></table></body></html>',

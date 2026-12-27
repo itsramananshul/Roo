@@ -149,11 +149,26 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       return clip(squash(controlValue(element)) || base)
     }
     const values: string[] = []
+    const baseTokens = base.split(/\s+/).filter(Boolean)
+    const valueInBase = (value: string): boolean => {
+      const tokens = value.split(/\s+/).filter(Boolean)
+      if (tokens.length === 0) return false
+      for (let i = 0; i + tokens.length <= baseTokens.length; i++) {
+        if (tokens.every((token, index) => baseTokens[i + index] === token)) {
+          return true
+        }
+      }
+      return false
+    }
     for (const control of Array.from(
       element.querySelectorAll('input,select,textarea'),
     )) {
       const value = squash(controlValue(control))
-      if (value && !base.includes(value) && !values.includes(value)) {
+      if (
+        value &&
+        (control.tagName === 'INPUT' || !valueInBase(value)) &&
+        !values.includes(value)
+      ) {
         values.push(value)
       }
     }
@@ -585,27 +600,30 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   const tables = (maxTables: number): ExtractPageResult => {
     const datasets: ExtractedDataset[] = []
+    const ariaGridSelector = '[role="grid"],[role="table"],[role="treegrid"]'
+    const ariaGrids = Array.from(
+      document.querySelectorAll(ariaGridSelector),
+    ).filter((element) => element.tagName !== 'TABLE')
+    const gridWithData = new Set<Element>()
+    const gridDatasets: ExtractedDataset[] = []
+    ariaGrids.forEach((grid, index) => {
+      const dataset = extractAriaGrid(grid, index)
+      if (dataset) {
+        gridWithData.add(grid)
+        gridDatasets.push(dataset)
+      }
+    })
     const htmlTables = Array.from(document.querySelectorAll('table')).filter(
       (table) => {
-        const grid = table.closest(
-          '[role="grid"],[role="table"],[role="treegrid"]',
-        )
-        return !grid || grid === table
+        const grid = table.closest(ariaGridSelector)
+        return !grid || grid === table || !gridWithData.has(grid)
       },
     )
     htmlTables.forEach((table, index) => {
       const dataset = extractHtmlTable(table, index)
       if (dataset) datasets.push(dataset)
     })
-    const ariaGrids = Array.from(
-      document.querySelectorAll(
-        '[role="grid"],[role="table"],[role="treegrid"]',
-      ),
-    ).filter((element) => element.tagName !== 'TABLE')
-    ariaGrids.forEach((grid, index) => {
-      const dataset = extractAriaGrid(grid, index)
-      if (dataset) datasets.push(dataset)
-    })
+    datasets.push(...gridDatasets)
     const kept = datasets.slice(0, maxTables)
     return {
       datasets: kept,
