@@ -1973,8 +1973,9 @@ ${REMOTE_STREAM_SCRIPT}
         cache: 'no-store'
       });
       if (response.status === 401) { logout('expired'); return; }
-      if (response.ok && response.status !== 204) await consume(response, live);
-      else if (response.status !== 204 && response.status !== 409) throw new Error('Could not follow the reply (' + response.status + ')');
+      if (response.ok && response.status !== 204) { clearErr(); await consume(response, live); }
+      else if (response.status === 204) clearErr();
+      else if (response.status !== 409) throw new Error('Could not follow the reply (' + response.status + ')');
       ended = true;
     } catch (error) {
       if (String(error.name) !== 'AbortError') showErr(error.message);
