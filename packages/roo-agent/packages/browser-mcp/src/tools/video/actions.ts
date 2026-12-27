@@ -220,7 +220,7 @@ async function slidesFor(
   range: { from: number; to: number },
 ): Promise<SlidesOutcome> {
   const item = mediaOf(call, 'finding slides')
-  const key = `${call.page.url}\u0000${item.src}\u0000${item.duration}\u0000${call.args.interval ?? ''}`
+  const key = `${call.page.url}\u0000${item.src}\u0000${item.duration}\u0000${call.args.interval ?? ''}\u0000${call.args.language ?? ''}`
   const cached = slideScans.get(key)
   if (
     cached &&
