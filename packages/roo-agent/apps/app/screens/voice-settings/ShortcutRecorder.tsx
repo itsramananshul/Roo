@@ -38,7 +38,7 @@ export const ShortcutRecorder: FC<{
 
   useEffect(() => {
     if (!recording) return
-    const capture = new ShortcutCapture()
+    const capture = new ShortcutCapture(isMac)
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
@@ -69,7 +69,7 @@ export const ShortcutRecorder: FC<{
       window.removeEventListener('blur', onBlur)
       setHeld([])
     }
-  }, [recording])
+  }, [recording, isMac])
 
   if (!recording) {
     return (

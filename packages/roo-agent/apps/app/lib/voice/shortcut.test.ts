@@ -137,8 +137,8 @@ describe('HotkeyTracker', () => {
     expect(tracker.isActive).toBe(false)
   })
 
-  it('ignores Caps Lock, which stays down until switched off', () => {
-    const tracker = new HotkeyTracker(['AltRight'])
+  it('ignores Caps Lock on macOS, where it stays down until switched off', () => {
+    const tracker = new HotkeyTracker(['AltRight'], true)
     const plain = {
       ctrlKey: false,
       altKey: false,
@@ -153,16 +153,37 @@ describe('HotkeyTracker', () => {
     expect(tracker.keyUp({ code: 'AltRight', ...plain })).toBe('release')
   })
 
-  it('still tracks a saved shortcut that uses Caps Lock', () => {
-    const tracker = new HotkeyTracker(['CapsLock'])
+  it('treats Caps Lock held on Windows as another key, as before', () => {
+    const tracker = new HotkeyTracker(['AltRight'], false)
     const plain = {
       ctrlKey: false,
       altKey: false,
       shiftKey: false,
       metaKey: false,
     }
-    expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBe('press')
-    expect(tracker.keyUp({ code: 'CapsLock', ...plain })).toBe('release')
+    expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBeNull()
+    expect(
+      tracker.keyDown({ code: 'AltRight', ...plain, altKey: true }),
+    ).toBeNull()
+    expect(tracker.keyUp({ code: 'CapsLock', ...plain })).toBeNull()
+    expect(tracker.keyDown({ code: 'AltRight', ...plain, altKey: true })).toBe(
+      'press',
+    )
+    expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBe('interrupt')
+  })
+
+  it('tracks a saved shortcut that uses Caps Lock on every platform', () => {
+    const plain = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }
+    for (const isMac of [true, false]) {
+      const tracker = new HotkeyTracker(['CapsLock'], isMac)
+      expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBe('press')
+      expect(tracker.keyUp({ code: 'CapsLock', ...plain })).toBe('release')
+    }
   })
 
   it('recovers from a lost keyup using the modifier flags', () => {
@@ -301,8 +322,8 @@ describe('ShortcutCapture', () => {
     expect(keys.up('AltRight')).toEqual(['AltRight'])
   })
 
-  it('records a combo while Caps Lock is on', () => {
-    const capture = new ShortcutCapture()
+  it('records a combo on macOS while Caps Lock is on', () => {
+    const capture = new ShortcutCapture(true)
     const plain = {
       ctrlKey: false,
       altKey: false,
@@ -313,6 +334,28 @@ describe('ShortcutCapture', () => {
     expect(capture.current).toEqual([])
     capture.keyDown({ code: 'AltRight', ...plain, altKey: true })
     expect(capture.keyUp({ code: 'AltRight', ...plain })).toEqual(['AltRight'])
+  })
+
+  it('records Caps Lock alone and with other keys on Windows', () => {
+    const plain = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }
+    const alone = new ShortcutCapture(false)
+    expect(alone.keyDown({ code: 'CapsLock', ...plain })).toBeNull()
+    expect(alone.current).toEqual(['CapsLock'])
+    expect(alone.keyUp({ code: 'CapsLock', ...plain })).toEqual(['CapsLock'])
+
+    const combo = new ShortcutCapture(false)
+    expect(combo.keyDown({ code: 'CapsLock', ...plain })).toBeNull()
+    combo.keyDown({ code: 'AltRight', ...plain, altKey: true })
+    expect(combo.keyUp({ code: 'CapsLock', ...plain, altKey: true })).toBeNull()
+    expect(combo.keyUp({ code: 'AltRight', ...plain })).toEqual([
+      'Alt',
+      'CapsLock',
+    ])
   })
 
   it('cancels on a bare Escape', () => {

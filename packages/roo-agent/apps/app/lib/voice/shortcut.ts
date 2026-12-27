@@ -12,6 +12,8 @@
  * see it. Every combo here is made of keys the browser does report.
  */
 
+import { isMacPlatform } from '@/lib/platform'
+
 /**
  * A combo is a list of tokens that must all be held, and nothing else.
  *
@@ -242,7 +244,10 @@ export class HotkeyTracker {
   private held = new Set<string>()
   private active = false
 
-  constructor(private shortcut: VoiceShortcut) {}
+  constructor(
+    private shortcut: VoiceShortcut,
+    private isMac = isMacPlatform(),
+  ) {}
 
   get isActive(): boolean {
     return this.active
@@ -259,7 +264,9 @@ export class HotkeyTracker {
     // between the two it would block every shortcut. A saved shortcut that
     // uses Caps Lock still tracks it.
     if (
-      (event.code === 'CapsLock' && !this.isComboKey(event.code)) ||
+      (this.isMac &&
+        event.code === 'CapsLock' &&
+        !this.isComboKey(event.code)) ||
       event.repeat
     )
       return null
@@ -380,8 +387,10 @@ export class ShortcutCapture {
   private held = new Set<string>()
   private peak: string[] = []
 
+  constructor(private isMac = isMacPlatform()) {}
+
   keyDown(event: KeyLike): { cancelled: true } | null {
-    if (event.code === 'CapsLock') return null
+    if (this.isMac && event.code === 'CapsLock') return null
     if (event.code === 'Escape' && this.held.size === 0) {
       return { cancelled: true }
     }
