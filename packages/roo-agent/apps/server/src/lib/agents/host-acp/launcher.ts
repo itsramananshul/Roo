@@ -406,7 +406,8 @@ function withSpawnEnvironment(
   const entries = Object.entries(env).sort(([left], [right]) =>
     left.localeCompare(right),
   )
-  if (entries.length === 0 && !windowsVerbatimArguments) return argv
+  if (entries.length === 0 && !windowsVerbatimArguments && platform !== 'win32')
+    return argv
   if (platform !== 'win32') {
     return [
       'env',

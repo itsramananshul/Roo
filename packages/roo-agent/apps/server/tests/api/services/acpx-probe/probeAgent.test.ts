@@ -115,7 +115,7 @@ describe('probeAcpAgent — input shape', () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.agent).toBeUndefined()
-    expect(lastCall?.argv).toContain(
+    expect(renderArgv(lastCall?.argv ?? [])).toContain(
       HOST_ACP_ADAPTER_CONFIG.claude.acpPackageSpec,
     )
     expect(lastCall?.authPolicy).toBe('skip')
@@ -305,7 +305,7 @@ describe('probeAcpAgent — bundled-Bun launcher swap', () => {
     nextResult = baseProbeResult()
     await probeAcpAgent({ type: 'claude' })
     expect(lastCall?.agent).toBeUndefined()
-    expect(lastCall?.argv).toContain(
+    expect(renderArgv(lastCall?.argv ?? [])).toContain(
       HOST_ACP_ADAPTER_CONFIG.claude.acpPackageSpec,
     )
   })
@@ -317,7 +317,7 @@ describe('probeAcpAgent — bundled-Bun launcher swap', () => {
       resourcesDir: '/nonexistent/path/that/has/no/bundled/bun',
     })
     expect(lastCall?.agent).toBeUndefined()
-    expect(lastCall?.argv).toContain(
+    expect(renderArgv(lastCall?.argv ?? [])).toContain(
       HOST_ACP_ADAPTER_CONFIG.codex.acpPackageSpec,
     )
   })
