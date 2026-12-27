@@ -58,6 +58,25 @@ describe('typing before the chat is open', () => {
   })
 })
 
+describe('typing while another chat is opening', () => {
+  it('is kept, as the old draft has no place there', async () => {
+    await writePanelDraft(7, draft)
+    await chrome.storage.session.set({
+      'roo.side_panel.conversation_selections': { 7: 'other' },
+    })
+    const keeper = new PanelDraftKeeper('first')
+    await keeper.load()
+    const opening = { ...chat, conversationId: 'first', isRestoring: true }
+    expect(keeper.take(opening)).toBeUndefined()
+    keeper.keep(opening, 'z', [])
+    keeper.flush()
+    expect(await readPanelDraft(7)).toMatchObject({
+      conversationId: 'other',
+      text: 'z',
+    })
+  })
+})
+
 describe('writing the draft while typing', () => {
   const session = chrome.storage.session
   const { set } = session
