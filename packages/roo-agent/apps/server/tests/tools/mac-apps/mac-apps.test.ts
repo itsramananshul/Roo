@@ -1234,6 +1234,40 @@ describe('runMacApps refusals', () => {
     const stopped = await waiting
     expect(stopped.text).toContain('Stopped waiting')
   })
+
+  it('keeps the element and window frame on refs it finds for wait_for', async () => {
+    const elementFrame = { x: 10, y: 20, w: 40, h: 20 }
+    const windowFrame = { x: 0, y: 0, w: 500, h: 400 }
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'find')
+        return {
+          matches: [
+            {
+              role: 'AXSheet',
+              title: 'Save',
+              ...elementFrame,
+              window: { index: 0, title: 'Untitled', frame: windowFrame },
+              path: [3],
+            },
+          ],
+        }
+      if (req.mode === 'act') return { did: 'AXPress' }
+      return {}
+    })
+    const ctx = ctxWith(fake.run, { pollMs: 1 })
+    const found = await runMacApps(
+      input({ action: 'wait_for', app: 'TextEdit', role: 'AXSheet' }),
+      ctx,
+    )
+    const ref = found.text.match(/- (e\d+) /)?.[1] as string
+    await runMacApps(input({ action: 'press', ref }), ctx)
+    const act = fake.calls.find((call) => call.mode === 'act')
+    expect(act && act.mode === 'act' && act.target).toMatchObject({
+      root: { kind: 'window', index: 0, title: 'Untitled', frame: windowFrame },
+      frame: elementFrame,
+    })
+  })
   it('hands back "still waiting" before the MCP call budget runs out', async () => {
     let clock = 0
     let polls = 0

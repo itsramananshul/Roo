@@ -87,6 +87,86 @@ describe('acting on a ref with the same-title window moved to front', () => {
     expect(mac.run(target)).toMatchObject({ error: 'stale' })
     expect(mac.log).toEqual(['AXPress Send'])
   })
+
+  it('finds the right same-title window by its stored frame after reorder', () => {
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element(
+          'AXWindow',
+          'Untitled',
+          [0, 0, 500, 400],
+          [element('AXButton', 'Send', [100, 100, 40, 20])],
+        ),
+        element(
+          'AXWindow',
+          'Untitled',
+          [500, 0, 500, 400],
+          [element('AXButton', 'Send', [600, 100, 40, 20])],
+        ),
+      ],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'press',
+      target: {
+        pid: 1,
+        root: {
+          kind: 'window',
+          index: 0,
+          title: 'Untitled',
+          frame: { x: 0, y: 0, w: 500, h: 400 },
+        },
+        path: [0],
+        role: 'AXButton',
+        title: 'Send',
+        frame: { x: 100, y: 100, w: 40, h: 20 },
+      },
+    }
+    expect(mac.run(target)).toMatchObject({ did: 'AXPress' })
+    app.windows = [
+      app.windows[1] as (typeof app.windows)[number],
+      app.windows[0] as (typeof app.windows)[number],
+    ]
+    expect(mac.run(target)).toMatchObject({ did: 'AXPress' })
+    expect(mac.log).toEqual(['AXPress Send', 'AXPress Send'])
+  })
+
+  it('does not stale a ref when its element only moved inside a unique window', () => {
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element(
+          'AXWindow',
+          'Mail',
+          [0, 0, 500, 400],
+          [element('AXButton', 'Archive', [130, 100, 40, 20])],
+        ),
+      ],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'press',
+      target: {
+        pid: 1,
+        root: {
+          kind: 'window',
+          index: 0,
+          title: 'Mail',
+          frame: { x: 0, y: 0, w: 500, h: 400 },
+        },
+        path: [0],
+        role: 'AXButton',
+        title: 'Archive',
+        frame: { x: 100, y: 100, w: 40, h: 20 },
+      },
+    }
+    expect(mac.run(target)).toMatchObject({ did: 'AXPress' })
+  })
 })
 
 describe('matching a window to its screenshot id', () => {
@@ -117,6 +197,30 @@ describe('matching a window to its screenshot id', () => {
     expect(
       mac.run({ mode: 'window_id', pid: 1, window: 'Letters' }),
     ).toMatchObject({ id: 22, window: { title: 'Letters' } })
+    expect(mac.run({ mode: 'window_id', pid: 1, window: 0 })).toMatchObject({
+      id: 11,
+      window: { title: 'Budget' },
+    })
+  })
+
+  it('ignores a distant same-name window when another matches the bounds', () => {
+    const budget = element('AXWindow', 'Budget', [0, 0, 500, 400])
+    const mac = fakeMac(
+      [{ pid: 1, name: 'Mail', windows: [budget] }],
+      [
+        {
+          pid: 1,
+          id: 11,
+          bounds: { X: 0, Y: 0, Width: 500, Height: 400 },
+        },
+        {
+          pid: 1,
+          id: 33,
+          name: 'Budget',
+          bounds: { X: 900, Y: 900, Width: 500, Height: 400 },
+        },
+      ],
+    )
     expect(mac.run({ mode: 'window_id', pid: 1, window: 0 })).toMatchObject({
       id: 11,
       window: { title: 'Budget' },
