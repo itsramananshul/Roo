@@ -9,6 +9,7 @@ import {
 // Synthetic, non-functional values shaped like real secrets.
 const SECRETS: Array<[string, string]> = [
   ['my password is hunter2!', 'password'],
+  ['my password is monkey', 'password'],
   ['password: correcthorsebattery', 'password'],
   ['The wifi passphrase was Summer2024', 'password'],
   ['api_key=abcd1234efgh5678', 'password'],
@@ -55,6 +56,11 @@ const SAFE = [
   'Prefers 2FA via authenticator apps',
   'My password for work is stored in the team vault',
   'My password for the bank is complicated',
+  'The guest wifi password is taped to the fridge',
+  'My wifi password is under the router',
+  'The API key is rotated every month',
+  'My password is different for every site',
+  'The staging password is with Maya',
 ]
 
 describe('credential guard', () => {
