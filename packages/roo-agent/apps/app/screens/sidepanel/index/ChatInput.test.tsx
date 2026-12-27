@@ -39,10 +39,12 @@ let text = ''
 let caret = 0
 let sent: string[] = []
 let addedFiles: File[] = []
+let setInputFromCode: ((value: string) => void) | undefined
 
 function Composer({ draft }: { draft: string }) {
   const [input, setInput] = useState(draft)
   text = input
+  setInputFromCode = setInput
   return createElement(ChatInput, {
     chatId: 'chat',
     input,
@@ -97,6 +99,7 @@ async function type(value: string) {
 beforeEach(() => {
   sent = []
   addedFiles = []
+  setInputFromCode = undefined
   const container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -104,6 +107,22 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   document.body.replaceChildren()
+})
+
+describe('undo in the composer', () => {
+  it('leaves user typing to the textarea, so undo can bring it back', async () => {
+    await open('first text')
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    expect(field.value).toBe('first text')
+    expect('value' in handlers('textarea')).toBe(false)
+  })
+
+  it('shows text set by code', async () => {
+    await open('first text')
+    await act(async () => setInputFromCode?.('from code'))
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    expect(field.value).toBe('from code')
+  })
 })
 
 describe('typing @ in the composer', () => {

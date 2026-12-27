@@ -12,6 +12,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -107,6 +108,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const mentionStateRef = useRef(mentionState)
     /** A tab was picked in the open mention, so its `@…` is not message text. */
     const pickedInMentionRef = useRef(false)
+
+    // Leave what the user types in the textarea's own hands so the browser's
+    // undo history still restores it. Only write text that came from code.
+    useLayoutEffect(() => {
+      const textarea = textareaRef.current
+      if (!textarea || textarea.value === input) return
+      textarea.value = input
+    }, [input])
 
     useEffect(() => {
       inputRef.current = input
@@ -462,7 +471,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             <textarea
               ref={textareaRef}
               className="field-sizing-content wrap-anywhere max-h-60 min-h-[44px] min-w-0 flex-1 resize-none overflow-hidden border-0 bg-transparent py-2 pr-1 pl-1 text-[15px] outline-none placeholder:text-muted-foreground/80"
-              value={input}
+              defaultValue={input}
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
