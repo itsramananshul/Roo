@@ -63,7 +63,7 @@ function preText(el) {
       return;
     }
     if (node.nodeType !== 1) return;
-    if (node.tagName === 'BR') {
+    if ((node.tagName || '').toUpperCase() === 'BR') {
       out += '\\n';
       return;
     }
@@ -109,7 +109,7 @@ function fmtTable(tableEl, ctx) {
     var isHeader = inHead;
     for (var i = 0; i < tr.children.length; i++) {
       var c = tr.children[i];
-      var tag = c.tagName;
+      var tag = (c.tagName || '').toUpperCase();
       if (tag === 'TH' || tag === 'TD') {
         var txt = walk(c, cellCtx).trim()
           .replace(/[\\n\\v]+/g, ' ').replace(/ {2,}/g, ' ').replace(/\\|/g, '\\\\|');
@@ -126,12 +126,13 @@ function fmtTable(tableEl, ctx) {
   var caption = '';
   for (var i = 0; i < tableEl.children.length; i++) {
     var sec = tableEl.children[i];
-    var tag = sec.tagName;
+    var tag = (sec.tagName || '').toUpperCase();
     if (tag === 'CAPTION') {
       caption = oneLine(kids(sec, ctx).trim());
     } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
       for (var j = 0; j < sec.children.length; j++)
-        if (sec.children[j].tagName === 'TR') addTr(sec.children[j], tag === 'THEAD');
+        if ((sec.children[j].tagName || '').toUpperCase() === 'TR')
+          addTr(sec.children[j], tag === 'THEAD');
     } else if (tag === 'TR') {
       addTr(sec, false);
     }
@@ -166,7 +167,7 @@ function walk(node, ctx) {
   if (node.nodeType !== 1) return '';
 
   var el = node;
-  var T = el.tagName;
+  var T = (el.tagName || '').toUpperCase();
   if (SKIP[T]) return '';
   if (
     FORM[T] &&
