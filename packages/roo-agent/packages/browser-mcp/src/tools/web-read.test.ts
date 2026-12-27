@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { web_read } from './web-read'
+import { PAGE_ACCESS_LIMITS } from './web-read/page-access'
 import type { PageSignals } from './web-read/walls'
 
 const articleHtml = readFileSync(
@@ -23,6 +24,7 @@ interface FakeBrowser {
 function fakeBrowser(
   signals: Partial<PageSignals> = {},
   override?: (expression: string) => unknown,
+  navigate?: (url: string) => Promise<unknown>,
 ): FakeBrowser {
   const created: string[] = []
   const navigated: string[] = []
@@ -68,7 +70,7 @@ function fakeBrowser(
       setDownloadBehavior: async () => ({}),
       navigate: async ({ url }: { url: string }) => {
         navigated.push(url)
-        return { frameId: 'frame-1' }
+        return navigate ? await navigate(url) : { frameId: 'frame-1' }
       },
     },
     Runtime: {
@@ -227,6 +229,54 @@ describe('web_read', () => {
     const text = textOf(result)
     expect(text).toContain('Extractor: feed:rss')
     expect(text).toContain('1. [How Tide Pools Survive the Winter]')
+  })
+
+  it('returns after its time limit when the server never answers, and closes the tab', async () => {
+    const browser = fakeBrowser({}, undefined, () => new Promise(() => {}))
+    const limits = PAGE_ACCESS_LIMITS as unknown as { LOAD_RETURN_MS: number }
+    const saved = limits.LOAD_RETURN_MS
+    limits.LOAD_RETURN_MS = 20
+    let result: Awaited<ReturnType<typeof executeTool>> | 'stuck'
+    try {
+      result = await Promise.race([
+        executeTool(
+          web_read,
+          { url: ARTICLE_URL, mode: 'raw', dismissConsent: false },
+          { session: browser.session },
+        ),
+        new Promise<'stuck'>((resolve) =>
+          setTimeout(() => resolve('stuck'), 500),
+        ),
+      ])
+    } finally {
+      limits.LOAD_RETURN_MS = saved
+    }
+    expect(result).not.toBe('stuck')
+    if (result === 'stuck') return
+    expect(result.structuredContent).toMatchObject({ status: 'unreachable' })
+    expect(textOf(result)).toContain('has not answered')
+    expect(browser.closed).toEqual([9])
+  })
+
+  it('closes its tab when stopped while the server has not answered', async () => {
+    const browser = fakeBrowser({}, undefined, () => new Promise(() => {}))
+    const stop = new AbortController()
+    const hung = executeTool(
+      web_read,
+      { url: ARTICLE_URL, mode: 'raw', dismissConsent: false },
+      { session: browser.session, signal: stop.signal },
+    ).catch((error: Error) => error)
+    while (browser.navigated.length === 0)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    stop.abort()
+    const outcome = await Promise.race([
+      hung,
+      new Promise<'stuck'>((resolve) =>
+        setTimeout(() => resolve('stuck'), 500),
+      ),
+    ])
+    expect(outcome).toBeInstanceOf(Error)
+    expect(browser.closed).toEqual([9])
   })
 
   it('requires exactly one of url or page', async () => {
