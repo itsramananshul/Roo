@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { parseHTML } from 'linkedom'
@@ -133,5 +135,64 @@ describe('preview thumbnails of the time bar', () => {
     expect(await captionsOf({ html, files, loaded: ['/en.vtt'] })).toBe(
       'Now open photo.jpg',
     )
+  })
+})
+
+describe('YouTube caption language', () => {
+  it('asks the YouTube reader for the requested language', async () => {
+    const fixture = (name: string) =>
+      readFileSync(join(import.meta.dir, '../web-read/fixtures', name), 'utf8')
+    const html = fixture('youtube-watch.html')
+    const json3 = fixture('youtube-timedtext.json3')
+    const fetched: string[] = []
+    const window = {
+      ytInitialPlayerResponse: JSON.parse(
+        /ytInitialPlayerResponse = (\{.*?\});<\/script>/s.exec(html)?.[1] ??
+          '{}',
+      ),
+    }
+    const document = {
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      documentElement: { lang: 'en' },
+    }
+    const location = new URL('https://www.youtube.com/watch?v=abcDEF12345')
+    const globals = {
+      window,
+      document,
+      location,
+      fetch: async (input: string) => {
+        fetched.push(String(input))
+        return {
+          ok: true,
+          status: 200,
+          text: async () =>
+            String(input).includes('/api/timedtext') ? json3 : '',
+        }
+      },
+      performance: { getEntriesByType: () => [] },
+      navigator: { language: 'en-US' },
+    }
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => ({
+          result: {
+            value: await new Function(
+              ...Object.keys(globals),
+              `return ${expression}`,
+            )(...Object.values(globals)),
+          },
+        }),
+      },
+    } as unknown as ProtocolApi
+    const outcome = await mediaTranscript({
+      ctx: { session: {} as BrowserSession },
+      session,
+      pageUrl: 'https://www.youtube.com/watch?v=abcDEF12345',
+      item: { index: 0 } as MediaItem,
+      options: { source: 'captions', language: 'de-DE', speed: 2 },
+    })
+    expect(outcome.source).toContain('German')
+    expect(fetched[0]).toContain('lang=de')
   })
 })

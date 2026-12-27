@@ -48,7 +48,7 @@ export function isYoutubeWatchUrl(raw: string): boolean {
  * caption track baseUrl, the transcript panel's get_transcript endpoint, and
  * finally the page's own "Show transcript" panel (what a user would open).
  */
-export function youtubeProbeExpression(): string {
+export function youtubeProbeExpression(language?: string): string {
   return `(async () => {
     const out = { videoId: null, title: '', author: '', description: '', lengthSeconds: null, tracks: [], chosen: null, attempts: [] };
     const query = new URLSearchParams(location.search);
@@ -82,8 +82,19 @@ export function youtubeProbeExpression(): string {
     const tracks = (pr && pr.captions && pr.captions.playerCaptionsTracklistRenderer && pr.captions.playerCaptionsTracklistRenderer.captionTracks) || [];
     const nameOf = (t) => (t.name && (t.name.simpleText || (t.name.runs || []).map((r) => r.text).join(''))) || t.languageCode;
     out.tracks = tracks.map((t) => ({ lang: t.languageCode, name: nameOf(t), kind: t.kind || '' }));
+    const wanted = ${JSON.stringify((language ?? '').trim().toLowerCase())};
+    const baseLang = (code) => String(code || '').toLowerCase().split(/[-_]/)[0];
+    const matchesWanted = (t, exact) => {
+      if (!wanted) return false;
+      const code = String(t.languageCode || '').toLowerCase();
+      return exact ? code === wanted : code === wanted || baseLang(code) === baseLang(wanted);
+    };
     const pref = (document.documentElement.lang || navigator.language || 'en').slice(0, 2).toLowerCase();
-    const pick = tracks.find((t) => t.kind !== 'asr' && t.languageCode.startsWith(pref))
+    const pick = (wanted && (tracks.find((t) => t.kind !== 'asr' && matchesWanted(t, true))
+      || tracks.find((t) => matchesWanted(t, true))
+      || tracks.find((t) => t.kind !== 'asr' && matchesWanted(t, false))
+      || tracks.find((t) => matchesWanted(t, false))))
+      || tracks.find((t) => t.kind !== 'asr' && t.languageCode.startsWith(pref))
       || tracks.find((t) => t.kind !== 'asr' && t.languageCode.startsWith('en'))
       || tracks.find((t) => t.languageCode.startsWith(pref))
       || tracks.find((t) => t.languageCode.startsWith('en'))

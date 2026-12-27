@@ -357,7 +357,7 @@ export function readTextTrackExpression(
   return `(async () => {
     ${MEDIA_PRELUDE}
     const { el: v } = rooPick(${index});
-    const wanted = ${JSON.stringify((language ?? '').toLowerCase())};
+    const wanted = ${JSON.stringify((language ?? '').trim().toLowerCase())};
     const trackEls = [...v.querySelectorAll('track')];
     const all = [...v.textTracks];
     const tracks = all.map((t) => {
@@ -366,8 +366,14 @@ export function readTextTrackExpression(
     });
     const usable = all.filter((t) => t.kind === 'captions' || t.kind === 'subtitles' || !t.kind);
     const pageLang = (document.documentElement.lang || navigator.language || '').slice(0, 2).toLowerCase();
+    const baseLang = (tag) => String(tag || '').toLowerCase().split(/[-_]/)[0];
+    const matchesWanted = (t, exact) => {
+      if (!wanted) return false;
+      const code = String(t.language || '').toLowerCase();
+      return exact ? code === wanted : code === wanted || baseLang(code) === baseLang(wanted);
+    };
     const isDefault = (t) => { const el = trackEls.find((te) => te.track === t); return Boolean(el && el.default); };
-    const pick = (wanted && usable.find((t) => (t.language || '').toLowerCase().startsWith(wanted)))
+    const pick = (wanted && (usable.find((t) => matchesWanted(t, true)) || usable.find((t) => matchesWanted(t, false))))
       || usable.find((t) => t.mode === 'showing')
       || usable.find(isDefault)
       || (pageLang && usable.find((t) => (t.language || '').toLowerCase().startsWith(pageLang)))
