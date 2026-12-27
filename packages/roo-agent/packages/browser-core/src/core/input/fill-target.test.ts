@@ -88,7 +88,7 @@ function fakeField(field: Record<string, unknown> = {}, page: FakePage = {}) {
         returnByValue?: boolean
         arguments?: { value: unknown }[]
       }) => {
-        if (fn.startsWith('function (hit)')) {
+        if (fn.startsWith('function (hit')) {
           return { result: { value: page.cover ?? null } }
         }
         // Clearing and reading the text is not what these tests are about.
