@@ -7,7 +7,10 @@ import {
   tryMarkdownFirst,
 } from './markdown-first'
 
-type Site = Record<string, { type: string; body: string; byAccept?: boolean }>
+type Site = Record<
+  string,
+  { type: string; body: string; byAccept?: boolean; finalUrl?: string }
+>
 
 function fakeFetch(site: Site, seen: string[] = []): FetchLike {
   return async (url, init) => {
@@ -25,6 +28,7 @@ function fakeFetch(site: Site, seen: string[] = []): FetchLike {
     return {
       ok: true,
       status: 200,
+      ...(entry.finalUrl && { url: entry.finalUrl }),
       headers: { get: () => entry.type },
       text: async () => entry.body,
     }
@@ -61,6 +65,33 @@ describe('markdown-first web_read', () => {
     expect(result.extracted?.extractor).toBe('markdown:accept')
     expect(result.extracted?.title).toBe('Install')
     expect(result.sourceUrl).toBe(PAGE)
+  })
+
+  it('does not return markdown from a different address after a redirect', async () => {
+    const result = await tryMarkdownFirst('https://docs.test/orders', {
+      fetchImpl: fakeFetch({
+        'https://docs.test/orders': {
+          type: 'text/markdown; charset=utf-8',
+          body: '# Sign in\n\nEnter your e-mail address to see your orders.\n',
+          finalUrl: 'https://docs.test/login',
+        },
+      }),
+    })
+    expect(result.extracted).toBeUndefined()
+    expect(result.sourceUrl).toBeUndefined()
+  })
+
+  it('still accepts a trailing-slash redirect of the same page', async () => {
+    const result = await tryMarkdownFirst('https://docs.test/guide/install', {
+      fetchImpl: fakeFetch({
+        'https://docs.test/guide/install': {
+          type: 'text/markdown; charset=utf-8',
+          body: BODY,
+          finalUrl: `${PAGE}/`,
+        },
+      }),
+    })
+    expect(result.extracted?.extractor).toBe('markdown:accept')
   })
 
   it('falls back to <url>.md and ignores HTML served as markdown', async () => {
