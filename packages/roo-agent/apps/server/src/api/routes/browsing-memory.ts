@@ -160,7 +160,7 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
       if (!normalized) return c.json({ error: 'Not a site name' }, 400)
       const current = await store.getSettings()
       const pausedHosts = paused
-        ? [...current.pausedHosts.filter((h) => h !== normalized), normalized]
+        ? [normalized, ...current.pausedHosts.filter((h) => h !== normalized)]
         : current.pausedHosts.filter((h) => h !== normalized)
       const next = await store.updateSettings({ pausedHosts })
       return c.json(await settingsView(store, next))

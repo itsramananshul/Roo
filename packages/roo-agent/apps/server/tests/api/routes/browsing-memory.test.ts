@@ -116,6 +116,26 @@ describe('/browsing-memory routes', () => {
     expect(await cleared.json()).toEqual({ deleted: 1, siteRecipesDeleted: 0 })
   })
 
+  it('keeps a new pause even when the paused list is full', async () => {
+    useTempDb()
+    const app = createBrowsingMemoryRoutes()
+    const pausedHosts = Array.from(
+      { length: 500 },
+      (_, index) => `site${index}.example`,
+    )
+    const saved = await app.request('/settings', json({ pausedHosts }, 'PUT'))
+    expect(saved.status).toBe(200)
+
+    const paused = await app.request(
+      '/pause',
+      json({ host: 'new.example', paused: true }),
+    )
+    expect(paused.status).toBe(200)
+    const body = (await paused.json()) as { pausedHosts: string[] }
+    expect(body.pausedHosts).toContain('new.example')
+    expect(body.pausedHosts).toHaveLength(500)
+  })
+
   it('saving the list forgets pages kept from a site already on it', async () => {
     useTempDb()
     await store.updateSettings({ excludedDomains: ['gov', 'bücher.de'] })
