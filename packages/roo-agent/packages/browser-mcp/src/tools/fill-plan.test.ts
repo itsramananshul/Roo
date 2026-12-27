@@ -1482,6 +1482,24 @@ describe('details of the company', () => {
   })
 })
 
+describe('an address line 3', () => {
+  const data = { address: '12 Main St', 'address line 2': 'Apt 4' }
+
+  it('does not repeat line 1 or line 2', () => {
+    for (const item of [
+      { label: 'Address line 3' },
+      { label: 'Address line 3', autocomplete: 'address-line3' },
+    ]) {
+      const [entry] = buildFillPlan([field(item)], factsFromData(data)).entries
+      expect([item, entry?.action, entry?.value]).toEqual([
+        item,
+        'skip',
+        undefined,
+      ])
+    }
+  })
+})
+
 it('takes the family name first from a name in East Asian script', () => {
   expect(splitPersonName('山田 太郎')).toEqual({
     family: '山田',
