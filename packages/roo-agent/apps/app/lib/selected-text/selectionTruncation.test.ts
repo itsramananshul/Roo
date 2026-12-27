@@ -23,6 +23,7 @@ const before = { window: scope.window, document: scope.document }
 scope.window = {
   getSelection: () => ({ toString: () => marked }),
   location: { href: 'https://a.example/long' },
+  addEventListener: () => {},
 }
 scope.document = {
   title: 'Long page',
@@ -45,17 +46,48 @@ it('records that a long selection and page text were cut', async () => {
 
   marked = longText
   listeners.get('mouseup')?.({ isTrusted: true })
-  expect(sent[0]).toMatchObject({
+  expect(sent.at(-1)).toMatchObject({
     text: 'x'.repeat(5000),
     truncated: true,
     totalLength: 10009,
   })
-  expect((sent[0] as { text: string }).text).not.toContain('LAST LINE')
+  expect((sent.at(-1) as { text: string }).text).not.toContain('LAST LINE')
 
   const page = await handlers.get('runtime.getPageContext')?.(undefined)
   expect(page).toMatchObject({
     text: 'x'.repeat(5000),
     textTruncated: true,
     textTotalLength: 10009,
+  })
+})
+
+it('cuts page and selection text without splitting an emoji', async () => {
+  const emoji = '😀'
+  const pageText = `${'x'.repeat(4999)}${emoji}tail`
+  const selected = `${'y'.repeat(4999)}${emoji}tail`
+  const doc = scope.document as {
+    body: { innerText: string }
+  }
+  doc.body.innerText = pageText
+  const script = (await import('@/entrypoints/selection.content'))
+    .default as unknown as { main: () => void }
+  script.main()
+  sent.length = 0
+  marked = selected
+  listeners.get('mouseup')?.({ isTrusted: true })
+
+  expect(sent[0]).toMatchObject({
+    text: 'y'.repeat(4999),
+    truncated: true,
+    totalLength: selected.length,
+  })
+
+  const page = (await handlers.get('runtime.getPageContext')?.(undefined)) as {
+    text: string
+  }
+  expect(page).toMatchObject({
+    text: 'x'.repeat(4999),
+    textTruncated: true,
+    textTotalLength: pageText.length,
   })
 })
