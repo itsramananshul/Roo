@@ -120,30 +120,22 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
 
     const closeMention = useCallback(() => {
       const state = mentionStateRef.current
-      if (state.isOpen) {
-        const currentInput = inputRef.current
-        const beforeMention = currentInput.slice(0, state.startPosition)
-        const afterMention = currentInput.slice(
-          state.startPosition + 1 + state.filterText.length,
-        )
-        const nextInput = beforeMention + afterMention
-        inputRef.current = nextInput
-        onInputChange(nextInput)
-        const nextMentionState = {
-          isOpen: false,
-          filterText: '',
-          startPosition: 0,
-        }
-        mentionStateRef.current = nextMentionState
-        setMentionState(nextMentionState)
-
-        requestAnimationFrame(() => {
-          textareaRef.current?.focus()
-          const newPosition = beforeMention.length
-          textareaRef.current?.setSelectionRange(newPosition, newPosition)
-        })
+      if (!state.isOpen) return
+      const mentionEnd = state.startPosition + 1 + state.filterText.length
+      const nextMentionState = {
+        isOpen: false,
+        filterText: '',
+        startPosition: 0,
       }
-    }, [onInputChange])
+      mentionStateRef.current = nextMentionState
+      setMentionState(nextMentionState)
+
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus()
+        const end = Math.min(mentionEnd, inputRef.current.length)
+        textareaRef.current?.setSelectionRange?.(end, end)
+      })
+    }, [])
 
     const openMentionAtCursor = useCallback(() => {
       const textarea = textareaRef.current
@@ -171,7 +163,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       requestAnimationFrame(() => {
         textarea.focus()
         const newPosition = cursorPosition + 1
-        textarea.setSelectionRange(newPosition, newPosition)
+        textarea.setSelectionRange?.(newPosition, newPosition)
       })
     }, [onInputChange])
 
@@ -201,11 +193,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const isSubmitDisabled = sendDisabled || (isBusy && !canSteer)
 
     const handleSubmit = (e: FormEvent) => {
-      if (mentionStateRef.current.isOpen) {
-        e.preventDefault()
-        closeMention()
-        return
-      }
+      if (mentionStateRef.current.isOpen) closeMention()
       if (isSubmitDisabled) {
         e.preventDefault()
         return
@@ -280,13 +268,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     }
 
     const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-      if (mentionState.isOpen) {
-        if (
-          e.key === 'ArrowDown' ||
-          e.key === 'ArrowUp' ||
-          e.key === 'Enter' ||
-          e.key === 'Escape'
-        ) {
+      if (mentionStateRef.current.isOpen) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') return
+        if (e.key === 'Escape') {
+          closeMention()
           return
         }
         if (e.key === 'Tab') {
@@ -304,6 +289,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         !e.nativeEvent.isComposing
       ) {
         e.preventDefault()
+        if (mentionStateRef.current.isOpen) closeMention()
         if (input.trim() && !isSubmitDisabled) {
           e.currentTarget.form?.requestSubmit()
         }

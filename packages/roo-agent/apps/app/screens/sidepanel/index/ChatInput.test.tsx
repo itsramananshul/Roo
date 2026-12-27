@@ -14,6 +14,8 @@ Object.assign(globalThis, {
   HTMLElement: dom.HTMLElement,
   HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
   Node: dom.Node,
+  requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+  cancelAnimationFrame: clearTimeout,
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 
@@ -217,5 +219,67 @@ describe('pasting and dropping in the composer', () => {
     await act(async () => handlers('section').onDrop(event([picture()])))
     expect(prevented).toBe(1)
     expect(addedFiles).toHaveLength(1)
+  })
+})
+
+describe('an @name at the end of a message', () => {
+  const enter = () =>
+    handlers('textarea').onKeyDown({
+      key: 'Enter',
+      shiftKey: false,
+      metaKey: false,
+      ctrlKey: false,
+      nativeEvent: {},
+      preventDefault() {},
+      currentTarget: {
+        form: {
+          requestSubmit: () =>
+            handlers('form').onSubmit({ preventDefault() {} }),
+        },
+      },
+    })
+
+  it('sends the message with the name when Send is pressed', async () => {
+    await open()
+    await type('write to @bob')
+    expect(picker.isOpen).toBe(true)
+    await act(async () => handlers('form').onSubmit({ preventDefault() {} }))
+    expect(sent).toEqual(['write to @bob'])
+    expect(text).toBe('write to @bob')
+  })
+
+  it('sends the message with the name when Enter is pressed', async () => {
+    await open()
+    await type('write to @bob')
+    expect(picker.isOpen).toBe(true)
+    await act(async () => enter())
+    expect(sent).toEqual(['write to @bob'])
+    expect(text).toBe('write to @bob')
+  })
+
+  it('keeps the name when the picker is closed with Escape', async () => {
+    await open()
+    await type('write to @bob')
+    await act(async () =>
+      handlers('textarea').onKeyDown({
+        key: 'Escape',
+        preventDefault() {},
+        nativeEvent: {},
+      }),
+    )
+    expect(text).toBe('write to @bob')
+  })
+
+  it('keeps the name when the picker is closed with Tab', async () => {
+    await open()
+    await type('write to @bob')
+    await act(async () =>
+      handlers('textarea').onKeyDown({
+        key: 'Tab',
+        preventDefault() {},
+        nativeEvent: {},
+      }),
+    )
+    expect(text).toBe('write to @bob')
   })
 })
