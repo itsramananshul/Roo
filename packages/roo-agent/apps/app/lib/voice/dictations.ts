@@ -72,7 +72,7 @@ export class Dictations {
     this.openChat = id
     this.departures++
     for (const { session } of this.sending) {
-      void session.then((each) => each?.pause?.())
+      void session.then((each) => each?.pause?.()).catch(() => {})
     }
   }
 
@@ -82,7 +82,13 @@ export class Dictations {
     this.changed()
     const release = this.trackOrder(dictation.id)
     try {
-      const session = await dictation.session
+      let session: VoiceSession | null
+      try {
+        session = await dictation.session
+      } catch (error) {
+        this.failed([dictation], null, error)
+        return
+      }
       let text: string | undefined
       let error: unknown
       let stopped = true
@@ -279,7 +285,7 @@ export class Dictations {
 
 /** Lets go of a dictation, its sound included. */
 function cancel({ session }: Dictation): void {
-  void session.then((each) => each?.cancel())
+  void session.then((each) => each?.cancel()).catch(() => {})
 }
 
 /** The dictations of the chat in this window. */
