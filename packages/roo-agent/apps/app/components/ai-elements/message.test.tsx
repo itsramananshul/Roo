@@ -74,6 +74,18 @@ describe('text in angle brackets', () => {
   })
 })
 
+describe('finished text', () => {
+  it.each([
+    'The range is [0, 10) and it excludes 10',
+    'why does arr[i fail',
+    'def f(*args, **kwargs): what is this',
+    'https://en.wikipedia.org/wiki/Mercury_(planet)',
+    '_id is the key',
+  ])('is shown as written, not repaired: %s', (text) => {
+    expect(textOf(reply(text))).toBe(text)
+  })
+})
+
 describe("the user's own message", () => {
   it('uses the normal text colour on parts with their own background', () => {
     ownRule('code-block', 'text-foreground')

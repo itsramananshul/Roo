@@ -345,13 +345,16 @@ export const MessageBranchPage = ({
   )
 }
 
-export type MessageResponseProps = ComponentProps<typeof Streamdown>
+export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
+  /** The reply is still arriving, so a half-written tag or marker may finish later. */
+  isStreaming?: boolean
+}
 
 /**
  * @public
  */
 export const MessageResponse = memo(
-  ({ className, ...props }: MessageResponseProps) => (
+  ({ className, isStreaming = false, ...props }: MessageResponseProps) => (
     <Streamdown
       className={cn(
         'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
@@ -370,10 +373,18 @@ export const MessageResponse = memo(
       )}
       shikiTheme={themes}
       rehypePlugins={SAFE_REHYPE_PLUGINS}
+      // A finished reply is complete Markdown: repairing it as if it were cut
+      // off mangles ranges like `[0, 10)`, URLs with brackets and `_ids`.
+      mode={isStreaming ? 'streaming' : 'static'}
+      parseIncompleteMarkdown={isStreaming}
       {...props}
     />
   ),
-  (prevProps, nextProps) => prevProps.children === nextProps.children,
+  (prevProps, nextProps) =>
+    prevProps.children === nextProps.children &&
+    prevProps.isStreaming === nextProps.isStreaming &&
+    prevProps.className === nextProps.className &&
+    prevProps.components === nextProps.components,
 )
 
 MessageResponse.displayName = 'MessageResponse'
