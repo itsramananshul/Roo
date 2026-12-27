@@ -195,6 +195,12 @@ const HOUSEKEEPING: ReadonlySet<string> = new Set([
   'Target.getTargetInfo',
 ])
 
+/** Raw commands that open an address in a page. */
+const RAW_NAVIGATIONS: ReadonlySet<string> = new Set([
+  'Page.navigate',
+  'Page.navigateToHistoryEntry',
+])
+
 /** A click can return shortly before the navigation it caused starts. */
 const LATE_NAVIGATION_MS = 300
 
@@ -923,8 +929,7 @@ export class GatedCall {
               return
             }
             await this.touch(pageId)
-            await this.admit(url)
-            if (isFile(url)) await this.watch(pageId, true)
+            await this.admitDestination(pageId, url)
             return
           }
           await this.touch(pageId)
@@ -1030,7 +1035,22 @@ export class GatedCall {
     })
     const { currentIndex, entries } = await session.Page.getNavigationHistory()
     const entry = entries[currentIndex + step]
-    if (entry) await this.admit(entry.url)
+    if (entry) await this.admitDestination(pageId, entry.url)
+  }
+
+  /** Allows opening `url` in a page; what a file there shows is held. */
+  private async admitDestination(
+    pageId: number | undefined,
+    url: string,
+  ): Promise<void> {
+    await this.admit(url)
+    if (!isFile(url)) return
+    if (pageId === undefined) {
+      throw new PageGateRefusal(
+        `${url} was not opened: Roo cannot tell which tab would show it, so it cannot ask about the other files it shows. Open it with navigate.`,
+      )
+    }
+    await this.watch(pageId, true)
   }
 
   /**
@@ -1046,10 +1066,12 @@ export class GatedCall {
     const { url, targetId } = params
     const purpose = RAW_READS.test(method) ? 'open' : 'change'
     const script = typeof url === 'string' && SCRIPT_ADDRESS.test(url)
-    if (typeof url === 'string') await this.admit(url)
-    if (method === 'Page.navigateToHistoryEntry') {
-      await this.admitHistoryEntry(params.entryId, on)
-    }
+    if (RAW_NAVIGATIONS.has(method)) {
+      const pageId = await this.rawPage(on)
+      if (pageId !== undefined) await this.touch(pageId)
+      const to = url ?? (await this.historyEntry(params.entryId, on))
+      if (typeof to === 'string') await this.admitDestination(pageId, to)
+    } else if (typeof url === 'string') await this.admit(url)
     if (HOUSEKEEPING.has(method) && !script) return given
     if (typeof targetId === 'string') {
       await this.admitTarget({ targetId }, undefined, purpose)
@@ -1129,10 +1151,24 @@ export class GatedCall {
     return (await pages.getSession(pageId, { allowUnresponsive: true })).session
   }
 
-  private async admitHistoryEntry(
+  /** The page a raw command goes to, if it is a tab's own. */
+  private async rawPage({
+    pageId,
+    sessionId,
+  }: {
+    sessionId?: string
+    pageId?: number
+  }): Promise<number | undefined> {
+    if (pageId !== undefined || sessionId === undefined) return pageId
+    const target = await this.targetOf({}, sessionId)
+    return (await this.pageOfTarget(target?.targetId))?.pageId
+  }
+
+  /** The address of an entry in the history of a raw command's page. */
+  private async historyEntry(
     entryId: unknown,
     { pageId, sessionId }: { sessionId?: string; pageId?: number },
-  ): Promise<void> {
+  ): Promise<string | undefined> {
     const browser = this.ctx.session
     const session =
       sessionId ??
@@ -1140,14 +1176,13 @@ export class GatedCall {
         ? undefined
         : (await browser.pages.getSession(pageId, { allowUnresponsive: true }))
             .sessionId)
-    if (session === undefined) return
+    if (session === undefined) return undefined
     const history = (await browser.cdp(
       'Page.getNavigationHistory',
       {},
       session,
     )) as { entries?: { id: number; url: string }[] }
-    const entry = history.entries?.find((e) => e.id === entryId)
-    if (entry) await this.admit(entry.url)
+    return history.entries?.find((entry) => entry.id === entryId)?.url
   }
 
   /** Allows work on a target a script names, or on the one of its session. */
@@ -1168,12 +1203,16 @@ export class GatedCall {
       return
     }
     // As a page it is judged by what it shows as well.
-    const { pages } = browser
-    const { targetId } = targetInfo
+    const page = await this.pageOfTarget(targetInfo.targetId)
+    if (page) await this.admitPage(page.pageId, purpose)
+  }
+
+  private async pageOfTarget(targetId: string | undefined) {
+    if (targetId === undefined) return undefined
+    const { pages } = this.ctx.session
     const find = async () =>
       (await pages.list()).find((page) => page.targetId === targetId)
-    const page = pages.getInfoByTarget?.(targetId) ?? (await find())
-    if (page) await this.admitPage(page.pageId, purpose)
+    return pages.getInfoByTarget?.(targetId) ?? (await find())
   }
 
   private async targetOf(params: Params, sessionId: string | undefined) {

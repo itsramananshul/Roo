@@ -168,6 +168,7 @@ function fakeBrowser(first = WEB) {
       navigateToHistoryEntry: async ({ entryId }: { entryId: number }) => {
         const page = pages.get(pageId)
         if (page) page.index = entryId
+        show(pageId, urlOf(pageId))
       },
     },
     DOMSnapshot: {
@@ -220,6 +221,11 @@ function fakeBrowser(first = WEB) {
     }
     if (method === 'Browser.createTab') return open(String(params.url))
     if (method === 'Page.navigate') return load(pageId, String(params.url))
+    if (method === 'Page.navigateToHistoryEntry') {
+      const page = pages.get(pageId)
+      if (page) page.index = Number(params.entryId)
+      return show(pageId, urlOf(pageId))
+    }
     if (method === 'Runtime.evaluate') {
       reads.push(urlOf(pageId))
       return `text of ${urlOf(pageId)}`
@@ -289,6 +295,7 @@ function fakeBrowser(first = WEB) {
       back: async () => {
         const page = pages.get(pageId)
         if (page) page.index -= 1
+        show(pageId, urlOf(pageId))
       },
     }),
     observe: (pageId: number) => ({
@@ -1122,6 +1129,46 @@ describe('page gate', () => {
     expect(result.isError).toBeUndefined()
     expect(textOf(result)).toContain('downloads it instead')
     expect(browser.reads).toEqual([])
+  })
+
+  it('holds what a file shows that a raw command opened', async () => {
+    const doc = 'file:///docs/a.html'
+    const picture = 'file:///private/b.png'
+    const page = 'https://site.test/'
+    const commands: Record<string, (session: BrowserSession) => unknown> = {
+      'cdp with a session': (session) =>
+        session.cdp('Page.navigate', { url: doc }, 'session-1'),
+      'cdp to an earlier page': (session) =>
+        session.cdp('Page.navigateToHistoryEntry', { entryId: 0 }, 'session-1'),
+      'the connection of a page': async (session) =>
+        (await session.pages.getSession(1)).session.Page.navigate({ url: doc }),
+      'an earlier page on the connection': async (session) =>
+        (await session.pages.getSession(1)).session.Page.navigateToHistoryEntry(
+          { entryId: 0 },
+        ),
+      'the back button': (session) => session.nav(1).back(),
+    }
+    for (const [name, command] of Object.entries(commands)) {
+      const { session, parts, arrived, follow } = fakeBrowser(doc)
+      follow(1, page)
+      parts.set(doc, [picture])
+      const { gate, shown } = fakeGate([doc])
+      const script = defineTool({
+        name: 'run',
+        description: '',
+        input: z.object({}),
+        handler: async (_, ctx) => {
+          await command(ctx.session)
+          return textResult('done')
+        },
+      })
+      await executeTool(script, {}, { session, pageGate: gate })
+      expect({ name, shown, arrived: arrived(1) }).toEqual({
+        name,
+        shown: [[picture]],
+        arrived: [],
+      })
+    }
   })
 
   it('says so when the browser shows a new tab page instead', async () => {
