@@ -349,7 +349,10 @@ function fromMessage(message: string, ctx: ChatErrorContext): ChatError | null {
     return {
       code: 'provider_config',
       title: 'Provider not configured',
-      message: safeMessage(message, 'This provider is not fully configured.'),
+      message: safeMessage(
+        message.slice(0, DETAILS_MAX_LENGTH),
+        'This provider is not fully configured.',
+      ),
       retryable: false,
       provider: ctx.provider,
       details: toDetails(message),
