@@ -219,21 +219,27 @@ function webComponent(mode: 'open' | 'closed') {
 }
 
 /** What the shipped page function says about a click meant for `target`. */
-async function coverOf(target: FakeNode, hit: FakeNode) {
+async function coverOf(
+  target: FakeNode,
+  hit: FakeNode,
+  action?: 'click' | 'hover',
+) {
   const byId: Record<string, FakeNode> = { 'obj-7': target, 'obj-9': hit }
   const { api } = session(9, null)
   Object.assign(api.Runtime, {
     callFunctionOn: async (params: {
       objectId: string
       functionDeclaration: string
-      arguments: Array<{ objectId: string }>
+      arguments: Array<{ objectId?: string; value?: unknown }>
     }) => {
       const run = new Function(`return (${params.functionDeclaration})`)()
-      const args = params.arguments.map((arg) => byId[arg.objectId])
+      const args = params.arguments.map((arg) =>
+        arg.objectId ? byId[arg.objectId] : arg.value,
+      )
       return { result: { value: run.apply(byId[params.objectId], args) } }
     },
   })
-  return findCoveringElement(api, 7, { x: 1, y: 1 })
+  return findCoveringElement(api, 7, { x: 1, y: 1 }, action)
 }
 
 describe('a hit in another document', () => {
@@ -336,6 +342,16 @@ describe('a label placed in the slot of a web component', () => {
 })
 
 describe('hovering a covered element', () => {
+  it('reaches a disabled button through the tooltip wrapper around it', async () => {
+    const body = node('body', null)
+    const wrapper = node('span', body)
+    const button = node('button', wrapper)
+    expect(await coverOf(button, wrapper, 'hover')).toBeNull()
+    expect(await coverOf(button, wrapper)).toContain('ancestor of the target')
+    // Something beside it still covers it.
+    expect(await coverOf(button, node('div', body), 'hover')).toBe('<div>')
+  })
+
   it('refuses and names what lies on top instead of hovering it', async () => {
     const moves: unknown[] = []
     const session = {

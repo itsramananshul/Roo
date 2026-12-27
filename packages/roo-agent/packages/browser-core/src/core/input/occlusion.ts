@@ -17,14 +17,15 @@ export const ROO_GLOW_OVERLAY_ID = 'roo-glow-overlay'
  * Runs with `this` = target and `hit` = topmost node at the click point.
  * Returns null when the click would reach the target (the hit is the target,
  * inside it, an ancestor of it or one of its labels), otherwise a short
- * description of the outermost element covering it.
+ * description of the outermost element covering it. With `ancestorReaches` an
+ * ancestor of the target does not cover it.
  *
  * Parents are those the page is drawn with: an element placed in a slot sits
  * inside the web component's own button or link. A closed shadow root hides
  * that slot (assignedSlot is null), so the slots of the roots around the
  * target and the hit are asked instead.
  */
-const COVER_FN = `function (hit) {
+const COVER_FN = `function (hit, ancestorReaches) {
   const roots = new Set();
   for (const start of [this, hit]) for (let r = start && start.getRootNode(); r && r.host; r = r.host.getRootNode()) roots.add(r);
   const slotOf = (n) => {
@@ -86,6 +87,7 @@ const COVER_FN = `function (hit) {
   const widget = isField(this) && this.closest ? this.closest('.monaco-editor,.cm-editor,.CodeMirror,.ace_editor') : null;
   if (widget && contains(widget, hit) && !interactive(hit)) return null;
   if (contains(hit, this)) {
+    if (ancestorReaches) return null;
     return describe(hit) + ' is an ancestor of the target, so the click cannot reach the element';
   }
   const doc = this.ownerDocument;
@@ -117,11 +119,16 @@ export async function nodeAt(
   }
 }
 
-/** Names the element covering `backendNodeId` at `point`, or null. Best effort. */
+/**
+ * Names the element covering `backendNodeId` at `point`, or null. Best effort.
+ * A hover also counts when it lands on an ancestor of the target: a tooltip
+ * around a disabled button (pointer-events: none) listens there.
+ */
 export async function findCoveringElement(
   session: ProtocolApi,
   backendNodeId: number,
   point: { x: number; y: number },
+  action: 'click' | 'hover' = 'click',
 ): Promise<string | null> {
   if (typeof session.DOM.getNodeForLocation !== 'function') return null
   try {
@@ -149,7 +156,7 @@ export async function findCoveringElement(
       const result = await session.Runtime.callFunctionOn({
         objectId: targetId,
         functionDeclaration: COVER_FN,
-        arguments: [{ objectId: coveringId }],
+        arguments: [{ objectId: coveringId }, { value: action === 'hover' }],
         returnByValue: true,
       })
       const value = result.result?.value
