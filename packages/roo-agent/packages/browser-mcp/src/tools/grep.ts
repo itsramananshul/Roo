@@ -11,6 +11,63 @@ const INCOMPLETE_NOTE =
   'The search is incomplete: this pattern is too slow for some lines, so they were not checked and there may be more matches. Use a simpler pattern, without a repeat inside a repeat such as (\\w+\\s?)+.'
 const REF_SUFFIX_PATTERN = / \[ref=e\d+\]$/
 
+const PAGE_CONTENT_EXPRESSION = `(function() {
+  var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1, CANVAS: 1, VIDEO: 1, AUDIO: 1, OBJECT: 1, EMBED: 1, SVG: 1 };
+  var BLOCK = { ADDRESS: 1, ARTICLE: 1, ASIDE: 1, BLOCKQUOTE: 1, DD: 1, DIV: 1, DL: 1, DT: 1, FIELDSET: 1, FIGCAPTION: 1, FIGURE: 1, FOOTER: 1, FORM: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, HEADER: 1, HR: 1, LI: 1, MAIN: 1, NAV: 1, OL: 1, P: 1, PRE: 1, SECTION: 1, TABLE: 1, TBODY: 1, TD: 1, TH: 1, THEAD: 1, TR: 1, UL: 1 };
+  var parts = [];
+  var unread = 0;
+  function hidden(el) {
+    if (el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true')) return true;
+    try {
+      var s = getComputedStyle(el);
+      return s && (s.display === 'none' || s.visibility === 'hidden');
+    } catch (e) {
+      return false;
+    }
+  }
+  function walk(node) {
+    if (!node) return;
+    if (node.nodeType === 3) {
+      parts.push(node.textContent || '');
+      return;
+    }
+    if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
+    var tag = node.tagName ? String(node.tagName).toUpperCase() : '';
+    if (tag && SKIP[tag]) return;
+    if (node.nodeType === 1 && hidden(node)) return;
+    if (tag === 'BR') {
+      parts.push('\\n');
+      return;
+    }
+    if (tag === 'IFRAME' || tag === 'FRAME') {
+      var idoc = null;
+      try { idoc = node.contentDocument; } catch (e) { idoc = null; }
+      if (idoc && idoc.body) {
+        walk(idoc.body);
+        parts.push('\\n');
+      } else if (node.getAttribute && (node.getAttribute('src') || node.getAttribute('srcdoc'))) {
+        unread++;
+      }
+      return;
+    }
+    var block = BLOCK[tag] === 1;
+    if (block) parts.push('\\n');
+    if (node.shadowRoot) walk(node.shadowRoot);
+    else if (node.childNodes) {
+      for (var i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i]);
+    }
+    if (block) parts.push('\\n');
+  }
+  var root = document.body || document.documentElement;
+  walk(root);
+  var text = parts.join('')
+    .replace(/[ \\t]+\\n/g, '\\n')
+    .replace(/\\n[ \\t]+/g, '\\n')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+  return { text: text, unread: unread };
+})()`
+
 export const grep = defineTool({
   name: 'grep',
   description:
@@ -35,15 +92,26 @@ export const grep = defineTool({
     }
 
     let haystack: string
+    let unreadFrames = 0
     if (args.over === 'ax') {
       haystack = (await ctx.session.observe(args.page).snapshot()).text
     } else {
       const { session } = await ctx.session.pages.getSession(args.page)
       const result = await session.Runtime.evaluate({
-        expression: "(document.body?.innerText ?? '')",
+        expression: PAGE_CONTENT_EXPRESSION,
         returnByValue: true,
       })
-      haystack = (result.result?.value as string) ?? ''
+      const value = result.result?.value as
+        | string
+        | { text?: unknown; unread?: unknown }
+        | undefined
+      if (value && typeof value === 'object') {
+        haystack = typeof value.text === 'string' ? value.text : ''
+        unreadFrames =
+          typeof value.unread === 'number' ? Math.max(0, value.unread) : 0
+      } else {
+        haystack = value ?? ''
+      }
     }
 
     const limit = clampLimit(args.limit)
@@ -54,15 +122,30 @@ export const grep = defineTool({
       { signal: ctx.signal },
     )
     const incomplete = complete ? {} : { incomplete: true }
-    const note = complete ? [] : [INCOMPLETE_NOTE]
+    const frameNote =
+      unreadFrames > 0
+        ? `Part of the page was not searched: ${unreadFrames} iframe(s) could not be read (cross-origin).`
+        : undefined
+    const note = [
+      ...(complete ? [] : [INCOMPLETE_NOTE]),
+      ...(frameNote ? [frameNote] : []),
+    ]
+    const frameField = unreadFrames > 0 ? { unreadFrames } : {}
     if (matches.length === 0) {
-      return textResult(complete ? 'no matches' : INCOMPLETE_NOTE, {
-        page: args.page,
-        over: args.over,
-        count: 0,
-        matches: [],
-        ...incomplete,
-      })
+      return textResult(
+        [
+          complete ? 'no matches' : INCOMPLETE_NOTE,
+          ...(frameNote ? [frameNote] : []),
+        ].join('\n\n'),
+        {
+          page: args.page,
+          over: args.over,
+          count: 0,
+          matches: [],
+          ...incomplete,
+          ...frameField,
+        },
+      )
     }
 
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
@@ -98,6 +181,7 @@ export const grep = defineTool({
             count: matches.length,
             matches: renderedMatches,
             ...incomplete,
+            ...frameField,
             contentLength: fullMatchesText.length,
             writtenToFile: true,
             path,
@@ -117,6 +201,7 @@ export const grep = defineTool({
             count: matches.length,
             matches: renderedMatches,
             ...incomplete,
+            ...frameField,
             contentLength: fullMatchesText.length,
             writtenToFile: false,
             outputWriteFailed: true,
@@ -134,6 +219,7 @@ export const grep = defineTool({
         count: matches.length,
         matches: renderedMatches,
         ...incomplete,
+        ...frameField,
       },
     )
   },

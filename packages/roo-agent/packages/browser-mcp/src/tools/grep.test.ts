@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
+import { parseHTML } from 'linkedom'
 import { executeTool } from './framework'
 import { grep } from './grep'
 
@@ -11,6 +12,43 @@ function sessionWithSnapshot(text: string): BrowserSession {
   return {
     observe: () => ({ snapshot: async () => ({ text }) }),
     pages: { getInfo: () => ({ url: 'https://example.com' }) },
+  } as unknown as BrowserSession
+}
+
+function sessionWithDocument(
+  html: string,
+  setup?: (document: Document) => void,
+): BrowserSession {
+  const { document } = parseHTML(html)
+  setup?.(document as unknown as Document)
+  const getComputedStyle = () => ({ display: 'block', visibility: 'visible' })
+  return {
+    observe: () => ({
+      snapshot: async () => ({ text: 'button "Save" [ref=e1]' }),
+    }),
+    pages: {
+      getInfo: () => ({ url: 'https://example.com' }),
+      getSession: async () => ({
+        session: {
+          Runtime: {
+            evaluate: async ({ expression }: { expression: string }) => ({
+              result: {
+                value: new Function(
+                  'document',
+                  'window',
+                  'getComputedStyle',
+                  `return ${expression}`,
+                )(
+                  document,
+                  { innerWidth: 1000, innerHeight: 800 },
+                  getComputedStyle,
+                ),
+              },
+            }),
+          },
+        },
+      }),
+    },
   } as unknown as BrowserSession
 }
 
@@ -213,6 +251,57 @@ describe('grep tool', () => {
       expect(text).toContain('could not be saved')
       expect(text).not.toContain(tail)
     })
+  })
+
+  it('searches inside same-site iframes', async () => {
+    const inner = parseHTML('<html><body><p>Red kettle</p></body></html>')
+    const session = sessionWithDocument(
+      '<html><body><p>Main</p><iframe id="f" src="/inner"></iframe></body></html>',
+      (document) => {
+        Object.defineProperty(document.querySelector('#f'), 'contentDocument', {
+          value: inner.document,
+        })
+      },
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Red kettle', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('Red kettle')
+  })
+
+  it('searches inside open shadow roots', async () => {
+    const inner = parseHTML(
+      '<html><body><div>Shadow total: 77 euro</div></body></html>',
+    )
+    const session = sessionWithDocument(
+      '<html><body><div id="host"></div></body></html>',
+      (document) => {
+        Object.defineProperty(document.querySelector('#host'), 'shadowRoot', {
+          value: inner.document.body,
+        })
+      },
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Shadow total', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('Shadow total: 77 euro')
+  })
+
+  it('notes iframes that could not be searched', async () => {
+    const session = sessionWithDocument(
+      '<html><body><p>Hello</p><iframe src="https://other.test/a"></iframe></body></html>',
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Hello', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('not searched')
+    expect(textOf(result)).toContain('iframe')
   })
 
   it('clamps requested limits to the shared maximum', async () => {
