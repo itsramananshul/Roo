@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   fetchDefaultBrowserStatus,
   type MakeDefaultResult,
@@ -44,6 +44,23 @@ export function useDefaultBrowser() {
       void refetch()
     },
   })
+
+  const resetMakeDefault = useRef(makeDefault.reset)
+  resetMakeDefault.current = makeDefault.reset
+  useEffect(() => {
+    if (!statusQuery.data?.isDefault) return
+    setWatchingSince(null)
+    if (makeDefault.data) resetMakeDefault.current()
+  }, [statusQuery.data?.isDefault, makeDefault.data])
+
+  useEffect(() => {
+    if (watchingSince === null) return
+    const timer = setTimeout(() => {
+      setWatchingSince(null)
+      resetMakeDefault.current()
+    }, WATCH_FOR_MS)
+    return () => clearTimeout(timer)
+  }, [watchingSince])
 
   return {
     status: statusQuery.data,
