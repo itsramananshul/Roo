@@ -511,7 +511,9 @@ export class MemoryService {
           conversationId: input.conversationId,
           // Summaries are free text; redact rather than drop them.
           summary: redactSecrets(extraction.summary),
-          topics: extraction.topics ?? [],
+          topics: (extraction.topics ?? []).map((topic) =>
+            redactSecrets(topic),
+          ),
         })
       }
     } catch (error) {

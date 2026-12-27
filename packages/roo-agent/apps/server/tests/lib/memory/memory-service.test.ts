@@ -343,6 +343,29 @@ describe('MemoryService', () => {
     expect(state.summaries[0]?.summary).not.toContain('482913')
   })
 
+  test('learn redacts secrets from summary topics too', async () => {
+    const candidates = { notes: [], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => ({
+        notes: [],
+        summary: 'Changed the router password: hunter2zz',
+        topics: ['router', 'password: hunter2zz'],
+      }),
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.summaries[0]?.summary).toBe(
+      'Changed the router password: [redacted]',
+    )
+    expect(state.summaries[0]?.topics).toEqual([
+      'router',
+      'password: [redacted]',
+    ])
+  })
+
   test('learn scopes site rules to their host or the active tab', async () => {
     const candidates = {
       notes: [],

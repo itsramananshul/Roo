@@ -131,6 +131,19 @@ describe('memory store', () => {
     ).toEqual([])
   })
 
+  test('redacts secrets in a summary and its topics before storing', async () => {
+    const store = useTempDb()
+    await store.upsertSummary({
+      conversationId: 'conversation-1',
+      summary: 'Changed the router password: hunter2zz',
+      topics: ['password: hunter2zz'],
+    })
+    expect(await store.getSummary('conversation-1')).toMatchObject({
+      summary: 'Changed the router password: [redacted]',
+      topics: ['password: [redacted]'],
+    })
+  })
+
   test('keeps one searchable summary per conversation', async () => {
     const store = useTempDb()
     await store.upsertSummary({
