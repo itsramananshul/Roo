@@ -771,12 +771,20 @@ async function runGated(
   args: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolResult> {
+  const needsLookup =
+    (def.name === 'tab_groups' &&
+      args.action !== 'list' &&
+      typeof args.groupId === 'string') ||
+    (def.name === 'windows' && args.action === 'close')
   const midSolve =
     handoffBlocksCall(ctx.session, def.name, args) ??
-    ((def.name === 'tab_groups' || def.name === 'windows') &&
-    args.action === 'close'
-      ? await handoffBlocksCallAsync(ctx.session, def.name, args)
+    (needsLookup
+      ? await abortable(
+          handoffBlocksCallAsync(ctx.session, def.name, args),
+          ctx.signal,
+        )
       : null)
+  throwIfAborted(ctx.signal)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
   if (!ctx.pageGate) {
     noteOutputSource(UNCHECKED_SOURCE)
