@@ -214,6 +214,7 @@ export async function startNetworkCapture(
   capture.dropped = 0
   capture.active = true
   capture.startedAt = Date.now()
+  monitor.setPinned('network-capture', true)
   await enableNetworkDomain(monitor)
   return capture
 }
@@ -263,6 +264,7 @@ export async function stopNetworkCapture(
   // on it (emulate's throttling and extra headers are dropped by
   // Network.disable), and leaving it on costs nothing once nobody records.
   capture.active = false
+  monitor.setPinned('network-capture', false)
   return capture
 }
 
