@@ -23,6 +23,8 @@ const before = { window: scope.window, document: scope.document }
 scope.window = {
   getSelection: () => ({ toString: () => marked }),
   location: { href: 'https://a.example/long' },
+  addEventListener: (type: string, listener: (event: unknown) => void) =>
+    listeners.set(`window:${type}`, listener),
 }
 scope.document = {
   title: 'Long page',
@@ -42,15 +44,16 @@ it('records that a long selection and page text were cut', async () => {
   const script = (await import('@/entrypoints/selection.content'))
     .default as unknown as { main: () => void }
   script.main()
+  expect(sent).toEqual([null])
 
   marked = longText
   listeners.get('mouseup')?.({ isTrusted: true })
-  expect(sent[0]).toMatchObject({
+  expect(sent[1]).toMatchObject({
     text: 'x'.repeat(5000),
     truncated: true,
     totalLength: 10009,
   })
-  expect((sent[0] as { text: string }).text).not.toContain('LAST LINE')
+  expect((sent[1] as { text: string }).text).not.toContain('LAST LINE')
 
   const page = await handlers.get('runtime.getPageContext')?.(undefined)
   expect(page).toMatchObject({
