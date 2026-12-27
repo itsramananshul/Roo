@@ -278,7 +278,10 @@ export async function* walkFiles(
       async (folder) =>
         (await readdir(folder, { withFileTypes: true })) as Dirent[],
     )
-  } catch {
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException
+    if (code === 'EACCES' || code === 'EPERM')
+      onUnreadable?.(relative(baseDir, dir) || '.')
     return
   }
 
