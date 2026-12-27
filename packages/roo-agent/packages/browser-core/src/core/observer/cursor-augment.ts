@@ -6,12 +6,48 @@ const WORLD = 'rooCursorScan'
 // Finds elements that behave as interactive but carry no ARIA role (cursor:pointer divs, onclick
 // handlers, tabindex, contenteditable) — the SPA pattern the accessibility tree misses. Tags each
 // match with a temporary attribute so its backendNodeId can be recovered, then cleans up.
+function findMarkerJs(marker: string): string {
+  return `(function(){
+    function find(root){
+      var all=root.querySelectorAll('*');
+      for(var i=0;i<all.length;i++){
+        var el=all[i];
+        if(el.getAttribute('data-__bcid')===${JSON.stringify(marker)})return el;
+        if(el.shadowRoot){var hit=find(el.shadowRoot);if(hit)return hit;}
+      }
+      return null;
+    }
+    return document.body?find(document.body):null;
+  })()`
+}
+
+const CLEAN_MARKERS_JS = `(function(){
+  function clean(root){
+    var all=root.querySelectorAll('*');
+    for(var i=0;i<all.length;i++){
+      var el=all[i];
+      if(el.hasAttribute('data-__bcid'))el.removeAttribute('data-__bcid');
+      if(el.shadowRoot)clean(el.shadowRoot);
+    }
+  }
+  if(document.body)clean(document.body);
+})()`
+
 const CURSOR_SCAN_JS = `(function(){
   var interactiveTags=new Set(['a','button','input','select','textarea','details','summary']);
   var interactiveRoles=new Set(['button','link','textbox','checkbox','radio','combobox','listbox',
     'menuitem','menuitemcheckbox','menuitemradio','option','searchbox','slider','spinbutton','switch','tab','treeitem']);
   var out=[];
-  var all=document.body?document.body.querySelectorAll('*'):[];
+  var all=[];
+  function walk(root){
+    var nodes=root.querySelectorAll('*');
+    for(var j=0;j<nodes.length;j++){
+      var node=nodes[j];
+      all.push(node);
+      if(node.shadowRoot)walk(node.shadowRoot);
+    }
+  }
+  if(document.body)walk(document.body);
   for(var i=0;i<all.length;i++){
     var el=all[i];
     if(interactiveTags.has(el.tagName.toLowerCase()))continue;
@@ -85,7 +121,7 @@ export async function findCursorHits(
   for (const hit of found) {
     try {
       const query = await session.Runtime.evaluate({
-        expression: `document.querySelector('[data-__bcid="${hit.marker}"]')`,
+        expression: findMarkerJs(hit.marker),
         ...inContext,
         returnByValue: false,
       })
@@ -100,8 +136,7 @@ export async function findCursorHits(
   }
 
   await session.Runtime.evaluate({
-    expression:
-      "document.querySelectorAll('[data-__bcid]').forEach(function(e){e.removeAttribute('data-__bcid')})",
+    expression: CLEAN_MARKERS_JS,
     ...inContext,
     returnByValue: true,
   }).catch(() => {})
