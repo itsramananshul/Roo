@@ -15,6 +15,7 @@ import {
   getResolvedPDFJS,
   type StructuredTextItem,
 } from 'unpdf'
+import { EmbeddedCMapBinaryDataFactory } from './pdf-cmaps'
 import { normalizeWhitespace } from './text'
 
 /**
@@ -84,7 +85,9 @@ export async function readPdfTextLayer(
 ): Promise<PdfTextLayer> {
   // pdf.js may transfer (detach) the buffer it is given; hand it a copy so
   // the caller's bytes stay usable for OCR or a retry.
-  const pdf = await getDocumentProxy(new Uint8Array(bytes))
+  const pdf = await getDocumentProxy(new Uint8Array(bytes), {
+    BinaryDataFactory: EmbeddedCMapBinaryDataFactory,
+  })
   try {
     const { totalPages, items } = await extractTextItems(pdf)
     const pages = items.map((page) => normalizeWhitespace(layoutPdfItems(page)))
