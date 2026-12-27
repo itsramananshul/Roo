@@ -6,11 +6,25 @@ import { defaultShouldDehydrateQuery, QueryClient } from '@tanstack/react-query'
  * its first failures would leave the page disabled until it is reopened.
  */
 export const UNAVAILABLE_RECHECK_MS = 2_000
+const MAX_RECHECK_MS = 30_000
+const recheckFailures = new WeakMap<
+  object,
+  { errorCount: number; failures: number }
+>()
 
 function isUnreachableError(error: unknown): boolean {
   if (!(error instanceof Error)) return false
   if (
-    /failed to fetch|fetch failed|networkerror|load failed/i.test(error.message)
+    error.name === 'McpPortError' ||
+    error.message === 'MCP server port not configured.'
+  ) {
+    return true
+  }
+  if (
+    error instanceof TypeError &&
+    /^(?:failed to fetch|fetch failed|load failed|networkerror(?: when attempting to fetch resource)?\.?)$/i.test(
+      error.message,
+    )
   ) {
     return true
   }
@@ -26,11 +40,27 @@ function isUnreachableError(error: unknown): boolean {
 }
 
 export function recheckWhileUnavailable(query: {
-  state: { status: string; error?: unknown }
+  state: { status: string; error?: unknown; errorUpdateCount?: number }
 }): number | false {
-  return query.state.status === 'error' && isUnreachableError(query.state.error)
-    ? UNAVAILABLE_RECHECK_MS
-    : false
+  if (
+    query.state.status !== 'error' ||
+    !isUnreachableError(query.state.error)
+  ) {
+    if (query.state.status !== 'pending') recheckFailures.delete(query)
+    return false
+  }
+  const previous = recheckFailures.get(query)
+  const errorCount =
+    query.state.errorUpdateCount ?? (previous?.errorCount ?? 0) + 1
+  const failures =
+    previous && previous.errorCount === errorCount
+      ? previous.failures
+      : (previous?.failures ?? 0) + 1
+  recheckFailures.set(query, { errorCount, failures })
+  return Math.min(
+    MAX_RECHECK_MS,
+    UNAVAILABLE_RECHECK_MS * 2 ** Math.min(failures - 1, 5),
+  )
 }
 
 /**
