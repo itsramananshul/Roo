@@ -317,6 +317,51 @@ describe('interrupted turns (steer now)', () => {
     ).toEqual(['partial', 'switched account'])
   })
 
+  it('ends an open tool call of the interrupted turn as stopped', async () => {
+    let interrupted = false
+    const withOpenTool = new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'start', messageId: 'm' })
+        controller.enqueue({
+          type: 'tool-input-start',
+          toolCallId: 'slow',
+          toolName: 'navigate',
+        })
+        controller.enqueue({
+          type: 'tool-input-available',
+          toolCallId: 'slow',
+          toolName: 'navigate',
+          input: { url: 'https://slow.test' },
+        })
+        interrupted = true
+        controller.enqueue({ type: 'abort' })
+        controller.close()
+      },
+    })
+    let nextCalls = 0
+    const chunks = await collect(
+      chainTurnStreams(
+        withOpenTool,
+        () => {
+          interrupted = false
+          nextCalls += 1
+          return nextCalls === 1 ? turn('opened b.test') : undefined
+        },
+        String,
+        { interrupted: () => interrupted },
+      ),
+    )
+    const closed = chunks.filter((c) => c.type === 'tool-output-error')
+    expect(closed).toEqual([
+      {
+        type: 'tool-output-error',
+        toolCallId: 'slow',
+        errorText: 'Stopped by the user before this tool finished.',
+      },
+    ])
+    expect(chunks.at(-1)?.type).toBe('finish')
+  })
+
   it('forwards errors and aborts of a turn that was not interrupted', async () => {
     const outcomes: unknown[] = []
     const chunks = await collect(
