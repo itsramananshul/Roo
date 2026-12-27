@@ -104,6 +104,9 @@ describe('readPageText in the browser', () => {
     href: string,
     text: string | (() => string),
     status = 200,
+    options: {
+      goto?: (url: string, opts?: { signal?: AbortSignal }) => Promise<unknown>
+    } = {},
   ) {
     const closed: number[] = []
     const openedIn: unknown[] = []
@@ -117,7 +120,9 @@ describe('readPageText in the browser', () => {
           { windowId: 1, windowType: 'normal', browserProfileId: 'P' },
         ],
       },
-      nav: () => ({ goto: async () => ({ complete: true }) }),
+      nav: () => ({
+        goto: options.goto ?? (async () => ({ complete: true })),
+      }),
       pages: {
         newPage: async (_url: string, opts: { windowId?: number }) => {
           openedIn.push(opts.windowId)
@@ -197,6 +202,47 @@ describe('readPageText in the browser', () => {
       sleep,
     })
     expect(openedIn).toEqual([1])
+  })
+
+  it('waits while the page is still loading instead of reading it half-loaded', async () => {
+    let text = 'Line one'
+    let release = () => {}
+    const loaded = new Promise<void>((resolve) => {
+      release = () => {
+        text = 'Line one\nLine two'
+        resolve()
+      }
+    })
+    const { session, closed } = browserShowing(
+      'https://example.com/',
+      () => text,
+      200,
+      {
+        goto: async (_url, opts) => {
+          if (!opts?.signal) {
+            return { complete: false, readyState: 'loading', url: href }
+          }
+          await loaded
+          return { complete: true, readyState: 'complete', url: href }
+        },
+      },
+    )
+    const href = 'https://example.com/'
+    let settled = false
+    const reading = readPageText({
+      url: 'https://example.com',
+      browserSession: session,
+      signal: new AbortController().signal,
+      sleep,
+    }).then((result) => {
+      settled = true
+      return result
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(settled).toBe(false)
+    release()
+    expect((await reading).text).toBe('Line one\nLine two')
+    expect(closed).toEqual([7])
   })
 
   it.each([
