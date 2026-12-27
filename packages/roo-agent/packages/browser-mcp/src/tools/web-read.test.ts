@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { downloadsOf } from './downloads-tracker'
 import { executeTool } from './framework'
 import { web_read } from './web-read'
 import { PAGE_ACCESS_LIMITS } from './web-read/page-access'
@@ -19,6 +20,10 @@ interface FakeBrowser {
   created: string[]
   navigated: string[]
   closed: number[]
+  fire: (event: string, payload: Record<string, unknown>) => void
+  canceled: string[]
+  behaviorCalls: Array<{ behavior?: string; eventsEnabled?: boolean }>
+  pageBehaviors: string[]
 }
 
 function fakeBrowser(
@@ -29,6 +34,42 @@ function fakeBrowser(
   const created: string[] = []
   const navigated: string[] = []
   const closed: number[] = []
+  const canceled: string[] = []
+  const behaviorCalls: Array<{ behavior?: string; eventsEnabled?: boolean }> =
+    []
+  const pageBehaviors: string[] = []
+  const handlers = new Map<
+    string,
+    Array<(event: Record<string, unknown>) => void>
+  >()
+  const fire = (event: string, payload: Record<string, unknown>) => {
+    for (const handler of [...(handlers.get(event) ?? [])]) handler(payload)
+  }
+  const protocol = {
+    Browser: {
+      on: (
+        event: string,
+        handler: (payload: Record<string, unknown>) => void,
+      ) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler])
+        return () => {
+          handlers.set(
+            event,
+            (handlers.get(event) ?? []).filter((item) => item !== handler),
+          )
+        }
+      },
+      setDownloadBehavior: async (params: {
+        behavior?: string
+        eventsEnabled?: boolean
+      }) => {
+        behaviorCalls.push(params)
+      },
+      cancelDownload: async ({ guid }: { guid: string }) => {
+        canceled.push(guid)
+      },
+    },
+  }
   const pageSignals: PageSignals = {
     url: ARTICLE_URL,
     title: 'How Tide Pools Survive the Winter | Coastal Notes',
@@ -67,7 +108,9 @@ function fakeBrowser(
   }
   const pageSession = {
     Page: {
-      setDownloadBehavior: async () => ({}),
+      setDownloadBehavior: async ({ behavior }: { behavior: string }) => {
+        pageBehaviors.push(behavior)
+      },
       navigate: async ({ url }: { url: string }) => {
         navigated.push(url)
         return navigate ? await navigate(url) : { frameId: 'frame-1' }
@@ -79,7 +122,14 @@ function fakeBrowser(
       }),
     },
   }
+  const info = (pageId: number, tabId: number, targetId: string) => ({
+    pageId,
+    tabId,
+    targetId,
+    url: pageSignals.url,
+  })
   const session = {
+    protocol,
     pages: {
       newPage: async (url: string) => {
         created.push(url)
@@ -95,12 +145,28 @@ function fakeBrowser(
         closed.push(pageId)
       },
       refresh: async () => ({ url: pageSignals.url }),
-      getInfo: () => ({ url: pageSignals.url }),
+      getInfo: (pageId: number) =>
+        pageId === 9 ? info(9, 99, 'target-9') : undefined,
+      getInfoByTarget: (targetId: string) =>
+        targetId === 'target-9'
+          ? info(9, 99, 'target-9')
+          : targetId === 'other-tab'
+            ? info(4, 44, 'other-tab')
+            : undefined,
       getAttachedSession: () => pageSession,
       getTabId: () => 99,
     },
   } as unknown as BrowserSession
-  return { session, created, navigated, closed }
+  return {
+    session,
+    created,
+    navigated,
+    closed,
+    fire,
+    canceled,
+    behaviorCalls,
+    pageBehaviors,
+  }
 }
 
 function textOf(result: { content: unknown[] }): string {
@@ -277,6 +343,109 @@ describe('web_read', () => {
     ])
     expect(outcome).toBeInstanceOf(Error)
     expect(browser.closed).toEqual([9])
+    expect(browser.pageBehaviors).toEqual([])
+    browser.fire('downloadWillBegin', {
+      guid: 'after-stop',
+      frameId: 'target-9',
+      url: ARTICLE_URL,
+    })
+    await Bun.sleep(0)
+    expect(browser.canceled).toEqual([])
+  })
+
+  it('cancels only the hidden tab download and leaves other tabs and browser behavior alone', async () => {
+    let browser: FakeBrowser
+    browser = fakeBrowser({}, undefined, async () => {
+      browser.fire('downloadWillBegin', {
+        guid: 'other',
+        frameId: 'other-tab',
+        url: ARTICLE_URL,
+      })
+      browser.fire('downloadWillBegin', {
+        guid: 'own',
+        frameId: 'target-9',
+        url: ARTICLE_URL,
+      })
+      return { frameId: 'frame-1' }
+    })
+    const result = await executeTool(
+      web_read,
+      { url: ARTICLE_URL },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(browser.canceled).toEqual(['own'])
+    expect(browser.pageBehaviors).toEqual([])
+    expect(
+      browser.behaviorCalls.every((call) => call.behavior === 'default'),
+    ).toBe(true)
+  })
+
+  it('stops cancelling downloads once a kept tab is left open for the user', async () => {
+    const browser = fakeBrowser()
+    const result = await executeTool(
+      web_read,
+      { url: ARTICLE_URL, keepOpen: true },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(browser.closed).toEqual([])
+    expect(browser.pageBehaviors).toEqual([])
+    browser.fire('downloadWillBegin', {
+      guid: 'later',
+      frameId: 'target-9',
+      url: ARTICLE_URL,
+    })
+    await Bun.sleep(0)
+    expect(browser.canceled).toEqual([])
+    expect(
+      downloadsOf(browser.session)
+        ?.list()
+        .map((record) => record.guid),
+    ).toContain('later')
+  })
+
+  it('cancels a hidden download reported just after an attachment navigation returns', async () => {
+    let browser: FakeBrowser
+    browser = fakeBrowser({}, undefined, async () => {
+      setTimeout(() => {
+        browser.fire('downloadWillBegin', {
+          guid: 'late-own',
+          frameId: 'target-9',
+          url: 'https://coastal.example/file.pdf',
+        })
+      }, 20)
+      return { isDownload: true }
+    })
+    const result = await executeTool(
+      web_read,
+      { url: 'https://coastal.example/file.pdf' },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('Status: unsupported')
+    expect(browser.canceled).toEqual(['late-own'])
+    expect(browser.pageBehaviors).toEqual([])
+  })
+
+  it('stops watching downloads after a failed read', async () => {
+    const browser = fakeBrowser({}, undefined, async () => {
+      throw new Error('navigation failed')
+    })
+    const result = await executeTool(
+      web_read,
+      { url: ARTICLE_URL },
+      { session: browser.session },
+    )
+    expect(result.isError).toBe(true)
+    expect(browser.pageBehaviors).toEqual([])
+    browser.fire('downloadWillBegin', {
+      guid: 'late',
+      frameId: 'target-9',
+      url: ARTICLE_URL,
+    })
+    await Bun.sleep(0)
+    expect(browser.canceled).toEqual([])
   })
 
   it('requires exactly one of url or page', async () => {

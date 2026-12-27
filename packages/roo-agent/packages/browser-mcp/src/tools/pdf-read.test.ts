@@ -35,18 +35,66 @@ interface FetchReply {
 
 function fakeBrowser(
   reply: (url: string) => FetchReply,
-  options: { locationHref?: string } = {},
+  options: {
+    locationHref?: string
+    navigate?: (url: string) => Promise<Record<string, unknown> | undefined>
+  } = {},
 ) {
   const fetched: string[] = []
   const created: string[] = []
   const closed: number[] = []
   const navigated: string[] = []
+  const canceled: string[] = []
+  const behaviorCalls: Array<{ behavior?: string; eventsEnabled?: boolean }> =
+    []
+  const pageBehaviors: string[] = []
+  const handlers = new Map<
+    string,
+    Array<(event: Record<string, unknown>) => void>
+  >()
+  const fire = (event: string, payload: Record<string, unknown>) => {
+    for (const handler of [...(handlers.get(event) ?? [])]) handler(payload)
+  }
+  const protocol = {
+    Browser: {
+      on: (
+        event: string,
+        handler: (payload: Record<string, unknown>) => void,
+      ) => {
+        handlers.set(event, [...(handlers.get(event) ?? []), handler])
+        return () => {
+          handlers.set(
+            event,
+            (handlers.get(event) ?? []).filter((item) => item !== handler),
+          )
+        }
+      },
+      setDownloadBehavior: async (params: {
+        behavior?: string
+        eventsEnabled?: boolean
+      }) => {
+        behaviorCalls.push(params)
+      },
+      cancelDownload: async ({ guid }: { guid: string }) => {
+        canceled.push(guid)
+      },
+    },
+  }
   let locationHref = 'https://intranet.test/report.pdf'
   const pageSession = {
     Page: {
-      setDownloadBehavior: async () => ({}),
+      setDownloadBehavior: async ({ behavior }: { behavior: string }) => {
+        pageBehaviors.push(behavior)
+      },
       navigate: async ({ url }: { url: string }) => {
         navigated.push(url)
+        const custom = await options.navigate?.(url)
+        if (custom) {
+          if (!custom.isDownload && !custom.errorText) {
+            locationHref = options.locationHref ?? url
+          }
+          return custom
+        }
         locationHref = options.locationHref ?? url
         return { frameId: 'frame' }
       },
@@ -67,22 +115,49 @@ function fakeBrowser(
       },
     },
   }
+  const info = (pageId: number, tabId: number, targetId: string) => ({
+    pageId,
+    tabId,
+    targetId,
+    url: 'https://intranet.test/report.pdf',
+  })
   const session = {
+    protocol,
     pages: {
       newPage: async (url: string) => {
         created.push(url)
         return 9
       },
-      getSession: async () => ({ session: pageSession }),
+      getSession: async () => ({
+        session: pageSession,
+        targetId: 'target-9',
+      }),
       refresh: async () => ({ url: 'https://intranet.test/report.pdf' }),
-      getInfo: () => ({ url: 'https://intranet.test/report.pdf' }),
+      getInfo: (pageId: number) =>
+        pageId === 9 ? info(9, 109, 'target-9') : undefined,
+      getInfoByTarget: (targetId: string) =>
+        targetId === 'target-9'
+          ? info(9, 109, 'target-9')
+          : targetId === 'other-tab'
+            ? info(4, 44, 'other-tab')
+            : undefined,
       getTabId: () => 109,
       close: async (pageId: number) => {
         closed.push(pageId)
       },
     },
   } as unknown as BrowserSession
-  return { session, fetched, created, closed, navigated }
+  return {
+    session,
+    fetched,
+    created,
+    closed,
+    navigated,
+    fire,
+    canceled,
+    behaviorCalls,
+    pageBehaviors,
+  }
 }
 
 function ok(bytes: Uint8Array, url: string): FetchReply {
@@ -156,6 +231,72 @@ describe('pdf_read', () => {
     expect(browser.created).toEqual(['about:blank'])
     expect(browser.navigated).toEqual(['https://billing.test/invoice-42.pdf'])
     expect(browser.closed).toEqual([9])
+  })
+
+  it('cancels only its hidden tab download and still reads a PDF sent as an attachment', async () => {
+    const bytes = await samplePdf(['Attached invoice', 'Total 500 USD'])
+    let navigations = 0
+    let browser: ReturnType<typeof fakeBrowser>
+    browser = fakeBrowser((url) => ok(bytes, url), {
+      navigate: async (url) => {
+        navigations++
+        if (navigations === 1) {
+          browser.fire('downloadWillBegin', {
+            guid: 'other',
+            frameId: 'other-tab',
+            url,
+          })
+          browser.fire('downloadWillBegin', {
+            guid: 'own',
+            frameId: 'target-9',
+            url,
+          })
+          return { isDownload: true }
+        }
+        return undefined
+      },
+    })
+    const result = await executeTool(
+      pdf_read,
+      { url: 'https://billing.test/attachment.pdf' },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('Attached invoice')
+    expect(browser.navigated).toEqual([
+      'https://billing.test/attachment.pdf',
+      'https://billing.test/',
+    ])
+    expect(browser.canceled).toEqual(['own'])
+    expect(browser.pageBehaviors).toEqual([])
+    expect(
+      browser.behaviorCalls.every((call) => call.behavior === 'default'),
+    ).toBe(true)
+  })
+
+  it('stops watching downloads after a failed read', async () => {
+    const browser = fakeBrowser(
+      () => ({ ok: false, status: 403, contentType: '', size: 0 }),
+      {
+        navigate: async () => {
+          throw new Error('navigation failed')
+        },
+      },
+    )
+    const result = await executeTool(
+      pdf_read,
+      { url: 'https://billing.test/private.pdf' },
+      { session: browser.session },
+    )
+    expect(result.isError).toBe(true)
+    expect(browser.pageBehaviors).toEqual([])
+    browser.fire('downloadWillBegin', {
+      guid: 'late',
+      frameId: 'target-9',
+      url: 'https://billing.test/private.pdf',
+    })
+    await Bun.sleep(0)
+    expect(browser.canceled).toEqual([])
   })
 
   it('uses the tab final address when a signed-in link forwards to a file server', async () => {

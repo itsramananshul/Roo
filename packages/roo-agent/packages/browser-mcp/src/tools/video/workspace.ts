@@ -3,6 +3,7 @@ import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
 import { answerDialogsOnOwnTab } from '../page-ui-notes'
+import { watchTabDownloads } from '../tab-downloads'
 import { checkTabDrive, keepTabLive } from '../tab-guard'
 import {
   defaultMediaIndex,
@@ -156,7 +157,11 @@ async function isShown(
 export async function openMutedTab(
   ctx: ToolContext,
   url: string,
-): Promise<{ pageId: number; session: ProtocolApi; release: () => void }> {
+): Promise<{
+  pageId: number
+  session: ProtocolApi
+  release: () => Promise<void>
+}> {
   const pageId = await ctx.session.pages.newPage('about:blank', {
     background: true,
     ...(ctx.defaultWindowId !== undefined && { windowId: ctx.defaultWindowId }),
@@ -167,10 +172,12 @@ export async function openMutedTab(
   // Nobody sees this tab: a dialog in it would freeze every read with nobody
   // to answer it.
   const release = answerDialogsOnOwnTab(ctx.session, pageId)
+  let stopWatchingDownloads: (immediate?: boolean) => Promise<void> =
+    async () => {}
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
     await keepTabLive(ctx.session, pageId)
-    await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(() => {})
+    stopWatchingDownloads = await watchTabDownloads(ctx.session, pageId)
     await session.Page.addScriptToEvaluateOnNewDocument({
       source: MUTE_MEDIA_SCRIPT,
     })
@@ -189,10 +196,19 @@ export async function openMutedTab(
       if (state !== 'loading') break
       await abortableDelay(WORKSPACE_LIMITS.POLL_MS, ctx.signal)
     }
-    return { pageId, session, release }
+    return {
+      pageId,
+      session,
+      release: async () => {
+        await stopWatchingDownloads(Boolean(ctx.signal?.aborted))
+        release()
+      },
+    }
   } catch (error) {
+    const stopping = stopWatchingDownloads(Boolean(ctx.signal?.aborted))
     release()
     await ctx.session.pages.close(pageId).catch(() => {})
+    await stopping
     throw error
   }
 }
@@ -238,7 +254,7 @@ export class VideoWorkspace {
   readonly notes: string[] = []
   private target: Promise<DriveTarget> | undefined
   private copyPageId: number | undefined
-  private releaseCopy: () => void = () => {}
+  private releaseCopy: () => Promise<void> = async () => {}
 
   constructor(
     private readonly ctx: ToolContext,
@@ -336,7 +352,7 @@ export class VideoWorkspace {
   async close(): Promise<void> {
     const pageId = this.copyPageId
     this.copyPageId = undefined
-    this.releaseCopy()
+    await this.releaseCopy()
     if (pageId !== undefined) {
       await this.ctx.session.pages.close(pageId).catch(() => {})
     }

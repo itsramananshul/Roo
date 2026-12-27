@@ -26,7 +26,7 @@
 import type { PageSession } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { readPdfTextLayer } from '@roo/browser-mcp/documents/pdf'
-import { downloadsOf } from '@roo/browser-mcp/tools/downloads-tracker'
+import { watchTabDownloads } from '@roo/browser-mcp/tools/tab-downloads'
 import { MAX_CONTENT_CHARS } from './text-diff'
 import { isReservedWatchTarget } from './watch-input'
 
@@ -158,7 +158,7 @@ async function readInBrowser(
 ): Promise<string> {
   const { url, selector, signal, isUnchanged, sleep = Bun.sleep } = options
   const { session } = await browserSession.pages.getSession(pageId)
-  const stopCancelling = await watchTabDownloads(browserSession, pageId, url)
+  const stopCancelling = await watchTabDownloads(browserSession, pageId)
   const pageUi = (browserSession as { pageUi?: BrowserSession['pageUi'] })
     .pageUi
   let answering: Promise<void> = Promise.resolve()
@@ -236,35 +236,8 @@ async function readInBrowser(
     throw new Error('The page has no body to read')
   } finally {
     stopDialogs()
-    stopCancelling()
+    await stopCancelling(Boolean(signal?.aborted))
   }
-}
-
-/**
- * A watched link may serve a file. Watch for the download this throwaway tab
- * starts and cancel only that one, so no copy is saved each check. Page
- * setDownloadBehavior would deny downloads for the whole profile instead.
- */
-async function watchTabDownloads(
-  browserSession: BrowserSession,
-  pageId: number,
-  url: string,
-): Promise<() => void> {
-  const protocol = (browserSession as { protocol?: BrowserSession['protocol'] })
-    .protocol
-  const downloads = downloadsOf(browserSession)
-  await downloads?.ensureEvents().catch(() => {})
-  const tabId = browserSession.pages.getInfo?.(pageId)?.tabId
-  if (!protocol?.Browser?.on || tabId === undefined) return () => {}
-  return protocol.Browser.on('downloadWillBegin', (event) => {
-    const info = event.frameId
-      ? browserSession.pages.getInfoByTarget?.(event.frameId)
-      : undefined
-    const mine = info?.tabId === tabId || (!event.frameId && event.url === url)
-    if (mine) {
-      void protocol.Browser.cancelDownload({ guid: event.guid }).catch(() => {})
-    }
-  })
 }
 
 const MAX_PDF_BYTES = 25 * 1024 * 1024
