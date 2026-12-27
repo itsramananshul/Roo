@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'bun:test'
+import { parseHTML } from 'linkedom'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import {
+  extractTableDataFromElement,
+  tableDataToCSV,
+  tableDataToMarkdown,
+  tableDataToTSV,
+} from 'streamdown'
 import { Message, MessageContent, MessageResponse } from './message'
 
 const PASTED = `See [the docs](https://example.com) and \`code\`.
@@ -97,6 +104,32 @@ describe('links within the reply', () => {
     expect(html).toContain('id="my-heading"')
     expect(html).toContain('href="#my-heading"')
     expect(html).not.toContain('<button')
+  })
+})
+
+describe('tables with links', () => {
+  it('keeps the address when a table is copied or downloaded', () => {
+    const html = reply(
+      '| sum | lines | link |\n|---|---|---|\n| 1+1 | a<br>b | [shop](https://example.com/l) |',
+    )
+    expect(html).toContain('href="https://example.com/l"')
+    const { window, document } = parseHTML(
+      `<!doctype html><body>${html}</body>`,
+    )
+    const table = document.querySelector('table') as unknown as HTMLElement
+    expect(table).not.toBeNull()
+    const previousNode = (globalThis as { Node?: unknown }).Node
+    ;(globalThis as { Node?: unknown }).Node = window.Node
+    try {
+      const data = extractTableDataFromElement(table)
+      expect(tableDataToMarkdown(data)).toContain(
+        'shop (https://example.com/l)',
+      )
+      expect(tableDataToCSV(data)).toContain('shop (https://example.com/l)')
+      expect(tableDataToTSV(data)).toContain('shop (https://example.com/l)')
+    } finally {
+      ;(globalThis as { Node?: unknown }).Node = previousNode
+    }
   })
 })
 
