@@ -17,6 +17,7 @@
  */
 
 import type { Browser } from '@roo/browser-core/browser'
+import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import type { BrowserContext, HydratedChatRequest } from '../types'
@@ -194,6 +195,7 @@ export function chainTurnStreams(
   let outcome: TurnOutcome = { produced: false, errored: false }
   let cancelled = false
   let ending = new TurnEnding()
+  const openToolCalls = new Set<string>()
 
   // Ends the run: a held error and any last error first, then the finish.
   const end = (
@@ -212,6 +214,7 @@ export function chainTurnStreams(
         if (!result.done) {
           const chunk = result.value
           ending.note(chunk)
+          trackOpenToolCall(openToolCalls, chunk)
           options.onChunk?.(chunk)
           if (chunk.type === 'start') {
             if (startSent) continue
@@ -228,6 +231,16 @@ export function chainTurnStreams(
 
         reader.releaseLock()
         if (cancelled) return
+        if (options.interrupted?.() && openToolCalls.size > 0) {
+          for (const toolCallId of openToolCalls) {
+            controller.enqueue({
+              type: 'tool-output-error',
+              toolCallId,
+              errorText: STOPPED_TOOL_ERROR_TEXT,
+            })
+          }
+          openToolCalls.clear()
+        }
         const held = outcome.heldError
         if (ending.open && !outcome.errored) outcome.openEnded = true
         let following: ReadableStream<UIMessageChunk> | undefined
@@ -263,6 +276,24 @@ export function chainTurnStreams(
       await reader.cancel(reason).catch(() => undefined)
     },
   })
+}
+
+/**
+ * Keeps track of the tool calls that have started and not finished, so an
+ * interrupted turn can end them instead of leaving their steps spinning.
+ */
+function trackOpenToolCall(open: Set<string>, chunk: UIMessageChunk): void {
+  switch (chunk.type) {
+    case 'tool-input-start':
+    case 'tool-input-available':
+      open.add(chunk.toolCallId)
+      break
+    case 'tool-input-error':
+    case 'tool-output-available':
+    case 'tool-output-error':
+      open.delete(chunk.toolCallId)
+      break
+  }
 }
 
 /**
