@@ -78,6 +78,7 @@ function CommandDialog({
  */
 function CommandInput({
   className,
+  placeholder,
   ...props
 }: React.ComponentProps<typeof CommandPrimitive.Input>) {
   return (
@@ -92,6 +93,8 @@ function CommandInput({
           'flex h-10 w-full rounded-md bg-transparent py-3 text-sm outline-hidden placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50',
           className,
         )}
+        placeholder={placeholder}
+        aria-label={props['aria-label'] ?? placeholder}
         {...props}
       />
     </div>
