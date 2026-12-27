@@ -291,12 +291,15 @@ export class DbConversationStore implements ConversationStore {
           .where(eq(conversations.id, id))
           .get() ?? null
       if (!existing) return null
+      const pinnedAt = Date.now()
       const next: SummaryFields = {
         ...existing,
         providerId: target?.providerId ?? null,
         modelId: target?.modelId ?? null,
-        pinnedAt: target ? Date.now() : null,
-        updatedAt: Date.now(),
+        // Keep the time even when cleared: a later save sees that a pin was
+        // chosen after its turn started. Output hides it without a target.
+        pinnedAt,
+        updatedAt: pinnedAt,
       }
       this.db
         .update(conversations)
@@ -541,17 +544,23 @@ export class DbConversationStore implements ConversationStore {
     const legacyStoredPin =
       input.targetType !== 'browseros' && existing?.providerId != null
     const keepPin = sameTarget && !legacyStoredPin
+    // A pin chosen after the turn started (even Agent default) wins over the
+    // turn's own stale target when it checkpoints again.
+    const preservePin = keepPin && existing?.pinnedAt != null && !legacyInputPin
     // A turn carries the target it ran on, but not necessarily a pin; keep
     // the stored pin only when the target did not change.
-    const providerId =
-      input.targetType === 'browseros'
+    const providerId = preservePin
+      ? existing.providerId
+      : input.targetType === 'browseros'
         ? (input.providerId ??
           (sameTarget ? existing?.providerId : null) ??
           null)
         : null
-    const modelId = legacyInputPin
-      ? null
-      : (input.modelId ?? (keepPin ? existing?.modelId : null) ?? null)
+    const modelId = preservePin
+      ? existing.modelId
+      : legacyInputPin
+        ? null
+        : (input.modelId ?? (keepPin ? existing?.modelId : null) ?? null)
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -561,12 +570,7 @@ export class DbConversationStore implements ConversationStore {
       agentId: input.agentId ?? null,
       providerId,
       modelId,
-      pinnedAt:
-        providerId || modelId
-          ? now
-          : keepPin
-            ? (existing?.pinnedAt ?? null)
-            : null,
+      pinnedAt: preservePin ? (existing?.pinnedAt ?? null) : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.
@@ -646,7 +650,10 @@ function toSummary(row: SummaryFields): ConversationSummary {
     agentId: row.agentId ?? undefined,
     providerId: target.providerId ?? undefined,
     modelId: target.modelId ?? undefined,
-    pinnedAt: row.pinnedAt ?? undefined,
+    pinnedAt:
+      target.providerId || target.modelId
+        ? (row.pinnedAt ?? undefined)
+        : undefined,
     accessMode: toAccessMode(row.accessMode),
     forkedFromConversationId: row.forkedFromConversationId ?? undefined,
     forkedFromMessageId: row.forkedFromMessageId ?? undefined,
