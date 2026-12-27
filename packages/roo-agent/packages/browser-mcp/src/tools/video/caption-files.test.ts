@@ -140,6 +140,96 @@ describe('preview thumbnails of the time bar', () => {
   })
 })
 
+const at = (start: number, end: number, text: string) =>
+  `WEBVTT\n\n00:${String(start).padStart(2, '0')}.000 --> 00:${String(end).padStart(2, '0')}.000\n${text}\n`
+
+describe('captions delivered in pieces', () => {
+  const pieces = {
+    '/sub-0.vtt': at(0, 3, 'piece zero'),
+    '/sub-1.vtt': at(0, 3, 'piece one'),
+    '/sub-2.vtt': at(0, 3, 'piece two'),
+    '/sub-3.vtt': at(0, 3, 'piece three'),
+  }
+  const loaded = ['/sub-0.vtt', '/sub-1.vtt', '/sub-2.vtt', '/sub-3.vtt']
+  const transcript = (files: Record<string, string>) =>
+    mediaTranscript({
+      ctx: { session: {} as BrowserSession },
+      session: page('<video src=/a.webm></video>', files, loaded),
+      pageUrl: `${HOST}/watch`,
+      item: { index: 0, duration: 12 } as MediaItem,
+      options: { source: 'captions', speed: 1 },
+    })
+
+  it('joins numbered caption files with local times into one transcript', async () => {
+    const outcome = await transcript(pieces)
+    expect(outcome.lines.map((line) => line.text)).toEqual([
+      'piece zero',
+      'piece one',
+      'piece two',
+      'piece three',
+    ])
+    expect(outcome.lines.map((line) => line.start)).toEqual([0, 3, 6, 9])
+    expect(outcome.next).toBeUndefined()
+    expect(outcome.partial).toBeUndefined()
+  })
+
+  it('keeps absolute times in numbered caption files', async () => {
+    const outcome = await transcript({
+      '/sub-0.vtt': at(0, 3, 'piece zero'),
+      '/sub-1.vtt': at(3, 6, 'piece one'),
+      '/sub-2.vtt': at(6, 9, 'piece two'),
+      '/sub-3.vtt': at(9, 12, 'piece three'),
+    })
+    expect(outcome.lines.map((line) => line.start)).toEqual([0, 3, 6, 9])
+    expect(outcome.lines.map((line) => line.text)).toEqual([
+      'piece zero',
+      'piece one',
+      'piece two',
+      'piece three',
+    ])
+  })
+})
+
+describe('captions that have loaded only part of the video', () => {
+  it('says so and does not remember the partial text as complete', async () => {
+    clearVideoCaches()
+    const cues = [{ startTime: 0, endTime: 4, text: 'first words' }]
+    const track = {
+      kind: 'subtitles',
+      label: 'English',
+      language: 'en',
+      mode: 'showing',
+      cues,
+    }
+    const session = page('<video src=/a.webm></video>', {}, [], {
+      textTracks: [track],
+    })
+    const call = {
+      ctx: { session: {} as BrowserSession },
+      session,
+      page: { url: `${HOST}/watch` },
+      target: {
+        kind: 'media',
+        item: { index: 0, src: `${HOST}/a.webm`, duration: 12 },
+      },
+      args: { page: 1, source: 'auto', speed: 1 },
+      notes: [],
+      budget: { remainingMs: () => undefined, expired: () => false },
+    } as unknown as VideoCall
+    const first = await transcriptFor(call)
+    expect(first.lines.map((line) => line.text)).toEqual(['first words'])
+    expect(first.next).toBeCloseTo(4, 1)
+    expect(first.notes.join(' ')).toContain('only up to 00:04')
+    cues.push({ startTime: 4, endTime: 12, text: 'rest words' })
+    const again = await transcriptFor(call)
+    expect(again.lines.map((line) => line.text)).toEqual([
+      'first words',
+      'rest words',
+    ])
+    expect(again.notes.join(' ')).not.toContain('Reused')
+  })
+})
+
 describe('YouTube caption language', () => {
   it('asks the YouTube reader for the requested language', async () => {
     const fixture = (name: string) =>
@@ -196,45 +286,5 @@ describe('YouTube caption language', () => {
     })
     expect(outcome.source).toContain('German')
     expect(fetched[0]).toContain('lang=de')
-  })
-})
-
-describe('captions that have loaded only part of the video', () => {
-  it('says so and does not remember the partial text as complete', async () => {
-    clearVideoCaches()
-    const cues = [{ startTime: 0, endTime: 4, text: 'first words' }]
-    const track = {
-      kind: 'subtitles',
-      label: 'English',
-      language: 'en',
-      mode: 'showing',
-      cues,
-    }
-    const session = page('<video src=/a.webm></video>', {}, [], {
-      textTracks: [track],
-    })
-    const call = {
-      ctx: { session: {} as BrowserSession },
-      session,
-      page: { url: `${HOST}/watch` },
-      target: {
-        kind: 'media',
-        item: { index: 0, src: `${HOST}/a.webm`, duration: 12 },
-      },
-      args: { page: 1, source: 'auto', speed: 1 },
-      notes: [],
-      budget: { remainingMs: () => undefined, expired: () => false },
-    } as unknown as VideoCall
-    const first = await transcriptFor(call)
-    expect(first.lines.map((line) => line.text)).toEqual(['first words'])
-    expect(first.next).toBeCloseTo(4, 1)
-    expect(first.notes.join(' ')).toContain('only up to 00:04')
-    cues.push({ startTime: 4, endTime: 12, text: 'rest words' })
-    const again = await transcriptFor(call)
-    expect(again.lines.map((line) => line.text)).toEqual([
-      'first words',
-      'rest words',
-    ])
-    expect(again.notes.join(' ')).not.toContain('Reused')
   })
 })
