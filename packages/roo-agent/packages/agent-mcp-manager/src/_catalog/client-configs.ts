@@ -59,9 +59,9 @@ export const claudeCode: ClientConfig = {
   id: 'claude-code',
   displayName: 'Claude Code',
   installCheckPaths: {
-    darwin: ['$HOME/.claude'],
-    linux: ['$HOME/.claude'],
-    win32: ['$USERPROFILE\\.claude'],
+    darwin: ['$CLAUDE_CONFIG_DIR', '$HOME/.claude'],
+    linux: ['$CLAUDE_CONFIG_DIR', '$HOME/.claude'],
+    win32: ['$CLAUDE_CONFIG_DIR', '$USERPROFILE\\.claude'],
   },
   systemPaths: {
     darwin: ['$CLAUDE_CONFIG_DIR/.claude.json', '$HOME/.claude.json'],
@@ -217,14 +217,14 @@ export const codex: ClientConfig = {
   id: 'codex',
   displayName: 'Codex',
   installCheckPaths: {
-    darwin: ['$HOME/.codex'],
-    linux: ['$HOME/.codex'],
-    win32: ['$USERPROFILE\\.codex'],
+    darwin: ['$CODEX_HOME', '$HOME/.codex'],
+    linux: ['$CODEX_HOME', '$HOME/.codex'],
+    win32: ['$CODEX_HOME', '$USERPROFILE\\.codex'],
   },
   systemPaths: {
-    darwin: ['$HOME/.codex/config.toml'],
-    linux: ['$HOME/.codex/config.toml'],
-    win32: ['$USERPROFILE\\.codex\\config.toml'],
+    darwin: ['$CODEX_HOME/config.toml', '$HOME/.codex/config.toml'],
+    linux: ['$CODEX_HOME/config.toml', '$HOME/.codex/config.toml'],
+    win32: ['$CODEX_HOME\\config.toml', '$USERPROFILE\\.codex\\config.toml'],
   },
   format: 'toml',
   supportedTransports: { system: ['stdio', 'http'] },
