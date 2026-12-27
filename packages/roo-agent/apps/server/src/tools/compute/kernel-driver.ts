@@ -112,9 +112,12 @@ def _save_figures(figdir):
     numbers = plt.get_fignums()
     for num in numbers[:_MAX_FIGURES]:
         fig = plt.figure(num)
-        _figure_counter[0] += 1
         os.makedirs(figdir, exist_ok=True)
-        path = os.path.join(figdir, 'figure-%d.png' % _figure_counter[0])
+        number = _figure_counter[0] + 1
+        while os.path.exists(os.path.join(figdir, 'figure-%d.png' % number)):
+            number += 1
+        _figure_counter[0] = number
+        path = os.path.join(figdir, 'figure-%d.png' % number)
         try:
             fig.savefig(path, dpi=100, bbox_inches='tight')
             saved.append(path)
