@@ -440,7 +440,7 @@ describe('file_chooser', () => {
     const twoFolders = withFolderInput()
     const folderResult = await run(
       upload,
-      { page: 1, ref: 'e1', files: [directory, directory] },
+      { page: 1, ref: 'e1', files: [directory, `${directory}/..`] },
       twoFolders.session,
     )
     expect(folderResult.isError).toBe(true)
@@ -466,6 +466,31 @@ describe('file_chooser', () => {
     expect(
       chooser.calls.filter((call) => call.method === 'DOM.setFileInputFiles'),
     ).toEqual([])
+  })
+
+  it('sends file and files together and keeps file when files is empty', async () => {
+    const both = fakeBrowser()
+    const sent = await run(
+      upload,
+      { page: 1, ref: 'e1', file: FILE_A, files: [FILE_B] },
+      both.session,
+    )
+    expect(sent.isError).toBeFalsy()
+    expect(text(sent)).toContain('Uploaded 2 file(s)')
+    expect(
+      both.calls
+        .filter((call) => call.method === 'DOM.setFileInputFiles')
+        .map((call) => call.params),
+    ).toEqual([{ files: [FILE_A, FILE_B], backendNodeId: 7 }])
+
+    const empty = fakeBrowser()
+    const kept = await run(
+      upload,
+      { page: 1, ref: 'e1', file: FILE_A, files: [] },
+      empty.session,
+    )
+    expect(kept.isError).toBeFalsy()
+    expect(text(kept)).toContain('Uploaded 1 file(s)')
   })
 
   it('refuses a file that does not exist instead of choosing it', async () => {

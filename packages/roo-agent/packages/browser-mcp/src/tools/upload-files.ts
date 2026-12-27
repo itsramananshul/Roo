@@ -8,5 +8,9 @@ export function requestedUploadFiles(args: {
   file?: string
   files?: string[]
 }): string[] {
-  return args.files ?? (args.file === undefined ? [] : [args.file])
+  const all = [
+    ...(args.file === undefined ? [] : [args.file]),
+    ...(args.files ?? []),
+  ]
+  return [...new Set(all)]
 }
