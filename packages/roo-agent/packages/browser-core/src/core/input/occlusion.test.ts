@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
 import { findCoveringElement } from './occlusion'
 
 /** A session whose hit-test returns `hitId` and whose cover check says `cover`. */
@@ -279,6 +280,41 @@ describe('what an ancestor hit means', () => {
     const input = node('input', label) as FakeNode & { labels?: FakeNode[] }
     input.labels = [label]
     expect(await coverOf(input, span)).toBeNull()
+  })
+})
+
+describe('a code editor whose drawn text lies over its hidden input', () => {
+  it('does not count the editor lines as covering its input', async () => {
+    const { document } = parseHTML(
+      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><div class="view-lines">Plan</div></div><textarea class="inputarea"></textarea></div></body>',
+    )
+    const target = document.querySelector('textarea')
+    const hit = document.querySelector('.view-lines')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toBeNull()
+  })
+
+  it('still sees a control inside the editor over its input', async () => {
+    const { document } = parseHTML(
+      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><button class="action">Run</button></div><textarea class="inputarea"></textarea></div></body>',
+    )
+    const target = document.querySelector('textarea')
+    const hit = document.querySelector('button')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toContain('<button')
+  })
+
+  it('still sees an option covering a field inside a role=textbox wrapper', async () => {
+    const { document } = parseHTML(
+      '<body><div role="textbox"><input class="combo"><ul><li class="option">Option</li></ul></div></body>',
+    )
+    const target = document.querySelector('.combo')
+    const hit = document.querySelector('.option')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toContain('<li')
   })
 })
 
