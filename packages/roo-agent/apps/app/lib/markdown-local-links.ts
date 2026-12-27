@@ -23,6 +23,14 @@ export function localPathFromLinkId(id: string | undefined): string | null {
   }
 }
 
+/** True for the span this plugin makes out of a local file link. */
+export function isLocalFileLink(node: {
+  properties?: Record<string, unknown>
+}): boolean {
+  const id = node.properties?.id
+  return typeof id === 'string' && id.startsWith(LOCAL_LINK_ID_PREFIX)
+}
+
 function textOf(node: MarkdownNode): string {
   if (node.type === 'text') return node.value ?? ''
   return (node.children ?? []).map(textOf).join('')

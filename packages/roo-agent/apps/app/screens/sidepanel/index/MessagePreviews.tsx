@@ -80,31 +80,18 @@ function useFileAvailability(
   src: string | undefined,
   enabled: boolean,
 ): Availability {
-  const [result, setResult] = useState<{
-    src: string | undefined
-    available: boolean
-    reason?: string
-  }>()
-  useEffect(() => {
-    if (!enabled || !src) return
-    let cancelled = false
-    checkLocalFile(src).then((check) => {
-      if (cancelled) return
-      setResult(
-        check.available
-          ? { src, available: true }
-          : { src, available: false, reason: check.reason },
-      )
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [src, enabled])
+  const { data } = useQuery({
+    queryKey: ['local-file-availability', src],
+    queryFn: () => checkLocalFile(src as string),
+    enabled: enabled && !!src,
+    staleTime: 60_000,
+    retry: false,
+  })
   if (!enabled) return { state: 'available' }
-  if (!result || result.src !== src) return { state: 'checking' }
-  return result.available
+  if (!data) return { state: 'checking' }
+  return data.available
     ? { state: 'available' }
-    : { state: 'unavailable', reason: result.reason ?? 'Preview unavailable' }
+    : { state: 'unavailable', reason: data.reason ?? 'Preview unavailable' }
 }
 
 const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
@@ -184,10 +171,20 @@ const ImagePreview: FC<{ src: string; name: string; path: boolean }> = ({
   name,
   path,
 }) => {
-  const [failed, setFailed] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{
+    note: string
+    hideActions: boolean
+  } | null>(null)
   const openInNewTab = useOpenInNewTab()
   if (failed !== null) {
-    return <FileCard name={name} note={failed} actions={false} />
+    return (
+      <FileCard
+        src={failed.hideActions ? undefined : src}
+        name={name}
+        note={failed.note}
+        actions={!failed.hideActions}
+      />
+    )
   }
   return (
     <a
@@ -203,10 +200,16 @@ const ImagePreview: FC<{ src: string; name: string; path: boolean }> = ({
         alt={name}
         loading="lazy"
         onError={() => {
-          setFailed('Preview unavailable')
-          if (!path) return
+          if (!path) {
+            setFailed({ note: 'Preview unavailable', hideActions: false })
+            return
+          }
+          setFailed({ note: 'Preview unavailable', hideActions: true })
           checkLocalFile(src).then((check) => {
-            if (!check.available) setFailed(check.reason)
+            setFailed({
+              note: check.available ? 'Preview unavailable' : check.reason,
+              hideActions: !check.available,
+            })
           })
         }}
         className="max-h-72 max-w-full object-contain"

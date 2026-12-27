@@ -218,6 +218,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
   const segments = getMessageSegments(message, isLastMessage, isStreaming)
   const toolBatches = segments.filter((s) => s.type === 'tool-batch')
   const lastToolBatchKey = toolBatches[toolBatches.length - 1]?.key
+  const lastSegmentKey = segments[segments.length - 1]?.key
 
   const messageText = segments
     ?.filter((each) => each.type === 'text')
@@ -251,7 +252,11 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
                     <MessageResponse
                       key={segment.key}
                       components={LOCAL_FILE_MARKDOWN_COMPONENTS}
-                      isStreaming={isStreaming && message.role === 'assistant'}
+                      isStreaming={
+                        isStreaming &&
+                        message.role === 'assistant' &&
+                        lastSegmentKey === segment.key
+                      }
                       preserveLineBreaks={message.role === 'user'}
                     >
                       {segment.text}

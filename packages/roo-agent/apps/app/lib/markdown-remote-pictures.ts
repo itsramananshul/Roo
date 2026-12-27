@@ -1,6 +1,6 @@
 import { defaultRehypePlugins } from 'streamdown'
 import { rehypeLiteralTags } from './markdown-html'
-import { rehypeLocalFileLinks } from './markdown-local-links'
+import { isLocalFileLink, rehypeLocalFileLinks } from './markdown-local-links'
 
 interface MarkdownNode {
   type: string
@@ -39,7 +39,10 @@ function replaceRemotePictures(node: MarkdownNode, insideLink: boolean): void {
     .filter((child) => child.tagName !== 'source')
     .map((child) => {
       if (child.tagName !== 'img') {
-        replaceRemotePictures(child, insideLink || child.tagName === 'a')
+        replaceRemotePictures(
+          child,
+          insideLink || child.tagName === 'a' || isLocalFileLink(child),
+        )
         return child
       }
       const src = child.properties?.src

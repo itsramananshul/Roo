@@ -226,6 +226,8 @@ describe('local URLs', () => {
     expect(localPathFromHref('C:%5Cout%5Crun.log')).toBe('C:\\out\\run.log')
     expect(localPathFromHref('https://example.com/notes.txt')).toBeNull()
     expect(localPathFromHref('notes.txt')).toBeNull()
+    expect(localPathFromHref('/api/routes')).toBeNull()
+    expect(localPathFromHref('/docs/getting-started')).toBeNull()
     expect(localPathFromHref('//host/share/x.txt')).toBeNull()
   })
 
