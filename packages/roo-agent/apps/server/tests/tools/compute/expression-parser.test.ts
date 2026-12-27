@@ -156,6 +156,34 @@ describe.skipIf(!available)('expressions', () => {
   )
 
   it(
+    'reads mixed numbers as a whole number and a fraction',
+    async () => {
+      const length = await compute({
+        op: 'units',
+        expr: '3 1/2 inch',
+        to: 'cm',
+      })
+      expect(length.text).toContain('8.89')
+      const volume = await compute({
+        op: 'units',
+        expr: '2 1/2 cups',
+        to: 'mL',
+      })
+      expect(Number(volume.value)).toBeCloseTo(591.47, 1)
+      expect(
+        (
+          await compute({
+            op: 'sympy',
+            action: 'evaluate',
+            expr: '2 1/2 + 1',
+          })
+        ).text,
+      ).toStartWith('7/2 = 3.5')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     'still read maths the way people write it',
     async () => {
       const results: [string, string][] = [
