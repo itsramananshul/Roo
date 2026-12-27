@@ -2,7 +2,11 @@ import { describe, expect, it } from 'bun:test'
 import { APICallError, LoadAPIKeyError } from '@ai-sdk/provider'
 import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import { RetryError } from 'ai'
-import { toChatError, toChatErrorText } from '../../src/agent/chat-error'
+import {
+  streamErrorLog,
+  toChatError,
+  toChatErrorText,
+} from '../../src/agent/chat-error'
 
 function apiCallError(
   overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {},
@@ -302,5 +306,32 @@ describe('parseChatErrorEnvelope', () => {
         }),
       ),
     ).toBeNull()
+  })
+})
+
+describe('streamErrorLog', () => {
+  it('logs the error name and tool name for a malformed tool call', () => {
+    const error = Object.assign(
+      new Error(
+        'Invalid input for tool act: AI_JSONParseError: Text: {"text":"FAKE-PASSWORD-hunter2"',
+      ),
+      { name: 'AI_InvalidToolInputError', toolName: 'act' },
+    )
+    const logged = streamErrorLog(error)
+
+    expect(logged).toEqual({
+      errorName: 'AI_InvalidToolInputError',
+      toolName: 'act',
+    })
+    expect(JSON.stringify(logged)).not.toContain('FAKE-PASSWORD-hunter2')
+  })
+
+  it('does not log the message of a tool that threw', () => {
+    const logged = streamErrorLog(
+      new TypeError('tool got FAKE-PASSWORD-hunter2'),
+    )
+
+    expect(logged).toEqual({ errorName: 'TypeError' })
+    expect(JSON.stringify(logged)).not.toContain('FAKE-PASSWORD-hunter2')
   })
 })
