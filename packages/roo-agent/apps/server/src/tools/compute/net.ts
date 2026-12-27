@@ -97,28 +97,102 @@ export async function fetchJson<T>(
   }
 }
 
+function isPrivateIpv4(a: number, b: number): boolean {
+  return (
+    !Number.isFinite(a) ||
+    !Number.isFinite(b) ||
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    a >= 224
+  )
+}
+
+/** Eight 16-bit groups of an IPv6 address (compressed or with a dotted tail). */
+function expandIpv6(ip: string): number[] | null {
+  if (!ip || ip.includes('%')) return null
+  const halves = ip.split('::')
+  if (halves.length > 2) return null
+  const parseSide = (part: string): number[] | null => {
+    if (!part) return []
+    const groups = part.split(':')
+    const result: number[] = []
+    for (let i = 0; i < groups.length; i++) {
+      const group = groups[i] as string
+      if (group.includes('.')) {
+        if (i !== groups.length - 1) return null
+        const parts = group.split('.').map(Number)
+        if (
+          parts.length !== 4 ||
+          parts.some(
+            (value) => !Number.isInteger(value) || value < 0 || value > 255,
+          )
+        ) {
+          return null
+        }
+        result.push(
+          ((parts[0] as number) << 8) | (parts[1] as number),
+          ((parts[2] as number) << 8) | (parts[3] as number),
+        )
+        continue
+      }
+      if (!/^[0-9a-f]{1,4}$/.test(group)) return null
+      result.push(Number.parseInt(group, 16))
+    }
+    return result
+  }
+  if (halves.length === 1) {
+    const all = parseSide(halves[0] as string)
+    return all && all.length === 8 ? all : null
+  }
+  const left = parseSide(halves[0] as string)
+  const right = parseSide(halves[1] as string)
+  if (!left || !right) return null
+  const missing = 8 - left.length - right.length
+  if (missing < 1) return null
+  return [...left, ...Array<number>(missing).fill(0), ...right]
+}
+
+function isPrivateIpv6(groups: number[]): boolean {
+  const [first] = groups as [number, ...number[]]
+  const allZero = (from: number, to: number) =>
+    groups.slice(from, to).every((value) => value === 0)
+  const embedsPrivateIpv4 = () =>
+    isPrivateIpv4((groups[6] as number) >> 8, (groups[6] as number) & 0xff)
+  // ::ffff:a.b.c.d (IPv4-mapped) and ::ffff:0:a.b.c.d (IPv4-translated)
+  if (allZero(0, 5) && groups[5] === 0xffff) return embedsPrivateIpv4()
+  if (allZero(0, 4) && groups[4] === 0xffff && groups[5] === 0) {
+    return embedsPrivateIpv4()
+  }
+  // ::, ::1 and the deprecated IPv4-compatible ::a.b.c.d
+  if (allZero(0, 6)) return true
+  // 64:ff9b::/96 (well-known NAT64) and 64:ff9b:1::/48 (local-use NAT64)
+  if (first === 0x64 && groups[1] === 0xff9b) {
+    if (groups[2] === 0x1) return true
+    if (allZero(2, 6)) return embedsPrivateIpv4()
+  }
+  if ((first & 0xfe00) === 0xfc00) return true // unique local
+  if ((first & 0xffc0) === 0xfe80) return true // link-local
+  if ((first & 0xffc0) === 0xfec0) return true // deprecated site-local
+  if ((first & 0xff00) === 0xff00) return true // multicast
+  return false
+}
+
 /** True for addresses a public lookup must never reach. */
 export function isPrivateAddress(address: string): boolean {
   const ip = address.toLowerCase().replace(/^\[|\]$/g, '')
   if (isIP(ip) === 4) {
     const [a, b] = ip.split('.').map(Number)
-    return (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 100 && b >= 64 && b <= 127) ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 198 && (b === 18 || b === 19)) ||
-      a >= 224
-    )
+    return isPrivateIpv4(a as number, b as number)
   }
   if (isIP(ip) === 6) {
-    if (ip === '::' || ip === '::1') return true
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(ip)
-    if (mapped) return isPrivateAddress(mapped[1])
-    return /^(fc|fd|fe8|fe9|fea|feb|ff)/.test(ip)
+    const groups = expandIpv6(ip)
+    return groups ? isPrivateIpv6(groups) : true
   }
   return true
 }

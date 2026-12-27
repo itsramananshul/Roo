@@ -91,6 +91,18 @@ describe('the side panel composer', () => {
     expect(footer.input).toBe('')
   })
 
+  it('does not attach a picture pasted in one chat to another chat', async () => {
+    const firstChat = footer.chatId
+    const addFiles = footer.onAddFiles
+    await panel.run(() => newConversation())
+    expect(footer.chatId).not.toBe(firstChat)
+    const picture = new File(['png'], 'image.png', { type: 'image/png' })
+    await panel.run(async () => {
+      await addFiles?.([picture])
+    })
+    expect(footer.attachments).toHaveLength(0)
+  })
+
   it('keeps attached tabs when the message joins a working agent', async () => {
     server.answer = holdReply
     await panel.run(() => footer.onInputChange('hello'))

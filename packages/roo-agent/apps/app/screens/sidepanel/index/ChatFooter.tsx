@@ -42,7 +42,7 @@ export interface ChatFooterProps {
   onToggleTab: (tab: chrome.tabs.Tab) => void
   onRemoveTab: (tabId?: number) => void
   attachments?: PendingAttachment[]
-  onAddFiles?: (files: File[]) => void
+  onAddFiles?: (files: File[]) => unknown
   onRemoveAttachment?: (id: string) => void
   onAttachmentError?: (message: string) => void
 }

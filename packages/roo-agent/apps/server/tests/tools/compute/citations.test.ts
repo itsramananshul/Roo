@@ -220,11 +220,20 @@ describe('network guard', () => {
       '::1',
       'fd00::1',
       '::ffff:127.0.0.1',
+      '::ffff:7f00:1',
+      '::ffff:a00:1',
+      '::ffff:0:7f00:1',
+      '::7f00:1',
+      '64:ff9b::7f00:1',
+      '64:ff9b:1::7f00:1',
+      'fec0::1',
       '0.0.0.0',
     ]) {
       expect(isPrivateAddress(address)).toBe(true)
     }
     expect(isPrivateAddress('93.184.216.34')).toBe(false)
     expect(isPrivateAddress('2606:4700::1111')).toBe(false)
+    expect(isPrivateAddress('::ffff:808:808')).toBe(false)
+    expect(isPrivateAddress('64:ff9b::808:808')).toBe(false)
   })
 })
