@@ -114,6 +114,37 @@ describe('memory store', () => {
     expect(await texts('')).toHaveLength(3)
   })
 
+  test('stores a repeated learned note only once', async () => {
+    const store = useTempDb()
+    const first = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+    })
+    const second = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+    })
+    const third = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+    })
+    expect(new Set([first.id, second.id, third.id]).size).toBe(1)
+    expect(await store.listNotes()).toHaveLength(1)
+
+    const otherKind = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'fact',
+    })
+    const otherScope = await store.addNote({
+      text: 'User prefers aisle seats',
+      kind: 'preference',
+      scope: 'github.com',
+    })
+    expect(otherKind.id).not.toBe(first.id)
+    expect(otherScope.id).not.toBe(first.id)
+    expect(await store.listNotes()).toHaveLength(3)
+  })
+
   test('finds Hindi and Arabic words with combining marks', async () => {
     const store = useTempDb()
     await store.addNote({ text: 'मुझे हिन्दी में मौसम बताओ' })
