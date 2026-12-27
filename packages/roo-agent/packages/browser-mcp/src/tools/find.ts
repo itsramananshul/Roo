@@ -68,7 +68,28 @@ export const find = defineTool({
     const { session: pageSession } = await ctx.session.pages.getSession(
       args.page,
     )
-    const dom = await collectDomInfo(pageSession)
+    const domByFrame = new Map<string | undefined, DomInfo | undefined>()
+    const sessionDom = new Map<ProtocolApi, Promise<DomInfo>>()
+    const domForFrame = async (frameId: string | undefined) => {
+      try {
+        const session =
+          frameId === undefined
+            ? pageSession
+            : await observer.frameSession(frameId)
+        let pending = sessionDom.get(session)
+        if (!pending) {
+          pending = collectDomInfo(session)
+          sessionDom.set(session, pending)
+        }
+        return await pending
+      } catch {
+        return undefined
+      }
+    }
+    for (const entry of snapshot.refs.byRef.values()) {
+      if (domByFrame.has(entry.frameId)) continue
+      domByFrame.set(entry.frameId, await domForFrame(entry.frameId))
+    }
     // Icon-only controls ("button \"\"") are only findable by the icon they
     // show; the same batched hint pass `snapshot` uses names it.
     const hints = await collectControlHints(observer, snapshot).catch(
@@ -79,16 +100,13 @@ export const find = defineTool({
     let fallbackOrder = lines.size
     for (const entry of snapshot.refs.byRef.values()) {
       const line = lines.get(entry.ref)
-      const mainFrame = entry.frameId === undefined
-      const attrs = mainFrame
-        ? dom.attributes.get(entry.backendNodeId)
-        : undefined
+      const dom = domByFrame.get(entry.frameId)
+      const attrs = dom?.attributes.get(entry.backendNodeId)
       // The snapshot drops plain text, so a row's label ("Red kettle") comes from the DOM.
-      const row = mainFrame ? dom.rowText(entry.backendNodeId) : undefined
+      const row = dom?.rowText(entry.backendNodeId)
       // Shops often build cards from plain blocks that only a class name marks.
       const card =
-        (mainFrame ? dom.cardText(entry.backendNodeId) : undefined) ??
-        hints.get(entry.ref)?.container
+        dom?.cardText(entry.backendNodeId) ?? hints.get(entry.ref)?.container
       const context = [
         ...(card ? [card] : []),
         ...(row ? [row] : []),
@@ -193,7 +211,7 @@ export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
   const index = new Map<number, IndexedNode>()
   let root: DomNode | undefined
   try {
-    const doc = await session.DOM.getDocument({ depth: -1, pierce: false })
+    const doc = await session.DOM.getDocument({ depth: -1, pierce: true })
     root = doc.root as DomNode
   } catch {
     root = undefined
@@ -215,6 +233,9 @@ export async function collectDomInfo(session: ProtocolApi): Promise<DomInfo> {
       stack.push({ node: child, parent: id })
     for (const shadow of node.shadowRoots ?? []) {
       stack.push({ node: shadow, parent: id })
+    }
+    if (node.contentDocument) {
+      stack.push({ node: node.contentDocument, parent: id })
     }
   }
   return {
