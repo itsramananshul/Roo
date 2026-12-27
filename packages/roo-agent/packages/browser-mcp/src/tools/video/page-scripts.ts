@@ -718,6 +718,7 @@ export function stopRecordingExpression(): string {
  * audio before the element's mute, so recording still gets the sound.
  */
 export const MUTE_MEDIA_SCRIPT = `(() => {
+  window.addEventListener('volumechange', (event) => { event.stopImmediatePropagation(); }, true);
   const proto = HTMLMediaElement.prototype;
   const muted = Object.getOwnPropertyDescriptor(proto, 'muted');
   if (!muted || !muted.set) return;
