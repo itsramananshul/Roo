@@ -270,15 +270,16 @@ const INSTALL_PROBE = `function(key,fileCount){
   function took(){rec.drop=true;rec.files=Math.max(rec.files,last.files.length);rec.types=['Files'];}
   function listen(on){if(!last)return;var f=on?'addEventListener':'removeEventListener';
     last[f]('input',took,true);last[f]('change',took,true);}
-  function over(e){var t=e.composedPath()[0];rec.overs++;rec.steady=t===last?rec.steady+1:1;
+  function over(e){var ev=e,t=e.composedPath()[0];rec.overs++;rec.steady=t===last?rec.steady+1:1;
     if(rec.input)listen(false);last=t;
-    rec.input=!e.defaultPrevented&&takes(t);rec.accepted=e.defaultPrevented||rec.input;
-    if(rec.input)listen(true);}
+    setTimeout(function(){if(!w[key])return;
+      rec.input=!ev.defaultPrevented&&takes(t);rec.accepted=ev.defaultPrevented||rec.input;
+      if(rec.input)listen(true);},0);}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
     rec.files=dt&&dt.files?dt.files.length:0;rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
-  w.addEventListener('dragover',over,false);
+  w.addEventListener('dragover',over,true);
   w.addEventListener('drop',dropped,true);
-  rec.remove=function(){w.removeEventListener('dragover',over,false);w.removeEventListener('drop',dropped,true);
+  rec.remove=function(){w.removeEventListener('dragover',over,true);w.removeEventListener('drop',dropped,true);
     if(rec.input)listen(false);};
   Object.defineProperty(w,key,{value:rec,configurable:true,enumerable:false});
   return true;
