@@ -1,15 +1,13 @@
 import { useQuery } from '@tanstack/react-query'
 import { forgetDeclinedApps } from '@/lib/declined-apps/storage'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
+import type { UserMCPIntegrationsList } from '@/lib/mcp/user-integrations'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
-interface UserMCPIntegrationsList {
-  integrations: {
-    name: string
-    is_authenticated: boolean
-  }[]
-  count: number
-}
+export {
+  filterSignedInManagedServers,
+  type UserMCPIntegrationsList,
+} from '@/lib/mcp/user-integrations'
 
 export const INTEGRATIONS_QUERY_KEY = 'klavis-user-integrations'
 
