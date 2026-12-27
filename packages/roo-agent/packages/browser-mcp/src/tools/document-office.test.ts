@@ -121,6 +121,24 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps a list start number and does not let a year break a paragraph', () => {
+    expect(parseMarkdownBlocks('5. five\n6. six')).toEqual([
+      {
+        type: 'numbered',
+        start: 5,
+        items: [
+          { text: 'five', level: 0 },
+          { text: 'six', level: 0 },
+        ],
+      },
+    ])
+    expect(
+      parseMarkdownBlocks('The best year was\n2019. We sold a lot'),
+    ).toEqual([
+      { type: 'paragraph', text: 'The best year was 2019. We sold a lot' },
+    ])
+  })
+
   it('keeps bullets nested in a numbered list, and the numbering going', () => {
     expect(
       parseMarkdownBlocks('1. one\n    - detail\n\n2. two\n   goes on'),
@@ -332,6 +350,33 @@ describe('document_docx', () => {
         '1. one\n\ntext\n\n2. two\n```\ncode\n```\n3. three\n\n## New\n\n1. first',
       ),
     ).toEqual(['1 one', '2 two', '3 three', '1 first'])
+  })
+
+  it('writes the written starting number into the Word numbering', async () => {
+    const result = await executeTool(
+      document_docx,
+      { markdown: '5. five\n6. six\n\n2026. The year was good' },
+      { session },
+    )
+    const path = pathOf(result)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const numbering =
+      (await zip.file('word/numbering.xml')?.async('string')) ?? ''
+    expect(numbering).toContain('<w:start w:val="5"/>')
+    expect(numbering).toContain('<w:start w:val="2026"/>')
+    expect(paragraphs(await documentXml(path))).toEqual([
+      'five',
+      'six',
+      'The year was good',
+    ])
+    const year = await executeTool(
+      document_docx,
+      { markdown: 'The best year was\n2019. We sold a lot' },
+      { session },
+    )
+    expect(paragraphs(await documentXml(pathOf(year)))).toEqual([
+      'The best year was 2019. We sold a lot',
+    ])
   })
 
   it('rejects an empty document and incomplete blocks', async () => {

@@ -16,6 +16,8 @@ export interface ListItem {
 export interface ListBlock {
   type: 'bullets' | 'numbered'
   items: ListItem[]
+  /** The number the list starts at when it is not 1. */
+  start?: number
   /** Goes on with the numbers of the last list of its type, after what came in between. */
   continues?: true
 }
@@ -190,7 +192,11 @@ const readList: BlockReader = (lines, index, lists) => {
     if (INDENTED.test(item.indent)) return true
     if (item.type !== lists.open.type) return false
     // "1. 2. 3.", a blank line and "1." again is a new list; "1. 1. 1." is not.
-    return !(apart && item.number === 1 && (lists.lastNumber ?? 0) > 1)
+    if (apart && item.type === 'numbered' && item.number !== undefined) {
+      const last = lists.lastNumber ?? 0
+      if (item.number === 1 ? last > 1 : item.number !== last + 1) return false
+    }
+    return true
   }
 
   let list = goesOn(first, true) ? lists.open : undefined
@@ -238,8 +244,20 @@ const readList: BlockReader = (lines, index, lists) => {
     }
     next = at + 1
   }
+  const start =
+    type === 'numbered' &&
+    !continues &&
+    first.number !== undefined &&
+    first.number !== 1
+      ? first.number
+      : undefined
   return {
-    block: { type, items, ...(continues && { continues: true as const }) },
+    block: {
+      type,
+      items,
+      ...(start !== undefined && { start }),
+      ...(continues && { continues: true as const }),
+    },
     next,
   }
 }
@@ -273,7 +291,18 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
       index++
       continue
     }
-    if (!INDENTED.test(lines[index]) && !itemAt(lines[index])) {
+    const item = itemAt(lines[index])
+    if (
+      paragraph.length > 0 &&
+      item?.type === 'numbered' &&
+      item.number !== 1
+    ) {
+      // Only an item numbered 1 may interrupt a paragraph.
+      paragraph.push(lines[index].trim())
+      index++
+      continue
+    }
+    if (!INDENTED.test(lines[index]) && !item) {
       lists.open = undefined
     }
     let read: ReturnType<BlockReader>

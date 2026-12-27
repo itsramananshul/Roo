@@ -188,6 +188,7 @@ interface OpenLevel {
  */
 class ListNumbering {
   readonly references: string[] = []
+  readonly starts = new Map<string, number>()
   private readonly open: Record<ListBlock['type'], OpenLevel[]> = {
     bullets: [],
     numbered: [],
@@ -204,16 +205,18 @@ class ListNumbering {
       const numbering =
         open[level]?.numbering ??
         (numbered
-          ? ((parent?.numbered ? parent.numbering : undefined) ?? this.start())
+          ? ((parent?.numbered ? parent.numbering : undefined) ??
+            this.start(level === 0 ? list.start : undefined))
           : undefined)
       open[level] = { numbered, numbering }
       return numbered ? numbering : undefined
     })
   }
 
-  private start(): string {
+  private start(start?: number): string {
     const reference = `${NUMBERING_REFERENCE}-${this.references.length + 1}`
     this.references.push(reference)
+    if (start !== undefined) this.starts.set(reference, start)
     return reference
   }
 }
@@ -317,6 +320,9 @@ export async function buildDocx(
           format,
           text: `%${level + 1}.`,
           alignment: AlignmentType.START,
+          ...(level === 0 && numbering.starts.has(reference)
+            ? { start: numbering.starts.get(reference) }
+            : {}),
           style: {
             paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } },
           },
