@@ -484,6 +484,56 @@ describe('evaluate stops synchronous work after an await at the timeout', () => 
     expect(textOf(result)).toContain('script stopped after 0.08 s')
   })
 
+  it('tries to terminate again when the first termination hits a probe', async () => {
+    let busy = false
+    let terminated = 0
+    let rejectMain: (error: Error) => void = () => {}
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: (params: { expression: string }) =>
+                params.expression === '0'
+                  ? busy
+                    ? new Promise(() => {})
+                    : Promise.resolve({ result: { value: 0 } })
+                  : new Promise((_, reject) => {
+                      rejectMain = reject
+                    }),
+              terminateExecution: async () => {
+                terminated++
+                if (terminated >= 2) {
+                  rejectMain(new Error('CDP error: Execution was terminated'))
+                }
+              },
+            },
+          },
+        }),
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    setTimeout(() => {
+      busy = true
+    }, 40)
+    const result = await Promise.race([
+      executeTool(
+        evaluate,
+        {
+          page: 3,
+          code: 'await new Promise((r) => setTimeout(r, 40)); while (true) {}',
+          timeout: 80,
+        },
+        { session },
+      ),
+      Bun.sleep(1_500).then(() => undefined),
+    ])
+    expect(result).toBeDefined()
+    if (!result) return
+    expect(terminated).toBeGreaterThanOrEqual(2)
+    expect(result.isError).toBe(true)
+  })
+
   it('does not cut off a script that is only waiting', async () => {
     let terminated = 0
     let resolveMain: (value: unknown) => void = () => {}
@@ -674,6 +724,29 @@ describe('evaluate keeps the shape of page values', () => {
     expect(
       (await run('return { price: NaN }')).structuredContent,
     ).toMatchObject({ value: { price: 'NaN' } })
+    const proto = await run(
+      'return { fromJson: JSON.parse(\'{"__proto__":{"x":1}}\'), map: new Map([["__proto__", 2]]) }',
+    )
+    const protoValue = (
+      proto.structuredContent as {
+        value?: {
+          fromJson?: Record<string, unknown>
+          map?: Record<string, unknown>
+        }
+      }
+    ).value
+    expect(
+      protoValue?.fromJson && Object.hasOwn(protoValue.fromJson, '__proto__'),
+    ).toBe(true)
+    expect(protoValue?.map && Object.hasOwn(protoValue.map, '__proto__')).toBe(
+      true,
+    )
+    expect(
+      Object.getOwnPropertyDescriptor(protoValue?.fromJson, '__proto__')?.value,
+    ).toEqual({ x: 1 })
+    expect(
+      Object.getOwnPropertyDescriptor(protoValue?.map, '__proto__')?.value,
+    ).toBe(2)
     Reflect.set(
       globalThis,
       'Node',
