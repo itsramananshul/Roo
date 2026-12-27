@@ -264,6 +264,22 @@ describe('WebMCP catalog announcement', () => {
     )
   })
 
+  it('does not retry enabling WebMCP on a browser without it', async () => {
+    let attempts = 0
+    const unsupported = fakeBrowser(
+      () => [{ name: 'search_items', frameId: 'f' }],
+      {
+        webMcpEnable: async () => {
+          attempts += 1
+          throw new Error("'WebMCP.enable' wasn't found")
+        },
+      },
+    )
+    expect(await webMcpCatalogNotice(unsupported.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(unsupported.session, 1)).toBeNull()
+    expect(attempts).toBe(1)
+  })
+
   it('says nothing for pages without tools or without WebMCP', async () => {
     const { session } = fakeBrowser(() => [])
     expect(await webMcpCatalogNotice(session, 1)).toBeNull()

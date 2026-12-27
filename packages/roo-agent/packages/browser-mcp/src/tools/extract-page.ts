@@ -94,12 +94,22 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     if (tag === 'INPUT') {
       const type = (control.getAttribute('type') || 'text').toLowerCase()
       if (type === 'checkbox' || type === 'radio') {
+        const live = (control as HTMLInputElement).checked
         const checked =
-          (control as HTMLInputElement).checked ||
-          control.hasAttribute('checked')
+          typeof live === 'boolean' ? live : control.hasAttribute('checked')
         return checked ? 'checked' : ''
       }
-      if (['button', 'submit', 'reset', 'image', 'file'].includes(type)) {
+      if (
+        [
+          'button',
+          'submit',
+          'reset',
+          'image',
+          'file',
+          'password',
+          'hidden',
+        ].includes(type)
+      ) {
         return ''
       }
       const value = (control as HTMLInputElement).value
@@ -116,9 +126,12 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       const options = select.options
         ? Array.from(select.options)
         : Array.from(control.querySelectorAll('option'))
-      let selected = options.filter(
-        (option) => option.selected || option.hasAttribute('selected'),
+      const hasLiveState = options.some(
+        (option) => typeof option.selected === 'boolean',
       )
+      let selected = hasLiveState
+        ? options.filter((option) => option.selected === true)
+        : options.filter((option) => option.hasAttribute('selected'))
       if (selected.length === 0 && !select.multiple && options.length > 0) {
         selected = [options[0]]
       }

@@ -407,6 +407,53 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('leaves out password and hidden input values', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>User</td><td><input type="password" value="secret"></td><td><input type="hidden" value="token"></td><td><input value="ok"></td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.rows).toEqual([['User', '', '', 'ok']])
+  })
+
+  it('follows a checked box the user unchecked and a select they changed', () => {
+    const { document, window } = parseHTML(
+      '<html><body><table><tr><td><input type="checkbox" checked></td><td><select><option selected>Default</option><option>Chosen</option></select></td></tr></table></body></html>',
+    )
+    const checkbox = document.querySelector('input') as HTMLInputElement
+    Object.defineProperty(checkbox, 'checked', {
+      value: false,
+      configurable: true,
+    })
+    const selectCell = document.querySelector('select')
+      ?.parentElement as HTMLElement
+    Object.defineProperty(selectCell, 'innerText', {
+      value: 'Default',
+      configurable: true,
+    })
+    const options = Array.from(document.querySelectorAll('option'))
+    for (const [index, option] of options.entries()) {
+      Object.defineProperty(option, 'selected', {
+        value: index === 1,
+        configurable: true,
+      })
+    }
+    const spec: ExtractSpec = {
+      mode: 'tables',
+      maxRows: 100,
+      maxCellChars: 100,
+      maxTables: 10,
+    }
+    const expression = `(${extractInPage.toString()})(${JSON.stringify(spec)})`
+    const run = new Function('document', 'window', `return ${expression}`) as (
+      document: unknown,
+      window: unknown,
+    ) => ExtractPageResult
+    const result = run(document, window)
+    expect(result.datasets[0].rows).toEqual([['', 'Default Chosen']])
+  })
+
   it('lists an ARIA grid built on a real table only once', () => {
     const result = runExtract(
       { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
