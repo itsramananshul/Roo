@@ -1397,7 +1397,7 @@ async function screenshot(
   )
   if (!captured.ok) {
     return fail(
-      `screencapture failed: ${captured.stderr.trim().slice(0, 300) || 'unknown error'}. ${SCREEN_RECORDING_STEPS}`,
+      `screencapture failed: ${captured.stderr.trim().slice(0, 300) || 'unknown error'}. Check that the window is still open and on screen, or use whole_screen=true. Nothing was captured.`,
     )
   }
   try {
