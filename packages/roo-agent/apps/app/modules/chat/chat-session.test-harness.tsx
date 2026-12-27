@@ -186,6 +186,8 @@ export const server = {
   steerStatus: 200,
   /** Saved conversations by id. */
   saved: new Map<string, Record<string, unknown>>(),
+  /** HTTP status for a conversation read that should fail. */
+  conversationErrors: new Map<string, number>(),
   /** Finished or live runs by conversation id, as `/state` reports them. */
   runs: new Map<string, Record<string, unknown>>(),
   /** Messages waiting for the working agent. */
@@ -217,6 +219,7 @@ export async function resetServer() {
   server.steered.length = 0
   server.steerStatus = 200
   server.saved.clear()
+  server.conversationErrors.clear()
   server.runs.clear()
   server.answer = () => 'ok'
   server.follow = () => reply('ok')
@@ -324,6 +327,10 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     return Response.json({ deleted: true })
   }
   if (saved) {
+    const failure = server.conversationErrors.get(saved[1] ?? '')
+    if (failure) {
+      return Response.json({ error: 'failed' }, { status: failure })
+    }
     const conversation = server.saved.get(saved[1] ?? '')
     return conversation
       ? Response.json({ conversation })
