@@ -111,6 +111,47 @@ describe('browsing memory search', () => {
     expect(body.snippet.slice(start, end).toLowerCase()).toBe('sourdough')
   })
 
+  it('finds Chinese, Japanese, Korean and Thai words inside a page', async () => {
+    useTempDb()
+    await page(
+      'https://ai.example/future',
+      '人工智能的未来',
+      '文章讨论了机器学习和人工智能的发展。',
+    )
+    await page(
+      'https://jp.example/tokyo',
+      '東京の天気',
+      '今日の東京は晴れです。猫もいます。',
+    )
+    await page(
+      'https://kr.example/seoul',
+      '서울의 날씨',
+      '오늘 서울은 맑습니다.',
+    )
+    await page(
+      'https://th.example/bangkok',
+      'ประเทศไทย',
+      'สวัสดี ช่วยหาโรงแรมในกรุงเทพ',
+    )
+
+    for (const [query, url] of [
+      ['人工智能', 'https://ai.example/future'],
+      ['智能', 'https://ai.example/future'],
+      ['東京', 'https://jp.example/tokyo'],
+      ['天気', 'https://jp.example/tokyo'],
+      ['猫', 'https://jp.example/tokyo'],
+      ['서울', 'https://kr.example/seoul'],
+      ['ไทย', 'https://th.example/bangkok'],
+      ['โรงแรม', 'https://th.example/bangkok'],
+    ] as const) {
+      const hits = await store.search({ query, now: NOW })
+      expect(hits.map((hit) => hit.url)).toEqual([url])
+    }
+    const [cat] = await store.search({ query: '猫', now: NOW })
+    expect(cat?.snippet).toContain('猫')
+    expect(cat?.highlights.length).toBeGreaterThan(0)
+  })
+
   it('prefers pages matching more of the query', async () => {
     useTempDb()
     await page('https://a.example/1', 'One', 'quantum computing basics')

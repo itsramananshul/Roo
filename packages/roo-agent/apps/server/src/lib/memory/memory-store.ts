@@ -270,15 +270,17 @@ export function buildFtsQuery(text: string): string | null {
 }
 
 /**
- * CJK text has no spaces between words, so unicode61 stores a whole run as
- * one token and only an identical run matches. Without changing the index,
- * bigrams of the query's CJK runs are also matched as substrings.
+ * CJK and other scripts written without spaces between words are stored by
+ * unicode61 as one token per run, so only an identical run matches. Without
+ * changing the index, bigrams of the query's runs are also matched as
+ * substrings.
  */
-const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu
+const UNSPACED_RUN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu
 
 export function cjkSubstrings(text: string): string[] {
   const pieces = new Set<string>()
-  for (const [run] of text.matchAll(CJK_RUN)) {
+  for (const [run] of text.matchAll(UNSPACED_RUN)) {
     const chars = [...run]
     if (chars.length === 1) {
       pieces.add(chars[0])
