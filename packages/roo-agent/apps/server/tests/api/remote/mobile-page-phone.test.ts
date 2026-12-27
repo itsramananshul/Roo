@@ -55,6 +55,7 @@ async function openPhone(
     modelId: options.modelId ?? 'm-one',
     asks: [] as Array<Record<string, unknown>>,
     sent: [] as Array<Record<string, unknown>>,
+    calls: [] as string[],
   }
   const conversation = () => ({
     id: CHAT,
@@ -66,6 +67,7 @@ async function openPhone(
     messages: server.messages,
   })
   const fetch = async (url: string, init: RequestInit = {}) => {
+    server.calls.push(`${init.method ?? 'GET'} ${url}`)
     const path = url.replace('/remote/api', '')
     const headers = init.headers as Record<string, string> | undefined
     if (server.rejectToken && headers?.authorization) {
@@ -148,6 +150,7 @@ async function openPhone(
     location: { search: options.search ?? '', pathname: '/remote' },
     history: { replaceState: () => {} },
     navigator: {},
+    confirm: () => true,
     getComputedStyle: () => ({}),
     requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
     setInterval: (run: () => void) => ticks.push(run),
@@ -195,6 +198,17 @@ async function openPhone(
 }
 
 describe('a phone that was removed on the computer', () => {
+  it('tells the computer to forget this phone when unpaired', async () => {
+    const phone = await openPhone()
+    await phone.click('#menuBtn')
+    await phone.click('#unpair')
+    expect(phone.stored.get('bos.remote.token')).toBeUndefined()
+    expect(phone.server.calls).toContain('POST /remote/unpair')
+    expect(
+      phone.document.getElementById('pairView')?.classList.contains('hidden'),
+    ).toBe(false)
+  })
+
   it('fills a newly scanned code on the first scan', async () => {
     const phone = await openPhone({
       chat: 'new',

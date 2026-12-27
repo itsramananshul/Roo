@@ -920,7 +920,12 @@ ${REMOTE_STREAM_SCRIPT}
     showPair(reason);
   }
   $('unpair').onclick = function(){
-    if (confirm('Unpair this phone? You will need a new code from the computer to pair it again.')) logout();
+    if (!confirm('Unpair this phone? You will need a new code from the computer to pair it again.')) return;
+    var old = token;
+    if (old) {
+      fetch('/remote/unpair', { method: 'POST', headers: { authorization: 'Bearer ' + old }, keepalive: true }).catch(function(){});
+    }
+    logout();
   };
 
   /* ---------- targets (who runs a chat) ---------- */

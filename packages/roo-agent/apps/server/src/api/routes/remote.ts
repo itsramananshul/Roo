@@ -318,6 +318,15 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
         }
         return c.json({ token: paired.token, device: paired.device })
       })
+      // A paired phone can forget itself: revoke the token it is using.
+      .post('/unpair', async (c) => {
+        const device = await service.authenticate(c.req.header('authorization'))
+        if (!device) {
+          return c.json({ error: 'Pair this device first' }, 401)
+        }
+        await service.revoke(device.id)
+        return c.json({ success: true })
+      })
       // Everything under /api is the phone's authenticated proxy. Authorization
       // runs here rather than in a route handler so an unknown path cannot be
       // detected without a valid token.
