@@ -53,6 +53,14 @@ describe('dispatchClick', () => {
     ])
   })
 
+  it('clamps a large click count to a triple click', async () => {
+    const events: MouseEvent[] = []
+    await dispatchClick(fakeSession(events), 10, 20, 'left', 10_000, 0)
+    expect(events.filter((event) => event.type === 'mousePressed').length).toBe(
+      3,
+    )
+  })
+
   it('sends one click for a single click', async () => {
     const events: MouseEvent[] = []
     await dispatchClick(fakeSession(events), 10, 20, 'left', 1, 0)

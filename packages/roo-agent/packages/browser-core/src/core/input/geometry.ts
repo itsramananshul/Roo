@@ -134,6 +134,7 @@ async function visibleCenter(
     backendNodeId,
     CLIPPED_CENTER_FN,
   ).catch(() => undefined)
+  if (clipped === null) return null
   if (
     clipped &&
     typeof clipped === 'object' &&

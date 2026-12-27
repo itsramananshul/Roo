@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from '../observer/observer'
 import type { PageManager } from '../pages'
-import { getElementCenter } from './geometry'
+import { getElementCenter, pointOnScreen } from './geometry'
 import { Input } from './input'
 
 function page(options: { option?: boolean } = {}) {
@@ -82,6 +82,36 @@ describe('an element without a visible box', () => {
       false,
     )
     expect(jsClicked()).toBe(1)
+  })
+
+  it('scrolls an element hidden by a scroll container instead of using its unclipped box', async () => {
+    let scrolled = 0
+    const session = {
+      DOM: {
+        scrollIntoViewIfNeeded: async () => {
+          scrolled += 1
+          return {}
+        },
+        getContentQuads: async () => ({
+          quads: [[0, 0, 100, 0, 100, 100, 0, 100]],
+        }),
+        resolveNode: async () => ({ object: { objectId: 'el' } }),
+      },
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: { clientWidth: 1000, clientHeight: 800 },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (params: { functionDeclaration: string }) => {
+          if (params.functionDeclaration.includes('overflowX'))
+            return { result: { value: null } }
+          return { result: { value: { x: 0, y: 0, w: 100, h: 100 } } }
+        },
+      },
+    } as unknown as ProtocolApi
+    expect(await pointOnScreen(session, 7)).toEqual({ x: 50, y: 50 })
+    expect(scrolled).toBe(1)
   })
 
   it('points a dropdown option to kind=select', async () => {

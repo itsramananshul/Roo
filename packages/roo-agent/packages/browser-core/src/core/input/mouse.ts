@@ -20,7 +20,8 @@ export async function dispatchClick(
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({ type: 'mouseMoved', x, y })
-  for (let count = 1; count <= Math.max(1, clickCount); count++) {
+  const presses = Math.min(3, Math.max(1, Math.floor(clickCount)))
+  for (let count = 1; count <= presses; count++) {
     await session.Input.dispatchMouseEvent({
       type: 'mousePressed',
       x,
