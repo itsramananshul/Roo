@@ -100,6 +100,37 @@ describe('chainTurnStreams', () => {
     expect(outcomes).toEqual([{ produced: false, errored: true }])
   })
 
+  it('keeps waitingForUser after a later tool call in the same turn', async () => {
+    const outcomes: Array<{ waitingForUser?: boolean }> = []
+    await collect(
+      chainTurnStreams(
+        new ReadableStream<UIMessageChunk>({
+          start(controller) {
+            controller.enqueue({ type: 'start', messageId: 'm' })
+            controller.enqueue({
+              type: 'tool-input-start',
+              toolCallId: 'card',
+              toolName: 'suggest_app_connection',
+            })
+            controller.enqueue({
+              type: 'tool-input-start',
+              toolCallId: 'other',
+              toolName: 'navigate_page',
+            })
+            controller.enqueue({ type: 'finish', finishReason: 'stop' })
+            controller.close()
+          },
+        }),
+        (outcome) => {
+          outcomes.push(outcome)
+          return undefined
+        },
+        String,
+      ),
+    )
+    expect(outcomes[0]?.waitingForUser).toBe(true)
+  })
+
   it('turns a failure to start the next turn into an error chunk', async () => {
     const chunks = await collect(
       chainTurnStreams(

@@ -342,7 +342,9 @@ function recordChunk(
       chunk.type === 'tool-input-start' ||
       chunk.type === 'tool-input-available'
     ) {
-      outcome.waitingForUser = chunk.toolName === 'suggest_app_connection'
+      if (chunk.toolName === 'suggest_app_connection') {
+        outcome.waitingForUser = true
+      }
     }
   }
   return true

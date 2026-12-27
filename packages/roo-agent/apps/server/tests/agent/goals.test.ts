@@ -165,6 +165,25 @@ describe('goalOutcomeFromText', () => {
     })
   })
 
+  it('reads a marker whose list block ends with a closing sentence', () => {
+    const blocked = [
+      'I got as far as the last page.',
+      '',
+      'GOAL_BLOCKED: I need these from you:',
+      '- passport number',
+      '- date of issue',
+      '- home address',
+      '- travel dates',
+      '',
+      'Please send them when you can.',
+    ].join('\n')
+    expect(goalOutcomeFromText(blocked)).toEqual({
+      status: 'blocked',
+      message:
+        'I need these from you:\n- passport number\n- date of issue\n- home address\n- travel dates\n\nPlease send them when you can.',
+    })
+  })
+
   it('ignores ordinary text', () => {
     expect(goalOutcomeFromText('I have started the export')).toBeUndefined()
   })

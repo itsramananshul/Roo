@@ -234,6 +234,11 @@ describe('goal run loop', () => {
             toolCallId: 'call-1',
             output: { content: [{ type: 'text', text: 'shown' }] },
           })
+          controller.enqueue({
+            type: 'tool-input-start',
+            toolCallId: 'call-2',
+            toolName: 'navigate_page',
+          })
           controller.enqueue({ type: 'finish' })
           controller.close()
         },
