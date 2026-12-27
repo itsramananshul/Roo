@@ -308,7 +308,7 @@ export const webmcp = defineTool({
     const origin = ctx.session.pages.getInfo(args.page)?.url ?? 'unknown'
     if (response.status !== 'Completed') {
       // The page can choose the error's text, so it is as untrusted as output.
-      const detail = response.errorText ?? response.exception?.description
+      const detail = responseFailure(response)
       return errorResult(
         `webmcp call ${target.name}: ${response.status}${detail ? `\n${wrapUntrusted(detail, origin)}` : ''}`,
       )
@@ -336,6 +336,34 @@ export const webmcp = defineTool({
     )
   },
 })
+
+/** The site tool's error text, from the first non-empty place it was sent in. */
+function responseFailure(response: ToolRespondedEvent): string | undefined {
+  const candidates: unknown[] = [
+    response.errorText,
+    response.exception?.value,
+    response.exception?.unserializableValue,
+    response.exception?.description,
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      if (candidate.trim() !== '') return candidate
+      continue
+    }
+    if (candidate !== undefined && candidate !== null) {
+      try {
+        const text =
+          typeof candidate === 'object'
+            ? JSON.stringify(candidate)
+            : String(candidate)
+        if (text && text !== '{}' && text !== 'null') return text
+      } catch {
+        // Try the next place.
+      }
+    }
+  }
+  return undefined
+}
 
 /**
  * Resolves with a reason once the invoked tool's document is gone: the page
