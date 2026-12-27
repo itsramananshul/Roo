@@ -272,6 +272,20 @@ function summarizeStderr(stderr: string): string {
  */
 export function layoutOcrLines(lines: readonly OcrLine[]): string {
   const sorted = [...lines].sort((a, b) => a.y - b.y || a.x - b.x)
+  const rows = groupOcrRows(sorted)
+  const latinDominant = isLatinDominant(
+    lines.map((line) => line.text).join(' '),
+  )
+  const columns = proseColumns(sorted, rows)
+  if (columns) {
+    return columns
+      .map((column) => layoutOcrRows(groupOcrRows(column), latinDominant))
+      .join('\n')
+  }
+  return layoutOcrRows(rows, latinDominant)
+}
+
+function groupOcrRows(sorted: readonly OcrLine[]): OcrLine[][] {
   const rows: OcrLine[][] = []
   for (const line of sorted) {
     const center = line.y + line.height / 2
@@ -285,12 +299,16 @@ export function layoutOcrLines(lines: readonly OcrLine[]): string {
     if (row) row.push(line)
     else rows.push([line])
   }
-  const latinDominant = isLatinDominant(
-    lines.map((line) => line.text).join(' '),
-  )
+  return rows
+}
+
+function layoutOcrRows(
+  rows: readonly OcrLine[][],
+  latinDominant: boolean,
+): string {
   return rows
     .map((row) => {
-      const ordered = row.sort((a, b) => a.x - b.x)
+      const ordered = [...row].sort((a, b) => a.x - b.x)
       let text = ''
       let previous: OcrLine | undefined
       for (const entry of ordered) {
@@ -309,6 +327,65 @@ export function layoutOcrLines(lines: readonly OcrLine[]): string {
       return text
     })
     .join('\n')
+}
+
+function isProseLine(line: OcrLine): boolean {
+  return line.text.trim().split(/\s+/).filter(Boolean).length >= 3
+}
+
+/**
+ * Running text in columns shares line heights like a table, but every box is
+ * a sentence-length line. Tables have short cells (numbers, prices, headings),
+ * so when most boxes in multi-box rows are prose, read each column top to
+ * bottom instead.
+ */
+function proseColumns(
+  sorted: readonly OcrLine[],
+  rows: readonly OcrLine[][],
+): OcrLine[][] | undefined {
+  let multiRows = 0
+  let boxes = 0
+  let prose = 0
+  for (const row of rows) {
+    if (row.length < 2) continue
+    multiRows++
+    for (const line of row) {
+      boxes++
+      if (isProseLine(line)) prose++
+    }
+  }
+  if (multiRows < 2 || boxes === 0 || prose / boxes < 0.75) return undefined
+
+  // Find vertical gutters between columns, ignoring full-width headings.
+  const intervals = sorted
+    .filter((line) => line.width > 0 && line.width <= 0.6)
+    .map((line) => [line.x, line.x + line.width] as [number, number])
+    .sort((a, b) => a[0] - b[0])
+  const merged: Array<[number, number]> = []
+  for (const [start, end] of intervals) {
+    const last = merged.at(-1)
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end)
+    else merged.push([start, end])
+  }
+  const boundaries: number[] = []
+  for (let index = 1; index < merged.length; index++) {
+    const left = merged[index - 1]
+    const right = merged[index]
+    if (left && right && right[0] - left[1] > 0.03) {
+      boundaries.push((left[1] + right[0]) / 2)
+    }
+  }
+  if (boundaries.length === 0) return undefined
+  const columns: OcrLine[][] = Array.from(
+    { length: boundaries.length + 1 },
+    () => [],
+  )
+  for (const line of sorted) {
+    const column = boundaries.findIndex((boundary) => line.x < boundary)
+    columns[column === -1 ? boundaries.length : column]?.push(line)
+  }
+  if (columns.some((column) => column.length === 0)) return undefined
+  return columns
 }
 
 const CYRILLIC_TO_LATIN: Record<string, string> = {
