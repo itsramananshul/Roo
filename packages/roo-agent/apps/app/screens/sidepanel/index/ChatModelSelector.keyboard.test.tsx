@@ -102,6 +102,15 @@ it('picks the first shown model with Enter in the search box', async () => {
   expect(chosen).toEqual(['gamma'])
 })
 
+it('does not clear the model when Enter is pressed in an empty search box', async () => {
+  const chosen: string[] = []
+  const input = await openSelector(chosen)
+  await act(async () => {
+    press(input, 'Enter')
+  })
+  expect(chosen).toEqual([])
+})
+
 it('returns from the first result to the search box with ArrowUp', async () => {
   const input = await openSelector()
   await act(async () => {

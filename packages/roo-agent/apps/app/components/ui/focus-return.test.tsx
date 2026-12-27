@@ -127,6 +127,60 @@ it('returns focus to the menu button when the menu item that opened it is gone',
   expect(document.activeElement === menu).toBe(true)
 })
 
+function KeepsOpenerPage() {
+  const [menuOpen, setMenuOpen] = useState(true)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  return (
+    <div>
+      <button type="button" id="menu">
+        More
+      </button>
+      {menuOpen && (
+        <button type="button" id="item" onClick={() => setDialogOpen(true)}>
+          Open dialog
+        </button>
+      )}
+      <button type="button" onClick={() => setMenuOpen(false)}>
+        Hide menu
+      </button>
+      {dialogOpen && (
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent>
+            <DialogTitle>Title</DialogTitle>
+            <button type="button" onClick={() => setDialogOpen(false)}>
+              Done
+            </button>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  )
+}
+
+it('returns focus to the menu button when the opener is removed while the dialog is open', async () => {
+  await showDialog(createElement(KeepsOpenerPage))
+  const menu = document.getElementById('menu') as HTMLElement
+  const item = document.getElementById('item') as HTMLElement
+  menu.focus()
+  item.focus()
+  await act(async () => {
+    handlersOf(item).onClick({ defaultPrevented: false })
+    await new Promise((done) => setTimeout(done, 0))
+  })
+  await act(async () => {
+    item.remove()
+  })
+  await act(async () => {
+    document
+      .querySelector('[role=dialog] button:last-of-type')
+      ?.dispatchEvent(new window.Event('click', { bubbles: true }))
+  })
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 20))
+  })
+  expect(document.activeElement === menu).toBe(true)
+})
+
 for (const kind of ['dialog', 'sheet', 'alert'] as const) {
   it(`returns focus to the button that opened the ${kind}`, async () => {
     await showDialog(createElement(Page, { kind }))

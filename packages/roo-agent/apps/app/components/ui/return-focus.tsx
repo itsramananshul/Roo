@@ -62,10 +62,14 @@ export function restoreFocus(
   event: { defaultPrevented: boolean },
   target: HTMLElement | null,
 ) {
-  if (event.defaultPrevented || !target) return
+  if (event.defaultPrevented) return
   setTimeout(() => {
     const active = document.activeElement
     if (active && active !== document.body && active.isConnected) return
-    if (target.isConnected) target.focus()
+    const fallback =
+      target && usable(target)
+        ? target
+        : recent.find((element) => usable(element))
+    fallback?.focus()
   }, 0)
 }

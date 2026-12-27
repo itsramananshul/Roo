@@ -148,6 +148,7 @@ export const ChatModelSelector: FC<ChatModelSelectorProps> = ({
                   menuItems()[0]?.focus()
                 } else if (event.key === 'Enter') {
                   event.preventDefault()
+                  if (!searching) return
                   menuItems()[0]?.click()
                 }
               }}
