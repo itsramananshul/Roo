@@ -1716,14 +1716,17 @@ ${REMOTE_STREAM_SCRIPT}
   /* Folds one AI SDK UI-message stream chunk into the live message. */
   function applyChunk(live, event){
     if (event && event.type === 'start' && event.messageId) {
-      // A replayed run re-sends a message the snapshot already holds.
-      var last = S.messages[S.messages.length - 1];
-      if (last && last.role === 'assistant' && last.id === event.messageId) {
-        S.messages.pop();
+      // A replayed run re-sends a message the snapshot already holds; it can
+      // sit before a later user message, not only at the end of the thread.
+      for (var m = S.messages.length - 1; m >= 0; m--) {
+        var stored = S.messages[m];
+        if (stored.role !== 'assistant' || stored.id !== event.messageId) continue;
+        S.messages.splice(m, 1);
         var nodes = $('messages').children;
         for (var n = nodes.length - 1; n >= 0; n--) {
-          if (nodes[n].__message === last) { nodes[n].parentNode.removeChild(nodes[n]); break; }
+          if (nodes[n].__message === stored) { nodes[n].parentNode.removeChild(nodes[n]); break; }
         }
+        break;
       }
     }
     return RooStream.applyChunk(live, event);
