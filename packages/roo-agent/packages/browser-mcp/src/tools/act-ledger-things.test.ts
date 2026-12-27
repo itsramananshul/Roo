@@ -430,3 +430,42 @@ describe('a form corrected after it was rejected', () => {
     expect(await t.click('b')).toBe('refused')
   })
 })
+
+describe("a Pay button inside another site's frame", () => {
+  it('is refused on a second coordinate click', async () => {
+    const top = 'http://127.0.0.1/shop'
+    const frame = 'http://pay.localhost/pay'
+    const fake = createFakeBrowser({
+      [top]:
+        '<html><body><iframe data-ref="f" data-at="40,50" data-frame="frame-1" data-box="30,40,100,80"></iframe></body></html>',
+    })
+    const page = fake.open(top)
+    const bank = createFakeBrowser({
+      [frame]:
+        '<html><body><button data-ref="pay" data-at="10,10">Pay</button></body></html>',
+    })
+    const bankPage = bank.open(frame)
+    const bankSession = (await bank.session.pages.getSession(bankPage)).session
+    const observe = fake.session.observe.bind(fake.session)
+    type Observe = typeof fake.session.observe
+    ;(fake.session as unknown as { observe: Observe }).observe = ((
+      id: number,
+    ) => ({
+      ...observe(id),
+      ownFrameSession: (frameId: string) =>
+        id === page && frameId === 'frame-1' ? bankSession : undefined,
+    })) as unknown as Observe
+    const ledger = new MemoryActionLedger()
+    const click = async () => {
+      const before = fake.inputCalls.length
+      await executeTool(
+        act,
+        { page, diff: 'none', kind: 'click_at', x: 40, y: 50 },
+        { session: fake.session, actionLedger: ledger },
+      )
+      return fake.inputCalls.length > before ? 'ran' : 'refused'
+    }
+    expect(await click()).toBe('ran')
+    expect(await click()).toBe('refused')
+  })
+})
