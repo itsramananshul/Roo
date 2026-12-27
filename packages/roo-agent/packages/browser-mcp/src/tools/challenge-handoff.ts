@@ -1,4 +1,4 @@
-import type { ChallengeDetection } from './challenge'
+import type { ChallengeDetection, ChallengeProvider } from './challenge'
 
 /**
  * Solver state for human-verification hand-offs.
@@ -18,9 +18,12 @@ import type { ChallengeDetection } from './challenge'
 
 export type SolverState = 'solving' | 'solved' | 'unsolved' | 'unavailable'
 
+/** What the user is solving on the page: a known check, or another takeover step. */
+export type HandoffProvider = ChallengeProvider | 'takeover'
+
 export interface ChallengeHandoff {
   pageId: number
-  provider: string
+  provider: HandoffProvider
   state: SolverState
   since: number
 }
@@ -42,7 +45,7 @@ function registryFor(session: object): Map<number, ChallengeHandoff> {
 export function beginChallengeHandoff(
   session: object,
   pageId: number,
-  detection: ChallengeDetection,
+  detection: { provider: HandoffProvider },
   now = Date.now(),
 ): ChallengeHandoff {
   const handoff: ChallengeHandoff = {
@@ -96,7 +99,59 @@ interface HandoffLookupSession {
 function refusalFor(session: object, pageId: number): string | null {
   const handoff = challengeHandoffOf(session, pageId)
   if (handoff?.state !== 'solving') return null
-  return `the user is solving a ${handoff.provider} check on page ${pageId} right now (solver state: solving). Navigating, reloading or closing the tab would throw their progress away. Wait for their answer (ask_user_wait) and continue on this page afterwards.`
+  const doing =
+    handoff.provider === 'takeover'
+      ? `working on page ${pageId}`
+      : `solving a ${handoff.provider} check on page ${pageId}`
+  return `the user is ${doing} right now (solver state: solving). Acting on, navigating, reloading or closing this tab would throw their progress away. Wait for their answer (ask_user_wait) and continue on this page afterwards.`
+}
+
+/** Tools whose call with a page id changes that page. */
+const PAGE_ACTING_TOOLS = new Set([
+  'act',
+  'clipboard',
+  'computer',
+  'consent_dismiss',
+  'cookies',
+  'crawl',
+  'dialog',
+  'download',
+  'drop',
+  'emulate',
+  'evaluate',
+  'file_chooser',
+  'fill_from_document',
+  'http_auth',
+  'upload',
+  'video',
+  'webmcp',
+])
+
+function pageArg(args: Record<string, unknown>): number[] {
+  return typeof args.page === 'number' ? [args.page] : []
+}
+
+function numericPages(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((id): id is number => typeof id === 'number')
+    : []
+}
+
+function solvingPageIds(session: object): number[] {
+  return [...registryFor(session).entries()]
+    .filter(([, handoff]) => handoff.state === 'solving')
+    .map(([pageId]) => pageId)
+}
+
+function registeredPagesIn(
+  session: object,
+  field: 'groupId' | 'windowId',
+  value: string | number,
+): number[] {
+  const pages = (session as HandoffLookupSession).pages
+  return [...registryFor(session).keys()].filter(
+    (pageId) => pages?.getInfo?.(pageId)?.[field] === value,
+  )
 }
 
 /** Pages a call would take away from the user who is solving a check on them. */
@@ -105,44 +160,39 @@ function targetPageIds(
   toolName: string,
   args: Record<string, unknown>,
 ): number[] {
+  const page = pageArg(args)
+  const ids = numericPages(args.pages)
   switch (toolName) {
     case 'navigate':
-      return typeof args.page === 'number' ? [args.page] : []
-    case 'tabs': {
-      if (args.action !== 'close') return []
-      const ids: number[] = []
-      if (typeof args.page === 'number') ids.push(args.page)
-      if (Array.isArray(args.pages)) {
-        for (const pageId of args.pages) {
-          if (typeof pageId === 'number') ids.push(pageId)
-        }
-      }
-      return [...new Set(ids)]
-    }
-    case 'tab_groups': {
-      if (args.action !== 'close' || typeof args.groupId !== 'string') {
-        return []
-      }
-      const pages = (session as HandoffLookupSession).pages
-      return [...registryFor(session).keys()].filter(
-        (pageId) => pages?.getInfo?.(pageId)?.groupId === args.groupId,
-      )
-    }
-    case 'windows': {
-      if (args.action !== 'close' || typeof args.windowId !== 'number') {
-        return []
-      }
-      const pages = (session as HandoffLookupSession).pages
-      return [...registryFor(session).keys()].filter(
-        (pageId) => pages?.getInfo?.(pageId)?.windowId === args.windowId,
-      )
-    }
+    case 'http_auth':
+      return page
+    case 'performance':
+      return args.action === 'trace' ? page : []
     case 'network_route':
-      return args.action === 'offline' && typeof args.page === 'number'
-        ? [args.page]
+      return ['list', 'clear', 'remove'].includes(String(args.action))
+        ? []
+        : page
+    case 'popups':
+      return args.action === 'close' ? page : []
+    case 'run':
+      // A script may act on any page; it waits while someone is solving one.
+      return solvingPageIds(session)
+    case 'tabs':
+      return args.action === 'close' ? [...new Set([...page, ...ids])] : []
+    case 'tab_groups': {
+      if (args.action === 'list') return []
+      const inGroup =
+        typeof args.groupId === 'string'
+          ? registeredPagesIn(session, 'groupId', args.groupId)
+          : []
+      return [...new Set([...ids, ...inGroup])]
+    }
+    case 'windows':
+      return args.action === 'close' && typeof args.windowId === 'number'
+        ? registeredPagesIn(session, 'windowId', args.windowId)
         : []
     default:
-      return []
+      return PAGE_ACTING_TOOLS.has(toolName) ? page : []
   }
 }
 
@@ -181,7 +231,7 @@ export async function handoffBlocksCallAsync(
   try {
     if (
       toolName === 'tab_groups' &&
-      args.action === 'close' &&
+      args.action !== 'list' &&
       typeof args.groupId === 'string' &&
       typeof lookup.cdp === 'function' &&
       typeof pages.resolveTabIds === 'function'

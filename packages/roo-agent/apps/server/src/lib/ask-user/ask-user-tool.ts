@@ -283,21 +283,19 @@ export function createAskUserToolFactory(
               // Best effort: a tab that cannot be raised is still the tab
               // the card points at.
               await ctx.session.pages.activate(pageId).catch(() => undefined)
-              // A human-verification check on the tab makes the user its
-              // solver: record it so the agent cannot navigate away mid-solve.
+              // The user is working in the tab (a login, a check): record it
+              // so the agent cannot act on, navigate or close it meanwhile.
               const challenge = await probePageChallenge(ctx, pageId)
-              if (challenge) {
-                const handedPage = pageId
-                const handoff = beginChallengeHandoff(
-                  ctx.session,
-                  handedPage,
-                  challenge,
-                )
-                // Only this question's own lock, never a later one.
-                releaseHandoff = () => {
-                  if (challengeHandoffOf(ctx.session, handedPage) === handoff)
-                    abandonChallengeHandoff(ctx.session, handedPage)
-                }
+              const handedPage = pageId
+              const handoff = beginChallengeHandoff(
+                ctx.session,
+                handedPage,
+                challenge ?? { provider: 'takeover' },
+              )
+              // Only this question's own lock, never a later one.
+              releaseHandoff = () => {
+                if (challengeHandoffOf(ctx.session, handedPage) === handoff)
+                  abandonChallengeHandoff(ctx.session, handedPage)
               }
             }
             page = await describePage(ctx.session, pageId).catch(() => ({

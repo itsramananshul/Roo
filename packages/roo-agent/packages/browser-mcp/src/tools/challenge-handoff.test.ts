@@ -11,6 +11,7 @@ import {
 } from './challenge-handoff'
 import { executeTool } from './framework'
 import { navigate } from './navigate'
+import { windows } from './windows'
 
 const detection = { provider: 'hCaptcha' as const, evidence: 'visible frame' }
 
@@ -151,6 +152,102 @@ describe('captcha hand-off solver state', () => {
     ).toBeNull()
   })
 
+  it('refuses every tool that would act on or close the solving page', () => {
+    const session = {
+      pages: {
+        getInfo: (pageId: number) =>
+          pageId === 2 ? { pageId, groupId: 'g1', windowId: 7 } : { pageId },
+      },
+    }
+    beginChallengeHandoff(session, 2, detection)
+    for (const [tool, args] of [
+      ['act', { page: 2, kind: 'click', ref: 'e1' }],
+      ['computer', { page: 2, action: 'click', x: 1, y: 1 }],
+      ['evaluate', { page: 2, code: '1+1' }],
+      ['dialog', { page: 2, action: 'accept' }],
+      ['download', { page: 2, ref: 'e1' }],
+      ['popups', { action: 'close', page: 2 }],
+      ['http_auth', { page: 2, url: 'https://x.test' }],
+      ['performance', { page: 2, action: 'trace' }],
+      ['network_route', { page: 2, action: 'add' }],
+      ['network_route', { page: 2, action: 'offline' }],
+      ['run', { code: '1' }],
+      ['tab_groups', { action: 'ungroup', pages: [2] }],
+      ['tab_groups', { action: 'update', groupId: 'g1' }],
+      ['run', { code: '1' }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      expect(
+        handoffBlocksCall(session, tool, args),
+        `${tool} ${JSON.stringify(args)}`,
+      ).toContain('solving')
+    }
+    for (const [tool, args] of [
+      ['snapshot', { page: 2 }],
+      ['screenshot', { page: 2 }],
+      ['find', { page: 2, query: 'Sign in' }],
+      ['tabs', { action: 'focus', page: 2 }],
+      ['popups', { action: 'list' }],
+      ['performance', { page: 2, action: 'audit' }],
+      ['performance', { page: 2, action: 'start' }],
+      ['network_route', { page: 2, action: 'list' }],
+      ['network_route', { page: 2, action: 'clear' }],
+      ['tab_groups', { action: 'list' }],
+      ['windows', { action: 'activate', windowId: 7 }],
+    ] as Array<[string, Record<string, unknown>]>) {
+      expect(
+        handoffBlocksCall(session, tool, args),
+        `${tool} ${JSON.stringify(args)}`,
+      ).toBeNull()
+    }
+    abandonChallengeHandoff(session, 2)
+  })
+
+  it('stops a tab group or window close check when Stop comes during it', async () => {
+    let releaseList: (pages: unknown[]) => void = () => {}
+    let listed = 0
+    let closed = false
+    const session = {
+      pages: {
+        getInfo: () => undefined,
+        list: () => {
+          listed++
+          return new Promise<unknown[]>((resolve) => {
+            releaseList = resolve
+          })
+        },
+        getSession: async () => ({ session: {} }),
+      },
+      windows: {
+        close: async () => {
+          closed = true
+        },
+      },
+    }
+    beginChallengeHandoff(session, 2, detection)
+    const stop = new AbortController()
+    const running = executeTool(
+      windows,
+      { action: 'close', windowId: 7 },
+      { session: session as unknown as BrowserSession, signal: stop.signal },
+    )
+    for (let i = 0; i < 200 && listed === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 1))
+    }
+    expect(listed).toBe(1)
+    stop.abort()
+    await expect(
+      Promise.race([
+        running,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('stop did not end the tool')), 500),
+        ),
+      ]),
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    releaseList([{ pageId: 2, tabId: 22, windowId: 7 }])
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(closed).toBe(false)
+    abandonChallengeHandoff(session, 2)
+  })
   it('stops navigate before it touches the page', async () => {
     let navigated = false
     const session = {

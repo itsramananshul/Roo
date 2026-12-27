@@ -64,6 +64,34 @@ function captchaSession(): BrowserSession {
   } as unknown as BrowserSession
 }
 
+function loginSession(): BrowserSession {
+  const pageSession = {
+    Runtime: {
+      async evaluate() {
+        return {
+          result: {
+            value: { title: 'Sign in', text: '', frames: [], markers: [] },
+          },
+        }
+      },
+    },
+  }
+  return {
+    pages: {
+      async activate(pageId: number) {
+        return { pageId }
+      },
+      async refresh(pageId: number) {
+        return { pageId, tabId: 40 + pageId, url: 'https://login.example/' }
+      },
+      getInfo: () => undefined,
+      async getSession() {
+        return { session: pageSession, url: 'https://login.example/' }
+      },
+    },
+  } as unknown as BrowserSession
+}
+
 function takeoverTool(broker: AskUserBroker, callBudgetMs?: number) {
   return createAskUserToolFactory({
     broker,
@@ -111,6 +139,27 @@ describe('takeover solver lock', () => {
     expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
   })
 
+  it('also locks a page handed over for a login', async () => {
+    const broker = new AskUserBroker()
+    const session = loginSession()
+    const handedBack = await executeTool(
+      takeoverTool(broker, 20),
+      { question: 'Please sign in', kind: 'takeover', page: PAGE },
+      { session },
+    )
+    expect(textOf(handedBack)).toContain('has not answered yet')
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+    expect(
+      handoffBlocksCall(session, 'tabs', { action: 'close', page: PAGE }),
+    ).not.toBeNull()
+    expect(
+      handoffBlocksCall(session, 'act', { page: PAGE, kind: 'click' }),
+    ).not.toBeNull()
+
+    await broker.withdrawConversation('conv-1')
+
+    expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
+  })
   it('is released when Stop withdraws a waiting takeover', async () => {
     const broker = new AskUserBroker()
     const session = captchaSession()
