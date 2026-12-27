@@ -80,12 +80,28 @@ export async function waitForSettle(
   return { complete: readyState === 'complete', readyState }
 }
 
-/** The live DOM serialized without executable scripts and styles. */
+/** The live DOM serialized without executable scripts and styles, open shadow roots included. */
 export async function getPageHtml(session: ProtocolApi): Promise<string> {
   return evaluateValue<string>(
     session,
     `(() => {
-      const html = document.documentElement ? document.documentElement.outerHTML : '';
+      const cloneComposed = (node) => {
+        if (node.nodeType === 3) return document.createTextNode(node.nodeValue || '');
+        if (node.nodeType !== 1) return node.cloneNode(true);
+        const copy = node.cloneNode(false);
+        let children;
+        if (node.tagName === 'SLOT' && node.assignedNodes) {
+          const assigned = node.assignedNodes({ flatten: true });
+          children = assigned.length ? assigned : Array.from(node.childNodes);
+        } else if (node.shadowRoot) {
+          children = Array.from(node.shadowRoot.childNodes);
+        } else {
+          children = Array.from(node.childNodes);
+        }
+        for (const child of children) copy.appendChild(cloneComposed(child));
+        return copy;
+      };
+      const html = document.documentElement ? cloneComposed(document.documentElement).outerHTML : '';
       return html
         .replace(/<script\\b(?![^>]*application\\/ld\\+json)[^>]*>[\\s\\S]*?<\\/script>/gi, '')
         .replace(/<style\\b[^>]*>[\\s\\S]*?<\\/style>/gi, '')
