@@ -559,6 +559,45 @@ describe('network capture', () => {
     expect(capture.order).toHaveLength(0)
   })
 
+  it('keeps every redirect step when the capture is full', () => {
+    const capture = createNetworkCapture()
+    capture.active = true
+    const sent = (requestId: string, url: string, extra = {}) =>
+      applyNetworkEvent(capture, 'Network.requestWillBeSent', {
+        requestId,
+        loaderId: 'l1',
+        documentURL: url,
+        request: { url, method: 'GET', headers: {} },
+        timestamp: 1,
+        wallTime: 1,
+        type: 'Document',
+        ...extra,
+      })
+    for (let i = 0; i < 999; i++) {
+      sent(`r${i}`, `https://shop.example/${i}`)
+    }
+    sent('hop', 'https://shop.example/hop1')
+    for (let hop = 2; hop <= 4; hop++) {
+      sent('hop', `https://shop.example/hop${hop}`, {
+        redirectResponse: {
+          url: `https://shop.example/hop${hop - 1}`,
+          status: 302,
+          statusText: 'Found',
+          headers: {},
+          mimeType: '',
+        },
+      })
+    }
+    expect(
+      filterEntries(capture, { urlContains: '/hop' }).map((e) => e.url),
+    ).toEqual([
+      'https://shop.example/hop1',
+      'https://shop.example/hop2',
+      'https://shop.example/hop3',
+      'https://shop.example/hop4',
+    ])
+  })
+
   it('runs start, list, body, har and stop through the tool', async () => {
     const fake = fakeConnection()
     await executeTool(
