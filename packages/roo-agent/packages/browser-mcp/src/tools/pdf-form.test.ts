@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFHexString, PDFName, PDFString } from 'pdf-lib'
+import { readPdfTextLayer } from '../documents/pdf'
 import { setDocumentReadScope } from '../documents/read-policy'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
 import {
@@ -190,6 +191,48 @@ describe('pdf_form', () => {
     const out = (result.structuredContent as { path: string }).path
     const loaded = await PDFDocument.load(readFileSync(out))
     expect(loaded.getForm().getFields()).toHaveLength(0)
+  })
+
+  it('keeps a prefilled value without an appearance visible after flattening', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    const name = form.createTextField('Name')
+    name.addToPage(page, { x: 50, y: 330, width: 200, height: 24 })
+    const prefilled = doc.context.obj({
+      Type: PDFName.of('Annot'),
+      Subtype: PDFName.of('Widget'),
+      FT: PDFName.of('Tx'),
+      T: PDFString.of('Prefilled'),
+      V: PDFHexString.fromText('Visible note'),
+      DA: PDFString.of('/Helv 12 Tf 0 g'),
+      Rect: [50, 280, 250, 310],
+    })
+    const ref = doc.context.register(prefilled)
+    page.node.addAnnot(ref)
+    ;(
+      form as unknown as { acroForm: { addField(field: unknown): void } }
+    ).acroForm.addField(ref)
+    const source = join(dir, 'prefilled.pdf')
+    writeFileSync(source, await doc.save({ updateFieldAppearances: false }))
+
+    const result = await executeTool(
+      pdf_form,
+      {
+        action: 'fill',
+        path: source,
+        values: { Name: 'Ada' },
+        flatten: true,
+        filename: 'prefilled-flat',
+      },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    const out = (result.structuredContent as { path: string }).path
+    const layer = await readPdfTextLayer(readFileSync(out), {
+      maxStampedScans: 0,
+    })
+    expect(layer.pages.join('\n')).toContain('Visible note')
   })
 
   it('reports every invalid value and writes nothing', async () => {
