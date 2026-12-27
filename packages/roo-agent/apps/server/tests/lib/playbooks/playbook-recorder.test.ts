@@ -232,6 +232,56 @@ describe('playbook recorder', () => {
     expect(recorded.steps).not.toContain('sk-ant-')
   })
 
+  test('records the real action when a small model ran it through tool_run', () => {
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Sign in' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'tool-snapshot',
+            toolCallId: 's',
+            state: 'output-available',
+            input: { page: 1 },
+            output: mcpOutput(SNAPSHOT),
+          },
+          {
+            type: 'tool-tool_run',
+            toolCallId: 't1',
+            state: 'output-available',
+            input: {
+              name: 'act',
+              input: { page: 1, kind: 'click', ref: 'e3' },
+            },
+            output: mcpOutput('ok'),
+          },
+          {
+            type: 'tool-tool_run',
+            toolCallId: 't2',
+            state: 'output-available',
+            input: {
+              name: 'act',
+              input: {
+                page: 1,
+                kind: 'fill',
+                ref: 'e2',
+                value: 'Correct-Horse-9',
+              },
+            },
+            output: mcpOutput('ok'),
+          },
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(recorded.steps).toContain('Click the button "Sign in"')
+    expect(recorded.steps).toContain(
+      'Fill the textbox "Password" with [redacted]',
+    )
+    expect(recorded.steps).not.toContain('tool_run')
+    expect(recorded.steps).not.toContain('Correct-Horse-9')
+  })
+
   test('stops at the given message', () => {
     const recorded = recordPlaybookFromMessages(NATIVE_RUN, 'a1')
     expect(recorded.steps).not.toContain('Also download the PDF')
