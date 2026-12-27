@@ -597,6 +597,66 @@ describe('conversation search scoring', () => {
     expect(hits.map((hit) => hit.messageId)).toEqual(['m1', 'm3', 'm2'])
   })
 
+  test('finds accented and Turkish words typed without accents', async () => {
+    const direct = searchConversationMessages(
+      [
+        {
+          id: 'c1',
+          updatedAt: 1,
+          lastMessagedAt: 1,
+          messages: [
+            user('m1', 'İstanbul otelleri'),
+            user('m2', 'the café menu'),
+          ],
+        },
+      ],
+      'istanbul',
+      10,
+    )
+    expect(direct.map((hit) => hit.messageId)).toEqual(['m1'])
+    expect(
+      searchConversationMessages(
+        [
+          {
+            id: 'c1',
+            updatedAt: 1,
+            lastMessagedAt: 1,
+            messages: [user('m2', 'the café menu')],
+          },
+        ],
+        'cafe',
+        10,
+      ).map((hit) => hit.messageId),
+    ).toEqual(['m2'])
+
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      await store.save({
+        id: SOURCE_ID,
+        messages: [
+          user('m1', 'İstanbul otelleri'),
+          user('m2', 'the café menu'),
+        ],
+        targetType: 'browseros',
+      })
+      expect(
+        (await store.search('istanbul', 10)).map((h) => h.messageId),
+      ).toEqual(['m1'])
+      expect((await store.search('cafe', 10)).map((h) => h.messageId)).toEqual([
+        'm2',
+      ])
+      expect(
+        (await store.search('İstanbul', 10)).map((h) => h.messageId),
+      ).toEqual(['m1'])
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
   test('does not search Roo internal notes but does search their stored request', () => {
     const note = (id: string, text: string, metadata: object): UIMessage => ({
       id,
