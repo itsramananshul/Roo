@@ -153,6 +153,18 @@ describe('HotkeyTracker', () => {
     expect(tracker.keyUp({ code: 'AltRight', ...plain })).toBe('release')
   })
 
+  it('still tracks a saved shortcut that uses Caps Lock', () => {
+    const tracker = new HotkeyTracker(['CapsLock'])
+    const plain = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+    }
+    expect(tracker.keyDown({ code: 'CapsLock', ...plain })).toBe('press')
+    expect(tracker.keyUp({ code: 'CapsLock', ...plain })).toBe('release')
+  })
+
   it('recovers from a lost keyup using the modifier flags', () => {
     const tracker = new HotkeyTracker(['Control', 'Alt'])
     const plain = {
