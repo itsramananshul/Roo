@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseHTML } from 'linkedom'
 import { autoconsentInpageScript } from './autoconsent-bundle.macro'
-import { interpretAutoconsent } from './dismiss'
+import { dismissConsent, interpretAutoconsent } from './dismiss'
 import {
   fallbackConsentExpression,
   REJECT_LABEL_PATTERNS,
@@ -199,7 +199,9 @@ describe('autoconsent runner', () => {
           lifecycle?: string
         }
         start(options: { detectRetries: number }): void
+        stop(): void
       }
+      expect(typeof api.stop).toBe('function')
       api.state.messages.push({ type: 'autoconsentDone', cmp: 'Old' })
       api.state.detectedCmps = ['Old']
       api.state.clicks = 3
@@ -210,6 +212,9 @@ describe('autoconsent runner', () => {
       expect(JSON.stringify(api.state.messages)).not.toContain('Old')
       expect(api.state.lifecycle).not.toBe('done')
       expect(idle).toHaveLength(1)
+      api.stop()
+      api.start({ detectRetries: 0 })
+      expect(idle).toHaveLength(2)
     } finally {
       if (previous === undefined) {
         delete (
@@ -227,6 +232,41 @@ describe('autoconsent runner', () => {
           previousLocation
       }
     }
+  })
+
+  it('stops the page helper after the tool has its answer', async () => {
+    const expressions: string[] = []
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => {
+          expressions.push(expression)
+          if (expression.includes('Boolean(window.__rooAutoconsent)')) {
+            return { result: { value: true } }
+          }
+          if (expression.includes('window.__rooAutoconsent.state')) {
+            return {
+              result: {
+                value: {
+                  lifecycle: 'nothingDetected',
+                  detectedCmps: [],
+                  clicks: 0,
+                  messages: [],
+                },
+              },
+            }
+          }
+          return { result: { value: null } }
+        },
+      },
+    }
+    const result = await dismissConsent(session as never, { detectRetries: 1 })
+    expect(result).toEqual({ status: 'none', method: 'autoconsent' })
+    const startAt = expressions.findIndex((text) => text.includes('.start('))
+    const stopAt = expressions.findIndex((text) =>
+      text.includes('__rooAutoconsent.stop'),
+    )
+    expect(startAt).toBeGreaterThanOrEqual(0)
+    expect(stopAt).toBeGreaterThan(startAt)
   })
 
   it('bundles autoconsent into a self-contained in-page script', () => {

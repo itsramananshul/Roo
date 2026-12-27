@@ -126,47 +126,58 @@ export async function dismissConsent(
   let autoResult: ConsentResult | null = null
   let lastSnapshot: RunnerSnapshot | null = null
   try {
-    const present = await evaluate(session, 'Boolean(window.__rooAutoconsent)')
-    if (!present) await evaluate(session, AUTOCONSENT_SCRIPT)
-    await evaluate(
-      session,
-      `window.__rooAutoconsent.start(${JSON.stringify({ detectRetries: options.detectRetries })})`,
-    )
-    const startedAt = Date.now()
-    // autoconsent waits for a DOM mutation between detection attempts, which
-    // never comes on a settled page; give detection its own window.
-    const detectDeadline =
-      startedAt + (options.detectRetries + 2) * DETECT_ATTEMPT_MS
-    const deadline =
-      startedAt +
-      options.detectRetries * DETECT_ATTEMPT_MS +
-      OPT_OUT_ALLOWANCE_MS
-    while (Date.now() < deadline) {
-      await abortableDelay(POLL_MS, options.signal)
-      const snapshot = (await evaluate(
+    try {
+      const present = await evaluate(
         session,
-        'window.__rooAutoconsent ? JSON.parse(JSON.stringify(window.__rooAutoconsent.state)) : null',
-      )) as RunnerSnapshot | null
-      if (!snapshot) break
-      lastSnapshot = snapshot
-      autoResult = interpretAutoconsent(snapshot)
-      if (autoResult) break
-      if (
-        Date.now() > detectDeadline &&
-        snapshot.detectedCmps.length === 0 &&
-        !DETECTED_LIFECYCLES.has(snapshot.lifecycle ?? '')
-      ) {
-        autoResult = { status: 'none', method: 'autoconsent' }
-        break
+        'Boolean(window.__rooAutoconsent)',
+      )
+      if (!present) await evaluate(session, AUTOCONSENT_SCRIPT)
+      await evaluate(
+        session,
+        `window.__rooAutoconsent.start(${JSON.stringify({ detectRetries: options.detectRetries })})`,
+      )
+      const startedAt = Date.now()
+      // autoconsent waits for a DOM mutation between detection attempts, which
+      // never comes on a settled page; give detection its own window.
+      const detectDeadline =
+        startedAt + (options.detectRetries + 2) * DETECT_ATTEMPT_MS
+      const deadline =
+        startedAt +
+        options.detectRetries * DETECT_ATTEMPT_MS +
+        OPT_OUT_ALLOWANCE_MS
+      while (Date.now() < deadline) {
+        await abortableDelay(POLL_MS, options.signal)
+        const snapshot = (await evaluate(
+          session,
+          'window.__rooAutoconsent ? JSON.parse(JSON.stringify(window.__rooAutoconsent.state)) : null',
+        )) as RunnerSnapshot | null
+        if (!snapshot) break
+        lastSnapshot = snapshot
+        autoResult = interpretAutoconsent(snapshot)
+        if (autoResult) break
+        if (
+          Date.now() > detectDeadline &&
+          snapshot.detectedCmps.length === 0 &&
+          !DETECTED_LIFECYCLES.has(snapshot.lifecycle ?? '')
+        ) {
+          autoResult = { status: 'none', method: 'autoconsent' }
+          break
+        }
+      }
+    } catch (error) {
+      if (options.signal?.aborted) throw error
+      autoResult = {
+        status: 'unavailable',
+        method: 'autoconsent',
+        detail: error instanceof Error ? error.message : String(error),
       }
     }
-  } catch (error) {
-    if (options.signal?.aborted) throw error
-    autoResult = {
-      status: 'unavailable',
-      method: 'autoconsent',
-      detail: error instanceof Error ? error.message : String(error),
-    }
+  } finally {
+    // The tool has its answer; the page helper must not keep clicking later.
+    await evaluate(
+      session,
+      'window.__rooAutoconsent && window.__rooAutoconsent.stop && window.__rooAutoconsent.stop()',
+    ).catch(() => {})
   }
 
   if (
