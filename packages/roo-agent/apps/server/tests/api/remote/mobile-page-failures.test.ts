@@ -32,10 +32,12 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
     runId: undefined as string | undefined,
     stream: '' as string | ReadableStream<Uint8Array>,
     stateGate: null as Promise<void> | null,
+    offline: false,
     /** Answers POST /chat and /steer. */
     post: (_text: string): Response => new Response('data: [DONE]\n\n'),
   }
   const fetch = async (url: string, init: RequestInit = {}) => {
+    if (server.offline) throw new TypeError('Failed to fetch')
     const path = url.replace('/remote/api', '')
     if (init.method === 'POST') {
       return server.post(JSON.parse(String(init.body)).message)
@@ -124,6 +126,14 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
       return settle()
     },
     liveBubbles: () => document.querySelectorAll('.msg.live').length,
+    emptyShown: () =>
+      !document.getElementById('empty')?.classList.contains('hidden'),
+    openSaved: async () => {
+      document
+        .querySelector(`[data-conv="${CHAT}"]`)
+        ?.dispatchEvent(new window.Event('click', { bubbles: true }))
+      await settle()
+    },
     send: async (value: string) => {
       input.value = value
       document
@@ -343,5 +353,20 @@ describe('a running chat reopened on the phone', () => {
     releaseState()
     await settle()
     expect(phone.liveBubbles()).toBe(1)
+  })
+})
+
+describe('a chat opened without a connection', () => {
+  it('shows an error instead of an empty new chat and reloads when online', async () => {
+    const phone = await openPhone()
+    phone.server.offline = true
+    await phone.openSaved()
+    expect(phone.error()).not.toBe('')
+    expect(phone.emptyShown()).toBe(false)
+
+    phone.server.offline = false
+    await phone.tick()
+    expect(phone.thread()).toContain('yes?')
+    expect(phone.emptyShown()).toBe(false)
   })
 })
