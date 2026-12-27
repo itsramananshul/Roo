@@ -105,7 +105,7 @@ function assistant(text: string) {
   }
 }
 
-it('shows Preview unavailable when a local PDF cannot be loaded', async () => {
+it('says a missing local PDF is no longer there, without the raw error', async () => {
   const calls: string[] = []
   globalThis.fetch = (async (url: string | URL | Request) => {
     calls.push(String(url))
@@ -120,18 +120,37 @@ it('shows Preview unavailable when a local PDF cannot be loaded', async () => {
   )
   await settle()
   expect(calls.some((url) => url.includes('/files/raw'))).toBe(true)
-  expect(el.innerHTML).toContain('Preview unavailable')
+  expect(el.textContent).toContain('This file is no longer there.')
+  expect(el.textContent).not.toContain('File not found')
+  expect(el.textContent).not.toContain('Preview unavailable')
   expect(el.innerHTML).not.toContain('<iframe')
 })
 
-it('shows why a PDF or office file the server refuses is not opened', async () => {
+it('says a missing CSV is no longer there, without the raw error', async () => {
+  serve(() => ({
+    status: 404,
+    body: { error: 'ENOENT: no such file or directory' },
+  }))
+  const text = 'Saved /tmp/gone.csv'
+  const el = await render(
+    createElement(MessagePreviews, { message: assistant(text), text }),
+  )
+  await settle()
+  expect(el.textContent).toContain('This file is no longer there.')
+  expect(el.textContent).not.toContain('ENOENT')
+  expect(el.textContent).not.toContain('Preview unavailable')
+})
+
+it('shows plain words when a PDF, office file or CSV the server refuses is not opened', async () => {
   serve((url) =>
     url.includes('missing')
-      ? { status: 404, body: { error: 'File not found' } }
-      : REFUSED,
+      ? { status: 404, body: { error: 'ENOENT: no such file' } }
+      : url.includes('broken.csv')
+        ? { status: 500, body: { error: 'EACCES: permission denied' } }
+        : REFUSED,
   )
   const text =
-    'The report is at /Users/me/report.pdf and `/Users/me/numbers.xlsx`, missing /Users/me/missing.pdf'
+    'The report is at /Users/me/report.pdf and `/Users/me/numbers.xlsx`, `/Users/me/seed.csv` and missing /Users/me/missing.pdf and `/Users/me/broken.csv`'
   const el = await render(
     createElement(MessagePreviews, { message: assistant(text), text }),
   )
@@ -139,10 +158,14 @@ it('shows why a PDF or office file the server refuses is not opened', async () =
   const visible = el.textContent ?? ''
   expect(visible).toContain('report.pdf')
   expect(visible).toContain('numbers.xlsx')
-  expect(visible).toContain(
-    'Only files in the agent output folder can be opened',
-  )
-  expect(visible).toContain('File not found')
+  expect(visible).toContain('seed.csv')
+  expect(visible).toContain('broken.csv')
+  expect(visible).toContain('This file is no longer there.')
+  expect(visible).toContain('Preview unavailable')
+  expect(visible).not.toContain('Only files in the agent output folder')
+  expect(visible).not.toContain('EACCES')
+  expect(visible).not.toContain('ENOENT')
+  expect(visible).not.toContain('Preview unavailable:')
   expect(el.querySelectorAll('iframe')).toHaveLength(0)
   expect(el.querySelectorAll('a')).toHaveLength(0)
 })
@@ -189,9 +212,8 @@ it('offers no dead buttons for a picture the server refuses', async () => {
   })
   await settle()
   expect(el.textContent).toContain('chart.png')
-  expect(el.textContent).toContain(
-    'Only files in the agent output folder can be opened',
-  )
+  expect(el.textContent).toContain('Preview unavailable')
+  expect(el.textContent).not.toContain('Only files in the agent output folder')
   expect(el.querySelectorAll('a')).toHaveLength(0)
 })
 

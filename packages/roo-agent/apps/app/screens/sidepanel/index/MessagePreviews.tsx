@@ -24,8 +24,10 @@ import {
   checkLocalFile,
   findFilePartTargets,
   findTextPreviewTargets,
+  localFileNote,
   MAX_PREVIEWS_PER_MESSAGE,
   openableBlobFromDataUrl,
+  PREVIEW_UNAVAILABLE,
   type PreviewTarget,
   parseDelimited,
   pdfBlobFromDataUrl,
@@ -73,7 +75,7 @@ const MessagePreviewList: FC<{ targets: PreviewTarget[] }> = ({ targets }) => {
 type Availability =
   | { state: 'checking' }
   | { state: 'available' }
-  | { state: 'unavailable'; reason: string }
+  | { state: 'unavailable'; note: string }
 
 /** Checks a served file before showing controls that would fail on it. */
 function useFileAvailability(
@@ -91,7 +93,7 @@ function useFileAvailability(
   if (!data) return { state: 'checking' }
   return data.available
     ? { state: 'available' }
-    : { state: 'unavailable', reason: data.reason ?? 'Preview unavailable' }
+    : { state: 'unavailable', note: localFileNote(data.missing) }
 }
 
 const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
@@ -109,11 +111,9 @@ const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
     return <FileCard name={target.name} actions={false} />
   }
   if (checksFirst && availability.state === 'unavailable') {
-    const note =
-      availability.reason === 'Preview unavailable'
-        ? availability.reason
-        : `Preview unavailable: ${availability.reason}`
-    return <FileCard name={target.name} note={note} actions={false} />
+    return (
+      <FileCard name={target.name} note={availability.note} actions={false} />
+    )
   }
   switch (target.kind) {
     case 'image':
@@ -201,13 +201,15 @@ const ImagePreview: FC<{ src: string; name: string; path: boolean }> = ({
         loading="lazy"
         onError={() => {
           if (!path) {
-            setFailed({ note: 'Preview unavailable', hideActions: false })
+            setFailed({ note: PREVIEW_UNAVAILABLE, hideActions: false })
             return
           }
-          setFailed({ note: 'Preview unavailable', hideActions: true })
+          setFailed({ note: PREVIEW_UNAVAILABLE, hideActions: true })
           checkLocalFile(src).then((check) => {
             setFailed({
-              note: check.available ? 'Preview unavailable' : check.reason,
+              note: check.available
+                ? PREVIEW_UNAVAILABLE
+                : localFileNote(check.missing),
               hideActions: !check.available,
             })
           })
@@ -326,20 +328,25 @@ const PdfPreview: FC<{
   )
 }
 
+class PreviewUnavailableError extends Error {
+  constructor(readonly missing: boolean) {
+    super(localFileNote(missing))
+  }
+}
+
 async function fetchCsvPreview(
   src: string,
   delimiter: ',' | '\t',
 ): Promise<{ rows: string[][]; truncated: boolean }> {
-  const response = await fetch(src)
+  let response: Response
+  try {
+    response = await fetch(src)
+  } catch {
+    throw new PreviewUnavailableError(false)
+  }
   if (!response.ok) {
-    let message = 'Preview unavailable'
-    try {
-      const body = (await response.json()) as { error?: unknown }
-      if (typeof body?.error === 'string' && body.error) message = body.error
-    } catch {
-      // Not the server's JSON error.
-    }
-    throw new Error(message)
+    await response.body?.cancel().catch(() => undefined)
+    throw new PreviewUnavailableError(response.status === 404)
   }
   // Read only the head of the file: a preview never needs a whole export.
   const reader = response.body?.getReader()
@@ -394,7 +401,11 @@ const CsvPreview: FC<{
     return (
       <FileCard
         name={name}
-        note={error instanceof Error ? error.message : 'Preview unavailable'}
+        note={
+          error instanceof PreviewUnavailableError
+            ? localFileNote(error.missing)
+            : PREVIEW_UNAVAILABLE
+        }
         actions={false}
       />
     )
@@ -585,7 +596,7 @@ const LocalFileAnchor: FC<
     <span
       {...props}
       className="wrap-anywhere"
-      title={availability.state === 'unavailable' ? availability.reason : path}
+      title={availability.state === 'unavailable' ? availability.note : path}
     >
       {children}
     </span>

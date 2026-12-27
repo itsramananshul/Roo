@@ -123,3 +123,76 @@ it('shows a waiting question together with what Roo told already', () => {
   expect(html).toContain('setup.exe')
   expect(html).toContain('Delete the note?')
 })
+
+it('shows the short missing-file card, not a raw error or frame, in a scheduled result', async () => {
+  const { parseHTML } = await import('linkedom')
+  const dom = parseHTML('<!doctype html><html><body></body></html>')
+  Object.assign(globalThis, {
+    window: Object.assign(dom.window, {
+      event: undefined,
+      getSelection: () => null,
+      getComputedStyle: () => ({ direction: 'ltr' }),
+      matchMedia: () => ({ matches: false, addEventListener() {} }),
+    }),
+    document: dom.document,
+    getSelection: () => null,
+    requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    cancelAnimationFrame: clearTimeout,
+    MutationObserver: class {
+      observe() {}
+      disconnect() {}
+      takeRecords() {
+        return []
+      }
+    },
+    HTMLElement: dom.HTMLElement,
+    HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
+    Element: dom.Element,
+    Node: dom.Node,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'ENOENT: no such file' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch
+  const { act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  const container = dom.document.createElement('div')
+  dom.document.body.append(container)
+  const root = createRoot(container)
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  try {
+    await act(async () => {
+      root.render(
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(RunResultDialog, {
+            run: {
+              id: 'run-1',
+              jobId: 'job-1',
+              startedAt: '2026-01-01T00:00:00.000Z',
+              completedAt: '2026-01-01T00:01:00.000Z',
+              status: 'completed',
+              result: 'The report is saved at `/Users/Example/out/report.pdf`.',
+            },
+            onOpenChange: () => {},
+          }),
+        ),
+      )
+    })
+    await act(async () => void (await Bun.sleep(30)))
+    expect(container.textContent).toContain('This file is no longer there.')
+    expect(container.textContent).not.toContain('ENOENT')
+    expect(container.textContent).not.toContain('Preview unavailable')
+    expect(container.innerHTML).not.toContain('<iframe')
+  } finally {
+    await act(async () => root.unmount())
+    container.remove()
+    globalThis.fetch = originalFetch
+  }
+})
