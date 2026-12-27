@@ -672,6 +672,64 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.opened).toEqual([])
   })
 
+  it('keeps a panel closed for the agent chat when another chat was picked in it', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, { url: 'http://site/b', active: true }),
+      tab(12, { url: 'http://site/c' }),
+    )
+    f.openPanelState(10, true)
+    f.selections['10'] = 'agent-chat'
+    await f.broker.reconcile(
+      working(
+        assignments([assignment(11, 'agent-chat', 'r1', 'running')]),
+        [11],
+      ),
+    )
+    expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+    await f.broker.notePanelOpened(11)
+    // The user picks another chat there, which gives up the tab's routing.
+    f.selections['11'] = 'picked'
+    await f.broker.reconcile(assignments([]))
+    f.openPanelState(11, false)
+    await f.broker.notePanelClosed(11, 1)
+
+    f.tabs[1].active = false
+    f.tabs[2].active = true
+    await f.broker.noteTabActivated(12, 1)
+    f.tabs[2].active = false
+    f.tabs[1].active = true
+    await f.broker.noteTabActivated(11, 1)
+    expect(f.opened).toHaveLength(1)
+
+    // Opening the panel again takes the whole close back.
+    f.openPanelState(11, true)
+    await f.broker.notePanelOpened(11)
+    expect(f.local.closed).toEqual({})
+  })
+
+  it('keeps an empty panel closed in the tab the agent works in', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(tab(11, { url: 'http://site/b', active: true }))
+    f.openPanelState(10, true)
+    f.selections['10'] = 'chat'
+    f.openPanelState(11, true)
+    await f.broker.notePanelOpened(11)
+    const route = (tabId: number) => ({
+      ...assignments([assignment(tabId, 'chat', 'r1', 'running')]),
+      workingTabs: [{ tabId: 11, conversationId: 'chat', runId: 'r1' }],
+    })
+    await f.broker.reconcile(route(10))
+    f.openPanelState(11, false)
+    await f.broker.notePanelClosed(11, 1)
+
+    await f.broker.reconcile(route(13))
+
+    expect(f.opened).toEqual([])
+  })
+
   it('ignores a close event while the panel is still open', async () => {
     const f = interactiveFixture()
     f.tabs.push(tab(11, { url: 'http://site/b' }))
