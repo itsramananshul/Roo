@@ -1,4 +1,3 @@
-import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister'
 import {
   type AsyncStorage,
   PersistQueryClientProvider,
@@ -7,6 +6,7 @@ import { del, get, set } from 'idb-keyval'
 import { type FC, type ReactNode, useEffect } from 'react'
 import { listenForInvalidations } from './invalidate-everywhere'
 import { createQueryClient } from './query-client'
+import { createQueryPersister } from './query-persister'
 
 const queryClient = createQueryClient()
 
@@ -16,9 +16,7 @@ const idbStorage: AsyncStorage<string> = {
   removeItem: (key: string) => del(key),
 }
 
-const asyncStoragePersister = createAsyncStoragePersister({
-  storage: idbStorage,
-})
+const asyncStoragePersister = createQueryPersister(idbStorage)
 
 export const QueryProvider: FC<{ children: ReactNode }> = ({ children }) => {
   useEffect(() => listenForInvalidations(queryClient), [])
