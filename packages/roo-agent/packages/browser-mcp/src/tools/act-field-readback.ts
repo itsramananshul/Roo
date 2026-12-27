@@ -105,6 +105,12 @@ function mismatchNote(field: FieldText, intended: string): string {
 function holds(field: FieldText, value: string): boolean {
   // One part of a date ("14") never equals the whole date.
   if (field.picker === 'part') return true
+  if (field.partial) {
+    // An editor that only shows part of its text: what is in view must still
+    // be part of what was filled, but it cannot be compared whole.
+    const seen = normalize(field.text)
+    return !seen || normalize(value).includes(seen)
+  }
   if (field.picker) {
     // Written its own way: "#FF0000" as "#ff0000", "5.0" as "5".
     const plain = (text: string) => text.trim().toLowerCase().replace(' ', 't')

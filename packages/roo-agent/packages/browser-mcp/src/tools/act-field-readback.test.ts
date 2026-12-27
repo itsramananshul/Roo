@@ -167,6 +167,28 @@ describe('act text-entry readback', () => {
     expect(dropped).not.toContain('slider')
   })
 
+  it('does not ask to refill when only part of an editor is in view', async () => {
+    const body = 'line one\nline two\nline three'
+    const showing = await executeTool(
+      act,
+      { page: 0, kind: 'fill', ref: 'e9', value: body, diff: 'none' },
+      {
+        session: mockSession({
+          ...editor('line one\nline two'),
+          partial: true,
+        }),
+      },
+    )
+    expect(textOf(showing)).toContain('line one')
+    expect(textOf(showing)).not.toContain('does not match')
+    const wrong = await executeTool(
+      act,
+      { page: 0, kind: 'fill', ref: 'e9', value: body, diff: 'none' },
+      { session: mockSession({ ...editor('something else'), partial: true }) },
+    )
+    expect(textOf(wrong)).toContain('does not match')
+  })
+
   it('reads back the focused field after type', async () => {
     const result = await executeTool(
       act,

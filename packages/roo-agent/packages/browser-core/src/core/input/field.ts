@@ -20,6 +20,8 @@ export interface FieldText {
   secret: boolean
   /** A slider, colour, date or time: it keeps the value in its own form. */
   picker?: 'whole' | 'part'
+  /** Only the part of an editor's content in view could be read. */
+  partial?: boolean
 }
 
 /**
@@ -43,6 +45,63 @@ const FIELD_OF_FN = `function fieldOf(el){
 
 const READ_FIELD_FN = `function(){
   ${FIELD_OF_FN}
+  // CodeMirror, Monaco and Ace draw the text and keep a hidden input next to
+  // it. Their own model holds the whole content; the drawn lines are only the
+  // part in view, and the hidden input only the current line.
+  function codeView(editor){
+    var nodes=[editor],contents=editor.querySelectorAll?editor.querySelectorAll('.cm-content'):[];
+    for(var i=0;i<contents.length;i++)nodes.push(contents[i]);
+    for(var j=0;j<nodes.length;j++){
+      var tile=nodes[j].cmTile||nodes[j].cmView;
+      for(var k=0;tile&&k<5;k++){
+        var view=tile.view||(tile.root&&tile.root.view)||(tile.rootView&&tile.rootView.view);
+        if(view&&view.state&&view.state.doc&&typeof view.state.doc.toString==='function')return view.state.doc.toString();
+        tile=tile.root||tile.rootView||null;
+      }
+    }
+    return null;
+  }
+  function monacoText(editor){
+    var win=editor.ownerDocument&&editor.ownerDocument.defaultView;
+    var api=win&&win.monaco;
+    if(!api||!api.editor||typeof api.editor.getEditors!=='function')return null;
+    var editors=null;
+    try{editors=api.editor.getEditors()}catch(e){}
+    if(!editors)return null;
+    for(var i=0;i<editors.length;i++){
+      var ed=editors[i],dom=null;
+      try{dom=ed&&typeof ed.getDomNode==='function'?ed.getDomNode():null}catch(e){}
+      if(!dom||!(dom===editor||dom.contains(editor)||editor.contains(dom)))continue;
+      var model=null;
+      try{model=ed.getModel&&ed.getModel()}catch(e){}
+      if(model&&typeof model.getValue==='function')return model.getValue();
+      if(typeof ed.getValue==='function')return ed.getValue();
+    }
+    return null;
+  }
+  function codeEditorField(el){
+    var cm5=el.closest?el.closest('.CodeMirror'):null;
+    if(cm5&&cm5.CodeMirror&&typeof cm5.CodeMirror.getValue==='function'){
+      var five=cm5.CodeMirror.getValue()||'';
+      return {kind:'textarea',text:five,length:five.length,secret:false};
+    }
+    var cm6=el.closest?el.closest('.cm-editor'):null;
+    if(cm6){
+      var six=codeView(cm6);
+      if(six!=null)return {kind:'contenteditable',text:six,length:six.length,secret:false};
+    }
+    var monaco=el.closest?el.closest('.monaco-editor'):null;
+    if(monaco){
+      var full=monacoText(monaco);
+      if(full!=null)return {kind:'contenteditable',text:full,length:full.length,secret:false};
+      var lines=monaco.querySelector?monaco.querySelector('.view-lines'):null;
+      var visible=lines?String(lines.innerText||lines.textContent||'').replace(/\\u00a0/g,' '):'';
+      return {kind:'contenteditable',text:visible,length:visible.length,secret:false,partial:true};
+    }
+    return null;
+  }
+  var code=codeEditorField(this);
+  if(code)return code;
   var root=this.getRootNode&&this.getRootNode(),host=root&&root.host;
   var picker=this.localName==='input'?this:host&&host.localName==='input'?host:null;
   if(picker&&/^(range|color|date|month|week|time|datetime-local)$/.test(picker.type)) return {kind:'input',text:picker.value,length:picker.value.length,secret:false,picker:picker===this?'whole':'part'};
