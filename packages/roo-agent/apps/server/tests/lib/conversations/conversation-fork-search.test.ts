@@ -657,6 +657,37 @@ describe('conversation search scoring', () => {
     }
   })
 
+  test('keeps symbols and emoji in search terms', async () => {
+    expect(tokenizeSearchQuery('C++')).toEqual(['c++'])
+    expect(tokenizeSearchQuery('🎉')).toEqual(['🎉'])
+
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      await store.save({
+        id: SOURCE_ID,
+        messages: [
+          user('m1', 'party 🎉 tonight'),
+          user('m2', 'Learn C++ basics'),
+          user('m3', 'vitamin C dosage'),
+          user('m4', 'the café menu'),
+        ],
+        targetType: 'browseros',
+      })
+      expect(
+        (await store.search('🎉', 10)).map((hit) => hit.messageId),
+      ).toEqual(['m1'])
+      expect(
+        (await store.search('C++', 10)).map((hit) => hit.messageId),
+      ).toEqual(['m2'])
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
   test('does not search Roo internal notes but does search their stored request', () => {
     const note = (id: string, text: string, metadata: object): UIMessage => ({
       id,
