@@ -1057,7 +1057,8 @@ ${REMOTE_STREAM_SCRIPT}
   function rememberChoice(){
     if (!S.current) return;
     var all = readJson(CHOICES_KEY);
-    all[S.current] = { access: S.access, modelId: S.modelId || null, at: Date.now() };
+    var agentId = S.target && S.target.agentId ? S.target.agentId : null;
+    all[S.current] = { access: S.access, agentId: agentId, modelId: agentId ? (S.modelId || null) : null, at: Date.now() };
     var ids = Object.keys(all);
     if (ids.length > 200) {
       ids.sort(function(a, b){ return (all[a].at || 0) - (all[b].at || 0); });
@@ -1807,9 +1808,13 @@ ${REMOTE_STREAM_SCRIPT}
     S.access = narrowerAccess(validAccess(choice.access), validAccess(conv && conv.accessMode)) || defaultAccess();
     var agentId = S.target && S.target.agentId;
     if (!agentId) { S.modelId = undefined; return; }
-    if (typeof choice.modelId === 'string' && choice.modelId) S.modelId = choice.modelId;
-    else if (choice.modelId === null) S.modelId = undefined;
-    else S.modelId = (conv && conv.agentId === agentId && conv.modelId) || modelPreference(agentId);
+    if (choice.agentId === agentId) {
+      if (typeof choice.modelId === 'string' && choice.modelId) S.modelId = choice.modelId;
+      else if (choice.modelId === null) S.modelId = undefined;
+      else S.modelId = (conv && conv.agentId === agentId && conv.modelId) || modelPreference(agentId);
+    } else {
+      S.modelId = (conv && conv.agentId === agentId && conv.modelId) || modelPreference(agentId);
+    }
     loadAgentModels(agentId);
   }
 

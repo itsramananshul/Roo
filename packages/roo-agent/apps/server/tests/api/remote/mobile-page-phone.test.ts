@@ -35,6 +35,7 @@ async function openPhone(
     token?: string | null
     blockTargets?: boolean
     rejectToken?: boolean
+    modelId?: string
   } = {},
 ) {
   const server = {
@@ -51,6 +52,7 @@ async function openPhone(
     ],
     blockTargets: options.blockTargets ?? false,
     rejectToken: options.rejectToken ?? false,
+    modelId: options.modelId ?? 'm-one',
     asks: [] as Array<Record<string, unknown>>,
     sent: [] as Array<Record<string, unknown>>,
   }
@@ -58,7 +60,7 @@ async function openPhone(
     id: CHAT,
     targetType: 'claude',
     agentId: 'agent-1',
-    modelId: 'm-one',
+    modelId: server.modelId,
     lastUserMessage: 'hi',
     lastMessagedAt: 1,
     messages: server.messages,
@@ -227,6 +229,42 @@ describe('the phone target list', () => {
     await phone.tick()
     await phone.click('#titleBtn')
     expect(phone.targets()).toContain('Agent Two')
+  })
+})
+
+describe('what a chat remembers about its model', () => {
+  it('does not give another agent’s model to the chat’s own agent', async () => {
+    const phone = await openPhone()
+    phone.server.agents.push({
+      id: 'agent-2',
+      name: 'Agent Two',
+      type: 'codex',
+      modelId: 'm-two',
+    })
+    await phone.click('#titleBtn')
+    await phone.click('[data-target="a:agent-2"]')
+    await phone.click('[data-model="m-two"]')
+    await phone.click('#sheetDone')
+    await phone.click('#newBtn')
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.header()).toContain('Agent One')
+    expect(phone.header()).toContain('M One')
+
+    await phone.send('hello')
+    expect(phone.server.sent[0]).toMatchObject({
+      target: { agentId: 'agent-1' },
+      modelId: 'm-one',
+    })
+  })
+
+  it('keeps a chat’s pinned model after looking at a Roo model', async () => {
+    const phone = await openPhone({ modelId: 'm-two' })
+    await phone.click('#titleBtn')
+    await phone.click('[data-target="p:p1"]')
+    await phone.click('#sheetDone')
+    await phone.click('#newBtn')
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.header()).toContain('M Two')
   })
 })
 
