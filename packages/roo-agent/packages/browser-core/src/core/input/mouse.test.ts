@@ -9,6 +9,7 @@ interface MouseEvent {
   button?: string
   buttons?: number
   clickCount?: number
+  modifiers?: number
 }
 
 function fakeSession(
@@ -128,5 +129,21 @@ describe('dispatchScroll', () => {
   it('does not hang on a page that draws nothing', async () => {
     const { session } = scrollingPage(() => new Promise(() => {}))
     await dispatchScroll(session, 10, 10, 0, 300)
+  })
+
+  it('carries held modifier keys on scroll and drag events', async () => {
+    const events: MouseEvent[] = []
+    const session = fakeSession(events)
+    await dispatchScroll(session, 10, 10, 0, 300, 2)
+    expect(events.find((event) => event.type === 'mouseWheel')?.modifiers).toBe(
+      2,
+    )
+    events.length = 0
+    await dispatchDrag(session, { x: 0, y: 0 }, { x: 10, y: 10 }, [], 8)
+    const mouse = events.filter((event) =>
+      ['mousePressed', 'mouseMoved', 'mouseReleased'].includes(event.type),
+    )
+    expect(mouse.length).toBeGreaterThan(0)
+    expect(mouse.every((event) => event.modifiers === 8)).toBe(true)
   })
 })

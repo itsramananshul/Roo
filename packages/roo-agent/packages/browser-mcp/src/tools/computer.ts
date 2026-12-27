@@ -476,6 +476,7 @@ async function mouseAction(
           target.y,
           (args.deltaX ?? 0) / state.scale,
           (args.deltaY ?? 0) / state.scale,
+          modifiers,
         ),
       )
       break
@@ -516,8 +517,9 @@ async function runAction(
       const first = points[0]
       const last = points.at(-1)
       if (!first || !last) return errorResult('computer drag: empty path.')
+      const modifiers = modifierMask(args.keys)
       await withModifiers(session, args.keys, () =>
-        dispatchDrag(session, first, last, points.slice(1, -1)),
+        dispatchDrag(session, first, last, points.slice(1, -1), modifiers),
       )
       state.cursor = last
       return textResult(

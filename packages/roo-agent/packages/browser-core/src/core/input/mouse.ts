@@ -43,12 +43,14 @@ export async function dispatchHover(
   x: number,
   y: number,
   held?: MouseButton,
+  modifiers = 0,
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({
     type: 'mouseMoved',
     x,
     y,
+    modifiers,
     ...(held && { button: held, buttons: BUTTON_MASK[held] }),
   })
 }
@@ -86,6 +88,7 @@ export async function dispatchScroll(
   y: number,
   deltaX: number,
   deltaY: number,
+  modifiers = 0,
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({
@@ -94,6 +97,7 @@ export async function dispatchScroll(
     y,
     deltaX,
     deltaY,
+    modifiers,
   })
   await nextFrames(session)
 }
@@ -124,8 +128,9 @@ export async function dispatchDrag(
   to: Point | (() => Promise<Point>),
   /** Points to pass through on the way, in order. */
   via: readonly Point[] = [],
+  modifiers = 0,
 ): Promise<Point> {
-  await dispatchHover(session, from.x, from.y)
+  await dispatchHover(session, from.x, from.y, undefined, modifiers)
   let start = from
   let end = typeof to === 'function' ? from : to
   try {
@@ -139,6 +144,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 1,
       clickCount: 1,
+      modifiers,
     })
     if (typeof to === 'function') {
       start = { x: from.x + DRAG_START_PX, y: from.y }
@@ -149,6 +155,7 @@ export async function dispatchDrag(
           y: from.y,
           button: 'left',
           buttons: 1,
+          modifiers,
         })
       }
       end = await to()
@@ -165,6 +172,7 @@ export async function dispatchDrag(
           y: last.y + (next.y - last.y) * fraction,
           button: 'left',
           buttons: 1,
+          modifiers,
         })
       }
     }
@@ -177,6 +185,7 @@ export async function dispatchDrag(
       y: end.y,
       button: 'left',
       buttons: 1,
+      modifiers,
     })
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',
@@ -185,6 +194,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 0,
       clickCount: 1,
+      modifiers,
     })
     return end
   } catch (error) {
@@ -199,6 +209,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 0,
       clickCount: 1,
+      modifiers,
     }).catch(() => undefined)
     throw error
   }
