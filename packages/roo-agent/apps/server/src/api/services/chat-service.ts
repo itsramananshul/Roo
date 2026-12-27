@@ -3016,23 +3016,25 @@ export class ChatService {
     // tools it does not have, or another connection's ids and screenshots.
     const { ownReplies } = session
     const { toolNames } = session.agent
-    const replayable = sanitizeMessagesForToolset(
-      plainEarlierReplies(
-        filterValidMessages(withReadableParts(session.agent.messages)),
-        {
-          isOwnReply: (message) => ownReplies?.has(message) === true,
-          nativeComputer:
-            toolNames.has('computer') &&
-            computerUseFlavor(agentConfig.provider, agentConfig.model) !==
-              undefined,
-          plainToolCallIds: needsPlainToolCallIds(
-            agentConfig.provider,
-            agentConfig.model,
-          ),
-          toolNames,
-        },
+    const replayable = dropEmptyTextParts(
+      sanitizeMessagesForToolset(
+        plainEarlierReplies(
+          filterValidMessages(withReadableParts(session.agent.messages)),
+          {
+            isOwnReply: (message) => ownReplies?.has(message) === true,
+            nativeComputer:
+              toolNames.has('computer') &&
+              computerUseFlavor(agentConfig.provider, agentConfig.model) !==
+                undefined,
+            plainToolCallIds: needsPlainToolCallIds(
+              agentConfig.provider,
+              agentConfig.model,
+            ),
+            toolNames,
+          },
+        ),
+        toolNames,
       ),
-      toolNames,
     )
     const promptUiMessages = this.promptWithEarlierChat(
       request.conversationId,
@@ -3125,7 +3127,7 @@ export class ChatService {
           // First the notices: a reply that has nothing else is not blank.
           const settled = withNotices(
             closeUnfinishedToolParts(
-              cutOff ? dropEmptyTextParts(turnMessages) : turnMessages,
+              dropEmptyTextParts(turnMessages),
               cutOff ? STOPPED_TOOL_ERROR_TEXT : undefined,
             ),
             this.conversationRuns.takeNotices(request.conversationId),

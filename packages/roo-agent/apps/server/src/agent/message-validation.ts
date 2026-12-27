@@ -60,13 +60,14 @@ export function withReadableParts(messages: UIMessage[]): UIMessage[] {
 export function hasMessageContent(message: UIMessage): boolean {
   const parts = partsOf(message)
 
-  // A message that contains any non-text part (tool invocation, reasoning,
-  // file, step-start, etc.) is always considered valid — those part types
-  // carry meaning regardless of text content.
-  const hasNonTextPart = parts.some((p) => p.type !== 'text')
+  // A step-start only marks where a step began; on its own it says nothing.
+  const hasNonTextPart = parts.some(
+    (p) => p.type !== 'text' && p.type !== 'step-start',
+  )
   if (hasNonTextPart) return true
 
-  // All parts are text — at least one must have non-whitespace content.
+  // Only text and step markers — at least one text part must have
+  // non-whitespace content.
   return parts.some((p) => p.type === 'text' && p.text.trim().length > 0)
 }
 
@@ -226,12 +227,13 @@ export const INTERRUPTED_TOOL_ERROR_TEXT =
   'Interrupted before this tool finished. No result was recorded.'
 
 /**
- * Drops assistant text parts that a cut-off reply left empty.
+ * Drops assistant text parts that say nothing (empty or only whitespace).
  *
  * A Stop or a "steer now" that lands between a text part's start and its
- * first delta leaves `text: ''` in the history. Replayed, that becomes an
- * empty text block, which strict providers reject, so the next turn would
- * fail. Returns the same array when nothing needed dropping.
+ * first delta leaves `text: ''` in the history; a model can also answer or
+ * pause with only line breaks. Replayed, either becomes an empty or blank
+ * text block, which strict providers reject, so the next turn would fail.
+ * Returns the same array when nothing needed dropping.
  */
 export function dropEmptyTextParts(messages: UIMessage[]): UIMessage[] {
   let changed = false
@@ -241,7 +243,9 @@ export function dropEmptyTextParts(messages: UIMessage[]): UIMessage[] {
     }
     const parts = message.parts.filter(
       (part) =>
-        !isReadablePart(part) || part.type !== 'text' || part.text.length > 0,
+        !isReadablePart(part) ||
+        part.type !== 'text' ||
+        part.text.trim().length > 0,
     )
     if (parts.length === message.parts.length) return message
     changed = true
