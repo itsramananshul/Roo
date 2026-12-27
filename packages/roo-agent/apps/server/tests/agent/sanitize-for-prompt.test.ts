@@ -3,28 +3,51 @@ import { formatUserMessage } from '../../src/agent/format-message'
 import { sanitizeForPrompt } from '../../src/agent/sanitize-for-prompt'
 
 const TAGS =
-  /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi
+  /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)(?=[\s/>])/gi
 
-/** The plain way: round after round over the whole text. */
-function roundByRound(text: string): string {
-  const stripped = text.replace(TAGS, '')
-  return stripped === text ? text : roundByRound(stripped)
+function escapeTags(text: string): string {
+  return text.replace(TAGS, (start) => `&lt;${start.slice(1)}`)
 }
 
 describe('sanitizeForPrompt', () => {
   it('leaves other text as it is', () => {
-    for (const text of ['', 'a < b > c', '<b>bold</b>', '<memory', '<', '>']) {
+    for (const text of [
+      '',
+      'a < b > c',
+      '<b>bold</b>',
+      '<memory',
+      '<',
+      '>',
+      '#include <memory.h>',
+      '<MemoryPool>',
+      '<workspaces>',
+      '<securityPolicy>',
+    ]) {
       expect(sanitizeForPrompt(text)).toBe(text)
     }
   })
 
-  it('removes tags that appear once another is gone', () => {
-    expect(sanitizeForPrompt('a<<memory>USER_QUERY>b')).toBe('ab')
-    expect(sanitizeForPrompt('a</sou<<soul>soul x>l>b')).toBe('ab')
-    expect(sanitizeForPrompt('</MEM<memory><soul>ORY\n>ok')).toBe('ok')
+  it('escapes delimiter tags instead of deleting their text', () => {
+    expect(sanitizeForPrompt('a<<memory>USER_QUERY>b')).toBe(
+      'a<&lt;memory>USER_QUERY>b',
+    )
+    expect(sanitizeForPrompt('a</sou<<soul>soul x>l>b')).toBe(
+      'a</sou<&lt;soul>soul x>l>b',
+    )
+    expect(sanitizeForPrompt('</MEM<memory><soul>ORY\n>ok')).toBe(
+      '</MEM&lt;memory>&lt;soul>ORY\n>ok',
+    )
   })
 
-  it('gives what going over the text again and again gives', () => {
+  it('ties the escaping to whole tag names, not prefixes', () => {
+    const code =
+      '#include <memory>\n<securityPolicy name="x"/>\nstd::vector<MemoryPool> p; <workspaces>a</workspaces>'
+    expect(sanitizeForPrompt(code)).toBe(
+      '#include &lt;memory>\n<securityPolicy name="x"/>\nstd::vector<MemoryPool> p; <workspaces>a</workspaces>',
+    )
+  })
+
+  it('never leaves a delimiter tag behind', () => {
     const pieces =
       '<|<|</|>|>|memory|mem|ory|USER_QUERY|user_|query|<soul|<soul>|so|ul|é|😀| x|\n'.split(
         '|',
@@ -39,9 +62,9 @@ describe('sanitizeForPrompt', () => {
         { length: random(24) },
         () => pieces[random(pieces.length)],
       ).join('')
-      expect(`${text} -> ${sanitizeForPrompt(text)}`).toBe(
-        `${text} -> ${roundByRound(text)}`,
-      )
+      const sanitized = sanitizeForPrompt(text)
+      expect(`${text} -> ${sanitized}`).toBe(`${text} -> ${escapeTags(text)}`)
+      expect(sanitized).not.toMatch(TAGS)
     }
   })
 
@@ -52,6 +75,6 @@ describe('sanitizeForPrompt', () => {
     const message = formatUserMessage('q', undefined, nested)
     expect(sanitizeForPrompt('<memory'.repeat(deep))).toHaveLength(7 * deep)
     expect(performance.now() - started).toBeLessThan(2_000)
-    expect(message.match(/USER_QUERY/g)).toHaveLength(2)
+    expect(message.match(/<\/?USER_QUERY>/g)).toHaveLength(2)
   })
 })
