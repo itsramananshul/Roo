@@ -463,6 +463,45 @@ describe.skipIf(!isolated)('a custom MCP server that stops working', () => {
   }, 15_000)
 })
 
+describe.skipIf(!isolated)('custom MCP tools with clashing names', () => {
+  it('offers both apps tools under their app names and calls the right app', async () => {
+    const callsA: string[] = []
+    const callsB: string[] = []
+    const serverA = serve(
+      mcpServer(['search', 'a_only'], (name) => callsA.push(name)),
+    )
+    const serverB = serve(
+      mcpServer(['search', 'b_only'], (name) => callsB.push(name)),
+    )
+    const chat = openChat([
+      `http://127.0.0.1:${serverA.port}/mcp`,
+      `http://127.0.0.1:${serverB.port}/mcp`,
+    ])
+    const { tools } = await chat.send('hello')
+    expect(tools).toContain('s0_search')
+    expect(tools).toContain('s1_search')
+    expect(tools).toContain('a_only')
+    expect(tools).toContain('b_only')
+    await chat.send('CALL s0_search')
+    await chat.send('CALL s1_search')
+    expect(callsA).toEqual(['search'])
+    expect(callsB).toEqual(['search'])
+  })
+
+  it('keeps a custom tool that shares a name with a built-in tool', async () => {
+    const calls: string[] = []
+    const server = serve(
+      mcpServer(['read', 'find_note'], (name) => calls.push(name)),
+    )
+    const chat = openChat([`http://127.0.0.1:${server.port}/mcp`])
+    const { tools } = await chat.send('hello')
+    expect(tools).toContain('read')
+    expect(tools).toContain('s0_read')
+    await chat.send('CALL s0_read')
+    expect(calls).toEqual(['read'])
+  })
+})
+
 describe.skipIf(!isolated)(
   'a custom MCP tool with a name models refuse',
   () => {

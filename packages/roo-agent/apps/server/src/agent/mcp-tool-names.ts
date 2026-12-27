@@ -11,6 +11,52 @@ import type { ToolSet } from 'ai'
 const MODEL_TOOL_NAME = /^[a-zA-Z0-9_-]{1,64}$/
 const MAX_LENGTH = 64
 
+function safeSegment(value: string): string {
+  const cleaned = value.replace(/[^a-zA-Z0-9_-]/g, '_').replace(/^_+|_+$/g, '')
+  return cleaned || 'app'
+}
+
+/**
+ * Gives each server's tools a unique name: a tool name offered by more than
+ * one app, or taken by Roo, gets the app's name in front.
+ */
+export function resolveMcpToolNames(
+  servers: ReadonlyArray<{ name: string; tools: ToolSet }>,
+  reservedNames: Iterable<string> = [],
+): {
+  tools: ToolSet
+  renamed: Array<{ server: string; from: string; to: string }>
+} {
+  const counts = new Map<string, number>()
+  for (const { tools } of servers) {
+    for (const name of Object.keys(tools)) {
+      counts.set(name, (counts.get(name) ?? 0) + 1)
+    }
+  }
+  const used = new Set(reservedNames)
+  const tools: ToolSet = {}
+  const renamed: Array<{ server: string; from: string; to: string }> = []
+  for (const { name: server, tools: serverTools } of servers) {
+    const prefix = safeSegment(server)
+    for (const [name, tool] of Object.entries(serverTools)) {
+      let finalName = name
+      if ((counts.get(name) ?? 0) > 1 || used.has(name)) {
+        const base = `${prefix}_${name}`
+        finalName = base
+        let suffix = 2
+        while (used.has(finalName)) {
+          finalName = `${base}_${suffix++}`
+        }
+      }
+      used.add(finalName)
+      tools[finalName] = tool
+      if (finalName !== name)
+        renamed.push({ server, from: name, to: finalName })
+    }
+  }
+  return { tools, renamed }
+}
+
 /**
  * Renames the tools whose name a model provider would reject, together with
  * the whole request. A tool still calls its app by its real name. A new name

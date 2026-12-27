@@ -42,7 +42,7 @@ import {
   buildMcpServerSpecs,
   createMcpClients,
 } from './mcp-builder'
-import { withModelToolNames } from './mcp-tool-names'
+import { resolveMcpToolNames, withModelToolNames } from './mcp-tool-names'
 import {
   getMessageNormalizationOptions,
   joinUserMessages,
@@ -369,16 +369,48 @@ export class AiSdkAgent {
       })
       const customMcp = await createMcpClients(customSpecs)
       connectedMcpClients.push(...customMcp.clients)
-      const rawExternalMcpTools = withoutReservedInternalToolNames(
-        customMcp.tools,
-        reservedInternalToolNames,
+
+      const filesystemTools = buildAgentFilesystemToolSet(
+        config.resolvedConfig,
+        {
+          outputFileAccess,
+        },
       )
+      const workspaceDirForPrompt =
+        'filesystem_write' in filesystemTools
+          ? config.resolvedConfig.workingDir
+          : undefined
+      const goalStep: GoalStep = {}
+      const ownTools = {
+        ...filesystemTools,
+        // Overrides the /mcp sandbox_* tools: this set knows the access mode.
+        ...buildSandboxToolSet(config.resolvedConfig),
+        // Native macOS apps; Full access on macOS only, never over /mcp.
+        ...buildMacAppsToolSet(config.resolvedConfig),
+        // Overrides the /mcp compute tools: this set knows the access mode.
+        ...buildComputeToolSet(config.resolvedConfig),
+        ...buildNudgeToolSet(),
+        ...buildGoalToolSet(config.resolvedConfig.conversationId, goalStep),
+        // Models trained on computer use get their provider's tool in place
+        // of the generic `computer`; it still runs through /mcp.
+        ...buildComputerUseToolSet({
+          provider: config.resolvedConfig.provider,
+          model: config.resolvedConfig.model,
+          run: mcpComputerRunner(browserTools.computer),
+          currentPage,
+        }),
+      }
+
+      const resolvedExternal = resolveMcpToolNames(customMcp.toolsByServer, [
+        ...reservedInternalToolNames,
+        ...Object.keys(ownTools),
+      ])
 
       // Custom MCP servers remain outside BrowserMcpModule, so their tool-call
       // logging stays at this adapter boundary. Managed connectors arrive
       // through the internal MCP client and are already logged server-side.
       const externalMcpTools: ToolSet = {}
-      for (const [name, t] of Object.entries(rawExternalMcpTools)) {
+      for (const [name, t] of Object.entries(resolvedExternal.tools)) {
         const originalExecute = t.execute
         externalMcpTools[name] = {
           ...t,
@@ -430,36 +462,6 @@ export class AiSdkAgent {
         }
       }
 
-      const filesystemTools = buildAgentFilesystemToolSet(
-        config.resolvedConfig,
-        {
-          outputFileAccess,
-        },
-      )
-      const workspaceDirForPrompt =
-        'filesystem_write' in filesystemTools
-          ? config.resolvedConfig.workingDir
-          : undefined
-      const goalStep: GoalStep = {}
-      const ownTools = {
-        ...filesystemTools,
-        // Overrides the /mcp sandbox_* tools: this set knows the access mode.
-        ...buildSandboxToolSet(config.resolvedConfig),
-        // Native macOS apps; Full access on macOS only, never over /mcp.
-        ...buildMacAppsToolSet(config.resolvedConfig),
-        // Overrides the /mcp compute tools: this set knows the access mode.
-        ...buildComputeToolSet(config.resolvedConfig),
-        ...buildNudgeToolSet(),
-        ...buildGoalToolSet(config.resolvedConfig.conversationId, goalStep),
-        // Models trained on computer use get their provider's tool in place
-        // of the generic `computer`; it still runs through /mcp.
-        ...buildComputerUseToolSet({
-          provider: config.resolvedConfig.provider,
-          model: config.resolvedConfig.model,
-          run: mcpComputerRunner(browserTools.computer),
-          currentPage,
-        }),
-      }
       const tools: ToolSet = {
         ...browserTools,
         ...withModelToolNames(externalMcpTools, [
@@ -625,27 +627,6 @@ export class AiSdkAgent {
     await Promise.allSettled(this._mcpClients.map((client) => client.close()))
     logger.info('Agent disposed', { conversationId: this.conversationId })
   }
-}
-
-function withoutReservedInternalToolNames(
-  tools: ToolSet,
-  reservedNames: Set<string>,
-): ToolSet {
-  const result: ToolSet = {}
-  const skipped: string[] = []
-  for (const [name, value] of Object.entries(tools)) {
-    if (reservedNames.has(name)) {
-      skipped.push(name)
-      continue
-    }
-    result[name] = value
-  }
-  if (skipped.length > 0) {
-    logger.warn('External MCP tools skipped due to Roo tool name collision', {
-      toolNames: skipped,
-    })
-  }
-  return result
 }
 
 export { formatUserMessage } from './format-message'
