@@ -83,6 +83,72 @@ describe('a chat in the side panel', () => {
   })
 })
 
+describe('a side panel opened again', () => {
+  const id = '00000000-0000-4000-8000-0000000000c1'
+
+  it('shows the chat picked from history before it was closed', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    let panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    await panel.unmount()
+    panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: old question',
+      'assistant: old answer',
+    ])
+    await panel.unmount()
+  })
+
+  it('shows a sent chat again after the server forgot its routing', async () => {
+    let panel = await mountSession()
+    await panel.run((s) => s.sendMessage({ text: 'hello' }))
+    const id = server.turns[0]?.conversationId ?? ''
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'hello',
+      'ok',
+    )
+    server.runs.clear()
+    await unroutePanel()
+    await panel.unmount()
+    panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(
+      id as ReturnType<typeof crypto.randomUUID>,
+    )
+    expect(shownTexts(panel.session().messages)).toEqual([
+      'user: hello',
+      'assistant: ok',
+    ])
+    await panel.unmount()
+  })
+
+  it('is blank again after the user starts a new chat', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    let panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    await panel.run((s) => s.resetConversation())
+    await panel.unmount()
+    panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().conversationId).not.toBe(id)
+    expect(panel.session().messages).toEqual([])
+    await panel.unmount()
+  })
+})
+
 describe('an old chat reopened in the side panel', () => {
   const id = '00000000-0000-4000-8000-00000000000a'
 
