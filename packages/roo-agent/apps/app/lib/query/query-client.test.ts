@@ -1,6 +1,6 @@
 import { afterEach, expect, it, jest } from 'bun:test'
 import { onlineManager } from '@tanstack/react-query'
-import { createQueryClient } from './query-client'
+import { createQueryClient, recheckWhileUnavailable } from './query-client'
 
 afterEach(() => onlineManager.setOnline(true))
 
@@ -94,4 +94,38 @@ it('gives other errors the short retry window', async () => {
   } finally {
     jest.useRealTimers()
   }
+})
+
+it('rechecks only when the local server cannot be reached, backing off', () => {
+  const query = {
+    state: {
+      status: 'error',
+      error: new TypeError('Failed to fetch') as unknown,
+      errorUpdateCount: 1,
+    },
+  }
+  expect(recheckWhileUnavailable(query)).toBe(2_000)
+  query.state.errorUpdateCount = 2
+  expect(recheckWhileUnavailable(query)).toBe(4_000)
+  query.state.errorUpdateCount = 3
+  expect(recheckWhileUnavailable(query)).toBe(8_000)
+  query.state.errorUpdateCount = 4
+  expect(recheckWhileUnavailable(query)).toBe(16_000)
+  query.state.errorUpdateCount = 5
+  expect(recheckWhileUnavailable(query)).toBe(30_000)
+
+  query.state.status = 'success'
+  expect(recheckWhileUnavailable(query)).toBe(false)
+  query.state.status = 'error'
+  query.state.errorUpdateCount = 10
+  expect(recheckWhileUnavailable(query)).toBe(2_000)
+
+  query.state.error = new Error('Failed to fetch user integrations')
+  expect(recheckWhileUnavailable(query)).toBe(false)
+
+  query.state.error = Object.assign(
+    new Error('MCP server port not configured.'),
+    { name: 'McpPortError' },
+  )
+  expect(recheckWhileUnavailable(query)).toBe(2_000)
 })

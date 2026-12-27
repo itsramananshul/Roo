@@ -26,11 +26,11 @@ const provider = {
 }
 mock.module('./llm-providers.api', () => ({
   listProviders: async () => {
-    if (!serverUp) throw new Error('Failed to fetch')
+    if (!serverUp) throw new TypeError('Failed to fetch')
     return [provider]
   },
   fetchDefaultProviderId: async () => {
-    if (!serverUp) throw new Error('Failed to fetch')
+    if (!serverUp) throw new TypeError('Failed to fetch')
     return provider.id
   },
   putProvider: async () => undefined,
