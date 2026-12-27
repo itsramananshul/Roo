@@ -128,6 +128,7 @@ export async function startMacInstall(options: {
   dmgPath: string
   bundlePath: string
   updatesDir: string
+  version?: string
   spawner?: DetachedSpawner
   env?: NodeJS.ProcessEnv
 }): Promise<{ logPath: string; resultPath: string }> {
@@ -156,6 +157,7 @@ export async function startMacInstall(options: {
     ROO_UPDATE_LOG: logPath,
     ROO_UPDATE_RESULT: resultPath,
     ROO_UPDATE_RELAUNCH: '1',
+    ...(options.version ? { ROO_UPDATE_VERSION: options.version } : {}),
   }
   ;(options.spawner ?? spawnDetached)('/bin/bash', [scriptPath], env)
   return { logPath, resultPath }
