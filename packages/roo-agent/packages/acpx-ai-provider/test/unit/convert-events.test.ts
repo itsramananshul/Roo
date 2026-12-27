@@ -782,6 +782,23 @@ describe('tool_call — which report holds the result', () => {
     ).toBe(long)
   })
 
+  test('a failed MCP tool shows its text, not raw output JSON', () => {
+    expect(
+      outcome([
+        start({
+          rawInput: { kind: 'click', ref: 'e12' },
+          text: 'mcp__roo__act (in_progress): click',
+        }),
+        update({
+          title: 'mcp__roo__act',
+          status: 'failed',
+          rawOutput: [{ type: 'text', text: 'No element e12' }],
+          text: 'mcp__roo__act (failed): No element e12',
+        }),
+      ]),
+    ).toEqual({ result: 'No element e12', failed: true })
+  })
+
   test('a changed file is named when nothing else is reported', () => {
     expect(
       outcome([

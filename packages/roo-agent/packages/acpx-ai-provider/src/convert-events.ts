@@ -514,6 +514,28 @@ function stringifyValue(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 
+/** Raw output that is only text blocks (as MCP tools report) reads as text. */
+function rawOutputText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (Array.isArray(value) && value.length > 0) {
+    const texts: string[] = []
+    for (const block of value) {
+      if (
+        block &&
+        typeof block === 'object' &&
+        (block as { type?: unknown }).type === 'text' &&
+        typeof (block as { text?: unknown }).text === 'string'
+      ) {
+        texts.push((block as { text: string }).text)
+      } else {
+        return JSON.stringify(value)
+      }
+    }
+    return texts.join('\n')
+  }
+  return JSON.stringify(value)
+}
+
 /**
  * The tool's input: the agent's rawInput when it has one, otherwise the
  * event's detail. An update's detail summarises the output, not the input,
@@ -555,7 +577,7 @@ function toolResultText(event: ToolCallEvent): string | undefined {
   // metadata in rawOutput; prefer content only when it carries result text,
   // so placeholders like a diff path or link title do not hide rawOutput.
   if (contentResult && contentHasResult) return contentResult
-  if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
+  if (!isEmptyValue(event.rawOutput)) return rawOutputText(event.rawOutput)
   if (contentResult !== undefined) return contentResult
   if (event.rawOutput !== undefined && event.rawOutput !== null) return ''
 
