@@ -45,19 +45,21 @@ export function useMcpServers() {
   const [servers, setServers] = useState<McpServer[]>([])
 
   useEffect(() => {
-    const load = async () => {
-      const value = (await mcpServerStorage.getValue()) ?? []
-      const unique = dedupeMcpServers(value)
-      if (unique.length !== value.length) {
-        await mcpServerStorage.setValue(unique)
-      }
-      setServers(unique)
-    }
-    void load()
+    let active = true
+    let changed = false
     const unwatch = mcpServerStorage.watch((newValue) => {
+      changed = true
       setServers(dedupeMcpServers(newValue ?? []))
     })
-    return unwatch
+    const load = async () => {
+      const value = (await mcpServerStorage.getValue()) ?? []
+      if (active && !changed) setServers(dedupeMcpServers(value))
+    }
+    void load()
+    return () => {
+      active = false
+      unwatch()
+    }
   }, [])
 
   const addServer = async (server: McpServer) => {
