@@ -1,4 +1,4 @@
-import { type FC, useState } from 'react'
+import { type FC, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import PandaFace from '@/assets/roo_panda_face.png'
@@ -80,11 +80,13 @@ export const AgentCommandHome: FC = () => {
   // A new chat starts in the mode picked last, here or in any other chat.
   const { preference, load, pick } = useAccessModePreference()
   const sendBlocked = sendAttemptBlocked && noTarget
+  const sendingRef = useRef(false)
 
   /** False when the send did not go anywhere: the composer keeps the draft. */
   const handleSend = async (
     input: ConversationInputSendInput,
   ): Promise<boolean> => {
+    if (sendingRef.current) return false
     if (!selectedProvider) {
       // Answer the send rather than dropping it. This used to return silently,
       // which was invisible only because a provider was always present.
@@ -97,6 +99,7 @@ export const AgentCommandHome: FC = () => {
       llmRoutingMode,
     })
     if (!target) return false
+    sendingRef.current = true
     try {
       await dispatchSend(target, input)
       return true
@@ -107,6 +110,8 @@ export const AgentCommandHome: FC = () => {
       })
       logError(error, { operation: 'send-from-home' })
       return false
+    } finally {
+      sendingRef.current = false
     }
   }
 
