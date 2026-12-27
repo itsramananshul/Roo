@@ -113,7 +113,7 @@ export function createRecallToolFactory(
           }
           since = parsed
         }
-        if (args.site?.trim()) {
+        if (args.site !== undefined) {
           const normalized = normalizeDomainEntry(args.site)
           if (!normalized || !toUrlHost(normalized)) {
             return errorResult(
