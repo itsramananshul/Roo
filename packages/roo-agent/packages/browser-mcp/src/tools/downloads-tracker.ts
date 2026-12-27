@@ -90,6 +90,8 @@ export interface DownloadRecord {
   mayKeep?: boolean
   /** Roo asked for it to be canceled; Chromium reports that as `canceled` too. */
   canceledByRoo?: boolean
+  /** Roo canceled it for a read's hidden tab; agents are not shown these. */
+  hiddenRead?: boolean
   finishedAt?: number
   /**
    * The agent this file belongs to: it surely started the download, and the
@@ -418,6 +420,16 @@ export class DownloadTracker {
     await this.browser.cancelDownload({ guid })
   }
 
+  /** Cancels a download started by a read's hidden tab, unlisted for agents. */
+  async cancelHidden(guid: string): Promise<void> {
+    const record = this.records.get(guid)
+    if (record) {
+      record.canceledByRoo = true
+      record.hiddenRead = true
+    }
+    await this.browser.cancelDownload({ guid })
+  }
+
   /** Calls `listener` for every download, whoever started it, as it begins. */
   onStart(listener: (record: DownloadRecord) => void): void {
     this.startListeners.add(listener)
@@ -607,7 +619,10 @@ export class DownloadTracker {
   /** Newest first. */
   list(accept?: DownloadFilter): DownloadRecord[] {
     return [...this.records.values()]
-      .filter((record) => !record.restored && (!accept || accept(record)))
+      .filter(
+        (record) =>
+          !record.restored && !record.hiddenRead && (!accept || accept(record)),
+      )
       .sort((a, b) => b.seq - a.seq)
   }
 
@@ -660,7 +675,13 @@ export class DownloadTracker {
         else resolve(value)
       }
       const onRecord = (record: DownloadRecord) => {
-        if (record.seq >= cursor && (!accept || accept(record))) done(record)
+        if (
+          !record.hiddenRead &&
+          record.seq >= cursor &&
+          (!accept || accept(record))
+        ) {
+          done(record)
+        }
       }
       const onAbort = () => done(null, abortReason(signal))
       const timer =

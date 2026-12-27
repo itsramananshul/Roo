@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { downloadsOf } from './downloads-tracker'
 import { watchTabDownloads } from './tab-downloads'
 
 type Handler = (event: Record<string, unknown>) => void
@@ -215,6 +216,32 @@ describe('watchTabDownloads', () => {
     await settle()
     await stopping
     expect(browser.canceled).toEqual([])
+  })
+
+  it('does not list the hidden tab download it canceled, but lists other downloads', async () => {
+    const browser = fakeSession({
+      info: (pageId) =>
+        pageId === 7 ? { pageId: 7, tabId: 70, targetId: 'hidden' } : undefined,
+    })
+    const stop = await watchTabDownloads(browser.session, 7)
+    browser.fire('downloadWillBegin', {
+      guid: 'hidden-read',
+      frameId: 'hidden',
+      url: 'https://private.example/attachment.pdf',
+    })
+    browser.fire('downloadWillBegin', {
+      guid: 'user-tab',
+      frameId: 'user-tab',
+      url: 'https://example.example/file.bin',
+    })
+    await settle()
+    expect(browser.canceled).toEqual(['hidden-read'])
+    expect(
+      downloadsOf(browser.session)
+        ?.list()
+        .map((r) => r.guid),
+    ).toEqual(['user-tab'])
+    await stop()
   })
 
   it('keeps two reads apart and removes its listener when stopped', async () => {

@@ -106,7 +106,7 @@ export async function watchTabDownloads(
   }
 
   const cancel = (guid: string) => {
-    if (downloads) void downloads.cancel(guid).catch(() => {})
+    if (downloads) void downloads.cancelHidden(guid).catch(() => {})
     else void browser.cancelDownload({ guid }).catch(() => {})
   }
 
