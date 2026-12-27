@@ -1,3 +1,4 @@
+import { unwrapToolRunCall } from '@roo/shared/mcp/agent-tool-call'
 import type { DynamicToolUIPart, ToolUIPart, UIMessage } from 'ai'
 import { partsOf } from '@/modules/chat/message-parts'
 import { failedOutputText } from '@/modules/chat/tool-failure'
@@ -23,11 +24,11 @@ function truncateText(value: string): string {
 }
 
 function getToolName(part: ToolLikePart): string {
-  if (part.type === 'dynamic-tool') {
-    return part.toolName
-  }
-
-  return part.type.replace('tool-', '')
+  const name =
+    part.type === 'dynamic-tool'
+      ? part.toolName
+      : part.type.replace('tool-', '')
+  return unwrapToolRunCall(name, part.input).name
 }
 
 function isToolPart(part: UIMessage['parts'][number]): part is ToolLikePart {

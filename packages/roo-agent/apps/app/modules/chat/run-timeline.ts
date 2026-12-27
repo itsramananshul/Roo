@@ -1,4 +1,5 @@
 import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
+import { unwrapToolRunCall } from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { messagePlainText } from './conversation-branch'
@@ -355,19 +356,20 @@ export function buildRunTimeline(
     for (const part of mergeDuplicateToolParts(partsOf(message))) {
       if (!isToolPart(part)) continue
       const tool = part as unknown as ToolLikePart
-      const toolName = toolNameOf(tool)
+      const { input: rawInput, output } = readToolCall(tool)
+      const call = unwrapToolRunCall(toolNameOf(tool), rawInput)
+      const toolName = call.name
       if (HIDDEN_TOOLS.has(toolName)) continue
       if (!current) {
         current = { promptText: '', entries: [] }
         turns.push(current)
       }
       const step = stepById.get(tool.toolCallId)
-      const { input, output } = readToolCall(tool)
       const liveImages = extractToolImages(output)
       current.entries.push({
         toolCallId: tool.toolCallId,
         toolName,
-        argsSummary: summarizeToolArgs(input),
+        argsSummary: summarizeToolArgs(call.input),
         ...outcomeOf(tool, output, step),
         startedAt: step?.startedAt,
         durationMs: durationOf(step),

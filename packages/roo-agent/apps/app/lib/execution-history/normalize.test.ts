@@ -55,6 +55,44 @@ describe('normalizeExecutionSteps', () => {
     })
   })
 
+  it('filters a nudge run through tool_run from the execution history', () => {
+    const normalized = normalizeExecutionSteps({
+      assistantMessage: createAssistantMessage([
+        asMessagePart({
+          type: 'tool-tool_run',
+          toolCallId: 'run-1',
+          state: 'output-available',
+          input: {
+            name: 'suggest_schedule',
+            input: {
+              query: 'check mail daily',
+              suggestedName: 'Morning mail',
+              scheduleType: 'daily',
+            },
+          },
+          output: {
+            content: [
+              {
+                type: 'text',
+                text: JSON.stringify({
+                  type: 'schedule_suggestion',
+                  query: 'check mail daily',
+                  suggestedName: 'Morning mail',
+                  scheduleType: 'daily',
+                }),
+              },
+            ],
+            isError: false,
+          },
+        }),
+      ]),
+      nowIso: '2026-03-26T10:00:00.000Z',
+    })
+
+    expect(normalized.actionCount).toBe(0)
+    expect(normalized.steps).toEqual([])
+  })
+
   it('preserves the original start time when a tool step reaches a terminal state', () => {
     const initialTimestamp = '2026-03-26T10:00:00.000Z'
     const completedTimestamp = '2026-03-26T10:00:04.000Z'

@@ -67,6 +67,49 @@ describe('getMessageSegments', () => {
     expect(workingHost(batch.tools)).toBe('shop.example')
   })
 
+  test('shows a nudge run through tool_run as its card', () => {
+    const payload = {
+      type: 'schedule_suggestion' as const,
+      query: 'check mail daily',
+      suggestedName: 'Morning mail',
+      scheduleType: 'daily',
+      scheduleTime: '09:00',
+    }
+    const message = {
+      id: 'message-1',
+      role: 'assistant',
+      parts: [
+        {
+          type: 'tool-tool_run',
+          toolCallId: 'run-1',
+          state: 'output-available',
+          input: {
+            name: 'suggest_schedule',
+            input: {
+              query: payload.query,
+              suggestedName: payload.suggestedName,
+              scheduleType: payload.scheduleType,
+              scheduleTime: payload.scheduleTime,
+            },
+          },
+          output: {
+            content: [{ type: 'text', text: JSON.stringify(payload) }],
+            isError: false,
+          },
+        },
+      ],
+    } as unknown as UIMessage
+
+    expect(getMessageSegments(message, true, false)).toEqual([
+      {
+        type: 'nudge',
+        key: 'message-1-nudge-run-1',
+        nudgeType: 'schedule_suggestion',
+        data: payload,
+      },
+    ])
+  })
+
   test('shows a message of an older version, without parts, as empty', () => {
     const message = { id: 'old', role: 'assistant' } as unknown as UIMessage
     expect(getMessageSegments(message, true, false)).toEqual([])
