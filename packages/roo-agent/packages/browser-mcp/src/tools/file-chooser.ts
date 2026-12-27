@@ -274,7 +274,25 @@ async function sessionOf(
   if (request.frameSession === undefined) {
     return (await session.pages.getSession(request.pageId)).session
   }
-  return await session.observe(request.pageId).frameSession(request.frameId)
+  const frameSession = await session
+    .observe(request.pageId)
+    .frameSessionById(request.frameSession)
+  if (!frameSession) {
+    throw new Error(
+      'file_chooser: the frame that opened this chooser has moved on. Take a new snapshot, then open it again.',
+    )
+  }
+  return frameSession
+}
+
+function isDetachedSessionError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error)
+  return (
+    message.includes('No session with given id') ||
+    message.includes('Session with given id not found') ||
+    message.includes('No target with given id') ||
+    message.includes('Target closed')
+  )
 }
 
 /** Turns native-picker interception on or off for one page and its frames. */
@@ -286,16 +304,32 @@ export async function setIntercept(
 ): Promise<void> {
   const { session: pageSession } = await session.pages.getSession(pageId)
   const observer = session.observe(pageId)
-  const frameSessions = observer
-    .ownFrameIds()
-    .map((frameId) => observer.ownFrameSession(frameId))
-    .filter((each): each is ProtocolApi => each !== undefined)
-  await Promise.all(
-    [pageSession, ...frameSessions].map((each) =>
-      each.Page.setInterceptFileChooserDialog({ enabled }),
-    ),
-  )
+  // Record the intent first so PageUiTracker arms (or leaves alone) a frame
+  // that attaches while these commands are on their way.
   tracker.setChooserArmed(pageId, enabled)
+  const ownSessions = async () => {
+    const frameIds = await observer.ownFrameIds()
+    return frameIds
+      .map((frameId) => observer.ownFrameSession(frameId))
+      .filter((each): each is ProtocolApi => each !== undefined)
+  }
+  const apply = (targets: ProtocolApi[], on: boolean) =>
+    Promise.allSettled(
+      targets.map((each) =>
+        each.Page.setInterceptFileChooserDialog({ enabled: on }),
+      ),
+    )
+  const results = await apply([pageSession, ...(await ownSessions())], enabled)
+  const failed = results.find(
+    (result): result is PromiseRejectedResult =>
+      result.status === 'rejected' && !isDetachedSessionError(result.reason),
+  )
+  if (!failed) return
+  if (enabled) {
+    tracker.setChooserArmed(pageId, false)
+    await apply([pageSession, ...(await ownSessions())], false)
+  }
+  throw failed.reason
 }
 
 /** Mirrors a user closing the picker: the input fires `cancel`, files unchanged. */

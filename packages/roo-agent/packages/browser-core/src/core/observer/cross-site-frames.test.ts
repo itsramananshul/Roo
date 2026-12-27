@@ -129,6 +129,57 @@ describe('frames from another site', () => {
     await expect(observer.resolveRef(ref)).rejects.toThrow(/Stale ref/)
   })
 
+  test('a cross-site frame stays listed after its old session detaches', async () => {
+    const handlers: Record<string, (params: unknown, parent?: string) => void> =
+      {}
+    const rootHandlers: Record<string, (params: unknown) => void> = {}
+    const session = new Proxy(
+      {},
+      {
+        get: () =>
+          new Proxy(
+            {},
+            {
+              get: () => async () => ({}),
+            },
+          ),
+      },
+    ) as ProtocolApi
+    const registry = new FrameRegistry({
+      Target: {
+        on: (event: string, handler: (params: unknown) => void) => {
+          rootHandlers[event] = handler
+        },
+      },
+      session: () => session,
+      onSessionEvent: (
+        event: string,
+        handler: (params: unknown, parent?: string) => void,
+      ) => {
+        handlers[event] = handler
+      },
+    } as unknown as CdpConnection)
+    await registry.registerPage(session, 1, 'page')
+    const attach = handlers['Target.attachedToTarget']
+    attach?.(
+      {
+        sessionId: 'old',
+        targetInfo: { type: 'iframe', targetId: 'frame' },
+      },
+      'page',
+    )
+    attach?.(
+      {
+        sessionId: 'new',
+        targetInfo: { type: 'iframe', targetId: 'frame' },
+      },
+      'page',
+    )
+    rootHandlers.detachedFromTarget?.({ sessionId: 'old' })
+    expect(registry.ownFrameIds(1)).toEqual(['frame'])
+    expect(registry.resolveFrameTarget(1, 'frame').frameSession).toBe('new')
+  })
+
   test('a ref is stale once the frame shows another page', async () => {
     const { observer, frame } = await pageWithCrossSiteFrame()
     const ref = refOf((await observer.snapshot()).text, 'No thanks')

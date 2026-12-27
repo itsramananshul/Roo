@@ -1,5 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import type { FrameId } from '../connection'
+import type { FrameId, SessionId } from '../connection'
 import type { PageManager } from '../pages'
 import { diffSnapshotObservations, type SnapshotDiff } from '../snapshot/diff'
 import { type DocumentId, type RefEntry, RefMap } from '../snapshot/refs'
@@ -140,6 +140,11 @@ export class Observer {
   /** Frame ids of this page's frames that run in their own process. */
   ownFrameIds(): FrameId[] {
     return this.frames.ownFrameIds(this.pageId)
+  }
+
+  /** Session with this id when it is currently attached to this page. */
+  frameSessionById(sessionId: SessionId): ProtocolApi | undefined {
+    return this.frames.sessionOfPage(this.pageId, sessionId)
   }
 
   private async capture(): Promise<CaptureResult> {
