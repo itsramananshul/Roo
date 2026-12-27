@@ -597,6 +597,38 @@ describe('conversation search scoring', () => {
     expect(hits.map((hit) => hit.messageId)).toEqual(['m1', 'm3', 'm2'])
   })
 
+  test('does not search Roo internal notes but does search their stored request', () => {
+    const note = (id: string, text: string, metadata: object): UIMessage => ({
+      id,
+      role: 'user',
+      parts: [{ type: 'text', text }],
+      metadata,
+    })
+    const messages = [
+      user('u1', 'hello'),
+      note('r1', '[Roo restarted while you were working: purchase book it]', {
+        runResumed: true,
+      }),
+      note(
+        'r2',
+        '[Roo restarted while you were working: book a table at Noma]',
+        { runResumed: true, request: 'book a table at Noma' },
+      ),
+      note('t1', 'Continue the interrupted task', { turnContinued: true }),
+    ]
+    const search = (query: string) =>
+      searchConversationMessages(
+        [{ id: 'c1', updatedAt: 1, lastMessagedAt: 1, messages }],
+        query,
+        10,
+      )
+
+    expect(search('purchase')).toEqual([])
+    expect(search('interrupted')).toEqual([])
+    expect(search('continued')).toEqual([])
+    expect(search('noma').map((hit) => hit.messageId)).toEqual(['r2'])
+  })
+
   test('cuts a snippet around the match with highlight ranges', () => {
     const filler = 'lorem ipsum dolor sit amet '.repeat(20)
     const [hit] = searchConversationMessages(

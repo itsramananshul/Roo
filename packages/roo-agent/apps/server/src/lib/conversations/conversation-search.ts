@@ -133,6 +133,32 @@ export function extractMessageText(message: UIMessage): string {
     .trim()
 }
 
+const SERVER_NOTE_FLAGS = [
+  'runResumed',
+  'turnContinued',
+  'accessModeChanged',
+  'goalContinued',
+] as const
+
+/**
+ * What the user actually said, or '' for a note the server wrote itself.
+ * A resume note can carry the user's unmatched request in its metadata.
+ */
+function searchableMessageText(message: UIMessage): string {
+  const metadata = message.metadata as Record<string, unknown> | undefined
+  if (
+    message.role === 'user' &&
+    metadata &&
+    SERVER_NOTE_FLAGS.some((flag) => metadata[flag] === true)
+  ) {
+    const request = metadata.request
+    return typeof request === 'string'
+      ? request.replace(/\s+/g, ' ').trim()
+      : ''
+  }
+  return extractMessageText(message)
+}
+
 /**
  * Scores every message of every candidate and returns the best hits.
  *
@@ -163,7 +189,7 @@ export function searchConversationMessages(
     const perConversation: ConversationSearchHit[] = []
     for (const message of conversation.messages) {
       if (message.role === 'system') continue
-      const text = extractMessageText(message)
+      const text = searchableMessageText(message)
       if (!text) continue
       const score = scoreText(
         text,
