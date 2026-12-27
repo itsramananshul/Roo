@@ -65,7 +65,7 @@ const DATA_REQUEST_TYPES = new Set(['Fetch', 'XHR', 'Document', 'Script'])
 
 const DESCRIPTION = `Extract structured data from a page deterministically and save it as a file (json, csv or xlsx), returning a preview inline plus the file path.
 Modes:
-- tables: every <table> and ARIA grid/table as header + rows (colspan/rowspan expanded).
+- tables: every <table> and ARIA grid/table as header + rows (colspan/rowspan expanded), up to ${MAX_TABLES} per call; the result says when more were found.
 - records: itemSelector (CSS) picks the repeated items; fields maps column name -> {selector (CSS, relative to the item; omit or "." for the item itself), attr ("text" default, "html", "href", "src", or any attribute)}.
 - auto: detects the dominant repeated item structure (product cards, search results, list rows) and returns records; the result includes the detected itemSelector and fields so you can refine them with mode="records".
 Cells longer than ${MAX_CELL_CHARS} characters (including links) are cut and end with "…"; the result says when this happens.
@@ -230,6 +230,12 @@ export const extract = defineTool({
         `Some cells were cut to ${MAX_CELL_CHARS} characters; they end with "…".`,
       )
     }
+    if (result.omittedTables) {
+      const total = result.datasets.length + result.omittedTables
+      lines.push(
+        `The page has ${total} tables/ARIA grids; only the first ${result.datasets.length} were extracted and ${result.omittedTables} were left out.`,
+      )
+    }
     if (scrolled) {
       lines.push(`Scrolled ${scrolled.passes} pass(es) first.`)
       if (scrolled.collected) {
@@ -252,6 +258,7 @@ export const extract = defineTool({
         source: dataset.source,
         ...(dataset.fields && { fields: dataset.fields }),
       })),
+      ...(result.omittedTables && { omittedTables: result.omittedTables }),
     })
   },
 })
