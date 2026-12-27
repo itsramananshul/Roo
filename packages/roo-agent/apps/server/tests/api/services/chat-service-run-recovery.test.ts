@@ -880,16 +880,95 @@ describe('ChatService resume after restart', () => {
   })
 })
 
-describe('ChatService resume race', () => {
-  it('does not resume a run after its chat was answered or deleted meanwhile', async () => {
-    const conversationIdA = crypto.randomUUID()
-    const conversationIdB = crypto.randomUUID()
+describe('ChatService resume in parallel', () => {
+  it('resumes another interrupted chat while one agent is slow to start', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const slow = crypto.randomUUID()
+    const fast = crypto.randomUUID()
     const runStates = createRunStates([
-      interruptedRecord(conversationIdA, {
-        userRequest: 'buy the first thing',
+      interruptedRecord(slow, {
+        mode: 'acp',
+        userRequest: 'refactor the parser',
+        request: {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId: slow,
+          message: 'refactor the parser',
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          memoryEnabled: false,
+        },
+      }),
+      interruptedRecord(fast, {
+        userRequest: 'sort my mail',
         progress: { saved: true, tabs: [] },
       }),
-      interruptedRecord(conversationIdB, {
+    ])
+    const conversationStore = createConversationStore(
+      new Map([
+        [
+          fast,
+          {
+            targetType: 'browseros',
+            messages: [
+              {
+                id: 'fast-user',
+                role: 'user',
+                parts: [{ type: 'text', text: 'sort my mail' }],
+              },
+            ],
+          },
+        ],
+      ]),
+    )
+    let releaseSlow!: () => void
+    const slowGate = new Promise<void>((resolve) => {
+      releaseSlow = resolve
+    })
+    let slowStarted!: () => void
+    const slowWaiting = new Promise<void>((resolve) => {
+      slowStarted = resolve
+    })
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+      acpRuntime: {
+        stream: async () => {
+          slowStarted()
+          await slowGate
+          throw new Error('the agent start gave up')
+        },
+        warm: async () => {},
+        close: async () => true,
+        endAfterStop: () => {},
+      },
+    })
+    const recovering = service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    await slowWaiting
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    try {
+      expect(service.runningConversationIds()).toContain(fast)
+      expect(await service.isAwaitingResume(fast)).toBe(false)
+      const snapshot = await service.getRunSnapshot(fast)
+      expect(snapshot?.status).toBe('running')
+      expect(JSON.stringify(snapshot?.messages)).toContain('sort my mail')
+    } finally {
+      await service.stop(fast).catch(() => false)
+      releaseSlow()
+      await recovering.catch(() => undefined)
+    }
+  })
+})
+
+describe('ChatService resume race', () => {
+  it('does not resume a run after its chat was answered meanwhile', async () => {
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
         userRequest: 'buy the second thing',
         progress: { saved: true, tabs: [] },
       }),
@@ -897,20 +976,7 @@ describe('ChatService resume race', () => {
     const conversationStore = createConversationStore(
       new Map([
         [
-          conversationIdA,
-          {
-            targetType: 'browseros',
-            messages: [
-              {
-                id: 'a-user',
-                role: 'user',
-                parts: [{ type: 'text', text: 'buy the first thing' }],
-              },
-            ],
-          },
-        ],
-        [
-          conversationIdB,
+          conversationId,
           {
             targetType: 'browseros',
             messages: [
@@ -924,23 +990,19 @@ describe('ChatService resume race', () => {
         ],
       ]),
     )
-    let releaseA!: () => void
-    const aHydrated = new Promise<void>((resolve) => {
-      releaseA = resolve
+    let release!: () => void
+    const hydrated = new Promise<void>((resolve) => {
+      release = resolve
     })
-    let aSeen!: () => void
-    const waitForA = new Promise<void>((resolve) => {
-      aSeen = resolve
+    let seen!: () => void
+    const waitForHydrate = new Promise<void>((resolve) => {
+      seen = resolve
     })
     const hydrate = async (stored: Record<string, unknown>) => {
-      if (stored.conversationId === conversationIdA) {
-        aSeen()
-        await aHydrated
-      }
+      seen()
+      await hydrated
       return { ok: true as const, request: stored as never }
     }
-
-    // (a) The user answers in the second chat while the first is resuming.
     agentStreamCalls.length = 0
     agentToReturn = createFakeAgent()
     const service = createService({
@@ -948,9 +1010,9 @@ describe('ChatService resume race', () => {
       conversationStore,
     })
     const recovering = service.resumeInterruptedRuns(hydrate)
-    await waitForA
+    await waitForHydrate
     const answer = await service.processMessage(
-      nativeRequest(conversationIdB, 'never mind, do not buy it') as never,
+      nativeRequest(conversationId, 'never mind, do not buy it') as never,
       new AbortController().signal,
     )
     await answer.body?.cancel()
@@ -958,97 +1020,77 @@ describe('ChatService resume race', () => {
     if (!answered) throw new Error('the answer did not start')
     await finishTurn(answered, 'Not buying it.')
     await waitFor(
-      () => !runStates.rows.has(conversationIdB),
+      () => !runStates.rows.has(conversationId),
       'the answered run to settle',
     )
-    releaseA()
+    release()
     const result = await recovering
-    expect(result.resumed).toEqual([conversationIdA])
-    // The old request of B is never handed to the agent again.
-    const resumedCalls = agentStreamCalls.filter((call) =>
-      JSON.stringify(call.uiMessages).includes('Roo restarted'),
-    )
-    expect(resumedCalls).toHaveLength(1)
-    expect(JSON.stringify(resumedCalls[0]?.uiMessages)).toContain(
-      'buy the first thing',
-    )
-    expect(JSON.stringify(resumedCalls[0]?.uiMessages)).not.toContain(
-      'buy the second thing',
-    )
-    const callA = resumedCalls[0]
-    if (callA) await finishTurn(callA, 'Bought it.')
-    await waitFor(
-      () => !runStates.rows.has(conversationIdA),
-      'the resumed run to settle',
-    )
+    expect(result.resumed).toEqual([])
+    // The old request is never handed to the agent again.
+    expect(
+      agentStreamCalls.some((call) =>
+        JSON.stringify(call.uiMessages).includes('Roo restarted'),
+      ),
+    ).toBe(false)
+    expect(
+      conversationStore.saves.some((save) =>
+        JSON.stringify(save.messages).includes('Roo restarted'),
+      ),
+    ).toBe(false)
+  })
 
-    // (b) The user deletes the second chat while the first is resuming.
-    const deleteA = crypto.randomUUID()
-    const deleteB = crypto.randomUUID()
-    const deleteStates = createRunStates([
-      interruptedRecord(deleteA, {
-        userRequest: 'buy the first thing',
-        progress: { saved: true, tabs: [] },
-      }),
-      interruptedRecord(deleteB, {
+  it('does not resume a run after its chat was deleted meanwhile', async () => {
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
         userRequest: 'buy the second thing',
         progress: { saved: true, tabs: [] },
       }),
     ])
-    const deleteStore = createConversationStore(
-      new Map(
-        [deleteA, deleteB].map((id) => [
-          id,
+    const conversationStore = createConversationStore(
+      new Map([
+        [
+          conversationId,
           {
             targetType: 'browseros',
             messages: [
               {
-                id: `${id}-user`,
-                role: 'user' as const,
-                parts: [{ type: 'text' as const, text: 'buy it' }],
+                id: 'b-user',
+                role: 'user',
+                parts: [{ type: 'text', text: 'buy the second thing' }],
               },
             ],
           },
-        ]),
-      ),
+        ],
+      ]),
     )
-    let releaseDeleteA!: () => void
-    const deleteAHydrated = new Promise<void>((resolve) => {
-      releaseDeleteA = resolve
+    let release!: () => void
+    const hydrated = new Promise<void>((resolve) => {
+      release = resolve
     })
-    let deleteASeen!: () => void
-    const waitForDeleteA = new Promise<void>((resolve) => {
-      deleteASeen = resolve
+    let seen!: () => void
+    const waitForHydrate = new Promise<void>((resolve) => {
+      seen = resolve
     })
-    const deleteHydrate = async (stored: Record<string, unknown>) => {
-      if (stored.conversationId === deleteA) {
-        deleteASeen()
-        await deleteAHydrated
-      }
+    const hydrate = async (stored: Record<string, unknown>) => {
+      seen()
+      await hydrated
       return { ok: true as const, request: stored as never }
     }
     agentStreamCalls.length = 0
-    const service2 = createService({
-      runStates: deleteStates.store,
-      conversationStore: deleteStore,
+    agentToReturn = createFakeAgent()
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
     })
-    const recovering2 = service2.resumeInterruptedRuns(deleteHydrate)
-    await waitForDeleteA
-    await service2.deleteSession(deleteB)
-    releaseDeleteA()
-    const result2 = await recovering2
-    expect(result2.resumed).toEqual([deleteA])
-    expect(
-      agentStreamCalls.some((call) =>
-        JSON.stringify(call.uiMessages).includes('buy the second thing'),
-      ),
-    ).toBe(false)
-    const callDeleteA = agentStreamCalls[0]
-    if (callDeleteA) await finishTurn(callDeleteA, 'Bought it.')
-    await waitFor(
-      () => !deleteStates.rows.has(deleteA),
-      'the resumed run to settle',
-    )
+    const recovering = service.resumeInterruptedRuns(hydrate)
+    await waitForHydrate
+    await service.deleteSession(conversationId)
+    release()
+    const result = await recovering
+    expect(result.resumed).toEqual([])
+    expect(agentStreamCalls).toEqual([])
+    expect(conversationStore.saves).toEqual([])
   })
 })
 
