@@ -109,6 +109,7 @@ describe('readPageText in the browser', () => {
       page?: Record<string, unknown>
       session?: Record<string, unknown>
       beforeEvaluate?: () => void
+      document?: Record<string, unknown>
     } = {},
   ) {
     const closed: number[] = []
@@ -149,7 +150,7 @@ describe('readPageText in the browser', () => {
                       'performance',
                       `return ${expression}`,
                     )(
-                      {
+                      options.document ?? {
                         body: {
                           innerText: typeof text === 'string' ? text : text(),
                         },
@@ -239,6 +240,54 @@ describe('readPageText in the browser', () => {
     expect(result).toEqual({ text: 'name,price\nA,10', source: 'browser' })
     expect(behaviors).toEqual(['deny'])
     expect(closed).toEqual([7])
+  })
+
+  it('reads text inside open shadow roots, with and without a selector', async () => {
+    const shadowDocument = (price: string) => {
+      const span = {
+        nodeType: 1,
+        tagName: 'SPAN',
+        innerText: `Price ${price}`,
+        childNodes: [{ nodeType: 3, textContent: `Price ${price}` }],
+        querySelectorAll: () => [],
+      }
+      const shadowRoot = {
+        childNodes: [span],
+        querySelectorAll: (selector: string) =>
+          selector === '#price' ? [span] : [],
+      }
+      const host = {
+        nodeType: 1,
+        tagName: 'PRICE-BOX',
+        shadowRoot,
+        querySelectorAll: () => [],
+      }
+      return {
+        body: { innerText: '' },
+        querySelectorAll: (selector: string) =>
+          selector === '*' ? [host] : [],
+      }
+    }
+    const whole = browserShowing('https://example.com/', '', 200, {
+      document: shadowDocument('10'),
+    })
+    const wholeResult = await readPageText({
+      url: 'https://example.com',
+      browserSession: whole.session,
+      sleep,
+    })
+    expect(normalizeText(wholeResult.text)).toBe('Price 10')
+
+    const part = browserShowing('https://example.com/', '', 200, {
+      document: shadowDocument('99'),
+    })
+    const partResult = await readPageText({
+      url: 'https://example.com',
+      selector: '#price',
+      browserSession: part.session,
+      sleep,
+    })
+    expect(normalizeText(partResult.text)).toBe('Price 99')
   })
 
   it('closes a message box on the page so its text can be read', async () => {
