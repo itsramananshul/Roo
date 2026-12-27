@@ -28,6 +28,7 @@ import {
   dbBrowsingMemoryStore,
   MAX_SEARCH_LIMIT,
 } from './browsing-store'
+import { normalizeDomainEntry, toUrlHost } from './exclusions'
 
 const DEFAULT_RECALL_LIMIT = 8
 const UNIT_MS: Record<string, number> = {
@@ -111,6 +112,14 @@ export function createRecallToolFactory(
             )
           }
           since = parsed
+        }
+        if (args.site?.trim()) {
+          const normalized = normalizeDomainEntry(args.site)
+          if (!normalized || !toUrlHost(normalized)) {
+            return errorResult(
+              `Could not read site "${args.site}". Use a site name like nytimes.com.`,
+            )
+          }
         }
         const settings = await store.getSettings()
         const hits = await store.search({

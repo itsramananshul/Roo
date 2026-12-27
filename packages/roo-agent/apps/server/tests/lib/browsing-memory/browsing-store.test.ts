@@ -202,6 +202,24 @@ describe('browsing memory search', () => {
     expect(hits.map((hit) => hit.title)).toEqual(['Second', 'First'])
   })
 
+  it('matches no pages when the site filter cannot be read', async () => {
+    useTempDb()
+    await page('https://c.example/1', 'Templates', 'templates language nothing')
+    await page('https://z.example/2', 'Other', 'templates language nothing')
+    for (const site of ['C example', 'https://']) {
+      expect(
+        await store.search({ query: 'templates', site, now: NOW }),
+      ).toEqual([])
+    }
+    expect(
+      await store.search({
+        query: 'templates',
+        site: 'unknown.example',
+        now: NOW,
+      }),
+    ).toEqual([])
+  })
+
   it('does not list recent pages for queries with no usable word', async () => {
     useTempDb()
     await page('https://new.example/', 'Unrelated newest', 'C++ templates')

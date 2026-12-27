@@ -159,6 +159,29 @@ describe('/browsing-memory routes', () => {
     },
   )
 
+  it('refuses an unreadable site filter instead of searching every site', async () => {
+    useTempDb()
+    await store.upsertPage({
+      url: 'https://c.example/1',
+      host: 'c.example',
+      title: 'Templates',
+      content: 'templates language nothing',
+      visitedAt: Date.now(),
+    })
+    const app = createBrowsingMemoryRoutes()
+    const bad = await app.request(
+      `/search?q=templates&site=${encodeURIComponent('C example')}`,
+    )
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toEqual({ error: 'Not a site name' })
+
+    const unknown = await app.request(
+      '/search?q=templates&site=unknown.example',
+    )
+    expect(unknown.status).toBe(200)
+    expect((await unknown.json()).pages).toEqual([])
+  })
+
   it('reads the site from a long pasted address', async () => {
     useTempDb()
     const app = createBrowsingMemoryRoutes()
