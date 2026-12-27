@@ -40,6 +40,7 @@ import {
   saveDemonstration,
 } from '../../lib/action-cache/demonstration'
 import { logger } from '../../lib/logger'
+import { redactUrl } from '../../lib/playbooks/playbook-recorder'
 import {
   dbPlaybookStore,
   PlaybookConflictError,
@@ -169,7 +170,7 @@ export function createDemoRecordingRoutes(options: {
         return c.json(
           {
             recordingId: active.id,
-            startUrl: recording.startUrl,
+            startUrl: redactUrl(recording.startUrl),
             steps: publicSteps(recording.steps),
           },
           201,
@@ -191,7 +192,7 @@ export function createDemoRecordingRoutes(options: {
         recordingId: active.id,
         tabId: active.tabId,
         startedAt: active.startedAt,
-        startUrl: active.recording.startUrl,
+        startUrl: redactUrl(active.recording.startUrl),
         steps: publicSteps(active.recording.steps),
       })
     })
@@ -218,7 +219,7 @@ export function createDemoRecordingRoutes(options: {
         const stopped = await stopActive()
         return c.json({
           recordingId,
-          startUrl: stopped?.recording.startUrl ?? '',
+          startUrl: stopped ? redactUrl(stopped.recording.startUrl) : '',
           steps: publicSteps(stopped?.steps ?? []),
         })
       },

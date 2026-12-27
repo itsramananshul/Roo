@@ -118,6 +118,10 @@ export function useStopDemoRecording() {
       if (!response.ok) throw await serverError(response)
       return (await response.json()) as { startUrl: string; steps: DemoStep[] }
     },
+    onSuccess: () => {
+      if (!baseUrl) return
+      queryClient.setQueryData(DEMO_RECORDING_QUERY_KEYS.active(baseUrl), null)
+    },
     onSettled: () => {
       if (!baseUrl) return
       void queryClient.invalidateQueries({

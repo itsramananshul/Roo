@@ -86,7 +86,14 @@ export const RecordDemonstration: FC = () => {
   // running restores its card and Stop button.
   useEffect(() => {
     const running = active.data
-    if (phase.kind !== 'idle' || !running) return
+    if (
+      phase.kind !== 'idle' ||
+      !running ||
+      active.isFetching ||
+      !active.isFetchedAfterMount
+    ) {
+      return
+    }
     let cancelled = false
     let fallbackTitle = 'the tab'
     try {
@@ -117,7 +124,7 @@ export const RecordDemonstration: FC = () => {
     return () => {
       cancelled = true
     }
-  }, [active.data, phase.kind])
+  }, [active.data, active.isFetching, active.isFetchedAfterMount, phase.kind])
 
   const openPicker = async () => {
     try {
