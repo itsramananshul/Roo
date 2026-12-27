@@ -663,6 +663,61 @@ describe('crawl tool', () => {
     expect((result.structuredContent as Structured).stopReason).toBe('complete')
   })
 
+  it('keeps hash routes in start, item and detail addresses', async () => {
+    const detail = (id: number) =>
+      `<html><head><title>Product ${id}</title><meta name="description" content="Details of product ${id}"></head><body><h1>Product ${id}</h1></body></html>`
+    const site: FakeSite = {
+      'https://h.test/robots.txt': { status: 404, body: '' },
+      'https://h.test/#/shop': `<html><body><main id="results">${[1, 2, 3, 4]
+        .map(
+          (id) =>
+            `<div class="card product"><h3 class="title"><a href="#/product/${id}">Product ${id}</a></h3><span class="price">$${id}.00</span></div>`,
+        )
+        .join('')}</main></body></html>`,
+    }
+    for (let id = 1; id <= 4; id++)
+      site[`https://h.test/#/product/${id}`] = detail(id)
+    const browser = createFakeBrowser(site)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://h.test/#/shop',
+        mode: 'list+detail',
+        target: 'products: name, price, url, description',
+      },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured & {
+      startUrl: string
+      failures: Array<{ url: string; error: string }>
+    }
+    expect(data.startUrl).toBe('https://h.test/#/shop')
+    expect(data.items).toBe(4)
+    expect(data.failures).toEqual([])
+    const names = browser.visits.filter((url) => url.includes('#/'))
+    expect(names).toEqual([
+      'https://h.test/#/shop',
+      'https://h.test/#/product/1',
+      'https://h.test/#/product/2',
+      'https://h.test/#/product/3',
+      'https://h.test/#/product/4',
+    ])
+    const json = JSON.parse(
+      readFileSync(
+        data.paths.find((path) => path.endsWith('.json')) as string,
+        'utf-8',
+      ),
+    ) as Array<Record<string, string>>
+    expect(json.map((row) => row.url)).toEqual([
+      'https://h.test/#/product/1',
+      'https://h.test/#/product/2',
+      'https://h.test/#/product/3',
+      'https://h.test/#/product/4',
+    ])
+    expect(json[0]?.description).toBe('Details of product 1')
+    expect(json[0]?.source_page).toBe('https://h.test/#/shop')
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(

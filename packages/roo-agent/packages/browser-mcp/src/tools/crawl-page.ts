@@ -270,7 +270,7 @@ export function paginationInPage(spec: {
   const usable = (href: string | null) =>
     href !== null &&
     href !== '' &&
-    !href.startsWith('#') &&
+    (!href.startsWith('#') || /^#!?\//.test(href)) &&
     !/^javascript:/i.test(href)
   const disabled = (element: Element) =>
     element.getAttribute('aria-disabled') === 'true' ||
@@ -362,7 +362,13 @@ export function paginationInPage(spec: {
     for (const anchor of anchors) {
       if (!usable(anchor.getAttribute('href'))) continue
       const url = hrefOf(anchor)
-      if (url) links.add(url.split('#')[0])
+      if (url) {
+        let hash = ''
+        try {
+          hash = new URL(url).hash
+        } catch {}
+        links.add(/^#!?\//.test(hash) ? url : url.split('#')[0])
+      }
       if (links.size >= 2000) break
     }
     return [...links]
