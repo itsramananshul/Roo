@@ -270,4 +270,38 @@ describe('renderSnapshot', () => {
     })
     expect(out.text).toBe('- generic [ref=e1] [cursor=pointer]')
   })
+
+  test('shows numeric values of number fields, date parts and sliders', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '3', '4', '5'] }),
+      ax('2', 'spinbutton', {
+        name: name('Quantity'),
+        backendDOMNodeId: 301,
+        value: { type: 'number', value: 3 },
+      }),
+      ax('3', 'spinbutton', {
+        name: name('Day'),
+        backendDOMNodeId: 302,
+        value: { type: 'number', value: 7 },
+      }),
+      ax('4', 'slider', {
+        name: name('Volume'),
+        backendDOMNodeId: 303,
+        value: { type: 'number', value: 80 },
+      }),
+      ax('5', 'textbox', {
+        name: name('Note'),
+        backendDOMNodeId: 304,
+        value: { type: 'string', value: 'hi' },
+      }),
+    ]
+    expect(renderSnapshot(nodes, { refs: new RefMap() }).text).toBe(
+      [
+        '- spinbutton "Quantity" [ref=e1]: "3"',
+        '- spinbutton "Day" [ref=e2]: "7"',
+        '- slider "Volume" [ref=e3]: "80"',
+        '- textbox "Note" [ref=e4]: "hi"',
+      ].join('\n'),
+    )
+  })
 })

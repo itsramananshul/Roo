@@ -237,5 +237,8 @@ function formatStates(node: AXNode): string[] {
 }
 
 function strVal(value: AXNode['role']): string {
-  return typeof value?.value === 'string' ? value.value : ''
+  const raw = value?.value
+  if (typeof raw === 'string') return raw
+  if (typeof raw === 'number' || typeof raw === 'boolean') return String(raw)
+  return ''
 }

@@ -41,6 +41,7 @@ export const VALUE_ROLES: ReadonlySet<string> = new Set([
   'textarea',
   'combobox',
   'spinbutton',
+  'slider',
 ])
 
 export const IFRAME_ROLES: ReadonlySet<string> = new Set([
