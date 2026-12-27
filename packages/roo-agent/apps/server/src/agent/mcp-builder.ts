@@ -10,9 +10,12 @@ import {
   type McpTransportType,
 } from '../lib/mcp-transport-detect'
 import { createMcpFetch } from './mcp-fetch'
+import { resolveMcpToolNames } from './mcp-tool-names'
 
 export interface McpServerSpec {
   name: string
+  /** The app name shown to the user, used when tool names clash. */
+  appName?: string
   url: string
   transport: McpTransportType
   headers?: Record<string, string>
@@ -35,6 +38,8 @@ export interface McpServerSpecDeps {
 export interface McpClientBundle {
   clients: Array<{ close(): Promise<void> }>
   tools: ToolSet
+  /** Each connected server's own tools, before names are made unique. */
+  toolsByServer: Array<{ name: string; tools: ToolSet }>
   /** URLs of the optional servers that did not connect. */
   unavailable: string[]
 }
@@ -83,6 +88,7 @@ export async function buildMcpServerSpecs(
     for (let i = 0; i < servers.length; i++) {
       specs.push({
         name: `custom-${servers[i].name}`,
+        appName: servers[i].name,
         url: servers[i].url,
         transport: transports[i],
       })
@@ -204,7 +210,7 @@ export async function createMcpClients(
   specs: McpServerSpec[],
 ): Promise<McpClientBundle> {
   const clients: Array<{ close(): Promise<void> }> = []
-  let tools: ToolSet = {}
+  const toolsByServer: Array<{ name: string; tools: ToolSet }> = []
 
   if (specs.length > 0) {
     logger.debug('Creating MCP clients', {
@@ -237,11 +243,22 @@ export async function createMcpClients(
   const unavailable: string[] = []
   for (const [index, result] of results.entries()) {
     if (result) {
+      const spec = specs[index]
       clients.push(result.client)
-      tools = { ...tools, ...result.tools }
+      toolsByServer.push({
+        name: spec.appName ?? spec.name.replace(/^custom-/, ''),
+        tools: result.tools,
+      })
     } else {
       unavailable.push(specs[index].url)
     }
+  }
+  const resolved = resolveMcpToolNames(toolsByServer)
+  const tools = resolved.tools
+  if (resolved.renamed.length > 0) {
+    logger.debug('MCP tools renamed to avoid name collisions', {
+      renamed: resolved.renamed,
+    })
   }
   if (specs.length > 0) {
     logger.debug('MCP clients created', {
@@ -251,5 +268,5 @@ export async function createMcpClients(
     })
   }
 
-  return { clients, tools, unavailable }
+  return { clients, tools, toolsByServer, unavailable }
 }
