@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { VISIBLE_RECT_FN } from './screenshot-visible-rect'
+import {
+  VISIBLE_RECT_FN,
+  VISIBLE_RECT_WITH_POINT_FN,
+} from './screenshot-visible-rect'
 
 const PLAIN = {
   position: 'static',
@@ -106,5 +109,43 @@ describe('the visible part of an element', () => {
     expect(
       visibleRect([{ box: PAGE }, { box: [8, 50, 302, 132], border: 1 }], true),
     ).toEqual({ x: 9, y: 51, width: 300, height: 130 })
+  })
+
+  test('has a point on the first line of a wrapped inline element', () => {
+    const element = {
+      ownerDocument: {
+        documentElement: { style: PLAIN },
+        body: { style: PLAIN },
+        defaultView: {
+          getComputedStyle: (el: { style: typeof PLAIN }) => el.style,
+        },
+      },
+      parentElement: null,
+      style: PLAIN,
+      matches: () => false,
+      getRootNode: () => ({}),
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 100,
+        width: 282,
+        height: 36,
+        right: 292,
+        bottom: 136,
+      }),
+      getClientRects: () => [
+        { left: 10, top: 100, right: 150, bottom: 118 },
+        { left: 10, top: 118, right: 292, bottom: 136 },
+      ],
+    }
+    const rect = new Function(`return ${VISIBLE_RECT_WITH_POINT_FN}`)().call(
+      element,
+    )
+    expect(rect).toEqual({
+      x: 10,
+      y: 100,
+      width: 282,
+      height: 36,
+      point: { x: 80, y: 109 },
+    })
   })
 })

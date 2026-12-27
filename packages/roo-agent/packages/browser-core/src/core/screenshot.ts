@@ -19,7 +19,7 @@ import {
   removeAnnotationOverlay,
 } from './screenshot-overlay'
 import { runExclusiveScreenshotCapture } from './screenshot-queue'
-import { VISIBLE_RECT_FN } from './screenshot-visible-rect'
+import { VISIBLE_RECT_WITH_POINT_FN } from './screenshot-visible-rect'
 import type { RefEntry } from './snapshot/refs'
 
 export type ScreenshotFormat = 'png' | 'jpeg' | 'webp'
@@ -46,6 +46,8 @@ export interface ScreenshotAnnotation {
   role: string
   name?: string
   box: ScreenshotAnnotationBox
+  /** A point on the element, for clicks; box centre when absent. */
+  point?: { x: number; y: number }
 }
 
 export interface ScreenshotAnnotationSkip {
@@ -259,28 +261,28 @@ async function collectAnnotation(
 }> {
   try {
     const resolved = await observer.resolveRef(entry.ref)
-    const localRect = await readElementRect(
+    const local = await readElementRect(
       resolved.session,
       resolved.backendNodeId,
       objectGroup,
       objectSessions,
     )
-    if (!localRect) return {}
+    if (!local) return {}
 
-    let rect: Rect | undefined = localRect
+    let rect: Rect | undefined = local.rect
     if (entry.frameId !== undefined) {
       const projected = await projectFrameRect(
         pageSession,
         objectGroup,
         objectSessions,
         entry.frameId,
-        localRect,
+        local.rect,
         depthOf,
       )
       if (!projected.rect) {
         // Clipped out of its own frame: just not shown, not a skipped element.
         if (projected.placed) return {}
-        if (captureArea && !intersectRects(localRect, captureArea)) return {}
+        if (captureArea && !intersectRects(local.rect, captureArea)) return {}
         const depth = await depthOf(entry.frameId)
         const reason =
           depth === undefined
@@ -309,6 +311,8 @@ async function collectAnnotation(
         role: entry.role,
         ...(entry.name && { name: entry.name }),
         rect,
+        ...(entry.frameId === undefined &&
+          local.point && { point: local.point }),
       },
     }
   } catch {
@@ -351,7 +355,7 @@ async function projectFrameRect(
           width: rect.width,
           height: rect.height,
         },
-        shown,
+        shown.rect,
       ),
     }
   } catch {
@@ -366,7 +370,7 @@ async function readElementRect(
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
   inner = false,
-): Promise<Rect | undefined> {
+): Promise<{ rect: Rect; point?: { x: number; y: number } } | undefined> {
   const objectId = await resolveObjectId(
     session,
     backendNodeId,
@@ -376,14 +380,31 @@ async function readElementRect(
   if (!objectId) return undefined
 
   const result = await session.Runtime.callFunctionOn({
-    functionDeclaration: VISIBLE_RECT_FN,
+    functionDeclaration: VISIBLE_RECT_WITH_POINT_FN,
     objectId,
     arguments: [{ value: inner }],
     returnByValue: true,
   })
-  const rect = parseRect(result.result?.value)
+  const value = result.result?.value
+  const rect = parseRect(value)
   if (!rect || rect.width <= 0 || rect.height <= 0) return undefined
-  return rect
+  const point = parsePoint(isRecord(value) ? value.point : undefined)
+  return { rect, ...(point && { point }) }
+}
+
+function parsePoint(value: unknown): { x: number; y: number } | undefined {
+  if (!isRecord(value)) return undefined
+  const x = value.x
+  const y = value.y
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y)
+  ) {
+    return undefined
+  }
+  return { x, y }
 }
 
 async function readFrameContentOffset(

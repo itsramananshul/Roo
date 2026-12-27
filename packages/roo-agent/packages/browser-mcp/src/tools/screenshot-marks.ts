@@ -27,18 +27,24 @@ export function marksFromAnnotations(
   annotations: ScreenshotAnnotation[],
 ): PageMark[] {
   return annotations
-    .map((annotation) => ({
-      mark: annotation.number,
-      ref: annotation.ref,
-      role: annotation.role,
-      ...(annotation.name && { name: annotation.name }),
-      x: annotation.box.x,
-      y: annotation.box.y,
-      width: annotation.box.width,
-      height: annotation.box.height,
-      centerX: Math.round(annotation.box.x + annotation.box.width / 2),
-      centerY: Math.round(annotation.box.y + annotation.box.height / 2),
-    }))
+    .map((annotation) => {
+      const center = annotation.point ?? {
+        x: annotation.box.x + annotation.box.width / 2,
+        y: annotation.box.y + annotation.box.height / 2,
+      }
+      return {
+        mark: annotation.number,
+        ref: annotation.ref,
+        role: annotation.role,
+        ...(annotation.name && { name: annotation.name }),
+        x: annotation.box.x,
+        y: annotation.box.y,
+        width: annotation.box.width,
+        height: annotation.box.height,
+        centerX: Math.round(center.x),
+        centerY: Math.round(center.y),
+      }
+    })
     .sort((left, right) => left.mark - right.mark)
 }
 

@@ -13,6 +13,8 @@ export interface RawAnnotation {
   role: string
   name?: string
   rect: Rect
+  /** A point on the element for clicks, when its box centre is not on it. */
+  point?: { x: number; y: number }
 }
 
 export async function readViewportRect(session: ProtocolApi): Promise<Rect> {
@@ -59,6 +61,7 @@ export function projectAnnotations(
   role: string
   name?: string
   box: Rect
+  point?: { x: number; y: number }
 }> {
   return annotations.map((annotation) => ({
     ref: annotation.ref,
@@ -71,6 +74,12 @@ export function projectAnnotations(
       width: round(annotation.rect.width * scale),
       height: round(annotation.rect.height * scale),
     },
+    ...(annotation.point && {
+      point: {
+        x: round((annotation.point.x + (scroll?.x ?? 0)) * scale),
+        y: round((annotation.point.y + (scroll?.y ?? 0)) * scale),
+      },
+    }),
   }))
 }
 
@@ -83,7 +92,20 @@ export function clipAnnotations(
   }
   return annotations.flatMap((annotation) => {
     const rect = intersectRects(annotation.rect, captureArea)
-    return rect ? [{ ...annotation, rect }] : []
+    if (!rect) return []
+    const point = annotation.point
+      ? {
+          x: Math.min(
+            Math.max(annotation.point.x, rect.x),
+            rect.x + rect.width,
+          ),
+          y: Math.min(
+            Math.max(annotation.point.y, rect.y),
+            rect.y + rect.height,
+          ),
+        }
+      : undefined
+    return [{ ...annotation, rect, ...(point && { point }) }]
   })
 }
 
