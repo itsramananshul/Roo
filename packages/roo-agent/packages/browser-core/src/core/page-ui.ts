@@ -124,7 +124,15 @@ export class PageUiTracker {
         return
       }
       const pageId = this.pageFor(parent)
-      if (pageId !== undefined) this.pageBySession.set(event.sessionId, pageId)
+      if (pageId !== undefined) {
+        this.pageBySession.set(event.sessionId, pageId)
+        if (this.armedChoosers.has(pageId)) {
+          this.connection
+            .session(event.sessionId)
+            .Page.setInterceptFileChooserDialog({ enabled: true })
+            .catch(() => {})
+        }
+      }
     })
     this.events.onSessionEvent('Page.javascriptDialogOpening', (raw, sid) => {
       const pageId = this.pageFor(sid)

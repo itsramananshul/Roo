@@ -20,6 +20,16 @@ function fakeConnection() {
     }
   }
   const connection = {
+    session: (sessionId: string) => ({
+      Page: {
+        setInterceptFileChooserDialog: async (params: unknown) => {
+          calls.push({
+            method: `Page.setInterceptFileChooserDialog ${sessionId}`,
+            params,
+          })
+        },
+      },
+    }),
     connectionEpoch: () => epoch,
     onSessionEvent: (event: string, h: Handler) =>
       add(sessionHandlers, event, h),
@@ -148,6 +158,39 @@ describe('PageUiTracker', () => {
     cdp.emitSession('Page.fileChooserOpened', chooser, 'S3')
     cdp.emitSession('Page.frameNavigated', { frame: { id: 'T3' } }, 'S3')
     expect(tracker.pendingFileChooser(3)).toBeUndefined()
+  })
+
+  it('arms a cross-site frame that attaches while the page is armed', () => {
+    const cdp = fakeConnection()
+    const tracker = new PageUiTracker(cdp.connection)
+    tracker.bindPage(3, 'S3', 'T3')
+    cdp.emitSession(
+      'Target.attachedToTarget',
+      { sessionId: 'F9', targetInfo: { type: 'iframe', targetId: 'frame-9' } },
+      'S3',
+    )
+    expect(cdp.calls).toEqual([])
+    tracker.setChooserArmed(3, true)
+    cdp.emitSession(
+      'Target.attachedToTarget',
+      {
+        sessionId: 'F10',
+        targetInfo: { type: 'iframe', targetId: 'frame-10' },
+      },
+      'S3',
+    )
+    expect(cdp.calls).toEqual([
+      {
+        method: 'Page.setInterceptFileChooserDialog F10',
+        params: { enabled: true },
+      },
+    ])
+    cdp.emitSession(
+      'Page.fileChooserOpened',
+      { frameId: 'child', mode: 'selectSingle', backendNodeId: 5 },
+      'F10',
+    )
+    expect(tracker.pendingFileChooser(3)?.frameSession).toBe('F10')
   })
 
   it('pairs window.open with the created target and keeps a cursor', () => {

@@ -184,6 +184,16 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
         return { session: api(sessionOf(index)), backendNodeId: index }
       },
       frameSession: async (id: string) => api(id),
+      ownFrameIds: () =>
+        all.filter((frame) => frame.separate).map((frame) => frame.id),
+      ownFrameSession: (frameId: string) => {
+        const frame = all.find((each) => each.separate && each.id === frameId)
+        return frame ? api(frame.id) : undefined
+      },
+      frameSessionById: (sessionId: string) =>
+        all.some((frame) => frame.separate && frame.id === sessionId)
+          ? api(sessionId)
+          : undefined,
     }),
     input: () => ({
       click: async (ref: string) => {
