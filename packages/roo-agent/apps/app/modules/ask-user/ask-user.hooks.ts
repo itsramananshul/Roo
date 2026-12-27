@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import {
   type AskUserAnswerBody,
   type AskUserRequest,
@@ -6,6 +7,7 @@ import {
   listPendingQuestions,
 } from './ask-user.api'
 import { questionsOfScheduledRun } from './ask-user.helpers'
+import { pendingQuestionsStorage } from './pending-questions.storage'
 
 /** Query keys for ask_user questions; invalidate through these, never literals. */
 export const ASK_USER_QUERY_KEYS = {
@@ -21,6 +23,28 @@ const ACTIVE_POLL_MS = 1_500
  * disappears from the card.
  */
 export function usePendingQuestions(runActive: boolean) {
+  const queryClient = useQueryClient()
+  useEffect(() => {
+    let cancelled = false
+    const apply = (requests: AskUserRequest[] | null | undefined) => {
+      if (!cancelled && Array.isArray(requests)) {
+        queryClient.setQueryData(
+          [...ASK_USER_QUERY_KEYS.pending, runActive],
+          requests,
+        )
+      }
+    }
+    const live = pendingQuestionsStorage()
+    void live
+      .getValue()
+      .then(apply)
+      .catch(() => undefined)
+    const unwatch = live.watch(apply)
+    return () => {
+      cancelled = true
+      unwatch()
+    }
+  }, [queryClient, runActive])
   return useQuery({
     // runActive in the key makes the run's start and end each fetch once.
     queryKey: [...ASK_USER_QUERY_KEYS.pending, runActive],
