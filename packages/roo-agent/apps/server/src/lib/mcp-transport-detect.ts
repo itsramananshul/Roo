@@ -32,6 +32,7 @@ export function forgetMcpTransport(url: string): void {
 
 export async function detectMcpTransport(
   url: string,
+  probeTimeoutMs: number = TIMEOUTS.MCP_TRANSPORT_PROBE,
 ): Promise<McpTransportType> {
   const cached = transportCache.get(url)
   if (cached && Date.now() < cached.expiresAt) {
@@ -57,7 +58,7 @@ export async function detectMcpTransport(
           clientInfo: { name: 'roo-probe', version: '1.0.0' },
         },
       }),
-      signal: AbortSignal.timeout(TIMEOUTS.MCP_TRANSPORT_PROBE),
+      signal: AbortSignal.timeout(probeTimeoutMs),
     })
 
     const contentType = response.headers.get('content-type') ?? ''
@@ -78,7 +79,7 @@ export async function detectMcpTransport(
     } else if (response.status === 401) {
       transport = 'streamable-http'
     } else if (response.status >= 500) {
-      transport = 'sse'
+      transport = 'streamable-http'
       shouldCache = false
     } else {
       transport = 'sse'
@@ -88,7 +89,10 @@ export async function detectMcpTransport(
       url,
       error: error instanceof Error ? error.message : String(error),
     })
-    transport = 'sse'
+    const timedOut =
+      error instanceof Error &&
+      (error.name === 'TimeoutError' || error.name === 'AbortError')
+    transport = timedOut ? 'streamable-http' : 'sse'
     shouldCache = false
   }
 
