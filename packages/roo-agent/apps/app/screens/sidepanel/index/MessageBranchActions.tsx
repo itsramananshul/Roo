@@ -100,7 +100,13 @@ export const UserMessageActions: FC<{ message: UIMessage }> = ({ message }) => {
           if (!open && !saving) setDraft(null)
         }}
       >
-        <DialogContent>
+        <DialogContent
+          onEscapeKeyDown={(event) => {
+            if (event.isComposing || event.keyCode === 229) {
+              event.preventDefault()
+            }
+          }}
+        >
           <DialogHeader>
             <DialogTitle>Edit and resend</DialogTitle>
             <DialogDescription>
