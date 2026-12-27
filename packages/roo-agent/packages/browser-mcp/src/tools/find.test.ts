@@ -412,6 +412,43 @@ describe('DOM info', () => {
     )
     expect(info.rowText(1000 + 76 * 10 + 4)).toContain('Order number 77')
   })
+
+  it('keeps the whole row text when the name comes after a long description', async () => {
+    const session = {
+      DOM: {
+        getDocument: async () => ({
+          root: {
+            backendNodeId: 1,
+            nodeName: '#document',
+            children: [
+              {
+                backendNodeId: 10,
+                nodeName: 'TR',
+                children: [
+                  {
+                    backendNodeId: 11,
+                    nodeName: 'TD',
+                    children: [
+                      {
+                        backendNodeId: 12,
+                        nodeType: 3,
+                        nodeValue: `${'A long description of the item. '.repeat(5)}Red kettle `,
+                      },
+                    ],
+                  },
+                  { backendNodeId: 13, nodeName: 'BUTTON' },
+                ],
+              },
+            ],
+          },
+        }),
+      },
+    }
+    const info = await collectDomInfo(
+      session as unknown as Parameters<typeof collectDomInfo>[0],
+    )
+    expect(info.rowText(13)).toContain('Red kettle')
+  })
 })
 
 describe('find tool', () => {
