@@ -764,7 +764,7 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       root: target.root,
       path: target.path,
       role: target.role,
-      title: target.label,
+      ...(target.titleIsName && { title: target.label }),
       ...(target.frame && { frame: target.frame }),
     },
     op,
@@ -1065,6 +1065,7 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
           role: match.role,
           ...(match.subrole && { subrole: match.subrole }),
           label: nodeLabel(match),
+          titleIsName: Boolean(match.title || match.description || match.help),
           ...(typeof match.x === 'number' &&
             typeof match.w === 'number' && {
               frame: {
@@ -1157,6 +1158,7 @@ export function formatTree(
       role: raw.role,
       ...(raw.subrole && { subrole: raw.subrole }),
       label: nodeLabel(raw),
+      titleIsName: Boolean(raw.title || raw.description || raw.help),
       ...(typeof raw.x === 'number' &&
         typeof raw.w === 'number' && {
           frame: { x: raw.x, y: raw.y ?? 0, w: raw.w, h: raw.h ?? 0 },

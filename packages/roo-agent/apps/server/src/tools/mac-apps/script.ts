@@ -281,10 +281,9 @@ function resolveTarget(t) {
   var el = walkPath(root.el, t.path);
   if (!el) return { stale: 'path' };
   var i = info(el);
-  // An element with no title, description or help is known only by its value,
-  // which Roo's own set_value or select may just have changed.
-  var named = namedLabel(i);
-  if (i.role !== t.role || (t.title !== undefined && t.title !== null && named !== '' && named !== t.title)) return { stale: 'changed', now: i };
+  // The title is only sent when it came from the element's title, description
+  // or help; a field named only by its value can change when Roo sets it.
+  if (i.role !== t.role || (t.title !== undefined && t.title !== null && namedLabel(i) !== t.title)) return { stale: 'changed', now: i };
   if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
