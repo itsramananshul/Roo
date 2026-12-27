@@ -469,3 +469,18 @@ describe("a Pay button inside another site's frame", () => {
     expect(await click()).toBe('refused')
   })
 })
+
+describe('a Send button whose name is in its picture', () => {
+  for (const button of [
+    '<button data-ref="s"><img alt="Send" src="/send.png"></button>',
+    '<button data-ref="s"><svg role="img"><title>Send</title><circle r="5"/></svg></button>',
+  ]) {
+    it(`is guarded once: ${button.includes('<img') ? 'img alt' : 'svg title'}`, async () => {
+      const t = open(
+        `<main><form><input name="msg" value="Hi"><span>${button}</span></form></main>`,
+      )
+      expect(await t.click('s')).toBe('ran')
+      expect(await t.click('s')).toBe('refused')
+    })
+  }
+})
