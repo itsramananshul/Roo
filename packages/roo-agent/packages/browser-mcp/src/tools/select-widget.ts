@@ -176,8 +176,9 @@ function axFlag(node: AXNode, name: string): boolean {
 async function readAxOptions(
   session: ProtocolApi,
   scope: number | undefined,
+  axParams: { frameId?: string } = {},
 ): Promise<AxOption[]> {
-  const nodes = await fetchAxTree(session)
+  const nodes = await fetchAxTree(session, axParams)
   const byId = new Map(nodes.map((node) => [node.nodeId, node]))
   const roots =
     scope === undefined
@@ -216,20 +217,30 @@ async function readAxOptions(
   return options
 }
 
-/** The element an `aria-controls` id points at, when it is in the document. */
+/** The element an `aria-controls` id points at in the control's own document. */
 async function controlledElement(
   session: ProtocolApi,
   controls: string,
+  backendNodeId: number,
 ): Promise<number | undefined> {
   const id = controls.split(/\s+/)[0]
   if (!id) return undefined
-  const found = await session.Runtime.evaluate({
-    expression: `document.getElementById(${JSON.stringify(id)})`,
-  })
-  const objectId = found.result?.objectId
+  const resolved = await session.DOM.resolveNode({
+    backendNodeId,
+  }).catch(() => undefined)
+  const objectId = resolved?.object?.objectId
   if (!objectId) return undefined
-  const described = await session.DOM.describeNode({ objectId })
+  const found = await session.Runtime.callFunctionOn({
+    objectId,
+    functionDeclaration:
+      'function(id){return this.ownerDocument.getElementById(id)}',
+    arguments: [{ value: id }],
+  }).catch(() => undefined)
   await session.Runtime.releaseObject({ objectId }).catch(() => {})
+  const foundId = found?.result?.objectId
+  if (!foundId) return undefined
+  const described = await session.DOM.describeNode({ objectId: foundId })
+  await session.Runtime.releaseObject({ objectId: foundId }).catch(() => {})
   return described.node?.backendNodeId
 }
 
@@ -348,6 +359,7 @@ export async function selectInControl(
   input: SelectActions,
   backendNodeId: number,
   value: string,
+  axParams: { frameId?: string } = {},
 ): Promise<SelectOutcome> {
   const malformed = checkSelectValue(value)
   if (malformed) return malformed
@@ -369,7 +381,7 @@ export async function selectInControl(
   const before = native ? undefined : await readShown(session, backendNodeId)
   const outcome = native
     ? await selectNative(session, backendNodeId, info, value)
-    : await selectWidget(session, input, backendNodeId, info, value)
+    : await selectWidget(session, input, backendNodeId, info, value, axParams)
   if (!outcome.ok || outcome.note) return outcome
   // Clicking an option does not mean the page took it: a control may ignore
   // the choice or put its old value back.
@@ -439,11 +451,14 @@ async function openWidgetOptions(
   input: SelectActions,
   backendNodeId: number,
   info: ControlInfo,
+  axParams: { frameId?: string },
 ): Promise<AxOption[] | undefined> {
   const opens = info.expanded !== 'true'
   const before = new Set(
     opens
-      ? (await readAxOptions(session, undefined)).map((o) => o.backendNodeId)
+      ? (await readAxOptions(session, undefined, axParams)).map(
+          (o) => o.backendNodeId,
+        )
       : [],
   )
   // react-select keeps an input without a size beside the box it draws.
@@ -457,15 +472,15 @@ async function openWidgetOptions(
   } else if (opens) await clickInSession(session, backendNodeId)
   for (let attempt = 1; attempt <= OPTION_POLL_ATTEMPTS; attempt++) {
     const scope = info.controls
-      ? await controlledElement(session, info.controls)
+      ? await controlledElement(session, info.controls, backendNodeId)
       : undefined
     if (scope !== undefined) {
-      const options = await readAxOptions(session, scope)
+      const options = await readAxOptions(session, scope, axParams)
       if (options.length > 0) return options
     } else if (opens || !info.controls || attempt === OPTION_POLL_ATTEMPTS) {
       // An open widget may name a list that is still to come. Only when it
       // never comes is the name wrong.
-      const shown = await readAxOptions(session, undefined)
+      const shown = await readAxOptions(session, undefined, axParams)
       const own = await ownOptions(
         session,
         shown.filter((option) => !before.has(option.backendNodeId)),
@@ -484,6 +499,7 @@ async function selectWidget(
   backendNodeId: number,
   info: ControlInfo,
   value: string,
+  axParams: { frameId?: string },
 ): Promise<SelectOutcome> {
   const own = await session.Accessibility.getPartialAXTree({
     backendNodeId,
@@ -501,8 +517,8 @@ async function selectWidget(
   const opened = role !== 'listbox' && info.expanded !== 'true'
   const options =
     role === 'listbox'
-      ? await readAxOptions(session, backendNodeId)
-      : await openWidgetOptions(session, input, backendNodeId, info)
+      ? await readAxOptions(session, backendNodeId, axParams)
+      : await openWidgetOptions(session, input, backendNodeId, info, axParams)
   const closePopup = async () => {
     if (opened) await input.press('Escape').catch(() => {})
   }
