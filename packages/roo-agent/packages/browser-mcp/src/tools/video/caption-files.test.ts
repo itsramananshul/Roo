@@ -223,6 +223,39 @@ describe('a live stream transcript', () => {
     expect(again.lines.map((line) => line.text)).toEqual(['what is said later'])
     expect(again.notes.join(' ')).not.toContain('Reused')
   })
+
+  it('is not reused when its length is not known yet', async () => {
+    clearVideoCaches()
+    const track = {
+      kind: 'subtitles',
+      label: 'English',
+      language: 'en',
+      mode: 'showing',
+      cues: [{ startTime: 0, endTime: 4, text: 'what is said now' }],
+    }
+    const session = page('<video src=/live.webm></video>', {}, [], {
+      textTracks: [track],
+    })
+    const call = {
+      ctx: { session: {} as BrowserSession },
+      session,
+      page: { url: `${HOST}/unknown-length` },
+      target: {
+        kind: 'media',
+        item: { index: 0, src: 'blob:live', duration: null },
+      },
+      args: { page: 1, source: 'auto', speed: 1 },
+      notes: [],
+      budget: { remainingMs: () => undefined, expired: () => false },
+    } as unknown as VideoCall
+    expect((await transcriptFor(call)).lines.map((line) => line.text)).toEqual([
+      'what is said now',
+    ])
+    track.cues = [{ startTime: 0, endTime: 24, text: 'what is said later' }]
+    const again = await transcriptFor(call)
+    expect(again.lines.map((line) => line.text)).toEqual(['what is said later'])
+    expect(again.notes.join(' ')).not.toContain('Reused')
+  })
 })
 
 describe('captions that have loaded only part of the video', () => {

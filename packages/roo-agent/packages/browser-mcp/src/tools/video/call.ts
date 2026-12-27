@@ -212,8 +212,9 @@ export async function transcriptFor(
       (entry.words || !options.words || entry.outcome.kind !== 'speech')
     )
   }
-  // A live stream keeps moving, so a transcript of it is never reused.
-  const live = item.duration === 'live'
+  // A live stream keeps moving, so a transcript of it is never reused; a
+  // length that is not known yet may be a live stream, so do not cache it.
+  const live = item.duration === 'live' || duration === null
   const hit = live ? undefined : transcripts.get(key)?.find(covers)
   if (hit) {
     return {
