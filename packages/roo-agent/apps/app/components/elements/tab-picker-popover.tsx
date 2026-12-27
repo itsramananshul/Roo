@@ -80,6 +80,8 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
     if (!isOpen) return
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      // An Enter that confirms an IME candidate must not pick a tab.
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Enter') {
         const tab = tabs[focusedIndex]
         if (!tab) {
