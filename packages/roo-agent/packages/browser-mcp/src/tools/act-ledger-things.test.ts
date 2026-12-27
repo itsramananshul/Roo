@@ -369,3 +369,23 @@ describe('the same delete button in a dialog or a small form', () => {
     }
   })
 })
+
+describe('a delete in a plain pop-up without a dialog role', () => {
+  const page = `<main><button data-ref="open">Delete</button></main>`
+  const withModal = `${page}<div class="modal"><p>Really delete?</p><button data-ref="confirm">Delete</button></div>`
+
+  it('runs the pop-up Delete once after the button that opened it', async () => {
+    const t = open(page)
+    expect(await t.click('open')).toBe('ran')
+    t.show(withModal)
+    expect(await t.click('confirm')).toBe('ran')
+    expect(await t.click('confirm')).toBe('refused')
+  })
+
+  it('runs the pop-up Delete once when it was already in the page', async () => {
+    const t = open(withModal)
+    expect(await t.click('open')).toBe('ran')
+    expect(await t.click('confirm')).toBe('ran')
+    expect(await t.click('confirm')).toBe('refused')
+  })
+})
