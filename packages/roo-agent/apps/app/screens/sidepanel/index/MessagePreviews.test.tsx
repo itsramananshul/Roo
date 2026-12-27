@@ -40,8 +40,11 @@ const { QueryClient, QueryClientProvider } = await import(
   '@tanstack/react-query'
 )
 const { createRoot } = await import('react-dom/client')
+const { MessageResponse } = await import('@/components/ai-elements/message')
 const { rawFileUrl } = await import('@/modules/chat/message-previews')
-const { MessagePreviews } = await import('./MessagePreviews')
+const { LOCAL_FILE_MARKDOWN_COMPONENTS, MessagePreviews } = await import(
+  './MessagePreviews'
+)
 
 const originalFetch = globalThis.fetch
 type Answer = { status: number; body?: unknown }
@@ -171,4 +174,41 @@ it('offers no dead buttons for a picture the server refuses', async () => {
     'Only files in the agent output folder can be opened',
   )
   expect(el.querySelectorAll('a')).toHaveLength(0)
+})
+
+it('keeps the path of local file links visible and opens them through the server', async () => {
+  serve(() => ({ status: 200 }))
+  const text =
+    'See [the page](file:///Users/me/out/page.html) and [the log](C:\\out\\run.log) and [web](https://example.com).'
+  const el = await render(
+    createElement(
+      MessageResponse,
+      { components: LOCAL_FILE_MARKDOWN_COMPONENTS },
+      text,
+    ),
+  )
+  await settle()
+  const visible = el.textContent ?? ''
+  expect(visible).toContain('/Users/me/out/page.html')
+  expect(visible).toContain('C:\\out\\run.log')
+  expect(visible).not.toContain('[blocked]')
+  const links = [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+  expect(links).toContain(rawFileUrl(BASE, '/Users/me/out/page.html'))
+  expect(links).toContain(rawFileUrl(BASE, 'C:\\out\\run.log'))
+  expect(el.querySelectorAll('button[data-streamdown="link"]')).toHaveLength(1)
+})
+
+it('does not offer a broken link for a local file the server refuses', async () => {
+  serve(() => REFUSED)
+  const text = 'See [the log](C:\\out\\run.log).'
+  const el = await render(
+    createElement(
+      MessageResponse,
+      { components: LOCAL_FILE_MARKDOWN_COMPONENTS },
+      text,
+    ),
+  )
+  await settle()
+  expect(el.textContent).toContain('C:\\out\\run.log')
+  expect(el.querySelectorAll('a[href*="/files/raw"]')).toHaveLength(0)
 })
