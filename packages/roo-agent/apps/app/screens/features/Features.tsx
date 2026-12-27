@@ -193,10 +193,10 @@ const features: Feature[] = [
     description:
       'At a CAPTCHA, sign-in or payment step, the agent hands you the tab and waits.',
     detailedDescription:
-      'The agent uses the sessions already in your browser and never types credentials into a page it opened on its own. When it reaches a login wall, a CAPTCHA or a payment step, it hands you the tab, waits until you press Done, then carries on. It also closes pop-up windows and answers page dialogs that would otherwise freeze the page, and asks before risky steps such as paying, sending or deleting.',
+      'The agent uses the sessions already in your browser and never types credentials into a page it opened on its own. When it reaches a login wall, a CAPTCHA or a payment step it cannot complete itself, it hands you the tab, waits until you press Done, then carries on. It also closes pop-up windows and answers page dialogs that would otherwise freeze the page. Whether it asks before a change comes from the access mode: Manual asks first, Auto works on its own within its limits, and Full access acts without asking.',
     highlights: [
       'Takeover for CAPTCHAs and sign-ins',
-      'Approval before paying, sending or deleting',
+      'Hands over payment details it cannot provide',
       'Closes unwanted pop-ups and dialogs',
       'Rejects cookie banners for you',
     ],
