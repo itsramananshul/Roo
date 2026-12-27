@@ -539,10 +539,11 @@ async function replay(
     )
   }
   const { session: pageSession } = await session.pages.getSession(args.page)
-  const headers = { ...entry.requestHeaders, ...(args.requestHeaders ?? {}) }
-  for (const [name, value] of Object.entries(headers)) {
-    if (value === '') delete headers[name]
-  }
+  const headers = Object.fromEntries(
+    mergeRequestHeaders(entry.requestHeaders, args.requestHeaders ?? {}).map(
+      (header) => [header.name, header.value],
+    ),
+  )
   const response = await pageRequest(pageSession, entry.url, {
     method,
     headers,
