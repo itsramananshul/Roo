@@ -6,6 +6,7 @@
 
 import { afterEach, beforeEach, expect, it, mock } from 'bun:test'
 import {
+  CLAUDE,
   connected,
   mountTree,
   OPENAI,
@@ -19,7 +20,7 @@ mock.module('@/modules/llm-providers/llm-providers.hooks', () => ({
   useLlmProviders: () => ({
     providers: connected.providers,
     selectedProvider: OPENAI,
-    storedDefaultTargetId: OPENAI.id,
+    storedDefaultTargetId: connected.defaultId,
     setDefaultProvider: () => saveDefault(),
     isLoading: false,
   }),
@@ -76,6 +77,7 @@ function Page() {
 let page: Awaited<ReturnType<typeof mountTree>>
 
 beforeEach(async () => {
+  connected.defaultId = OPENAI.id
   await resetServer()
   page = await mountTree(createElement(Page), '/home')
 })
@@ -208,6 +210,87 @@ it('pastes text from a clipboard that also holds a picture', async () => {
     }),
   )
   expect(prevented).toBe(0)
+  expect(document.body.textContent).not.toContain('Attachments are not')
+})
+
+it('keeps the text and says when attachments are off with a picture', async () => {
+  let prevented = 0
+  const bytes = new Uint8Array(33)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(16, 200)
+  view.setUint32(20, 100)
+  const pictureUrl = `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`
+  const element = document.querySelector('textarea') as HTMLTextAreaElement
+  const key = Object.keys(element).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  const props = (
+    element as unknown as Record<string, { onPaste: (event: unknown) => void }>
+  )[key ?? '']
+  await page.run(() =>
+    props?.onPaste({
+      clipboardData: {
+        items: [],
+        getData: (type: string) =>
+          type === 'text/plain'
+            ? 'Look at this'
+            : type === 'text/html'
+              ? `<p>Look at this</p><img src="${pictureUrl}">`
+              : '',
+      },
+      preventDefault: () => {
+        prevented += 1
+      },
+    }),
+  )
+  expect(prevented).toBe(0)
+  expect(document.body.textContent).toContain(
+    'Attachments are not supported for this agent yet.',
+  )
+})
+
+it('pastes text and attaches a picture selected with it when attachments are on', async () => {
+  await page.unmount()
+  connected.defaultId = CLAUDE.id
+  page = await mountTree(createElement(Page), '/home')
+  let prevented = 0
+  const bytes = new Uint8Array(33)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(16, 200)
+  view.setUint32(20, 100)
+  const pictureUrl = `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`
+  const element = document.querySelector('textarea') as HTMLTextAreaElement
+  const key = Object.keys(element).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  const props = (
+    element as unknown as Record<string, { onPaste: (event: unknown) => void }>
+  )[key ?? '']
+  await page.run(async () => {
+    props?.onPaste({
+      clipboardData: {
+        items: [],
+        getData: (type: string) =>
+          type === 'text/plain'
+            ? 'Look at this'
+            : type === 'text/html'
+              ? `<p>Look at this</p><img src="${pictureUrl}">`
+              : '',
+      },
+      preventDefault: () => {
+        prevented += 1
+      },
+    })
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  })
+  expect(prevented).toBe(0)
+  expect(
+    document.querySelector('[aria-label="Remove image.png"]'),
+  ).not.toBeNull()
   expect(document.body.textContent).not.toContain('Attachments are not')
 })
 

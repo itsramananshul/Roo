@@ -431,6 +431,7 @@ export const Chat = () => {
         }))}
         onAddFiles={addFiles}
         onRemoveAttachment={removeAttachment}
+        onAttachmentError={(message) => toast.error(message)}
       />
     </>
   )

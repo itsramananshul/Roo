@@ -34,6 +34,7 @@ import {
   createAttachmentStager,
   type StagedAttachment,
 } from '@/lib/attachments'
+import { handleClipboardPaste } from '@/lib/clipboard-paste'
 import { ProviderIcon } from '@/lib/llm-providers/providerIcons'
 import type { ProviderType } from '@/lib/llm-providers/types'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
@@ -574,22 +575,22 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   }
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const clipboard = event.clipboardData
-    if (!clipboard) return
-    if ((clipboard.getData('text/plain') ?? '').length > 0) return
-    const items = clipboard.items
-    if (!items) return
-    const files: File[] = []
-    for (const item of items) {
-      if (item.kind === 'file') {
-        const file = item.getAsFile()
-        if (file) files.push(file)
-      }
-    }
-    if (files.length > 0) {
-      event.preventDefault()
-      void stageFiles(files)
-    }
+    const result = handleClipboardPaste(event.clipboardData, {
+      canAttach: attachmentsEnabled,
+      existingAttachmentCount: attachments.length,
+      attach: (files) => {
+        void stageFiles(files)
+      },
+      onError: (message) => {
+        setAttachmentError((previous) =>
+          previous ? `${previous} \u2022 ${message}` : message,
+        )
+      },
+      onAttachDisabled: () => {
+        setAttachmentError('Attachments are not supported for this agent yet.')
+      },
+    })
+    if (result.preventDefault) event.preventDefault()
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {

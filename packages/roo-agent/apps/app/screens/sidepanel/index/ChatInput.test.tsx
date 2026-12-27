@@ -186,6 +186,15 @@ describe('typing @ in the composer', () => {
 
 describe('pasting and dropping in the composer', () => {
   const picture = () => new File(['png'], 'image.png', { type: 'image/png' })
+  const dataPicture = () => {
+    const bytes = new Uint8Array(33)
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)
+    const view = new DataView(bytes.buffer)
+    view.setUint32(16, 200)
+    view.setUint32(20, 100)
+    return `data:image/png;base64,${Buffer.from(bytes).toString('base64')}`
+  }
 
   it('pastes the text when the clipboard also holds a picture', async () => {
     await open()
@@ -221,6 +230,50 @@ describe('pasting and dropping in the composer', () => {
       }),
     )
     expect(prevented).toBe(1)
+    expect(addedFiles).toHaveLength(1)
+  })
+
+  it('pastes the text and attaches a picture selected with it', async () => {
+    await open()
+    let prevented = 0
+    await act(async () => {
+      handlers('textarea').onPaste({
+        clipboardData: {
+          files: [],
+          getData: (type: string) =>
+            type === 'text/plain'
+              ? 'Look at this'
+              : type === 'text/html'
+                ? `<p>Look at this</p><img src="${dataPicture()}">`
+                : '',
+        },
+        preventDefault: () => {
+          prevented += 1
+        },
+      })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(prevented).toBe(0)
+    expect(addedFiles).toHaveLength(1)
+    expect(addedFiles[0]?.type).toBe('image/png')
+  })
+
+  it('attaches a Word picture when only that picture was selected', async () => {
+    await open()
+    await act(async () =>
+      handlers('textarea').onPaste({
+        clipboardData: {
+          files: [picture()],
+          getData: (type: string) =>
+            type === 'text/plain'
+              ? 'image.png'
+              : type === 'text/html'
+                ? '<img src="file:///C:/Users/me/image.png" width="200" height="100">'
+                : '',
+        },
+        preventDefault: () => {},
+      }),
+    )
     expect(addedFiles).toHaveLength(1)
   })
 

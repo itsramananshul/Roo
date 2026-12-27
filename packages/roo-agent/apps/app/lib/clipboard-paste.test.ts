@@ -1,0 +1,631 @@
+import { describe, expect, it } from 'bun:test'
+import { MAX_ATTACHMENT_BYTES } from './attachments'
+import {
+  type ClipboardLike,
+  createPictureLoader,
+  handleClipboardPaste,
+  isBlockedPictureHost,
+  loadPictureAsFile,
+  pictureDimensions,
+} from './clipboard-paste'
+
+const SERVER = 'http://127.0.0.1:9999'
+
+function pngBytes(width = 64, height = 48): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(33)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(16, width)
+  view.setUint32(20, height)
+  return bytes
+}
+
+function jpegBytes(width = 64, height = 48): Uint8Array<ArrayBuffer> {
+  // SOI, SOF0 (length 17, precision 8, width/height), EOI
+  const bytes = new Uint8Array(20)
+  bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08], 0)
+  const view = new DataView(bytes.buffer)
+  view.setUint16(7, height)
+  view.setUint16(9, width)
+  bytes.set([0xff, 0xd9], 18)
+  return bytes
+}
+
+function gifBytes(width = 64, height = 48): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(10)
+  bytes.set([0x47, 0x49, 0x46, 0x38, 0x39, 0x61], 0)
+  const view = new DataView(bytes.buffer)
+  view.setUint16(6, width, true)
+  view.setUint16(8, height, true)
+  return bytes
+}
+
+function webpBytes(width = 64, height = 48): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(30)
+  bytes.set([0x52, 0x49, 0x46, 0x46], 0)
+  bytes.set([0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x58], 8)
+  const w = width - 1
+  const h = height - 1
+  bytes[24] = w & 0xff
+  bytes[25] = (w >> 8) & 0xff
+  bytes[26] = (w >> 16) & 0xff
+  bytes[27] = h & 0xff
+  bytes[28] = (h >> 8) & 0xff
+  bytes[29] = (h >> 16) & 0xff
+  return bytes
+}
+
+function dataPng(width = 64, height = 48): string {
+  return `data:image/png;base64,${Buffer.from(pngBytes(width, height)).toString('base64')}`
+}
+
+function clipboard(input: {
+  text?: string
+  html?: string
+  files?: File[]
+  items?: Array<{ kind: string; getAsFile: () => File | null }>
+}): ClipboardLike {
+  return {
+    files: input.files ?? [],
+    items: input.items,
+    getData: (type: string) => {
+      if (type === 'text/plain') return input.text ?? ''
+      if (type === 'text/html') return input.html ?? ''
+      return ''
+    },
+  }
+}
+
+const picture = (name = 'render.png') =>
+  new File(['png'], name, { type: 'image/png' })
+
+function fakeFetch(
+  respond: (url: string) => Response | Promise<Response> = (url) => {
+    const name = new URL(url).searchParams.get('url') ?? ''
+    const bytes = pngBytes()
+    return new Response(bytes, {
+      headers: {
+        'content-type': 'image/png',
+        'content-length': String(bytes.length),
+        'x-name': name,
+      },
+    })
+  },
+) {
+  const calls: Array<{ url: string; init: RequestInit }> = []
+  const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    calls.push({ url, init: init ?? {} })
+    return await respond(url)
+  }) as unknown as typeof fetch
+  return { fetchImpl, calls }
+}
+
+function loaderFor(respond?: (url: string) => Response | Promise<Response>) {
+  const { fetchImpl, calls } = fakeFetch(respond)
+  const loadPicture = createPictureLoader({
+    fetchImpl,
+    serverUrl: async () => SERVER,
+    timeoutMs: 1000,
+  })
+  return { loadPicture, calls }
+}
+
+describe('pictures in the clipboard', () => {
+  it('keeps plain text plain', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const result = handleClipboardPaste(clipboard({ text: 'hello' }), {
+      attach: (files) => attached.push(files),
+      onError: (message) => errors.push(message),
+    })
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(attached).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  it('keeps HTML text only when Word, Excel or Numbers adds a rendering', async () => {
+    for (const html of [
+      '<table><tr><td>Name</td><td>Price</td></tr></table>',
+      '<p class="MsoNormal">Hello <b>world</b></p>',
+      '<html><body><!--StartFragment--><p>Total: 4</p><!--EndFragment--></body></html>',
+      '<style>img { width: 10px }</style><!-- <img src="file:///tmp/render.png"> --><p>Cells</p>',
+    ]) {
+      const attached: File[][] = []
+      const errors: string[] = []
+      const result = handleClipboardPaste(
+        clipboard({
+          text: 'Name\tPrice',
+          html,
+          files: [picture()],
+        }),
+        {
+          attach: (files) => attached.push(files),
+          onError: (message) => errors.push(message),
+        },
+      )
+      expect(result.preventDefault).toBe(false)
+      await result.done
+      expect(attached).toEqual([])
+      expect(errors).toEqual([])
+    }
+  })
+
+  it('attaches a picture copied alone, as before', async () => {
+    const attached: File[][] = []
+    const result = handleClipboardPaste(
+      clipboard({ files: [picture('shot.png')] }),
+      { attach: (files) => attached.push(files) },
+    )
+    expect(result.preventDefault).toBe(true)
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['shot.png'])
+  })
+
+  it('keeps a clipboard image copied alone without loading its HTML address', async () => {
+    const attached: File[][] = []
+    const { loadPicture, calls } = loaderFor()
+    const result = handleClipboardPaste(
+      clipboard({
+        files: [picture('shot.png')],
+        html: '<meta charset="utf-8"><img src="https://example.com/shot.png" width="400" height="300">',
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    expect(result.preventDefault).toBe(true)
+    await result.done
+    expect(calls).toEqual([])
+    expect(attached.flat().map((file) => file.name)).toEqual(['shot.png'])
+  })
+
+  it('loads one web picture copied alone from its address', async () => {
+    const attached: File[][] = []
+    const { loadPicture, calls } = loaderFor()
+    const result = handleClipboardPaste(
+      clipboard({
+        html: '<img src="https://example.com/cat.png">',
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    expect(result.preventDefault).toBe(true)
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['cat.png'])
+    expect(attached.flat()[0]?.type).toBe('image/png')
+    expect(calls).toHaveLength(1)
+  })
+
+  it('keeps the text at the caret and loads two web pictures in order', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const pending: Array<() => void> = []
+    const { fetchImpl, calls } = fakeFetch(
+      () =>
+        new Promise<Response>((resolve) => {
+          pending.push(() =>
+            resolve(
+              new Response(pngBytes(), {
+                headers: { 'content-type': 'image/png' },
+              }),
+            ),
+          )
+        }),
+    )
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'Compare these',
+        html: '<p>Compare these</p><img src="https://example.com/first.png"><img src="https://example.com/second.png">',
+      }),
+      {
+        loadPicture: createPictureLoader({
+          fetchImpl,
+          serverUrl: async () => SERVER,
+        }),
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    expect(result.preventDefault).toBe(false)
+    while (calls.length < 2)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    // The second picture answers first; the attachments still keep page order.
+    pending[1]?.()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(attached).toEqual([])
+    pending[0]?.()
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual([
+      'first.png',
+      'second.png',
+    ])
+    expect(errors).toEqual([])
+  })
+
+  it('reads a data picture without loading anything from the network', async () => {
+    const attached: File[][] = []
+    const { loadPicture, calls } = loaderFor()
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'here',
+        html: `<p>here</p><img src="${dataPng()}">`,
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(calls).toEqual([])
+    expect(attached.flat().map((file) => file.name)).toEqual(['image.png'])
+    expect(attached.flat()[0]?.type).toBe('image/png')
+  })
+
+  it('leaves out hidden, tracking, emoji and icon pictures', async () => {
+    const attached: File[][] = []
+    const { loadPicture, calls } = loaderFor()
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: [
+          '<p>hello</p>',
+          '<img src="https://example.com/pixel.png" width="1" height="1">',
+          '<img src="https://example.com/emoji.png" style="width: 16px; height: 16px">',
+          '<img src="https://example.com/icon.png" width="24" height="24">',
+          '<img src="https://example.com/hidden.png" style="display: none">',
+          '<img src="https://example.com/hidden2.png" hidden>',
+          '<img src="https://example.com/real.png" width="200" height="100">',
+        ].join(''),
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    await result.done
+    expect(
+      calls.map((call) => new URL(call.url).searchParams.get('url')),
+    ).toEqual(['https://example.com/real.png'])
+    expect(attached.flat().map((file) => file.name)).toEqual(['real.png'])
+  })
+
+  it('does not load more pictures than the attachment count allows', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const { loadPicture, calls } = loaderFor()
+    const pictures = Array.from(
+      { length: 11 },
+      (_, index) => `<img src="https://example.com/p${index}.png">`,
+    ).join('')
+    const result = handleClipboardPaste(
+      clipboard({ text: 'many', html: `<p>many</p>${pictures}` }),
+      {
+        loadPicture,
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    await result.done
+    expect(calls).toHaveLength(10)
+    expect(attached.flat()).toHaveLength(10)
+    expect(errors).toEqual([
+      'Only the first 10 of 11 files were attached (max 10).',
+    ])
+  })
+
+  it('leaves out a tracking pixel whose size is only in its bytes', async () => {
+    const attached: File[][] = []
+    const { loadPicture, calls } = loaderFor(() => {
+      const bytes = gifBytes(1, 1)
+      return new Response(bytes, { headers: { 'content-type': 'image/gif' } })
+    })
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/tracker.gif">',
+      }),
+      { loadPicture, attach: (files) => attached.push(files) },
+    )
+    await result.done
+    expect(calls).toHaveLength(1)
+    expect(attached).toEqual([])
+  })
+})
+
+describe('Word picture links', () => {
+  it('attaches Word copy of a single picture when nothing else was selected', async () => {
+    const attached: File[][] = []
+    const imageFile = picture('image.png')
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'image.png',
+        html: '<!--StartFragment--><img src="file:///C:/Users/me/AppData/image.png" width="300" height="200"><!--EndFragment-->',
+        files: [imageFile],
+      }),
+      { attach: (files) => attached.push(files) },
+    )
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(attached.flat()).toEqual([imageFile])
+  })
+
+  it('keeps only the text when Word also copied text and a picture', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'Our logo',
+        html: '<p>Our logo <img src="file:///C:/Users/me/logo.png"></p>',
+        files: [picture('render.png')],
+      }),
+      {
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    await result.done
+    expect(attached).toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  it('handles Word VML images the same way', async () => {
+    const attached: File[][] = []
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'Caption',
+        html: '<p>Caption</p><v:shape><v:imagedata src="file:///C:/tmp/pic.png"></v:imagedata></v:shape>',
+        files: [picture('render.png')],
+      }),
+      { attach: (files) => attached.push(files) },
+    )
+    await result.done
+    expect(attached).toEqual([])
+  })
+})
+
+describe('pictures that cannot be loaded', () => {
+  it('refuses pictures on this computer, the home network and file:', async () => {
+    const blocked = [
+      'http://localhost/a.png',
+      'http://localhost./a.png',
+      'http://127.0.0.1/a.png',
+      'http://127.8.9.10/a.png',
+      'http://10.0.0.5/a.png',
+      'http://192.168.1.2/a.png',
+      'http://172.16.0.1/a.png',
+      'http://172.31.255.255/a.png',
+      'http://169.254.1.1/a.png',
+      'http://[::1]/a.png',
+      'http://[fc00::1]/a.png',
+      'http://[fd12:3456::1]/a.png',
+      'http://[fe80::1]/a.png',
+      'http://printer.local/a.png',
+      'file:///C:/Users/me/a.png',
+    ]
+    for (const address of blocked) {
+      const attached: File[][] = []
+      const errors: string[] = []
+      const { loadPicture, calls } = loaderFor()
+      const result = handleClipboardPaste(
+        clipboard({
+          text: 'hello',
+          html: `<p>hello</p><img src="${address}">`,
+        }),
+        {
+          loadPicture,
+          attach: (files) => attached.push(files),
+          onError: (message) => errors.push(message),
+        },
+      )
+      await result.done
+      expect(calls).toEqual([])
+      expect(attached).toEqual([])
+      if (address.startsWith('file:')) {
+        expect(errors).toEqual([])
+      } else {
+        expect(errors).toHaveLength(1)
+      }
+    }
+    expect(isBlockedPictureHost('example.com')).toBe(false)
+    expect(isBlockedPictureHost('8.8.8.8')).toBe(false)
+    expect(isBlockedPictureHost('172.32.0.1')).toBe(false)
+    expect(isBlockedPictureHost('[2606:4700::1111]')).toBe(false)
+  })
+
+  it('reports a picture that is too large and keeps the text', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const { loadPicture } = loaderFor(
+      () =>
+        new Response('', {
+          headers: {
+            'content-type': 'image/png',
+            'content-length': String(MAX_ATTACHMENT_BYTES + 1),
+          },
+        }),
+    )
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/huge.png">',
+      }),
+      {
+        loadPicture,
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(attached).toEqual([])
+    expect(errors[0]).toContain('too large')
+  })
+
+  it('reports a failed load or a non-picture answer and keeps the other pictures', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const { loadPicture } = loaderFor((url) => {
+      const target = new URL(url).searchParams.get('url')
+      if (target?.endsWith('broken.png'))
+        return new Response('no', { status: 502 })
+      if (target?.endsWith('not-a-picture.png')) {
+        return new Response('<html></html>', {
+          headers: { 'content-type': 'text/html' },
+        })
+      }
+      return new Response(pngBytes(), {
+        headers: { 'content-type': 'image/png' },
+      })
+    })
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: [
+          '<p>hello</p>',
+          '<img src="https://example.com/broken.png">',
+          '<img src="https://example.com/not-a-picture.png">',
+          '<img src="https://example.com/good.png">',
+        ].join(''),
+      }),
+      {
+        loadPicture,
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['good.png'])
+    expect(errors).toHaveLength(2)
+    expect(errors[0]).toContain('broken.png')
+    expect(errors[1]).toContain('not-a-picture.png')
+  })
+
+  it('loads only real raster picture types', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const { loadPicture } = loaderFor(
+      () =>
+        new Response('<svg xmlns="http://www.w3.org/2000/svg"></svg>', {
+          headers: { 'content-type': 'image/svg+xml' },
+        }),
+    )
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/vector.svg">',
+      }),
+      {
+        loadPicture,
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    await result.done
+    expect(attached).toEqual([])
+    expect(errors).toHaveLength(1)
+  })
+})
+
+describe('attachments switched off', () => {
+  it('keeps text pasting and reports that attachments are not supported', async () => {
+    const attached: File[][] = []
+    let disabled = 0
+    let loads = 0
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: `<p>hello</p><img src="${dataPng()}">`,
+      }),
+      {
+        canAttach: false,
+        attach: (files) => attached.push(files),
+        loadPicture: async () => {
+          loads += 1
+          return picture()
+        },
+        onAttachDisabled: () => {
+          disabled += 1
+        },
+      },
+    )
+    expect(result.preventDefault).toBe(false)
+    await result.done
+    expect(loads).toBe(0)
+    expect(attached).toEqual([])
+    expect(disabled).toBe(1)
+  })
+
+  it('prevents a picture-only paste from doing nothing silently when attachments are off', async () => {
+    const attached: File[][] = []
+    let disabled = 0
+    const result = handleClipboardPaste(clipboard({ files: [picture()] }), {
+      canAttach: false,
+      attach: (files) => attached.push(files),
+      onAttachDisabled: () => {
+        disabled += 1
+      },
+    })
+    expect(result.preventDefault).toBe(true)
+    await result.done
+    expect(attached).toEqual([])
+    expect(disabled).toBe(1)
+  })
+})
+
+describe('loading a web picture safely', () => {
+  it('fetches through the local server without cookies or a referrer', async () => {
+    const { fetchImpl, calls } = fakeFetch()
+    const file = await loadPictureAsFile(
+      'https://example.com/pics/cat.png?size=2',
+      {
+        fetchImpl,
+        serverUrl: async () => SERVER,
+      },
+    )
+    expect(file.name).toBe('cat.png')
+    expect(file.type).toBe('image/png')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]?.url).toBe(
+      `${SERVER}/files/picture?url=${encodeURIComponent('https://example.com/pics/cat.png?size=2')}`,
+    )
+    expect(calls[0]?.init.credentials).toBe('omit')
+    expect(calls[0]?.init.referrerPolicy).toBe('no-referrer')
+    expect(calls[0]?.init.redirect).toBe('error')
+    expect(calls[0]?.init.signal).toBeInstanceOf(AbortSignal)
+  })
+
+  it('times out after the limit', async () => {
+    const fetchImpl = ((_input: RequestInfo | URL, init?: RequestInit) => {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => {
+          const error = new Error('aborted')
+          error.name = 'AbortError'
+          reject(error)
+        })
+      })
+    }) as unknown as typeof fetch
+    const loader = createPictureLoader({
+      fetchImpl,
+      serverUrl: async () => SERVER,
+      timeoutMs: 20,
+    })
+    await expect(loader('https://example.com/slow.png')).rejects.toThrow(
+      /took too long/,
+    )
+  })
+
+  it('reads picture sizes from png, jpeg, gif and webp headers', () => {
+    expect(pictureDimensions(pngBytes(120, 80))).toEqual({
+      width: 120,
+      height: 80,
+    })
+    expect(pictureDimensions(jpegBytes(120, 80))).toEqual({
+      width: 120,
+      height: 80,
+    })
+    expect(pictureDimensions(gifBytes(120, 80))).toEqual({
+      width: 120,
+      height: 80,
+    })
+    expect(pictureDimensions(webpBytes(120, 80))).toEqual({
+      width: 120,
+      height: 80,
+    })
+  })
+})

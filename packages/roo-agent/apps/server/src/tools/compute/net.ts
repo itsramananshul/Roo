@@ -147,6 +147,99 @@ async function assertPublicHost(url: URL): Promise<void> {
   }
 }
 
+/**
+ * GET a public URL as bytes. Same address checks as fetchPublicUrl (on every
+ * redirect hop), with a caller's byte cap and timeout for pictures pasted
+ * from a web page.
+ */
+export async function fetchPublicBinary(
+  input: string,
+  options: {
+    signal?: AbortSignal
+    timeoutMs?: number
+    maxBytes?: number
+    accept?: string
+  } = {},
+): Promise<{
+  status: number
+  bytes: Uint8Array
+  contentType: string
+  url: string
+}> {
+  const timeout = AbortSignal.timeout(options.timeoutMs ?? LOOKUP_TIMEOUT_MS)
+  const signal = options.signal
+    ? AbortSignal.any([options.signal, timeout])
+    : timeout
+  const maxBytes = options.maxBytes ?? MAX_BODY_BYTES
+  let url = new URL(input)
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicHost(url)
+    let response: Response
+    try {
+      response = await fetch(url, {
+        headers: {
+          'User-Agent': LOOKUP_USER_AGENT,
+          Accept: options.accept ?? '*/*',
+        },
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'manual',
+        signal,
+      })
+    } catch (error) {
+      throw new LookupError(
+        `Could not fetch ${url.host}: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+    const location = response.headers.get('location')
+    if (response.status >= 300 && response.status < 400 && location) {
+      await response.body?.cancel()
+      url = new URL(location, url)
+      continue
+    }
+    const declared = Number(response.headers.get('content-length'))
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await response.body?.cancel()
+      throw new LookupError('The response is too large.')
+    }
+    const bytes = await readBytes(response, maxBytes)
+    return {
+      status: response.status,
+      bytes,
+      contentType: response.headers.get('content-type') ?? '',
+      url: url.toString(),
+    }
+  }
+  throw new LookupError('Too many redirects.')
+}
+
+async function readBytes(
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const reader = response.body?.getReader()
+  if (!reader) return new Uint8Array()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    size += value.length
+    if (size > maxBytes) {
+      await reader.cancel()
+      throw new LookupError('The response is too large.')
+    }
+    chunks.push(value)
+  }
+  const bytes = new Uint8Array(size)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.length
+  }
+  return bytes
+}
+
 /** GET a user-supplied web page, refusing private destinations at every hop. */
 export async function fetchPublicUrl(
   input: string,

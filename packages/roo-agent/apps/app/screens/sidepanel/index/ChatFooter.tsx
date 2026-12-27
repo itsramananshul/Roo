@@ -44,6 +44,7 @@ export interface ChatFooterProps {
   attachments?: PendingAttachment[]
   onAddFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
+  onAttachmentError?: (message: string) => void
 }
 
 const FOOTER_PILL =
@@ -68,6 +69,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
   attachments,
   onAddFiles,
   onRemoveAttachment,
+  onAttachmentError,
 }) => {
   const { selectedFolder } = useWorkspace()
   const { servers: mcpServers } = useMcpServers()
@@ -167,6 +169,7 @@ export const ChatFooter: FC<ChatFooterProps> = ({
           attachments={attachments}
           onAddFiles={onAddFiles}
           onRemoveAttachment={onRemoveAttachment}
+          onAttachmentError={onAttachmentError}
           ref={chatInputRef}
           toolbar={
             <>
