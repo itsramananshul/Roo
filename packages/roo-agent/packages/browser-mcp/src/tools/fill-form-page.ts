@@ -416,6 +416,18 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
 
   const radioGroups = new Map<string, RawFormField>()
   const roleRadioGroups = new Map<Element, RawFormField>()
+  const radioForms = new Map<Element, number>()
+  /** Browsers group radios by form owner and name, not by name alone. */
+  const radioFormKey = (element: Element): string => {
+    const form = (element as HTMLInputElement).form ?? element.closest('form')
+    if (!form) return ''
+    let id = radioForms.get(form)
+    if (id === undefined) {
+      id = radioForms.size + 1
+      radioForms.set(form, id)
+    }
+    return `@${id}`
+  }
   const checkboxNames = new Map<string, number>()
 
   /** Adds one option to a radio group, creating the group on its first radio. */
@@ -471,7 +483,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     const optionLabel = labelFor(element)
     addRadioOption(
       radioGroups as Map<string | Element, RawFormField>,
-      `${frame}|${name}`,
+      `${frame}|${radioFormKey(element)}|${name}`,
       element,
       frame,
       layout,

@@ -1378,6 +1378,38 @@ describe('fill_from_document tool', () => {
   })
 })
 
+describe('radio buttons with the same name in two forms', () => {
+  const TWO = `<html><body>
+    <form><fieldset><legend>Plan</legend>
+      <label><input type="radio" name="q" value="m">Monthly</label>
+      <label><input type="radio" name="q" value="y">Yearly</label>
+    </fieldset></form>
+    <form><fieldset><legend>Gender</legend>
+      <label><input type="radio" name="q" value="f">Female</label>
+      <label><input type="radio" name="q" value="m">Male</label>
+    </fieldset></form>
+  </body></html>`
+
+  it('are two different questions', () => {
+    const fields = fieldsOf(TWO)
+    expect(fields.map((item) => item.label)).toEqual(['Plan', 'Gender'])
+    expect(fields[0].options?.map((option) => option.label)).toEqual([
+      'Monthly',
+      'Yearly',
+    ])
+    expect(fields[1].options?.map((option) => option.label)).toEqual([
+      'Female',
+      'Male',
+    ])
+    const plan = buildFillPlan(fields, factsFromData({ gender: 'Female' }))
+    expect(plan.entries[1]).toMatchObject({
+      label: 'Gender',
+      action: 'select',
+      value: 'f',
+    })
+  })
+})
+
 describe('radio buttons without a value attribute', () => {
   const GENDER = `<html><body><form><fieldset><legend>Gender</legend>
     <label><input type="radio" name="g">Male</label>
