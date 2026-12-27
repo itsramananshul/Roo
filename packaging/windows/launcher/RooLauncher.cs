@@ -1143,7 +1143,7 @@ static class RooLauncher
                     if (File.Exists(lnk)) links.Add(lnk);
                 }
                 // A pinned taskbar shortcut can have any name; StampShortcut
-                // only changes the ones that start Roo.exe.
+                // only changes the ones that start this Roo.
                 string pinned = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar");
@@ -1163,6 +1163,9 @@ static class RooLauncher
     }
 
     // Sets System.AppUserModel.ID on a shortcut that points at this launcher.
+    // A window pinned while no shortcut had its id left a pin that starts the
+    // bare browser, with an empty profile and no agent; that pin gets this
+    // launcher as its target. One with arguments (a web app) is left alone.
     static void StampShortcut(string lnk, string launcher, string appId)
     {
         object link = new CShellLink();
@@ -1171,15 +1174,28 @@ static class RooLauncher
             var file = (IPersistFile)link;
             file.Load(lnk, 2 /* STGM_READWRITE */);
             var target = new StringBuilder(1024);
-            ((IShellLinkW)link).GetPath(target, target.Capacity, IntPtr.Zero, 0);
+            var shell = (IShellLinkW)link;
+            shell.GetPath(target, target.Capacity, IntPtr.Zero, 0);
             if (target.Length == 0) return;
-            if (!string.Equals(Path.GetFullPath(target.ToString()), launcher, StringComparison.OrdinalIgnoreCase)) return;
+            string path = Path.GetFullPath(target.ToString());
+            bool bare = string.Equals(path, Path.Combine(here, "browser\\RooNav.exe"), StringComparison.OrdinalIgnoreCase);
+            if (bare)
+            {
+                var arguments = new StringBuilder(1024);
+                shell.GetArguments(arguments, arguments.Capacity);
+                if (arguments.ToString().Trim().Length > 0) return;
+                shell.SetPath(launcher);
+                shell.SetWorkingDirectory(here);
+                string icon = Path.Combine(here, "roo.ico");
+                shell.SetIconLocation(File.Exists(icon) ? icon : launcher, 0);
+            }
+            else if (!string.Equals(path, launcher, StringComparison.OrdinalIgnoreCase)) return;
             var store = (IPropertyStore)link;
             var key = new PropertyKey { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };
             PropVariant current;
             store.GetValue(ref key, out current);
             string existing = current.vt == 31 ? Marshal.PtrToStringUni(current.p) : null;
-            if (existing == appId) return;
+            if (existing == appId && !bare) return;
             var value = new PropVariant { vt = 31, p = Marshal.StringToCoTaskMemUni(appId) };
             try
             {
@@ -1188,7 +1204,7 @@ static class RooLauncher
                 file.Save(lnk, true);
                 // Explorer keeps the old id of a pin until it is told.
                 SHChangeNotify(0x2000 /* SHCNE_UPDATEITEM */, 0x3005 /* SHCNF_PATHW | SHCNF_FLUSHNOWAIT */, lnk, IntPtr.Zero);
-                Log("set the taskbar id on " + lnk);
+                Log((bare ? "made start Roo.exe: " : "set the taskbar id on ") + lnk);
             }
             finally { Marshal.FreeCoTaskMem(value.p); }
         }
@@ -1205,6 +1221,23 @@ static class RooLauncher
     interface IShellLinkW
     {
         void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int cch, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr idList);
+        void SetIDList(IntPtr idList);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int cch);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int cch);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int cch);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out ushort hotkey);
+        void SetHotkey(ushort hotkey);
+        void GetShowCmd(out int show);
+        void SetShowCmd(int show);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder icon, int cch, out int index);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string icon, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
     }
 
     [ComImport, Guid("0000010b-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
