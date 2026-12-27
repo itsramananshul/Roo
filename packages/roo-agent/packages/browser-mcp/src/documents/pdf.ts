@@ -10,7 +10,6 @@
  */
 
 import {
-  extractTextItems,
   getDocumentProxy,
   getResolvedPDFJS,
   type StructuredTextItem,
@@ -87,10 +86,15 @@ export async function readPdfTextLayer(
   // the caller's bytes stay usable for OCR or a retry.
   const pdf = await getDocumentProxy(new Uint8Array(bytes), {
     BinaryDataFactory: EmbeddedCMapBinaryDataFactory,
+    fontExtraProperties: true,
   })
   try {
-    const { totalPages, items } = await extractTextItems(pdf)
-    const pages = items.map((page) => normalizeWhitespace(layoutPdfItems(page)))
+    const totalPages = pdf.numPages
+    const pages: string[] = []
+    for (let pageNumber = 1; pageNumber <= totalPages; pageNumber++) {
+      const items = await readPageTextItems(pdf, pageNumber)
+      pages.push(normalizeWhitespace(layoutPdfItems(items)))
+    }
     const form = await readFormValues(pdf, totalPages)
     const stampedScans = await findStampedScans(pdf, pages, options)
     return {
@@ -102,6 +106,106 @@ export async function readPdfTextLayer(
   } finally {
     await pdf.loadingTask.destroy().catch(() => {})
   }
+}
+
+const MISSING_GLYPH = '\ufffd'
+
+/**
+ * Glyph names that only name a position in a custom encoding, not a letter.
+ * PDF.js maps the others from its glyph list and keeps the standard names.
+ */
+function isUnnamedGlyph(name: string): boolean {
+  if (!name || name.startsWith('.')) return true
+  if (/^g[0-9a-fA-F]{4}$/.test(name) || /^G[0-9a-fA-F]{2}$/.test(name)) {
+    return false
+  }
+  return /^(?:g|cid|gid|glyph|glyphid|glyphindex|index)[-_]?\d+$/i.test(name)
+}
+
+interface FontDifferences {
+  differences?: Map<number, string>
+}
+
+function fallbackGlyphChars(font: unknown): string[] {
+  const differences = (font as FontDifferences | undefined)?.differences
+  if (!(differences instanceof Map)) return []
+  const chars: string[] = []
+  for (const [code, name] of differences) {
+    if (code < 0 || code > 0xffff) continue
+    if (isUnnamedGlyph(name)) chars.push(String.fromCharCode(code))
+  }
+  return chars
+}
+
+interface RawPageTextItem {
+  str: string
+  fontName?: string
+  transform: number[]
+  width: number
+  height: number
+  dir: StructuredTextItem['dir']
+  hasEOL: boolean
+}
+
+function isRawPageTextItem(item: unknown): item is RawPageTextItem {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    typeof (item as { str?: unknown }).str === 'string' &&
+    Array.isArray((item as { transform?: unknown }).transform)
+  )
+}
+
+/**
+ * PDF text items for one page, with a gap in place of the code character
+ * PDF.js falls back to for a glyph name it does not know.
+ */
+async function readPageTextItems(
+  pdf: PdfDocument,
+  pageNumber: number,
+): Promise<StructuredTextItem[]> {
+  const page = await pdf.getPage(pageNumber)
+  const content = await page.getTextContent()
+  const raw = content.items.filter(isRawPageTextItem) as RawPageTextItem[]
+  if (raw.length === 0) return []
+  // Loading the page's fonts makes their differences available for lookup.
+  await page.getOperatorList().catch(() => undefined)
+  const store = (
+    page as unknown as {
+      commonObjs?: { get(name: string): unknown }
+    }
+  ).commonObjs
+  const fallbackChars = new Map<string, string[]>()
+  for (const item of raw) {
+    const fontName = item.fontName
+    if (!fontName || fallbackChars.has(fontName)) continue
+    let chars: string[] = []
+    try {
+      chars = fallbackGlyphChars(store?.get(fontName))
+    } catch {
+      chars = []
+    }
+    fallbackChars.set(fontName, chars)
+  }
+  return raw.map((item) => {
+    const [_a, _b, c, d, e, f] = item.transform
+    const fontName = item.fontName ?? ''
+    let str = item.str
+    for (const char of fallbackChars.get(fontName) ?? []) {
+      if (str.includes(char)) str = str.replaceAll(char, MISSING_GLYPH)
+    }
+    return {
+      str,
+      x: e,
+      y: f,
+      width: item.width,
+      height: item.height,
+      fontSize: Math.hypot(c, d),
+      fontFamily: content.styles[fontName]?.fontFamily ?? '',
+      dir: item.dir,
+      hasEOL: item.hasEOL,
+    }
+  })
 }
 
 /**

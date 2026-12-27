@@ -36,6 +36,38 @@ function pdfWithJapaneseLine(): Uint8Array {
   return new TextEncoder().encode(body)
 }
 
+/** A PDF whose Helvetica encoding has the given differences. */
+function pdfWithGlyphEncoding(
+  differences: string,
+  toUnicode?: string,
+): Uint8Array {
+  const content = 'BT /F1 12 Tf 72 720 Td (ABCD) Tj ET'
+  const font = `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /Type /Encoding /Differences ${differences} >>${toUnicode ? ' /ToUnicode 6 0 R' : ''} >>`
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    font,
+    ...(toUnicode
+      ? [`<< /Length ${toUnicode.length} >>\nstream\n${toUnicode}\nendstream`]
+      : []),
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((object, index) => {
+    offsets.push(body.length)
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xref = body.length
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets) {
+    body += `${String(offset).padStart(10, '0')} 00000 n \n`
+  }
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(body)
+}
+
 describe('PDF text layer', () => {
   it('keeps the columns of a drawn invoice table as tabs', async () => {
     const doc = await PDFDocument.create()
@@ -131,5 +163,47 @@ describe('PDF text layer', () => {
     const text = layer.pages[0] ?? ''
     expect(text).toContain('INVOICE 2026-118 Tanaka Trading')
     expect(text).toContain('日本語')
+  })
+
+  it('shows a gap for glyph names with no meaning and no ToUnicode', async () => {
+    const layer = await readPdfTextLayer(
+      pdfWithGlyphEncoding('[65 /g17 66 /cid123 67 /.notdef 68 /g18]'),
+      OPTIONS,
+    )
+    expect(layer.pages[0]).toBe('\ufffd\ufffd\ufffd\ufffd')
+  })
+
+  it('keeps standard glyph names and ToUnicode mappings', async () => {
+    const standard = await readPdfTextLayer(
+      pdfWithGlyphEncoding('[65 /A 66 /B 67 /C 68 /D]'),
+      OPTIONS,
+    )
+    expect(standard.pages[0]).toBe('ABCD')
+    const cmap = [
+      '/CIDInit /ProcSet findresource begin',
+      '12 dict begin',
+      'begincmap',
+      '/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def',
+      '/CMapName /Adobe-Identity-UCS def',
+      '/CMapType 2 def',
+      '1 begincodespacerange',
+      '<00> <FF>',
+      'endcodespacerange',
+      '4 beginbfchar',
+      '<41> <0048>',
+      '<42> <0049>',
+      '<43> <004A>',
+      '<44> <004B>',
+      'endbfchar',
+      'endcmap',
+      'CMapName currentdict /CMap defineresource pop',
+      'end',
+      'end',
+    ].join('\n')
+    const mapped = await readPdfTextLayer(
+      pdfWithGlyphEncoding('[65 /g17 66 /cid123 67 /.notdef 68 /g18]', cmap),
+      OPTIONS,
+    )
+    expect(mapped.pages[0]).toBe('HIJK')
   })
 })
