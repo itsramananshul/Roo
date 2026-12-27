@@ -202,6 +202,20 @@ describe('browsing memory search', () => {
     expect(hits.map((hit) => hit.title)).toEqual(['Second', 'First'])
   })
 
+  it('does not list recent pages for queries with no usable word', async () => {
+    useTempDb()
+    await page('https://new.example/', 'Unrelated newest', 'C++ templates')
+    await page('https://old.example/', 'C++ templates', 'C# notes', NOW - DAY)
+    for (const query of ['C++', 'C#', '猫', '🙂', 'a b']) {
+      expect(await store.search({ query, now: NOW })).toEqual([])
+    }
+    const recent = await store.search({ query: '', now: NOW })
+    expect(recent.map((hit) => hit.title)).toEqual([
+      'Unrelated newest',
+      'C++ templates',
+    ])
+  })
+
   it('a revisit updates the row instead of adding one, and re-indexes text', async () => {
     useTempDb()
     await page('https://a.example/p', 'Draft', 'old words', NOW - DAY)
