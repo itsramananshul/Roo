@@ -108,6 +108,8 @@ export function useOAuthProviderFlow(
     config.providerType,
   )
   const flowStartedRef = useRef(false)
+  /** Identifies the current device-code attempt so old polls are ignored. */
+  const deviceAttemptRef = useRef(0)
   // An old sign-in stays saved while the user signs in again, so only a
   // different one means that they finished.
   const signInBeforeRef = useRef<OAuthStatus | null>(null)
@@ -155,6 +157,7 @@ export function useOAuthProviderFlow(
     }
 
     signInBeforeRef.current = (await refresh()) ?? status
+    deviceAttemptRef.current += 1
     flowStartedRef.current = true
 
     try {
@@ -172,7 +175,9 @@ export function useOAuthProviderFlow(
   }
 
   async function handleClientAuth(auth: ClientAuthConfig, serverUrl: string) {
+    const attempt = deviceAttemptRef.current
     const { deviceData, codeVerifier } = await requestDeviceCode(auth)
+    if (attempt !== deviceAttemptRef.current) return
 
     const verificationUri =
       deviceData.verification_uri_complete ?? deviceData.verification_uri
@@ -196,6 +201,7 @@ export function useOAuthProviderFlow(
         startPolling(signInBeforeRef.current)
       },
       (message) => {
+        if (attempt !== deviceAttemptRef.current) return
         flowStartedRef.current = false
         setPendingDeviceCode(null)
         toast.error(`Failed to sign in to ${config.displayName}`, {
@@ -231,6 +237,9 @@ export function useOAuthProviderFlow(
     disconnect,
     startOAuthFlow,
     pendingDeviceCode,
-    clearDeviceCode: () => setPendingDeviceCode(null),
+    clearDeviceCode: () => {
+      deviceAttemptRef.current += 1
+      setPendingDeviceCode(null)
+    },
   }
 }

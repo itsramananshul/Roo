@@ -211,4 +211,35 @@ describe('signing in with a device code', () => {
     expect(saved).not.toHaveBeenCalled()
     expect(connected).not.toHaveBeenCalled()
   })
+
+  it('ignores a refused old attempt after a new sign-in starts', async () => {
+    function Page() {
+      flow = useOAuthProviderFlow(
+        {
+          providerType: 'qwen-code',
+          displayName: 'Qwen Code',
+          clientAuth,
+        },
+        [],
+        saved,
+      )
+      return null
+    }
+    root = createRoot(document.createElement('div') as unknown as Element)
+    await act(async () => root.render(createElement(Page)))
+    await act(async () => flow.startOAuthFlow(SERVER))
+    expect(polls).toHaveLength(1)
+
+    await act(async () => flow.clearDeviceCode())
+    await act(async () => flow.startOAuthFlow(SERVER))
+    expect(flow.pendingDeviceCode?.userCode).toBe('AB-12')
+    expect(polls).toHaveLength(2)
+
+    await act(async () => {
+      await polls[0]?.()
+    })
+
+    expect(flow.pendingDeviceCode?.userCode).toBe('AB-12')
+    expect(toastError).not.toHaveBeenCalled()
+  })
 })
