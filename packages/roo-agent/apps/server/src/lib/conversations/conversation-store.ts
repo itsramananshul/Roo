@@ -197,7 +197,7 @@ function likeSpellings(term: string): string[] {
   if (/^[\x00-\x7f]*$/.test(term)) {
     const escaped = escapeLikePattern(term)
     // Accented letters and the Turkish dotted I are not folded by SQLite LIKE.
-    const flexible = escaped.replace(/[aeiouncy]/g, '_')
+    const flexible = escaped.replace(/[a-z]/g, '_')
     return flexible === escaped ? [escaped] : [escaped, flexible]
   }
   const capitalised = term.charAt(0).toUpperCase() + term.slice(1)

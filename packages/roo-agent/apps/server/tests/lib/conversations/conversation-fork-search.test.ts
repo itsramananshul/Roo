@@ -637,6 +637,8 @@ describe('conversation search scoring', () => {
         messages: [
           user('m1', 'İstanbul otelleri'),
           user('m2', 'the café menu'),
+          user('m3', 'Škoda in Prague'),
+          user('m4', 'Dvořák in Prague'),
         ],
         targetType: 'browseros',
       })
@@ -646,6 +648,12 @@ describe('conversation search scoring', () => {
       expect((await store.search('cafe', 10)).map((h) => h.messageId)).toEqual([
         'm2',
       ])
+      expect((await store.search('skoda', 10)).map((h) => h.messageId)).toEqual(
+        ['m3'],
+      )
+      expect(
+        (await store.search('dvorak', 10)).map((h) => h.messageId),
+      ).toEqual(['m4'])
       expect(
         (await store.search('İstanbul', 10)).map((h) => h.messageId),
       ).toEqual(['m1'])
@@ -717,7 +725,21 @@ describe('conversation search scoring', () => {
     expect(search('purchase')).toEqual([])
     expect(search('interrupted')).toEqual([])
     expect(search('continued')).toEqual([])
-    expect(search('noma').map((hit) => hit.messageId)).toEqual(['r2'])
+    const [hit] = search('noma')
+    expect(hit?.messageId).toBe('r2')
+    const [titled] = searchConversationMessages(
+      [
+        {
+          id: 'c2',
+          updatedAt: 1,
+          lastMessagedAt: 1,
+          messages: messages.slice(2, 3),
+        },
+      ],
+      'noma',
+      10,
+    )
+    expect(titled?.title).toBe('book a table at Noma')
   })
 
   test('cuts a snippet around the match with highlight ranges', () => {

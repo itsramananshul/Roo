@@ -358,7 +358,7 @@ function findAnchor(
 
 function conversationTitle(messages: readonly UIMessage[]): string | undefined {
   const first = messages.find((message) => message.role === 'user')
-  const text = first ? extractMessageText(first) : ''
+  const text = first ? searchableMessageText(first) : ''
   return text ? text.slice(0, MAX_TITLE_CHARS) : undefined
 }
 
