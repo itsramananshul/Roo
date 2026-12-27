@@ -260,51 +260,78 @@ export interface WalkFileEntry {
   realPath: string
 }
 
+interface WalkFolder {
+  /** Where the search shows it, maybe through a link. */
+  shown: string
+  /** Where it really is. */
+  real: string
+}
+
+interface WalkState {
+  baseDir: string
+  onUnreadable?: (path: string) => void
+  /** Real folders that were walked already. */
+  visited: Set<string>
+  /** Linked folders, walked after all others. */
+  links: WalkFolder[]
+}
+
 /**
  * Walks visible files while preserving both display and canonical read paths.
  * Both folders must be resolved paths: they are not looked up again here, where
  * code in the workspace could have put a link in their place.
  * macOS cannot resolve a file it may not read; `onUnreadable` hears of those.
+ *
+ * Every real folder is walked once, or links that lead to each other would
+ * multiply the results. Links come last, so a file is shown at its own place
+ * and through a link only when the walk does not reach it otherwise.
  */
 export async function* walkFiles(
   dir: string,
   baseDir: string,
   onUnreadable?: (path: string) => void,
-  active: Set<string> = new Set([dir]),
-  openDir: string = dir,
 ): AsyncGenerator<WalkFileEntry> {
+  const links: WalkFolder[] = []
+  const state: WalkState = { baseDir, onUnreadable, visited: new Set(), links }
+  yield* walkFolder({ shown: dir, real: dir }, state)
+  // Walking one link can add more.
+  for (const link of links) yield* walkFolder(link, state)
+}
+
+async function* walkFolder(
+  folder: WalkFolder,
+  state: WalkState,
+): AsyncGenerator<WalkFileEntry> {
+  const { baseDir, onUnreadable, visited, links } = state
+  if (visited.has(folder.real)) return
+  visited.add(folder.real)
   let entries: Dirent[]
   try {
     entries = await inFolderWithoutLinks(
-      openDir,
-      async (folder) =>
-        (await readdir(folder, { withFileTypes: true })) as Dirent[],
+      folder.real,
+      async (path) =>
+        (await readdir(path, { withFileTypes: true })) as Dirent[],
     )
   } catch (error) {
     const { code } = error as NodeJS.ErrnoException
     if (code === 'EACCES' || code === 'EPERM')
-      onUnreadable?.(relative(baseDir, dir) || '.')
+      onUnreadable?.(relative(baseDir, folder.shown) || '.')
     return
   }
 
   for (const entry of entries) {
     const name = entry.name as string
-    const fullPath = join(dir, name)
-    const openPath = join(openDir, name)
+    const shown = join(folder.shown, name)
+    const real = join(folder.real, name)
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(name)) continue
-      active.add(fullPath)
-      try {
-        yield* walkFiles(fullPath, baseDir, onUnreadable, active, openPath)
-      } finally {
-        active.delete(fullPath)
-      }
+      yield* walkFolder({ shown, real }, state)
     } else if (entry.isFile() || entry.isSymbolicLink()) {
-      const canonical = await realpath(openPath).catch(() => null)
+      const canonical = await realpath(real).catch(() => null)
       if (!canonical) {
         // Links stay unreported: where they lead is unknown, maybe outside.
-        if (onUnreadable && (await isFileInside(baseDir, dir, name))) {
-          onUnreadable(relative(baseDir, fullPath))
+        if (onUnreadable && (await isFileInside(baseDir, folder.shown, name))) {
+          onUnreadable(relative(baseDir, shown))
         }
         continue
       }
@@ -312,19 +339,12 @@ export async function* walkFiles(
       if (entry.isSymbolicLink()) {
         const target = await stat(canonical).catch(() => null)
         if (target?.isDirectory()) {
-          if (IGNORED_DIRS.has(name)) continue
-          if (active.has(canonical)) continue
-          active.add(canonical)
-          try {
-            yield* walkFiles(fullPath, baseDir, onUnreadable, active, canonical)
-          } finally {
-            active.delete(canonical)
-          }
+          if (!IGNORED_DIRS.has(name)) links.push({ shown, real: canonical })
           continue
         }
       }
       yield {
-        path: relative(baseDir, fullPath),
+        path: relative(baseDir, shown),
         realPath: canonical,
       }
     }

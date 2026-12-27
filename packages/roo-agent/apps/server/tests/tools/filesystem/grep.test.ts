@@ -380,13 +380,17 @@ describe('filesystem_grep', () => {
     }
   })
 
-  it('searches inside a linked folder within the workspace', async () => {
+  it('searches linked folders, each real folder once', async () => {
+    const hidden = join(tmpDir, 'node_modules', 'pkg')
     await mkdir(join(tmpDir, 'real'))
+    await mkdir(hidden, { recursive: true })
     await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await writeFile(join(hidden, 'b.txt'), 'needle')
     await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
+    await symlink(hidden, join(tmpDir, 'pkg'))
     const result = await exec({ pattern: 'needle' })
     expect(slashes(result.text).split('\n').filter(Boolean).sort()).toEqual([
-      'link/a.txt:1:needle',
+      'pkg/b.txt:1:needle',
       'real/a.txt:1:needle',
     ])
   })

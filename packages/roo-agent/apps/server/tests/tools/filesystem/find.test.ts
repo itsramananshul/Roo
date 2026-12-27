@@ -190,15 +190,41 @@ describe('filesystem_find', () => {
     }
   })
 
-  it('searches inside a linked folder within the workspace', async () => {
+  it('lists a file in a linked folder once, at its own place', async () => {
     await mkdir(join(tmpDir, 'real'))
     await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
     await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
     const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n')).toEqual(['real/a.txt'])
+  })
+
+  it('searches a linked folder that the search does not reach otherwise', async () => {
+    const real = join(tmpDir, 'node_modules', 'pkg')
+    await mkdir(join(real, 'sub'), { recursive: true })
+    await writeFile(join(real, 'a.txt'), 'x')
+    await writeFile(join(real, 'sub', 'b.txt'), 'x')
+    await symlink(real, join(tmpDir, 'pkg'))
+    const result = await exec({ pattern: '*' })
     expect(slashes(result.text).split('\n').sort()).toEqual([
-      'link/a.txt',
-      'real/a.txt',
+      'pkg/a.txt',
+      'pkg/sub/b.txt',
     ])
+  })
+
+  it('visits folders that link to each other once', async () => {
+    const names = ['d0', 'd1', 'd2', 'd3']
+    for (const name of names) {
+      await mkdir(join(tmpDir, name))
+      await writeFile(join(tmpDir, name, 'a.txt'), 'x')
+      for (const other of names) {
+        if (other === name) continue
+        await symlink(join(tmpDir, other), join(tmpDir, name, `to-${other}`))
+      }
+    }
+    const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n').sort()).toEqual(
+      names.map((name) => `${name}/a.txt`),
+    )
   })
 
   it('does not walk a linked folder that leads back up', async () => {
