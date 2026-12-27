@@ -95,6 +95,8 @@ const KEY_TOKENS: Record<string, string> = {
   del: 'Delete',
   tab: 'Tab',
   space: 'Space',
+  plus: '+',
+  minus: '-',
   page_up: 'PageUp',
   pageup: 'PageUp',
   prior: 'PageUp',

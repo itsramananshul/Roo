@@ -326,6 +326,20 @@ describe('computer held keys and modifiers', () => {
     )
   })
 
+  it('presses the plus and minus keys by symbol or xdotool name', async () => {
+    const target = page()
+    await target.run({ action: 'key', keys: '+' })
+    await target.run({ action: 'key', keys: 'minus' })
+    await target.run({ action: 'key', keys: 'ctrl+plus' })
+    const downs = target.events.filter((event) => event.type === 'keyDown')
+    expect(downs).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ key: '+' }),
+        expect.objectContaining({ key: '-' }),
+      ]),
+    )
+  })
+
   it('presses and releases a non-modifier key in hold_key', async () => {
     const target = page()
     await target.run({ action: 'hold_key', keys: 'w', duration: 0 })
@@ -462,6 +476,9 @@ describe('toKeyCombo', () => {
     expect(toKeyCombo('ctrl++')).toBe('Control++')
     expect(toKeyCombo('+')).toBe('+')
     expect(toKeyCombo(['ctrl', '+'])).toBe('Control++')
+    expect(toKeyCombo('minus')).toBe('-')
+    expect(toKeyCombo('plus')).toBe('+')
+    expect(toKeyCombo('ctrl+plus')).toBe('Control++')
   })
 })
 
