@@ -31,10 +31,15 @@ const SESSION_ARG_DESCRIPTION =
 function resolveSessionHandle(
   args: Record<string, unknown>,
   enabled: boolean | undefined,
+  clientSessionId?: string,
 ): { sessionHandle?: string; toolArgs: Record<string, unknown> } {
   if (!enabled) return { toolArgs: args }
   const provided = typeof args.session === 'string' ? args.session.trim() : ''
-  const sessionHandle = provided.length > 0 ? provided : crypto.randomUUID()
+  const fallback =
+    clientSessionId && clientSessionId.length > 0
+      ? clientSessionId
+      : crypto.randomUUID()
+  const sessionHandle = provided.length > 0 ? provided : fallback
   const toolArgs = { ...args }
   delete toolArgs.session
   return { sessionHandle, toolArgs }
@@ -79,7 +84,11 @@ type RegisterFn = (
   },
   handler: (
     args: Record<string, unknown>,
-    extra?: { mcpReq?: { signal?: AbortSignal } },
+    extra?: {
+      mcpReq?: { signal?: AbortSignal }
+      sessionId?: string
+      http?: { req?: Request }
+    },
   ) => Promise<{
     content: unknown
     isError?: boolean
@@ -229,9 +238,13 @@ export function registerBrowserTools(
         const source = options.source ?? 'mcp'
         const startTime = performance.now()
         const duration = () => Math.round(performance.now() - startTime)
+        const clientSessionId =
+          extra?.sessionId?.trim() ||
+          extra?.http?.req?.headers.get('mcp-session-id')?.trim()
         const { sessionHandle, toolArgs } = resolveSessionHandle(
           args,
           options.sessionIdentity,
+          clientSessionId,
         )
         const sessionField =
           sessionHandle !== undefined ? { session: sessionHandle } : undefined
