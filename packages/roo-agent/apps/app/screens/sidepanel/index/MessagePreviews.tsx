@@ -75,7 +75,14 @@ const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
     case 'image':
       return <ImagePreview src={src} name={target.name} />
     case 'pdf':
-      return <PdfPreview src={src} name={target.name} download={download} />
+      return (
+        <PdfPreview
+          src={src}
+          name={target.name}
+          download={download}
+          local={target.source.type === 'path'}
+        />
+      )
     case 'csv':
       return (
         <CsvPreview
@@ -148,50 +155,86 @@ const ImagePreview: FC<{ src: string; name: string }> = ({ src, name }) => {
  * HTML would otherwise render as a page at the extension's origin.
  * `unavailable` is set when a data URL is not a PDF.
  */
-function useFrameableUrl(src: string): {
+function useFrameableUrl(
+  src: string,
+  probe: boolean,
+): {
   url: string | undefined
-  unavailable: boolean
+  unavailable: 'invalid' | 'unreachable' | undefined
 } {
   const isData = src.startsWith('data:')
   const [frame, setFrame] = useState<{
     src: string
     url: string | undefined
-    unavailable: boolean
-  }>({ src, url: isData ? undefined : src, unavailable: false })
+    unavailable: 'invalid' | 'unreachable' | undefined
+  }>({
+    src,
+    url: isData || probe ? undefined : src,
+    unavailable: undefined,
+  })
   useEffect(() => {
-    if (!src.startsWith('data:')) {
-      setFrame({ src, url: src, unavailable: false })
+    if (isData) {
+      const blob = pdfBlobFromDataUrl(src)
+      if (!blob) {
+        setFrame({ src, url: undefined, unavailable: 'invalid' })
+        return
+      }
+      const objectUrl = URL.createObjectURL(blob)
+      setFrame({ src, url: objectUrl, unavailable: undefined })
+      return () => URL.revokeObjectURL(objectUrl)
+    }
+    if (!probe) {
+      setFrame({ src, url: src, unavailable: undefined })
       return
     }
-    const blob = pdfBlobFromDataUrl(src)
-    if (!blob) {
-      setFrame({ src, url: undefined, unavailable: true })
-      return
+    // The server answers a missing or refused file with JSON; an iframe would
+    // show that raw error. Check the address loads before framing it.
+    let active = true
+    const controller = new AbortController()
+    setFrame({ src, url: undefined, unavailable: undefined })
+    void (async () => {
+      try {
+        const response = await fetch(src, { signal: controller.signal })
+        void response.body?.cancel().catch(() => undefined)
+        if (!active) return
+        setFrame({
+          src,
+          url: response.ok ? src : undefined,
+          unavailable: response.ok ? undefined : 'unreachable',
+        })
+      } catch {
+        if (active)
+          setFrame({ src, url: undefined, unavailable: 'unreachable' })
+      }
+    })()
+    return () => {
+      active = false
+      controller.abort()
     }
-    const objectUrl = URL.createObjectURL(blob)
-    setFrame({ src, url: objectUrl, unavailable: false })
-    return () => URL.revokeObjectURL(objectUrl)
-  }, [src])
+  }, [src, isData, probe])
   // A frame state left over from a previous `src` is never shown.
   if (frame.src !== src) {
-    return { url: isData ? undefined : src, unavailable: false }
+    return { url: isData || probe ? undefined : src, unavailable: undefined }
   }
   return { url: frame.url, unavailable: frame.unavailable }
 }
 
-const PdfPreview: FC<{ src: string; name: string; download?: string }> = ({
-  src,
-  name,
-  download,
-}) => {
-  const { url: frameUrl, unavailable } = useFrameableUrl(src)
+const PdfPreview: FC<{
+  src: string
+  name: string
+  download?: string
+  local?: boolean
+}> = ({ src, name, download, local = false }) => {
+  const { url: frameUrl, unavailable } = useFrameableUrl(src, local)
   if (unavailable) {
     return (
       <FileCard
         src={src}
         name={name}
         download={download}
-        note="Not a valid PDF"
+        note={
+          unavailable === 'invalid' ? 'Not a valid PDF' : 'Preview unavailable'
+        }
       />
     )
   }
