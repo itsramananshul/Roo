@@ -70,3 +70,18 @@ it('saves two documents with one very long title', async () => {
   expect(first).toMatch(/^(季度报告)+季度\.docx$/)
   expect(second).toBe(first.replace('.docx', '-2.docx'))
 })
+
+it('only removes the same extension from the suggested name', async () => {
+  const document = await writeNamedToolOutputFile({
+    filename: 'Minutes 24.12.2026',
+    extension: 'docx',
+    content: new Uint8Array([1]),
+  })
+  expect(basename(document)).toBe('Minutes-24-12-2026.docx')
+  const deck = await writeNamedToolOutputFile({
+    filename: 'Release notes v2.0.pptx',
+    extension: 'pptx',
+    content: new Uint8Array([1]),
+  })
+  expect(basename(deck)).toBe('Release-notes-v2-0.pptx')
+})
