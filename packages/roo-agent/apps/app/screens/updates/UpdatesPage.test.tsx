@@ -59,6 +59,39 @@ describe('UpdatesPage', () => {
     expect(checkNowButton(html)).not.toContain('disabled=""')
   })
 
+  it('does not show an old failed install when Roo is up to date', () => {
+    hookState = {
+      status: {
+        repo: 'itsramananshul/Roo',
+        current: '0.0.200',
+        currentSource: 'server',
+        latest: '0.0.200',
+        available: false,
+        notes: null,
+        releaseName: null,
+        releaseUrl: null,
+        publishedAt: null,
+        asset: null,
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        download: { phase: 'idle', version: null, received: 0, total: 0 },
+        install: {
+          supported: true,
+          lastResult: {
+            result: 'failed',
+            reason: 'could not mount the DMG',
+            at: '2026-10-01T00:00:00Z',
+          },
+        },
+      },
+      isLoading: false,
+      error: null,
+    }
+    const html = render()
+
+    expect(html).toContain('Roo is up to date.')
+    expect(html).not.toContain('The last update attempt failed')
+  })
+
   it('shows a ready download and its install button when the check fails', () => {
     hookState = {
       status: {

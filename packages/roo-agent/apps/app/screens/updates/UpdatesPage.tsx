@@ -155,12 +155,14 @@ export const UpdatesPage: FC = () => {
             </p>
           )}
 
-          {status?.install.lastResult?.result === 'failed' && (
-            <p className="text-destructive text-sm">
-              The last update attempt failed ({status.install.lastResult.reason}
-              ). The previous version was kept.
-            </p>
-          )}
+          {status?.available !== false &&
+            status?.install.lastResult?.result === 'failed' && (
+              <p className="text-destructive text-sm">
+                The last update attempt failed (
+                {status.install.lastResult.reason}
+                ). The previous version was kept.
+              </p>
+            )}
         </CardContent>
       </Card>
 

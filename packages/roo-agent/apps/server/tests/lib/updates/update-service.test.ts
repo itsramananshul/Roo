@@ -243,6 +243,47 @@ describe('update status', () => {
     expect(status.errorKind).toBe('unsupported_platform')
   })
 
+  it('drops a failed install result once Roo is on that version', async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    writeFileSync(
+      join(updatesDir, 'last-install.json'),
+      JSON.stringify({
+        result: 'failed',
+        reason: 'could not mount the DMG',
+        at: '2026-10-01T00:00:00Z',
+      }),
+    )
+    fake.release = release('v0.0.200', [dmgAsset('0.0.200')])
+    const { service } = makeService({
+      updatesDir,
+      serverVersion: '0.0.200',
+    })
+    const status = await service.getStatus()
+    expect(status.available).toBe(false)
+    expect(status.install.lastResult).toBeNull()
+  })
+
+  it('drops a failed install result for a version now installed', async () => {
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    writeFileSync(
+      join(updatesDir, 'last-install.json'),
+      JSON.stringify({
+        result: 'failed',
+        reason: 'could not mount the DMG',
+        at: '2026-10-01T00:00:00Z',
+        version: '0.0.170',
+      }),
+    )
+    fake.release = release('v0.0.171', [dmgAsset('0.0.171')])
+    const { service } = makeService({
+      updatesDir,
+      serverVersion: '0.0.170',
+    })
+    const status = await service.getStatus()
+    expect(status.available).toBe(true)
+    expect(status.install.lastResult).toBeNull()
+  })
+
   it('reads the repo override from the environment', () => {
     expect(resolveUpdateRepo({})).toBe('itsramananshul/Roo')
     expect(resolveUpdateRepo({ ROO_UPDATE_REPO: 'me/fork' })).toBe('me/fork')
@@ -462,6 +503,7 @@ describe('install', () => {
     expect(call.command).toBe('/bin/bash')
     expect(call.args).toEqual([join(updatesDir, 'roo-install-helper.sh')])
     expect(call.env.ROO_UPDATE_TARGET).toBe(bundle)
+    expect(call.env.ROO_UPDATE_VERSION).toBe('0.0.170')
     expect(call.env.ROO_UPDATE_DMG).toBe(
       join(updatesDir, 'Roo-0.0.170-arm64.dmg'),
     )

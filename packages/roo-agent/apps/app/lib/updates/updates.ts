@@ -34,7 +34,12 @@ export interface UpdateStatus {
     supported: boolean
     reason?: string
     bundlePath?: string | null
-    lastResult?: { result: 'ok' | 'failed'; reason: string; at: string } | null
+    lastResult?: {
+      result: 'ok' | 'failed'
+      reason: string
+      at: string
+      version?: string
+    } | null
   }
 }
 
