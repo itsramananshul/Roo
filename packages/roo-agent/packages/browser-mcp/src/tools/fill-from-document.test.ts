@@ -739,6 +739,67 @@ describe('fill_from_document tool', () => {
     ).toBe('ok')
   })
 
+  it('selects every choice of a multiple list and keeps those already selected', async () => {
+    const skills = `<form><label>Skills <select multiple name="skills">
+      <option value="js">JavaScript</option><option value="py">Python</option><option value="go" selected>Go</option>
+    </select></label></form>`
+    const browser = createFakeBrowser(
+      { 'https://forms.test/skills': skills },
+      {
+        'https://forms.test/skills': (page) => {
+          const select = page.document.querySelector(
+            'select',
+          ) as HTMLSelectElement
+          Object.defineProperty(select, 'multiple', { value: true })
+          const options = Array.from(
+            page.document.querySelectorAll('option'),
+          ) as HTMLOptionElement[]
+          const chosen = new Set(
+            options.flatMap((option, index) =>
+              option.hasAttribute('selected') ? [index] : [],
+            ),
+          )
+          options.forEach((option, index) => {
+            Object.defineProperty(option, 'selected', {
+              get: () => chosen.has(index),
+              set: (value: boolean) => {
+                if (!value) chosen.delete(index)
+                else {
+                  if (!select.multiple) chosen.clear()
+                  chosen.add(index)
+                }
+              },
+            })
+          })
+        },
+      },
+    )
+    const page = browser.open('https://forms.test/skills')
+    const result = await executeTool(
+      fill_from_document,
+      {
+        page,
+        data: { skills: ['JavaScript', 'Python'] },
+        dryRun: false,
+      },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      mismatches: unknown[]
+      failures: unknown[]
+    }
+    expect(structured.mismatches).toEqual([])
+    expect(structured.failures).toEqual([])
+    const select = browser.pages
+      .get(page)
+      ?.document.querySelector('select') as HTMLSelectElement
+    const selected = Array.from(select.options)
+      .filter((option) => option.selected)
+      .map((option) => option.textContent)
+    expect(selected).toEqual(['JavaScript', 'Python', 'Go'])
+  })
+
   it('never fills in a formula that has no result yet', async () => {
     const browser = createFakeBrowser(
       {

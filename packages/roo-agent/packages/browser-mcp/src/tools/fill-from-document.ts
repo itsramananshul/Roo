@@ -11,6 +11,7 @@ import {
   readFormForCdp,
   readFormInPage,
   selectValueInPage,
+  selectValuesInPage,
   setNativeValueInPage,
 } from './fill-form-page'
 import {
@@ -609,6 +610,17 @@ async function applyEntry(
       await setInPage(setNativeValueInPage)
       return
     case 'select': {
+      if (raw.inputType === 'select-multiple') {
+        const values = entry.values ?? [value]
+        const selected = await actingOnPage(() =>
+          callOn(session, handle, selectValuesInPage.toString(), [values]),
+        )
+        if (selected?.value === null)
+          throw new Error(
+            `option "${values.join(', ')}" is not in the list any more`,
+          )
+        return
+      }
       const selected = await setInPage(selectValueInPage)
       if (selected?.value === null)
         throw new Error(`option "${value}" is not in the list any more`)

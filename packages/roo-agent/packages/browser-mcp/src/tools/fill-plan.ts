@@ -139,6 +139,8 @@ export interface PlanEntry {
   action: PlanAction
   /** Value to write (the option value for select/radio). */
   value?: string
+  /** Option values for a multiple select. */
+  values?: string[]
   /** Human-readable value (the option label for select/radio). */
   display?: string
   concept?: Concept
@@ -1116,6 +1118,70 @@ function checkboxEntry(
   }
 }
 
+function multipleChoiceEntry(
+  field: FormField,
+  value: string,
+  base: EntryBase,
+  common: EntryCommon,
+  confidence: number,
+  dateOrder: DateOrder | undefined,
+): PlanEntry {
+  const choices = field.options ?? []
+  const split = (text: string) =>
+    text
+      .split(/[,;\n]+/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+  let parts = split(value)
+  if (parts.length === 1 && /\s+and\s+/i.test(parts[0] ?? '')) {
+    const byAnd = (parts[0] ?? '').split(/\s+and\s+/i).map((p) => p.trim())
+    if (
+      byAnd.every((part) =>
+        matchOption(part, choices, common.concept, dateOrder),
+      )
+    )
+      parts = byAnd
+  }
+  const matches = parts
+    .map((part) => matchOption(part, choices, common.concept, dateOrder))
+    .filter((match): match is NonNullable<typeof match> => match !== undefined)
+  if (matches.length === 0) {
+    const listed = choices
+      .slice(0, 12)
+      .map((option) => option.label || option.value)
+      .join(', ')
+    const more = choices.length > 12 ? ', …' : ''
+    return skipEntry(
+      base,
+      `no option matches "${value}" (options: ${listed}${more})`,
+      common,
+    )
+  }
+  const unique = matches.filter(
+    (match, index) =>
+      matches.findIndex(
+        (other) => other.option.value === match.option.value,
+      ) === index,
+  )
+  const values = unique.map((match) => match.option.value)
+  const labels = unique.map((match) => match.option.label || match.option.value)
+  const vias = [...new Set(unique.map((match) => match.via))].filter(
+    (via) => via !== 'exact option',
+  )
+  return {
+    ...base,
+    ...common,
+    action: 'select',
+    value: values.join(', '),
+    values,
+    display: labels.join(', '),
+    confidence: round(
+      confidence * Math.min(...unique.map((match) => match.confidence)),
+    ),
+    ...(vias.length > 0 && { reason: `options by ${vias.join(', ')}` }),
+  }
+}
+
 function choiceEntry(
   field: FormField,
   value: string,
@@ -1125,6 +1191,20 @@ function choiceEntry(
   dateOrder: DateOrder | undefined,
 ): PlanEntry {
   const choices = field.options ?? []
+  if (
+    field.kind === 'select' &&
+    field.inputType === 'select-multiple' &&
+    choices.length > 0
+  ) {
+    return multipleChoiceEntry(
+      field,
+      value,
+      base,
+      common,
+      confidence,
+      dateOrder,
+    )
+  }
   if (choices.length === 0) {
     // Custom dropdowns often render options only once opened.
     return {
@@ -1428,6 +1508,20 @@ function readBackStatus(
     return { status: actual === expected ? 'ok' : 'mismatch', actual }
   }
   if (entry.action === 'select') {
+    if (field.inputType === 'select-multiple') {
+      const selected = (field.options ?? [])
+        .filter((option) => option.selected)
+        .map((option) => option.value)
+      const wanted = entry.values ?? [expected]
+      const ok = wanted.every((value) => selected.includes(value))
+      const labels = selected
+        .map(
+          (value) =>
+            field.options?.find((item) => item.value === value)?.label ?? value,
+        )
+        .join(', ')
+      return { status: ok ? 'ok' : 'mismatch', actual: labels }
+    }
     const label =
       field.options?.find((item) => item.value === actual)?.label ?? actual
     const wanted = entry.display ?? expected
