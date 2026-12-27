@@ -186,15 +186,33 @@ const PROBE_EXPRESSION = `(() => {
     return false;
   };
   const frames = [];
+  const visibleBox = (el) => {
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    return r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05;
+  };
   for (const f of document.querySelectorAll('iframe')) {
     if (frames.length >= 40) break;
-    const r = f.getBoundingClientRect();
-    const s = getComputedStyle(f);
     frames.push({
       src: String(f.src || '').slice(0, 500),
       title: String(f.title || '').slice(0, 200),
-      visible: r.width > 2 && r.height > 2 && s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0.05,
+      visible: visibleBox(f),
       solved: solved(f),
+    });
+  }
+  // Turnstile draws its iframe in a closed shadow root, so the host element is
+  // the only part page script can see.
+  for (const w of document.querySelectorAll('.cf-turnstile')) {
+    if (frames.length >= 40) break;
+    if (!visibleBox(w)) continue;
+    const scope = w.closest('form') || w.parentElement || document;
+    const fields = [...scope.querySelectorAll('input[name="cf-turnstile-response"], textarea[name="cf-turnstile-response"]')];
+    if (fields.length > 0 && fields.every((field) => !!field.value)) continue;
+    frames.push({
+      src: 'https://challenges.cloudflare.com/turnstile/v0/api.js',
+      title: 'Cloudflare Turnstile',
+      visible: true,
+      solved: false,
     });
   }
   const markers = ${JSON.stringify(Object.keys(MARKER_RULES))}.filter((sel) => {

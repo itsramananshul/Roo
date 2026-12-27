@@ -19,7 +19,7 @@ const page = (extra: Partial<ChallengeSignals>): ChallengeSignals => ({
 /** Runs the real page probe on a small document in which every frame shows. */
 function probeHtml(html: string, url = 'https://shop.test/login') {
   const { document } = parseHTML(`<html><body>${html}</body></html>`)
-  for (const frame of document.querySelectorAll('iframe')) {
+  for (const frame of document.querySelectorAll('iframe, .cf-turnstile')) {
     frame.getBoundingClientRect = () => ({ width: 304, height: 78 }) as DOMRect
   }
   const style = { visibility: 'visible', display: 'block', opacity: '1' }
@@ -55,6 +55,19 @@ describe('tick-box widgets that stay visible after they are solved', () => {
   it('still reports a second widget that is not solved', async () => {
     const both = recaptcha('token') + recaptcha('')
     expect((await probeHtml(both))?.provider).toBe('reCAPTCHA')
+  })
+})
+
+describe('Cloudflare Turnstile widgets with a closed shadow root', () => {
+  const form = (answer: string) =>
+    `<form><div class="cf-turnstile" data-sitekey="3x00000000000000000000FF"></div><input type="hidden" name="cf-turnstile-response" value="${answer}"></form>`
+
+  it('detects a visible widget while its response field is empty', async () => {
+    expect((await probeHtml(form('')))?.provider).toBe('Cloudflare Turnstile')
+  })
+
+  it('ignores the widget once its response field holds a token', async () => {
+    expect(await probeHtml(form('token'))).toBeNull()
   })
 })
 
