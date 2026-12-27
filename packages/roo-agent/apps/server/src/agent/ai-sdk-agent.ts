@@ -64,6 +64,7 @@ import {
   toolRequestSize,
 } from './small-context'
 import { appendSteerModelMessages } from './steering'
+import { markToolErrors } from './tool-errors'
 import type { ResolvedAgentConfig } from './types'
 
 export interface AiSdkAgentConfig {
@@ -515,7 +516,7 @@ export class AiSdkAgent {
         contextWindow,
         buildSystemPrompt(promptOptions).length,
       )
-      const agentTools = fitted.tools
+      const agentTools = markToolErrors(fitted.tools)
       if (fitted.dropped.length > 0) {
         logger.info('Fitted tools to a small context window', {
           conversationId: config.resolvedConfig.conversationId,

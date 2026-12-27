@@ -7,9 +7,11 @@
 import { describe, expect, it } from 'bun:test'
 import { APICallError } from '@ai-sdk/provider'
 import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
-import { createAgentUIStreamResponse, ToolLoopAgent } from 'ai'
+import { createAgentUIStreamResponse, ToolLoopAgent, tool } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
-import { toChatErrorText } from '../../src/agent/chat-error'
+import { z } from 'zod'
+import { streamErrorText, toChatErrorText } from '../../src/agent/chat-error'
+import { markToolErrors } from '../../src/agent/tool-errors'
 
 function rateLimited(): APICallError {
   return new APICallError({
@@ -80,5 +82,141 @@ describe('chat stream error propagation', () => {
     })
 
     expect(await readErrorFrame(response)).toBe('An error occurred.')
+  })
+})
+
+describe('chat stream tool errors', () => {
+  const usage = {
+    inputTokens: {
+      total: 10,
+      noCache: 10,
+      cacheRead: undefined,
+      cacheWrite: undefined,
+    },
+    outputTokens: { total: 5, reasoning: undefined },
+  }
+
+  async function readChunks(response: Response): Promise<unknown[]> {
+    const body = await response.text()
+    const chunks: unknown[] = []
+    for (const line of body.split('\n')) {
+      if (!line.startsWith('data: ')) continue
+      const payload = line.slice(6)
+      if (payload === '[DONE]') continue
+      chunks.push(JSON.parse(payload))
+    }
+    return chunks
+  }
+
+  function agentWithTool(parts: unknown[]): ToolLoopAgent {
+    let call = 0
+    return new ToolLoopAgent({
+      model: new MockLanguageModelV3({
+        doStream: async () => {
+          call += 1
+          return {
+            stream: new ReadableStream({
+              start(controller) {
+                if (call === 1) {
+                  for (const part of parts) controller.enqueue(part)
+                } else {
+                  controller.enqueue({ type: 'text-start', id: 't' })
+                  controller.enqueue({
+                    type: 'text-delta',
+                    id: 't',
+                    delta: 'done',
+                  })
+                  controller.enqueue({ type: 'text-end', id: 't' })
+                  controller.enqueue({
+                    type: 'finish',
+                    finishReason: { unified: 'stop', raw: 'stop' },
+                    usage,
+                  })
+                }
+                controller.close()
+              },
+            }),
+          }
+        },
+      }),
+      tools: markToolErrors({
+        explode: tool({
+          description: 'Always fails.',
+          inputSchema: z.object({}),
+          execute: async () => {
+            throw new Error('Tab crashed')
+          },
+        }),
+        open: tool({
+          description: 'Needs a path.',
+          inputSchema: z.object({ path: z.string() }),
+          execute: async () => 'opened',
+        }),
+      }),
+    })
+  }
+
+  it('keeps a thrown tool failure as its plain message', async () => {
+    const response = await createAgentUIStreamResponse({
+      agent: agentWithTool([
+        {
+          type: 'tool-call',
+          toolCallId: 'c1',
+          toolName: 'explode',
+          input: '{}',
+        },
+        {
+          type: 'finish',
+          finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+          usage,
+        },
+      ]),
+      uiMessages: [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      ],
+      onError: (error: unknown) => streamErrorText(error),
+    })
+    const chunks = (await readChunks(response)) as Array<{
+      type: string
+      errorText?: string
+    }>
+    const errorChunk = chunks.find(
+      (chunk) => chunk.type.includes('tool') && chunk.type.includes('error'),
+    )
+    expect(errorChunk?.errorText).toBe('Tab crashed')
+    expect(
+      parseChatErrorEnvelope(errorChunk?.errorText ?? '') ?? null,
+    ).toBeNull()
+  })
+
+  it('keeps invalid tool arguments from turning into a chat error', async () => {
+    const response = await createAgentUIStreamResponse({
+      agent: agentWithTool([
+        {
+          type: 'tool-call',
+          toolCallId: 'c2',
+          toolName: 'open',
+          input: '{"wrong":1}',
+        },
+        {
+          type: 'finish',
+          finishReason: { unified: 'tool-calls', raw: 'tool_calls' },
+          usage,
+        },
+      ]),
+      uiMessages: [
+        { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'hi' }] },
+      ],
+      onError: (error: unknown) => streamErrorText(error),
+    })
+    const chunks = (await readChunks(response)) as Array<{
+      type: string
+      errorText?: string
+    }>
+    const errorChunk = chunks.find(
+      (chunk) => chunk.type.includes('tool') && chunk.type.includes('error'),
+    )
+    expect(errorChunk?.errorText).toBeTruthy()
+    expect(parseChatErrorEnvelope(errorChunk?.errorText ?? '')).toBeNull()
   })
 })
