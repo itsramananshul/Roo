@@ -385,3 +385,28 @@ describe('what is stored of a row', () => {
     )
   })
 })
+
+describe('row targets in a shadow root', () => {
+  it('searches only the recorded root', () => {
+    const { document, window } = parseHTML(
+      '<body><ul><li>Alice <button>Delete</button></li></ul><div id="host"></div></body>',
+    )
+    const host = document.getElementById('host') as unknown as HTMLElement
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<ul><li>Alice <button>Delete</button></li></ul>'
+    const shadowButton = shadow.querySelector('button') as unknown as Element
+    const run = new Function(
+      'document',
+      'window',
+      `return (${rowTargetsExpression(
+        'Alice Delete',
+        'button',
+        'Delete',
+        "document.getElementById('host').shadowRoot",
+      )})`,
+    )
+    const found = run(document, window) as Element[]
+    expect(found).toHaveLength(1)
+    expect(found[0]).toBe(shadowButton)
+  })
+})

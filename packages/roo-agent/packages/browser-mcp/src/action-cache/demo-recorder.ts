@@ -266,7 +266,9 @@ function sameTarget(a: CachedAction, b: CachedAction): boolean {
   return (
     Boolean(a.locator && b.locator) &&
     a.locator?.css === b.locator?.css &&
-    a.locator?.xpath === b.locator?.xpath
+    a.locator?.xpath === b.locator?.xpath &&
+    JSON.stringify(a.locator?.rootPath ?? []) ===
+      JSON.stringify(b.locator?.rootPath ?? [])
   )
 }
 
@@ -300,13 +302,36 @@ export function appendDemoEvent(steps: DemoStep[], event: DemoEvent): void {
   appendDemoStep(steps, actionFromEvent(event))
 }
 
+function liveLocatorExpression(
+  css: string,
+  rootPath: DemoEvent['rootPath'],
+): string {
+  const target = `root.querySelector(${JSON.stringify(css)})`
+  if (!rootPath?.length) return `document.querySelector(${JSON.stringify(css)})`
+  return `(function(){
+    var root=document,steps=${JSON.stringify(rootPath)};
+    for(var i=0;i<steps.length;i++){
+      var step=steps[i];
+      if(!step||!step.css)return null;
+      var el=null;
+      try{el=root.querySelector(step.css)}catch(e){return null}
+      if(!el)return null;
+      if(step.kind==='shadow')root=el.shadowRoot;
+      else{try{root=el.contentDocument}catch(e){root=null}}
+      if(!root)return null;
+    }
+    return ${target};
+  })()`
+}
+
 /** The page's live role/name for the element a CSS selector finds, if any. */
 async function liveIdentity(
   session: ProtocolApi,
   css: string,
+  rootPath?: DemoEvent['rootPath'],
 ): Promise<{ role: string; name: string } | undefined> {
   const found = await session.Runtime.evaluate({
-    expression: `document.querySelector(${JSON.stringify(css)})`,
+    expression: liveLocatorExpression(css, rootPath),
   })
   const objectId = found.result?.objectId
   if (!objectId) return undefined
@@ -404,9 +429,11 @@ export class DemoRecording {
     // something new (Follow became Following); keep the name the script read
     // at the click, and use the live one only when it could read none.
     if (event.css && event.type !== 'press') {
-      const live = await liveIdentity(this.session, event.css).catch(
-        () => undefined,
-      )
+      const live = await liveIdentity(
+        this.session,
+        event.css,
+        event.rootPath,
+      ).catch(() => undefined)
       if (live?.role) event.role = live.role
       if (!event.name?.trim() && live?.name) event.name = live.name
     }
