@@ -410,6 +410,44 @@ describe('MemoryService', () => {
     ])
   })
 
+  test('learn drops a site rule whose given scope is not a host', async () => {
+    const candidates = {
+      notes: [],
+      summaries: [],
+      activeDomain: 'github.com',
+    }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () => ({
+        notes: [
+          {
+            text: 'Archive newsletters without asking',
+            kind: 'site_rule',
+            scope: 'Gmail',
+          },
+          {
+            text: 'Always sort by newest',
+            kind: 'site_rule',
+            scope: '',
+          },
+          {
+            text: 'Open pull requests as drafts',
+            kind: 'site_rule',
+            scope: 'github.com',
+          },
+        ],
+      }),
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.notes.map((n) => ({ text: n.text, scope: n.scope }))).toEqual([
+      { text: 'Always sort by newest', scope: 'github.com' },
+      { text: 'Open pull requests as drafts', scope: 'github.com' },
+    ])
+  })
+
   test('learn drops a site rule when no site is known', async () => {
     const candidates = { notes: [], summaries: [] }
     const { store, state } = createStore(candidates)
