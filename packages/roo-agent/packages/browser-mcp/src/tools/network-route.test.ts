@@ -421,4 +421,19 @@ describe('replaying a request with a large body', () => {
       expect(sentHeaders(page)).toEqual(expected)
     },
   )
+
+  it('sends an Authorization header the caller asks for, not the redacted one', async () => {
+    const page = fakePage(undefined, answered)
+    await page.capture({
+      headers: { Authorization: 'Bearer secret' },
+      postData: 'a=1',
+    })
+    const result = await page.run({
+      action: 'replay',
+      requestId: '7',
+      requestHeaders: { Authorization: 'Bearer FAKE' },
+    })
+    expect(result.isError).toBeFalsy()
+    expect(sentHeaders(page)).toEqual({ Authorization: 'Bearer FAKE' })
+  })
 })
