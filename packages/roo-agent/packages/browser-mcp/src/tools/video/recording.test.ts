@@ -46,8 +46,8 @@ class FakeVideo extends EventTarget {
   private tick(): void {
     if (this.paused || this.ended || !this.hasData) return
     this.at += 0.01 * this.playbackRate
-    if (this.at < LENGTH) return
-    this.at = this.loop ? 0 : LENGTH
+    if (this.at < this.duration) return
+    this.at = this.loop ? 0 : this.duration
     if (this.loop) return
     this.ended = true
     this.dispatchEvent(new Event('ended'))
@@ -190,6 +190,29 @@ describe.each([
     })
     expect(captured.reached).toBe(LENGTH)
     expect(video.loop).toBe(!startsOverByItself)
+  })
+
+  it('records a live stream whose clock starts past the call limit', async () => {
+    const live = new FakeVideo(false)
+    live.duration = Number.POSITIVE_INFINITY
+    live.currentTime = 3600
+    const session = page(live)
+    const item: MediaItem = { ...ITEM, duration: 'live', currentTime: 3600 }
+    const ctx: ToolContext = { session: {} as BrowserSession }
+    const captured = await captureMediaAudio({
+      ctx,
+      session,
+      item,
+      drive: async () => ({ session, item }),
+      from: 0,
+      to: 3602,
+      speed: 5,
+      notes: [],
+      budget: startCallBudget(ctx),
+      format: SPEECH_PCM,
+    })
+    live.dispose()
+    expect(captured.reached).toBe(3602)
   })
 
   it('stops a clip at the end', async () => {
