@@ -7,7 +7,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { act } from './act'
 import { executeTool, type ToolResult } from './framework'
 import { clearMarks } from './marks-store'
-import { screenshot_marks } from './screenshot-marks'
+import { marksFromAnnotations, screenshot_marks } from './screenshot-marks'
 
 const ANNOTATIONS: ScreenshotAnnotation[] = [
   {
@@ -169,6 +169,29 @@ afterAll(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 beforeEach(() => clearMarks())
+
+describe('mark centers', () => {
+  it('uses a point on a wrapped link rather than its box centre', () => {
+    const marks = marksFromAnnotations([
+      {
+        ref: 'e1',
+        number: 1,
+        role: 'link',
+        name: 'privacy policy',
+        box: { x: 10, y: 100, width: 282, height: 36 },
+        point: { x: 190, y: 118 },
+      },
+    ])
+    expect(marks[0]).toMatchObject({
+      centerX: 190,
+      centerY: 118,
+      x: 10,
+      y: 100,
+      width: 282,
+      height: 36,
+    })
+  })
+})
 
 describe('screenshot_marks', () => {
   it('returns the image, a mark table with refs and centers, and a saved file', async () => {

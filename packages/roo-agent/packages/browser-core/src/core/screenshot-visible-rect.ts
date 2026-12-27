@@ -41,3 +41,25 @@ export const VISIBLE_RECT_FN = `function(inner){
   }
   return right>left&&bottom>top?{x:left,y:top,width:right-left,height:bottom-top}:null;
 }`
+
+/**
+ * Visible rect as above, plus `point`: a spot on the element's first visible
+ * line when it has more than one box (an inline link wrapped over two lines),
+ * so a click there lands on the element instead of the gap between lines.
+ */
+export const VISIBLE_RECT_WITH_POINT_FN = `function(inner){
+  var r=(${VISIBLE_RECT_FN}).call(this,inner);
+  if(!r)return null;
+  try{
+    var rects=this.getClientRects?this.getClientRects():[];
+    if(rects&&rects.length>1){
+      for(var i=0;i<rects.length;i++){
+        var q=rects[i];
+        var left=Math.max(q.left,r.x),top=Math.max(q.top,r.y);
+        var right=Math.min(q.right,r.x+r.width),bottom=Math.min(q.bottom,r.y+r.height);
+        if(right>left&&bottom>top){r.point={x:(left+right)/2,y:(top+bottom)/2};break;}
+      }
+    }
+  }catch(e){}
+  return r;
+}`
