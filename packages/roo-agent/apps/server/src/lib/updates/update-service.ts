@@ -758,7 +758,7 @@ export class UpdateService {
         installerPath: this.downloadPath,
         installDir: this.installDir as string,
         updatesDir: this.updatesDir,
-        version: status.latest ?? undefined,
+        version: version ?? undefined,
         spawner: this.options.spawner,
         env: this.options.env,
       })
