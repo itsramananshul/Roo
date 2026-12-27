@@ -45,6 +45,7 @@ export interface DemoEvent {
   text?: string
   tag?: string
   row?: string
+  rootPath?: LocatorBundle['rootPath']
   bbox?: LocatorBundle['bbox']
   sensitive?: boolean
   value?: string
@@ -185,6 +186,19 @@ export function parseDemoEvent(payload: string): DemoEvent | null {
     return null
   }
   const bbox = raw.bbox as DemoEvent['bbox']
+  const rootPath = Array.isArray(raw.rootPath)
+    ? raw.rootPath
+        .filter(
+          (step): step is { kind: 'shadow' | 'frame'; css: string } =>
+            Boolean(step) &&
+            typeof step === 'object' &&
+            ((step as { kind?: unknown }).kind === 'shadow' ||
+              (step as { kind?: unknown }).kind === 'frame') &&
+            typeof (step as { css?: unknown }).css === 'string',
+        )
+        .slice(0, 16)
+        .map((step) => ({ kind: step.kind, css: step.css.slice(0, 1000) }))
+    : undefined
   return {
     type,
     url: str(raw.url, 2000) ?? '',
@@ -194,6 +208,7 @@ export function parseDemoEvent(payload: string): DemoEvent | null {
     xpath: str(raw.xpath, 1000),
     text: str(raw.text, 120),
     tag: str(raw.tag, 64),
+    ...(rootPath?.length && { rootPath }),
     ...(raw.row ? { row: str(raw.row, MAX_ROW_CHARS) } : {}),
     ...(bbox &&
       typeof bbox.x === 'number' && {
@@ -221,6 +236,7 @@ function locatorOf(event: DemoEvent): LocatorBundle {
     ...(event.text && { text: event.text }),
     ...(event.tag && { tag: event.tag }),
     ...(event.row && { row: event.row }),
+    ...(event.rootPath?.length && { rootPath: event.rootPath }),
     ...(event.bbox && { bbox: event.bbox }),
     urlPattern: urlPatternOf(event.url),
     ...(event.sensitive && { sensitive: true }),
