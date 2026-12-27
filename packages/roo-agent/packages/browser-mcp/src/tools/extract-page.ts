@@ -162,10 +162,25 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     rows: Element[][],
     read: (cell: Element) => T,
     empty: T,
+    sectionEnds?: number[],
   ): T[][] => {
     const grid: T[][] = []
     const pending: Array<{ value: T; left: number } | undefined> = []
+    const rowspanOf = (cell: Element, rowIndex: number): number => {
+      const raw = cell.getAttribute('rowspan')
+      if (raw !== null && raw.trim() !== '' && Number(raw) === 0) {
+        const end = sectionEnds?.[rowIndex] ?? rows.length - 1
+        return Math.min(Math.max(end - rowIndex + 1, 1), 1000)
+      }
+      return Math.min(Math.max(Number(raw) || 1, 1), 1000)
+    }
     rows.forEach((cells, rowIndex) => {
+      if (
+        rowIndex > 0 &&
+        sectionEnds &&
+        sectionEnds[rowIndex - 1] === rowIndex - 1
+      )
+        pending.length = 0
       const row: T[] = []
       grid[rowIndex] = row
       let column = 0
@@ -185,10 +200,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
           Math.max(Number(cell.getAttribute('colspan')) || 1, 1),
           100,
         )
-        const rowspan = Math.min(
-          Math.max(Number(cell.getAttribute('rowspan')) || 1, 1),
-          1000,
-        )
+        const rowspan = rowspanOf(cell, rowIndex)
         for (let offset = 0; offset < colspan; offset++) {
           row[column] = value
           pending[column] =
@@ -258,22 +270,34 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     table: Element,
     index: number,
   ): ExtractedDataset | undefined => {
-    const trs: Array<{ tr: Element; inHead: boolean }> = []
+    const trs: Array<{ tr: Element; inHead: boolean; section: number }> = []
+    let section = -1
+    let directSection: number | undefined
     for (const child of Array.from(table.children)) {
-      if (child.tagName === 'TR') trs.push({ tr: child, inHead: false })
+      if (child.tagName === 'TR') {
+        if (directSection === undefined) directSection = ++section
+        trs.push({ tr: child, inHead: false, section: directSection })
+      }
       if (['THEAD', 'TBODY', 'TFOOT'].includes(child.tagName)) {
+        directSection = undefined
+        const id = ++section
         for (const tr of Array.from(child.children)) {
           if (tr.tagName === 'TR') {
-            trs.push({ tr, inHead: child.tagName === 'THEAD' })
+            trs.push({ tr, inHead: child.tagName === 'THEAD', section: id })
           }
         }
       }
     }
     if (trs.length === 0) return undefined
+    const lastInSection = new Map<number, number>()
+    trs.forEach(({ section: id }, index) => {
+      lastInSection.set(id, index)
+    })
     const grid = gridFromRows(
       trs.map(({ tr }) => cellsOf(tr)),
       textOf,
       '',
+      trs.map(({ section: id }) => lastInSection.get(id) as number),
     )
     let headerCount = trs.filter(({ inHead }) => inHead).length
     if (headerCount === 0) {
