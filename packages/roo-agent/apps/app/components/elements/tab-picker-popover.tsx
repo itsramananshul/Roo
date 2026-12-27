@@ -80,10 +80,20 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
     if (!isOpen) return
 
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        const tab = tabs[focusedIndex]
+        if (!tab) {
+          onClose()
+          return
+        }
+        e.preventDefault()
+        e.stopPropagation()
+        onToggleTab(tab)
+        return
+      }
       const isNavKey =
         e.key === 'ArrowDown' ||
         e.key === 'ArrowUp' ||
-        e.key === 'Enter' ||
         e.key === 'Escape' ||
         e.key === 'Tab'
 
@@ -99,12 +109,6 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
         case 'ArrowUp':
           e.preventDefault()
           setFocusedIndex((prev) => (prev > 0 ? prev - 1 : prev))
-          break
-        case 'Enter':
-          e.preventDefault()
-          if (tabs[focusedIndex]) {
-            onToggleTab(tabs[focusedIndex])
-          }
           break
         case 'Escape':
           e.preventDefault()
