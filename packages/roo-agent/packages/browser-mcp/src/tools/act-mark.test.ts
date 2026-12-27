@@ -42,8 +42,40 @@ function fakeBrowser(targetId = 'target-1') {
       calls[method] ??= []
       calls[method].push(args)
     }
-  const state = { url: 'https://app.example/login', documentId: 'doc-1' }
+  const state = {
+    url: 'https://app.example/login',
+    documentId: 'doc-1',
+    scrollY: 0,
+  }
   let lastDocument: typeof state | undefined
+  const pageSession = {
+    DOM: {
+      getContentQuads: async (params: { backendNodeId: number }) => {
+        const annotation = ANNOTATIONS.find(
+          (each) => Number(each.ref.slice(1)) === params.backendNodeId,
+        )
+        if (!annotation) return { quads: [] }
+        const left = annotation.box.x
+        const top = annotation.box.y - state.scrollY
+        const right = left + annotation.box.width
+        const bottom = top + annotation.box.height
+        return {
+          quads: [[left, top, right, top, right, bottom, left, bottom]],
+        }
+      },
+    },
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: {
+          clientWidth: 1280,
+          clientHeight: 900,
+          pageX: 0,
+          pageY: state.scrollY,
+        },
+      }),
+    },
+    Runtime: { callFunctionOn: async () => ({ result: {} }) },
+  }
   const session = {
     screenshot: async () => {
       lastDocument = { ...state }
@@ -59,6 +91,7 @@ function fakeBrowser(targetId = 'target-1') {
       typeAt: record('typeAt'),
       fill: record('fill'),
       hover: record('hover'),
+      hoverAt: record('hoverAt'),
       drag: record('drag'),
       dragAt: record('dragAt'),
       focus: record('focus'),
@@ -66,6 +99,10 @@ function fakeBrowser(targetId = 'target-1') {
     observe: () => ({
       lastDocument,
       currentDocument: async () => ({ ...state }),
+      resolveRef: async (ref: string) => ({
+        session: pageSession,
+        backendNodeId: Number(ref.slice(1)),
+      }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
     }),
     pages: {
@@ -165,6 +202,33 @@ describe('act with marks', () => {
       { session },
     )
     expect(calls.drag?.[0]).toEqual(['e3', 'e7'])
+  })
+
+  it('uses the marked element current place after the page scrolled', async () => {
+    const { session, calls, state } = fakeBrowser()
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    state.scrollY = 10
+    await executeTool(
+      act,
+      { page: 1, kind: 'click_at', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([140, 45])
+    await executeTool(
+      act,
+      { page: 1, kind: 'hover_at', mark: 3, diff: 'none' },
+      { session },
+    )
+    expect(calls.hoverAt?.[0]?.slice(0, 2)).toEqual([110, 10])
+    await executeTool(
+      act,
+      { page: 1, kind: 'drag_at', mark: 3, targetMark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.dragAt?.[0]).toEqual([
+      { x: 110, y: 10 },
+      { x: 140, y: 45 },
+    ])
   })
 
   it('fails clearly without marks, for unknown marks, conflicts and stale pages', async () => {

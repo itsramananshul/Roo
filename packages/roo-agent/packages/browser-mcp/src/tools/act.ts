@@ -1,3 +1,4 @@
+import { getClickPoint } from '@roo/browser-core/core/input/geometry'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import {
@@ -151,7 +152,7 @@ export const act = defineTool({
       pageMarksKey(ctx.session, args.page),
       ctx.signal,
       async () => {
-        const resolved = resolveMarks(
+        const resolved = await resolveMarks(
           args,
           args.mark === undefined && args.targetMark === undefined
             ? undefined
@@ -396,6 +397,7 @@ interface MarksLookup {
   marks: PageMarks | undefined
   currentUrl?: string
   currentDocumentId?: string
+  pointOf?: (ref: string) => Promise<{ x: number; y: number } | null>
 }
 
 /** The page's latest marks and the document it shows now, to tell stale ones. */
@@ -406,8 +408,21 @@ async function marksLookup(
   const marks = latestMarks(pageMarksKey(session, page))
   // A dialog freezes the page, and act refuses to run behind it anyway.
   if (!marks || pageUiOf(session)?.pendingDialog(page)) return { marks }
-  const now = await session.observe(page).currentDocument()
-  return { marks, currentUrl: now.url, currentDocumentId: now.documentId }
+  const observer = session.observe(page)
+  const now = await observer.currentDocument()
+  return {
+    marks,
+    currentUrl: now.url,
+    currentDocumentId: now.documentId,
+    pointOf: async (ref) => {
+      try {
+        const target = await observer.resolveRef(ref)
+        return await getClickPoint(target.session, target.backendNodeId)
+      } catch {
+        return null
+      }
+    },
+  }
 }
 
 /**
@@ -417,10 +432,10 @@ async function marksLookup(
  * them stale, and a stale mark must fail loudly rather than click whatever now
  * sits at the old coordinates.
  */
-export function resolveMarks(
+export async function resolveMarks(
   args: ActArgs,
   lookup: MarksLookup | undefined,
-): ActArgs | ToolResult {
+): Promise<ActArgs | ToolResult> {
   if (!lookup) return args
   const marks = lookup.marks
   if (!marks) {
@@ -444,15 +459,29 @@ export function resolveMarks(
   if (args.mark !== undefined) {
     const mark = find(args.mark)
     if ('content' in mark) return mark
-    next = applySourceMark(args, mark)
+    next = await applySourceMark(args, mark, lookup)
     if ('content' in next) return next
   }
   if (args.targetMark !== undefined) {
     const target = find(args.targetMark)
     if ('content' in target) return target
-    next = applyTargetMark(next, target)
+    next = await applyTargetMark(next, target, lookup)
   }
   return next
+}
+
+async function markPoint(
+  mark: PageMark,
+  lookup: MarksLookup,
+): Promise<{ x: number; y: number } | ToolResult> {
+  if (!lookup.pointOf) return { x: mark.centerX, y: mark.centerY }
+  const point = await lookup.pointOf(mark.ref)
+  if (!point) {
+    return errorResult(
+      `act: mark ${mark.mark}'s element is no longer on the page. Call screenshot_marks again.`,
+    )
+  }
+  return point
 }
 
 /** Whether both are known and not the same. */
@@ -471,7 +500,11 @@ function missingMark(number: number, marks: PageMark[]): ToolResult {
 }
 
 /** `mark` stands in for the kind's primary target: a ref, a point, or a drag start. */
-function applySourceMark(args: ActArgs, mark: PageMark): ActArgs | ToolResult {
+async function applySourceMark(
+  args: ActArgs,
+  mark: PageMark,
+  lookup: MarksLookup,
+): Promise<ActArgs | ToolResult> {
   const { kind } = args
   if (REF_KINDS.has(kind)) {
     if (args.ref || args.fields) {
@@ -485,10 +518,14 @@ function applySourceMark(args: ActArgs, mark: PageMark): ActArgs | ToolResult {
     if (args.x !== undefined || args.y !== undefined) {
       return errorResult(`act ${kind}: pass either mark or x/y, not both.`)
     }
-    return { ...args, x: mark.centerX, y: mark.centerY }
+    const point = await markPoint(mark, lookup)
+    if ('content' in point) return point
+    return { ...args, x: point.x, y: point.y }
   }
   if (kind === 'drag_at') {
-    return { ...args, startX: mark.centerX, startY: mark.centerY }
+    const point = await markPoint(mark, lookup)
+    if ('content' in point) return point
+    return { ...args, startX: point.x, startY: point.y }
   }
   return errorResult(
     `act ${kind}: mark does not apply. Use type_at with mark to type into a marked field, or click the mark first.`,
@@ -496,13 +533,16 @@ function applySourceMark(args: ActArgs, mark: PageMark): ActArgs | ToolResult {
 }
 
 /** `targetMark` stands in for the drag destination. */
-function applyTargetMark(
+async function applyTargetMark(
   args: ActArgs,
   target: PageMark,
-): ActArgs | ToolResult {
+  lookup: MarksLookup,
+): Promise<ActArgs | ToolResult> {
   if (args.kind === 'drag') return { ...args, targetRef: target.ref }
   if (args.kind === 'drag_at') {
-    return { ...args, endX: target.centerX, endY: target.centerY }
+    const point = await markPoint(target, lookup)
+    if ('content' in point) return point
+    return { ...args, endX: point.x, endY: point.y }
   }
   return errorResult(
     `act ${args.kind}: targetMark only applies to drag and drag_at.`,
