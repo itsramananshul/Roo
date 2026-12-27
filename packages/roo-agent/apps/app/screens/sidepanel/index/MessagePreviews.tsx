@@ -20,6 +20,7 @@ import {
   useAgentBaseUrl,
 } from '@/modules/chat/chat-platform-queries'
 import {
+  checkLocalFile,
   findFilePartTargets,
   findTextPreviewTargets,
   MAX_PREVIEWS_PER_MESSAGE,
@@ -64,16 +65,65 @@ export const MessagePreviews: FC<{ message: UIMessage; text: string }> = ({
   )
 }
 
+type Availability =
+  | { state: 'checking' }
+  | { state: 'available' }
+  | { state: 'unavailable'; reason: string }
+
+/** Checks a served file before showing controls that would fail on it. */
+function useFileAvailability(
+  src: string | undefined,
+  enabled: boolean,
+): Availability {
+  const [result, setResult] = useState<{
+    src: string | undefined
+    available: boolean
+    reason?: string
+  }>()
+  useEffect(() => {
+    if (!enabled || !src) return
+    let cancelled = false
+    checkLocalFile(src).then((check) => {
+      if (cancelled) return
+      setResult(
+        check.available
+          ? { src, available: true }
+          : { src, available: false, reason: check.reason },
+      )
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [src, enabled])
+  if (!enabled) return { state: 'available' }
+  if (!result || result.src !== src) return { state: 'checking' }
+  return result.available
+    ? { state: 'available' }
+    : { state: 'unavailable', reason: result.reason ?? 'Preview unavailable' }
+}
+
 const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
   target,
   baseUrl,
 }) => {
   const src = previewUrl(target.source, baseUrl)
   const download = previewUrl(target.source, baseUrl, { download: true })
+  const isPath = target.source.type === 'path'
+  // Pictures and CSV read their answer themselves and fall back on failure.
+  const checksFirst = isPath && target.kind !== 'image' && target.kind !== 'csv'
+  const availability = useFileAvailability(src, checksFirst && !!src)
   if (!src) return null
+  if (checksFirst && availability.state === 'checking') {
+    return <FileCard name={target.name} actions={false} />
+  }
+  if (checksFirst && availability.state === 'unavailable') {
+    return (
+      <FileCard name={target.name} note={availability.reason} actions={false} />
+    )
+  }
   switch (target.kind) {
     case 'image':
-      return <ImagePreview src={src} name={target.name} />
+      return <ImagePreview src={src} name={target.name} path={isPath} />
     case 'pdf':
       return <PdfPreview src={src} name={target.name} download={download} />
     case 'csv':
@@ -115,11 +165,15 @@ function useOpenInNewTab() {
   }
 }
 
-const ImagePreview: FC<{ src: string; name: string }> = ({ src, name }) => {
-  const [failed, setFailed] = useState(false)
+const ImagePreview: FC<{ src: string; name: string; path: boolean }> = ({
+  src,
+  name,
+  path,
+}) => {
+  const [failed, setFailed] = useState<string | null>(null)
   const openInNewTab = useOpenInNewTab()
-  if (failed) {
-    return <FileCard src={src} name={name} note="Preview unavailable" />
+  if (failed !== null) {
+    return <FileCard name={name} note={failed} actions={false} />
   }
   return (
     <a
@@ -134,7 +188,13 @@ const ImagePreview: FC<{ src: string; name: string }> = ({ src, name }) => {
         src={src}
         alt={name}
         loading="lazy"
-        onError={() => setFailed(true)}
+        onError={() => {
+          setFailed('Preview unavailable')
+          if (!path) return
+          checkLocalFile(src).then((check) => {
+            if (!check.available) setFailed(check.reason)
+          })
+        }}
         className="max-h-72 max-w-full object-contain"
       />
     </a>
@@ -218,7 +278,16 @@ async function fetchCsvPreview(
   delimiter: ',' | '\t',
 ): Promise<{ rows: string[][]; truncated: boolean }> {
   const response = await fetch(src)
-  if (!response.ok) throw new Error(`Preview failed (${response.status})`)
+  if (!response.ok) {
+    let message = 'Preview unavailable'
+    try {
+      const body = (await response.json()) as { error?: unknown }
+      if (typeof body?.error === 'string' && body.error) message = body.error
+    } catch {
+      // Not the server's JSON error.
+    }
+    throw new Error(message)
+  }
   // Read only the head of the file: a preview never needs a whole export.
   const reader = response.body?.getReader()
   if (!reader) {
@@ -262,7 +331,7 @@ const CsvPreview: FC<{
   delimiter: ',' | '\t'
   download?: string
 }> = ({ src, name, delimiter, download }) => {
-  const { data, isLoading, isError } = useQuery({
+  const { data, isLoading, isError, error } = useQuery({
     queryKey: CHAT_PLATFORM_QUERY_KEYS.filePreview(src),
     queryFn: () => fetchCsvPreview(src, delimiter),
     staleTime: 60_000,
@@ -271,10 +340,9 @@ const CsvPreview: FC<{
   if (isError) {
     return (
       <FileCard
-        src={src}
         name={name}
-        download={download}
-        note="Preview unavailable"
+        note={error instanceof Error ? error.message : 'Preview unavailable'}
+        actions={false}
       />
     )
   }
@@ -358,11 +426,13 @@ const FileHeader: FC<{
 )
 
 const FileCard: FC<{
-  src: string
+  src?: string
   name: string
   download?: string
   note?: string
-}> = ({ src, name, download, note }) => (
+  /** False for a file that cannot be opened, so no dead buttons show. */
+  actions?: boolean
+}> = ({ src, name, download, note, actions = true }) => (
   <div className="flex w-full max-w-sm items-center gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-xs">
     <FileText className="size-4 shrink-0 text-muted-foreground" />
     <div className="min-w-0 flex-1">
@@ -371,7 +441,7 @@ const FileCard: FC<{
       </div>
       {note && <div className="text-[11px] text-muted-foreground">{note}</div>}
     </div>
-    <FileLinks src={src} download={download} />
+    {actions && src && <FileLinks src={src} download={download} />}
   </div>
 )
 

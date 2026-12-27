@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import {
+  checkLocalFile,
   decodeDataUrl,
   findFilePartTargets,
   findTextPreviewTargets,
@@ -209,6 +210,35 @@ describe('local URLs', () => {
       expect(findTextPreviewTargets(`See ${path} or \`${path}\`.`)).toEqual([])
       expect(findTextPreviewTargets(`![x](${path})`)).toEqual([])
       expect(resolveLocalHref(path, base)).toBe(path)
+    }
+  })
+
+  it('tells an openable file from a refusal by the server', async () => {
+    const original = globalThis.fetch
+    try {
+      globalThis.fetch = (async () =>
+        new Response(
+          JSON.stringify({
+            error: 'Only files in the agent output folder can be opened',
+          }),
+          {
+            status: 403,
+            headers: { 'content-type': 'application/json' },
+          },
+        )) as unknown as typeof fetch
+      expect(
+        await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
+      ).toEqual({
+        available: false,
+        reason: 'Only files in the agent output folder can be opened',
+      })
+      globalThis.fetch = (async () =>
+        new Response('bytes', { status: 200 })) as unknown as typeof fetch
+      expect(
+        await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
+      ).toEqual({ available: true })
+    } finally {
+      globalThis.fetch = original
     }
   })
 })
