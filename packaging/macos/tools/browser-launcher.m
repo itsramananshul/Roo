@@ -28,9 +28,10 @@
  * While Roo runs, macOS sends links straight to the running browser; this
  * launcher only sees the ones that start Roo.
  *
- * A marker file limits the redirect to once every few seconds, so a chain of
- * opens can never loop; a second bare start in that window only queues its
- * links (launch.sh picks them up once the browser is up) and exits.
+ * A marker file limits the redirect while Roo is still starting or running,
+ * so a chain of opens can never loop; a second bare start in that window only
+ * queues its links (launch.sh picks them up once the browser is up) and exits.
+ * Once Roo has closed again, another click opens it even inside that window.
  *
  * Build: cc -fobjc-arc -framework AppKit -DREAL_EXECUTABLE='"<name>"' \
  *          -o <launcher> browser-launcher.m
@@ -173,7 +174,21 @@ static BOOL browser_has_profile(void) {
          [app.bundleIdentifier isEqualToString:NSBundle.mainBundle.bundleIdentifier];
 }
 
-/* True when another bare start redirected a moment ago; records this one. */
+/* True while launch.sh holds the profile's launcher lock (starting or open). */
+static int launcher_lock_held(void) {
+  char root[PATH_MAX], lock[PATH_MAX];
+  if (!data_root(root, sizeof root)) return 0;
+  snprintf(lock, sizeof lock, "%s/profile/.roo-launcher/launcher.lock", root);
+  int fd = open(lock, O_RDONLY);
+  if (fd < 0) return 0;
+  int held =
+      flock(fd, LOCK_EX | LOCK_NB) != 0 && (errno == EWOULDBLOCK || errno == EAGAIN);
+  if (!held) flock(fd, LOCK_UN);
+  close(fd);
+  return held;
+}
+
+/* True when Roo is still starting or running after a recent redirect. */
 static int redirected_recently(void) {
   char root[PATH_MAX], marker[PATH_MAX];
   if (!data_root(root, sizeof root)) return 0;
@@ -181,7 +196,8 @@ static int redirected_recently(void) {
   struct stat st;
   time_t now = time(NULL);
   if (stat(marker, &st) == 0 && now - st.st_mtime < REDIRECT_WINDOW_SECONDS &&
-      now >= st.st_mtime) {
+      now >= st.st_mtime &&
+      (launcher_lock_held() || browser_has_profile())) {
     return 1;
   }
   FILE *f = fopen(marker, "w");
