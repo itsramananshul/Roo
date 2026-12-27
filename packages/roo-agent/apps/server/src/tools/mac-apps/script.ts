@@ -297,7 +297,7 @@ function resolveTarget(t) {
     var row = rowOf(root.el, t.path);
     if (!row || row.depth !== t.row.depth || row.text !== t.row.text) return { stale: 'row' };
   }
-  return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
+  return { el: el, info: i, app: app, root: root.el, window: t.root.kind === 'window' ? root.el : null };
 }
 function activate(pid) {
   if (frontPid() === pid) return true;
@@ -519,7 +519,7 @@ function handle(req) {
       var sc = $.AXUIElementSetAttributeValue(el, $('AXValue'), $(req.value));
       if (sc !== 0) return axErr(sc);
       var after = attr(el, 'AXValue');
-      return { did: 'set_value', after: typeof after === 'string' ? after : null, info: inf };
+      return { did: 'set_value', after: typeof after === 'string' ? after : null, info: inf, row: rowOf(t.root, req.target.path) };
     }
     if (req.op === 'scroll') {
       if (!c) return { error: 'no-frame', info: inf };

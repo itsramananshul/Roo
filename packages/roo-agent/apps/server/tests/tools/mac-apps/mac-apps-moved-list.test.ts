@@ -235,6 +235,35 @@ describe('rows known only by the texts in them', () => {
     }
   })
 
+  it('keeps the other refs of a row after setting a field in it', async () => {
+    const bob = row('Bob', 60)
+    const app = appWith([row('Alice', 40), bob])
+    const refs = refsOf(await app.tree(), 'Bob')
+    await app.run({ action: 'set_value', ref: refs.field, text: 'one' })
+    app.log.length = 0
+    const pressed = await app.run({ action: 'press', ref: refs.button })
+    expect(pressed.isError).toBeFalsy()
+    expect(app.log).toEqual(['AXPress Delete'])
+    app.arrive(row('Eve', 40))
+    const moved = await app.run({ action: 'press', ref: refs.button })
+    expect(moved.text).toContain('is stale')
+  })
+
+  it('does not set the same-looking field of another row', async () => {
+    const rows = [row('Alice', 40), row('Bob', 60)]
+    for (const each of rows) Object.assign(quantity(each) ?? {}, { value: '1' })
+    const app = appWith(rows)
+    const refs = refsOf(await app.tree(), 'Bob')
+    app.arrive(row('Eve', 40))
+    const set = await app.run({
+      action: 'set_value',
+      ref: refs.field,
+      text: '3',
+    })
+    expect(set.text).toContain('is stale')
+    expect(app.log).toEqual([])
+  })
+
   it('knows the row of refs from a part of the tree and from wait_for', async () => {
     const app = appWith([row('Alice', 40), row('Bob', 60)])
     const refs = refsOf(await app.tree(), 'Bob')

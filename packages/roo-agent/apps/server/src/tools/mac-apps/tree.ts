@@ -290,6 +290,23 @@ export class MacAppsSession {
     return this.refs.get(ref)
   }
 
+  /** New text for the list row `target` is in, on every ref of that row. */
+  setRowText(target: RefTarget, text: string | undefined): void {
+    const depth = target.row?.depth
+    if (depth === undefined) return
+    for (const other of this.refs.values()) {
+      if (
+        other === target ||
+        (other.pid === target.pid &&
+          other.root === target.root &&
+          other.row?.depth === depth &&
+          target.path.slice(0, depth).every((at, i) => other.path[i] === at))
+      ) {
+        other.row = { depth, text }
+      }
+    }
+  }
+
   get size(): number {
     return this.refs.size
   }

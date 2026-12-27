@@ -790,8 +790,7 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       path: target.path,
       role: target.role,
       ...((!byText || byTextInRow) && { title: target.label }),
-      ...(target.row?.text !== undefined &&
-        !byTextInRow && { row: target.row }),
+      ...(target.row?.text !== undefined && { row: target.row }),
       ...(target.frame && { frame: target.frame }),
     },
     op,
@@ -868,12 +867,19 @@ async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
   const failure = actFailure(kit, args.ref, target, out.value)
   if (failure) return fail(failure)
   const did = describeAct(args, args.ref, target, out.value)
-  noteNewValue(target, out.value)
+  noteNewValue(kit.session, target, out.value)
   return ok(did + allowed.note + unansweredNote(out.value))
 }
 
-/** Keeps a ref known only by its value usable after Roo changed that value. */
-function noteNewValue(target: RefTarget, value: Record<string, unknown>) {
+/** Keeps a ref, and the others in its row, usable after Roo changed its value. */
+function noteNewValue(
+  session: MacAppsSession,
+  target: RefTarget,
+  value: Record<string, unknown>,
+) {
+  if (value.did === 'set_value' && target.row) {
+    session.setRowText(target, (value.row as ListRow | undefined)?.text)
+  }
   if (target.titleIsName) return
   const now =
     value.did === 'set_value'
