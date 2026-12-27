@@ -133,10 +133,29 @@ parentPort.on('message', (m) => {
   setImmediate(release)
 })
 
+function errorLabel(error) {
+  if (typeof error === 'string') return error
+  if (error && typeof error === 'object') {
+    if (error instanceof Error || (typeof error.name === 'string' && typeof error.message === 'string')) {
+      const name = typeof error.name === 'string' && error.name ? error.name : 'Error'
+      return error.message ? name + ': ' + error.message : name
+    }
+    try {
+      const json = JSON.stringify(error)
+      if (json !== undefined) return json
+    } catch {}
+  }
+  return String(error)
+}
+
 function safeStringify(value) {
   if (value === undefined) return 'undefined'
+  if (value instanceof Error) return errorLabel(value)
   try {
-    return JSON.stringify(value, null, 2) ?? String(value)
+    return JSON.stringify(value, (_key, next) => {
+      if (next instanceof Error) return errorLabel(next)
+      return next
+    }, 2) ?? String(value)
   } catch {
     return String(value)
   }
@@ -147,6 +166,7 @@ function jsonSafeValue(value) {
   let encoded
   try {
     encoded = JSON.stringify(value, (_key, next) => {
+      if (next instanceof Error) return errorLabel(next)
       if (typeof next === 'bigint') return next.toString()
       if (typeof next === 'function' || typeof next === 'symbol') return String(next)
       if (typeof next === 'number' && !Number.isFinite(next)) return null
@@ -193,6 +213,6 @@ script(remote(0, false), captured)
     })
   })
   .catch((err) => {
-    finish({ failed: err instanceof Error ? err.message : String(err) })
+    finish({ failed: errorLabel(err) })
   })
 `
