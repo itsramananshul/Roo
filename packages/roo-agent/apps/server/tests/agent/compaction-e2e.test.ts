@@ -373,7 +373,7 @@ describe('compaction E2E: trigger logic', () => {
     expect(result.messages).toEqual(normalizedMessages)
   })
 
-  it('strips content tool-result media before pruning', async () => {
+  it('strips content tool-result media the model already saw before pruning', async () => {
     const contextWindow = 16_000
     const prepareStep = createCompactionPrepareStep({ contextWindow })
 
@@ -398,6 +398,7 @@ describe('compaction E2E: trigger logic', () => {
           mediaType: 'image/png',
         },
       ]),
+      { role: 'assistant', content: 'I can see the page.' },
     ]
 
     expect(countBinaryParts(messages)).toBeGreaterThan(0)
