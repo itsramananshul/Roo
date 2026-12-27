@@ -256,6 +256,51 @@ describe.skipIf(!pythonWorks())('plot helper', () => {
     expect(saved.fonts.some((font) => linux.includes(font))).toBe(true)
   })
 
+  it('escapes dollar signs that are not maths in labels and titles', async () => {
+    const reply = await runHelper({
+      op: 'plot_data',
+      kind: 'line',
+      series: [
+        { x: [1, 2], y: [1, 2], label: 'Revenue ($M)' },
+        { x: [1, 2], y: [2, 1], label: 'Cost ($M)' },
+      ],
+      title: 'Revenue ($M) vs Cost ($M)',
+      xlabel: 'Year ($)',
+      ylabel: 'Price ($ per unit)',
+      outdir: join(root, 'dollars-out'),
+    })
+    const saved = await savedPlot(reply)
+    expect(saved.title).toBe('Revenue (\\$M) vs Cost (\\$M)')
+    expect(saved.xlabel).toBe('Year (\\$)')
+    expect(saved.ylabel).toBe('Price (\\$ per unit)')
+    expect(saved.calls.map((call) => call.label)).toEqual([
+      'Revenue (\\$M)',
+      'Cost (\\$M)',
+    ])
+
+    const bars = await runHelper({
+      op: 'plot_data',
+      kind: 'bar',
+      series: [{ x: ['Plan ($5)', 'Plan ($10)'], y: [1, 2] }],
+      outdir: join(root, 'bar-dollars-out'),
+    })
+    const savedBars = await savedPlot(bars)
+    expect(savedBars.xticklabels).toEqual(['Plan (\\$5)', 'Plan (\\$10)'])
+  })
+
+  it('keeps real maths written between dollar signs', async () => {
+    const reply = await runHelper({
+      op: 'plot_data',
+      kind: 'line',
+      series: [{ x: [1, 2], y: [1, 2], label: '$y_1$' }],
+      title: 'Growth of $x^2$ and $\\alpha+\\beta$',
+      outdir: join(root, 'math-out'),
+    })
+    const saved = await savedPlot(reply)
+    expect(saved.title).toBe('Growth of $x^2$ and $\\alpha+\\beta$')
+    expect(saved.calls.map((call) => call.label)).toEqual(['$y_1$'])
+  })
+
   it('applies ylim to a fit plot', async () => {
     const reply = await runHelper({
       op: 'fit',

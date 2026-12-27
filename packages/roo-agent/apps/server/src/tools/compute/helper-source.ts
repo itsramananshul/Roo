@@ -1393,13 +1393,46 @@ def _save(plt, fig, req, stem):
     return files
 
 
+def _looks_like_math(text):
+    s = text.strip()
+    if not s:
+        return False
+    if re.search(r'[\\^_{}=+*/<>]', s):
+        return True
+    if re.fullmatch(r'[A-Za-z0-9.]+-[A-Za-z0-9.]+', s):
+        return True
+    return bool(re.fullmatch(r'[A-Za-z0-9.]+', s))
+
+
+def _label(value):
+    if not isinstance(value, str) or '$' not in value:
+        return value
+    parts = re.split(r'(?<!\\)\$', value)
+    escape = lambda: re.sub(r'(?<!\\)\$', lambda m: '\\$', value)
+    # An odd number of signs has no closing one; matplotlib would fail to draw.
+    if len(parts) % 2 == 0:
+        return escape()
+    i = 1
+    while i < len(parts):
+        if parts[i] == '' and i + 2 < len(parts) and parts[i + 2] == '':
+            # $$...$$ display maths.
+            if not _looks_like_math(parts[i + 1]):
+                return escape()
+            i += 4
+            continue
+        if not _looks_like_math(parts[i]):
+            return escape()
+        i += 2
+    return value
+
+
 def _decorate(ax, req, legend):
     if req.get('title'):
-        ax.set_title(req['title'])
+        ax.set_title(_label(req['title']))
     if req.get('xlabel'):
-        ax.set_xlabel(req['xlabel'])
+        ax.set_xlabel(_label(req['xlabel']))
     if req.get('ylabel'):
-        ax.set_ylabel(req['ylabel'])
+        ax.set_ylabel(_label(req['ylabel']))
     if req.get('logx'):
         ax.set_xscale('log')
     if req.get('logy'):
@@ -1491,7 +1524,7 @@ def op_plot_function(req):
         with np.errstate(all='ignore'):
             tears, endless = _find_tears(values, xs, ys)
         poles = poles or endless
-        label = labels[index] if index < len(labels) else '$%s$' % sympy.latex(expr)
+        label = _label(labels[index]) if index < len(labels) else '$%s$' % sympy.latex(expr)
         ax.plot(np.insert(xs, tears + 1, xs[tears]), np.insert(ys, tears + 1, np.nan), label=label)
     if req.get('ylim'):
         _set_ylim(ax, req)
@@ -1556,15 +1589,15 @@ def op_plot_data(req):
                 if set(by_category) != set(keys):
                     raise UserError('every bar series must have the same categories as the first one')
                 ys = [by_category[key] for key in keys]
-            ax.bar(positions + (i - (n - 1) / 2) * width, ys, width * 0.92, label=s.get('label'))
+            ax.bar(positions + (i - (n - 1) / 2) * width, ys, width * 0.92, label=_label(s.get('label')))
             labelled = labelled or bool(s.get('label'))
         ax.set_xticks(positions)
-        ax.set_xticklabels([str(c) for c in cats])
+        ax.set_xticklabels([_label(str(c)) for c in cats])
         ax.grid(axis='x', visible=False)
     elif kind == 'histogram':
         for s in series:
             ax.hist(_floats(s['y'], 'y'), bins=req.get('bins') or 'auto', alpha=0.75 if len(series) > 1 else 1,
-                    label=s.get('label'), edgecolor='white', linewidth=0.8)
+                    label=_label(s.get('label')), edgecolor='white', linewidth=0.8)
             labelled = labelled or bool(s.get('label'))
         req.setdefault('ylabel', 'count')
     else:
@@ -1574,9 +1607,9 @@ def op_plot_data(req):
             if len(xs) != len(ys):
                 raise UserError('x and y must have the same length')
             if kind == 'scatter':
-                ax.scatter(xs, ys, s=36, label=s.get('label'), edgecolors='white', linewidths=0.8, zorder=3)
+                ax.scatter(xs, ys, s=36, label=_label(s.get('label')), edgecolors='white', linewidths=0.8, zorder=3)
             else:
-                ax.plot(xs, ys, marker='o' if len(xs) <= 30 else None, label=s.get('label'))
+                ax.plot(xs, ys, marker='o' if len(xs) <= 30 else None, label=_label(s.get('label')))
             labelled = labelled or bool(s.get('label'))
     _set_ylim(ax, req)
     _decorate(ax, req, legend=labelled and len(series) > 1)
