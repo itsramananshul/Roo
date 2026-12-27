@@ -914,6 +914,80 @@ describe('http_auth', () => {
     })
   })
 
+  it('gives credentials to concurrent requests and another realm on the same site', async () => {
+    const concurrent = fakeBrowser()
+    concurrent.setClick(async () => {
+      concurrent.emitSession('Fetch.authRequired', {
+        requestId: 'r1',
+        authChallenge: challenge,
+      })
+      concurrent.emitSession('Fetch.authRequired', {
+        requestId: 'r2',
+        authChallenge: challenge,
+      })
+    })
+    const signedIn = await run(
+      http_auth,
+      {
+        page: 1,
+        url: 'https://intranet.test/',
+        username: 'ana',
+        password: 'pw',
+      },
+      concurrent.session,
+    )
+    expect(signedIn.structuredContent).toMatchObject({ signedIn: true })
+    expect(text(signedIn)).toContain('Signed in')
+    expect(text(signedIn)).not.toContain('rejected')
+    expect(
+      concurrent.calls
+        .filter((c) => c.method === 'Fetch.continueWithAuth')
+        .map(
+          (c) =>
+            (c.params as { authChallengeResponse: { response: string } })
+              .authChallengeResponse.response,
+        ),
+    ).toEqual(['ProvideCredentials', 'ProvideCredentials'])
+
+    const otherRealm = fakeBrowser()
+    otherRealm.setClick(async () => {
+      otherRealm.emitSession('Fetch.authRequired', {
+        requestId: 'doc',
+        authChallenge: challenge,
+      })
+      otherRealm.emitSession('Fetch.authRequired', {
+        requestId: 'pic',
+        authChallenge: { ...challenge, realm: 'Photos' },
+      })
+      otherRealm.emitSession('Fetch.authRequired', {
+        requestId: 'pic',
+        authChallenge: { ...challenge, realm: 'Photos' },
+      })
+    })
+    const pageSignedIn = await run(
+      http_auth,
+      {
+        page: 1,
+        url: 'https://intranet.test/',
+        username: 'ana',
+        password: 'pw',
+      },
+      otherRealm.session,
+    )
+    expect(pageSignedIn.structuredContent).toMatchObject({ signedIn: true })
+    expect(text(pageSignedIn)).toContain('Signed in')
+    expect(text(pageSignedIn)).not.toContain('rejected those credentials')
+    expect(
+      otherRealm.calls
+        .filter((c) => c.method === 'Fetch.continueWithAuth')
+        .map(
+          (c) =>
+            (c.params as { authChallengeResponse: { response: string } })
+              .authChallengeResponse.response,
+        ),
+    ).toEqual(['ProvideCredentials', 'ProvideCredentials', 'CancelAuth'])
+  })
+
   it('signs in with credentials and never echoes the password', async () => {
     const b = fakeBrowser()
     b.setClick(async () => {
