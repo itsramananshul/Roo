@@ -48,22 +48,24 @@ export async function injectAnnotationOverlay(
       var sy = scroll && typeof scroll.y === 'number' ? scroll.y : window.scrollY || 0;
       var c = document.createElement('div');
       c.setAttribute(attr, token);
-      c.style.cssText = 'position:absolute;top:0;left:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
+      c.setAttribute('popover', 'manual');
+      c.style.cssText = 'all:initial;display:block;position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;overflow:visible;background:transparent;pointer-events:none;z-index:2147483647;';
       for (var i = 0; i < items.length; i++) {
         var it = items[i];
-        var dx = it.x + sx;
-        var dy = it.y + sy;
+        var dx = it.x;
+        var dy = it.y;
         var b = document.createElement('div');
         b.style.cssText = 'position:absolute;left:' + dx + 'px;top:' + dy + 'px;width:' + it.width + 'px;height:' + it.height + 'px;border:2px solid rgba(255,0,0,0.8);box-sizing:border-box;pointer-events:none;';
         var l = document.createElement('div');
         l.textContent = String(it.number);
-        var labelAnchor = useDocumentSpaceLabels ? dy : it.y;
+        var labelAnchor = useDocumentSpaceLabels ? dy + sy : it.y;
         var labelTop = labelAnchor < 14 ? '2px' : '-14px';
         l.style.cssText = 'position:absolute;top:' + labelTop + ';left:-2px;background:rgba(255,0,0,0.9);color:#fff;font:bold 11px/14px monospace;padding:0 4px;border-radius:2px;white-space:nowrap;';
         b.appendChild(l);
         c.appendChild(b);
       }
       document.documentElement.appendChild(c);
+      if (c.showPopover) { try { c.showPopover(); } catch (e) {} }
       return true;
     })()`,
     returnByValue: true,
