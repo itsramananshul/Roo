@@ -313,6 +313,19 @@ export class HotkeyTracker {
     return this.shortcut.some((token) => tokenMatches(token, code))
   }
 
+  /**
+   * Whether a typing key of the combo is still physically down, even though
+   * the combo is no longer active (its modifier was let go first). Repeats of
+   * it must still stay out of the page until its keyup.
+   */
+  isTypingKeyDown(code: string): boolean {
+    if (!this.held.has(code)) return false
+    return this.shortcut.some(
+      (token) =>
+        !isModifierToken(token) && !modifierOf(token) && token === code,
+    )
+  }
+
   private satisfied(): boolean {
     if (this.shortcut.length === 0) return false
     const held = [...this.held]

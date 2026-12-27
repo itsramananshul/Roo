@@ -74,7 +74,9 @@ export default defineContentScript({
       // page; swallow it while the combo is held. Modifier-only combos type
       // nothing, so the page keeps its events.
       if (
-        (edge === 'press' || tracker.isActive) &&
+        (edge === 'press' ||
+          tracker.isActive ||
+          (event.repeat && tracker.isTypingKeyDown(event.code))) &&
         hasNonModifierKey(settings.shortcut) &&
         tracker.isComboKey(event.code)
       ) {
