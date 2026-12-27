@@ -98,6 +98,11 @@ export function urlMatches(pattern: string, url: string | undefined): boolean {
 const normalize = (text: string | undefined) =>
   (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
 
+/** Names are stored cut to MAX_NAME_CHARS; compare the same part of both. */
+const sameBounded = (a: string | undefined, b: string | undefined) =>
+  normalize((a ?? '').slice(0, MAX_NAME_CHARS)) ===
+  normalize((b ?? '').slice(0, MAX_NAME_CHARS))
+
 /** What an element on the page is now. */
 export interface LiveIdentity {
   role: string
@@ -127,7 +132,7 @@ export function matchesIdentity(
     if (VALUE_ROLES.has(bundle.role)) return true
     return normalize(bundle.text) === normalize(live.text)
   }
-  return normalize(bundle.name) === normalize(live.name)
+  return sameBounded(bundle.name, live.name)
 }
 
 /**

@@ -192,6 +192,18 @@ describe('locator helpers', () => {
     ).toBe(false)
   })
 
+  it('compares a long name after cutting it to the recorded length', () => {
+    const full = 'A very long card title '.repeat(15)
+    const recorded = { role: 'link', name: full.slice(0, 200) }
+    expect(matchesIdentity(recorded, { role: 'link', name: full })).toBe(true)
+    expect(
+      matchesIdentity(recorded, {
+        role: 'link',
+        name: `Other ${full}`,
+      }),
+    ).toBe(false)
+  })
+
   it('ships an in-page locator function that parses', () => {
     expect(() => new Function(`return (${LOCATOR_FN})`)()).not.toThrow()
   })
