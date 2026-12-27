@@ -285,7 +285,8 @@ export class TabOwnership {
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
     if (caller.grantedTabIds?.includes(tabId)) {
-      const startedAt = claim?.mark ? this.runStartedAt(caller.id) : undefined
+      const handedBack = claim?.mark && claim.ownerId === caller.id
+      const startedAt = handedBack ? this.runStartedAt(caller.id) : undefined
       if (
         claim?.markedAt !== undefined &&
         startedAt !== undefined &&
