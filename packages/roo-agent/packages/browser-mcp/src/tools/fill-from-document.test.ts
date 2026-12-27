@@ -228,6 +228,37 @@ describe('value normalization', () => {
     ).toBe('03/12/1990')
   })
 
+  it('fills time and week inputs with the forms the browser keeps', () => {
+    const time = {
+      kind: 'text' as const,
+      label: 'Start time',
+      placeholder: '',
+      inputType: 'time',
+    }
+    expect(adaptTextValue('3:30 PM', undefined, time)).toEqual({
+      value: '15:30',
+      confidence: 1,
+    })
+    expect(adaptTextValue('09:00', undefined, time)).toEqual({
+      value: '09:00',
+      confidence: 1,
+    })
+    const week = {
+      kind: 'text' as const,
+      label: 'Start week',
+      placeholder: '',
+      inputType: 'week',
+    }
+    expect(adaptTextValue('12 March 1990', undefined, week)).toEqual({
+      value: '1990-W11',
+      confidence: 1,
+    })
+    expect(adaptTextValue('2026-W09', undefined, week)).toEqual({
+      value: '2026-W09',
+      confidence: 1,
+    })
+  })
+
   it('fills month inputs from a month name or an ISO month', () => {
     const month = {
       kind: 'text' as const,

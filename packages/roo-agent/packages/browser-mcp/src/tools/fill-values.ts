@@ -169,6 +169,47 @@ export function parseDate(
   return undefined
 }
 
+/** A time of day as a <input type=time> takes it: "3:30 PM" -> "15:30". */
+function parseTime(raw: string): string | undefined {
+  const text = raw.trim()
+  const half =
+    /^(\d{1,2})(?:[:.](\d{2}))?(?::(\d{2})(?:\.\d+)?)?\s*([ap])\.?\s?m\.?$/i.exec(
+      text,
+    )
+  const plain = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text)
+  if (!half && !plain) return undefined
+  const hour = half ? Number(half[1]) : Number(plain?.[1])
+  const minute = Number((half ? half[2] : plain?.[2]) ?? 0)
+  const second = half ? half[3] : plain?.[3]
+  if (half && (hour < 1 || hour > 12)) return undefined
+  if (!half && hour > 23) return undefined
+  if (minute > 59 || (second !== undefined && Number(second) > 59))
+    return undefined
+  const hours = half
+    ? (hour % 12) + (half[4].toLowerCase() === 'p' ? 12 : 0)
+    : hour
+  return `${pad(hours)}:${pad(minute)}${second ? `:${second}` : ''}`
+}
+
+/** An ISO week as a <input type=week> takes it: "2026-W09". */
+function parseWeek(raw: string): string | undefined {
+  const match = /^(\d{4})-?w(\d{1,2})$/i.exec(raw.trim())
+  if (!match) return undefined
+  const week = Number(match[2])
+  if (week < 1 || week > 53) return undefined
+  return `${match[1]}-W${pad(week)}`
+}
+
+function isoWeek(date: ParsedDate): string {
+  const day = new Date(Date.UTC(date.year, date.month - 1, date.day))
+  const weekday = day.getUTCDay() || 7
+  day.setUTCDate(day.getUTCDate() + 4 - weekday)
+  const year = day.getUTCFullYear()
+  const yearStart = Date.UTC(year, 0, 1)
+  const week = Math.ceil(((day.getTime() - yearStart) / 86_400_000 + 1) / 7)
+  return `${year}-W${pad(week)}`
+}
+
 /** A month and year as a <input type=month> takes them: "March 2026", "2026-03". */
 function parseMonth(raw: string): { year: number; month: number } | undefined {
   const text = raw.trim()
@@ -326,7 +367,7 @@ export function adaptTextValue(
   return adaptConstrained(text, phone, field)
 }
 
-const DATE_INPUTS = new Set(['date', 'month', 'datetime-local'])
+const DATE_INPUTS = new Set(['date', 'month', 'datetime-local', 'time', 'week'])
 const DATE_CONCEPTS = new Set(['bday', 'invoice-date', 'due-date'])
 const ambiguousNote = (value: string) =>
   `ambiguous day/month in "${value}"; pass dateOrder ("dmy" or "mdy")`
@@ -337,6 +378,25 @@ function adaptDateInput(
   type: string,
   dateOrder?: DateOrder,
 ): AdaptedValue {
+  if (type === 'time') {
+    const time = parseTime(value)
+    if (time) return { value: time, confidence: 1 }
+    return { value, confidence: 0, error: `"${value}" is not a time` }
+  }
+  if (type === 'week') {
+    const rawWeek = parseWeek(value)
+    if (rawWeek) return { value: rawWeek, confidence: 1 }
+    const parsed = parseDate(value, dateOrder)
+    if (!parsed)
+      return { value, confidence: 0, error: `"${value}" is not a date` }
+    if (parsed.ambiguous)
+      return {
+        value: isoWeek(parsed),
+        confidence: 0.35,
+        note: ambiguousNote(value),
+      }
+    return { value: isoWeek(parsed), confidence: 1 }
+  }
   if (type === 'month') {
     const month = parseMonth(value)
     if (month)
