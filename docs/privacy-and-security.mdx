@@ -140,6 +140,7 @@ Updates come only from GitHub Releases. The download must match the size and the
 that GitHub publishes for the file, or Roo refuses it. On macOS the new app must also pass
 the bundle-id and `codesign` checks before the running app is touched, and the old app is
 restored if anything fails. On Windows Roo checks that the setup program is Roo's, closes
-Roo, runs it silently as a per-user install into the same folder, and checks the installed
-version. The setup program rolls itself back if it fails. Windows has no separate signature
-check. See [Updates](updates.mdx).
+Roo, runs it silently into the same folder with the mode Roo was installed in, and checks the
+installed version. An install for all users needs administrator approval for each update,
+which Roo asks for; the update fails if it is refused. The setup program rolls itself back if
+it fails. Windows has no separate signature check. See [Updates](updates.mdx).

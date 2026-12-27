@@ -69,8 +69,11 @@ A hidden PowerShell helper takes over:
    other file stops here, and Roo keeps running.
 2. It asks Roo to quit, waits up to 60 seconds for everything running from Roo's install
    folder to exit, then stops what is left.
-3. It runs the setup program silently into the same folder. The setup program keeps the old
-   version until the new one is complete, so for a while both are on the disk.
+3. It runs the setup program silently into the same folder. An install for you only needs no
+   administrator rights here; an install for all users in `C:\Program Files\Roo` asks for
+   administrator approval on every update, and the update fails if it is refused. The setup
+   program keeps the old version until the new one is complete, so for a while both are on the
+   disk.
 4. It checks that the installed `Roo.exe` reports the new version, then reopens Roo.
 
 An update needs about 800 MB of free space. Roo checks this before it downloads and again
