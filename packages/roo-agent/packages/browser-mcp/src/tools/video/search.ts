@@ -56,6 +56,97 @@ function speechRuns(
   ]
 }
 
+/** Hits within one line that has per-word timings. */
+function timedLineHits(
+  line: TranscriptLine,
+  phrase: string,
+  query: string[],
+): SpeechHit[] {
+  const words = line.words
+  if (!words?.length) return []
+  // Token stream with the word each token came from.
+  const stream: { token: string; word: number }[] = []
+  words.forEach((word, index) => {
+    for (const token of tokens(word.text)) stream.push({ token, word: index })
+  })
+  const hits: SpeechHit[] = []
+  const runs = speechRuns(
+    stream.map((entry) => entry.token),
+    query,
+  )
+  for (const run of runs) {
+    const firstIndex = (stream[run.start] as { word: number }).word
+    const lastIndex = (stream[run.start + query.length - 1] as { word: number })
+      .word
+    const first = words[firstIndex]
+    const last = words[lastIndex]
+    if (!first || !last) continue
+    hits.push({
+      phrase,
+      time: first.start,
+      end: last.end,
+      context: line.text,
+      approximate: false,
+      ...(run.fuzzy && {
+        heard: words
+          .slice(firstIndex, lastIndex + 1)
+          .map((word) => word.text)
+          .join(' '),
+      }),
+    })
+  }
+  return hits
+}
+
+/**
+ * Hits across consecutive caption lines without word timings: a phrase can
+ * run from the end of one line into the start of the next.
+ */
+function untimedBlockHits(
+  block: TranscriptLine[],
+  phrase: string,
+  query: string[],
+): SpeechHit[] {
+  const stream: { token: string; line: number }[] = []
+  block.forEach((entry, lineIndex) => {
+    for (const token of tokens(entry.text)) {
+      stream.push({ token, line: lineIndex })
+    }
+  })
+  const hits: SpeechHit[] = []
+  const hitLines = new Set<number>()
+  const runs = speechRuns(
+    stream.map((entry) => entry.token),
+    query,
+  )
+  for (const run of runs) {
+    const first = stream[run.start]
+    const last = stream[run.start + query.length - 1]
+    if (!first || !last || hitLines.has(first.line)) continue
+    // The line's time is all there is: one hit per line is enough.
+    hitLines.add(first.line)
+    const firstLine = block[first.line] as TranscriptLine
+    const lastLine = block[last.line] as TranscriptLine
+    hits.push({
+      phrase,
+      time: firstLine.start,
+      end: lastLine.end,
+      context: block
+        .slice(first.line, last.line + 1)
+        .map((entry) => entry.text)
+        .join(' '),
+      approximate: true,
+      ...(run.fuzzy && {
+        heard: stream
+          .slice(run.start, run.start + query.length)
+          .map((entry) => entry.token)
+          .join(' '),
+      }),
+    })
+  }
+  return hits
+}
+
 /**
  * Every place a phrase is said, timed to the word when words are timed.
  * Words that only sound like the phrase count too, marked with `heard`.
@@ -68,59 +159,28 @@ export function searchSpeech(
   for (const phrase of phrases) {
     const query = tokens(phrase)
     if (query.length === 0) continue
-    for (const line of lines) {
+    for (let i = 0; i < lines.length; ) {
+      const line = lines[i] as TranscriptLine
       if (line.words?.length) {
-        // Token stream with the word each token came from.
-        const stream: { token: string; word: number }[] = []
-        line.words.forEach((word, index) => {
-          for (const token of tokens(word.text))
-            stream.push({ token, word: index })
-        })
-        const runs = speechRuns(
-          stream.map((entry) => entry.token),
-          query,
-        )
-        for (const run of runs) {
-          const firstIndex = (stream[run.start] as { word: number }).word
-          const lastIndex = (
-            stream[run.start + query.length - 1] as { word: number }
-          ).word
-          const first = line.words[firstIndex]
-          const last = line.words[lastIndex]
-          if (!first || !last) continue
-          hits.push({
-            phrase,
-            time: first.start,
-            end: last.end,
-            context: line.text,
-            approximate: false,
-            ...(run.fuzzy && {
-              heard: line.words
-                .slice(firstIndex, lastIndex + 1)
-                .map((word) => word.text)
-                .join(' '),
-            }),
-          })
-        }
+        hits.push(...timedLineHits(line, phrase, query))
+        i++
         continue
       }
-      const lineTokens = tokens(line.text)
-      for (const run of speechRuns(lineTokens, query)) {
-        hits.push({
-          phrase,
-          time: line.start,
-          end: line.end,
-          context: line.text,
-          approximate: true,
-          ...(run.fuzzy && {
-            heard: lineTokens
-              .slice(run.start, run.start + query.length)
-              .join(' '),
-          }),
-        })
-        // The line's time is all there is: one hit per line is enough.
-        break
+      let end = i + 1
+      while (
+        end < lines.length &&
+        !(lines[end] as TranscriptLine).words?.length
+      ) {
+        end++
       }
+      hits.push(
+        ...untimedBlockHits(
+          lines.slice(i, end) as TranscriptLine[],
+          phrase,
+          query,
+        ),
+      )
+      i = end
     }
   }
   return hits.sort((a, b) => a.time - b.time)
