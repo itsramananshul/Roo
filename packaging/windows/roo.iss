@@ -184,11 +184,15 @@ Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile
 #include "installer\versions.iss"
 
 // {app} for use inside a single-quoted PowerShell string, where an apostrophe
-// is written twice.
+// or typographic single quote (U+2018 to U+201B) is written twice.
 function PsAppDir(Param: String): String;
 begin
   Result := ExpandConstant('{app}');
   StringChangeEx(Result, '''', '''''', True);
+  StringChangeEx(Result, #$2018, #$2018#$2018, True);
+  StringChangeEx(Result, #$2019, #$2019#$2019, True);
+  StringChangeEx(Result, #$201A, #$201A#$201A, True);
+  StringChangeEx(Result, #$201B, #$201B#$201B, True);
 end;
 
 const
