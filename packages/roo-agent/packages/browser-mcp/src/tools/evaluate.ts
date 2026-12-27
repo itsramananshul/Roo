@@ -132,9 +132,7 @@ export const evaluate = defineTool({
         )
       }
       // The page can choose the error's text, so it is as untrusted as a result.
-      const detail =
-        result.exceptionDetails.exception?.description ??
-        result.exceptionDetails.text
+      const detail = exceptionDetail(result.exceptionDetails)
       return errorResult(
         `evaluate: the script failed.\n${wrapUntrusted(detail, origin)}`,
       )
@@ -201,6 +199,54 @@ export const evaluate = defineTool({
  * about why, so it is only read as the timeout once that much time has passed;
  * an early internal error is a different failure and is passed through.
  */
+/** The thrown value's own text: a string, an object's fields, or an Error's description. */
+function exceptionDetail(details: {
+  text: string
+  exception?: {
+    description?: string
+    value?: unknown
+    unserializableValue?: string
+    preview?: {
+      properties?: Array<{ name: string; type: string; value?: string }>
+    }
+  }
+}): string {
+  const exception = details.exception
+  if (exception) {
+    if (typeof exception.value === 'string') return exception.value
+    if (exception.unserializableValue !== undefined) {
+      return exception.unserializableValue
+    }
+    if (exception.value !== undefined) {
+      try {
+        const encoded = JSON.stringify(exception.value, null, 2)
+        if (encoded !== undefined) return encoded
+      } catch {
+        // Fall through to the description.
+      }
+    }
+    if (
+      exception.description &&
+      exception.description !== 'Object' &&
+      exception.description !== 'Array'
+    ) {
+      return exception.description
+    }
+    const properties = exception.preview?.properties
+    if (properties && properties.length > 0) {
+      return `{ ${properties
+        .map((property) =>
+          property.value !== undefined
+            ? `${property.name}: ${JSON.stringify(property.value)}`
+            : `${property.name}: ${property.type}`,
+        )
+        .join(', ')} }`
+    }
+    if (exception.description) return exception.description
+  }
+  return details.text
+}
+
 function isTimeoutTermination(
   error: unknown,
   elapsedMs: number,
