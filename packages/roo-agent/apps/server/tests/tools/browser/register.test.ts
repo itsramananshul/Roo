@@ -488,12 +488,16 @@ describe('registerBrowserTools', () => {
 
   it('ends a text wait only at a timeout the caller set', async () => {
     const fake = createFakeServer()
+    let now = 1_000
     const session = {
       pages: {
         getSession: async () => ({
           session: {
             Runtime: {
-              evaluate: async () => ({ result: { value: false } }),
+              evaluate: async () => {
+                now += 20_000
+                return { result: { value: false } }
+              },
             },
           },
         }),
@@ -503,8 +507,7 @@ describe('registerBrowserTools', () => {
     registerBrowserTools(fake.server as never, session)
 
     const originalNow = Date.now
-    let nowCalls = 0
-    Date.now = () => (nowCalls++ === 0 ? 0 : Number.MAX_SAFE_INTEGER)
+    Date.now = () => now
     try {
       const result = await fake.handlers.get('wait')?.({
         page: 3,
@@ -677,7 +680,7 @@ throw new Error('boom')
     expect(result?.content).toEqual([
       expect.objectContaining({
         type: 'text',
-        text: expect.stringContaining('error: boom'),
+        text: expect.stringContaining('error: Error: boom'),
       }),
     ])
     expect(result?.content).toEqual([
@@ -1404,6 +1407,12 @@ return 'late'
     const b = join(import.meta.dir, '../sandbox/sandbox.test.ts')
     const uploads: Array<{ ref: string; files: string[] }> = []
     const session = {
+      observe: () => ({
+        resolveRef: async () => ({
+          session: { DOM: { describeNode: async () => ({ node: {} }) } },
+          backendNodeId: 1,
+        }),
+      }),
       input: () => ({
         uploadFile: async (ref: string, files: string[]) => {
           uploads.push({ ref, files })
