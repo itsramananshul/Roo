@@ -199,6 +199,13 @@ export class FrameRegistry {
       session.Page.enable().catch(() => {})
       session.Page.addScriptToEvaluateOnNewDocument({ source }).catch(() => {})
       this.holdFrames(params.sessionId, source).catch(() => {})
+    } else {
+      // Frames inside this one are separate targets of its session.
+      session.Target.setAutoAttach({
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+      }).catch(() => {})
     }
     if (params.waitingForDebugger) {
       await session.Runtime.runIfWaitingForDebugger().catch(() => {})
