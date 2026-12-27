@@ -98,6 +98,24 @@ describe('DbConversationStore fork', () => {
     expect(live.conversation.messages).toHaveLength(4)
   })
 
+  test('matches a fork hint that keeps a decomposed accent', async () => {
+    const store = createStore(tempDirs)
+    const text = 'Cafe\u0301 in Paris'
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', text)],
+      targetType: 'browseros',
+    })
+    const result = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'client-id',
+      mode: 'through',
+      hint: { role: 'user', text, occurrence: 0 },
+    })
+    if (!result.ok) throw new Error(result.reason)
+    expect(result.conversation.messages[0]?.id).toBe('u1')
+  })
+
   test('branches after the last reply of a run the panel shows as one', async () => {
     const store = createStore(tempDirs)
     const long = 'step '.repeat(1_000).trim()
