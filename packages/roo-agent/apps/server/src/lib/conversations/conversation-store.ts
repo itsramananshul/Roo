@@ -201,9 +201,13 @@ function likeSpellings(term: string): string[] {
     return flexible === escaped ? [escaped] : [escaped, flexible]
   }
   const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
-  return [
-    ...new Set([term, capitalised, term.toUpperCase()].map(escapeLikePattern)),
-  ]
+  const forms = new Set<string>()
+  // Stored JSON is not normalised, so try both Unicode forms.
+  for (const spelling of [term, capitalised, term.toUpperCase()]) {
+    forms.add(escapeLikePattern(spelling))
+    forms.add(escapeLikePattern(spelling.normalize('NFD')))
+  }
+  return [...forms]
 }
 
 export class DbConversationStore implements ConversationStore {

@@ -168,6 +168,7 @@ export function extractMessageText(message: UIMessage): string {
     .join('\n')
     .replace(/\s+/g, ' ')
     .trim()
+    .normalize('NFC')
 }
 
 const SERVER_NOTE_FLAGS = [
