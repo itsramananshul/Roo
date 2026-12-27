@@ -31,6 +31,54 @@ export interface ChallengeHandoff {
 }
 
 const registries = new WeakMap<object, Map<number, ChallengeHandoff>>()
+const unpublishers = new WeakMap<ChallengeHandoff, () => void>()
+
+function stopWatchingNavigation(handoff: ChallengeHandoff | undefined): void {
+  if (!handoff) return
+  const stop = unpublishers.get(handoff)
+  if (!stop) return
+  unpublishers.delete(handoff)
+  try {
+    stop()
+  } catch {
+    // The page session may already be gone.
+  }
+}
+
+interface NavigationWatchSession {
+  onPageSessionEvent?: (
+    pageId: number,
+    method: string,
+    handler: (params: unknown) => void,
+  ) => (() => void) | null
+}
+
+function watchNavigation(
+  session: object,
+  pageId: number,
+  handoff: ChallengeHandoff,
+): void {
+  const subscribe = (session as NavigationWatchSession).onPageSessionEvent
+  if (typeof subscribe !== 'function') return
+  try {
+    const stop = subscribe.call(
+      session,
+      pageId,
+      'Page.frameNavigated',
+      (params) => {
+        const frame = (params as { frame?: { parentId?: string } } | undefined)
+          ?.frame
+        // Sub-frame loads keep the page; a new document loses the old solve.
+        if (frame?.parentId) return
+        if (registryFor(session).get(pageId) !== handoff) return
+        abandonChallengeHandoff(session, pageId)
+      },
+    )
+    if (typeof stop === 'function') unpublishers.set(handoff, stop)
+  } catch {
+    // Without page events (tests, a closed page) the hand-off still holds.
+  }
+}
 
 function registryFor(session: object): Map<number, ChallengeHandoff> {
   const key =
@@ -50,13 +98,16 @@ export function beginChallengeHandoff(
   detection: { provider: HandoffProvider },
   now = Date.now(),
 ): ChallengeHandoff {
+  const registry = registryFor(session)
+  stopWatchingNavigation(registry.get(pageId))
   const handoff: ChallengeHandoff = {
     pageId,
     provider: detection.provider,
     state: 'solving',
     since: now,
   }
-  registryFor(session).set(pageId, handoff)
+  registry.set(pageId, handoff)
+  watchNavigation(session, pageId, handoff)
   return handoff
 }
 
@@ -84,7 +135,9 @@ export function settleChallengeHandoff(
 
 /** The user withdrew or the run stopped: no one is solving any more. */
 export function abandonChallengeHandoff(session: object, pageId: number): void {
-  registryFor(session).delete(pageId)
+  const registry = registryFor(session)
+  stopWatchingNavigation(registry.get(pageId))
+  registry.delete(pageId)
 }
 
 export function challengeHandoffOf(

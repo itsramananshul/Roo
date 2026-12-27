@@ -1,6 +1,10 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import { challengeHandoffOf, describeSolverState } from './challenge-handoff'
+import {
+  abandonChallengeHandoff,
+  challengeHandoffOf,
+  describeSolverState,
+} from './challenge-handoff'
 import { formatFileChooserNote, pageUiOf } from './page-ui-notes'
 
 /**
@@ -271,9 +275,20 @@ export async function pageAttentionNotes(
   } catch {
     challenge = null
   }
-  const handoff = challengeHandoffOf(session, pageId)
+  let handoff = challengeHandoffOf(session, pageId)
   if (challenge) {
     notes.push(formatChallengeNote(challenge))
+    if (
+      handoff &&
+      (handoff.state === 'solved' ||
+        (handoff.state === 'unsolved' &&
+          handoff.provider !== challenge.provider))
+    ) {
+      // A solved hand-off was settled with no check showing, and an unsolved
+      // one for another provider was a different check: this one is new.
+      abandonChallengeHandoff(session, pageId)
+      handoff = undefined
+    }
     const solver = describeSolverState(handoff, options.attended)
     if (solver) notes.push(solver)
   } else if (handoff?.state === 'solving') {
