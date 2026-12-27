@@ -182,7 +182,7 @@ export const AskUserCard: FC<{ request: AskUserRequest }> = ({ request }) => {
               key={choice}
               size="sm"
               variant="outline"
-              className="h-7 text-xs"
+              className="h-auto max-w-full whitespace-normal text-left text-xs [overflow-wrap:anywhere]"
               disabled={answer.isPending}
               onClick={() => act({ type: 'choice', choice })}
             >
