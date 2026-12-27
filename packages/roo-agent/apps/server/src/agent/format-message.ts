@@ -102,7 +102,7 @@ function formatPageContent(tab: Tab): string {
   const truncated =
     page.textTruncated === true ||
     sanitizedText.length > maxChars ||
-    (page.textTruncated === undefined && page.text.length >= maxChars)
+    (page.textTruncated === undefined && page.text.length > maxChars)
   const pageText = truncated
     ? `${sanitizedText.slice(0, maxChars)}\n${pageTruncatedNote(page.textTotalLength, maxChars)}`
     : sanitizedText
@@ -236,7 +236,7 @@ export function formatUserMessage(
     const truncated =
       selectedTextTruncated === true ||
       sanitizedText.length > maxChars ||
-      (selectedTextTruncated === undefined && selectedText.length >= maxChars)
+      (selectedTextTruncated === undefined && selectedText.length > maxChars)
     const shown = truncated ? sanitizedText.slice(0, maxChars) : sanitizedText
     const note = truncated
       ? `\n${selectedTruncatedNote(selectedTextTotalLength, maxChars)}`

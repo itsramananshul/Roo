@@ -280,23 +280,31 @@ export interface AttachedDocumentsMetadata {
   attachedDocuments?: string
 }
 
+/** A file part for a document, marked so the model prompt leaves it out. */
+export type DocumentFilePart = FileUIPart & { rooDocument: true }
+
 /** The file part a saved document message shows and resends. */
-export function documentFilePart(document: PreparedDocument): FileUIPart {
+export function documentFilePart(document: PreparedDocument): DocumentFilePart {
   return {
     type: 'file',
     mediaType: document.mediaType,
     url: document.url,
     filename: document.name,
+    rooDocument: true,
   }
 }
 
 /** File parts for the non-image attachments of a request not yet read. */
 export function documentFileParts(
   attachments: readonly RawAttachment[],
-): FileUIPart[] {
+  options: { includeVisionImages?: boolean } = {},
+): DocumentFilePart[] {
   return attachments
     .map((attachment, index) => ({ attachment, index }))
-    .filter(({ attachment }) => !isVisionImage(attachment))
+    .filter(
+      ({ attachment }) =>
+        options.includeVisionImages || !isVisionImage(attachment),
+    )
     .map(({ attachment, index }) => {
       const mediaType = attachmentMediaType(attachment)
       return {
@@ -304,6 +312,7 @@ export function documentFileParts(
         mediaType,
         url: toDataUrl(mediaType, attachment.data),
         filename: attachment.name?.trim() || `attachment-${index + 1}`,
+        rooDocument: true as const,
       }
     })
 }
@@ -317,6 +326,7 @@ export function withoutDocumentFileParts(messages: UIMessage[]): UIMessage[] {
       if (!part || typeof part !== 'object') return true
       if (part.type !== 'file') return true
       return (
+        part.rooDocument !== true &&
         typeof part.mediaType === 'string' &&
         part.mediaType.startsWith('image/')
       )
