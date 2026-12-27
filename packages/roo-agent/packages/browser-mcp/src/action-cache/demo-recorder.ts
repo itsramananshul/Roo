@@ -31,8 +31,10 @@ import { MAX_ROW_CHARS } from './row'
 const WORLD = 'roo-demo-recorder'
 /** Bounds: a long demonstration stays a reviewable playbook. */
 const MAX_STEPS = 300
-const MAX_VALUE_CHARS = 2000
-const MAX_PAYLOAD_CHARS = 16_000
+/** Matches the longest action value the save route accepts. */
+const MAX_VALUE_CHARS = 100_000
+/** Room for the value with JSON escapes plus the rest of the event. */
+const MAX_PAYLOAD_CHARS = 6 * MAX_VALUE_CHARS + 4_000
 
 /** One event the capture script reports. */
 export interface DemoEvent {
