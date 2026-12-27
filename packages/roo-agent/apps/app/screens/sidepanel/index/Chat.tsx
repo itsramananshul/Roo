@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { toast } from 'sonner'
 import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
@@ -170,7 +171,13 @@ export const Chat = () => {
     restore: (saved) => {
       hasRestoredDraftRef.current = true
       // Typing went on while the page was reloaded: this is what came after.
-      composerRef.current?.prepend(saved.text)
+      // Drawn at once, before the next key, Enter or dictation: until then
+      // those still work with the text without it. React does not draw inside
+      // an effect, so this waits for the effect to end.
+      queueMicrotask(() => {
+        flushSync(() => {})
+        flushSync(() => composerRef.current?.prepend(saved.text))
+      })
       void chrome.tabs
         .query({})
         .then((tabs) =>

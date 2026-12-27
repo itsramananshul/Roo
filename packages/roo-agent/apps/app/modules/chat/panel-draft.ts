@@ -91,8 +91,9 @@ export class PanelDraftKeeper {
       void removePanelDraft(this.tabId).catch(this.report)
       return
     }
-    // Its chat may still be opening. What is typed until then joins it.
-    if (this.saved && chat.isRestoring) return
+    // Its chat may still be opening. What is typed until then joins it, unless
+    // it is known to be another chat.
+    if (this.saved && chat.isRestoring && !this.opening) return
     this.saved = undefined
     this.waiting = { ...shown, text, attachedTabIds }
     // No delay, as the page can go without a word. While one write is on its
