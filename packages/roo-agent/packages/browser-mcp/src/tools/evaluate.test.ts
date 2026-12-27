@@ -435,6 +435,51 @@ describe('resolveInlineLimit', () => {
 })
 
 describe('evaluate returns when the script opens a dialog', () => {
+  it('says the script was not run when a dialog was already open', async () => {
+    let calls = 0
+    const dialog = {
+      pageId: 3,
+      type: 'alert' as const,
+      message: 'Session expired',
+      url: 'https://example.com/evaluate',
+      hasBrowserHandler: false,
+      openedAt: Date.now(),
+    }
+    const result = await executeTool(
+      evaluate,
+      { page: 3, code: 'document.querySelector("button").click()' },
+      {
+        session: {
+          pages: {
+            getSession: async () => ({
+              session: {
+                Runtime: {
+                  evaluate: async () => {
+                    calls++
+                    return { result: { value: 1 } }
+                  },
+                },
+              },
+            }),
+            getInfo: () => ({ url: 'https://example.com/evaluate' }),
+          },
+          pageUi: {
+            supported: true,
+            pendingDialog: () => dialog,
+            onDialog: () => () => {},
+          },
+        } as unknown as BrowserSession,
+      },
+    )
+    expect(calls).toBe(0)
+    expect(textOf(result)).toContain('script was not run')
+    expect(textOf(result)).toContain('Session expired')
+    expect(result.structuredContent).toMatchObject({
+      dialogOpen: true,
+      scriptRan: false,
+    })
+  })
+
   it('reports the dialog instead of waiting on a paused page', async () => {
     const listeners: Array<(d: unknown) => void> = []
     const session = {
