@@ -102,6 +102,36 @@ describe('PageManager', () => {
     await expect(pages.newPage('about:blank')).resolves.toBe(1)
   })
 
+  it('does not register a tab that closed while it was loading', async () => {
+    let polls = 0
+    const cdp = {
+      Browser: {
+        createTab: async () => ({ tab: tab('new', 'https://new.example') }),
+        getTabInfo: async () => {
+          polls += 1
+          if (polls === 1) {
+            return {
+              tab: {
+                ...tab('new', 'https://new.example'),
+                isLoading: true,
+                loadProgress: 0.5,
+              },
+            }
+          }
+          throw new Error('CDP error: No tab with given id')
+        },
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+
+    await expect(pages.newPage('https://new.example')).rejects.toThrow(
+      'not found after creation',
+    )
+    expect(pages.getInfoByTarget('new')).toBeUndefined()
+  })
+
   it('opens new pages in the background unless asked otherwise', async () => {
     const params: unknown[] = []
     const cdp = {
