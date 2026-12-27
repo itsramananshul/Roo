@@ -1,7 +1,11 @@
+import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
+import { writeTempToolOutputFile } from './output-file'
 import { runScript, type ScriptOutcome } from './run-worker'
 import { wrapUntrusted } from './trust-boundary'
+
+const INLINE_LIMIT = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor as new (
   ...args: string[]
@@ -82,27 +86,83 @@ export const run = defineTool({
     // schema-bearing tool's `structuredContent` is model-visible, so fence these
     // fields too, not just the parallel text content, or hostile page output
     // reaches the model unmarked through the structured channel.
+    const fullText = format(outcome)
+    let pathNote = 'full result saved to a file'
+    let savedPath: string | undefined
+    if (fullText.length > INLINE_LIMIT) {
+      try {
+        savedPath = await writeTempToolOutputFile({
+          toolName: 'run',
+          extension: 'txt',
+          content: wrapUntrusted(fullText, 'run'),
+        })
+        pathNote = `full result saved to: ${savedPath}`
+      } catch (error) {
+        const saveError = error instanceof Error ? error.message : String(error)
+        pathNote = `full result could not be saved: ${saveError}`
+      }
+    }
+    const clippedText =
+      fullText.length <= INLINE_LIMIT
+        ? wrapUntrusted(fullText, 'run')
+        : [
+            wrapUntrusted(fullText.slice(0, INLINE_LIMIT), 'run'),
+            savedPath
+              ? `Run result truncated at ${INLINE_LIMIT} chars. Full result (${fullText.length} chars) saved to: ${savedPath}`
+              : `Run result truncated at ${INLINE_LIMIT} chars. Full result (${fullText.length} chars) ${pathNote}`,
+          ].join('\n\n')
+    const boundedLogs = clipLogs(outcome.logs, pathNote).map((line) =>
+      wrapUntrusted(line, 'run'),
+    )
     if (outcome.ok) {
-      return textResult(wrapUntrusted(format(outcome), 'run'), {
+      return textResult(clippedText, {
         ok: true,
         ...(outcome.jsonText !== undefined && {
-          value: wrapUntrusted(outcome.jsonText, 'run'),
+          value: wrapUntrusted(clip(outcome.jsonText, pathNote), 'run'),
         }),
-        logs: outcome.logs.map((line) => wrapUntrusted(line, 'run')),
+        logs: boundedLogs,
       })
     }
     return {
-      ...errorResult(wrapUntrusted(format(outcome), 'run')),
+      ...errorResult(clippedText),
       structuredContent: {
         ok: false,
-        logs: outcome.logs.map((line) => wrapUntrusted(line, 'run')),
+        logs: boundedLogs,
         error: outcome.error
-          ? wrapUntrusted(outcome.error.message, 'run')
+          ? wrapUntrusted(clip(outcome.error.message, pathNote), 'run')
           : undefined,
       },
     }
   },
 })
+
+function clip(text: string, pathNote: string): string {
+  if (text.length <= INLINE_LIMIT) return text
+  return `${text.slice(0, INLINE_LIMIT)}… (truncated; ${pathNote})`
+}
+
+function clipLogs(lines: string[], pathNote: string): string[] {
+  const kept: string[] = []
+  let used = 0
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index] as string
+    const room = INLINE_LIMIT - used
+    if (room <= 0) {
+      kept.push(
+        `… (${lines.length - index} more log line(s) omitted; ${pathNote})`,
+      )
+      break
+    }
+    if (line.length > room) {
+      kept.push(`${line.slice(0, room)}… (truncated; ${pathNote})`)
+      used = INLINE_LIMIT
+    } else {
+      kept.push(line)
+      used += line.length + 1
+    }
+  }
+  return kept
+}
 
 /**
  * Models often write page JavaScript here (`document.querySelector`, a
