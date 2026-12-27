@@ -1020,7 +1020,11 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
     const matches = Array.isArray(out.value.matches)
       ? (out.value.matches as Array<
           RawAxNode & {
-            window: { index: number; title: string }
+            window: {
+              index: number
+              title: string
+              frame?: { x: number; y: number; w: number; h: number }
+            }
             path: number[]
           }
         >)
@@ -1035,11 +1039,21 @@ async function actWaitFor(kit: Kit): Promise<MacAppsToolResult> {
             kind: 'window',
             index: match.window.index,
             title: match.window.title,
+            ...(match.window.frame && { frame: match.window.frame }),
           },
           path: match.path,
           role: match.role,
           ...(match.subrole && { subrole: match.subrole }),
           label: nodeLabel(match),
+          ...(typeof match.x === 'number' &&
+            typeof match.w === 'number' && {
+              frame: {
+                x: match.x,
+                y: match.y ?? 0,
+                w: match.w,
+                h: match.h ?? 0,
+              },
+            }),
         })
         return `- ${ref} ${match.role.replace(/^AX/, '')} ${JSON.stringify(nodeLabel(match))} in window ${JSON.stringify(match.window.title)}`
       })

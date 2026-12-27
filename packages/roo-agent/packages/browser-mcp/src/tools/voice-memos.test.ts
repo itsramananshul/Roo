@@ -8,6 +8,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -33,6 +34,7 @@ import {
   setSettingsOpener,
   setVoiceMemosDirs,
   VOICE_MEMOS_ACCESS_HELP,
+  voiceMemoPath,
   voiceMemosAccessHelp,
   voiceMemosDirs,
 } from './voice-memos'
@@ -237,6 +239,18 @@ describe('voice memos', () => {
       expect(result.isError).toBeFalsy()
       expect(textOf(result)).toContain('hello')
     }
+  })
+
+  it('recognises a memo path when the library folder is a symlink', async () => {
+    const linked = join(root, 'linked-library')
+    symlinkSync(library, linked)
+    setVoiceMemosDirs([linked])
+    expect(await voiceMemoPath(join(library, 'a.m4a'))).toBe(
+      join(library, 'a.m4a'),
+    )
+    expect(
+      await voiceMemoPath(join(root, 'workspace', 'talk.m4a')),
+    ).toBeUndefined()
   })
 
   it('still opens Full Disk Access for a refused library file path', async () => {

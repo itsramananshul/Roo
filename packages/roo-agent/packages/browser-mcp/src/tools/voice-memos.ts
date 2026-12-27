@@ -390,8 +390,24 @@ export async function pickVoiceMemo(
  */
 export async function voiceMemoPath(path: string): Promise<string | undefined> {
   const candidates = dirsOverride ?? voiceMemosDirs()
-  const wanted = resolve(path)
-  const inLibrary = candidates.some((dir) => isPathInside(resolve(dir), wanted))
+  const realCandidates = await Promise.all(
+    candidates.map((dir) => realpath(dir).catch(() => resolve(dir))),
+  )
+  let wanted: string
+  try {
+    wanted = await realpath(path)
+  } catch (error) {
+    const lexical = resolve(path)
+    if (
+      denied(error) &&
+      (candidates.some((dir) => isPathInside(resolve(dir), lexical)) ||
+        realCandidates.some((dir) => isPathInside(dir, lexical)))
+    ) {
+      throw new VoiceMemosError('denied', VOICE_MEMOS_ACCESS_HELP)
+    }
+    return undefined
+  }
+  const inLibrary = realCandidates.some((dir) => isPathInside(dir, wanted))
   if (!inLibrary) return undefined
   let dir: string
   try {
@@ -400,14 +416,5 @@ export async function voiceMemoPath(path: string): Promise<string | undefined> {
     if (error instanceof VoiceMemosError) throw error
     return undefined
   }
-  let real: string
-  try {
-    real = await realpath(path)
-  } catch (error) {
-    if (denied(error)) {
-      throw new VoiceMemosError('denied', VOICE_MEMOS_ACCESS_HELP)
-    }
-    return undefined
-  }
-  return isPathInside(dir, real) ? real : undefined
+  return isPathInside(dir, wanted) ? wanted : undefined
 }

@@ -22,7 +22,12 @@
 import { runJxa } from '@roo/browser-mcp/tools/native-prompt-ax'
 
 export type ElementRoot =
-  | { kind: 'window'; index: number; title?: string }
+  | {
+      kind: 'window'
+      index: number
+      title?: string
+      frame?: { x: number; y: number; w: number; h: number }
+    }
   | { kind: 'menubar' }
 
 export interface ElementAddress {
@@ -221,17 +226,40 @@ function pickWindow(app, want) {
   if (idx < 0 || idx >= ws.length) return null;
   return { el: ws[idx], index: idx, title: String(attr(ws[idx], 'AXTitle') || '') };
 }
+function frameOf(i) {
+  return typeof i.x === 'number' && typeof i.y === 'number' && typeof i.w === 'number' && typeof i.h === 'number'
+    ? { x: i.x, y: i.y, w: i.w, h: i.h } : undefined;
+}
 function resolveRoot(app, root) {
-  if (root.kind === 'menubar') { var mb = rawAttr(app, 'AXMenuBar'); return mb ? { el: mb } : null; }
+  if (root.kind === 'menubar') { var mb = rawAttr(app, 'AXMenuBar'); return mb ? { el: mb, ambiguous: false } : null; }
   var ws = windowsOf(app);
   if (root.title) {
     var hits = [];
     for (var i = 0; i < ws.length; i++) if (String(attr(ws[i], 'AXTitle') || '') === root.title) hits.push(i);
-    if (hits.length === 1) return { el: ws[hits[0]], index: hits[0] };
-    if (hits.indexOf(root.index) >= 0) return { el: ws[root.index], index: root.index };
+    if (hits.length === 1) return { el: ws[hits[0]], index: hits[0], ambiguous: false };
+    if (hits.length > 1) {
+      if (root.frame) {
+        var bestIndex = -1, bestDiff = 9;
+        for (var h = 0; h < hits.length; h++) {
+          var hi = info(ws[hits[h]]);
+          if (!frameMatches(hi, root.frame)) continue;
+          var d = Math.abs(hi.x - root.frame.x) + Math.abs(hi.y - root.frame.y) + Math.abs(hi.w - root.frame.w) + Math.abs(hi.h - root.frame.h);
+          if (d < bestDiff) { bestDiff = d; bestIndex = hits[h]; }
+        }
+        if (bestIndex >= 0) return { el: ws[bestIndex], index: bestIndex, ambiguous: false };
+        return null;
+      }
+      if (hits.indexOf(root.index) >= 0) return { el: ws[root.index], index: root.index, ambiguous: true };
+      return null;
+    }
     return null;
   }
-  return root.index < ws.length ? { el: ws[root.index], index: root.index } : null;
+  if (root.index < ws.length) {
+    var chosen = String(attr(ws[root.index], 'AXTitle') || ''), same = 0;
+    for (var s = 0; s < ws.length; s++) if (String(attr(ws[s], 'AXTitle') || '') === chosen) same++;
+    return { el: ws[root.index], index: root.index, ambiguous: same > 1 };
+  }
+  return null;
 }
 function walkPath(el, path) {
   for (var i = 0; i < path.length; i++) {
@@ -253,7 +281,7 @@ function resolveTarget(t) {
   if (!el) return { stale: 'path' };
   var i = info(el);
   if (i.role !== t.role || (t.title !== undefined && t.title !== null && label(i) !== t.title)) return { stale: 'changed', now: i };
-  if (t.frame && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
+  if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
 function activate(pid) {
@@ -399,11 +427,13 @@ function handle(req) {
       var start = r0 ? walkPath(r0.el, req.under.path) : null;
       if (!start) return { error: 'stale' };
       res.root = req.under.root.kind === 'window' ? { kind: 'window', index: r0.index, title: String(attr(r0.el, 'AXTitle') || '') } : { kind: 'menubar' };
+      if (res.root.kind === 'window') { var rf0 = frameOf(info(r0.el)); if (rf0) res.root.frame = rf0; }
       res.node = walkTree(start, 0, budget, req.maxDepth, req.under.path);
     } else {
       var pw = pickWindow(app, req.window);
       if (pw) {
         res.root = { kind: 'window', index: pw.index, title: pw.title };
+        var rf1 = frameOf(info(pw.el)); if (rf1) res.root.frame = rf1;
         res.node = walkTree(pw.el, 0, budget, req.maxDepth, []);
       }
     }
@@ -556,7 +586,7 @@ function handle(req) {
       if (Number(d.kCGWindowOwnerPID) !== req.pid || Number(d.kCGWindowLayer) !== 0) continue;
       var b = d.kCGWindowBounds || {};
       var diff = Math.abs(b.X - wf.x) + Math.abs(b.Y - wf.y) + Math.abs(b.Width - wf.w) + Math.abs(b.Height - wf.h);
-      var sameName = wantTitle !== '' && typeof d.kCGWindowName === 'string' && d.kCGWindowName === wantTitle;
+      var sameName = wantTitle !== '' && typeof d.kCGWindowName === 'string' && d.kCGWindowName === wantTitle && diff <= 8;
       if (!best || (sameName && !best.sameName) || (sameName === best.sameName && diff < best.diff)) best = { id: Number(d.kCGWindowNumber), diff: diff, sameName: sameName };
     }
     if (!best || best.diff > 8) return { error: 'no-window-id', window: { index: pick.index, title: pick.title } };
@@ -569,13 +599,14 @@ function handle(req) {
     var want = req.title ? String(req.title).toLowerCase() : null;
     for (var fw = 0; fw < fws.length && seen.count < req.maxNodes && matches.length < 10; fw++) {
       var wTitle = String(attr(fws[fw], 'AXTitle') || '');
+      var wFrame = frameOf(info(fws[fw]));
       var queue = [{ el: fws[fw], path: [] }];
       for (var qi = 0; qi < queue.length && seen.count < req.maxNodes && matches.length < 10; qi++) {
         var item = queue[qi];
         seen.count++;
         var ii = info(item.el);
         var lab = label(ii).toLowerCase();
-        if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: fw, title: wTitle }; ii.path = item.path; matches.push(ii); }
+        if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: fw, title: wTitle, ...(wFrame && { frame: wFrame }) }; ii.path = item.path; matches.push(ii); }
         var ks = children(item.el);
         for (var y = 0; y < ks.length; y++) queue.push({ el: ks[y], path: item.path.concat([y]) });
       }
