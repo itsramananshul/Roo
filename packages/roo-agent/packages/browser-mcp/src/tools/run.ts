@@ -169,7 +169,7 @@ function clipLogs(lines: string[], pathNote: string): string[] {
  * Playwright-style `page`). This runs on the server, so name the right tool.
  */
 const PAGE_GLOBAL_MISSING =
-  /\b(document|window|page|location|\$|\$\$|navigator)\b is not defined/
+  /(?:\b(?:document|window|page|location|navigator)\b|\$\$?) is not defined/
 
 const PAGE_GLOBAL_HINT =
   'hint: run executes on the server with the `browser` SDK, not inside the page, so there is no document, window or page. To run JavaScript in the page use the evaluate tool ({ page, code }); to look at the page use snapshot or read.'
