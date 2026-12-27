@@ -1598,6 +1598,10 @@ def _least_squares(model, x, y, sigma, degree):
     u, s, vt = np.linalg.svd(columns / scale, full_matrices=False)
     if s[-1] <= s[0] * len(x) * np.finfo(float).eps:
         raise UserError('these x values do not determine a %s fit; it needs more different x values' % model)
+    if np.all(y == y[0]) and model in ('linear', 'polynomial'):
+        params = np.zeros(columns.shape[1])
+        params[-1] = y[0]
+        return params, np.zeros((len(params), len(params)))
     params = vt.T @ ((u.T @ (y * weights)) / s) / scale
     cov = (vt.T / s ** 2) @ vt / np.outer(scale, scale)
     if sigma is None:
@@ -1621,6 +1625,25 @@ def _initial_guess(model, x, y):
 
 def _sig(value, digits=6):
     return float('%.*g' % (digits, value))
+
+
+def _number_text(value, pattern):
+    try:
+        finite = math.isfinite(value)
+    except TypeError:
+        finite = True
+    return pattern % value if finite else 'not defined'
+
+
+def _finite(value):
+    """JSON cannot hold NaN or infinity: send null for those numbers."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
 
 
 def _plain_equation(model, params, degree):
@@ -1684,14 +1707,18 @@ def op_fit(req):
     lines = ['Model: %s (%d points, %d degrees of freedom)' % (form, len(x), dof)]
     param_out = []
     for name, value, err in zip(names, params, errors):
-        lines.append('%s = %.6g ± %.2g (standard error; 95%% CI ± %.2g)' % (name, value, err, err * t))
+        lines.append('%s = %s ± %s (standard error; 95%% CI ± %s)' % (
+            name, _number_text(value, '%.6g'), _number_text(err, '%.2g'), _number_text(err * t, '%.2g')))
         param_out.append({'name': name, 'value': float(value), 'stderr': float(err)})
-    lines.append('R² = %.6f%s' % (r2, ' (relative to the mean; the fit is forced through the origin)' if model == 'proportional' else ''))
-    lines.append('Residual standard error = %.4g' % rmse)
+    lines.append('R² = %s%s' % (_number_text(r2, '%.6f'), ' (relative to the mean; the fit is forced through the origin)' if model == 'proportional' else ''))
+    lines.append('Residual standard error = %s' % _number_text(rmse, '%.4g'))
     reply = {'params': param_out, 'r2': r2}
     if model == 'linear':
-        r = stats.pearsonr(x, y)
-        lines.append('Pearson r = %.6f' % r.statistic)
+        if np.std(y) > 0:
+            r = stats.pearsonr(x, y)
+            lines.append('Pearson r = %s' % _number_text(r.statistic, '%.6f'))
+        else:
+            lines.append('Pearson r = not defined')
     if model == 'polynomial':
         terms = []
         for k, value in zip(range(degree, -1, -1), params):
@@ -1708,7 +1735,7 @@ def op_fit(req):
         latex = 'y = %.6g x^{%.6g}' % (params[0], params[1])
     else:
         latex = 'y = %.6g %s %.6g \\ln x' % (params[0], '-' if params[1] < 0 else '+', abs(params[1]))
-    latex = latex.strip() + ',\\quad R^2 = %.6f' % r2
+    latex = latex.strip() + ',\\quad R^2 = ' + ('%.6f' % r2 if math.isfinite(r2) else '\\text{not defined}')
     lines.append('Equation: ' + _plain_equation(model, params, degree))
     predictions = []
     for value in req.get('predict') or []:
@@ -1786,7 +1813,7 @@ def main():
             reply = {'error': 'unknown operation or missing field %s' % error}
         except Exception as error:
             reply = {'error': '%s: %s' % (type(error).__name__, error)}
-    real_stdout.write('\n' + MARKER + json.dumps(reply, default=str) + '\n')
+    real_stdout.write('\n' + MARKER + json.dumps(_finite(reply), default=str) + '\n')
     real_stdout.flush()
 
 
