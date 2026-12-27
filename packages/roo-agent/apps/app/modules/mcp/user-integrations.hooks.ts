@@ -26,7 +26,12 @@ export const getUserMCPIntegrations = async (
     `${hostUrl}/klavis/user-integrations${hasManagedApps ? '?refresh=1' : ''}`,
   )
   if (!response.ok) {
-    throw new Error(`Failed to load connected apps (${response.status})`)
+    let message = `Failed to load user integrations (${response.status})`
+    try {
+      const body = (await response.json()) as { error?: unknown }
+      if (typeof body.error === 'string') message = body.error
+    } catch {}
+    throw new Error(message)
   }
   const data = (await response.json()) as UserMCPIntegrationsList
   // Also covers apps connected before, or signed in to again.
