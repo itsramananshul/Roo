@@ -536,4 +536,35 @@ describe('drop probe', () => {
       page.calls.filter((call) => call.startsWith('DOM.setFileInputFiles')),
     ).toEqual([])
   })
+
+  it('keeps filesystem entries for a stopPropagation drop box', async () => {
+    const page = makePage('')
+    let entries = -1
+    page.target.addEventListener('dragover', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+    })
+    page.target.addEventListener('drop', (event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      const items = (
+        event.dataTransfer as {
+          items: Array<{ webkitGetAsEntry: () => unknown }>
+        }
+      ).items
+      entries = items
+        .map((item) => item.webkitGetAsEntry())
+        .filter(Boolean).length
+    })
+
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', files: [fileA] },
+      { session: page.browser },
+    )
+
+    expect(result.isError).toBeFalsy()
+    expect(entries).toBe(1)
+    expect(result.structuredContent).toMatchObject({ via: 'native' })
+  })
 })
