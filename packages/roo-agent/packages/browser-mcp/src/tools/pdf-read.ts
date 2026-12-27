@@ -313,7 +313,12 @@ export const pdf_read = defineTool({
       extension: 'pdf',
       content: fetched.bytes,
     })
-    const loaded = await loadDocument(path, ctx.signal)
+    const loaded = await loadDocument(path, ctx.signal).catch(
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new Error(`${message} The file was saved to: ${path}`)
+      },
+    )
     const { lines } = loaded
     const totalLines = loaded.document.text.trim() ? lines.length : 0
 
