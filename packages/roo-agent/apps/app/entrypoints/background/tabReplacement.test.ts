@@ -16,3 +16,14 @@ describe('background tab replacement handling', () => {
     expect(backgroundSource).toContain('replaceTab(addedTabId, removedTabId)')
   })
 })
+
+describe('background panel close handling', () => {
+  it('tells the broker of a close at once, without a delay of its own', () => {
+    const listener = backgroundSource.slice(
+      backgroundSource.indexOf('chrome.sidePanel.onClosed'),
+      backgroundSource.indexOf('Capabilities.initialize()'),
+    )
+    expect(listener).toContain('notePanelClosing(info.tabId, info.windowId)')
+    expect(listener).not.toContain('setTimeout')
+  })
+})
