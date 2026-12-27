@@ -57,6 +57,21 @@ describe('verify helpers', () => {
     ).toBe(true)
     expect(compareString('x', {}).evidence).toContain('invalid check')
     expect(compareString('x', { pattern: '(' }).passed).toBe(false)
+    expect(
+      compareString('abc', { equals: 'abc', contains: 'zzz' }).passed,
+    ).toBe(false)
+    expect(
+      compareString('https://bank.test/cart', {
+        contains: '/cart',
+        pattern: '^https://shop',
+      }).passed,
+    ).toBe(false)
+    expect(
+      compareString('https://shop.test/cart', {
+        contains: '/cart',
+        pattern: '^https://shop',
+      }).passed,
+    ).toBe(true)
   })
 
   it('compares counts', () => {

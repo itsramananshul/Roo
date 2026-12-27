@@ -369,25 +369,21 @@ export function compareString(
   check: Pick<VerifyCheck, 'equals' | 'contains' | 'pattern' | 'exact'>,
 ): Outcome {
   const shown = `"${clip(actual)}"`
+  const passing: string[] = []
+  const problems: string[] = []
   if (check.equals !== undefined) {
     const passed = check.exact
       ? actual === check.equals
       : normalize(actual) === normalize(check.equals)
-    return {
-      passed,
-      actual,
-      evidence: `${shown} ${passed ? '=' : '!='} "${clip(check.equals)}"`,
-    }
+    const text = `${shown} ${passed ? '=' : '!='} "${clip(check.equals)}"`
+    ;(passed ? passing : problems).push(text)
   }
   if (check.contains !== undefined) {
     const passed = check.exact
       ? actual.includes(check.contains)
       : normalize(actual).includes(normalize(check.contains))
-    return {
-      passed,
-      actual,
-      evidence: `${shown} ${passed ? 'contains' : 'does not contain'} "${clip(check.contains)}"`,
-    }
+    const text = `${shown} ${passed ? 'contains' : 'does not contain'} "${clip(check.contains)}"`
+    ;(passed ? passing : problems).push(text)
   }
   if (check.pattern !== undefined) {
     let regex: RegExp
@@ -399,13 +395,17 @@ export function compareString(
       )
     }
     const passed = regex.test(actual)
-    return {
-      passed,
-      actual,
-      evidence: `${shown} ${passed ? 'matches' : 'does not match'} /${check.pattern}/`,
-    }
+    const text = `${shown} ${passed ? 'matches' : 'does not match'} /${check.pattern}/`
+    ;(passed ? passing : problems).push(text)
   }
-  return invalid('needs equals, contains or pattern')
+  if (passing.length === 0 && problems.length === 0) {
+    return invalid('needs equals, contains or pattern')
+  }
+  return {
+    passed: problems.length === 0,
+    actual,
+    evidence: (problems.length === 0 ? passing : problems).join('; '),
+  }
 }
 
 /** count / min / max against a number; fails when none is given. */
