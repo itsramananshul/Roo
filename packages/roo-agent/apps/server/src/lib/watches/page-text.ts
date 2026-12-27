@@ -155,10 +155,20 @@ async function readInBrowser(
   options: ReadPageTextOptions,
 ): Promise<string> {
   const { url, selector, signal, isUnchanged, sleep = Bun.sleep } = options
-  // goto waits for document.readyState === 'complete'; a background check
-  // has no Stop, so browser-core returns control after its default point
-  // even if the page is still loading.
-  await browserSession.nav(pageId).goto(url)
+  // With the runner's signal, goto waits for document.readyState ===
+  // 'complete' (or until the runner stops) instead of returning the half-read
+  // page when a slow load passes the default wait.
+  const load = await browserSession
+    .nav(pageId)
+    .goto(url, options.signal ? { signal: options.signal } : undefined)
+  if (
+    load?.complete === false &&
+    !load.download &&
+    !load.failed &&
+    !load.dialog
+  ) {
+    throw new Error('The page is still loading')
+  }
   const { session } = await browserSession.pages.getSession(pageId)
   let reading: PageReading | undefined
   let quietMs = 0
