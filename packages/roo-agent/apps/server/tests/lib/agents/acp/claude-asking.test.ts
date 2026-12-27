@@ -253,11 +253,11 @@ describe('claudeAskingSettings', () => {
     await mkdir(added, { recursive: true })
     await writeFile(join(added, 'SKILL.md'), skill('allowed-tools: Bash(ship)'))
     expect(await ask()).toEqual(['Bash(ship)'])
-    // What was found stays when a later look does not get through.
+    // A look that does not get through may have missed another new one.
     await chmod(join(folder, 'other'), 0)
     const later = await ask()
     await chmod(join(folder, 'other'), 0o700)
-    expect(later).toEqual(['Bash(ship)'])
+    expect(later).toEqual(EVERYTHING)
   })
 
   it('reads the main checkout of a linked worktree', async () => {
