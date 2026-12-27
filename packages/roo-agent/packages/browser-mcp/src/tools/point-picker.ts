@@ -194,6 +194,7 @@ async function describePick(
   picked: number,
   pickedSessionId?: string,
   mainSessionId?: string,
+  mainWorld?: number,
 ): Promise<{ element: PickedElement; target: number }> {
   await pickSession.DOM.scrollIntoViewIfNeeded({ backendNodeId: picked }).catch(
     () => {},
@@ -216,7 +217,12 @@ async function describePick(
         name: '',
       })
 
-  const resolved = await pickSession.DOM.resolveNode({ backendNodeId })
+  const resolved = await pickSession.DOM.resolveNode({
+    backendNodeId,
+    ...(pickSession === session && mainWorld !== undefined
+      ? { executionContextId: mainWorld }
+      : {}),
+  })
   const objectId = resolved.object?.objectId
   const box = objectId
     ? ((
@@ -340,9 +346,12 @@ export async function pickElement(
   ) => {
     const off =
       typeof frameAware.onPageSessionEvent === 'function'
-        ? frameAware.onPageSessionEvent(pageId, method, (params, sessionId) =>
+        ? (frameAware.onPageSessionEvent(pageId, method, (params, sessionId) =>
             handler(params, sessionId),
-          )
+          ) ??
+          browser.pageUi.onPageEvent(pageId, method, (params) =>
+            handler(params, mainSessionId),
+          ))
         : browser.pageUi.onPageEvent(pageId, method, (params) =>
             handler(params, mainSessionId),
           )
@@ -433,6 +442,7 @@ export async function pickElement(
       outcome.picked,
       outcome.pickedSessionId,
       mainSessionId,
+      world.executionContextId,
     )
     await flash(
       pickedSession,
