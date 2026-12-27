@@ -21,6 +21,37 @@ export interface McpServerSpec {
   headers?: Record<string, string>
   /** A required server failing to connect aborts agent construction. */
   required?: boolean
+  /** Time left from the whole custom-app connection budget. */
+  connectTimeoutMs?: number
+}
+
+/** How long a custom app that timed out is skipped before trying again. */
+const MCP_SLOW_FAILURE_REST_MS = 60_000
+const slowFailures = new Map<
+  string,
+  { until: number; transport: McpTransportType }
+>()
+
+function isMcpSlowFailureRest(
+  url: string,
+  now: number = Date.now(),
+): McpTransportType | undefined {
+  const failure = slowFailures.get(url)
+  if (!failure) return undefined
+  if (failure.until > now) return failure.transport
+  slowFailures.delete(url)
+  return undefined
+}
+
+function rememberMcpSlowFailure(url: string, transport: McpTransportType) {
+  slowFailures.set(url, {
+    until: Date.now() + MCP_SLOW_FAILURE_REST_MS,
+    transport,
+  })
+}
+
+function forgetMcpSlowFailure(url: string) {
+  slowFailures.delete(url)
 }
 
 export interface InternalBrowserMcpSpecInput {
@@ -33,6 +64,9 @@ export interface McpServerSpecDeps {
   browserContext?: BrowserContext
   /** URLs of custom servers to leave out. */
   skipMcpServers?: readonly string[]
+  /** Test seam for the probe and connect deadlines. */
+  probeTimeoutMs?: number
+  connectBudgetMs?: number
 }
 
 export interface McpClientBundle {
@@ -82,8 +116,18 @@ export async function buildMcpServerSpecs(
       count: servers.length,
       serverNames: servers.map((server) => server.name),
     })
+    const probeStarted = performance.now()
     const transports = await Promise.all(
-      servers.map((s) => detectMcpTransport(s.url)),
+      servers.map(
+        async (s) =>
+          isMcpSlowFailureRest(s.url) ??
+          (await detectMcpTransport(s.url, deps.probeTimeoutMs)),
+      ),
+    )
+    const budget = deps.connectBudgetMs ?? TIMEOUTS.MCP_CLIENT_CONNECT
+    const remaining = Math.max(
+      1,
+      Math.round(budget - (performance.now() - probeStarted)),
     )
     for (let i = 0; i < servers.length; i++) {
       specs.push({
@@ -91,6 +135,7 @@ export async function buildMcpServerSpecs(
         appName: servers[i].name,
         url: servers[i].url,
         transport: transports[i],
+        connectTimeoutMs: remaining,
       })
     }
     logger.debug('Custom MCP server specs resolved', {
@@ -114,13 +159,20 @@ export async function connectMcpClient(
     timeoutMs?: number
   } = {},
 ): Promise<{ client: { close(): Promise<void> }; tools: ToolSet } | null> {
-  const timeout = deps.timeoutMs ?? TIMEOUTS.MCP_CLIENT_CONNECT
+  const timeout =
+    deps.timeoutMs ?? spec.connectTimeoutMs ?? TIMEOUTS.MCP_CLIENT_CONNECT
+  const manageFailureCache = !deps.create
   const logContext = {
     name: spec.name,
     url: summarizeMcpUrl(spec.url),
     transport: spec.transport,
     timeoutMs: timeout,
   }
+  if (manageFailureCache && !spec.required && isMcpSlowFailureRest(spec.url)) {
+    logger.debug('Skipping MCP client during recent timeout rest', logContext)
+    return null
+  }
+  const startedAt = performance.now()
   logger.debug('Connecting MCP client', logContext)
   let connectedClient: { close(): Promise<void> } | undefined
   let connecting: ReturnType<typeof createMCPClient> | undefined
@@ -158,6 +210,7 @@ export async function connectMcpClient(
         ),
       ),
     ])
+    forgetMcpSlowFailure(spec.url)
     logger.debug('MCP client connected', {
       ...logContext,
       toolCount: Object.keys(clientTools).length,
@@ -185,8 +238,13 @@ export async function connectMcpClient(
       : 'Failed to connect MCP client, skipping'
     logger.warn(message, {
       ...logContext,
+      elapsedMs: Math.round(performance.now() - startedAt),
       error: error instanceof Error ? error.message : String(error),
     })
+    const timedOut = error instanceof Error && /timed out/i.test(error.message)
+    if (manageFailureCache && !spec.required && timedOut) {
+      rememberMcpSlowFailure(spec.url, spec.transport)
+    }
     if (spec.required) {
       throw new Error(`Required MCP server "${spec.name}" is unavailable.`, {
         cause: error,
@@ -199,6 +257,7 @@ export async function connectMcpClient(
 
 /** Whether a custom MCP server connects and lists its tools now. */
 export async function canConnectMcpServer(url: string): Promise<boolean> {
+  if (isMcpSlowFailureRest(url)) return false
   const transport = await detectMcpTransport(url)
   const connected = await connectMcpClient({ name: 'custom', url, transport })
   void connected?.client.close().catch(() => undefined)
