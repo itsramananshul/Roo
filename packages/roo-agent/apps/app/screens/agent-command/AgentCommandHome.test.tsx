@@ -164,3 +164,33 @@ it('sends a suggestion once when it is clicked twice quickly', async () => {
   await page.run(() => answer())
   expect(path).toStartWith('/home/chat?q=Compare')
 })
+
+it('pastes text from a clipboard that also holds a picture', async () => {
+  let prevented = 0
+  const element = document.querySelector('textarea') as HTMLTextAreaElement
+  const key = Object.keys(element).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  const props = (
+    element as unknown as Record<string, { onPaste: (event: unknown) => void }>
+  )[key ?? '']
+  await page.run(() =>
+    props?.onPaste({
+      clipboardData: {
+        items: [
+          {
+            kind: 'file',
+            getAsFile: () =>
+              new File(['png'], 'image.png', { type: 'image/png' }),
+          },
+        ],
+        getData: (type: string) => (type === 'text/plain' ? 'a\tb' : ''),
+      },
+      preventDefault: () => {
+        prevented += 1
+      },
+    }),
+  )
+  expect(prevented).toBe(0)
+  expect(document.body.textContent).not.toContain('Attachments are not')
+})
