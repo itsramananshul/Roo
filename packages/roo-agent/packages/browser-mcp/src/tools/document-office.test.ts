@@ -324,6 +324,42 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps Windows paths whole next to escaped signs', () => {
+    const S = String.raw
+    for (const text of [
+      S`C:\Users\anna\.config\_old`,
+      'Share: \\\\server\\public\\_new and D:\\Exports\\',
+      S`C:\Program Files (x86)\_old, (C:\Users\Anna Smith\.ssh)`,
+      S`%APPDATA%\.roo`,
+      S`C:\logs\*.txt`,
+    ]) {
+      expect(parseInline(text)).toEqual([{ text }])
+    }
+    expect(parseInline(S`**C:\Temp\** is not \*bold\*`)).toEqual([
+      { text: 'C:\\Temp\\', bold: true },
+      { text: ' is not *bold*' },
+    ])
+    expect(parseInline(S`In C:\Temp and in my\_file`)).toEqual([
+      { text: S`In C:\Temp and in my_file` },
+    ])
+    expect(parseInline(S`C:\\Users\\\_old, \\\\server\\x`)).toEqual([
+      { text: S`C:\Users\_old, \\server\x` },
+    ])
+  })
+
+  it('takes a backslash at the end of a path or paragraph as text', () => {
+    const S = String.raw
+    expect(
+      parseMarkdownBlocks(
+        `Files are in D:\\Exports\\\n\nBackup in\nD:\\Old\\\nsince May\n\nlast\\`,
+      ),
+    ).toEqual([
+      { type: 'paragraph', text: 'Files are in D:\\Exports\\' },
+      { type: 'paragraph', text: S`Backup in D:\Old\ since May` },
+      { type: 'paragraph', text: 'last\\' },
+    ])
+  })
+
   it('reads bold, italic and code inside a link label', () => {
     expect(parseInline('[**Title**](https://a.com)')).toEqual([
       { text: 'Title', bold: true, link: 'https://a.com' },
@@ -504,6 +540,35 @@ describe('document_docx', () => {
       expect(xml).toContain(`>${piece}<`)
     }
     expect(xml).not.toContain('>12 High Street\nLondon\nUK<')
+  })
+
+  it('unescapes signs in Markdown but never in blocks', async () => {
+    const S = String.raw
+    const text = S`^\d+\.\d{2}$ in C:\Users\_old, 3 \* 4`
+    const result = await executeTool(
+      document_docx,
+      {
+        title: S`About a\.b`,
+        blocks: [
+          { type: 'paragraph', text },
+          { type: 'heading', text },
+          { type: 'quote', text },
+          { type: 'bullets', items: [text] },
+          { type: 'table', rows: [[text]] },
+        ],
+        markdown: S`3 \* 4 in C:\Users\_old`,
+      },
+      { session },
+    )
+    expect(paragraphs(await documentXml(pathOf(result)))).toEqual([
+      S`About a\.b`,
+      text,
+      text,
+      text,
+      text,
+      text,
+      S`3 * 4 in C:\Users\_old`,
+    ])
   })
 
   it('turns <br> in a Markdown table cell into a line break', async () => {

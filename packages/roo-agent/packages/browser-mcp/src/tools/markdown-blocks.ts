@@ -317,13 +317,17 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const blocks: DocBlock[] = []
   const lists: ListState = {}
-  let paragraph: Array<{ text: string; hardBreak: boolean }> = []
+  let paragraph: Array<{ text: string; hardBreak?: 'spaces' | 'backslash' }> =
+    []
   const flushParagraph = () => {
     if (paragraph.length) {
-      let text = paragraph[0].text
-      for (let i = 1; i < paragraph.length; i++) {
-        text += paragraph[i - 1].hardBreak ? '\n' : ' '
-        text += paragraph[i].text
+      let text = ''
+      for (const [i, line] of paragraph.entries()) {
+        // The last line has nothing to break from: its backslash is text.
+        if (i === paragraph.length - 1) text += line.text
+        else if (line.hardBreak === 'backslash')
+          text += `${line.text.slice(0, -1)}\n`
+        else text += `${line.text}${line.hardBreak ? '\n' : ' '}`
       }
       blocks.push({ type: 'paragraph', text })
       paragraph = []
@@ -331,12 +335,15 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
   }
   const pushParagraphLine = (line: string) => {
     const backslashes = /\\+$/.exec(line)?.[0].length ?? 0
-    const backslashBreak = backslashes % 2 === 1
     const text = line.trim()
-    paragraph.push({
-      text: backslashBreak ? text.slice(0, -1) : text,
-      hardBreak: backslashBreak || / {2,}$/.test(line),
-    })
+    if (backslashes % 2 === 1 && !ENDS_IN_WINDOWS_PATH.test(text)) {
+      paragraph.push({ text, hardBreak: 'backslash' })
+    } else {
+      paragraph.push({
+        text,
+        ...(/ {2,}$/.test(line) && { hardBreak: 'spaces' }),
+      })
+    }
   }
 
   let index = 0
@@ -392,27 +399,55 @@ const FACTOR = String.raw`\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\d`
 const NOT_TIMES = String.raw`(?!(?<=[${FACTOR})])\*[${FACTOR}(])`
 const NOT_POWER = String.raw`(?!(?<=\d)\*\*\d)`
 
-const INLINE = new RegExp(
-  [
-    /\\(?<escaped>[!-/:-@[-`{-~])/.source,
-    // Bare web addresses stay as they are.
-    String.raw`(?:https?:\/\/|www\.)[^\s<>[\]\x60]+`,
-    String.raw`${NOT_POWER}\*\*(?<boldStar>.+?)${NOT_POWER}\*\*(?!\*)`,
-    String.raw`${UNDERSCORE_OPENS}__(?=_?[^\s_])(?<boldLine>.+?)(?<!\s)__${UNDERSCORE_CLOSES}`,
-    String.raw`(?<!\*)${NOT_TIMES}\*(?![\s*])(?<italicStar>.+?)(?<=[^\s*]|[^*]\*\*)${NOT_TIMES}\*(?!\*)`,
-    String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
-    String.raw`(?<!\x60)(?<ticks>\x60{2,})(?!\x60)(?<multiCode>[\s\S]*?)(?<!\x60)\k<ticks>(?!\x60)`,
-    String.raw`\x60(?<code>[^\x60]+)\x60`,
-    String.raw`\[(?<label>[^\]]+)\]\((?<link>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)`,
-  ].join('|'),
-  'gu',
+/**
+ * A Windows path (C:\Users\anna\.config, \\server\share, %APPDATA%\x): its
+ * backslashes are part of it. A folder name may go on after a space when the
+ * next word starts like a name does (Program Files (x86)). With doubled
+ * backslashes the path is escaped already and read as Markdown.
+ */
+const PATH_CHAR = String.raw`[^\s\\\x60<>"|*?:[\]]`
+const WINDOWS_PATH = [
+  String.raw`(?<![\p{L}\p{N}\\])`,
+  String.raw`(?:(?:[A-Za-z]:|%\w+%)\\(?!\\)|\\\\(?=${PATH_CHAR}+\\${PATH_CHAR}))`,
+  String.raw`(?:${PATH_CHAR}+(?:[ ][\p{Lu}\p{N}(&-]${PATH_CHAR}*)*\\(?!\\))*`,
+  `${PATH_CHAR}*`,
+].join('')
+
+/** "D:\Exports\" at the end of a line, which is no line break. */
+const ENDS_IN_WINDOWS_PATH = new RegExp(
+  String.raw`${WINDOWS_PATH}(?<=\\)$`,
+  'u',
 )
 
-/** Splits inline Markdown into runs: **bold**, *italic*, `code`, [text](url). */
-export function parseInline(text: string): InlineRun[] {
+const ESCAPES = [WINDOWS_PATH, /\\(?<escaped>[!-/:-@[-`{-~])/.source]
+
+const INLINE = [
+  // Bare web addresses stay as they are.
+  String.raw`(?:https?:\/\/|www\.)[^\s<>[\]\x60]+`,
+  String.raw`${NOT_POWER}\*\*(?<boldStar>.+?)${NOT_POWER}\*\*(?!\*)`,
+  String.raw`${UNDERSCORE_OPENS}__(?=_?[^\s_])(?<boldLine>.+?)(?<!\s)__${UNDERSCORE_CLOSES}`,
+  String.raw`(?<!\*)${NOT_TIMES}\*(?![\s*])(?<italicStar>.+?)(?<=[^\s*]|[^*]\*\*)${NOT_TIMES}\*(?!\*)`,
+  String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
+  String.raw`(?<!\x60)(?<ticks>\x60{2,})(?!\x60)(?<multiCode>[\s\S]*?)(?<!\x60)\k<ticks>(?!\x60)`,
+  String.raw`\x60(?<code>[^\x60]+)\x60`,
+  String.raw`\[(?<label>[^\]]+)\]\((?<link>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)`,
+]
+
+const INLINE_MARKDOWN = new RegExp([...ESCAPES, ...INLINE].join('|'), 'gu')
+const INLINE_PLAIN = new RegExp(INLINE.join('|'), 'gu')
+
+/**
+ * Splits inline Markdown into runs: **bold**, *italic*, `code`, [text](url).
+ * Text that was not written as Markdown keeps every backslash (escapes: false).
+ */
+export function parseInline(
+  text: string,
+  options: { escapes?: boolean } = {},
+): InlineRun[] {
+  const pattern = options.escapes === false ? INLINE_PLAIN : INLINE_MARKDOWN
   const runs: InlineRun[] = []
   let last = 0
-  for (const match of text.matchAll(INLINE)) {
+  for (const match of text.matchAll(pattern)) {
     const {
       escaped,
       boldStar,
@@ -430,9 +465,12 @@ export function parseInline(text: string): InlineRun[] {
     if (escaped !== undefined) {
       found = [{ text: escaped }]
     } else if (bold !== undefined) {
-      found = parseInline(bold).map((run) => ({ ...run, bold: true }))
+      found = parseInline(bold, options).map((run) => ({ ...run, bold: true }))
     } else if (italic !== undefined) {
-      found = parseInline(italic).map((run) => ({ ...run, italic: true }))
+      found = parseInline(italic, options).map((run) => ({
+        ...run,
+        italic: true,
+      }))
     } else if (multiCode !== undefined) {
       let content = multiCode.replace(/\n/g, ' ')
       if (content.startsWith(' ') && content.endsWith(' ') && content.trim()) {
@@ -442,9 +480,9 @@ export function parseInline(text: string): InlineRun[] {
     } else if (code !== undefined) {
       found = [{ text: code, code: true }]
     } else if (label !== undefined) {
-      found = parseInline(label).map((run) => ({ ...run, link }))
+      found = parseInline(label, options).map((run) => ({ ...run, link }))
     } else {
-      continue // A bare web address: part of the text around it.
+      continue // A path or a bare web address: part of the text around it.
     }
     const start = match.index ?? 0
     if (start > last) runs.push({ text: text.slice(last, start) })
