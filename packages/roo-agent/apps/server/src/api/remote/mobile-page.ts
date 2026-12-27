@@ -761,9 +761,11 @@ ${REMOTE_STREAM_SCRIPT}
   var screenObjectUrl = null;
   var screenOpen = false;
   var screenMode = 'tab';
+  var screenSeq = 0;
 
   function screenStop(){
     screenOpen = false;
+    screenSeq++;
     if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
     if (screenObjectUrl) { URL.revokeObjectURL(screenObjectUrl); screenObjectUrl = null; }
     $('screenView').classList.add('hidden');
@@ -776,8 +778,10 @@ ${REMOTE_STREAM_SCRIPT}
   /* Pulls one still per tick. The token travels in the header, never the URL. */
   function screenStart(){
     if (screenTimer) { clearTimeout(screenTimer); screenTimer = null; }
+    screenSeq++;
+    var seq = screenSeq;
     var tick = async function(){
-      if (!screenOpen) return;
+      if (!screenOpen || seq !== screenSeq) return;
       var mode = screenMode;
       try {
         var response = await fetch('/remote/screen/' + (mode === 'desktop' ? 'desktop' : 'tab'), {
@@ -791,7 +795,7 @@ ${REMOTE_STREAM_SCRIPT}
           throw new Error(body.error || ('Screen unavailable (' + response.status + ')'));
         }
         var blob = await response.blob();
-        if (!screenOpen || mode !== screenMode) return;
+        if (!screenOpen || seq !== screenSeq || mode !== screenMode) return;
         var next = URL.createObjectURL(blob);
         $('screenImg').src = next;
         $('screenImg').classList.remove('hidden');
@@ -800,11 +804,12 @@ ${REMOTE_STREAM_SCRIPT}
         screenObjectUrl = next;
         $('screenErr').classList.add('hidden');
       } catch (error) {
+        if (!screenOpen || seq !== screenSeq || mode !== screenMode) return;
         $('screenErr').textContent = error.message;
         $('screenErr').classList.remove('hidden');
         $('screenWait').classList.add('hidden');
       }
-      if (screenOpen && mode === screenMode) screenTimer = setTimeout(tick, mode === 'desktop' ? 400 : 650);
+      if (screenOpen && seq === screenSeq && mode === screenMode) screenTimer = setTimeout(tick, mode === 'desktop' ? 400 : 650);
     };
     tick();
   }
