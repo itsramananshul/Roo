@@ -46,6 +46,8 @@
  *   `FAKE_ACP_MODES`.
  * - `incognito`: a warm-up and two turns that must not be saved. The agent's
  *   process is closed after each turn, so the second one resumes the session.
+ * - `custom-apps`: two turns with an SSE-only app and one that is not running,
+ *   for an agent that refuses SSE. The second app is started between the turns.
  * - `watch`: a single turn, aborted after `PROBE_WATCH_MS`.
  * - `stop-setup`: a single turn, stopped after 500 ms (while a hanging agent
  *   is still starting).
@@ -127,6 +129,7 @@ const options: AcpAgentRuntimeOptions = {
           `FAKE_ACP_INIT=${process.env.PROBE_INIT ?? ''}`,
           `FAKE_ACP_CHILD=${process.env.PROBE_CHILD ?? ''}`,
           `FAKE_ACP_IMAGES=${process.env.PROBE_IMAGES ?? ''}`,
+          `FAKE_ACP_NO_SSE=${plan === 'custom-apps' ? '1' : ''}`,
           `FAKE_ACP_OPTIONS=${/^(drop-|resume)/.test(plan) ? '1' : ''}`,
           `FAKE_ACP_MODES=${process.env.PROBE_MODES ?? ''}`,
           process.execPath,
@@ -190,6 +193,7 @@ async function turn(
     earlier?: UIMessage[]
     image?: string
     persist?: boolean
+    apps?: { name: string; url: string }[]
   } = {},
 ): Promise<TurnReport> {
   const controller = new AbortController()
@@ -222,6 +226,7 @@ async function turn(
       accessMode: options.accessMode,
       messages: [...(options.earlier ?? []), userMessage(text, options.image)],
       persist: options.persist,
+      browserContext: options.apps && { customMcpServers: options.apps },
       scheduled: plan.startsWith('discard'),
       abortSignal: controller.signal,
     })
@@ -381,6 +386,25 @@ try {
     })
     turns.push(await turn('one', { persist: false }))
     turns.push(await turn('two', { persist: false }))
+  } else if (plan === 'custom-apps') {
+    const serve = (port: number, status: number) =>
+      Bun.serve({
+        port,
+        hostname: '127.0.0.1',
+        fetch: () => Response.json({}, { status }),
+      })
+    const sseOnly = serve(0, 405)
+    const offline = serve(0, 200)
+    const offlinePort = Number(offline.port)
+    await offline.stop(true)
+    const apps = [
+      { name: 'Old', url: `http://127.0.0.1:${sseOnly.port}/sse` },
+      { name: 'Offline', url: `http://127.0.0.1:${offlinePort}/mcp` },
+    ]
+    turns.push(await turn('one', { apps }))
+    const online = serve(offlinePort, 200)
+    turns.push(await turn('two', { apps, earlier: [userMessage('one')] }))
+    await Promise.all([sseOnly.stop(true), online.stop(true)])
   } else if (plan === 'stop-setup') {
     turns.push(await turn('one', { abortAfterMs: 500, stop: true }))
   } else if (plan.startsWith('discard')) {
