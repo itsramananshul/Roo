@@ -321,6 +321,148 @@ describe('what the control shows after a choice', () => {
   })
 })
 
+describe('a control inside a same-site frame', () => {
+  function framePage(html: string, controlSelector: string) {
+    const { document } = parseHTML(`<html><body>${html}</body></html>`)
+    const ids = new Map<Element, number>()
+    const elements: Element[] = []
+    const idOf = (element: Element) => {
+      if (!ids.has(element)) ids.set(element, elements.push(element))
+      return ids.get(element) as number
+    }
+    const axNodes = (element: Element): object[] => {
+      const role =
+        element.getAttribute('role') ??
+        { select: 'combobox', option: 'option' }[element.localName] ??
+        'generic'
+      return [
+        {
+          nodeId: String(idOf(element)),
+          backendDOMNodeId: idOf(element),
+          role: { value: role },
+          name: { value: element.textContent },
+          childIds: [...element.children].map((child) => String(idOf(child))),
+        },
+        ...[...element.children].flatMap(axNodes),
+      ]
+    }
+    const control = document.querySelector(controlSelector) as Element
+    const clicked: string[] = []
+    const click = (element: Element) => {
+      clicked.push(element.textContent)
+      if (element.parentElement?.id === 'list')
+        control.textContent = element.textContent
+    }
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+        describeNode: async ({ objectId }: { objectId: string }) => ({
+          node: {
+            backendNodeId:
+              objectId === 'list'
+                ? idOf(document.getElementById('list') as Element)
+                : Number(objectId),
+          },
+        }),
+        scrollIntoViewIfNeeded: async () => {},
+        getContentQuads: async (node: { backendNodeId: number }) => {
+          const y = node.backendNodeId * 10
+          return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { type: string; y: number }) => {
+          if (event.type !== 'mouseReleased') return
+          const row = Math.floor(event.y / 10)
+          const hit = elements[row - 1]
+          if (hit) click(hit)
+        },
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: axNodes(control).slice(0, 1) }),
+        getFullAXTree: async (params: { frameId?: string } = {}) => ({
+          nodes:
+            params.frameId === 'frame-1'
+              ? axNodes(document.body)
+              : [{ nodeId: '0', role: { value: 'RootWebArea' } }],
+        }),
+      },
+      Runtime: {
+        evaluate: async () => ({ result: {} }),
+        releaseObject: async () => {},
+        callFunctionOn: async (call: {
+          functionDeclaration: string
+          objectId: string
+          arguments?: { value: unknown }[]
+        }) => {
+          if (call.functionDeclaration.includes('ownerDocument')) {
+            const found = control.ownerDocument.getElementById(
+              String(call.arguments?.[0]?.value),
+            )
+            return { result: found ? { objectId: 'list' } : {} }
+          }
+          const element = elements[Number(call.objectId) - 1] as Element
+          Object.assign(element, {
+            getBoundingClientRect: () => ({
+              left: 0,
+              top: 0,
+              width: 50,
+              height: 10,
+            }),
+            querySelectorAll: () => [],
+          })
+          const fn = new Function(
+            'CSS',
+            'getComputedStyle',
+            'requestAnimationFrame',
+            `return (${call.functionDeclaration})`,
+          )(
+            { escape: (id: string) => id },
+            () => ({ overflow: 'visible' }),
+            (next: () => void) => setTimeout(next, 16),
+          )
+          const args = (call.arguments ?? []).map((a) => a.value)
+          return { result: { value: await fn.apply(element, args) } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const press = async () => {}
+    return {
+      clicked,
+      select: (value: string) =>
+        selectInControl(session, { press }, idOf(control), value, {
+          frameId: 'frame-1',
+        }),
+    }
+  }
+
+  it('reads a listbox and its options from the frame', async () => {
+    const page = framePage(
+      '<div id="box" role="listbox"><p role="option">Open</p><p role="option">Closed</p></div>',
+      '#box',
+    )
+    expect(await page.select('Closed')).toMatchObject({
+      ok: true,
+      selected: 'Closed',
+    })
+    expect(page.clicked).toEqual(['Closed'])
+  })
+
+  it('finds the list a combobox names in the frame document', async () => {
+    const page = framePage(
+      '<button id="c" role="combobox" aria-expanded="true" aria-controls="list">Open</button><div id="list" role="listbox"><p role="option">Open</p><p role="option">Closed</p></div>',
+      '#c',
+    )
+    expect(await page.select('Closed')).toMatchObject({
+      ok: true,
+      selected: 'Closed',
+    })
+    expect(page.clicked).toEqual(['Closed'])
+  })
+})
+
 describe('a control with no options yet', () => {
   it('does not press Escape when no list opened around it', async () => {
     const page = fakePage(
