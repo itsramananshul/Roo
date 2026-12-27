@@ -588,6 +588,22 @@ describe('downloads', () => {
 })
 
 describe('challenge notes in snapshot', () => {
+  it('names the address the snapshot was read from, not the cached tab address', async () => {
+    const session = {
+      observe: () => ({
+        snapshot: async () => ({
+          text: '- button "Next step" [ref=e1]',
+          refs: { byRef: new Map() },
+          url: 'https://shop.test/danger',
+        }),
+      }),
+      pages: { getInfo: () => ({ url: 'https://shop.test/start' }) },
+    } as unknown as BrowserSession
+    const snap = await run(snapshot, { page: 1 }, session)
+    expect(text(snap)).toContain('origin=https://shop.test/danger')
+    expect(text(snap)).not.toContain('origin=https://shop.test/start')
+  })
+
   it('tells the agent to hand a visible Turnstile to the user', async () => {
     const b = fakeBrowser()
     b.setProbe({

@@ -275,7 +275,9 @@ describe('find helpers', () => {
 })
 
 describe('find tool', () => {
-  function fakeSession(options: { icons?: boolean } = {}): BrowserSession {
+  function fakeSession(
+    options: { icons?: boolean; snapshotUrl?: string; cachedUrl?: string } = {},
+  ): BrowserSession {
     const byRef = new Map(
       [...parseSnapshotRefs(SNAPSHOT).values()].map((line, index) => [
         line.ref,
@@ -356,7 +358,7 @@ describe('find tool', () => {
         snapshot: async () => ({
           text: SNAPSHOT,
           refs: { byRef },
-          url: 'https://shop.test/login',
+          url: options.snapshotUrl ?? 'https://shop.test/login',
         }),
         resolveRef: async (ref: string) => ({
           session: pageSession,
@@ -366,7 +368,9 @@ describe('find tool', () => {
       }),
       pages: {
         getSession: async () => ({ session: pageSession }),
-        getInfo: () => ({ url: 'https://shop.test/login' }),
+        getInfo: () => ({
+          url: options.cachedUrl ?? 'https://shop.test/login',
+        }),
       },
     } as unknown as BrowserSession
   }
@@ -402,6 +406,22 @@ describe('find tool', () => {
     })
     const text = (result.content[0] as { text: string }).text
     expect(text).toContain('UNTRUSTED_PAGE_CONTENT')
+  })
+
+  it('names the address of the fresh snapshot in its origin, not the cached tab address', async () => {
+    const result = await executeTool(
+      find,
+      { page: 3, query: 'password', limit: 1 },
+      {
+        session: fakeSession({
+          snapshotUrl: 'https://shop.test/account/password',
+          cachedUrl: 'https://shop.test/login',
+        }),
+      },
+    )
+    const text = (result.content[0] as { text: string }).text
+    expect(text).toContain('origin=https://shop.test/account/password')
+    expect(text).not.toContain('origin=https://shop.test/login')
   })
 
   it('uses DOM row text the snapshot leaves out', async () => {

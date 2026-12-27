@@ -71,7 +71,10 @@ export async function recoverySnapshotText(
     ])
     if (taken?.kind !== 'done' || signal?.aborted) return undefined
     const text = taken.value.text || '(empty page)'
-    const origin = session.pages.getInfo(page)?.url ?? 'unknown'
+    const origin =
+      taken.value.url && taken.value.url !== 'unknown'
+        ? taken.value.url
+        : (session.pages.getInfo(page)?.url ?? 'unknown')
     return await formatRecoverySnapshot(page, text, origin)
   } finally {
     if (timer) clearTimeout(timer)
