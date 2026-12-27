@@ -46,10 +46,11 @@ export async function injectAnnotationOverlay(
       var scroll = ${scrollData};
       var sx = scroll && typeof scroll.x === 'number' ? scroll.x : window.scrollX || 0;
       var sy = scroll && typeof scroll.y === 'number' ? scroll.y : window.scrollY || 0;
-      var c = document.createElement('div');
+      var c = document.createElement('roo-screenshot-annotations');
       c.setAttribute(attr, token);
       c.setAttribute('popover', 'manual');
       c.style.cssText = 'all:initial;display:block;position:fixed;left:0;top:0;width:0;height:0;margin:0;padding:0;border:0;overflow:visible;background:transparent;pointer-events:none;z-index:2147483647;';
+      var root = c.attachShadow({ mode: 'closed' });
       for (var i = 0; i < items.length; i++) {
         var it = items[i];
         var dx = it.x;
@@ -62,7 +63,7 @@ export async function injectAnnotationOverlay(
         var labelTop = labelAnchor < 14 ? '2px' : '-14px';
         l.style.cssText = 'position:absolute;top:' + labelTop + ';left:-2px;background:rgba(255,0,0,0.9);color:#fff;font:bold 11px/14px monospace;padding:0 4px;border-radius:2px;white-space:nowrap;';
         b.appendChild(l);
-        c.appendChild(b);
+        root.appendChild(b);
       }
       document.documentElement.appendChild(c);
       if (c.showPopover) { try { c.showPopover(); } catch (e) {} }
