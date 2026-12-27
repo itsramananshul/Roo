@@ -23,6 +23,7 @@ import {
   serializeChatError,
 } from '@roo/shared/schemas/chat-error'
 import { RetryError, StreamProviderError } from 'ai'
+import { isToolError, toolErrorText, toolNameOfError } from './tool-errors'
 
 export interface ChatErrorContext {
   provider?: string
@@ -458,6 +459,19 @@ export function toChatErrorText(
 }
 
 /**
+ * The `errorText` for any error the UI message stream reports. A failed tool
+ * keeps its plain message; only a failure of the turn itself becomes the
+ * classified envelope.
+ */
+export function streamErrorText(
+  error: unknown,
+  ctx: ChatErrorContext = {},
+): string {
+  if (isToolError(error)) return toolErrorText(error)
+  return toChatErrorText(error, ctx)
+}
+
+/**
  * Safe log fields for an error that reached the stream. Tool input and tool
  * errors can carry what the user typed, so only their kind and tool name are
  * kept; provider errors keep their own message.
@@ -474,12 +488,21 @@ export function streamErrorLog(
   ) {
     return { errorName, message: redactSecrets(error.message, secrets) }
   }
+  const markedTool =
+    error !== null && typeof error === 'object'
+      ? toolNameOfError(error)
+      : undefined
   const toolName =
-    error !== null &&
+    markedTool ??
+    (error !== null &&
     typeof error === 'object' &&
     'toolName' in error &&
     typeof error.toolName === 'string'
       ? error.toolName
-      : undefined
-  return { errorName, ...(toolName !== undefined && { toolName }) }
+      : undefined)
+  return {
+    errorName,
+    ...(isToolError(error) && { toolError: true }),
+    ...(toolName !== undefined && { toolName }),
+  }
 }

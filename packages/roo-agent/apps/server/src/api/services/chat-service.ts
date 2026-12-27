@@ -39,7 +39,7 @@ import {
   withAttachedDocumentsMetadata,
   withoutDocumentFileParts,
 } from '../../agent/attachments'
-import { streamErrorLog, toChatErrorText } from '../../agent/chat-error'
+import { streamErrorLog, streamErrorText } from '../../agent/chat-error'
 import { computerUseFlavor } from '../../agent/computer-use'
 import { formatUserMessage } from '../../agent/format-message'
 import {
@@ -92,6 +92,7 @@ import {
   undeliveredSteerMessage,
   withUndeliveredPromptText,
 } from '../../agent/steering'
+import { isToolError } from '../../agent/tool-errors'
 import type { ResolvedAgentConfig } from '../../agent/types'
 import {
   actionCacheRecorder,
@@ -3136,7 +3137,7 @@ export class ChatService {
         // the status code, provider code, and message of every mid-stream
         // failure - including every rate limit and credit exhaustion.
         onError: (error: unknown) => {
-          logger.error('Agent stream failed', {
+          const log = {
             conversationId: request.conversationId,
             provider: agentConfig.provider,
             model: agentConfig.model,
@@ -3145,8 +3146,10 @@ export class ChatService {
               agentConfig.secretAccessKey,
               agentConfig.sessionToken,
             ]),
-          })
-          return toChatErrorText(error, { provider: agentConfig.provider })
+          }
+          if (isToolError(error)) logger.info('Agent tool failed', log)
+          else logger.error('Agent stream failed', log)
+          return streamErrorText(error, { provider: agentConfig.provider })
         },
         onFinish: async ({
           messages,
