@@ -212,7 +212,9 @@ export async function transcriptFor(
       (entry.words || !options.words || entry.outcome.kind !== 'speech')
     )
   }
-  const hit = transcripts.get(key)?.find(covers)
+  // A live stream keeps moving, so a transcript of it is never reused.
+  const live = item.duration === 'live'
+  const hit = live ? undefined : transcripts.get(key)?.find(covers)
   if (hit) {
     return {
       ...hit.outcome,
@@ -232,7 +234,7 @@ export async function transcriptFor(
     budget: call.budget,
     drive: () => drivePlayer(call),
   })
-  if (outcome.next === undefined && !outcome.partial) {
+  if (!live && outcome.next === undefined && !outcome.partial) {
     const list = transcripts.get(key) ?? []
     list.push({ outcome, from, to, words: options.words })
     transcripts.set(key, list.slice(-4))
