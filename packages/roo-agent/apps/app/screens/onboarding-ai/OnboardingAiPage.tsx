@@ -1,5 +1,7 @@
 import type { FC } from 'react'
 import { useNavigate } from 'react-router'
+import { toast } from 'sonner'
+import { logError } from '@/lib/log-error'
 import { useLlmProviders } from '@/modules/llm-providers/llm-providers.hooks'
 import { AddProviderSection } from '@/screens/ai-settings/AddProviderSection'
 import {
@@ -25,6 +27,21 @@ export const OnboardingAiPage: FC = () => {
 
   const goHome = () => navigate('/home', { replace: true })
 
+  // The provider or agent is already saved when this runs, so a failed default
+  // change is reported here and does not make the save look failed.
+  const finishSetup = async (id: string) => {
+    try {
+      await setDefaultProvider(id)
+    } catch (error) {
+      toast.error('Couldn’t change the default. Please try again.')
+      logError(error, {
+        message: 'Failed to change default chat target',
+        targetId: id,
+      })
+    }
+    goHome()
+  }
+
   // Adding a provider or a coding agent both count as connecting something, so
   // either makes what was just added the active chat target and then hands off.
   // The default is what new chats read, and it names a row of either kind;
@@ -33,12 +50,10 @@ export const OnboardingAiPage: FC = () => {
     providers,
     saveProvider,
     onProviderAdded: async (provider) => {
-      await setDefaultProvider(provider.id)
-      goHome()
+      await finishSetup(provider.id)
     },
     onAgentAdded: async (agentId) => {
-      await setDefaultProvider(agentId)
-      goHome()
+      await finishSetup(agentId)
     },
   })
 
