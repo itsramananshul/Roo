@@ -12,38 +12,36 @@
  * agree on which entries apply.
  */
 
-const HOST_PATTERN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+const HOST_PATTERN = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 const IPV4_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/
 
 /**
  * Turns user or model input ("GitHub.com", "https://www.github.com/x",
  * "*.github.com") into the stored host form, or null when it is not a host.
  * A leading `www.` is dropped so a rule written either way matches both.
+ * Non-ASCII names are stored in the same punycode form a URL's host gives.
  */
 export function normalizeDomain(
   input: string | null | undefined,
 ): string | null {
   if (!input) return null
-  let value = input.trim().toLowerCase()
+  let value = input.trim().toLowerCase().normalize('NFC')
   if (!value) return null
-
-  if (value.includes('://')) {
-    try {
-      value = new URL(value).hostname
-    } catch {
-      return null
-    }
+  value = value.replace(/^\*\./, '')
+  const parsed = /^[a-z][a-z0-9+.-]*:\/\//i.test(value)
+    ? value
+    : `http://${value}`
+  let host: string
+  try {
+    host = new URL(parsed).hostname
+  } catch {
+    return null
   }
-  value = value
-    .replace(/^\*\./, '')
-    .replace(/[/?#].*$/, '')
-    .replace(/:\d+$/, '')
-    .replace(/\.$/, '')
-    .replace(/^www\./, '')
-
-  if (value === 'localhost' || IPV4_PATTERN.test(value)) return value
-  if (!HOST_PATTERN.test(value) || !value.includes('.')) return null
-  return value
+  host = host.replace(/\.$/, '').replace(/^www\./, '')
+  if (!host) return null
+  if (host === 'localhost' || IPV4_PATTERN.test(host)) return host
+  if (!HOST_PATTERN.test(host) || !host.includes('.')) return null
+  return host
 }
 
 /**
