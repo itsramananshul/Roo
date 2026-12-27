@@ -229,6 +229,13 @@ describe('transient turn errors', () => {
     expect(
       isTransientTurnError(envelope('unknown', { message: 'terminated' })),
     ).toBe(true)
+    expect(
+      isTransientTurnError(
+        envelope('unknown', {
+          message: 'getaddrinfo ENOTFOUND no-such-host.invalid',
+        }),
+      ),
+    ).toBe(true)
     expect(isTransientTurnError(envelope('unknown', { statusCode: 408 }))).toBe(
       true,
     )
