@@ -6,6 +6,7 @@ import {
   type OAuthTokenStore,
   type StoredOAuthTokens,
 } from '../../../../src/lib/clients/oauth/token-manager'
+import { logger } from '../../../../src/lib/logger'
 
 const spies: Array<{ mockRestore(): void }> = []
 afterEach(() => {
@@ -109,5 +110,40 @@ describe('OAuthTokenManager callback server lifetime', () => {
     now = base + TIMEOUTS.OAUTH_FLOW_TTL + 500
     await manager.handleCallback('code', secondState)
     expect(server.stop).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not write the account email to the log at sign-in', async () => {
+    const server = fakeCallbackServer()
+    const store = memoryStore()
+    const manager = new OAuthTokenManager(
+      store,
+      'roo-1',
+      server as unknown as OAuthCallbackServer,
+    )
+    const claims = btoa(JSON.stringify({ email: 'fake.person@example.com' }))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '')
+    const fetchSpy = spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        access_token: `e30.${claims}.sig`,
+        refresh_token: 'refresh',
+        expires_in: 3600,
+      }),
+    )
+    spies.push(fetchSpy)
+    const info = spyOn(logger, 'info').mockImplementation(() => {})
+    spies.push(info)
+
+    const url = await manager.generateAuthorizationUrl('chatgpt-pro')
+    const state = new URL(url).searchParams.get('state') ?? ''
+    const { tokens } = await manager.handleCallback('code', state)
+    expect(tokens.email).toBe('fake.person@example.com')
+    expect(store.getTokens('roo-1', 'chatgpt-pro')?.email).toBe(
+      'fake.person@example.com',
+    )
+    const logged = JSON.stringify(info.mock.calls)
+    expect(logged).toContain('chatgpt-pro')
+    expect(logged).not.toContain('fake.person@example.com')
   })
 })
