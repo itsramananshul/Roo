@@ -13,6 +13,7 @@ interface DetachedParams {
 
 export interface FrameTarget {
   session: ProtocolApi
+  sessionId: SessionId
   axParams: { frameId?: FrameId }
   /** Set when the frame runs in its own process, where node ids are its own. */
   frameSession?: SessionId
@@ -43,6 +44,8 @@ function hasFrame(tree: FrameTree, frameId: FrameId): boolean {
 export class FrameRegistry {
   private readonly oopifSessions = new Map<FrameId, SessionId>()
   private readonly pageSessions = new Map<number, SessionId>()
+  /** Frames that share a session of another process, e.g. same-site frames inside a cross-site frame. */
+  private readonly frameOwners = new Map<FrameId, SessionId>()
   /** Script that frames below a session run before their own; see runFirstInFrames. */
   private readonly firstScripts = new Map<SessionId, string>()
 
@@ -105,23 +108,47 @@ export class FrameRegistry {
   resolveFrameTarget(
     pageId: number,
     frameId: FrameId | undefined,
+    ownerSession?: SessionId,
   ): FrameTarget {
     const pageSessionId = this.pageSessions.get(pageId)
     if (pageSessionId === undefined) {
       throw new Error(`Page ${pageId} has no attached session`)
     }
     if (frameId === undefined) {
-      return { session: this.cdp.session(pageSessionId), axParams: {} }
+      return {
+        session: this.cdp.session(pageSessionId),
+        sessionId: pageSessionId,
+        axParams: {},
+      }
     }
     const oopif = this.oopifSessions.get(frameId)
     if (oopif) {
       return {
         session: this.cdp.session(oopif),
+        sessionId: oopif,
         axParams: {},
         frameSession: oopif,
       }
     }
-    return { session: this.cdp.session(pageSessionId), axParams: { frameId } }
+    const owner =
+      this.frameOwners.get(frameId) ??
+      (ownerSession !== undefined && ownerSession !== pageSessionId
+        ? ownerSession
+        : undefined)
+    if (owner !== undefined && owner !== pageSessionId) {
+      this.frameOwners.set(frameId, owner)
+      return {
+        session: this.cdp.session(owner),
+        sessionId: owner,
+        axParams: { frameId },
+        frameSession: owner,
+      }
+    }
+    return {
+      session: this.cdp.session(pageSessionId),
+      sessionId: pageSessionId,
+      axParams: { frameId },
+    }
   }
 
   /**
@@ -184,6 +211,9 @@ export class FrameRegistry {
     this.firstScripts.delete(params.sessionId)
     for (const [frameId, sessionId] of this.oopifSessions) {
       if (sessionId === params.sessionId) this.oopifSessions.delete(frameId)
+    }
+    for (const [frameId, sessionId] of this.frameOwners) {
+      if (sessionId === params.sessionId) this.frameOwners.delete(frameId)
     }
   }
 }
