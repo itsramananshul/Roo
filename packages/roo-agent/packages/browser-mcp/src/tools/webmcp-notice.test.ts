@@ -8,6 +8,7 @@ function fakeBrowser(
   tools: () => { name: string; frameId: string; description?: string }[],
   options: {
     pageEnable?: () => Promise<void>
+    webMcpEnable?: () => Promise<void>
     invokeTool?: () => Promise<{ invocationId: string }>
   } = {},
 ) {
@@ -35,6 +36,7 @@ function fakeBrowser(
     session: () => ({
       WebMCP: {
         enable: async () => {
+          if (options.webMcpEnable) await options.webMcpEnable()
           fire('WebMCP.toolsAdded', { tools: tools() })
         },
         // The page never answers on its own.
@@ -188,6 +190,30 @@ describe('WebMCP catalog announcement', () => {
     })
     expect(await webMcpCatalogNotice(session, 1)).toBe(
       'This page no longer declares WebMCP tools.',
+    )
+  })
+
+  it('still announces after an aborted wait or a failed enable', async () => {
+    const tools = () => [{ name: 'search_items', frameId: 'f' }]
+    const aborted = fakeBrowser(tools)
+    const controller = new AbortController()
+    const first = webMcpCatalogNotice(aborted.session, 1, controller.signal)
+    setTimeout(() => controller.abort(), 50)
+    expect(await first).toBeNull()
+    expect(await webMcpCatalogNotice(aborted.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
+    )
+
+    let attempts = 0
+    const flaky = fakeBrowser(tools, {
+      webMcpEnable: async () => {
+        attempts += 1
+        if (attempts === 1) throw new Error('temporarily busy')
+      },
+    })
+    expect(await webMcpCatalogNotice(flaky.session, 1)).toBeNull()
+    expect(await webMcpCatalogNotice(flaky.session, 1)).toContain(
+      'declares 1 WebMCP tool(s)',
     )
   })
 
