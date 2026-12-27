@@ -152,6 +152,43 @@ describe('phone stream folding', () => {
     expect(live.error).toBe('boom')
   })
 
+  it('shows the readable title and message of a provider error envelope', () => {
+    const envelope = JSON.stringify({
+      error: {
+        code: 'auth_failed',
+        title: 'Authentication failed',
+        message: 'Incorrect API key provided',
+        retryable: false,
+      },
+    })
+    const live = fold([
+      { type: 'error', errorText: envelope },
+      {
+        type: 'tool-input-available',
+        toolCallId: 'a',
+        toolName: 'x',
+        input: {},
+      },
+      { type: 'tool-output-error', toolCallId: 'a', errorText: envelope },
+      {
+        type: 'tool-input-error',
+        toolCallId: 'b',
+        toolName: 'y',
+        errorText: envelope,
+      },
+    ])
+    expect(live.error).toBe('Authentication failed: Incorrect API key provided')
+    expect(live.parts[0]?.errorText).toBe(
+      'Authentication failed: Incorrect API key provided',
+    )
+    expect(live.parts[1]?.errorText).toBe(
+      'Authentication failed: Incorrect API key provided',
+    )
+    expect(fold([{ type: 'error', errorText: 'plain failure' }]).error).toBe(
+      'plain failure',
+    )
+  })
+
   it('ignores unknown chunks', () => {
     const live = stream.createLive()
     expect(stream.applyChunk(live, { type: 'data-usage', data: {} })).toBe(

@@ -56,6 +56,23 @@ var RooStream = (function(){
     return !live && (part.state === 'input-streaming' || part.state === 'input-available');
   }
 
+  /* The server sends provider failures as a JSON envelope with a title and a
+     readable message; older servers and plain failures send prose. */
+  function readableError(raw, fallback){
+    if (typeof raw !== 'string' || !raw) return fallback || '';
+    try {
+      var parsed = JSON.parse(raw);
+      var error = parsed && parsed.error;
+      if (error && typeof error === 'object' && typeof error.title === 'string' && typeof error.message === 'string') {
+        var title = error.title.trim();
+        var message = error.message.trim();
+        if (title && message) return title === message ? message : title + ': ' + message;
+        if (message || title) return message || title;
+      }
+    } catch (e) {}
+    return raw;
+  }
+
   function livePart(live, id, type){
     var key = (type === 'reasoning' ? 'r:' : 't:') + (id == null ? '_' : id);
     var part = live.texts[key];
@@ -119,7 +136,7 @@ var RooStream = (function(){
         part = liveTool(live, event);
         if (event.input !== undefined) part.input = event.input;
         part.state = 'output-error';
-        part.errorText = event.errorText || 'The step could not start';
+        part.errorText = readableError(event.errorText, 'The step could not start');
         return true;
       case 'tool-output-available':
         part = liveTool(live, event);
@@ -130,7 +147,7 @@ var RooStream = (function(){
       case 'tool-output-error':
         part = liveTool(live, event);
         part.state = 'output-error';
-        part.errorText = event.errorText || 'The step failed';
+        part.errorText = readableError(event.errorText, 'The step failed');
         return true;
       case 'tool-output-denied':
         part = liveTool(live, event);
@@ -140,7 +157,7 @@ var RooStream = (function(){
         live.parts.push({ type: 'file', url: event.url, mediaType: event.mediaType });
         return true;
       case 'error':
-        live.error = event.errorText || 'The run failed';
+        live.error = readableError(event.errorText, 'The run failed');
         return true;
       default:
         return false;
@@ -242,6 +259,7 @@ var RooStream = (function(){
     isToolPart: isToolPart,
     isFailed: isFailed,
     isStopped: isStopped,
+    errorMessage: function(raw){ return readableError(raw, ''); },
     mergeToolParts: mergeToolParts,
     acpText: acpText
   };

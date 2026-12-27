@@ -1465,7 +1465,7 @@ ${REMOTE_STREAM_SCRIPT}
       else icon = '<span class="step-icon"><span class="spin"></span></span>';
       name = toolTitle(part);
       var acp = acpStep(part);
-      var errorText = failed && part.errorText ? String(part.errorText) : '';
+      var errorText = failed && part.errorText ? String(RooStream.errorMessage(part.errorText)) : '';
       if (errorText && acp && acp.output) errorText = acp.output;
       if (stopped) errorText = '';
       detail = stopped ? 'Stopped' : errorText ? truncate(errorText.replace(/\s+/g, ' '), 140) : toolDetail(part);
