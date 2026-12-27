@@ -435,6 +435,10 @@ async function compressImageIfNeeded(file: File): Promise<Blob> {
     bitmap.close?.()
     return file
   }
+  // JPEG has no transparency; white behind a transparent image keeps dark
+  // text and lines visible instead of turning them black.
+  ctx.fillStyle = '#ffffff'
+  ctx.fillRect(0, 0, targetWidth, targetHeight)
   ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)
   bitmap.close?.()
 

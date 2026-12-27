@@ -41,6 +41,8 @@ describe('stageAttachment', () => {
 
       getContext() {
         return {
+          fillStyle: '',
+          fillRect() {},
           drawImage() {},
         }
       }
@@ -76,6 +78,82 @@ describe('stageAttachment', () => {
         mediaType: 'image/jpeg',
         dataUrl: result.attachment.dataUrl,
       })
+    } finally {
+      restoreGlobal('createImageBitmap', originalCreateImageBitmap)
+      restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
+      restoreGlobal('HTMLCanvasElement', originalHTMLCanvasElement)
+    }
+  })
+})
+
+describe('stageAttachment transparent images', () => {
+  it('paints a white background before encoding a large image as JPEG', async () => {
+    const originalCreateImageBitmap = Reflect.get(
+      globalThis,
+      'createImageBitmap',
+    )
+    const originalOffscreenCanvas = Reflect.get(globalThis, 'OffscreenCanvas')
+    const originalHTMLCanvasElement = Reflect.get(
+      globalThis,
+      'HTMLCanvasElement',
+    )
+    const calls: string[] = []
+
+    class FakeOffscreenCanvas {
+      width: number
+      height: number
+
+      constructor(width: number, height: number) {
+        this.width = width
+        this.height = height
+      }
+
+      getContext() {
+        let fillStyle = ''
+        return {
+          set fillStyle(value: string) {
+            fillStyle = value
+            calls.push(`fillStyle:${value}`)
+          },
+          get fillStyle() {
+            return fillStyle
+          },
+          fillRect(x: number, y: number, width: number, height: number) {
+            calls.push(`fillRect:${x},${y},${width},${height}`)
+          },
+          drawImage() {
+            calls.push('drawImage')
+          },
+        }
+      }
+
+      async convertToBlob(options: { type?: string }) {
+        return new Blob([new Uint8Array([9, 8, 7])], {
+          type: options.type ?? 'image/jpeg',
+        })
+      }
+    }
+
+    try {
+      Reflect.set(globalThis, 'createImageBitmap', async () => ({
+        width: 2400,
+        height: 2400,
+        close() {},
+      }))
+      Reflect.set(globalThis, 'OffscreenCanvas', FakeOffscreenCanvas)
+      Reflect.set(globalThis, 'HTMLCanvasElement', class HTMLCanvasElement {})
+
+      const file = new File([new Uint8Array(2 * 1024 * 1024)], 'logo.png', {
+        type: 'image/png',
+      })
+      const result = await stageAttachment(file)
+
+      expect(result.ok).toBe(true)
+      expect(calls.indexOf('drawImage')).toBeGreaterThan(-1)
+      const fillIndex = calls.findIndex((call) => call.startsWith('fillStyle:'))
+      expect(calls[fillIndex]).toBe('fillStyle:#ffffff')
+      expect(calls[fillIndex + 1]).toBe('fillRect:0,0,2048,2048')
+      expect(fillIndex + 1).toBeLessThan(calls.indexOf('drawImage'))
     } finally {
       restoreGlobal('createImageBitmap', originalCreateImageBitmap)
       restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
