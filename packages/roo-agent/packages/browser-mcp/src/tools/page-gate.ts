@@ -697,12 +697,17 @@ export class GatedCall {
     let watch = this.watched.get(pageId)
     if (!watch) {
       watch = this.startWatch(pageId)
-      watch.catch(() => {})
       this.watched.set(pageId, watch)
+      // The next look at the page tries again.
+      watch.catch(() => this.watched.delete(pageId))
     }
     await watch
   }
 
+  /**
+   * Throws if the page cannot be watched, and then the call must not go on: a
+   * file opened now could load others that nobody was asked about.
+   */
   private async startWatch(pageId: number): Promise<() => Promise<void>> {
     const browser = this.ctx.session
     const connection = browser.protocol as WatchConnection | undefined
@@ -715,29 +720,50 @@ export class GatedCall {
       flatten: true,
     })
     const session = connection.session(sessionId)
+    const decide = (paused: PausedRequest) => {
+      const inFrame =
+        paused.frameId !== undefined && paused.frameId !== targetId
+      const { resourceType = 'Document' } = paused
+      const decision =
+        resourceType === 'Document'
+          ? this.decide(session, paused, inFrame ? pageId : null)
+          : this.decideParts(session, paused, pageId)
+      this.decisions.add(decision)
+      void decision.finally(() => this.decisions.delete(decision))
+    }
+    /** Held before the watch was sure to work; undefined from then on. */
+    let early: PausedRequest[] | undefined = []
     const unsubscribe = connection.onSessionEvent(
       'Fetch.requestPaused',
       (params, from) => {
         if (from !== sessionId) return
         const paused = params as PausedRequest
-        const inFrame =
-          paused.frameId !== undefined && paused.frameId !== targetId
-        const { resourceType = 'Document' } = paused
-        const decision =
-          resourceType === 'Document'
-            ? this.decide(session, paused, inFrame ? pageId : null)
-            : this.decideParts(session, paused, pageId)
-        this.decisions.add(decision)
-        void decision.finally(() => this.decisions.delete(decision))
+        if (early) early.push(paused)
+        else decide(paused)
       },
     )
-    await session.Fetch.enable({
-      patterns: [{ urlPattern: 'file://*' }],
-    })
-    return async () => {
+    const stop = async () => {
       unsubscribe()
       await connection.Target.detachFromTarget({ sessionId })
     }
+    try {
+      await session.Fetch.enable({
+        patterns: [{ urlPattern: 'file://*' }],
+      })
+    } catch (error) {
+      // Letting go of the page would let what it holds load.
+      await Promise.allSettled(
+        early.map(({ requestId }) =>
+          session.Fetch.failRequest({ requestId, errorReason: 'Aborted' }),
+        ),
+      )
+      await stop().catch(() => {})
+      throw error
+    }
+    const waiting = early
+    early = undefined
+    waiting.forEach(decide)
+    return stop
   }
 
   /** `framedBy` is the page whose frame asks, null for the page itself. */
