@@ -575,6 +575,20 @@ async function applyPlan(
 
 const OPTION_WAIT_POLL_MS = 75
 const OPTION_WAIT_MAX_MS = 700
+const OPTION_WAIT_QUIET_MS = 450
+
+function couldLoadOptions(field: FormField): boolean {
+  const options = field.options ?? []
+  if (options.length === 0) return true
+  return options.every((option) => {
+    const label = option.label.trim()
+    return (
+      option.value === '' ||
+      label === '' ||
+      /^(?:select|choose|please|pick|--|—|-)/i.test(label)
+    )
+  })
+}
 
 function waitingForOptions(
   form: LiveForm,
@@ -583,12 +597,43 @@ function waitingForOptions(
   attempted: ReadonlySet<string>,
 ): boolean {
   return plan.entries.some((entry) => {
-    if (entry.action !== 'skip' || entry.kind !== 'select') return false
-    if (!entry.reason?.startsWith('no option matches')) return false
+    if (entry.kind !== 'select') return false
     const index = form.fields.findIndex((field) => field.id === entry.field)
     const key = keys[index]
-    return key !== undefined && !attempted.has(key)
+    if (key === undefined || attempted.has(key)) return false
+    const field = form.fields[index]
+    if (!field) return false
+    if (entry.action === 'skip')
+      return (
+        (entry.reason?.startsWith('no option matches') ?? false) &&
+        couldLoadOptions(field)
+      )
+    if (entry.action !== 'select') return false
+    return (
+      (field.options?.length ?? 0) === 0 ||
+      (entry.reason?.startsWith('options load when the dropdown opens') ??
+        false)
+    )
   })
+}
+
+function optionSignature(
+  form: LiveForm,
+  keys: readonly string[],
+  attempted: ReadonlySet<string>,
+): string {
+  return [
+    String(form.fields.length),
+    ...form.fields.map((field, index) => {
+      const key = keys[index]
+      if (field.kind !== 'select' || key === undefined || attempted.has(key))
+        return ''
+      const options = (field.options ?? [])
+        .map((option) => `${option.value}=${option.label}`)
+        .join('|')
+      return `${key}:${options}`
+    }),
+  ].join(';')
 }
 
 /** Waits a short while for select options that a change handler loads asynchronously. */
@@ -606,6 +651,8 @@ async function waitForOptionLists(
   if (!waitingForOptions(form, plan, keys, attempted)) return undefined
   const deadline = Date.now() + OPTION_WAIT_MAX_MS
   let current = { form, plan, keys }
+  let signature = optionSignature(form, keys, attempted)
+  let lastChange = Date.now()
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, OPTION_WAIT_POLL_MS))
     throwIfAborted(signal)
@@ -613,7 +660,13 @@ async function waitForOptionLists(
     const nextPlan = buildFillPlan(next.fields, facts, options)
     const nextKeys = fieldKeys(next.fields)
     current = { form: next, plan: nextPlan, keys: nextKeys }
+    const nextSignature = optionSignature(next, nextKeys, attempted)
+    if (nextSignature !== signature) {
+      signature = nextSignature
+      lastChange = Date.now()
+    }
     if (!waitingForOptions(next, nextPlan, nextKeys, attempted)) return current
+    if (Date.now() - lastChange >= OPTION_WAIT_QUIET_MS) return current
   }
   return current
 }

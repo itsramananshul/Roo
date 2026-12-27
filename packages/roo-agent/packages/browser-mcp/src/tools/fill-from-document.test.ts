@@ -1268,3 +1268,33 @@ describe('shipping and billing details', () => {
     ])
   })
 })
+
+describe('multiple choices and date layouts', () => {
+  it('reports a missing choice in a multiple list', () => {
+    const fields = fieldsOf(
+      '<html><body><label>Skills <select multiple name="skills"><option value="js">JavaScript</option><option value="py">Python</option></select></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      fields,
+      factsFromData({ skills: 'JavaScript, Rust' }),
+    )
+    expect(plan.entries[0]).toMatchObject({ action: 'skip' })
+    expect(plan.entries[0]?.reason).toContain('Rust')
+  })
+
+  it('uses the field date layout hint for ambiguous options', () => {
+    const [field] = fieldsOf(
+      '<html><body><label>Appointment date <select name="date"><option value="">Pick a day</option><option value="03/04/2026">03/04/2026</option><option value="04/03/2026">04/03/2026</option></select></label></body></html>',
+    )
+    if (!field) throw new Error('no field')
+    field.placeholder = 'DD/MM/YYYY'
+    const plan = buildFillPlan(
+      [field],
+      factsFromData({ 'appointment date': '2026-04-03' }),
+    )
+    expect(plan.entries[0]).toMatchObject({
+      action: 'select',
+      value: '03/04/2026',
+    })
+  })
+})
