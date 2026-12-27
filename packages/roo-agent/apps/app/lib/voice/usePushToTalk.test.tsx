@@ -454,6 +454,13 @@ it('swallows repeats of a typing key after its modifier was released first', asy
   const repeat = event('keydown', 'Space', { repeat: true })
   await send(repeat)
   expect(repeat.defaultPrevented).toBe(true)
+  await send(event('keyup', 'Space'))
+  const plain = event('keydown', 'Space')
+  await send(plain)
+  expect(plain.defaultPrevented).toBe(false)
+  const plainRepeat = event('keydown', 'Space', { repeat: true })
+  await send(plainRepeat)
+  expect(plainRepeat.defaultPrevented).toBe(false)
 })
 
 it('stays silent when the press was cancelled before the mic answered', async () => {
