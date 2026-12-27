@@ -317,16 +317,42 @@ function continuation(
   return next && mayGoOn(value, next) ? next : undefined
 }
 
-/** Unlabelled lines after `from`, up to the next blank or labelled line. */
+const ADDRESS_HEADING =
+  /^(?:[A-Za-z]+\s+){0,2}(?:experience|education|employment|work history|employment history|skills|languages|projects|interests|hobbies|profile|summary|publications|awards|certificates?|certifications?|training|references?|referees?|volunteer|achievements?|about me|personal)\b/i
+const DATE_RANGE =
+  /\b(?:19|20)\d{2}\s*(?:[-–—]|to|until|bis)\s*(?:19|20)\d{2}\b/i
+
+function stopsAddress(text: string): boolean {
+  if (ADDRESS_HEADING.test(text) || DATE_RANGE.test(text)) return true
+  if (/[.!?]$/.test(text)) return true
+  const words = text.split(/\s+/).filter(Boolean)
+  return (
+    words.length >= 6 &&
+    !/,/.test(text) &&
+    !/^\d/.test(text) &&
+    !/\d{3,}/.test(text)
+  )
+}
+
+function addressComplete(text: string): boolean {
+  if (!text) return false
+  const parsed = parseAddress(text)
+  return Boolean(parsed.postalCode || parsed.country)
+}
+
+/** Unlabelled lines after `from`, up to the next blank, labelled or non-address line. */
 function followingLines(
   lines: readonly string[],
   from: number,
   max: number,
+  initial = '',
 ): string[] {
   const block: string[] = []
   for (let next = from + 1; next < lines.length && block.length < max; next++) {
     const candidate = lines[next]
     if (!candidate || KEY_VALUE_LINE.test(candidate)) break
+    if (addressComplete([initial, ...block].filter(Boolean).join(', '))) break
+    if (stopsAddress(candidate)) break
     block.push(candidate)
   }
   return block
@@ -388,7 +414,7 @@ function labelledFacts(
       // "Address:" followed by more unlabelled lines is one address.
       const more =
         last && conceptFromText(key)?.concept === 'street-address'
-          ? followingLines(lines, index, 4)
+          ? followingLines(lines, index, 4, value)
           : []
       const next = last ? continuation(lines, index, value) : undefined
       add(key, [value, ...more].join(', '), 0.9, undefined, {

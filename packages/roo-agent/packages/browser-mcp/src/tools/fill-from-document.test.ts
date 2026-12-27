@@ -333,6 +333,31 @@ describe('value normalization', () => {
     }
   })
 
+  it('stops an address at the next heading, sentence or complete line', () => {
+    const facts = factsFromText(
+      'Jane Doe\nAddress: 12 High Street, London\nSenior Engineer with 10 years of work\nAcme 2015 to 2020\n',
+    )
+    expect(facts.find((fact) => fact.key === 'Address')?.value).toBe(
+      '12 High Street, London',
+    )
+    const splitFields = fieldsOf(
+      '<html><body><label>Address <input></label><label>City <input></label><label>Postcode <input></label></body></html>',
+    )
+    expect(
+      buildFillPlan(splitFields, facts).entries.map((item) => item.value),
+    ).toEqual(['12 High Street', 'London', undefined])
+    const single = fieldsOf(
+      '<html><body><label>Address <textarea></textarea></label></body></html>',
+    )
+    const plan = buildFillPlan(
+      single,
+      factsFromText(
+        'Address: 12 High Street, London NW1 6XE\nEXPERIENCE\nAcme Ltd, Software Engineer\n',
+      ),
+    )
+    expect(plan.entries[0].value).toBe('12 High Street, London NW1 6XE')
+  })
+
   it('keeps Canada apart from California', () => {
     const toronto = { line1: '100 King St W', city: 'Toronto', region: 'ON' }
     expect(parseAddress('100 King St W, Toronto, ON, CA')).toEqual({
