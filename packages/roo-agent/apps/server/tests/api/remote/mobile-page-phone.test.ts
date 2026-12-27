@@ -120,7 +120,15 @@ async function openPhone(
     return Response.json({})
   }
 
-  const { window, document } = parseHTML(REMOTE_MOBILE_PAGE)
+  const { window, document, HTMLElement } = parseHTML(REMOTE_MOBILE_PAGE)
+  let activeElement = document.body
+  Object.defineProperty(document, 'activeElement', {
+    get: () => activeElement,
+    configurable: true,
+  })
+  HTMLElement.prototype.focus = function () {
+    activeElement = this
+  }
   const stored = new Map<string, string>()
   if (options.token !== null) {
     stored.set('bos.remote.token', options.token ?? 'fake-token')
@@ -162,6 +170,7 @@ async function openPhone(
   return {
     server,
     stored,
+    window,
     document,
     input,
     click,
@@ -218,5 +227,47 @@ describe('the phone target list', () => {
     await phone.tick()
     await phone.click('#titleBtn')
     expect(phone.targets()).toContain('Agent Two')
+  })
+})
+
+describe('questions on the phone', () => {
+  it('keeps a half-typed answer and focus when the list refreshes', async () => {
+    const phone = await openPhone()
+    phone.server.asks = [
+      {
+        id: 'ask-1',
+        kind: 'question',
+        question: 'Which time?',
+        conversationId: CHAT,
+      },
+    ]
+    await phone.tick()
+    const area = phone.document.querySelector(
+      '.ask[data-id="ask-1"] textarea',
+    ) as HTMLTextAreaElement
+    expect(area).toBeTruthy()
+    area.value = 'The 9 am one, aisle seat'
+    area.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+    area.focus()
+
+    phone.server.asks.push({
+      id: 'ask-2',
+      kind: 'question',
+      question: 'Second question?',
+      conversationId: CHAT,
+    })
+    await phone.tick()
+    const kept = phone.document.querySelector(
+      '.ask[data-id="ask-1"] textarea',
+    ) as HTMLTextAreaElement
+    expect(kept.value).toBe('The 9 am one, aisle seat')
+    expect(phone.document.activeElement).toBe(kept)
+
+    await phone.click('#newBtn')
+    await phone.tick()
+    const afterNew = phone.document.querySelector(
+      '.ask[data-id="ask-1"] textarea',
+    ) as HTMLTextAreaElement
+    expect(afterNew.value).toBe('The 9 am one, aisle seat')
   })
 })
