@@ -486,6 +486,7 @@ describe('DbConversationStore', () => {
       modelId: 'old-model',
     })
     getDb().run('UPDATE conversations SET pinned_at = 123')
+    expect((await store.list())[0]?.pinnedAt).toBeUndefined()
     const updated = await store.save({
       ...chat,
       messages: [...chat.messages, assistantMessage('a1', 'hi')],
