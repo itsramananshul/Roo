@@ -50,16 +50,15 @@ export const createAlarmFromJob = async (
       job.scheduleInterval * (job.scheduleType === 'hourly' ? 60 : 1)
     const intervalMs = intervalInMinutes * 60_000
     const nowMs = now.getTime()
-    // Wait again from an edit or resume, otherwise count from the last run.
-    const starts = [
-      job.lastRunAt ? Date.parse(job.lastRunAt) : Number.NaN,
-      job.homeSince ? Date.parse(job.homeSince) : Number.NaN,
-    ].filter(Number.isFinite)
+    // The same grid scheduledSlot and missedRunDue count from: the task's home
+    // setup, or when it was made.
+    const homeAt = job.homeSince ? Date.parse(job.homeSince) : Number.NaN
     const createdAt = Date.parse(job.createdAt)
-    if (starts.length === 0 && Number.isFinite(createdAt)) {
-      starts.push(createdAt)
-    }
-    const base = starts.length > 0 ? Math.max(...starts) : nowMs
+    const base = Number.isFinite(homeAt)
+      ? homeAt
+      : Number.isFinite(createdAt)
+        ? createdAt
+        : nowMs
     let due = base + intervalMs
     if (due <= nowMs) {
       due += (Math.floor((nowMs - due) / intervalMs) + 1) * intervalMs

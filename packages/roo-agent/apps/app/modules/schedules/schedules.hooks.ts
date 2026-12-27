@@ -111,6 +111,8 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
       if (job.enabled) {
         const cadenceUnchanged =
           previous?.enabled === true &&
+          previous.homeProfileId === job.homeProfileId &&
+          previous.homeSince === job.homeSince &&
           previous.scheduleType === job.scheduleType &&
           previous.scheduleTime === job.scheduleTime &&
           previous.scheduleInterval === job.scheduleInterval
@@ -172,10 +174,23 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     editJob: async (id, updates) => {
       const existing = jobs.find((job) => job.id === id)
       if (!existing) return
+      const { homeSince: now, ...home } = await homeHere()
+      // Changing only details in its own home keeps the wait it was in the
+      // middle of; moving it or changing its schedule starts a new wait.
+      const keepsSetup =
+        existing.homeProfileId === home.homeProfileId &&
+        existing.scheduleType === updates.scheduleType &&
+        existing.scheduleTime === updates.scheduleTime &&
+        existing.scheduleInterval === updates.scheduleInterval
       await save(
         {
           ...updates,
-          ...(await homeHere()),
+          ...home,
+          ...(keepsSetup
+            ? existing.homeSince !== undefined && {
+                homeSince: existing.homeSince,
+              }
+            : { homeSince: now }),
           id,
           createdAt: existing.createdAt,
           updatedAt: new Date().toISOString(),

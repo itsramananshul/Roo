@@ -131,8 +131,8 @@ describe('interval alarm delay', () => {
     return created
   }
 
-  it('waits only for the rest of the interval after the last run', async () => {
-    const now = new Date(2026, 5, 10, 12, 0)
+  it('waits only for the rest of the interval since it was set up', async () => {
+    const now = new Date(2026, 5, 10, 11, 30)
     const created = await alarmsAt(
       intervalJob({
         homeSince: new Date(2026, 5, 8, 12, 0).toISOString(),
@@ -141,8 +141,24 @@ describe('interval alarm delay', () => {
       now,
     )
     expect(created[0]?.info).toEqual({
-      delayInMinutes: 20,
+      delayInMinutes: 30,
       periodInMinutes: 24 * 60,
+    })
+  })
+
+  it('keeps the grid time after a run that ended late', async () => {
+    const now = new Date(2026, 5, 10, 9, 40)
+    const created = await alarmsAt(
+      intervalJob({
+        scheduleInterval: 1,
+        homeSince: new Date(2026, 5, 10, 8, 0).toISOString(),
+        lastRunAt: new Date(2026, 5, 10, 9, 20).toISOString(),
+      }),
+      now,
+    )
+    expect(created[0]?.info).toEqual({
+      delayInMinutes: 20,
+      periodInMinutes: 60,
     })
   })
 
@@ -162,7 +178,7 @@ describe('interval alarm delay', () => {
     })
   })
 
-  it('schedules the next occurrence when the last one is overdue', async () => {
+  it('schedules the next grid time when the last one is overdue', async () => {
     const now = new Date(2026, 5, 10, 12, 0)
     const created = await alarmsAt(
       intervalJob({
@@ -173,7 +189,7 @@ describe('interval alarm delay', () => {
       now,
     )
     expect(created[0]?.info).toEqual({
-      delayInMinutes: 30,
+      delayInMinutes: 60,
       periodInMinutes: 60,
     })
   })

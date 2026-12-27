@@ -582,11 +582,6 @@ export const scheduledJobRuns = async () => {
   }
 
   /**
-   * A retry that could not even load its job (server down) never reaches
-   * handleFailure, so the chain is continued here: the next attempt within
-   * the job's retries, or the failure notification after the last.
-   */
-  /**
    * A pending retry that a new firing replaced will never run, so the failure
    * that scheduled it is final and gets the failure notification it was owed.
    */
@@ -620,6 +615,11 @@ export const scheduledJobRuns = async () => {
     }
   }
 
+  /**
+   * A retry that could not even load its job (server down) never reaches
+   * handleFailure, so the chain is continued here: the next attempt within
+   * the job's retries, or the failure notification after the last.
+   */
   const handleUnreachableRetry = async (retry: RetryAlarm) => {
     const plan = planUnreachableRetry(retry)
     if (plan.kind === 'retry') {
