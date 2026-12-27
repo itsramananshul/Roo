@@ -49,7 +49,12 @@ export function historyList(
   now: Date,
 ) {
   const collapse = (text: string) =>
-    text.replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+    text
+      .replace(/\s+/g, ' ')
+      .trim()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
   const query = collapse(search)
   const matching = conversations
     .filter((item) =>

@@ -105,9 +105,43 @@ const FILLER_WORDS = new Set([
   'where',
 ])
 
+/** Lowercase without Latin accents or the Turkish dotted I's extra mark. */
+function foldText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .normalize('NFC')
+}
+
+/** Folded text plus each folded unit's index in the original string. */
+function foldWithPositions(original: string): {
+  folded: string
+  positions: number[]
+} {
+  let folded = ''
+  const positions: number[] = []
+  let index = 0
+  while (index < original.length) {
+    const codePoint = original.codePointAt(index) ?? 0
+    const char = String.fromCodePoint(codePoint)
+    const next = index + char.length
+    const piece = char
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .normalize('NFC')
+    for (let unit = 0; unit < piece.length; unit++) positions.push(index)
+    folded += piece
+    index = next
+  }
+  positions.push(original.length)
+  return { folded, positions }
+}
+
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
-  const tokens = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
+  const tokens = foldText(query).match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
   const meaningful =
     tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
   const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
@@ -174,7 +208,7 @@ export function searchConversationMessages(
 ): ConversationSearchHit[] {
   const terms = tokenizeSearchQuery(query)
   if (terms.length === 0 || limit <= 0) return []
-  const phrase = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const phrase = foldText(query.trim()).replace(/\s+/g, ' ')
   const termPatterns = terms.map(
     (term) => new RegExp(escapeRegExp(term), 'giu'),
   )
@@ -191,15 +225,21 @@ export function searchConversationMessages(
       if (message.role === 'system') continue
       const text = searchableMessageText(message)
       if (!text) continue
+      const folded = foldWithPositions(text)
       const score = scoreText(
-        text,
+        folded.folded,
         terms.length,
         phrase,
         termPatterns,
         wordStartPatterns,
       )
       if (score <= 0) continue
-      const { snippet, highlights } = buildSnippet(text, phrase, termPatterns)
+      const { snippet, highlights } = buildSnippet(
+        text,
+        folded,
+        phrase,
+        termPatterns,
+      )
       perConversation.push({
         conversationId: conversation.id,
         messageId: message.id,
@@ -222,7 +262,7 @@ export function searchConversationMessages(
 }
 
 function scoreText(
-  text: string,
+  folded: string,
   termCount: number,
   phrase: string,
   termPatterns: RegExp[],
@@ -232,15 +272,14 @@ function scoreText(
   let occurrences = 0
   let wordStarts = 0
   for (let index = 0; index < termPatterns.length; index += 1) {
-    const count = countMatches(text, termPatterns[index])
+    const count = countMatches(folded, termPatterns[index])
     if (count === 0) continue
     matchedTerms += 1
     occurrences += Math.min(count, 5)
-    wordStarts += Math.min(countMatches(text, wordStartPatterns[index]), 5)
+    wordStarts += Math.min(countMatches(folded, wordStartPatterns[index]), 5)
   }
   if (matchedTerms === 0) return 0
-  const lower = text.toLowerCase()
-  const phraseBonus = termCount > 1 && lower.includes(phrase) ? 50 : 0
+  const phraseBonus = termCount > 1 && folded.includes(phrase) ? 50 : 0
   return (
     Math.round((matchedTerms / termCount) * 100) +
     phraseBonus +
@@ -251,10 +290,12 @@ function scoreText(
 
 function buildSnippet(
   text: string,
+  folded: { folded: string; positions: number[] },
   phrase: string,
   termPatterns: RegExp[],
 ): { snippet: string; highlights: Array<[number, number]> } {
-  const anchor = findAnchor(text, phrase, termPatterns)
+  const anchorFolded = findAnchor(folded.folded, phrase, termPatterns)
+  const anchor = folded.positions[anchorFolded] ?? text.length
   let start = Math.max(0, anchor - SNIPPET_LEAD_CHARS)
   let end = Math.min(text.length, start + SNIPPET_CHARS)
   start = Math.max(0, Math.min(start, end - SNIPPET_CHARS))
@@ -270,7 +311,30 @@ function buildSnippet(
   const prefix = start > 0 ? '…' : ''
   const suffix = end < text.length ? '…' : ''
   const snippet = `${prefix}${text.slice(start, end)}${suffix}`
-  return { snippet, highlights: findHighlights(snippet, termPatterns) }
+  const shift = prefix.length - start
+  const ranges: Array<[number, number]> = []
+  for (const pattern of termPatterns) {
+    pattern.lastIndex = 0
+    for (const match of folded.folded.matchAll(pattern)) {
+      if (match[0].length === 0) continue
+      const from = folded.positions[match.index]
+      const to = folded.positions[match.index + match[0].length]
+      if (from === undefined || to === undefined) continue
+      const clippedFrom = Math.max(from, start)
+      const clippedTo = Math.min(to, end)
+      if (clippedFrom < clippedTo) {
+        ranges.push([clippedFrom + shift, clippedTo + shift])
+      }
+    }
+  }
+  ranges.sort((a, b) => a[0] - b[0])
+  const highlights: Array<[number, number]> = []
+  for (const range of ranges) {
+    const last = highlights[highlights.length - 1]
+    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
+    else highlights.push([range[0], range[1]])
+  }
+  return { snippet, highlights }
 }
 
 function findAnchor(
@@ -278,8 +342,8 @@ function findAnchor(
   phrase: string,
   termPatterns: RegExp[],
 ): number {
-  const phraseAt = text.toLowerCase().indexOf(phrase)
-  if (phrase && phraseAt >= 0) return phraseAt
+  const phraseAt = phrase ? text.indexOf(phrase) : -1
+  if (phraseAt >= 0) return phraseAt
   let best = text.length
   for (const pattern of termPatterns) {
     pattern.lastIndex = 0
@@ -287,28 +351,6 @@ function findAnchor(
     if (match && match.index < best) best = match.index
   }
   return best === text.length ? 0 : best
-}
-
-function findHighlights(
-  snippet: string,
-  termPatterns: RegExp[],
-): Array<[number, number]> {
-  const ranges: Array<[number, number]> = []
-  for (const pattern of termPatterns) {
-    pattern.lastIndex = 0
-    for (const match of snippet.matchAll(pattern)) {
-      if (match[0].length === 0) continue
-      ranges.push([match.index, match.index + match[0].length])
-    }
-  }
-  ranges.sort((a, b) => a[0] - b[0])
-  const merged: Array<[number, number]> = []
-  for (const range of ranges) {
-    const last = merged[merged.length - 1]
-    if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1])
-    else merged.push([range[0], range[1]])
-  }
-  return merged
 }
 
 function conversationTitle(messages: readonly UIMessage[]): string | undefined {

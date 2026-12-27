@@ -191,12 +191,19 @@ const MAX_SNIPPET_CHARS = 200
 /** Chats read per query while searching, with a turn for other work after each. */
 const SEARCH_BATCH_ROWS = 16
 
-/** The spellings of a lowercase term the LIKE pre-filter tries (see search). */
+/** The LIKE-ready spellings of a lowercase term the pre-filter tries. */
 function likeSpellings(term: string): string[] {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII range test
-  if (/^[\x00-\x7f]*$/.test(term)) return [term]
+  if (/^[\x00-\x7f]*$/.test(term)) {
+    const escaped = escapeLikePattern(term)
+    // Accented letters and the Turkish dotted I are not folded by SQLite LIKE.
+    const flexible = escaped.replace(/[aeiouncy]/g, '_')
+    return flexible === escaped ? [escaped] : [escaped, flexible]
+  }
   const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
-  return [...new Set([term, capitalised, term.toUpperCase()])]
+  return [
+    ...new Set([term, capitalised, term.toUpperCase()].map(escapeLikePattern)),
+  ]
 }
 
 export class DbConversationStore implements ConversationStore {
@@ -379,8 +386,8 @@ export class DbConversationStore implements ConversationStore {
     // capitalised and upper-case spellings.
     const filters: SQL[] = terms.flatMap((term) =>
       likeSpellings(term).map(
-        (spelling) =>
-          sql`${conversations.messages} LIKE ${`%${escapeLikePattern(spelling)}%`} ESCAPE '\\'`,
+        (pattern) =>
+          sql`${conversations.messages} LIKE ${`%${pattern}%`} ESCAPE '\\'`,
       ),
     )
     const prefilter = filters.length === 1 ? filters[0] : or(...filters)

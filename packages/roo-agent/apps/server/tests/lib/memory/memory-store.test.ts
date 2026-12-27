@@ -145,6 +145,19 @@ describe('memory store', () => {
     expect(await store.listNotes()).toHaveLength(3)
   })
 
+  test('finds notes without accents and with the Turkish dotted I', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: 'İstanbul otelleri' })
+    await store.addNote({ text: 'the café menu' })
+    const texts = async (query: string) =>
+      (await store.listNotes({ query })).map((note) => note.text)
+
+    expect(await texts('istanbul')).toContain('İstanbul otelleri')
+    expect(await texts('cafe')).toContain('the café menu')
+    expect(await texts('İstanbul')).toContain('İstanbul otelleri')
+    expect(await texts('café')).toContain('the café menu')
+  })
+
   test('finds Hindi and Arabic words with combining marks', async () => {
     const store = useTempDb()
     await store.addNote({ text: 'मुझे हिन्दी में मौसम बताओ' })

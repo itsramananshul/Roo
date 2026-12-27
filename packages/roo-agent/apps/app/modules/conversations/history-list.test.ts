@@ -86,6 +86,16 @@ describe('local history navigation', () => {
     expect(historyList(conversations, 'compare these', 6, now).total).toBe(2)
   })
 
+  it('finds accented and Turkish words without accents', () => {
+    const conversations = [
+      row('a', now, 'İstanbul hotels'),
+      row('b', now, 'Café menu'),
+    ]
+    expect(historyList(conversations, 'istanbul', 6, now).total).toBe(1)
+    expect(historyList(conversations, 'cafe', 6, now).total).toBe(1)
+    expect(historyList(conversations, 'İstanbul', 6, now).total).toBe(1)
+  })
+
   it('handles untitled, empty and unmatched histories', () => {
     expect(conversationTitle('  ')).toBe('Untitled conversation')
     expect(historyList([], '', 6, now)).toEqual({
