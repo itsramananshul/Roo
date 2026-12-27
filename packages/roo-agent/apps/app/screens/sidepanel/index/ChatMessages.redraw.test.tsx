@@ -38,6 +38,9 @@ const takeDrawn = () => {
 }
 
 mock.module('@/assets/roo_panda_face.png', () => ({ default: 'panda.png' }))
+mock.module('@wxt-dev/storage', () => ({
+  storage: { defineItem: () => ({}) },
+}))
 mock.module('@/components/ai-elements/conversation', () => ({
   Conversation: box,
   ConversationContent: box,
