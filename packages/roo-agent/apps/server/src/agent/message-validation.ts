@@ -254,7 +254,8 @@ export function dropEmptyTextParts(messages: UIMessage[]): UIMessage[] {
 const UNFINISHED_TOOL_STATES = new Set(['input-streaming', 'input-available'])
 
 /**
- * Gives every tool call that never got a result an `output-error` result.
+ * Gives every tool call that never got a result an `output-error` result, and
+ * replaces a non-object input on an `output-error` call with `{}`.
  *
  * A run that is stopped or fails while a tool is still running ends with that
  * tool part in `input-available` (or `input-streaming` if its input was still
@@ -263,10 +264,15 @@ const UNFINISHED_TOOL_STATES = new Set(['input-streaming', 'input-available'])
  * MissingToolResultsError, so every later turn of the conversation fails. The
  * panel would also show the tool as running forever.
  *
+ * A model call with unparsable arguments is saved as an `output-error` part
+ * whose input (or deprecated rawInput) is the raw string. Strict
+ * OpenAI-compatible servers reject any replayed tool call whose arguments are
+ * not a JSON object, so such inputs become `{}`.
+ *
  * Recording an error result keeps the transcript valid for every provider and
  * tells the model plainly that the call did not complete. Applies to static
  * (`tool-<name>`) and `dynamic-tool` parts alike. Returns the same array when
- * nothing needed closing.
+ * nothing needed repair.
  */
 export function closeUnfinishedToolParts(
   messages: UIMessage[],
@@ -277,26 +283,46 @@ export function closeUnfinishedToolParts(
     if (!Array.isArray(message.parts)) return message
     let messageChanged = false
     const parts = message.parts.map((part) => {
-      if (
-        !isReadablePart(part) ||
-        !isToolUIPart(part) ||
-        !UNFINISHED_TOOL_STATES.has(part.state)
-      ) {
-        return part
-      }
-      messageChanged = true
-      return {
-        ...part,
-        state: 'output-error',
-        // Input still streaming may be partial or absent; a tool call is
-        // replayed with its input, and providers expect an object there.
-        input: part.input ?? {},
-        errorText,
-      } as Part
+      const repaired = repairToolPart(part, errorText)
+      if (repaired !== part) messageChanged = true
+      return repaired
     })
     if (!messageChanged) return message
     changed = true
     return { ...message, parts }
   })
   return changed ? result : messages
+}
+
+function repairToolPart(part: Part, errorText: string): Part {
+  if (!isReadablePart(part) || !isToolUIPart(part)) return part
+  if (UNFINISHED_TOOL_STATES.has(part.state)) {
+    return {
+      ...part,
+      state: 'output-error',
+      // Input still streaming may be partial or absent; a tool call is
+      // replayed with its input, and providers expect an object there.
+      input: isObjectInput(part.input) ? part.input : {},
+      errorText,
+    } as Part
+  }
+  if (part.state !== 'output-error') return part
+  const rawPresent = 'rawInput' in part && part.rawInput !== undefined
+  const raw = rawPresent ? part.rawInput : undefined
+  if (isObjectInput(part.input) && (!rawPresent || isObjectInput(raw))) {
+    return part
+  }
+  const fallback = isObjectInput(part.input)
+    ? part.input
+    : isObjectInput(raw)
+      ? raw
+      : {}
+  const repaired = { ...part } as Record<string, unknown>
+  if (!isObjectInput(part.input)) repaired.input = fallback
+  if (rawPresent && !isObjectInput(raw)) repaired.rawInput = fallback
+  return repaired as Part
+}
+
+function isObjectInput(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
