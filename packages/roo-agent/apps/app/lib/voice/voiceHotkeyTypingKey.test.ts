@@ -81,4 +81,8 @@ it('keeps swallowing the typing key after its modifier was released first', asyn
   expect(key('keydown', 'Space', { repeat: true }).prevented).toBe(true)
   key('keyup', 'Space')
   expect(key('keydown', 'Space').prevented).toBe(false)
+  key('keyup', 'Space')
+  expect(key('keydown', 'Space').prevented).toBe(false)
+  expect(key('keydown', 'Space', { repeat: true }).prevented).toBe(false)
+  key('keyup', 'Space')
 })
