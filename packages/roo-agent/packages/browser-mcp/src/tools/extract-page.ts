@@ -142,11 +142,29 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
     return ''
   }
+  /** Text outside form fields: options and typed text are a field's value. */
+  const hasTextBesideFields = (element: Element): boolean =>
+    Array.from(element.childNodes).some((node) =>
+      node.nodeType === 3
+        ? squash(node.textContent) !== ''
+        : node.nodeType === 1 &&
+          !['INPUT', 'SELECT', 'TEXTAREA'].includes(
+            (node as Element).tagName,
+          ) &&
+          hasTextBesideFields(node as Element),
+    )
   const textOf = (element: Element): string => {
     const inner = (element as HTMLElement).innerText
     const base = squash(typeof inner === 'string' ? inner : element.textContent)
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(element.tagName)) {
       return clip(squash(controlValue(element)) || base)
+    }
+    const controls = Array.from(
+      element.querySelectorAll('input,select,textarea'),
+    )
+    // "12.99" with a quantity box beside it stays "12.99".
+    if (controls.length === 0 || (base && hasTextBesideFields(element))) {
+      return clip(base)
     }
     const values: string[] = []
     const baseTokens = base.split(/\s+/).filter(Boolean)
@@ -160,9 +178,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       }
       return false
     }
-    for (const control of Array.from(
-      element.querySelectorAll('input,select,textarea'),
-    )) {
+    for (const control of controls) {
       const value = squash(controlValue(control))
       if (
         value &&

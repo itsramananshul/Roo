@@ -417,14 +417,14 @@ describe('extractInPage', () => {
     expect(result.rows).toEqual([['User', '', '', 'ok']])
   })
 
-  it('keeps an input value that appears inside the cell text', () => {
+  it('adds a field value only to a cell without text of its own', () => {
     const result = runExtract(
       { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
       `<html><body><table>
-        <tr><td>Total 10 <input value="0"></td><td><input value="3"></td></tr>
+        <tr><td>12.99 <input type="number" value="1"></td><td><b>Total 10</b> <input value="0"></td><td><input value="3"></td><td><textarea>note</textarea></td></tr>
       </table></body></html>`,
     ).datasets[0]
-    expect(result.rows).toEqual([['Total 10 0', '3']])
+    expect(result.rows).toEqual([['12.99', 'Total 10', '3', 'note']])
   })
 
   it('keeps a table inside a grid that has no rows of its own', () => {
