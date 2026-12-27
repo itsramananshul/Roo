@@ -273,8 +273,9 @@ export const consoleTool = defineTool({
     const unread = args.all
       ? buffered
       : buffered.filter((item) => !capture.readSeqs.has(item.seq))
+    const levels = args.levels?.length ? args.levels : undefined
     const matching = unread.filter(
-      (item) => !args.levels || args.levels.includes(item.value.level),
+      (item) => !levels || levels.includes(item.value.level),
     )
     const shownItems = matching.slice(-args.limit)
     // Only what was shown counts as read: entries left out by levels or the
