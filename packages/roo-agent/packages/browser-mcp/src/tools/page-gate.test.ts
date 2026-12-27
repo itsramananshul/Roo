@@ -595,6 +595,44 @@ describe('page gate', () => {
     expect(browser.urlOf(1)).toBe(WEB)
   })
 
+  it('leaves a page alone that has moved on while the user thought', async () => {
+    const good = 'https://good.test/'
+    for (const [goesTo, endsOn] of [
+      [good, good],
+      // Nobody was asked about this one, so it is not left open either.
+      [FILE_B, WEB],
+      [undefined, WEB],
+    ] as const) {
+      const browser = fakeBrowser()
+      const { gate } = fakeGate()
+      const click = defineTool({
+        name: 'act',
+        description: '',
+        input: z.object({ page: z.number() }),
+        handler: async (args) => {
+          browser.follow(args.page, FILE_A)
+          return textResult('clicked')
+        },
+      })
+      const result = await executeTool(
+        click,
+        { page: 1 },
+        {
+          session: browser.session,
+          pageGate: {
+            ...gate,
+            admit: async (url, options) => {
+              if (goesTo) browser.follow(1, goesTo)
+              return await gate.admit(url, options)
+            },
+          },
+        },
+      )
+      expect(textOf(result)).toContain(`no to ${FILE_A}`)
+      expect(browser.urlOf(1)).toBe(endsOn)
+    }
+  })
+
   it('asks about another file shown in a frame', async () => {
     const browser = fakeBrowser(FILE_A)
     browser.frames.set(FILE_A, ['file:///private/key'])
