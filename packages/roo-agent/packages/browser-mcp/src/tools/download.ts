@@ -248,7 +248,8 @@ export const download = defineTool({
       return errorResult(
         finished.canceledByRoo
           ? 'download: the download was canceled.'
-          : 'download: the download did not finish: the site or the connection failed, or it was canceled.',
+          : 'download: the download did not finish: the site or the connection failed, or it was canceled.' +
+              longNameNote(finished.suggestedFilename),
       )
     }
     if (finished.trackingLost) {
@@ -287,7 +288,7 @@ export const download = defineTool({
     const path = finished.filePath ?? join(dir, suggestedFilename)
     if (isAgentsOwn(finished, ctx)) recordBrowserOutputFile(path)
     return textResult(
-      `Downloaded "${suggestedFilename}" to: ${path}${renameNote(finished)}${otherNote}`,
+      `Downloaded "${suggestedFilename}" to: ${path}${otherNote}`,
       {
         page: args.page,
         ref: args.ref,
@@ -299,9 +300,12 @@ export const download = defineTool({
   },
 })
 
-function renameNote(record: DownloadRecord): string {
-  return record.renameFailed
-    ? " (it could not be renamed to its suggested name, so it keeps the browser's temporary name for now)"
+/** File systems hold names of 255 bytes; the browser needs some for itself. */
+const LONG_NAME_BYTES = 240
+
+function longNameNote(name: string): string {
+  return Buffer.byteLength(name) > LONG_NAME_BYTES
+    ? ` Its file name has ${name.length} characters, which may be too long to save on this computer.`
     : ''
 }
 

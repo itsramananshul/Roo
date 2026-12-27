@@ -22,7 +22,6 @@ import {
   isSameFile,
   moveDownload,
   moveFile,
-  safeDownloadName,
   setFileAside,
 } from './downloaded-file'
 import { isWebPage } from './framed-addresses'
@@ -113,8 +112,6 @@ export interface DownloadRecord {
    * download's end: what became of it is not known any more.
    */
   trackingLost?: boolean
-  /** It kept the browser's temporary name because the rename failed. */
-  renameFailed?: boolean
   /** Connection epoch the download began in. */
   epoch?: number
   /** Whether a website sent or made it, and not a page on this computer. */
@@ -342,33 +339,18 @@ export class DownloadTracker {
     inCapture: boolean,
   ): Promise<string> {
     const mine = (await record.captured) ?? false
-    // allowAndName saves the file under its guid; give it back its own name.
-    const savedAsGuid = basename(filePath) === record.guid
-    const name = savedAsGuid
-      ? safeDownloadName(record.suggestedFilename)
-      : basename(filePath)
     if (mine === inCapture) {
-      if (!savedAsGuid || name === basename(filePath)) {
-        this.forgetCapture(record)
-        return filePath
-      }
-      try {
-        const folder = dirname(resolvePath(filePath))
-        const path = await moveFile(filePath, join(folder, name))
-        record.file = identityOf(path)
-        this.forgetCapture(record)
-        return path
-      } catch {
-        // The note stays, so a later server can still give it its name.
-        record.renameFailed = true
-        return filePath
-      }
+      this.forgetCapture(record)
+      return filePath
     }
     try {
       const path =
         mine && record.captureFolder
-          ? await moveFile(filePath, join(record.captureFolder, name))
-          : await moveDownload(filePath, await this.userFolder(), name)
+          ? await moveFile(
+              filePath,
+              join(record.captureFolder, basename(filePath)),
+            )
+          : await moveDownload(filePath, await this.userFolder())
       record.file = identityOf(path)
       this.forgetCapture(record)
       return path
@@ -415,7 +397,7 @@ export class DownloadTracker {
   async captureInto(downloadPath: string): Promise<void> {
     const epoch = this.epoch()
     await this.browser.setDownloadBehavior({
-      behavior: 'allowAndName',
+      behavior: 'allow',
       downloadPath,
       eventsEnabled: true,
     })
@@ -1066,10 +1048,7 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
   const lost = record.trackingLost
     ? ' [no longer tracked after the browser connection dropped]'
     : ''
-  const renamed = record.renameFailed
-    ? " [could not be renamed from the browser's temporary name]"
-    : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${lost}${renamed}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${lost}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }
 
 /**

@@ -1,8 +1,8 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { basename, dirname, join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { getToolOutputDir } from '../tool-output-dir'
-import { identityOf, moveDownload, safeDownloadName } from './downloaded-file'
+import { identityOf, moveDownload } from './downloaded-file'
 
 /**
  * While `download` waits for its file, a download of the user can land in its
@@ -12,10 +12,7 @@ import { identityOf, moveDownload, safeDownloadName } from './downloaded-file'
  * where it belongs, and the next server reads the notes (returnLeftDownloads).
  */
 interface CaptureNote {
-  /** Where Chromium saves the file: under the download's guid. */
   path: string
-  /** The name to give it; notes from older servers have none. */
-  name?: string
   /** The server process that looks after it. */
   pid: number
 }
@@ -35,11 +32,7 @@ function notePath(folder: string, guid: string): string {
 }
 
 export function noteCaptured(folder: string, guid: string, name: string): void {
-  const note: CaptureNote = {
-    path: join(folder, guid),
-    name: safeDownloadName(name),
-    pid: process.pid,
-  }
+  const note: CaptureNote = { path: join(folder, name), pid: process.pid }
   try {
     mkdirSync(dirname(folder), { recursive: true })
     writeFileSync(notePath(folder, guid), JSON.stringify(note), { mode: 0o600 })
@@ -74,13 +67,12 @@ async function settle(
   userFolder: () => Promise<string>,
 ): Promise<boolean> {
   try {
-    const { path, name, pid } = JSON.parse(
+    const { path, pid } = JSON.parse(
       await readFile(file, 'utf8'),
     ) as CaptureNote
     if (pid === process.pid || isRunning(pid)) return true
-    if (identityOf(path)) {
-      await moveDownload(path, await userFolder(), name ?? basename(path))
-    } else if (isArriving(dirname(path))) return false
+    if (identityOf(path)) await moveDownload(path, await userFolder())
+    else if (isArriving(dirname(path))) return false
   } catch {
     // An unreadable note, or a full disk: leave everything as it is.
     return true
