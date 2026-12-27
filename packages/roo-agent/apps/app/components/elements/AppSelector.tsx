@@ -11,6 +11,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  stopCommandEnter,
 } from '@/components/ui/command'
 import {
   Popover,
@@ -209,6 +210,7 @@ export const AppSelector: FC<AppSelectorProps> = ({
                     ))}
                     <button
                       type="button"
+                      onKeyDown={stopCommandEnter}
                       onClick={() => {
                         const appUrl = chrome.runtime.getURL(
                           '/app.html#/connect-apps',

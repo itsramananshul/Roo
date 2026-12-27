@@ -10,6 +10,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  stopCommandEnter,
 } from '@/components/ui/command'
 import {
   Popover,
@@ -107,6 +108,7 @@ export const ChatProviderSelector: FC<
               <button
                 type="button"
                 className="flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground"
+                onKeyDown={stopCommandEnter}
                 onClick={() => {
                   window.open('/app.html#/settings/ai', '_blank')
                   setOpen(false)

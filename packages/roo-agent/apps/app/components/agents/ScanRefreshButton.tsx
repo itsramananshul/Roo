@@ -2,6 +2,7 @@ import { RefreshCw } from 'lucide-react'
 import type { FC } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { stopCommandEnter } from '@/components/ui/command'
 import {
   Tooltip,
   TooltipContent,
@@ -69,6 +70,7 @@ export const ScanRefreshButton: FC<ScanRefreshButtonProps> = ({
       <button
         type="button"
         disabled={busy || !scanRefresh.ready}
+        onKeyDown={stopCommandEnter}
         onClick={run}
         className={cn(
           'flex w-full items-center gap-2 rounded-md px-1.5 py-1 text-muted-foreground text-xs transition-colors hover:bg-accent hover:text-foreground disabled:cursor-default disabled:opacity-70',

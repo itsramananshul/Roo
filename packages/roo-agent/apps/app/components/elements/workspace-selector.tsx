@@ -8,6 +8,7 @@ import {
   CommandInput,
   CommandItem,
   CommandList,
+  stopCommandEnter,
 } from '@/components/ui/command'
 import {
   Popover,
@@ -153,6 +154,7 @@ export const WorkspaceSelector: FC<
                       )}
                       <button
                         type="button"
+                        onKeyDown={stopCommandEnter}
                         onClick={(e) => handleRemoveFolder(e, folder.id)}
                         className={cn(
                           'rounded p-0.5 transition-opacity hover:bg-muted-foreground/20',
@@ -174,6 +176,7 @@ export const WorkspaceSelector: FC<
           <div className="border-border/50 border-t">
             <button
               type="button"
+              onKeyDown={stopCommandEnter}
               onClick={handleChooseFolder}
               className="flex w-full items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors hover:bg-muted"
             >

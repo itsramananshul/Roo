@@ -11,6 +11,16 @@ import {
 import { cn } from '@/lib/utils'
 
 /**
+ * Keeps Enter on a plain button inside Command from reaching cmdk's root,
+ * which would cancel the button's click and pick the highlighted item.
+ *
+ * @public
+ */
+export function stopCommandEnter(event: React.KeyboardEvent) {
+  if (event.key === 'Enter') event.stopPropagation()
+}
+
+/**
  * @public
  */
 function Command({
