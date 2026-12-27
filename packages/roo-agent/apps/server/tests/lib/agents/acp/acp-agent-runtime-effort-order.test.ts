@@ -15,7 +15,7 @@ import { AcpAgentRuntime } from '../../../../src/lib/agents/acp/acp-agent-runtim
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 
 const MODELS: Record<string, string[]> = {
-  alpha: ['default', 'low', 'medium', 'high'],
+  alpha: ['low', 'medium', 'high'],
   beta: ['medium', 'high', 'max'],
 }
 
@@ -89,7 +89,10 @@ class OpenCodeEffortRuntime implements AcpRuntime {
   }
 
   async cancel() {}
-  async close() {}
+  async close() {
+    // A fresh agent session starts at its own default.
+    this.effort = 'medium'
+  }
 }
 
 const cleanups: Array<() => unknown> = []
@@ -202,6 +205,7 @@ describe('ACP model and reasoning effort settings', () => {
     }
     await turn({ ...f.agent, modelId: 'alpha', reasoningEffort: 'high' })
     await turn({ ...f.agent, modelId: 'alpha' })
-    expect(f.runtime.ranOn).toEqual(['alpha/high', 'alpha/default'])
+    expect(f.runtime.ranOn).toEqual(['alpha/high', 'alpha/medium'])
+    expect(f.runtime.calls).not.toContain('effort:default')
   })
 })

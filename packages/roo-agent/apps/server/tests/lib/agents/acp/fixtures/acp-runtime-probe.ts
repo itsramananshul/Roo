@@ -33,8 +33,8 @@
  * - `drop-model`: a turn on the agent's default model, one on `big-model`, then
  *   two on the default again.
  * - `drop-effort`: a turn with a high effort, then one without after the agent
- *   process went away. For both, `ranOn` lists the model and effort of each
- *   prompt.
+ *   process went away. `drop-effort-live` keeps the agent running between the
+ *   two turns. For both, `ranOn` lists the model and effort of each prompt.
  * - `resume`: a Full access turn with a model and an effort, then the same again
  *   after the agent process went away. `resume-changed` picks all three only
  *   for the second turn; `resume-stop` stops the second turn after 300 ms.
@@ -350,9 +350,9 @@ try {
         earlier: ['one', 'two', 'three'].map((said) => userMessage(said)),
       }),
     )
-  } else if (plan === 'drop-effort') {
+  } else if (plan === 'drop-effort' || plan === 'drop-effort-live') {
     turns.push(await turn('one', { reasoningEffort: 'high' }))
-    await runtime.closeAllForAgent(agent.id)
+    if (plan === 'drop-effort') await runtime.closeAllForAgent(agent.id)
     turns.push(
       await turn('two', { earlier: ['one'].map((said) => userMessage(said)) }),
     )

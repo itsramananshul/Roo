@@ -1150,9 +1150,15 @@ export class AcpAgentRuntime {
     await this.sessions.get(policy.sessionKey)?.unwinding
     const existing = this.sessions.get(policy.sessionKey)
     const refused = this.refusedAccounts.delete(policy.sessionKey)
+    // ACP has no generic reset value for a config option. Closing a session
+    // that had an effort applied lets the new session start at the agent's
+    // own default, with the saved chat.
+    const effortDropped =
+      Boolean(existing?.appliedEffort) && !agent.reasoningEffort
     if (
       existing &&
       !refused &&
+      !effortDropped &&
       existing.policyFingerprint === fingerprint &&
       existing.store === store
     ) {
@@ -2230,23 +2236,7 @@ async function applyReasoningEffort(
   agent: AcpAgentDefinition,
   session?: ActiveAcpSession,
 ): Promise<void> {
-  if (!provider.runtime.setConfigOption) return
-  if (!agent.reasoningEffort) {
-    if (!session?.appliedEffort) return
-    const { key } = session.appliedEffort
-    try {
-      await provider.setConfigOption(key, 'default')
-      session.appliedEffort = undefined
-    } catch (error) {
-      logger.warn('ACP reasoning effort was rejected', {
-        agentId: agent.id,
-        adapter: agent.type,
-        reasoningEffort: 'default',
-        ...agentErrorLog(error, { agentName: agent.name }),
-      })
-    }
-    return
-  }
+  if (!agent.reasoningEffort || !provider.runtime.setConfigOption) return
   const key = resolveReasoningEffortKey(agent)
   try {
     await provider.setConfigOption(key, agent.reasoningEffort)
