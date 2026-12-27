@@ -22,6 +22,8 @@ export interface FakeResponse {
   redirect?: string
   /** The address is a file: it downloads and the tab stays where it was. */
   download?: boolean
+  /** The address could not be loaded, e.g. net::ERR_CONNECTION_REFUSED. */
+  failed?: string
 }
 
 export type FakeSite = Record<string, string | FakeResponse>
@@ -86,7 +88,7 @@ export function createFakeBrowser(
   const nodeIds = new Map<unknown, number>()
   const nodes = new Map<number, unknown>()
 
-  const load = (page: FakePage, url: string) => {
+  const load = (page: FakePage, url: string): string | undefined => {
     let entry = site[url]
     let finalUrl = url
     if (entry && typeof entry !== 'string' && entry.redirect) {
@@ -99,21 +101,25 @@ export function createFakeBrowser(
         : typeof entry === 'string'
           ? { body: entry }
           : entry
+    const failed = response.failed
     const html =
       response.contentType && !response.contentType.includes('html')
         ? `<html><body><pre>${response.body.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</pre></body></html>`
         : /<html/i.test(response.body)
           ? response.body
-          : `<html><body>${response.body}</body></html>`
+          : failed && !response.body
+            ? `<html><head><title>This site can't be reached</title></head><body><h1>This site can't be reached</h1></body></html>`
+            : `<html><body>${response.body}</body></html>`
     // linkedom needs an <html> root; browsers add one to any document.
     const { document, window } = parseHTML(html)
     page.document = document as unknown as Document
     page.window = window as unknown as Window & typeof globalThis
-    page.url = finalUrl
-    page.status = response.status ?? 200
+    page.url = failed ? 'chrome-error://chromewebdata/' : finalUrl
+    page.status = failed ? 0 : (response.status ?? 200)
     visits.push(url)
     const hook = hooks[finalUrl]
     if (hook) hook(page)
+    return failed
   }
 
   const blank = (): FakePage => {
@@ -356,8 +362,15 @@ export function createFakeBrowser(
             download: true,
           }
         }
-        load(page, url)
-        return undefined
+        const failed = load(page, url)
+        return failed
+          ? {
+              complete: true,
+              readyState: 'complete',
+              url: page.url,
+              failed,
+            }
+          : undefined
       },
     }),
     cdp: async (method: string, params?: Record<string, unknown>) => {
