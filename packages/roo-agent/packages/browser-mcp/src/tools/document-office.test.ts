@@ -615,7 +615,9 @@ describe('document_xlsx formula compatibility', () => {
     expect(workbookXml).toContain('name="Quarterly revenue by region and"')
     const sheetXml = (
       (await zip.file('xl/worksheets/sheet5.xml')?.async('string')) ?? ''
-    ).replace(/&apos;/g, "'")
+    )
+      .replace(/&apos;/g, "'")
+      .replace(/&quot;/g, '"')
     expect(sheetXml).toContain("'Income Expenses'!A1")
     expect(sheetXml).toContain("'Quarterly revenue by region and'!A1")
     expect(sheetXml).toContain("SUM('Income Expenses:Data'!A1)")
