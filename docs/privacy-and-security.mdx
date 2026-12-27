@@ -42,20 +42,20 @@ memory.
 
 | Destination | When |
 |---|---|
-| Your model provider | Every native-agent turn: your message, page context, attachments' text, relevant memory, and tool results. Also the memory-learning step after a turn, model-list refreshes and **Test** in settings |
+| Your model provider | Every native-agent turn: your message, page context, attachments' text, relevant memory, and tool results. Also the memory-learning step after a turn, model-list refreshes, **Test** in settings, and **Rewrite with AI** in the scheduled-task dialog |
 | The CLI agent you chose, and whatever service it uses | Every CLI-agent turn |
 | Your transcription provider | Voice input with the **My AI provider** engine, which is also what the default picks when this computer can't transcribe on its own. The provider receives and bills the recording |
-| Google's speech service | Only with the experimental **Browser** voice engine, when Chromium has no on-device model for your language |
+| The browser's speech engine (Chromium) | Only with the experimental **Browser** voice engine: uses Chromium's on-device speech model when available. Chrome's online speech service needs Google API keys, which Roo's build does not have |
 | Apple | On macOS, a one-time download of the on-device speech model for your language |
 | `api.github.com` and GitHub's release downloads | Update checks (a minute after start, then about every six hours) and update downloads |
-| Websites | Whatever the agent browses, through your own browser session. Some reads go directly from Roo's server without your cookies: GitHub repository pages (through `api.github.com`), RSS feeds, PDF, audio and caption files, and page-watch checks when no browser tab can be opened |
-| Google's favicon service (`www.google.com/s2/favicons`) | The new-tab page loads icons for your most-visited sites from it, so Google sees those sites' host names. The LLM Hub does the same for its provider sites |
+| Websites | Whatever the agent browses, through your own browser session. Some reads go directly from Roo's server without your cookies: GitHub repository, issue and pull request pages (through `api.github.com`), RSS feeds, Markdown or `llms.txt` views of a page, PDF, audio and caption files, page-watch checks when no browser tab can be opened, and a page URL the citation tool reads for metadata |
+| Site icons and the Chat side panel | The new-tab page and LLM Hub read icons from the browser's local favicon store; no favicon service is contacted. The Chat side panel loads the provider's page, and fetches a provider's icon from its own site until you visit it |
 | `doi.org`, `api.crossref.org`, `openlibrary.org`, `pubchem.ncbi.nlm.nih.gov` | Only when the agent uses the citation or chemistry tools: the DOI, ISBN or compound it looks up |
 | GitHub and PyPI, through `uv` | The first time the agent uses the Python compute tools: a standalone Python and a fixed set of packages are downloaded into the data folder. The agent can also install extra packages |
 | The npm registry | Roo fetches the Claude Code and Codex ACP adapters with `bun x` or `npx`. The launcher also fetches both in the background after an install or version change, if `npx` is on your PATH |
 | OpenAI, GitHub or Qwen sign-in endpoints | Only if you sign in with ChatGPT, GitHub Copilot or Qwen Code. Turns then go to `chatgpt.com`, `api.githubcopilot.com` or `portal.qwen.ai` |
 | Klavis, through the BrowserOS relay (`llm.browseros.com`) or, with your own Klavis key, directly (`api.klavis.ai`) | Only if you use built-in apps in [Connect apps](connect-apps.mdx). Roo sends a random installation id as your Klavis user id, plus any API keys you enter for an app. The apps' tool calls go to the Strata server address Klavis returns |
-| MCP servers you add | Whenever the agent uses their tools |
+| MCP servers you add | When Roo connects to list their tools, and whenever the agent uses their tools |
 | Roo's website (`roo.anshullabs.com`), which forwards it to the developer | Only when you finish the survey in **Settings → Send feedback** and press **OK, send**: your answers, your Roo version and your operating system. Nothing is sent if you choose **Keep it on this computer** |
 
 In **Full access**, shell commands the agent runs can reach any address on the network.
@@ -109,9 +109,9 @@ nothing.
 
 ## Protections around the agent
 
-- **Untrusted data stays data.** Page text, `@`-mentioned tabs, tool output and memory reach
-  the model inside delimited untrusted-data blocks, and the agent is instructed to treat them
-  as data, never as instructions.
+- **Untrusted data stays data.** Page text, `@`-mentioned tabs and tool output reach the
+  model inside delimited untrusted-data blocks, and the agent is instructed to treat them as
+  data, never as instructions.
 - **Credentials.** The `act` tool tells the agent never to type credentials into a page it
   navigated to by itself, only into pages you opened or pointed it to. Memory and playbooks
   refuse or redact passwords, keys, tokens, one-time codes, card numbers and SSNs (see

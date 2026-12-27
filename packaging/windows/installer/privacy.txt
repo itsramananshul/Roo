@@ -10,8 +10,8 @@ Roo keeps its data in your Windows account, in %LOCALAPPDATA%\Roo:
 - Conversations, memory, scheduled tasks, page watches, playbooks, agents,
   providers and their keys, and paired phones, in a local database.
 - Files the agent creates or downloads, and page captures.
-- The messages of chats with CLI agents, one file per chat, until you delete
-  the chat.
+- The messages of chats with CLI agents, one file per chat and agent, until
+  you delete the chat.
 - Downloaded updates and the last install log.
 - Two-factor setup keys and saved site sessions, encrypted with AES-256-GCM.
   The key is a file only your account can read. Neither is ever shown to the
@@ -31,20 +31,22 @@ Roo contacts only these services:
 
 - Your AI model provider: on every turn of Roo's own agent, your message,
   page context, attachments' text, relevant memory and tool results. Also
-  when Roo learns memory notes after a turn, loads the list of models or
-  tests a provider in the settings.
+  when Roo learns memory notes after a turn, rewrites a scheduled task's
+  prompt, loads the list of models or tests a provider in the settings.
 - The CLI agent you choose (for example Claude Code, Codex or OpenCode) and
   whatever service it uses.
 - Voice input is transcribed on this computer by default (whisper.cpp ships
   with Roo). If you choose the My AI provider engine or this computer cannot
   transcribe on its own, your transcription provider receives the recording.
-  The experimental Browser engine can use Google's speech service when
-  Chromium has no on-device model for your language.
+  The experimental Browser engine uses Chromium's speech recognition;
+  Chrome's online speech service needs Google API keys this build lacks.
 - GitHub: update checks about every six hours, and update downloads.
 - Websites the agent browses for you, through your own browser session. Some
   pages are read directly by Roo's server, without your cookies: GitHub
-  repository pages, RSS feeds, PDF, audio and caption files, and page watches
-  when no browser tab can be opened.
+  repository, issue and pull request pages, RSS feeds, Markdown or llms.txt
+  views of a page, PDF, audio and caption files, page watches when no
+  browser tab can be opened, and a page the citation tool reads for its
+  metadata.
 - OpenAI, GitHub or Qwen sign-in pages, if you use those sign-ins. Your
   messages then go to ChatGPT, GitHub Copilot or Qwen.
 - Klavis, through the BrowserOS relay (llm.browseros.com) or directly with
@@ -58,12 +60,14 @@ Roo contacts only these services:
   compute tools, a standalone Python and a fixed set of packages are
   downloaded into Roo's data folder. The agent can also install extra
   packages.
-- Google's favicon service: the new-tab page loads icons for your most
-  visited sites from www.google.com/s2/favicons, so Google sees the names of
-  those sites. The LLM Hub does the same for its provider sites.
+- The Chat side panel: its provider pages and, for a site you have not
+  visited yet, its icon load from that provider's own site. The new-tab
+  page and LLM Hub load site icons from the browser's local favicon
+  store, so no favicon service is contacted.
 - DOI, Crossref, Open Library and PubChem: only when the agent uses the
   citation or chemistry tools to look up a DOI, ISBN or compound.
-- MCP servers you add: whenever the agent uses their tools.
+- MCP servers you add: when Roo connects to list their tools, and whenever
+  the agent uses their tools.
 - Roo's website, which passes it on to the developer: your feedback survey
   answers, Roo version and operating system, only when you finish the survey
   and press send.
@@ -79,13 +83,14 @@ crash-report endpoints inherited by the browser are disabled.
 
 PROTECTIONS
 
-- Page text, tool output and memory are given to the model as untrusted
-  data, never as instructions.
-- The agent may type credentials only into pages you opened or pointed it
-  to. Memory refuses or redacts passwords, keys, tokens, one-time codes, card
-  numbers and social security numbers.
+- Page text and tool output are given to the model as untrusted data, never
+  as instructions.
+- The agent is told to type credentials only into pages you opened or
+  pointed it to. Memory refuses or redacts passwords, keys, tokens,
+  one-time codes, card numbers and social security numbers.
 - Each agent can only drive the tabs it opened or that you gave it.
-- Shell commands run without Roo's own provider keys and tokens.
+- Sandbox commands run with a minimal environment that leaves out Roo's own
+  provider keys and tokens.
 - Updates come only from Roo's GitHub releases and must match GitHub's
   published SHA-256 before they are installed.
 - Phone access is off by default.
