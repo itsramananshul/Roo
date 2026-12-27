@@ -82,7 +82,7 @@ export function StarterPromptEditor({
         void save()
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') {
+        if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
           event.preventDefault()
           event.stopPropagation()
           if (!isSaving) onCancel()
