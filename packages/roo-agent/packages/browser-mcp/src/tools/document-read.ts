@@ -37,7 +37,14 @@ export interface LoadedDocument {
   lines: string[]
 }
 
-const cache = new Map<string, Promise<LoadedDocument>>()
+interface SharedLoad {
+  promise: Promise<LoadedDocument>
+  controller: AbortController
+  waiters: number
+  settled: boolean
+}
+
+const cache = new Map<string, SharedLoad>()
 
 /** Resolves a path under the read policy and extracts it, reusing a cached extraction when the file is unchanged. */
 export async function loadDocument(
@@ -53,54 +60,99 @@ export async function loadDocument(
     )
   }
   const key = `${file.path}\0${file.size}\0${file.mtimeMs}`
-  let loading = cache.get(key)
-  if (loading) {
+  let entry = cache.get(key)
+  if (entry) {
     // Refresh recency for the LRU.
     cache.delete(key)
-    cache.set(key, loading)
+    cache.set(key, entry)
   } else {
-    const shared = (async () => {
+    const controller = new AbortController()
+    const promise = (async () => {
       const bytes = new Uint8Array(await readDocumentFile(file.path))
-      const document = await extractDocument({
-        bytes,
-        name: basename(file.path),
-        sourcePath: file.path,
-      })
+      const document = await extractDocument(
+        {
+          bytes,
+          name: basename(file.path),
+          sourcePath: file.path,
+        },
+        { signal: controller.signal },
+      )
       return {
         file,
         document,
         lines: splitLines(withLineBreaks(document.text)),
       }
     })()
-    loading = shared
+    const shared: SharedLoad = {
+      promise,
+      controller,
+      waiters: 0,
+      settled: false,
+    }
+    entry = shared
     cache.set(key, shared)
-    // A failed extraction must not be served from the cache.
-    shared.catch(() => {
-      if (cache.get(key) === shared) cache.delete(key)
-    })
+    // A failed or cancelled extraction must not be served from the cache.
+    promise.then(
+      () => {
+        shared.settled = true
+      },
+      () => {
+        shared.settled = true
+        if (cache.get(key) === shared) cache.delete(key)
+      },
+    )
     while (cache.size > CACHE_ENTRIES) {
       const oldest = cache.keys().next().value
       if (oldest === undefined) break
       cache.delete(oldest)
     }
   }
-  return await waitForCaller(loading, signal)
+  return await waitForCaller(key, entry, signal)
 }
 
-/** Lets one caller stop waiting without cancelling work shared by other callers. */
-function waitForCaller<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return work
-  if (signal.aborted) return Promise.reject(signal.reason)
-  return new Promise<T>((resolve, reject) => {
-    const abort = () => reject(signal.reason)
+/**
+ * Lets one caller stop waiting without cancelling work shared by other callers;
+ * once the last waiter stops, the shared extraction stops too.
+ */
+function waitForCaller(
+  key: string,
+  entry: SharedLoad,
+  signal?: AbortSignal,
+): Promise<LoadedDocument> {
+  if (signal?.aborted) return Promise.reject(signal.reason)
+  entry.waiters++
+  const leave = (aborted: boolean) => {
+    entry.waiters--
+    if (aborted && entry.waiters === 0 && !entry.settled) {
+      if (cache.get(key) === entry) cache.delete(key)
+      entry.controller.abort()
+    }
+  }
+  if (!signal) {
+    return entry.promise.finally(() => leave(false))
+  }
+  return new Promise<LoadedDocument>((resolve, reject) => {
+    let finished = false
+    const abort = () => {
+      if (finished) return
+      finished = true
+      leave(true)
+      reject(signal.reason)
+    }
     signal.addEventListener('abort', abort, { once: true })
-    work.then(
+    entry.promise.then(
       (value) => {
+        if (finished) return
+        finished = true
         signal.removeEventListener('abort', abort)
+        leave(false)
         resolve(value)
       },
       (error) => {
+        if (finished) return
+        finished = true
         signal.removeEventListener('abort', abort)
+        leave(false)
         reject(error)
       },
     )
