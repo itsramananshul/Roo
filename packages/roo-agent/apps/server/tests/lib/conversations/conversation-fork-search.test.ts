@@ -351,6 +351,20 @@ describe('DbConversationStore fork', () => {
     }
   })
 
+  test('searches the last words of a long question', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', 'Reservation at Zephyrine')],
+      targetType: 'browseros',
+    })
+    const hits = await store.search(
+      'what was the name of that small restaurant called zephyrine',
+      30,
+    )
+    expect(hits.map((hit) => hit.messageId)).toEqual(['u1'])
+  })
+
   test('search skips a damaged chat and still finds the others', async () => {
     const { store, db } = createStoreWithDb(tempDirs)
     for (const id of [SOURCE_ID, OTHER_ID]) {
@@ -517,6 +531,11 @@ describe('conversation search scoring', () => {
       'world',
     ])
     expect(tokenizeSearchQuery('x')).toEqual(['x'])
+    expect(
+      tokenizeSearchQuery(
+        'what was the name of that small restaurant called zephyrine',
+      ),
+    ).toContain('zephyrine')
   })
 
   test('extracts only text parts', () => {
