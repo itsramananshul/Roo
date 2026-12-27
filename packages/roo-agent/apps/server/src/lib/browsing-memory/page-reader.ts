@@ -151,6 +151,29 @@ function asProbe(value: unknown): PageProbe | null {
   }
 }
 
+/** A tab blocked by an open dialog never answers, so do not wait a minute. */
+const PAGE_EVALUATE_TIMEOUT_MS = 5_000
+
+type TimedResult = { timedOut: true } | { timedOut: false; value: unknown }
+
+async function evaluateWithTimeout(
+  evaluate: Evaluate,
+  expression: string,
+  timeoutMs: number,
+): Promise<TimedResult> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race<TimedResult>([
+      evaluate(expression).then((value) => ({ timedOut: false, value })),
+      new Promise<TimedResult>((resolve) => {
+        timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 /**
  * The two-step read over any evaluate function. Exported so the decision
  * logic (navigated away, sensitive, main root) is testable with a fake page.
@@ -158,26 +181,37 @@ function asProbe(value: unknown): PageProbe | null {
 export async function readWithEvaluate(
   evaluate: Evaluate,
   expectedUrl: string,
+  timeoutMs = PAGE_EVALUATE_TIMEOUT_MS,
 ): Promise<TabReadResult> {
-  const probe = asProbe(await evaluate(PAGE_PROBE_EXPRESSION))
+  const probeResult = await evaluateWithTimeout(
+    evaluate,
+    PAGE_PROBE_EXPRESSION,
+    timeoutMs,
+  )
+  if (probeResult.timedOut) return { kind: 'unavailable' }
+  const probe = asProbe(probeResult.value)
   if (!probe) return { kind: 'unavailable' }
   if (withoutHash(probe.url) !== withoutHash(expectedUrl)) {
     return { kind: 'navigated-away' }
   }
   if (probe.hasPassword) return { kind: 'sensitive', reason: 'password-field' }
   if (probe.hasPayment) return { kind: 'sensitive', reason: 'payment-form' }
-  const markdown = await evaluate(
+  const markdownResult = await evaluateWithTimeout(
+    evaluate,
     buildContentMarkdownExpression({
       selector: probe.mainSelector ?? undefined,
       includeLinks: false,
       includeImages: false,
     }),
+    timeoutMs,
   )
+  if (markdownResult.timedOut) return { kind: 'unavailable' }
   return {
     kind: 'read',
     url: probe.url,
     title: probe.title,
-    markdown: typeof markdown === 'string' ? markdown : '',
+    markdown:
+      typeof markdownResult.value === 'string' ? markdownResult.value : '',
   }
 }
 
