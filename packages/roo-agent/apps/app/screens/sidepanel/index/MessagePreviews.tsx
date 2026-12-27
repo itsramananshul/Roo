@@ -124,7 +124,7 @@ const PreviewItem: FC<{ target: PreviewTarget; baseUrl?: string }> = ({
           src={src}
           name={target.name}
           download={download}
-          local={target.source.type === 'path'}
+          local={false}
         />
       )
     case 'csv':
