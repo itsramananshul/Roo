@@ -157,6 +157,23 @@ describe('clipToolOutput', () => {
     expect(clipped.content[2].text).toContain('Output clipped')
   })
 
+  it('clips a workspace or sandbox result that carries text directly', () => {
+    const result = {
+      text: 'x'.repeat(200),
+      isError: false,
+    }
+    const clipped = clipToolOutput(result, 100) as {
+      text: string
+      isError: boolean
+    }
+    expect(clipped.isError).toBe(false)
+    expect(clipped.text.length).toBeLessThan(300)
+    expect(clipped.text.startsWith('x'.repeat(100))).toBe(true)
+    expect(clipped.text).toContain('Output clipped')
+    const short = { text: 'ok', isError: true }
+    expect(clipToolOutput(short, 100)).toBe(short)
+  })
+
   it('drops large structured output that repeats the text', () => {
     const clipped = clipToolOutput(
       {
