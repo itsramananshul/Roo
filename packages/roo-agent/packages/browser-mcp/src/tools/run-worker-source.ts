@@ -158,11 +158,17 @@ function jsonSafe(value, stack) {
   const inner = stack.concat([value])
   if (value instanceof Date) return value.getTime() === value.getTime() ? value.toISOString() : String(value)
   if (value instanceof RegExp) return String(value)
+  if (typeof value.toJSON === 'function') {
+    try {
+      const json = value.toJSON()
+      if (json !== value) return jsonSafe(json, inner)
+    } catch {}
+  }
   if (value instanceof Map) {
     const entries = [...value.entries()]
     if (entries.every(([key]) => typeof key === 'string')) {
       const out = {}
-      for (const [key, item] of entries) out[key] = jsonSafe(item, inner)
+      for (const [key, item] of entries) Object.defineProperty(out, key, { value: jsonSafe(item, inner), enumerable: true, writable: true, configurable: true })
       return out
     }
     return entries.map(([key, item]) => [jsonSafe(key, inner), jsonSafe(item, inner)])
@@ -170,7 +176,7 @@ function jsonSafe(value, stack) {
   if (value instanceof Set) return [...value].map((item) => jsonSafe(item, inner))
   if (Array.isArray(value)) return value.map((item) => jsonSafe(item, inner))
   const out = {}
-  for (const [key, item] of Object.entries(value)) out[key] = jsonSafe(item, inner)
+  for (const [key, item] of Object.entries(value)) Object.defineProperty(out, key, { value: jsonSafe(item, inner), enumerable: true, writable: true, configurable: true })
   return out
 }
 

@@ -373,3 +373,30 @@ return browser.who()`,
     expect(textOf(result)).toContain('return: "chat 1"')
   })
 })
+
+it('keeps toJSON values and __proto__ keys in run results', async () => {
+  const url = await executeTool(
+    run,
+    { code: "return new URL('https://example.com/a')" },
+    { session },
+  )
+  expect(textOf(url)).toContain('https://example.com/a')
+  expect(String((url.structuredContent as { value?: string }).value)).toContain(
+    'https://example.com/a',
+  )
+  const buffer = await executeTool(
+    run,
+    { code: "return Buffer.from('hi')" },
+    { session },
+  )
+  expect(textOf(buffer)).toContain('"type": "Buffer"')
+  const proto = await executeTool(
+    run,
+    { code: 'return JSON.parse(\'{"__proto__":{"x":1}}\')' },
+    { session },
+  )
+  expect(textOf(proto)).toContain('"__proto__"')
+  expect(
+    String((proto.structuredContent as { value?: string }).value),
+  ).toContain('"__proto__"')
+})

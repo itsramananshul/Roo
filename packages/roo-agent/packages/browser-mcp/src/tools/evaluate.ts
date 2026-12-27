@@ -221,21 +221,24 @@ function watchSyncBlock(
   let done = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let probing = false
-  let sentAt = 0
+  let lastTerminate = 0
+  const startedAt = Date.now()
   const every = Math.max(10, Math.min(100, Math.floor(timeoutMs / 4)))
   const tick = () => {
     if (done) return
     const now = Date.now()
-    if (probing && now - sentAt >= timeoutMs) {
-      done = true
-      void Promise.try(() => runtime.terminateExecution?.()).catch(
-        () => undefined,
-      )
+    if (probing && now - startedAt >= timeoutMs) {
+      if (now - lastTerminate >= Math.max(every, 50)) {
+        lastTerminate = now
+        void Promise.try(() => runtime.terminateExecution?.()).catch(
+          () => undefined,
+        )
+      }
+      timer = setTimeout(tick, every)
       return
     }
     if (!probing) {
       probing = true
-      sentAt = now
       Promise.try(() =>
         runtime.evaluate({ expression: '0', returnByValue: true }),
       ).then(
@@ -417,13 +420,13 @@ const RUN_STOPPABLE = `async (key, script) => {
     if (value instanceof Date) return value.toISOString();
     if (value instanceof Map) {
       const entries = [...value.entries()];
-      if (entries.every(([k]) => typeof k === 'string')) { const out = {}; for (const [k, v] of entries) out[k] = plain(v, [...path, value]); return out; }
+      if (entries.every(([k]) => typeof k === 'string')) { const out = {}; for (const [k, v] of entries) Object.defineProperty(out, k, { value: plain(v, [...path, value]), enumerable: true, writable: true, configurable: true }); return out; }
       return entries.map(([k, v]) => [plain(k, [...path, value]), plain(v, [...path, value])]);
     }
     if (value instanceof Set) return [...value].map((item) => plain(item, [...path, value]));
     if (Array.isArray(value)) return value.map((item) => plain(item, [...path, value]));
     const out = {};
-    for (const key of Object.keys(value)) out[key] = plain(value[key], [...path, value]);
+    for (const key of Object.keys(value)) Object.defineProperty(out, key, { value: plain(value[key], [...path, value]), enumerable: true, writable: true, configurable: true });
     return out;
   };
   try { Object.defineProperty(globalThis, key, { value: stop, configurable: true }) } catch {}
