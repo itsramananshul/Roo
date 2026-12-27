@@ -42,7 +42,7 @@ const BULLET = /^(\s*)[-*+]\s+(.*)$/
 const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
 /** Far enough in to belong to the list item above it. */
 const INDENTED = /^(?: ?\t|\s{2})/
-const FENCE = /^\s*(```|~~~)/
+const FENCE = /^\s*(`{3,}|~{3,})(.*)$/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
 const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
 
@@ -113,9 +113,15 @@ type BlockReader = (
 const readFence: BlockReader = (lines, index) => {
   const fence = lines[index].match(FENCE)
   if (!fence) return undefined
+  // A backtick fence's info string cannot hold a backtick: ```code``` is an
+  // inline code span in a paragraph, not an opening fence.
+  if (fence[1]?.startsWith('`') && fence[2]?.includes('`')) return undefined
   let next = index + 1
   const body: string[] = []
-  while (next < lines.length && !lines[next].trim().startsWith(fence[1])) {
+  while (
+    next < lines.length &&
+    !lines[next].trim().startsWith(fence[1] ?? '')
+  ) {
     body.push(lines[next])
     next++
   }
@@ -310,6 +316,7 @@ const INLINE = new RegExp(
     String.raw`${UNDERSCORE_OPENS}__(?=_?[^\s_])(?<boldLine>.+?)(?<!\s)__${UNDERSCORE_CLOSES}`,
     String.raw`(?<!\*)${NOT_TIMES}\*(?![\s*])(?<italicStar>.+?)(?<=[^\s*]|[^*]\*\*)${NOT_TIMES}\*(?!\*)`,
     String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
+    String.raw`(?<!\x60)(?<ticks>\x60{2,})(?!\x60)(?<multiCode>[\s\S]*?)(?<!\x60)\k<ticks>(?!\x60)`,
     String.raw`\x60(?<code>[^\x60]+)\x60`,
     String.raw`\[(?<label>[^\]]+)\]\((?<link>[^)\s]+)(?:\s+"[^"]*")?\)`,
   ].join('|'),
@@ -321,8 +328,16 @@ export function parseInline(text: string): InlineRun[] {
   const runs: InlineRun[] = []
   let last = 0
   for (const match of text.matchAll(INLINE)) {
-    const { boldStar, boldLine, italicStar, italicLine, code, label, link } =
-      match.groups ?? {}
+    const {
+      boldStar,
+      boldLine,
+      italicStar,
+      italicLine,
+      multiCode,
+      code,
+      label,
+      link,
+    } = match.groups ?? {}
     const bold = boldStar ?? boldLine
     const italic = italicStar ?? italicLine
     let found: InlineRun[]
@@ -330,6 +345,12 @@ export function parseInline(text: string): InlineRun[] {
       found = parseInline(bold).map((run) => ({ ...run, bold: true }))
     } else if (italic !== undefined) {
       found = parseInline(italic).map((run) => ({ ...run, italic: true }))
+    } else if (multiCode !== undefined) {
+      let content = multiCode.replace(/\n/g, ' ')
+      if (content.startsWith(' ') && content.endsWith(' ') && content.trim()) {
+        content = content.slice(1, -1)
+      }
+      found = [{ text: content, code: true }]
     } else if (code !== undefined) {
       found = [{ text: code, code: true }]
     } else if (label !== undefined) {
