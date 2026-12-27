@@ -67,6 +67,7 @@ export const RemotePage = () => {
               </p>
             </div>
             <Switch
+              aria-label="Allow paired phones"
               checked={enabled}
               disabled={isLoading || !status || setEnabled.isPending}
               onCheckedChange={(next) => setEnabled.mutate(next)}
