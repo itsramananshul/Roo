@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { createProviderModelRoutes } from '../../../src/api/routes/provider-models'
+import { logger } from '../../../src/lib/logger'
 import { fetchProviderModelIds } from '../../../src/lib/providers/provider-models'
 
 /** Refreshes one saved provider against the list its service publishes. */
@@ -107,5 +108,40 @@ describe('a saved model the provider lists under another spelling', () => {
     ).toBe(false)
     expect(await isListed('openai', 'gpt-x', ['gpt-x-20250101'])).toBe(false)
     expect(await isListed('openai', 'gpt-x', ['gpt-x'])).toBe(true)
+  })
+
+  it('redacts a key repeated in a failed refresh log', async () => {
+    const secret = `sk-${'f'.repeat(32)}`
+    const row = {
+      id: 'p1',
+      name: 'Provider',
+      type: 'openai-compatible',
+      modelId: 'm',
+      baseUrl: 'http://localhost:9999/v1',
+      apiKey: null,
+      headers: null,
+    }
+    const routes = createProviderModelRoutes({
+      store: {
+        listLlm: async () => [row] as never,
+        getWithCredentials: async () => row as never,
+      },
+      fetchModels: async () => {
+        throw new Error(`Provider refused key ${secret}`)
+      },
+    })
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {})
+    try {
+      const response = await routes.request('/refresh', { method: 'POST' })
+      const { providers } = (await response.json()) as {
+        providers: { status: string }[]
+      }
+      expect(providers[0]?.status).toBe('failed')
+      const logged = JSON.stringify(warn.mock.calls)
+      expect(logged).toContain('[REDACTED]')
+      expect(logged).not.toContain('ffffffffff')
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

@@ -569,7 +569,11 @@ export class AiSdkAgent {
         stopWhen: [isLoopFinished()],
         prepareStep,
         ...buildAgentReasoningConfig(config.resolvedConfig),
-      })
+        // The AI SDK otherwise dumps the full provider error (response body
+        // included) with console.error. The chat stream's onError logs a
+        // redacted version and sends the classified error to the panel.
+        onError: () => undefined,
+      } as unknown as ConstructorParameters<typeof ToolLoopAgent>[0])
 
       logger.info('Agent session created (v2)', {
         conversationId: config.resolvedConfig.conversationId,

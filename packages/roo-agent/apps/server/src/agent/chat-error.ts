@@ -83,6 +83,11 @@ function redact(text: string): string {
   )
 }
 
+/** Scrubs key-shaped secrets and sensitive JSON values out of provider text. */
+export function redactSecrets(text: string): string {
+  return redact(text)
+}
+
 function toDetails(text: string | undefined): string | undefined {
   if (!text) return undefined
   const redacted = redact(text).trim()
@@ -391,7 +396,7 @@ export function streamErrorLog(error: unknown): Record<string, unknown> {
     StreamProviderError.isInstance(error) ||
     RetryError.isInstance(error)
   ) {
-    return { errorName, message: error.message }
+    return { errorName, message: redactSecrets(error.message) }
   }
   const toolName =
     error !== null &&

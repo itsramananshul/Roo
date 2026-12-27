@@ -6,6 +6,7 @@
 
 import type { TranscriptionModelV4 } from '@ai-sdk/provider'
 import { Hono } from 'hono'
+import { redactSecrets } from '../../agent/chat-error'
 import { logger } from '../../lib/logger'
 import { dbProviderStore } from '../../lib/providers/provider-store'
 import {
@@ -188,7 +189,9 @@ export function createTranscribeRoutes(deps: TranscribeRouteDeps = {}) {
           model: target.model,
         })
       } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
+        const message = redactSecrets(
+          error instanceof Error ? error.message : String(error),
+        )
         // Never log the request: it holds the user's voice. The provider's
         // error text is what tells them what is wrong (bad key, wrong model).
         logger.warn('Transcription failed', {

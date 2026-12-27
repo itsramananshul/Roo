@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { createTranscribeRoutes } from '../../../src/api/routes/transcribe'
 import type { ProviderRow } from '../../../src/lib/db/schema'
+import { logger } from '../../../src/lib/logger'
 import {
   isoLanguage,
   MAX_TRANSCRIPTION_AUDIO_BYTES,
@@ -355,5 +356,20 @@ describe('/transcribe with a provider that only takes or sends plain JSON', () =
     )
     expect(status).toBe(502)
     expect(JSON.stringify(body)).toContain('bad key')
+  })
+
+  it('keeps a key repeated in a failed transcription out of the log', async () => {
+    const secret = `sk-${'g'.repeat(32)}`
+    const { routes } = app([row()], `bad key ${secret}`)
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {})
+    try {
+      const res = await routes.request('/', form())
+      expect(res.status).toBe(502)
+      const logged = JSON.stringify(warn.mock.calls)
+      expect(logged).toContain('[REDACTED]')
+      expect(logged).not.toContain('gggggggggg')
+    } finally {
+      warn.mockRestore()
+    }
   })
 })

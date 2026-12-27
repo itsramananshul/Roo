@@ -334,4 +334,17 @@ describe('streamErrorLog', () => {
     expect(logged).toEqual({ errorName: 'TypeError' })
     expect(JSON.stringify(logged)).not.toContain('FAKE-PASSWORD-hunter2')
   })
+
+  it('redacts a key repeated in a provider error', () => {
+    const secret = `sk-${'d'.repeat(40)}`
+    const logged = streamErrorLog(
+      apiCallError({
+        message: `Incorrect API key provided: ${secret}`,
+        statusCode: 401,
+      }),
+    )
+
+    expect(JSON.stringify(logged)).toContain('[REDACTED]')
+    expect(JSON.stringify(logged)).not.toContain('dddddddddd')
+  })
 })
