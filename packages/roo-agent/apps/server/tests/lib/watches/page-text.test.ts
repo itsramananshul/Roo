@@ -384,6 +384,42 @@ describe('readPageText in the browser', () => {
     expect(normalizeText(partResult.text)).toBe('Price 99')
   })
 
+  it('reads text inside a same-origin frame, with and without a selector', async () => {
+    const framedDocument = (price: string) => {
+      const priceEl = {
+        innerText: `Price ${price}`,
+        textContent: `Price ${price}`,
+        querySelectorAll: () => [],
+      }
+      const frameDoc = {
+        body: { innerText: `Price ${price}` },
+        querySelectorAll: (selector: string) =>
+          selector === '#price' ? [priceEl] : [],
+      }
+      const frame = { contentDocument: frameDoc }
+      return {
+        body: { innerText: '' },
+        querySelectorAll: (selector: string) => {
+          if (selector === 'iframe, frame') return [frame]
+          return []
+        },
+      }
+    }
+    for (const selector of [undefined, '#price']) {
+      const { session } = browserShowing('https://example.com/', '', 200, {
+        document: framedDocument('10'),
+        fetch: (async () => new Response('not pdf')) as unknown as typeof fetch,
+      })
+      const result = await readPageText({
+        url: 'https://example.com',
+        selector,
+        browserSession: session,
+        sleep,
+      })
+      expect(normalizeText(result.text)).toBe('Price 10')
+    }
+  })
+
   it('closes a message box on the page so its text can be read', async () => {
     let dialog: { type: string } | undefined = { type: 'alert' }
     const listeners = new Set<(dialog: { type: string }) => void>()
