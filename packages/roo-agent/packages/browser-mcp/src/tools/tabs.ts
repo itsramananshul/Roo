@@ -183,13 +183,17 @@ async function closePages(ctx: ToolContext, ids: number[]) {
   const closed: number[] = []
   const refused: string[] = []
   for (const pageId of ids) {
+    const refreshed = ctx.session.pages.refresh
+      ? await ctx.session.pages.refresh(pageId).catch(() => undefined)
+      : undefined
     const info =
+      refreshed ??
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
     if (ctx.caller && info && typeof info.tabId === 'number') {
       const approved =
         !ownership.heldByOther(info.tabId, ctx.caller) &&
-        ownership.takeCloseGrant(info.tabId, ctx.caller)
+        ownership.takeCloseGrant(info.tabId, ctx.caller, info.url)
       if (!approved) {
         const refusal = await checkTabDrive(ctx.session, ctx.caller, pageId)
         if (refusal) {

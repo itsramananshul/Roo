@@ -184,7 +184,10 @@ export function refuseClosingUserTabs(
 ): string | null {
   claimOwnPopups(session, caller)
   const ownership = tabOwnershipOf(session)
-  const kept = tabIds.filter((tabId) => !ownership.mayClose(tabId, caller))
+  const pageByTab = new Map(pages.map((page) => [page.tabId, page]))
+  const kept = tabIds.filter(
+    (tabId) => !ownership.mayClose(tabId, caller, pageByTab.get(tabId)?.url),
+  )
   const keptPages = pages.filter((page) => kept.includes(page.tabId))
   const hidden = kept.length - keptPages.length + unlisted
   const own = 'Otherwise close only your own pages with tabs action="close".'
@@ -194,7 +197,9 @@ export function refuseClosingUserTabs(
   if (keptPages.length > 0) {
     return `${what} holds the user's own page(s) ${keptPages.map((page) => page.pageId).join(', ')}. ${CLOSE_APPROVAL_HINT} it again. ${own}`
   }
-  for (const tabId of tabIds) ownership.takeCloseGrant(tabId, caller)
+  for (const tabId of tabIds) {
+    ownership.takeCloseGrant(tabId, caller, pageByTab.get(tabId)?.url)
+  }
   return null
 }
 

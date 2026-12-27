@@ -196,6 +196,9 @@ export class BrowserMcpModule {
       }
     })
     deps.conversationRuns.onRunEnded?.((conversationId, tabIds) => {
+      tabOwnershipOf(deps.browserSession).clearCloseGrants(
+        conversationOwnerId(conversationId),
+      )
       void this.releaseTabs(conversationId, tabIds)
     })
   }
