@@ -414,7 +414,7 @@ async function deleteAll(): Promise<number> {
   return result.length
 }
 
-async function purgeExpired(now = Date.now()): Promise<number> {
+export async function purgeExpired(now = Date.now()): Promise<number> {
   const settings = await getSettings()
   const cutoff = retentionCutoff(settings.retentionDays, now)
   const result = await getDb()

@@ -364,6 +364,17 @@ describe('BrowsingMemoryCapturer', () => {
     expect(reader.reads).toBe(0)
   })
 
+  it('purges expired pages even while browsing memory is off', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: false, retentionDays: 90 })
+    await page('https://old.example/', 'Old', 'words', NOW - 200 * DAY)
+    const { instance } = capturer(fakeReader(article))
+    expect(
+      await instance.submit({ tabId: 1, url: 'https://example.com/a' }),
+    ).toEqual({ status: 'skipped', reason: 'disabled' })
+    expect(await store.countPages()).toBe(0)
+  })
+
   it('indexes a page after it settles, then only bumps the visit on a quick reload', async () => {
     useTempDb()
     await store.updateSettings({ enabled: true })
