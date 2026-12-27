@@ -159,6 +159,94 @@ describe('OAuth client setup', () => {
     },
   )
 
+  it('uses the saved token when the renewal gets no answer', async () => {
+    const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+    manager.storeTokens('qwen-code', {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 200,
+    })
+    let timeout: (() => void) | undefined
+    const fetchSpy = spyOn(globalThis, 'fetch').mockReturnValue(
+      new Promise<Response>(() => {}) as never,
+    )
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+    ) => {
+      timeout = callback
+      return 1
+    }) as never)
+    try {
+      const renewal = manager.refreshIfExpired('qwen-code')
+      await Promise.resolve()
+      if (!timeout) throw new Error('the renewal has no time limit')
+      const signal = fetchSpy.mock.calls[0]?.[1]?.signal
+      expect(signal).toBeInstanceOf(AbortSignal)
+      timeout()
+      const tokens = await Promise.race([
+        renewal,
+        Bun.sleep(500).then(() => null),
+      ])
+      expect(tokens?.accessToken).toBe('access-token')
+      expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+    } finally {
+      timerSpy.mockRestore()
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('uses the saved token when the renewal request fails while it is valid', async () => {
+    const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+    manager.storeTokens('qwen-code', {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 200,
+    })
+    const fetchSpy = spyOn(globalThis, 'fetch').mockRejectedValue(
+      new TypeError('network down'),
+    )
+    try {
+      const tokens = await manager.refreshIfExpired('qwen-code')
+      expect(tokens?.accessToken).toBe('access-token')
+      expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+    } finally {
+      fetchSpy.mockRestore()
+    }
+  })
+
+  it('stops waiting for a silent renewal once the token has expired', async () => {
+    const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+    manager.storeTokens('qwen-code', {
+      accessToken: 'access-token',
+      refreshToken: 'refresh-token',
+      expiresIn: 200,
+    })
+    const later = Date.now() + 200_000
+    const nowSpy = spyOn(Date, 'now').mockReturnValue(later)
+    let timeout: (() => void) | undefined
+    const fetchSpy = spyOn(globalThis, 'fetch').mockReturnValue(
+      new Promise<Response>(() => {}) as never,
+    )
+    const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: () => void,
+    ) => {
+      timeout = callback
+      return 1
+    }) as never)
+    try {
+      const renewal = manager.refreshIfExpired('qwen-code')
+      await Promise.resolve()
+      if (!timeout) throw new Error('the renewal has no time limit')
+      timeout()
+      await expect(renewal).rejects.toThrow('could not renew')
+      expect(manager.getStatus('qwen-code').authenticated).toBe(true)
+    } finally {
+      timerSpy.mockRestore()
+      fetchSpy.mockRestore()
+      nowSpy.mockRestore()
+    }
+  })
+
   describe('when the sign-in changes while an old one is being renewed', () => {
     const refused = () =>
       Response.json({ error: 'invalid_grant' }, { status: 400 })
