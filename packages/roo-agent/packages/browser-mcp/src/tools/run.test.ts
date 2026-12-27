@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
 import { run } from './run'
@@ -8,6 +11,25 @@ const session = {} as unknown as BrowserSession
 
 function textOf(result: { content?: Array<{ type: string; text?: string }> }) {
   return (result.content ?? []).map((part) => part.text ?? '').join('\n')
+}
+
+async function withRooDir<T>(run: () => Promise<T>): Promise<T> {
+  const previous = process.env.ROO_DIR
+  const rooDir = mkdtempSync(join(tmpdir(), 'run-test-'))
+  process.env.ROO_DIR = rooDir
+  try {
+    return await run()
+  } finally {
+    if (previous === undefined) delete process.env.ROO_DIR
+    else process.env.ROO_DIR = previous
+    rmSync(rooDir, { recursive: true, force: true })
+  }
+}
+
+const savedPath = (text: string) => {
+  const path = /saved to: ([^\n]+)/.exec(text)?.[1]
+  if (!path) throw new Error('no saved path')
+  return path
 }
 
 describe('run', () => {
@@ -39,6 +61,48 @@ describe('run', () => {
     const result = await executeTool(run, { code: 'return 1 + 1' }, { session })
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('return: 2')
+  })
+})
+
+describe('run limits the size of its result', () => {
+  it('cuts a huge return value and saves it to a file', async () => {
+    await withRooDir(async () => {
+      const result = await executeTool(
+        run,
+        { code: "return 'x'.repeat(20000)" },
+        { session },
+      )
+      expect(result.isError).toBeFalsy()
+      const text = textOf(result)
+      expect(text.length).toBeLessThan(7_000)
+      expect(readFileSync(savedPath(text), 'utf8')).toContain('x'.repeat(1_000))
+      const structured = result.structuredContent as { value?: string }
+      expect(String(structured.value).length).toBeLessThan(7_000)
+    })
+  })
+
+  it('cuts huge logs and error text in the text and structured copy', async () => {
+    await withRooDir(async () => {
+      const result = await executeTool(
+        run,
+        {
+          code: "console.log('y'.repeat(20000)); throw new Error('z'.repeat(20000))",
+        },
+        { session },
+      )
+      expect(result.isError).toBe(true)
+      const text = textOf(result)
+      expect(text.length).toBeLessThan(8_000)
+      const full = readFileSync(savedPath(text), 'utf8')
+      expect(full).toContain('y'.repeat(1_000))
+      expect(full).toContain('z'.repeat(1_000))
+      const structured = result.structuredContent as {
+        logs: string[]
+        error?: string
+      }
+      expect(structured.logs.join('').length).toBeLessThan(7_000)
+      expect(String(structured.error).length).toBeLessThan(7_000)
+    })
   })
 })
 

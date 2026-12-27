@@ -70,6 +70,7 @@ export const evaluate = defineTool({
       )
     }
     const timeout = agentTimeout(args.timeout)
+    const inlineLimit = resolveInlineLimit(args.maxChars)
     const script = wrapScript(args.code)
     const startedAt = performance.now()
     // Stop must reach a script that is still running: the call's abort alone
@@ -133,9 +134,7 @@ export const evaluate = defineTool({
       }
       // The page can choose the error's text, so it is as untrusted as a result.
       const detail = exceptionDetail(result.exceptionDetails)
-      return errorResult(
-        `evaluate: the script failed.\n${wrapUntrusted(detail, origin)}`,
-      )
+      return await scriptFailed(detail, origin, inlineLimit)
     }
 
     // null is a value of its own ("nothing found"), not a missing one.
@@ -144,7 +143,6 @@ export const evaluate = defineTool({
         ? result.result?.description
         : result.result.value
     const text = value === undefined ? 'undefined' : safeStringify(value)
-    const inlineLimit = resolveInlineLimit(args.maxChars)
     if (text.length > inlineLimit) {
       const excerpt = text.slice(0, inlineLimit)
       const wrappedText = wrapUntrusted(text, origin)
@@ -199,6 +197,43 @@ export const evaluate = defineTool({
  * about why, so it is only read as the timeout once that much time has passed;
  * an early internal error is a different failure and is passed through.
  */
+/** A failed script's reason, kept inline and spilled to a file when it is huge. */
+async function scriptFailed(
+  detail: string,
+  origin: string,
+  inlineLimit: number,
+) {
+  if (detail.length <= inlineLimit) {
+    return errorResult(
+      `evaluate: the script failed.\n${wrapUntrusted(detail, origin)}`,
+    )
+  }
+  const excerpt = detail.slice(0, inlineLimit)
+  try {
+    const path = await writeTempToolOutputFile({
+      toolName: 'evaluate',
+      extension: 'txt',
+      content: wrapUntrusted(detail, origin),
+    })
+    return errorResult(
+      [
+        'evaluate: the script failed.',
+        wrapUntrusted(excerpt, origin),
+        `Error text truncated at ${inlineLimit} chars. Full error (${detail.length} chars) saved to: ${path}`,
+      ].join('\n\n'),
+    )
+  } catch (error) {
+    const saveError = error instanceof Error ? error.message : String(error)
+    return errorResult(
+      [
+        'evaluate: the script failed.',
+        wrapUntrusted(excerpt, origin),
+        `Error text truncated at ${inlineLimit} chars. Full error (${detail.length} chars) could not be saved to a Roo output file: ${saveError}`,
+      ].join('\n\n'),
+    )
+  }
+}
+
 /** The thrown value's own text: a string, an object's fields, or an Error's description. */
 function exceptionDetail(details: {
   text: string
