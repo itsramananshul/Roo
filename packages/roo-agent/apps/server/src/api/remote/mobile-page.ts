@@ -1945,6 +1945,7 @@ ${REMOTE_STREAM_SCRIPT}
       return;
     }
     var id = S.current;
+    S.loadSeq++;
     $('input').value = '';
     autosize();
     clearErr();
