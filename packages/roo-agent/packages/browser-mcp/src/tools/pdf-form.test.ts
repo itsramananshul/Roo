@@ -457,6 +457,79 @@ describe('pdf_form', () => {
     expect(textOf(fill)).toContain('calculat')
   })
 
+  it('stores dropdown export values and shows their labels in inspect', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    const options = [
+      {
+        value: PDFHexString.fromText('CA'),
+        display: PDFHexString.fromText('California'),
+      },
+      {
+        value: PDFHexString.fromText('NY'),
+        display: PDFHexString.fromText('New York'),
+      },
+    ]
+    const state = form.createDropdown('State')
+    state.acroField.setOptions(options)
+    state.addToPage(page, { x: 50, y: 300, width: 150, height: 24 })
+    state.select('NY')
+    const states = form.createOptionList('States')
+    states.acroField.setOptions(options)
+    states.addToPage(page, { x: 50, y: 220, width: 150, height: 60 })
+    states.acroField.dict.set(PDFName.of('V'), PDFHexString.fromText('NY'))
+    const dropPath = join(dir, 'drop.pdf')
+    writeFileSync(dropPath, await doc.save())
+
+    const inspect = await executeTool(
+      pdf_form,
+      { action: 'inspect', path: dropPath },
+      { session },
+    )
+    expect(inspect.isError).toBeFalsy()
+    const fields = (inspect.structuredContent as { fields: PdfFieldInfo[] })
+      .fields
+    const byName = Object.fromEntries(
+      fields.map((field) => [field.name, field]),
+    )
+    expect(byName.State).toMatchObject({
+      options: ['California', 'New York'],
+      value: ['New York'],
+    })
+    expect(byName.States).toMatchObject({
+      options: ['California', 'New York'],
+      value: ['New York'],
+    })
+
+    const fill = await executeTool(
+      pdf_form,
+      {
+        action: 'fill',
+        path: dropPath,
+        values: { State: 'California', States: 'California' },
+        filename: 'drop-filled',
+      },
+      { session },
+    )
+    expect(fill.isError).toBeFalsy()
+    const out = (fill.structuredContent as { path: string }).path
+    const loaded = await PDFDocument.load(readFileSync(out))
+    const loadedForm = loaded.getForm()
+    expect(
+      loadedForm
+        .getDropdown('State')
+        .acroField.getValues()
+        .map((value) => value.decodeText()),
+    ).toEqual(['CA'])
+    expect(
+      loadedForm
+        .getOptionList('States')
+        .acroField.getValues()
+        .map((value) => value.decodeText()),
+    ).toEqual(['CA'])
+  })
+
   it('rejects relative paths and non-PDF files', async () => {
     const relative = await executeTool(
       pdf_form,
