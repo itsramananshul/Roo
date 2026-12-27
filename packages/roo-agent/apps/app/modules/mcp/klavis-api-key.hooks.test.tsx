@@ -119,7 +119,12 @@ describe('saving a Klavis API key', () => {
       defaultOptions: { queries: { retry: false, networkMode: 'always' } },
     })
     await render(client)
-    expect(client.getQueryData([INTEGRATIONS_QUERY_KEY, SERVER])).toEqual({
+    expect(
+      client.getQueryData<{
+        integrations: { name: string; is_authenticated: boolean }[]
+        count: number
+      }>([INTEGRATIONS_QUERY_KEY, SERVER]),
+    ).toEqual({
       integrations: [{ name: 'Gmail', is_authenticated: true }],
       count: 1,
     })

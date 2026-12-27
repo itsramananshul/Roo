@@ -16,6 +16,7 @@ const constructMcpServers = (
   const names = servers
     .filter((eachServer) => eachServer.type === 'managed')
     .map((each) => each.managedServerName)
+    .filter((name): name is string => !!name)
   return filterSignedInManagedServers(names, integrations)
 }
 

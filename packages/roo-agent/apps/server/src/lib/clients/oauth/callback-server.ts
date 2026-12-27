@@ -117,6 +117,7 @@ export class OAuthCallbackServer {
             error,
             description,
           })
+          tokenManager.cancelPendingFlow(state)
           return htmlResponse(errorPage(description))
         }
 
