@@ -338,6 +338,15 @@ export function humaniseInstallError(err: unknown): {
       status: 400,
     }
   }
+  const code =
+    err && typeof err === 'object' && 'code' in err ? err.code : undefined
+  if (code === 'EBUSY' || code === 'EACCES' || code === 'EPERM') {
+    return {
+      message:
+        'Another program is using the settings file. Close it or wait a moment, then try again.',
+      status: 409,
+    }
+  }
   const message = err instanceof Error ? err.message : String(err)
   return { message, status: 500 }
 }
