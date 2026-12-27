@@ -34,6 +34,8 @@ export interface CheckWatchResult {
   outcome: PageWatchCheckOutcome
   /** The history row written, or null when the check was not worth keeping. */
   check: PageWatchCheckRow | null
+  /** The watch was deleted or paused after the caller listed it. */
+  skipped?: boolean
 }
 
 const inFlight = new Map<string, Promise<CheckWatchResult>>()
@@ -102,10 +104,38 @@ export function compareSnapshot(
 }
 
 async function runCheck(
-  watch: PageWatchRow,
+  listed: PageWatchRow,
   deps: CheckWatchDeps,
 ): Promise<CheckWatchResult> {
   const now = deps.now ?? Date.now
+  let watch = listed
+  // A list taken at the start of the pass can be old by the time this watch is
+  // reached: Check now may have saved its change, or it may have been paused.
+  if (typeof deps.store.get === 'function') {
+    const stored = await deps.store.get(listed.id)
+    if (!stored) {
+      return {
+        outcome: { ok: false, checkedAt: now(), error: 'Unknown watch' },
+        check: null,
+        skipped: true,
+      }
+    }
+    if (listed.enabled && !stored.enabled) {
+      return {
+        outcome: {
+          ok: true,
+          checkedAt: now(),
+          content: stored.lastContent ?? '',
+          contentHash: stored.lastContentHash ?? '',
+          changed: false,
+          diff: null,
+        },
+        check: null,
+        skipped: true,
+      }
+    }
+    watch = stored
+  }
   const readText =
     deps.readText ??
     (async (target: PageWatchRow) =>
@@ -137,7 +167,7 @@ async function runCheck(
       return { outcome, check: null }
     }
   }
-  const check = await deps.store.recordCheck(watch.id, outcome)
+  const check = await deps.store.recordCheck(listed.id, outcome)
   return { outcome, check }
 }
 

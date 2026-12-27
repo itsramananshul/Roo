@@ -110,9 +110,10 @@ describe('compareSnapshot', () => {
 })
 
 describe('checkWatch', () => {
-  function recordingStore() {
+  function recordingStore(current: PageWatchRow = watch()) {
     const recorded: PageWatchCheckOutcome[] = []
     const store = {
+      get: async () => current,
       recordCheck: async (_id: string, outcome: PageWatchCheckOutcome) => {
         recorded.push(outcome)
         return null
@@ -120,6 +121,42 @@ describe('checkWatch', () => {
     } as unknown as PageWatchStore
     return { store, recorded }
   }
+
+  it('compares against the row as it is now, not the copy listed earlier', async () => {
+    const old = compareSnapshot(watch(), 'Price: $10', 1)
+    const newer = compareSnapshot(watch(), 'Price: $20', 2)
+    const current = watch({
+      lastContent: newer.content,
+      lastContentHash: newer.contentHash,
+    })
+    const { store, recorded } = recordingStore(current)
+    const result = await checkWatch(
+      watch({ lastContent: old.content, lastContentHash: old.contentHash }),
+      {
+        store,
+        readText: async () => 'Price: $20',
+        now: () => 3,
+      },
+    )
+    expect(result.outcome).toMatchObject({ ok: true, changed: false })
+    expect(recorded[0]).toMatchObject({ ok: true, changed: false })
+  })
+
+  it('leaves a watch paused after it was listed alone', async () => {
+    const { store, recorded } = recordingStore(watch({ enabled: false }))
+    let reads = 0
+    const result = await checkWatch(watch(), {
+      store,
+      readText: async () => {
+        reads++
+        return 'Price: $20'
+      },
+      now: () => 3,
+    })
+    expect(reads).toBe(0)
+    expect(result.check).toBeNull()
+    expect(recorded).toHaveLength(0)
+  })
 
   it('records a read failure as an error outcome', async () => {
     const { store, recorded } = recordingStore()
@@ -166,6 +203,7 @@ describe('checkWatch', () => {
     }
     const a = checkWatch(watch(), { store, readText })
     const b = checkWatch(watch(), { store, readText })
+    await Promise.resolve()
     release('hello')
     const [ra, rb] = await Promise.all([a, b])
     expect(reads).toBe(1)
