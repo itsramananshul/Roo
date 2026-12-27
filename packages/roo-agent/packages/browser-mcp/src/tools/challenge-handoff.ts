@@ -204,6 +204,12 @@ export async function handoffBlocksCallAsync(
       }
     }
   } catch {
+    const solving = [...registryFor(session).entries()]
+      .filter(([, handoff]) => handoff.state === 'solving')
+      .map(([pageId]) => pageId)
+    if (solving.length > 0) {
+      return `could not check whether this close would affect page ${solving.join(', ')}, where the user is solving a check right now (solver state: solving). Wait for their answer (ask_user_wait) and continue afterwards.`
+    }
     return null
   }
   return null
