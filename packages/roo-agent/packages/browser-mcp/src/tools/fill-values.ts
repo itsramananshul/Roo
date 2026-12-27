@@ -244,33 +244,85 @@ export function isoDate(date: ParsedDate): string {
   return `${pad(date.year, 4)}-${pad(date.month)}-${pad(date.day)}`
 }
 
+const MONTH_NAMES = [
+  '',
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
+
+const DATE_TOKEN = 'd{1,2}|m{1,4}|y{2,4}|j{2,4}|a{2,4}|t{1,2}'
+const DATE_HINT = new RegExp(
+  `(?<!\\p{L})(${DATE_TOKEN})((?:\\s*[./-]\\s*|\\s+)?)(${DATE_TOKEN})((?:\\s*[./-]\\s*|\\s+)?)(${DATE_TOKEN})(?!\\p{L})`,
+  'iu',
+)
+
+function hintPart(token: string): { kind: string; text: string } | undefined {
+  const lower = token.toLowerCase()
+  if (/^d+$/.test(lower) || /^t+$/.test(lower)) {
+    return { kind: 'd', text: lower.length >= 2 ? 'dd' : 'd' }
+  }
+  if (/^j+$/.test(lower)) {
+    return lower.length >= 4
+      ? { kind: 'y', text: 'yyyy' }
+      : { kind: 'd', text: 'dd' }
+  }
+  if (/^m+$/.test(lower)) {
+    const text =
+      lower.length >= 4
+        ? 'mmmm'
+        : lower.length === 3
+          ? 'mmm'
+          : lower.length === 2
+            ? 'mm'
+            : 'm'
+    return { kind: 'm', text }
+  }
+  if (/^y+$/.test(lower) || /^a+$/.test(lower)) {
+    return { kind: 'y', text: lower.length === 2 ? 'yy' : 'yyyy' }
+  }
+  return undefined
+}
+
 /**
- * Reads a date layout hint such as "DD/MM/YYYY", "mm-dd-yy" or "yyyy.mm.dd"
- * from a placeholder, pattern or label. Returns undefined when there is none.
+ * Reads a date layout hint such as "DD/MM/YYYY", "mm-dd-yy", "TT.MM.JJJJ",
+ * "JJ/MM/AAAA", "MM / DD / YYYY", "DD-MMM-YYYY" or "MMDDYYYY" from a
+ * placeholder, pattern or label. Returns undefined when there is none.
  */
 export function dateFormatHint(text: string): string | undefined {
-  const match =
-    /\b(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})([./\- ])(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})\2(d{1,2}|m{1,2}|y{2,4}|j{2}|t{2})\b/i.exec(
-      text,
-    )
+  const match = DATE_HINT.exec(text)
   if (!match) return undefined
-  const parts = [match[1], match[3], match[4]].map((part) =>
-    part
-      .toLowerCase()
-      .replace(/^j+$/, (j) => 'y'.repeat(j.length * 2))
-      .replace(/^t+$/, 'dd'),
-  )
-  const kinds = parts.map((part) => part[0])
-  if (new Set(kinds).size !== 3) return undefined
-  return parts.join(match[2])
+  const raw = [match[1], match[3], match[5]]
+  const parts = raw.map((part) => hintPart(part ?? ''))
+  if (parts.some((part) => part === undefined)) return undefined
+  const defined = parts as Array<{ kind: string; text: string }>
+  if (new Set(defined.map(({ kind }) => kind)).size !== 3) return undefined
+  const separatorOf = (rawSeparator: string | undefined) => {
+    const punct = /[./-]/.exec(rawSeparator ?? '')
+    return punct ? punct[0] : rawSeparator ? ' ' : ''
+  }
+  const separators = [match[2], match[4]].map(separatorOf)
+  if (separators[0] !== separators[1]) return undefined
+  return defined.map(({ text }) => text).join(separators[0])
 }
 
 /** Formats a date using a hint from dateFormatHint ("dd/mm/yyyy"). */
 export function formatDate(date: ParsedDate, hint: string): string {
-  return hint.replace(/d{1,2}|m{1,2}|y{2,4}/g, (token) => {
+  return hint.replace(/d{1,2}|m{1,4}|y{2,4}/g, (token) => {
     if (token[0] === 'd')
       return token.length === 2 ? pad(date.day) : String(date.day)
     if (token[0] === 'm') {
+      if (token.length === 4) return MONTH_NAMES[date.month] ?? ''
+      if (token.length === 3) return (MONTH_NAMES[date.month] ?? '').slice(0, 3)
       return token.length === 2 ? pad(date.month) : String(date.month)
     }
     return token.length === 2 ? pad(date.year % 100) : pad(date.year, 4)
