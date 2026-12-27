@@ -217,6 +217,62 @@ describe('/chat server-owned run routes', () => {
     expect(runs.getSnapshot(conversationId)?.status).toBe('aborted')
   })
 
+  it('moves a replaced tab routing and glow to its new tab id', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    await runs.start({
+      conversationId,
+      messages: [],
+      panelTabIds: [42],
+      createStream: () => new ReadableStream<UIMessageChunk>(),
+    })
+    runs.activeRun(conversationId)?.markWorkingTabs([42])
+    const response = await route(runs).request(
+      'http://localhost/panels/replace',
+      {
+        method: 'POST',
+        headers: {
+          Host: 'localhost',
+          Origin: 'chrome-extension://assistant',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ fromTabId: 42, toTabId: 43 }),
+      },
+      localServer,
+    )
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ success: true })
+    const assignments = runs.subscribePanelAssignments().getReader()
+    const state = (await assignments.read()).value
+    expect(
+      state?.assignments.map(({ tabId, conversationId }) => ({
+        tabId,
+        conversationId,
+      })),
+    ).toEqual([{ tabId: 43, conversationId }])
+    expect(state?.workingTabs?.map(({ tabId }) => tabId)).toEqual([43])
+    await assignments.cancel()
+    await runs.stop(conversationId)
+  })
+
+  it('refuses moving a panel from an untrusted origin', async () => {
+    const runs = new ConversationRuns()
+    const response = await route(runs).request(
+      'http://localhost/panels/replace',
+      {
+        method: 'POST',
+        headers: {
+          Host: 'localhost',
+          Origin: 'https://evil.example',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ fromTabId: 42, toTabId: 43 }),
+      },
+      localServer,
+    )
+    expect(response.status).toBe(403)
+  })
+
   it('refuses a stop from an untrusted origin and leaves the run going', async () => {
     const runs = new ConversationRuns()
     const conversationId = crypto.randomUUID()

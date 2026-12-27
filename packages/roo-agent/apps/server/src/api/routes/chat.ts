@@ -247,6 +247,16 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     else service.removePanelTab(tabId)
     return c.json({ success: true })
   })
+  app.post(
+    '/panels/replace',
+    zValidator('json', ReplacePanelTabSchema),
+    (c) => {
+      if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
+      const { fromTabId, toTabId } = c.req.valid('json')
+      service.replacePanelTab(fromTabId, toTabId)
+      return c.json({ success: true })
+    },
+  )
   // Best-effort pre-warm: the panel calls this when a fresh conversation is
   // ready so the ACP process starts while the user is still typing. A failure
   // is reported but never fails the panel, which will cold start on send.
@@ -547,6 +557,11 @@ const SteerParamSchema = ConversationIdParamSchema.extend({
 
 const EditSteerSchema = z.object({
   text: z.string().trim().min(1),
+})
+
+const ReplacePanelTabSchema = z.object({
+  fromTabId: z.number().int().min(0),
+  toTabId: z.number().int().min(0),
 })
 
 /**
