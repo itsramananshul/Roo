@@ -681,6 +681,20 @@ async function actTree(kit: Kit): Promise<MacAppsToolResult> {
   if (out.value.error === 'stale') {
     return fail(staleText(args.ref ?? '', out.value))
   }
+  const listed = Array.isArray(out.value.windows)
+    ? (out.value.windows as string[])
+    : []
+  if (
+    args.window !== undefined &&
+    !out.value.node &&
+    !out.value.root &&
+    listed.length > 0
+  ) {
+    const app = out.value.app as { name?: string } | undefined
+    return fail(
+      `${app?.name || 'The app'} has no window matching ${JSON.stringify(args.window)}. Open windows: ${listed.map((title, i) => `[${i}] ${JSON.stringify(title)}`).join(', ')}. Use one of those titles or a window index. Nothing was listed.`,
+    )
+  }
   return ok(formatTree(out.value, session, maxRefs))
 }
 
@@ -1161,7 +1175,9 @@ export function formatTree(
     }
   } else if (!menubar) {
     parts.push(
-      `${app.name} has no open window. Use menus=true to see its menus, or open/key (e.g. cmd+n) to make one.`,
+      windows.length > 0
+        ? `${app.name} has no window matching the request. Its windows: ${windows.map((title, i) => `[${i}] ${JSON.stringify(title)}`).join(', ')}.`
+        : `${app.name} has no open window. Use menus=true to see its menus, or open/key (e.g. cmd+n) to make one.`,
     )
   }
   if (menubar) {

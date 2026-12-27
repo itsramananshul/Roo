@@ -1030,6 +1030,32 @@ describe('runMacApps refusals', () => {
     )
   })
 
+  it('says a requested window title was not found, not that the app has no window', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'tree')
+        return {
+          app: {
+            pid: 101,
+            name: 'TextEdit',
+            bundleId: 'com.apple.TextEdit',
+          },
+          windows: ['Inbox', 'Draft'],
+          truncated: false,
+        }
+      return {}
+    })
+    const result = await runMacApps(
+      input({ action: 'tree', app: 'TextEdit', window: 'Drafts folder' }),
+      ctxWith(fake.run),
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('Drafts folder')
+    expect(result.text).toContain('Inbox')
+    expect(result.text).toContain('Draft')
+    expect(result.text).not.toContain('has no open window')
+  })
+
   it('reports a stale ref instead of acting on something else', async () => {
     const fake = fakeRunner((req) => {
       if (req.mode === 'apps') return APPS
