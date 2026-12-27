@@ -728,6 +728,7 @@ describe('ConversationRuns', () => {
     expect(runs.getSnapshot('finished-idle')?.status).toBe('completed')
     expect(runs.getSnapshot('finished-idle')?.messages).toEqual([])
     expect(runs.completedChunks('finished-idle')).toEqual([])
+    expect((await currentPanelAssignments(runs)).assignments).toEqual([])
 
     await Bun.sleep(80)
     expect(runs.getSnapshot('finished-idle')).toBeUndefined()
