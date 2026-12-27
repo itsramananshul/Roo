@@ -74,6 +74,34 @@ describe('PageManager', () => {
     expect(pages.getInfoByTarget('new')?.pageId).toBe(1)
   })
 
+  it('refuses an address without a full URL scheme instead of opening a blank page', async () => {
+    let created = 0
+    const cdp = {
+      Browser: {
+        createTab: async () => {
+          created += 1
+          return { tab: tab('new', '') }
+        },
+        getTabInfo: async () => ({ tab: tab('new', '') }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+
+    for (const url of [
+      'example.com',
+      'www.example.test/x',
+      'google.com/search?q=1',
+      'not a url',
+      'localhost:60685/plain',
+    ]) {
+      await expect(pages.newPage(url)).rejects.toThrow(/full|scheme|address/)
+    }
+    expect(created).toBe(0)
+    await expect(pages.newPage('about:blank')).resolves.toBe(1)
+  })
+
   it('opens new pages in the background unless asked otherwise', async () => {
     const params: unknown[] = []
     const cdp = {
