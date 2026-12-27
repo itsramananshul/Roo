@@ -702,3 +702,102 @@ describe('the access mode while Try again waits for a slow server', () => {
     await panel.unmount()
   }, 20_000)
 })
+
+describe('a panel reopened on its remembered chat', () => {
+  beforeEach(async () => {
+    await conversationPanelSelectionsStorage.setValue({ 7: A })
+  })
+
+  const turnsWith = (text: string) =>
+    server.turns
+      .filter((turn) => turn.message === text)
+      .map((turn) => [
+        turn.conversationId,
+        turn.message,
+        (turn as { accessMode?: string }).accessMode,
+      ])
+
+  for (const mode of ['manual', 'auto'] as const) {
+    it(`sends a message typed while loading to the remembered chat in ${mode}`, async () => {
+      saveChat(A, mode)
+      ;(server.saved.get(A) as Record<string, unknown>).accessMode = mode
+      connected.loading = true
+      const panel = await mountSession()
+      expect(panel.session().isRestoringConversation).toBe(true)
+      const accepted = panel.session().sendMessage({ text: 'hello' })
+      expect(accepted).toBe(true)
+      expect(turnsWith('hello')).toEqual([])
+      connected.loading = false
+      await panel.run((s) => s.setMemoryEnabled(false))
+      await panel.settle(300)
+      expect(turnsWith('hello')).toEqual([[A, 'hello', mode]])
+      expect(panel.session().conversationId).toBe(A)
+      expect(panel.session().accessMode).toBe(mode)
+      await panel.unmount()
+    })
+  }
+
+  it('waits for a late mode answer without widening the remembered chat', async () => {
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    server.delay = (request) => (request.endsWith('/access-mode') ? 150 : 0)
+    connected.loading = true
+    const panel = await mountSession()
+    expect(panel.session().sendMessage({ text: 'hello' })).toBe(true)
+    connected.loading = false
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.settle(600)
+    expect(turnsWith('hello')).toEqual([[A, 'hello', 'manual']])
+    await panel.unmount()
+  }, 10_000)
+
+  it('sends the remembered chat mode when the mode cannot be read', async () => {
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    refuseMode = true
+    connected.loading = true
+    const panel = await mountSession()
+    expect(panel.session().sendMessage({ text: 'hello' })).toBe(true)
+    connected.loading = false
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.settle(400)
+    expect(turnsWith('hello')).toEqual([[A, 'hello', 'manual']])
+    expect(panel.session().conversationId).toBe(A)
+    await panel.unmount()
+  })
+
+  it('keeps a message sent right after switching to a new chat with that new chat', async () => {
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    connected.loading = true
+    const panel = await mountSession()
+    expect(panel.session().isRestoringConversation).toBe(true)
+    await panel.run((s) => {
+      s.resetConversation()
+      s.sendMessage({ text: 'to new' })
+    })
+    const newId = panel.session().conversationId
+    expect(newId).not.toBe(A)
+    connected.loading = false
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.settle(400)
+    expect(turnsWith('to new')).toEqual([[newId, 'to new', 'full']])
+    await panel.unmount()
+  })
+
+  it('sends a message typed in a new chat after switching before loading ends', async () => {
+    saveChat(A, 'manual')
+    ;(server.saved.get(A) as Record<string, unknown>).accessMode = 'manual'
+    connected.loading = true
+    const panel = await mountSession()
+    await panel.run((s) => s.resetConversation())
+    const newId = panel.session().conversationId
+    expect(newId).not.toBe(A)
+    expect(panel.session().sendMessage({ text: 'new one' })).toBe(true)
+    connected.loading = false
+    await panel.run((s) => s.setMemoryEnabled(false))
+    await panel.settle(400)
+    expect(turnsWith('new one')).toEqual([[newId, 'new one', 'full']])
+    await panel.unmount()
+  })
+})
