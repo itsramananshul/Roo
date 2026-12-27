@@ -36,9 +36,9 @@ import { pageUiOf } from './page-ui-notes'
  */
 
 /**
- * Labels that commit. A label commits when, normalized, it starts with one of
- * these as whole words ("books", "posts", "paypal" do not). Deliberately
- * absent: checkout, add to cart, next, continue, apply, search, sign in, log in.
+ * Labels that commit. A label commits when, normalized, it holds one of these
+ * as whole words ("books", "posts", "paypal" do not). Deliberately absent:
+ * checkout, add to cart, next, continue, apply, search, sign in, log in.
  */
 const COMMIT_PHRASES = [
   'place order',
@@ -71,15 +71,202 @@ const COMMIT_PHRASES = [
   'create account',
   'order now',
   'schedule send',
+  'enviar',
+  'enviar ahora',
+  'comprar',
+  'comprar ahora',
+  'pagar',
+  'pagar ahora',
+  'pedir',
+  'realizar pedido',
+  'hacer pedido',
+  'reservar',
+  'reservar ahora',
+  'donar',
+  'transferir',
+  'eliminar',
+  'borrar',
+  'suscribirse',
+  'suscribir',
+  'registrarse',
+  'registrar',
+  'crear cuenta',
+  'publicar',
+  'responder',
+  'confirmar',
+  'completar compra',
+  'completar pedido',
+  'completar reserva',
+  'senden',
+  'absenden',
+  'kaufen',
+  'jetzt kaufen',
+  'bezahlen',
+  'jetzt bezahlen',
+  'zahlen',
+  'bestellen',
+  'jetzt bestellen',
+  'zahlungspflichtig bestellen',
+  'buchen',
+  'jetzt buchen',
+  'reservieren',
+  'spenden',
+  'überweisen',
+  'löschen',
+  'entfernen',
+  'abonnieren',
+  'abbestellen',
+  'registrieren',
+  'konto erstellen',
+  'veröffentlichen',
+  'antworten',
+  'bestätigen',
+  'envoyer',
+  'acheter',
+  'acheter maintenant',
+  'payer',
+  'payer maintenant',
+  'commander',
+  'passer commande',
+  'valider la commande',
+  'réserver',
+  'réserver maintenant',
+  'faire un don',
+  'transférer',
+  'supprimer',
+  'effacer',
+  "s'abonner",
+  'se désabonner',
+  "s'inscrire",
+  'inscrire',
+  'créer un compte',
+  'publier',
+  'répondre',
+  'confirmer',
+  'terminer la commande',
+  'отправить',
+  'отправить сообщение',
+  'отправить деньги',
+  'купить',
+  'купить сейчас',
+  'оплатить',
+  'оплатить сейчас',
+  'заказать',
+  'оформить заказ',
+  'забронировать',
+  'записаться',
+  'удалить',
+  'отписаться',
+  'подписаться',
+  'зарегистрироваться',
+  'создать аккаунт',
+  'опубликовать',
+  'ответить',
+  'подтвердить',
+  'пожертвовать',
+  'перевести',
+  'إرسال',
+  'ارسال',
+  'شراء',
+  'اشتر',
+  'اشتري',
+  'دفع',
+  'ادفع',
+  'طلب',
+  'اطلب',
+  'حجز',
+  'احجز',
+  'حذف',
+  'احذف',
+  'إزالة',
+  'ازالة',
+  'إنشاء حساب',
+  'انشاء حساب',
+  'تسجيل حساب',
+  'تسجيل جديد',
+  'نشر',
+  'رد',
+  'تأكيد',
+  'تبرع',
+  'تحويل',
+  'إلغاء الاشتراك',
+  'enviar agora',
+  'comprar agora',
+  'pagar agora',
+  'finalizar pedido',
+  'concluir pedido',
+  'excluir',
+  'apagar',
+  'assinar',
+  'inscrever se',
+  'cadastrar',
+  'criar conta',
+  'responder',
+  'inviare',
+  'acquistare',
+  'compra ora',
+  'pagare',
+  'ordinare',
+  'prenotare',
+  'eliminare',
+  'annulla iscrizione',
+  'iscriviti',
+  'registrati',
+  'crea account',
+  'conferma',
 ] as const
 
-/** Longer labels are prose (a link sentence), not a command button. */
+/** Languages without word spaces: the command can sit beside other letters. */
+const CJK_COMMIT_PHRASES = [
+  '送信',
+  '購入',
+  '買う',
+  '支払う',
+  '支払い',
+  '注文',
+  '予約',
+  '削除',
+  '登録',
+  '投稿',
+  '返信',
+  '確認',
+  '申し込む',
+  '応募',
+  '寄付',
+  '振込',
+  '发送',
+  '购买',
+  '立即购买',
+  '马上购买',
+  '付款',
+  '支付',
+  '下单',
+  '预订',
+  '预约',
+  '删除',
+  '移除',
+  '订阅',
+  '退订',
+  '注册',
+  '创建账户',
+  '创建帐号',
+  '发布',
+  '发表',
+  '回复',
+  '确认',
+  '捐款',
+  '捐赠',
+  '转账',
+  '提交',
+] as const
+
+/** Longer labels are prose (a link sentence), not a command button, unless they carry a price or detail. */
 export const MAX_COMMIT_LABEL_CHARS = 48
 
 const COMMIT_LABEL_RE = new RegExp(
-  `^(?:${[...COMMIT_PHRASES]
+  `(?:^|[^\\p{L}\\p{N}\\p{M}])(?:${[...COMMIT_PHRASES]
     .sort((a, b) => b.length - a.length)
-    .join('|')})(?![\\p{L}\\p{N}])`,
+    .join('|')})(?![\\p{L}\\p{N}\\p{M}])`,
   'u',
 )
 
@@ -100,8 +287,20 @@ export function normalizeCommitLabel(label: string): string {
 /** The normalized label when `label` names a commit action, else undefined. */
 export function commitLabel(label: string): string | undefined {
   const normalized = normalizeCommitLabel(label)
-  if (!normalized || normalized.length > MAX_COMMIT_LABEL_CHARS) return
-  return COMMIT_LABEL_RE.test(normalized) ? normalized : undefined
+  if (!normalized) return
+  if (
+    normalized.length > MAX_COMMIT_LABEL_CHARS &&
+    !/[:;]|\p{Sc}|\d/u.test(normalized)
+  ) {
+    return
+  }
+  if (
+    CJK_COMMIT_PHRASES.some((phrase) => normalized.includes(phrase)) ||
+    COMMIT_LABEL_RE.test(normalized)
+  ) {
+    return normalized
+  }
+  return undefined
 }
 
 /**

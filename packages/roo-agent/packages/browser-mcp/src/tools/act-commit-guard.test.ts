@@ -96,6 +96,29 @@ describe('commitLabel', () => {
     expect(normalizeCommitLabel('Sign-up')).toBe('sign up')
     expect(commitLabel('➤ Send')).toBe('send')
   })
+
+  const translated = [
+    'Enviar',
+    'Comprar ahora',
+    'Eliminar',
+    'Senden',
+    'Jetzt kaufen',
+    'Zahlungspflichtig bestellen',
+    'Löschen',
+    'Envoyer',
+    'Acheter',
+    '送信',
+    '送信する',
+    'Отправить',
+    'إرسال',
+    '购买',
+    '立即购买',
+  ]
+  for (const label of translated) {
+    it(`commits in another language: ${JSON.stringify(label)}`, () => {
+      expect(commitLabel(label)).toBeDefined()
+    })
+  }
 })
 
 describe('submitKey', () => {
