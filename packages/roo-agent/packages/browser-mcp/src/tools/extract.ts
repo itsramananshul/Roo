@@ -383,10 +383,18 @@ async function extractScrolling(
     let made = 0
     let isGrowing = true
     while (isGrowing && made < passes) {
+      const pendingBefore = requests?.inFlight() ?? 0
       const { height } = await pass(true)
       const scrolledAt = Date.now()
       made += 1
-      isGrowing = await grewAfterScroll(pass, height, scrolledAt, requests, ctx)
+      isGrowing = await grewAfterScroll(
+        pass,
+        height,
+        scrolledAt,
+        requests,
+        ctx,
+        pendingBefore,
+      )
       const next = await page.read()
       isDropping ||= rowsWereDropped(result.datasets, next.datasets)
       result = next
@@ -446,6 +454,7 @@ export async function grewAfterScroll(
   scrolledAt: number,
   requests: Omit<RequestActivity, 'urls' | 'forget'> | undefined,
   ctx: Pick<ToolContext, 'signal'>,
+  pendingBefore = 0,
   now: () => number = Date.now,
   clock: () => number = Date.now,
 ): Promise<boolean> {
@@ -454,7 +463,9 @@ export async function grewAfterScroll(
   for (;;) {
     await abortableDelay(SCROLL_POLL_MS, ctx.signal)
     if ((await pass(false)).height > height) sawGrowth = true
-    const pending = requests?.inFlight() ?? 0
+    // Requests that were already open before the scroll (a long poll) do not
+    // count.
+    const pending = Math.max(0, (requests?.inFlight() ?? 0) - pendingBefore)
     // A loading line can make the page taller before the items arrive.
     if (sawGrowth && pending === 0) return true
     if (clock() >= giveUpAt) return sawGrowth
