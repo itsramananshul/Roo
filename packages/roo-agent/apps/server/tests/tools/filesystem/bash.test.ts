@@ -72,6 +72,19 @@ describe('filesystem_bash', () => {
     expect(result.text).toContain('timed out')
   }, 10_000)
 
+  it('says when a timed-out command had its output cut', async () => {
+    const command =
+      process.platform === 'win32'
+        ? '(for /l %i in (1,1,3000) do @echo %i) & ping -n 6 127.0.0.1 >nul'
+        : 'seq 1 3000; sleep 5'
+    const result = await exec({ command, timeout: 1 })
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('timed out')
+    expect(result.text).toMatch(
+      /Output truncated\. Showing last 2000 of 300[01] lines/,
+    )
+  }, 15_000)
+
   it('can create files', async () => {
     await exec({ command: 'echo created> testfile.txt' })
     const content = await readFile(join(tmpDir, 'testfile.txt'), 'utf-8')
