@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  AX_SCRIPT,
   type AxListing,
   classifyAxError,
   formatAxFailure,
@@ -114,6 +115,37 @@ describe('native_prompt button selection', () => {
     expect(
       reason(selectButton(l, 'w1s1', 'Print', 'Save password?')),
     ).toContain('List again')
+  })
+})
+
+describe('native_prompt Accessibility script', () => {
+  it('lets a missing Accessibility permission error through', () => {
+    const error = new Error(
+      'System Events got an error: osascript is not allowed assistive access. (-25211)',
+    )
+    const fakeEvents = {
+      processes: {
+        whose: () => [
+          {
+            windows: () => {
+              throw error
+            },
+            name: () => 'Roo',
+          },
+        ],
+      },
+    }
+    const run = new Function('Application', `${AX_SCRIPT}\nreturn run;`)(
+      (): unknown => fakeEvents,
+    ) as (argv: string[]) => string
+    let thrown: unknown
+    try {
+      run(['list', '123'])
+    } catch (caught) {
+      thrown = caught
+    }
+    expect(thrown).toBeInstanceOf(Error)
+    expect(classifyAxError(String(thrown))).toEqual({ kind: 'accessibility' })
   })
 })
 
