@@ -97,7 +97,7 @@ function run(argv) {
     };
   }
   var found = [];
-  var windows = get(function () { return proc.windows(); }, []);
+  var windows = proc.windows() || [];
   for (var w = 0; w < windows.length; w++) {
     var win = windows[w];
     var subrole = String(get(function () { return win.subrole(); }, ''));
