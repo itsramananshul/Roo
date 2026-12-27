@@ -296,6 +296,9 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
         )
         return c.json({ error: 'Conversation run is resuming' }, 503)
       }
+      // A run may have started between the read above and this check.
+      const started = await service.getRunSnapshot(parsed.data.conversationId)
+      if (started) return c.json(started)
       return c.json({ error: 'Conversation not found' }, 404)
     }
     return c.json(snapshot)

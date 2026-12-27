@@ -1005,6 +1005,79 @@ describe('ChatService resume after lost attachments', () => {
       'the resumed run to settle',
     )
   })
+
+  it('still tells the agent about lost attachments after a second restart', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const runStates = createRunStates()
+    const conversationId = crypto.randomUUID()
+    const conversationStore = createConversationStore()
+    const first = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    const response = await first.processMessage(
+      {
+        ...nativeRequest(
+          conversationId,
+          'Fill in the form from the attached file',
+        ),
+        attachments: [
+          {
+            name: 'details.txt',
+            mediaType: 'text/plain',
+            data: Buffer.from('Name: Alex').toString('base64'),
+          },
+        ],
+        selectedText: 'Selected words',
+        selectedTextSource: { url: 'https://shop.test', title: 'Shop' },
+      } as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    // A real hydrator drops fields it does not know, like the stored schema.
+    const strip = async (stored: Record<string, unknown>) => {
+      const {
+        attachmentNames: _names,
+        hadSelectedText: _had,
+        ...request
+      } = stored
+      return { ok: true as const, request: request as never }
+    }
+
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const second = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    expect((await second.resumeInterruptedRuns(strip)).resumed).toEqual([
+      conversationId,
+    ])
+    const secondRun = agentStreamCalls[0]
+    if (!secondRun) throw new Error('the second run did not start')
+
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const third = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    try {
+      expect((await third.resumeInterruptedRuns(strip)).resumed).toEqual([
+        conversationId,
+      ])
+      const thirdRun = agentStreamCalls[0]
+      if (!thirdRun) throw new Error('the third run did not start')
+      const note = JSON.stringify(thirdRun.uiMessages.at(-1))
+      expect(note).toContain('Roo restarted')
+      expect(note).toContain('details.txt')
+      expect(note).toContain('selected')
+    } finally {
+      await second.stop(conversationId).catch(() => false)
+      await third.stop(conversationId).catch(() => false)
+    }
+  })
 })
 
 describe('ChatService resume in parallel', () => {
@@ -1746,17 +1819,17 @@ describe('ChatService resume while the user acts', () => {
       runStates: runStates.store,
       conversationStore,
     })
-    let release: (value: { ok: true; request: never }) => void = () => {}
-    const gate = new Promise<{ ok: true; request: never }>((resolve) => {
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
       release = resolve
     })
     let hydrateCalls = 0
     const hydrating = service.resumeInterruptedRuns(async (stored) => {
       hydrateCalls++
-      if (hydrateCalls === 1) return gate
+      await gate
       return { ok: true, request: stored as never }
     })
-    await waitFor(() => hydrateCalls === 1, 'the first resume to wait')
+    await waitFor(() => hydrateCalls === 2, 'the resumes to wait')
 
     agentToReturn = createFakeAgent()
     const response = await service.processMessage(
@@ -1775,7 +1848,7 @@ describe('ChatService resume while the user acts', () => {
     await service.deleteSession(y)
     await conversationStore.delete(y)
 
-    release({ ok: true, request: nativeRequest(x, 'old task') as never })
+    release()
     const result = await hydrating
     expect(result.resumed).toEqual([])
     expect(await conversationStore.get(y)).toBeNull()
