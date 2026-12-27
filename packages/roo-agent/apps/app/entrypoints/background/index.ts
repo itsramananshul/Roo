@@ -3,7 +3,10 @@ import { storage } from '@wxt-dev/storage'
 import { installAppKey } from '@/lib/browser/appKey'
 import { Capabilities } from '@/lib/browser/capabilities'
 import { createConversationPanelBroker } from '@/lib/browser/conversationPanelBroker.browser'
-import { moveConversationForTab } from '@/lib/browser/conversationPanelStorage'
+import {
+  conversationActiveTabsStorage,
+  moveConversationForTab,
+} from '@/lib/browser/conversationPanelStorage'
 import {
   getAgentServerUrl,
   getHealthCheckUrl,
@@ -57,6 +60,46 @@ export default defineBackground(() => {
   const conversationPanelBroker = createConversationPanelBroker()
   void conversationPanelBroker.start()
 
+  // Remember each window's active tab so closing a background tab is told
+  // apart from closing the tab in front. Serialized in session storage so a
+  // worker suspended between activations still knows the tab in front.
+  let activeTabsWork: Promise<void> = Promise.resolve()
+  const withActiveTabs = (task: () => Promise<void>): Promise<void> => {
+    activeTabsWork = activeTabsWork.then(task, task)
+    return activeTabsWork
+  }
+  const rememberActiveTab = (windowId?: number, tabId?: number) => {
+    if (windowId === undefined || tabId === undefined) return
+    void withActiveTabs(async () => {
+      const active = await conversationActiveTabsStorage.getValue()
+      const key = String(windowId)
+      if (active[key] === tabId) return
+      await conversationActiveTabsStorage.setValue({ ...active, [key]: tabId })
+    }).catch(() => undefined)
+  }
+  void withActiveTabs(async () => {
+    const stored = await conversationActiveTabsStorage.getValue()
+    const tabs = await chrome.tabs.query({})
+    const next = { ...stored }
+    let changed = false
+    const windows = new Set<string>()
+    for (const tab of tabs) {
+      if (tab.windowId === undefined) continue
+      const key = String(tab.windowId)
+      windows.add(key)
+      if (tab.active && tab.id !== undefined && next[key] === undefined) {
+        next[key] = tab.id
+        changed = true
+      }
+    }
+    for (const key of Object.keys(next)) {
+      if (windows.has(key)) continue
+      delete next[key]
+      changed = true
+    }
+    if (changed) await conversationActiveTabsStorage.setValue(next)
+  }).catch(() => undefined)
+
   // Registration never opens a panel. Per-tab URLs let panels opened by the
   // native Alt+A shortcut identify their owner without following tab switches.
   const preparePanel = (tabId: number) => {
@@ -71,11 +114,23 @@ export default defineBackground(() => {
     .catch(() => undefined)
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.id !== undefined) preparePanel(tab.id)
+    if (tab.active) rememberActiveTab(tab.windowId, tab.id)
   })
   // A discarded or prerendered tab reloads under a new id. Its own panel
   // registration, remembered chat and server routing follow it there.
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
     preparePanel(addedTabId)
+    void withActiveTabs(async () => {
+      const active = await conversationActiveTabsStorage.getValue()
+      const next = { ...active }
+      let changed = false
+      for (const [key, tabId] of Object.entries(active)) {
+        if (tabId !== removedTabId) continue
+        next[key] = addedTabId
+        changed = true
+      }
+      if (changed) await conversationActiveTabsStorage.setValue(next)
+    }).catch(() => undefined)
     void moveConversationForTab(removedTabId, addedTabId).catch(() => undefined)
     void conversationPanelBroker
       .replaceTab(addedTabId, removedTabId)
@@ -97,6 +152,7 @@ export default defineBackground(() => {
   })
   // A chat that is open moves with the user to the run's own tab.
   chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+    rememberActiveTab(windowId, tabId)
     void conversationPanelBroker
       .noteTabActivated(tabId, windowId)
       .catch(() => undefined)
@@ -197,9 +253,22 @@ export default defineBackground(() => {
   })
 
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
-    void conversationPanelBroker
-      .removeTab(tabId, removeInfo.windowId)
-      .catch(() => undefined)
+    void withActiveTabs(async () => {
+      const active = await conversationActiveTabsStorage.getValue()
+      const key =
+        removeInfo.windowId === undefined
+          ? undefined
+          : String(removeInfo.windowId)
+      const wasActive = key !== undefined && active[key] === tabId
+      if (removeInfo.isWindowClosing && key !== undefined && key in active) {
+        const next = { ...active }
+        delete next[key]
+        await conversationActiveTabsStorage.setValue(next)
+      }
+      void conversationPanelBroker
+        .removeTab(tabId, removeInfo.windowId, wasActive)
+        .catch(() => undefined)
+    }).catch(() => undefined)
   })
 
   onServerMessage('checkHealth', async () => {
