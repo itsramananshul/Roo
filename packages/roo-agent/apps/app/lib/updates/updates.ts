@@ -106,13 +106,41 @@ export async function startUpdateInstall(
   }
 }
 
+/** The version this extension build belongs to, when the runtime says. */
+export function runningExtensionVersion(): string | null {
+  try {
+    return chrome.runtime.getManifest().version ?? null
+  } catch {
+    return null
+  }
+}
+
+function versionOf(value: string | null | undefined): string | null {
+  const text = value?.trim().replace(/^v/i, '')
+  return text || null
+}
+
+/** Drops a notice for the version that is now installed. */
+export function noticeForRunningVersion(
+  notice: UpdateNotice | null,
+  running: string | null | undefined,
+): UpdateNotice | null {
+  if (!notice) return null
+  const latest = versionOf(notice.latest)
+  const now = versionOf(running)
+  return latest && now && latest === now ? null : notice
+}
+
 /**
  * Turns a status into the stored notice: a notice when an update is known
  * to exist, null when the check knows there is none, and undefined (leave
- * the stored value alone) when the answer is unknown.
+ * the stored value alone) when the answer is unknown. When the status tells
+ * the running version, a notice for that very version is cleared even if the
+ * check itself failed.
  */
 export function noticeFromStatus(
   status: UpdateStatus,
+  previous?: UpdateNotice | null,
 ): UpdateNotice | null | undefined {
   if (status.available === true && status.latest) {
     return {
@@ -122,6 +150,13 @@ export function noticeFromStatus(
     }
   }
   if (status.available === false) return null
+  if (
+    previous &&
+    versionOf(previous.latest) &&
+    versionOf(previous.latest) === versionOf(status.current)
+  ) {
+    return null
+  }
   return undefined
 }
 

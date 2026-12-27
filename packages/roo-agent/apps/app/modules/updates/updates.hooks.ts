@@ -4,7 +4,9 @@ import { updateNoticeStorage } from '@/lib/updates/update-notice-storage'
 import {
   fetchUpdateStatus,
   installFailedSince,
+  noticeForRunningVersion,
   noticeFromStatus,
+  runningExtensionVersion,
   startUpdateDownload,
   startUpdateInstall,
   type UpdateNotice,
@@ -23,7 +25,8 @@ const INSTALL_POLL_MS = 2000
 
 async function loadStatus(baseUrl: string, refresh: boolean) {
   const status = await fetchUpdateStatus(baseUrl, { refresh })
-  const notice = noticeFromStatus(status)
+  const previous = await updateNoticeStorage.getValue().catch(() => null)
+  const notice = noticeFromStatus(status, previous)
   if (notice !== undefined) await updateNoticeStorage.setValue(notice)
   return status
 }
@@ -94,14 +97,17 @@ export function useUpdateNotice(): UpdateNotice | null {
   const [notice, setNotice] = useState<UpdateNotice | null>(null)
   useEffect(() => {
     let cancelled = false
+    const running = runningExtensionVersion()
     void updateNoticeStorage.getValue().then((value) => {
-      if (!cancelled) setNotice(value)
+      if (!cancelled) setNotice(noticeForRunningVersion(value, running))
     })
-    const unwatch = updateNoticeStorage.watch((value) => setNotice(value))
+    const unwatch = updateNoticeStorage.watch((value) =>
+      setNotice(noticeForRunningVersion(value, running)),
+    )
     return () => {
       cancelled = true
       unwatch()
     }
   }, [])
-  return notice
+  return noticeForRunningVersion(notice, runningExtensionVersion())
 }
