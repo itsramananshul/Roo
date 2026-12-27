@@ -1161,6 +1161,24 @@ describe('extract tool', () => {
     }, 20_000)
   })
 
+  it('reports no matching items instead of saving an empty file', async () => {
+    const result = await executeTool(
+      extract,
+      {
+        page: 1,
+        mode: 'records',
+        itemSelector: '.nope',
+        fields: { a: {} },
+      },
+      { session: fixtureSession() },
+    )
+    expect(result.isError).toBe(true)
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('no matching items found on the page')
+  })
+
   it('requires itemSelector and fields for records mode', async () => {
     const result = await executeTool(
       extract,
