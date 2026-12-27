@@ -146,10 +146,10 @@ async function signedInWindowId(
 }
 
 type PageReading =
-  | { unloaded: true }
-  | { status: number }
-  | { missing: true }
-  | { text: string }
+  | { url: string; unloaded: true }
+  | { url: string; status: number }
+  | { url: string; missing: true }
+  | { url: string; text: string }
 
 async function readInBrowser(
   browserSession: BrowserSession,
@@ -185,6 +185,7 @@ async function readInBrowser(
     const load = await browserSession
       .nav(pageId)
       .goto(url, signal ? { signal } : undefined)
+    refuseReservedPage(load?.url)
     if (load?.download) {
       return readWithFetch(url, selector, options.fetchImpl ?? fetch, signal)
     }
@@ -214,6 +215,7 @@ async function readInBrowser(
       if (next && 'unloaded' in next) {
         throw new Error('The page could not be loaded')
       }
+      refuseReservedPage(next?.url)
       quietMs = Bun.deepEquals(next, reading) ? quietMs + READ_EVERY_MS : 0
       quietNeededMs =
         next && 'text' in next && isUnchanged?.(next.text)
@@ -237,6 +239,14 @@ async function readInBrowser(
   } finally {
     stopDialogs()
     await stopCancelling(Boolean(signal?.aborted))
+  }
+}
+
+function refuseReservedPage(url: string | undefined): void {
+  if (url && isReservedWatchTarget(url)) {
+    throw new Error(
+      'The page redirected to Roo itself, which cannot be watched',
+    )
   }
 }
 
@@ -291,9 +301,10 @@ async function readOnce(
   // recording it would report a change now and another once the site is back.
   // The same goes for the error page a site sends with an HTTP error status.
   const expression = `(() => {
-    if (/^(chrome-error:|about:blank$)/.test(location.href)) return { unloaded: true };
+    const url = location.href;
+    if (/^(chrome-error:|about:blank$)/.test(url)) return { url, unloaded: true };
     const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
-    if (status >= 400) return { status };
+    if (status >= 400) return { url, status };
     const selector = ${JSON.stringify(selector ?? null)};
     const canQuery = (scope) => Boolean(scope && typeof scope.querySelectorAll === 'function');
     const shadowText = (root) => {
@@ -339,7 +350,7 @@ async function readOnce(
           if (!found.includes(el)) found.push(el);
         }
       }
-      if (found.length === 0) return { missing: true };
+      if (found.length === 0) return { url, missing: true };
       const text = found.map((node) => {
         if (node.shadowRoot) return shadowText(node.shadowRoot);
         const own = node.innerText ?? node.textContent ?? '';
@@ -350,7 +361,7 @@ async function readOnce(
         }
         return [own, ...extra].filter(Boolean).join('\\n\\n');
       }).join('\\n\\n');
-      return { text: text.slice(0, ${MAX_CONTENT_CHARS * 2}) };
+      return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}) };
     }
     const parts = [];
     let hasBody = false;
@@ -365,8 +376,8 @@ async function readOnce(
         if (el.shadowRoot) parts.push(shadowText(el.shadowRoot));
       }
     }
-    if (!hasBody) return { missing: true };
-    return { text: parts.filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
+    if (!hasBody) return { url, missing: true };
+    return { url, text: parts.filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
   })()`
   const result = await session.Runtime.evaluate({
     expression,
