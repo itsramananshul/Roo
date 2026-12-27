@@ -30,7 +30,11 @@ import {
 } from '../../../src/tools/compute/helper'
 import { REPLY_MARKER } from '../../../src/tools/compute/helper-source'
 import { MCP_CLIENT_WORKSPACE_ID } from '../../../src/tools/compute/mcp-tools'
-import { guessNamespace, pubchemUrl } from '../../../src/tools/compute/pubchem'
+import {
+  guessNamespace,
+  lookupCompound,
+  pubchemUrl,
+} from '../../../src/tools/compute/pubchem'
 import {
   lockRequirements,
   PYTHON_LOCK,
@@ -387,6 +391,59 @@ describe('pubchem queries', () => {
     expect(pubchemUrl('name', 'acetic acid')).toContain(
       '/compound/name/acetic%20acid/property/',
     )
+  })
+
+  it('reads bracketed names and formulas, and plain SMILES', () => {
+    expect(guessNamespace('N-(4-hydroxyphenyl)acetamide')).toBe('name')
+    expect(
+      guessNamespace('1,1,1-trichloro-2,2-bis(4-chlorophenyl)ethane'),
+    ).toBe('name')
+    expect(guessNamespace('Ca(OH)2')).toBe('formula')
+    expect(guessNamespace('CCO')).toBe('smiles')
+  })
+
+  it('tries other kinds when a guessed kind finds nothing', async () => {
+    const originalFetch = globalThis.fetch
+    const urls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      urls.push(url)
+      if (url.includes('?smiles=')) {
+        return new Response('Unable to parse input', { status: 400 })
+      }
+      if (url.includes('/compound/fastformula/')) {
+        return new Response(
+          JSON.stringify({
+            PropertyTable: {
+              Properties: [{ CID: 6096, Title: 'Calcium hydroxide' }],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      if (url.includes('/compound/name/')) {
+        return new Response(
+          JSON.stringify({
+            PropertyTable: { Properties: [{ CID: 1983, Title: 'Ethanol' }] },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        )
+      }
+      return new Response('Not found', { status: 404 })
+    }) as typeof fetch
+    try {
+      const found = await lookupCompound('CCO')
+      expect(found.namespace).toBe('name')
+      expect(found.compounds[0]?.CID).toBe(1983)
+      expect(urls[0]).toContain('?smiles=')
+      expect(urls[1]).toContain('/compound/name/')
+      const formula = await lookupCompound('Ca(OH)2')
+      expect(formula.namespace).toBe('formula')
+      expect(urls.at(-1)).toContain('/compound/fastformula/CaH2O2/')
+      await expect(lookupCompound('CCO', 'smiles')).rejects.toThrow('400')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })
 
