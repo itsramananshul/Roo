@@ -1112,7 +1112,8 @@ Requires macOS 13 (Ventura) or later on an Apple Silicon Mac.
 
 The first time, macOS may warn that Roo is from an unidentified developer
 because this build is signed locally and not notarized. Right-click Roo and
-choose Open once.
+choose Open once. On macOS 15 or later, open System Settings, go to Privacy &
+Security, and choose Open Anyway.
 
 Roo keeps its profile, conversations and logs in:
   ~/Library/Application Support/Roo
