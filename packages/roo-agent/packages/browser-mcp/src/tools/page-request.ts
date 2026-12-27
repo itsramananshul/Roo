@@ -97,15 +97,44 @@ export async function pageRequest(
   const expression = `(async () => {
     try {
       const response = await fetch(${JSON.stringify(url)}, ${JSON.stringify(options)});
-      const text = await response.text();
+      const contentType = response.headers.get('content-type') || '';
+      let text = '';
+      let truncated = false;
+      if (contentType.toLowerCase().includes('text/event-stream') && response.body) {
+        // An event stream may stay open forever, so keep what arrives and stop
+        // reading once the stream goes quiet instead of waiting for its end.
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let received = '';
+        try {
+          const first = await reader.read();
+          if (!first.done && first.value) received += decoder.decode(first.value, { stream: true });
+          while (received.length <= ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}) {
+            const next = await Promise.race([
+              reader.read(),
+              new Promise((resolve) => setTimeout(() => resolve(null), 50)),
+            ]);
+            if (!next || next.done) break;
+            if (next.value) received += decoder.decode(next.value, { stream: true });
+          }
+        } finally {
+          reader.cancel().catch(() => {});
+        }
+        truncated = received.length > ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS};
+        text = truncated ? received.slice(0, ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}) : received;
+      } else {
+        const whole = await response.text();
+        truncated = whole.length > ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS};
+        text = truncated ? whole.slice(0, ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}) : whole;
+      }
       return {
         ok: response.ok,
         status: response.status,
         statusText: response.statusText,
         url: response.url,
-        contentType: response.headers.get('content-type') || '',
-        text: text.slice(0, ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}),
-        truncated: text.length > ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS},
+        contentType,
+        text,
+        truncated,
       };
     } catch (error) {
       return { ok: false, status: 0, statusText: '', url: ${JSON.stringify(url)}, contentType: '', text: '', truncated: false, error: String((error && error.message) || error) };

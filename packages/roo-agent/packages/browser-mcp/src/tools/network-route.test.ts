@@ -11,7 +11,7 @@ import {
   network_route,
   stubHeaders,
 } from './network-route'
-import { replayableHeaders } from './page-request'
+import { pageRequest, replayableHeaders } from './page-request'
 
 function route(partial: Partial<NetworkRoute>): NetworkRoute {
   return {
@@ -252,6 +252,71 @@ describe('answering paused requests', () => {
     const result = await page.run({ action: 'add', urlPattern: '*', ...rule })
     expect(result.isError).toBe(true)
     expect(page.calls).toEqual([])
+  })
+})
+
+describe('replaying a request with a live answer stream', () => {
+  const encoder = new TextEncoder()
+  function pageRuntime(
+    response: () => Record<string, unknown>,
+  ): Parameters<typeof pageRequest>[0] {
+    return {
+      Runtime: {
+        evaluate: async (params: { expression: string }) => {
+          const run = new Function('fetch', `return ${params.expression}`)
+          return { result: { value: await run(response) } }
+        },
+      },
+    } as unknown as Parameters<typeof pageRequest>[0]
+  }
+
+  it('returns what arrived on an event stream that stays open', async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: hi\n\n'))
+      },
+    })
+    const runtime = pageRuntime(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      url: 'https://shop.test/sse',
+      headers: new Headers({ 'content-type': 'text/event-stream' }),
+      body,
+      text: () => new Promise(() => {}),
+    }))
+    const answer = await Promise.race([
+      pageRequest(runtime, 'https://shop.test/sse'),
+      Bun.sleep(1_000).then(() => null),
+    ])
+    expect(answer).not.toBeNull()
+    expect(answer?.status).toBe(200)
+    expect(answer?.text).toContain('data: hi')
+  })
+
+  it('returns the whole body when an event stream ends', async () => {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(encoder.encode('data: one\n\n'))
+        controller.enqueue(encoder.encode('data: two\n\n'))
+        controller.close()
+      },
+    })
+    const runtime = pageRuntime(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      url: 'https://shop.test/sse',
+      headers: new Headers({ 'content-type': 'text/event-stream' }),
+      body,
+      text: () => new Promise(() => {}),
+    }))
+    const answer = await Promise.race([
+      pageRequest(runtime, 'https://shop.test/sse'),
+      Bun.sleep(1_000).then(() => null),
+    ])
+    expect(answer).not.toBeNull()
+    expect(answer?.text).toBe('data: one\n\ndata: two\n\n')
   })
 })
 
