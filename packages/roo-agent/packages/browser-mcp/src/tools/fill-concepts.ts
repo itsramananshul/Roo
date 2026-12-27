@@ -522,6 +522,7 @@ const EXACT_ONLY = new Set([
   'ein',
   'extension',
   'ext',
+  'url',
 ])
 
 export const isExactOnly = (phrase: string) => EXACT_ONLY.has(phrase)

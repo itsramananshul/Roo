@@ -149,6 +149,31 @@ describe('fill vocabulary', () => {
     expect(normalizeLabel('Prénom')).toBe('prenom')
   })
 
+  it('does not put the personal website into social or video link boxes', () => {
+    const fields = fieldsOf(`<html><body>
+      <label>Twitter <input type="url" name="tw"></label>
+      <label>Instagram <input type="url" name="ig"></label>
+      <label>Facebook <input type="url" name="fb"></label>
+      <label>Twitter URL <input></label>
+      <label>Facebook profile URL <input></label>
+      <label>Video URL <input></label>
+      <label>Website <input type="url"></label>
+    </body></html>`)
+    const plan = buildFillPlan(
+      fields,
+      factsFromData({ website: 'https://ada.dev' }),
+    )
+    expect(plan.entries.map((item) => item.value)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      'https://ada.dev',
+    ])
+  })
+
   it('takes website and web address as a website, not a street address', () => {
     expect(conceptFromText('Website address')?.concept).toBe('url')
     expect(conceptFromText('Web address')?.concept).toBe('url')
