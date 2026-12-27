@@ -59,6 +59,21 @@ it.each([
   expect(basename(path)).toBe(expected)
 })
 
+it('keeps a name ending after a dot when it is not the file extension', async () => {
+  const names = await Promise.all(
+    ['Report v1.5', 'Invoice 12.2026'].map(async (filename) =>
+      basename(
+        await writeNamedToolOutputFile({
+          filename,
+          extension: 'pdf',
+          content: new Uint8Array([1]),
+        }),
+      ),
+    ),
+  )
+  expect(names).toEqual(['Report-v1-5.pdf', 'Invoice-12-2026.pdf'])
+})
+
 it('saves two documents with one very long title', async () => {
   const document = {
     filename: '季度报告'.repeat(50),

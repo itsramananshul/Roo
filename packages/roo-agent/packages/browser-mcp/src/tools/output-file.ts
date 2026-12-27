@@ -166,7 +166,11 @@ export async function writeNamedToolOutputFile(args: {
 }): Promise<string> {
   const outputDir = await getToolOutputDir()
   const extension = sanitizeSegment(args.extension) || 'bin'
-  const base = documentName(args.filename.replace(/\.[a-z0-9]{1,5}$/i, ''))
+  const suffix = `.${extension.toLowerCase()}`
+  const stem = args.filename.toLowerCase().endsWith(suffix)
+    ? args.filename.slice(0, -suffix.length)
+    : args.filename
+  const base = documentName(stem)
   for (let attempt = 1; ; attempt++) {
     // Nothing clears this folder, so a name used every day runs out of
     // numbers one day; the document is still saved then.
