@@ -81,7 +81,7 @@ export interface McpClientBundle {
   /** URLs of the optional servers that did not connect. */
   unavailable: string[]
   /** Re-reads the custom apps' tool lists; true when one changed. */
-  customToolsChanged?: () => Promise<boolean>
+  customToolsChanged?: (signal?: AbortSignal) => Promise<boolean>
 }
 
 type McpClientHandle =
@@ -89,6 +89,8 @@ type McpClientHandle =
   | { close(): Promise<void> }
 
 const TOOL_LIST_CHECK_TIMEOUT_MS = 1_000
+/** Wait before probing a custom app whose tool list could not be read. */
+const TOOL_LIST_CHECK_REST_MS = 30_000
 
 /** A raw tool definition as the server sends it, for change detection. */
 type ToolDefinition = { name?: string }
@@ -96,11 +98,15 @@ type ToolDefinition = { name?: string }
 async function listToolDefinitions(
   client: McpClientHandle,
   timeoutMs: number,
+  abortSignal?: AbortSignal,
 ): Promise<ToolDefinition[]> {
   if (!('listTools' in client) || typeof client.listTools !== 'function') {
     throw new Error('This MCP client cannot list its tools again.')
   }
-  const signal = AbortSignal.timeout(Math.max(1, timeoutMs))
+  const timeoutSignal = AbortSignal.timeout(Math.max(1, timeoutMs))
+  const signal = abortSignal
+    ? AbortSignal.any([timeoutSignal, abortSignal])
+    : timeoutSignal
   const definitions: ToolDefinition[] = []
   let cursor: string | undefined
   do {
@@ -328,6 +334,7 @@ function withReconnectingMcpTools(
   tools: ToolSet
   readToolDefinitions: (
     timeoutMs: number,
+    signal?: AbortSignal,
   ) => Promise<ToolDefinition[] | undefined>
 } {
   let current = initial
@@ -335,10 +342,20 @@ function withReconnectingMcpTools(
     | Promise<{ client: McpClientHandle; tools: ToolSet } | null>
     | undefined
   let closed = false
-  const reconnect = async (connectTimeoutMs?: number) => {
+  const reconnect = async (
+    connectTimeoutMs?: number,
+    manageFailureCache = true,
+  ) => {
     if (closed) return null
     if (!pending) {
-      pending = connectMcpClient({ ...spec, connectTimeoutMs })
+      pending = (
+        manageFailureCache
+          ? connectMcpClient({ ...spec, connectTimeoutMs })
+          : connectMcpClient(
+              { ...spec, connectTimeoutMs },
+              { create: createMCPClient },
+            )
+      )
         .then(async (next) => {
           if (!next) return null
           if (closed) {
@@ -396,34 +413,47 @@ function withReconnectingMcpTools(
       },
     },
     tools,
-    async readToolDefinitions(timeoutMs) {
-      if (closed) return undefined
+    async readToolDefinitions(timeoutMs, signal) {
+      if (closed || signal?.aborted) return undefined
       const deadline = Date.now() + timeoutMs
       const left = () => Math.max(1, deadline - Date.now())
       const work = (async () => {
         try {
-          return await listToolDefinitions(current.client, left())
+          return await listToolDefinitions(current.client, left(), signal)
         } catch (error) {
-          if (!isMcpSessionExpiredError(error)) return undefined
-          const next = await reconnect(left())
-          if (!next) return undefined
+          if (signal?.aborted || !isMcpSessionExpiredError(error))
+            return undefined
+          // The change check must not mark the app as slow-failing for long.
+          const next = await reconnect(left(), false)
+          if (!next || signal?.aborted) return undefined
           try {
-            return await listToolDefinitions(next.client, left())
+            return await listToolDefinitions(next.client, left(), signal)
           } catch {
             return undefined
           }
         }
       })()
       let timer: ReturnType<typeof setTimeout> | undefined
-      try {
-        return await Promise.race([
-          work,
+      let onAbort: (() => void) | undefined
+      const races: Array<Promise<ToolDefinition[] | undefined>> = [
+        work,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(() => resolve(undefined), timeoutMs)
+        }),
+      ]
+      if (signal) {
+        races.push(
           new Promise<undefined>((resolve) => {
-            timer = setTimeout(() => resolve(undefined), timeoutMs)
+            onAbort = () => resolve(undefined)
+            signal.addEventListener('abort', onAbort, { once: true })
           }),
-        ])
+        )
+      }
+      try {
+        return await Promise.race(races)
       } finally {
         if (timer !== undefined) clearTimeout(timer)
+        if (signal && onAbort) signal.removeEventListener('abort', onAbort)
       }
     },
   }
@@ -478,7 +508,7 @@ export async function createMcpClients(
       }
     }),
   )
-  const toolChangeChecks: Array<() => Promise<boolean>> = []
+  const toolChangeChecks: Array<(signal?: AbortSignal) => Promise<boolean>> = []
   for (const [index, result] of results.entries()) {
     if (result) {
       const spec = specs[index]
@@ -497,11 +527,19 @@ export async function createMcpClients(
         tools: managed.tools,
       })
       let signature = initialSignatures[index]
-      toolChangeChecks.push(async () => {
+      let retryAt = 0
+      toolChangeChecks.push(async (signal) => {
+        if (signal?.aborted || Date.now() < retryAt) return false
         const current = await managed.readToolDefinitions(
           TOOL_LIST_CHECK_TIMEOUT_MS,
+          signal,
         )
-        if (current === undefined) return false
+        if (current === undefined) {
+          if (!signal?.aborted) {
+            retryAt = Date.now() + TOOL_LIST_CHECK_REST_MS
+          }
+          return false
+        }
         const nextSignature = toolDefinitionsSignature(current)
         // A slow or failed first read is retried as the baseline later.
         if (signature === undefined) {
@@ -535,10 +573,10 @@ export async function createMcpClients(
     toolsByServer,
     unavailable,
     ...(toolChangeChecks.length > 0 && {
-      customToolsChanged: async () =>
+      customToolsChanged: async (signal?: AbortSignal) =>
         (
           await Promise.all(
-            toolChangeChecks.map((check) => check().catch(() => false)),
+            toolChangeChecks.map((check) => check(signal).catch(() => false)),
           )
         ).some(Boolean),
     }),
