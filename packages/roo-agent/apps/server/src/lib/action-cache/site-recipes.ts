@@ -314,8 +314,8 @@ const SUBMIT_TAGS = new Set(['button', 'a', 'input'])
 /**
  * A step that would send, pay, order, delete or otherwise submit: a click or
  * key press on a button or link whose name says so or that has no name, or
- * pressing Enter (which submits the form it is typed in). Site recipe replay
- * never performs one.
+ * pressing Enter (which submits the form it is typed in), also as a line end
+ * in typed text. Site recipe replay never performs one.
  */
 export function isSubmitLikeStep(action: CachedAction): boolean {
   if (
@@ -323,6 +323,10 @@ export function isSubmitLikeStep(action: CachedAction): boolean {
     /(^|\+)(enter|return|numpadenter)$/i.test(action.key ?? '')
   ) {
     return true
+  }
+  // Typing presses Enter for every line end.
+  if (action.kind === 'type' || action.kind === 'fill') {
+    return /[\r\n]/.test(action.value ?? '')
   }
   if (action.kind !== 'click' && action.kind !== 'press') return false
   const locator = action.locator
