@@ -89,6 +89,16 @@ describe('typeText in a code editor', () => {
     })
   }
 
+  it('pastes a list into a rich-text editor in one piece', async () => {
+    const { state, session } = focusedEditor({
+      selector: '[contenteditable="true"]',
+    })
+    const LIST = 'Plan:\n1. Buy milk\n- Call Sam\nThanks,\nAnna'
+    await typeText(session, LIST)
+    expect(state.pastes).toBe(1)
+    expect(state.text).toBe(LIST)
+  })
+
   it('counts as something the agent does in the page', async () => {
     const { state, session } = focusedEditor({
       selector: '.cm-editor .cm-content',

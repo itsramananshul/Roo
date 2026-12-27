@@ -23,10 +23,14 @@ export async function typeFillText(
   // The Tab key would leave the field and lose the rest of the value.
   const type = (text: string) =>
     pressKeysFor(keys, text, signal, { tabsAsText: true })
-  if (!/[\r\n]/.test(value)) return type(value)
-  // First, as the text area of a code editor may read as a plain textarea.
+  // Rich-text editors turn typed "1. " and "- " into lists, and code editors
+  // indent after Enter; a paste goes in as literal text, in one piece.
+  const hasBreak = /[\r\n]/.test(value)
   signal?.throwIfAborted()
-  if (await pasteIntoCodeEditor(session, value)) return
+  if (await pasteIntoCodeEditor(session, value, { singleLine: !hasBreak })) {
+    return
+  }
+  if (!hasBreak) return type(value)
   const field =
     (await readFieldText(session, backendNodeId).catch(() => null)) ??
     (await readFocusedFieldText(keys).catch(() => null))
