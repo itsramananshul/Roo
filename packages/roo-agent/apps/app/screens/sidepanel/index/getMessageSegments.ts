@@ -1,4 +1,7 @@
-import { unwrapRooToolCall } from '@roo/shared/mcp/agent-tool-call'
+import {
+  unwrapRooToolCall,
+  unwrapToolRunCall,
+} from '@roo/shared/mcp/agent-tool-call'
 import type { UIMessage } from 'ai'
 import { partsOf } from '@/modules/chat/message-parts'
 import { failedOutputText } from '@/modules/chat/tool-failure'
@@ -66,6 +69,12 @@ function parseNudgeOutput(output: unknown): NudgeData | null {
   return null
 }
 
+function inputRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {}
+}
+
 export const getMessageSegments = (
   message: UIMessage,
   isLastMessage: boolean,
@@ -120,12 +129,15 @@ export const getMessageSegments = (
         errorText?: string
         approval?: { id: string; approved?: boolean; reason?: string }
       }
-      const { name: toolName, input } = unwrapRooToolCall(
+      const rooCall = unwrapRooToolCall(
         part.type === 'dynamic-tool'
           ? (toolPart.toolName ?? 'tool')
           : toolPart.type.replace('tool-', ''),
         toolPart.input ?? {},
       )
+      const inner = unwrapToolRunCall(rooCall.name, rooCall.input)
+      const toolName = inner.name
+      const input = inputRecord(inner.input)
 
       if (NUDGE_TOOLS.has(toolName) && toolPart.state === 'output-available') {
         flushToolBatch()

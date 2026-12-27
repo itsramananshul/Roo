@@ -191,6 +191,53 @@ describe('buildRunTimeline', () => {
     expect(restored.entries[1].images).toHaveLength(1)
   })
 
+  it('hides a nudge run through tool_run and names the tool that ran', () => {
+    const [turn] = buildRunTimeline([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'schedule' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          toolPart('t1', 'navigate', 'output-available'),
+          toolPart('t2', 'tool_run', 'output-available', {
+            input: {
+              name: 'suggest_schedule',
+              input: {
+                query: 'check mail daily',
+                suggestedName: 'Morning mail',
+                scheduleType: 'daily',
+              },
+            },
+            output: {
+              content: [
+                {
+                  type: 'text',
+                  text: JSON.stringify({
+                    type: 'schedule_suggestion',
+                    query: 'check mail daily',
+                    suggestedName: 'Morning mail',
+                    scheduleType: 'daily',
+                    scheduleTime: '09:00',
+                  }),
+                },
+              ],
+              isError: false,
+            },
+          }),
+          toolPart('t3', 'tool_run', 'output-available', {
+            input: { name: 'take_screenshot', input: { fullPage: true } },
+            output: { content: [{ type: 'text', text: 'Saved' }] },
+          }),
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(turn?.entries.map((entry) => entry.toolName)).toEqual([
+      'navigate',
+      'take_screenshot',
+    ])
+    expect(turn?.entries[1]?.argsSummary).toBe('fullPage: true')
+  })
+
   it('leaves other tools with such fields and unreadable results alone', () => {
     const input = { server: 'db1', tool: 'psql', arguments: { url: 'x' } }
     const part = (toolCallId: string, toolName: string, output: string) => ({
