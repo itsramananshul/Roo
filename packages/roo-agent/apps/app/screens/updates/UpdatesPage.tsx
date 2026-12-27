@@ -141,9 +141,9 @@ export const UpdatesPage: FC = () => {
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
               <div>
                 <p className="font-medium">
-                  {status.available === null
-                    ? "Couldn't check for updates."
-                    : 'This update cannot be installed here.'}
+                  {status.errorKind === 'unsupported_platform'
+                    ? 'This update cannot be installed here.'
+                    : "Couldn't check for updates."}
                 </p>
                 <p className="text-muted-foreground">{status.error}</p>
               </div>

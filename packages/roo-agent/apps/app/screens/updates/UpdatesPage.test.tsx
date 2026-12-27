@@ -58,4 +58,42 @@ describe('UpdatesPage', () => {
     expect(html).toContain('Update status is unknown.')
     expect(checkNowButton(html)).not.toContain('disabled=""')
   })
+
+  it('shows a ready download and its install button when the check fails', () => {
+    hookState = {
+      status: {
+        repo: 'itsramananshul/Roo',
+        current: '0.0.169',
+        currentSource: 'server',
+        latest: '0.0.170',
+        available: true,
+        notes: null,
+        releaseName: null,
+        releaseUrl: null,
+        publishedAt: null,
+        asset: {
+          name: 'Roo-0.0.170-arm64.dmg',
+          size: 1,
+          url: 'https://github.com/itsramananshul/Roo/releases/download/v0.0.170/Roo-0.0.170-arm64.dmg',
+        },
+        checkedAt: '2026-12-09T00:00:00.000Z',
+        error: 'Could not reach GitHub: The operation timed out.',
+        errorKind: 'offline',
+        download: {
+          phase: 'ready',
+          version: '0.0.170',
+          received: 1,
+          total: 1,
+        },
+        install: { supported: true },
+      },
+      isLoading: false,
+      error: null,
+    }
+    const html = render()
+
+    expect(html).toContain('check for updates')
+    expect(html).not.toContain('cannot be installed here')
+    expect(html).toContain('Install and restart')
+  })
 })

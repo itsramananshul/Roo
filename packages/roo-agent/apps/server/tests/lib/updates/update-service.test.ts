@@ -407,6 +407,47 @@ describe('install', () => {
     await expect(service.install()).rejects.toThrow('Download the update')
   })
 
+  it('installs a verified download after GitHub stops answering', async () => {
+    for (const failure of [
+      { status: 500, headers: {} },
+      { status: 403, headers: { 'x-ratelimit-remaining': '0' } },
+    ]) {
+      fake.latestStatus = 200
+      fake.latestHeaders = {}
+      fake.release = release('v0.0.170', [
+        dmgAsset('0.0.170', `sha256:${PAYLOAD_SHA}`),
+      ])
+      const bundle = fakeBundle()
+      const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+      const { service, spawned, advance } = makeService({
+        bundlePath: bundle,
+        updatesDir,
+      })
+      await service.startDownload()
+      await service.waitForDownload()
+      expect((await service.getStatus()).download.phase).toBe('ready')
+
+      advance(61 * 60 * 1000)
+      fake.latestStatus = failure.status
+      fake.latestHeaders = failure.headers
+
+      const status = await service.getStatus()
+      expect(status.error).toBeTruthy()
+      expect(status.download.phase).toBe('ready')
+      expect(status.available).toBe(true)
+      expect(status.latest).toBe('0.0.170')
+      expect(status.asset?.name).toBe('Roo-0.0.170-arm64.dmg')
+
+      const again = await service.startDownload()
+      expect(again.download.phase).toBe('ready')
+      expect(spawned).toHaveLength(0)
+
+      const result = await service.install()
+      expect(result.platform).toBe('darwin')
+      expect(spawned).toHaveLength(1)
+    }
+  })
+
   it('spawns the detached helper with the DMG and bundle on macOS', async () => {
     const bundle = fakeBundle()
     const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
