@@ -182,12 +182,17 @@ export function createMcpRoutes(deps: McpRouteDeps) {
   // internal ACP client depends on.
   const modern = createMcpHandler(buildServer, { legacy: 'reject' })
 
-  app.get('/', (c) =>
-    c.json({
+  app.get('/', (c) => {
+    // An MCP client asking for the event stream gets the spec's "no stream
+    // here" answer; a 200 page makes official clients retry once a second.
+    if (c.req.header('accept')?.includes('text/event-stream')) {
+      return c.body(null, 405, { Allow: 'POST' })
+    }
+    return c.json({
       status: 'ok',
       message: 'MCP server is running. Use POST to interact.',
-    }),
-  )
+    })
+  })
 
   app.post('/', async (c) => {
     const raw = c.req.raw
