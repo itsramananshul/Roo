@@ -124,6 +124,7 @@ function openAndUpdate(
     sqlite.exec(`PRAGMA busy_timeout = ${OPEN_TIMEOUT_MS}`)
     useWriteAheadLog(sqlite)
     sqlite.exec('PRAGMA foreign_keys = ON')
+    sqlite.exec('PRAGMA secure_delete = ON')
 
     if (options.runMigrations !== false) {
       if (migrationsDir) {

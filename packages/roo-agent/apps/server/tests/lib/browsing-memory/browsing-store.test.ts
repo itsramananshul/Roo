@@ -4,7 +4,7 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -22,7 +22,7 @@ import type {
   TabReader,
   TabReadResult,
 } from '../../../src/lib/browsing-memory/page-reader'
-import { closeDb, initializeDb } from '../../../src/lib/db'
+import { closeDb, getDbHandle, initializeDb } from '../../../src/lib/db'
 
 const DAY = 86_400_000
 const NOW = Date.UTC(2026, 11, 9, 12)
@@ -225,6 +225,57 @@ describe('browsing memory retention and deletion', () => {
     await page('https://c.example/4', 'C4', 'x words')
     expect(await store.deleteAll()).toBe(1)
     expect(await store.search({ query: 'words', now: NOW })).toEqual([])
+  })
+
+  it('scrubs deleted page text from the database files and shrinks delete-all', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-browsing-memory-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'roo.sqlite')
+    initializeDb({ dbPath })
+    for (let i = 0; i < 300; i++) {
+      await page(
+        `https://z.example/${i}`,
+        `Page ${i}`,
+        `ZEBRASECRET${i} ${'filler '.repeat(400)}`,
+        NOW,
+      )
+    }
+    getDbHandle().sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+    const before = statSync(dbPath).size
+    expect(await store.deleteAll()).toBe(300)
+    expect(await store.countPages()).toBe(0)
+    const files = () =>
+      readdirSync(dir).filter((name) => name.startsWith('roo.sqlite'))
+    for (const name of files()) {
+      expect(readFileSync(join(dir, name)).includes('ZEBRASECRET')).toBe(false)
+    }
+    expect(statSync(dbPath).size).toBeLessThan(before)
+
+    await page('https://after.example/', 'After', 'fresh words', NOW)
+    expect(
+      (await store.search({ query: 'fresh', now: NOW })).map(
+        (hit) => hit.title,
+      ),
+    ).toEqual(['After'])
+    closeDb()
+    initializeDb({ dbPath })
+    expect(await store.countPages()).toBe(1)
+  })
+
+  it('scrubs a single deleted page from the database file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'roo-browsing-memory-'))
+    tempDirs.push(dir)
+    const dbPath = join(dir, 'roo.sqlite')
+    initializeDb({ dbPath })
+    await page('https://gone.example/', 'Gone', 'GONEMARKER deleted text')
+    const [hit] = await store.search({ query: 'GONEMARKER', now: NOW })
+    expect(hit).toBeDefined()
+    expect(await store.deletePage(hit?.id ?? '')).toBe(true)
+    for (const name of readdirSync(dir).filter((f) =>
+      f.startsWith('roo.sqlite'),
+    )) {
+      expect(readFileSync(join(dir, name)).includes('GONEMARKER')).toBe(false)
+    }
   })
 
   it('forgets pages an older version kept from sites on the list', async () => {
