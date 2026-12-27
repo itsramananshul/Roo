@@ -36,6 +36,7 @@ describe('computer on a scaled display', () => {
     display: number,
     css: { width: number; height: number },
     zoom = 1,
+    picture = display,
   ) {
     const ratio = display * zoom
     const clips: Clip[] = []
@@ -58,8 +59,8 @@ describe('computer on a scaled display', () => {
           const png = Buffer.alloc(33)
           png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
           png.write('IHDR', 12, 'latin1')
-          png.writeUInt32BE(Math.round(clip.width * clip.scale * display), 16)
-          png.writeUInt32BE(Math.round(clip.height * clip.scale * display), 20)
+          png.writeUInt32BE(Math.round(clip.width * clip.scale * picture), 16)
+          png.writeUInt32BE(Math.round(clip.height * clip.scale * picture), 20)
           return { data: png.toString('base64') }
         },
       },
@@ -72,7 +73,15 @@ describe('computer on a scaled display', () => {
           events.push({ ...event })
         },
       },
-      Runtime: { evaluate: async () => ({ result: {} }) },
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => ({
+          result: {
+            ...(expression === 'devicePixelRatio' && {
+              value: picture * zoom,
+            }),
+          },
+        }),
+      },
       Emulation: { setFocusEmulationEnabled: async () => {} },
     }
     const ctx = {
@@ -122,6 +131,16 @@ describe('computer on a scaled display', () => {
     })
     await failed({ action: 'zoom', region: [3000, 3000, 3200, 3100] })
     expect(page.clicks).toEqual([])
+  })
+
+  it('shows the full picture on a Retina display when the emulated device has scale 1', async () => {
+    const page = pageAt(2, { width: 1920, height: 1080 }, 1, 1)
+    const shot = (await page.run({ action: 'screenshot' })) as {
+      structuredContent: { width: number; height: number }
+    }
+    expect(shot.structuredContent).toMatchObject({ width: 1280, height: 720 })
+    await page.run({ action: 'click', coordinate: [640, 360] })
+    expect(page.clicks.at(-1)).toEqual({ x: 960, y: 540 })
   })
 
   it('drags through every point of the path', async () => {

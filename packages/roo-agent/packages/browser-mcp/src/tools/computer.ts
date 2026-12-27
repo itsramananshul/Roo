@@ -180,15 +180,31 @@ function stateFor(browser: BrowserSession, page: number): PageState {
 async function viewportOf(session: ProtocolApi) {
   const metrics = await session.Page.getLayoutMetrics()
   const view = metrics.cssVisualViewport
+  // devicePixelRatio is the density of the picture actually captured, which
+  // can differ from the screen's when a tab is emulated (a 1x device on a
+  // Retina display). Fall back to the viewport metrics when it is unavailable.
+  let ratio = metrics.visualViewport.clientWidth / view.clientWidth || 1
+  try {
+    const evaluated = await session.Runtime.evaluate({
+      expression: 'devicePixelRatio',
+      returnByValue: true,
+    })
+    const value = evaluated.result?.value
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+      ratio = value
+    }
+  } catch {
+    // Keep the viewport ratio.
+  }
   return {
     width: view.clientWidth,
     height: view.clientHeight,
     pageX: view.pageX,
     pageY: view.pageY,
     zoom: pageZoom(metrics),
-    // Screen pixels per page pixel: the display's scale (1.5 on a Windows
-    // display at 150%, 2 on Retina) times the page's zoom.
-    ratio: metrics.visualViewport.clientWidth / view.clientWidth || 1,
+    // Picture pixels per page pixel: the display's (or emulated device's)
+    // scale times the page's zoom.
+    ratio,
   }
 }
 
