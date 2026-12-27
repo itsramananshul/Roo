@@ -25,12 +25,13 @@ type RunnerWindow = Window & {
 const target = window as RunnerWindow
 if (!target.__rooAutoconsent) {
   const state: RunnerState = { messages: [], detectedCmps: [], clicks: 0 }
-  let started = false
   target.__rooAutoconsent = {
     state,
     start(options) {
-      if (started) return
-      started = true
+      state.messages = []
+      state.detectedCmps = []
+      state.clicks = 0
+      delete state.lifecycle
       const instance = new AutoConsent(async (message) => {
         const record = message as unknown as {
           type: string

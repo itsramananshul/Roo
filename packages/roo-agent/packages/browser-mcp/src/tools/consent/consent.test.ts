@@ -164,6 +164,71 @@ describe('autoconsent runner', () => {
     ).toBe('failed')
   })
 
+  it('starts each run with fresh state', () => {
+    const { document } = parseHTML('<html><body></body></html>')
+    const fakeWindow: Record<string, unknown> = {
+      location: { href: 'https://shop.test/' },
+      top: null,
+    }
+    fakeWindow.top = fakeWindow
+    const idle: Array<() => void> = []
+    const previous = globalThis.requestIdleCallback
+    const previousLocation = (globalThis as { location?: unknown }).location
+    ;(
+      globalThis as unknown as {
+        requestIdleCallback: (callback: () => void) => number
+      }
+    ).requestIdleCallback = (callback) => {
+      idle.push(callback)
+      return idle.length
+    }
+    ;(globalThis as unknown as { location: unknown }).location = {
+      href: 'https://shop.test/',
+      ancestorOrigins: [],
+    }
+    try {
+      new Function('window', 'document', autoconsentInpageScript())(
+        fakeWindow,
+        document,
+      )
+      const api = fakeWindow.__rooAutoconsent as {
+        state: {
+          messages: unknown[]
+          detectedCmps: string[]
+          clicks: number
+          lifecycle?: string
+        }
+        start(options: { detectRetries: number }): void
+      }
+      api.state.messages.push({ type: 'autoconsentDone', cmp: 'Old' })
+      api.state.detectedCmps = ['Old']
+      api.state.clicks = 3
+      api.state.lifecycle = 'done'
+      api.start({ detectRetries: 1 })
+      expect(api.state.detectedCmps).toEqual([])
+      expect(api.state.clicks).toBe(0)
+      expect(JSON.stringify(api.state.messages)).not.toContain('Old')
+      expect(api.state.lifecycle).not.toBe('done')
+      expect(idle).toHaveLength(1)
+    } finally {
+      if (previous === undefined) {
+        delete (
+          globalThis as unknown as {
+            requestIdleCallback?: (callback: () => void) => number
+          }
+        ).requestIdleCallback
+      } else {
+        globalThis.requestIdleCallback = previous
+      }
+      if (previousLocation === undefined) {
+        delete (globalThis as { location?: unknown }).location
+      } else {
+        ;(globalThis as unknown as { location: unknown }).location =
+          previousLocation
+      }
+    }
+  })
+
   it('bundles autoconsent into a self-contained in-page script', () => {
     const script = autoconsentInpageScript()
     expect(script.length).toBeGreaterThan(100_000)
