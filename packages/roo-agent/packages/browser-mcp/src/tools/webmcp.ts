@@ -319,15 +319,33 @@ export const webmcp = defineTool({
         output: response.output ?? null,
       })
     }
-    const path = await writeTempToolOutputFile({
-      toolName: 'webmcp',
-      extension: 'json',
-      content: output,
-    })
-    return textResult(
-      `${wrapUntrusted(output.slice(0, OUTPUT_INLINE_MAX_CHARS), origin)}\n\nOutput truncated; full output (${output.length} chars) saved to: ${path}`,
-      { page: args.page, tool: target.name, status: response.status, path },
+    const excerpt = wrapUntrusted(
+      output.slice(0, OUTPUT_INLINE_MAX_CHARS),
+      origin,
     )
+    try {
+      const path = await writeTempToolOutputFile({
+        toolName: 'webmcp',
+        extension: 'json',
+        content: output,
+      })
+      return textResult(
+        `${excerpt}\n\nOutput truncated; full output (${output.length} chars) saved to: ${path}`,
+        { page: args.page, tool: target.name, status: response.status, path },
+      )
+    } catch (error) {
+      const saveError = error instanceof Error ? error.message : String(error)
+      return textResult(
+        `${excerpt}\n\nOutput truncated; full output (${output.length} chars) could not be saved to a Roo output file: ${saveError}`,
+        {
+          page: args.page,
+          tool: target.name,
+          status: response.status,
+          outputWriteFailed: true,
+          error: saveError,
+        },
+      )
+    }
   },
 })
 
