@@ -271,6 +271,21 @@ describe('value normalization', () => {
     ).toBe('03121990')
   })
 
+  it('formats date text boxes to satisfy their pattern and maxlength', () => {
+    const field = {
+      kind: 'text' as const,
+      label: 'Date of birth',
+      placeholder: '',
+      inputType: 'text',
+      pattern: '\\d{2}/\\d{2}/\\d{4}',
+      maxLength: 10,
+    }
+    const adapted = adaptTextValue('12 March 1990', 'bday', field)
+    expect(adapted.value).toBe('12/03/1990')
+    expect(adapted.value).toHaveLength(10)
+    expect(adapted.confidence).toBeGreaterThan(0.5)
+  })
+
   it('fills time and week inputs with the forms the browser keeps', () => {
     const time = {
       kind: 'text' as const,
