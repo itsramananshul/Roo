@@ -43,6 +43,7 @@ describe('/mcp BrowserMcpModule adapter', () => {
       leaseToken: 'lease-1',
       requestedReadOnly: true,
       includeStructuredContent: true,
+      listChanged: false,
     })
   })
 

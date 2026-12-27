@@ -116,6 +116,7 @@ function parseJson<T>(body: string): Partial<T> | null {
 
 export class OAuthTokenManager {
   private readonly pendingFlows = new Map<string, PendingOAuthFlow>()
+  private expiryTimer: ReturnType<typeof setTimeout> | undefined
   private readonly refreshLocks = new Map<
     string,
     Promise<StoredOAuthTokens | null>
@@ -151,6 +152,7 @@ export class OAuthTokenManager {
       createdAt: Date.now(),
     })
     this.cleanExpiredFlows()
+    this.scheduleExpiryCheck()
 
     const redirectUri = buildRedirectUri()
     const params = new URLSearchParams({
@@ -175,6 +177,7 @@ export class OAuthTokenManager {
     if (!flow) throw new Error('Invalid or expired OAuth state')
     if (Date.now() - flow.createdAt > TIMEOUTS.OAUTH_FLOW_TTL) {
       this.pendingFlows.delete(state)
+      this.stopCallbackIfIdle()
       throw new Error('OAuth flow expired. Please try again.')
     }
 
@@ -569,15 +572,25 @@ export class OAuthTokenManager {
     this.store.deleteTokens(this.rooId, provider)
   }
 
+  /** Drops a pending sign-in (denied or cancelled) and releases the port if idle. */
+  cancelPendingFlow(state?: string | null): void {
+    if (state) this.pendingFlows.delete(state)
+    this.stopCallbackIfIdle()
+  }
+
   stopCallbackServer(): void {
+    this.clearExpiryTimer()
     this.callbackServer.stop()
   }
 
   private stopCallbackIfIdle(): void {
-    const hasPkceFlows = this.pendingFlows.size > 0
-    if (!hasPkceFlows) {
-      this.callbackServer.stop()
+    this.cleanExpiredFlows()
+    if (this.pendingFlows.size > 0) {
+      this.scheduleExpiryCheck()
+      return
     }
+    this.clearExpiryTimer()
+    this.callbackServer.stop()
   }
 
   private cleanExpiredFlows(): void {
@@ -587,6 +600,29 @@ export class OAuthTokenManager {
         this.pendingFlows.delete(state)
       }
     }
+  }
+
+  private clearExpiryTimer(): void {
+    if (this.expiryTimer !== undefined) {
+      clearTimeout(this.expiryTimer)
+      this.expiryTimer = undefined
+    }
+  }
+
+  private scheduleExpiryCheck(): void {
+    this.clearExpiryTimer()
+    let earliest = Number.POSITIVE_INFINITY
+    for (const flow of this.pendingFlows.values()) {
+      earliest = Math.min(earliest, flow.createdAt + TIMEOUTS.OAUTH_FLOW_TTL)
+    }
+    if (!Number.isFinite(earliest)) return
+    this.expiryTimer = setTimeout(
+      () => {
+        this.expiryTimer = undefined
+        this.stopCallbackIfIdle()
+      },
+      Math.max(0, earliest - Date.now()) + 1,
+    )
   }
 }
 
