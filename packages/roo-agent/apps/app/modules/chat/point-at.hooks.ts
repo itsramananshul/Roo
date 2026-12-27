@@ -27,30 +27,44 @@ async function errorOf(response: {
 /**
  * Runs one "Point at it" pick in the tab the panel belongs to: starts the
  * picker, polls until the user clicks an element or presses Esc, and can be
- * cancelled from the panel. No time limit; unmounting cancels.
+ * cancelled from the panel. Unmounting or closing the panel cancels it.
  */
 export function usePointAt() {
   const { baseUrl } = useAgentServerUrl()
   const [pointing, setPointing] = useState(false)
   const current = useRef<{ pickId: string; stopped: boolean } | null>(null)
 
-  const cancel = useCallback(async () => {
-    const pick = current.current
-    if (!pick || !baseUrl) return
-    pick.stopped = true
-    current.current = null
-    setPointing(false)
-    await client(baseUrl)
-      [':pickId'].cancel.$post({ param: { pickId: pick.pickId } })
-      .catch(() => undefined)
-  }, [baseUrl])
-
-  useEffect(
-    () => () => {
-      void cancel()
+  const cancel = useCallback(
+    async (keepalive = false) => {
+      const pick = current.current
+      if (!pick || !baseUrl) return
+      pick.stopped = true
+      current.current = null
+      setPointing(false)
+      if (keepalive) {
+        void fetch(
+          `${baseUrl}/point/${encodeURIComponent(pick.pickId)}/cancel`,
+          { method: 'POST', keepalive: true },
+        ).catch(() => undefined)
+        return
+      }
+      await client(baseUrl)
+        [':pickId'].cancel.$post({ param: { pickId: pick.pickId } })
+        .catch(() => undefined)
     },
-    [cancel],
+    [baseUrl],
   )
+
+  useEffect(() => {
+    const onPageHide = () => {
+      void cancel(true)
+    }
+    window.addEventListener('pagehide', onPageHide)
+    return () => {
+      window.removeEventListener('pagehide', onPageHide)
+      void cancel()
+    }
+  }, [cancel])
 
   const point = useCallback(
     async (tabId: number, prompt?: string): Promise<PickState> => {

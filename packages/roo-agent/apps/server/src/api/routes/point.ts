@@ -8,8 +8,8 @@
  *
  * One pick at a time: starting another cancels the previous. The picker is
  * @roo/browser-mcp's pickElement (the same one the agent's `point` tool
- * uses); nothing on the page is clicked. There is no time limit: the panel
- * cancels when the user does.
+ * uses); nothing on the page is clicked. The panel cancels when the user does,
+ * and a pick nobody has polled for a few seconds is cancelled too.
  */
 
 import { zValidator } from '@hono/zod-validator'
@@ -25,19 +25,41 @@ const StartSchema = z.object({
 })
 const IdParamSchema = z.object({ pickId: z.string().uuid() })
 
+/** A pick nobody has polled for this long is cancelled. */
+const PICK_IDLE_MS = 5_000
+
 interface ActivePick {
   id: string
   tabId: number
   abort: AbortController
   outcome?: PickOutcome
   error?: string
+  idleTimer?: ReturnType<typeof setTimeout>
 }
 
-export function createPointRoutes(options: { browserSession: BrowserSession }) {
+export function createPointRoutes(options: {
+  browserSession: BrowserSession
+  idleMs?: number
+}) {
+  const idleMs = options.idleMs ?? PICK_IDLE_MS
   let active: ActivePick | null = null
 
+  const clearIdle = (pick: ActivePick) => {
+    if (pick.idleTimer) clearTimeout(pick.idleTimer)
+    pick.idleTimer = undefined
+  }
+  const armIdle = (pick: ActivePick) => {
+    clearIdle(pick)
+    pick.idleTimer = setTimeout(() => {
+      if (active?.id !== pick.id || pick.outcome || pick.error) return
+      pick.abort.abort()
+    }, idleMs)
+    ;(pick.idleTimer as { unref?: () => void }).unref?.()
+  }
   const cancelActive = () => {
-    if (active && !active.outcome && !active.error) active.abort.abort()
+    if (!active) return
+    clearIdle(active)
+    if (!active.outcome && !active.error) active.abort.abort()
   }
 
   return new Hono<Env>()
@@ -56,14 +78,17 @@ export function createPointRoutes(options: { browserSession: BrowserSession }) {
         abort: new AbortController(),
       }
       active = pick
+      armIdle(pick)
       pickElement(options.browserSession, pageId, {
         prompt: prompt || 'click the element you mean',
         signal: pick.abort.signal,
       }).then(
         (outcome) => {
+          clearIdle(pick)
           pick.outcome = outcome
         },
         (error) => {
+          clearIdle(pick)
           pick.error = error instanceof Error ? error.message : String(error)
         },
       )
@@ -77,7 +102,10 @@ export function createPointRoutes(options: { browserSession: BrowserSession }) {
       if (active.error) {
         return c.json({ pickId, status: 'error', error: active.error })
       }
-      if (!active.outcome) return c.json({ pickId, status: 'waiting' })
+      if (!active.outcome) {
+        armIdle(active)
+        return c.json({ pickId, status: 'waiting' })
+      }
       return c.json({ pickId, ...active.outcome })
     })
     .post('/:pickId/cancel', zValidator('param', IdParamSchema), (c) => {
