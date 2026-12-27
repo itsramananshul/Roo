@@ -1,5 +1,11 @@
 import { z } from 'zod/v4'
-import { defineTool, textResult, throwIfAborted } from './framework'
+import { startCallBudget } from './call-budget'
+import {
+  defineTool,
+  racePageHold,
+  textResult,
+  throwIfAborted,
+} from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { wrapUntrusted } from './trust-boundary'
 import { runWebRead, type WebReadOutcome } from './web-read/read-page'
@@ -36,20 +42,60 @@ export interface TabReading {
   note?: string
 }
 
+const BUDGET_NOTE =
+  "Not read: this call's time budget ran out before this tab was read. Call tabs_read again for this tab."
+
+function resultText(result: {
+  content: Array<{ type: string; text?: string }>
+}): string {
+  return result.content
+    .map((item) => (item.type === 'text' ? (item.text ?? '') : ''))
+    .filter(Boolean)
+    .join('\n')
+}
+
+function unreadReading(
+  ctx: Parameters<typeof runWebRead>[0],
+  page: number,
+  note: string,
+): TabReading {
+  const info = ctx.session.pages.getInfo(page)
+  return {
+    page,
+    title: info?.title ?? null,
+    url: info?.url ?? null,
+    status: 'error',
+    text: '',
+    contentLength: 0,
+    truncated: false,
+    note,
+  }
+}
+
 async function readOne(
   ctx: Parameters<typeof runWebRead>[0],
   page: number,
   maxChars: number,
 ): Promise<TabReading> {
   try {
-    const outcome = await runWebRead(ctx, {
-      page,
-      mode: 'auto',
-      // Read the tab as the user sees it: keepOpen forces the in-browser path
-      // (their session) over public site APIs, and the tab is theirs anyway.
-      keepOpen: true,
-      dismissConsent: false,
-    })
+    const guarded = await racePageHold('tabs_read', page, ctx, (signal) =>
+      runWebRead(
+        { ...ctx, signal },
+        {
+          page,
+          mode: 'auto',
+          // Read the tab as the user sees it: keepOpen forces the in-browser
+          // path (their session) over public site APIs, and the tab is theirs
+          // anyway.
+          keepOpen: true,
+          dismissConsent: false,
+        },
+      ),
+    )
+    if ('held' in guarded) {
+      return unreadReading(ctx, page, resultText(guarded.held))
+    }
+    const outcome = guarded.value
     const extracted = outcome.extracted
     const title =
       extracted?.title ?? ctx.session.pages.getInfo(page)?.title ?? null
@@ -164,16 +210,45 @@ export const tabs_read = defineTool({
   handler: async (args, ctx) => {
     const pages = [...new Set(args.pages)]
     const readings: TabReading[] = new Array(pages.length)
+    const budget = startCallBudget(ctx)
     let next = 0
+    const readWithinBudget = async (page: number): Promise<TabReading> => {
+      if (budget.expired()) return unreadReading(ctx, page, BUDGET_NOTE)
+      const remaining = budget.remainingMs()
+      if (remaining === undefined)
+        return readOne(ctx, page, args.maxCharsPerTab)
+      const controller = new AbortController()
+      const followParent = () => controller.abort(ctx.signal?.reason)
+      if (ctx.signal?.aborted) followParent()
+      else ctx.signal?.addEventListener('abort', followParent, { once: true })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const outOfTime = new Promise<'outOfTime'>((resolve) => {
+        timer = setTimeout(() => resolve('outOfTime'), remaining)
+      })
+      try {
+        const outcome = await Promise.race([
+          readOne(
+            { ...ctx, signal: controller.signal },
+            page,
+            args.maxCharsPerTab,
+          ),
+          outOfTime,
+        ])
+        if (outcome === 'outOfTime') {
+          controller.abort(new Error('The call budget ran out.'))
+          return unreadReading(ctx, page, BUDGET_NOTE)
+        }
+        return outcome
+      } finally {
+        if (timer) clearTimeout(timer)
+        ctx.signal?.removeEventListener('abort', followParent)
+      }
+    }
     const worker = async () => {
       while (next < pages.length) {
         const index = next++
         throwIfAborted(ctx.signal)
-        readings[index] = await readOne(
-          ctx,
-          pages[index] as number,
-          args.maxCharsPerTab,
-        )
+        readings[index] = await readWithinBudget(pages[index] as number)
       }
     }
     await Promise.all(

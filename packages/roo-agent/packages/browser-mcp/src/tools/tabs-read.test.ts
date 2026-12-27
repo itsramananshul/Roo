@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { executeTool } from './framework'
+import { executeTool, pageHoldGuard } from './framework'
 import { TABS_READ_LIMITS, tabs_read } from './tabs-read'
 import type { PageSignals } from './web-read/walls'
 
@@ -14,6 +14,8 @@ interface FakeTab {
   body?: string
   /** Attaching to the tab fails (closed or frozen). */
   broken?: boolean
+  /** The tab's main thread never answers. */
+  stuck?: boolean
 }
 
 function fakeBrowser(tabs: Record<number, FakeTab>) {
@@ -28,7 +30,8 @@ function fakeBrowser(tabs: Record<number, FakeTab>) {
       },
     },
     Runtime: {
-      evaluate: async ({ expression }: { expression: string }) => {
+      evaluate: ({ expression }: { expression: string }) => {
+        if (tab.stuck) return new Promise(() => {})
         const signals: PageSignals = {
           url: tab.url,
           title: tab.title,
@@ -42,16 +45,18 @@ function fakeBrowser(tabs: Record<number, FakeTab>) {
           feedLinks: [],
         }
         if (expression.includes('matchedSelectors')) {
-          return { result: { value: signals } }
+          return Promise.resolve({ result: { value: signals } })
         }
         if (expression.includes('outerHTML')) {
-          return { result: { value: '<html><body><p>x</p></body></html>' } }
+          return Promise.resolve({
+            result: { value: '<html><body><p>x</p></body></html>' },
+          })
         }
         if (expression === 'document.readyState') {
-          return { result: { value: 'complete' } }
+          return Promise.resolve({ result: { value: 'complete' } })
         }
         // The DOM walker: the tab's readable text.
-        return { result: { value: tab.body ?? '' } }
+        return Promise.resolve({ result: { value: tab.body ?? '' } })
       },
     },
   })
@@ -73,11 +78,32 @@ function fakeBrowser(tabs: Record<number, FakeTab>) {
         }
         return { session: pageSession(tab), url: tab.url }
       },
-      getAttachedSession: () => null,
+      getAttachedSession: (pageId: number) =>
+        tabs[pageId]?.stuck
+          ? { Runtime: { evaluate: () => new Promise(() => {}) } }
+          : null,
       close: async () => {},
     },
   } as unknown as BrowserSession
   return { session, navigated, created }
+}
+
+function withPageUi(
+  session: BrowserSession,
+  navigations: Record<
+    number,
+    { pageId: number; url: string; startedAt: number }
+  > = {},
+) {
+  Object.assign(session, {
+    pageUi: {
+      supported: true,
+      pendingDialog: () => undefined,
+      pendingNavigation: (pageId: number) => navigations[pageId],
+      onDialog: () => () => {},
+      onPageChange: () => () => {},
+    },
+  })
 }
 
 function textOf(result: { content: unknown[] }): string {
@@ -186,5 +212,91 @@ describe('tabs_read', () => {
     )
     expect(result.isError).toBe(true)
     expect(textOf(result)).toContain('Invalid arguments for tabs_read')
+  })
+})
+
+describe('tabs_read with a tab that cannot answer', () => {
+  const saved = { ...pageHoldGuard }
+  afterEach(() => {
+    Object.assign(pageHoldGuard, saved)
+  })
+
+  it('reports a busy tab in its own section without holding back the others', async () => {
+    pageHoldGuard.busyProbeAfterMs = 20
+    pageHoldGuard.busyGraceMs = 80
+    const browser = fakeBrowser({
+      1: {
+        url: 'https://good.test/',
+        title: 'Good',
+        body: `Readable content. ${'More text. '.repeat(20)}`,
+      },
+      2: { url: 'https://stuck.test/', title: 'Stuck', stuck: true },
+    })
+    withPageUi(browser.session)
+    const result = await Promise.race([
+      executeTool(tabs_read, { pages: [1, 2] }, { session: browser.session }),
+      Bun.sleep(2_000).then(() => 'still waiting' as const),
+    ])
+    expect(result).not.toBe('still waiting')
+    if (result === 'still waiting') return
+    const text = textOf(result)
+    expect(text).toContain('Read 1 of 2 tabs.')
+    expect(text).toContain('Readable content.')
+    expect(text).toContain('## Page 2: Stuck')
+    expect(text).toContain('page 2 has not responded')
+    expect(result.isError).toBeUndefined()
+  })
+
+  it('reports a tab waiting on a silent server in its own section', async () => {
+    pageHoldGuard.navigationGraceMs = 80
+    const browser = fakeBrowser({
+      1: {
+        url: 'https://good.test/',
+        title: 'Good',
+        body: `Readable content. ${'More text. '.repeat(20)}`,
+      },
+      2: { url: 'https://slow.test/', title: 'Slow', stuck: true },
+    })
+    withPageUi(browser.session, {
+      2: { pageId: 2, url: 'https://slow.test/', startedAt: Date.now() },
+    })
+    const result = await Promise.race([
+      executeTool(tabs_read, { pages: [1, 2] }, { session: browser.session }),
+      Bun.sleep(2_000).then(() => 'still waiting' as const),
+    ])
+    expect(result).not.toBe('still waiting')
+    if (result === 'still waiting') return
+    const text = textOf(result)
+    expect(text).toContain('Read 1 of 2 tabs.')
+    expect(text).toContain('Readable content.')
+    expect(text).toContain('## Page 2: Slow')
+    expect(text).toContain('server has not answered')
+  })
+
+  it('hands back the tabs it read when the call budget runs out', async () => {
+    const browser = fakeBrowser({
+      1: {
+        url: 'https://good.test/',
+        title: 'Good',
+        body: `Readable content. ${'More text. '.repeat(20)}`,
+      },
+      2: { url: 'https://stuck.test/', title: 'Stuck', stuck: true },
+    })
+    withPageUi(browser.session)
+    const result = await Promise.race([
+      executeTool(
+        tabs_read,
+        { pages: [1, 2] },
+        { session: browser.session, callBudgetMs: 250 },
+      ),
+      Bun.sleep(2_000).then(() => 'still waiting' as const),
+    ])
+    expect(result).not.toBe('still waiting')
+    if (result === 'still waiting') return
+    const text = textOf(result)
+    expect(text).toContain('Read 1 of 2 tabs.')
+    expect(text).toContain('Readable content.')
+    expect(text).toContain('## Page 2: Stuck')
+    expect(text).toContain('time budget')
   })
 })

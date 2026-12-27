@@ -487,6 +487,52 @@ interface Parking<T> {
 }
 
 /**
+ * Runs work on one page under the page-hold guard, handing back `held`
+ * instead once the page is held. Tools that read several pages use this per
+ * page so one held tab does not hold back the others.
+ */
+export async function racePageHold<T>(
+  toolName: string,
+  page: number,
+  ctx: Pick<ToolContext, 'session' | 'signal'>,
+  work: (signal: AbortSignal) => Promise<T>,
+  stage: HeldStage = 'reading',
+): Promise<{ value: T } | { held: ToolResult }> {
+  const startedAt = Date.now()
+  const own = childSignal(ctx.signal)
+  const hold = watchPageHold(ctx.session, page, {
+    navigation: true,
+    ownNavigation: true,
+    busy: !BUSY_GUARD_EXEMPT.has(toolName),
+  })
+  try {
+    const running = work(own.signal)
+    const outcome = await abortable(
+      Promise.race([
+        running.then((value) => ({ value })),
+        hold.held.then((held) => ({ held })),
+      ]),
+      ctx.signal,
+    )
+    if ('value' in outcome) return outcome
+    const stop = new Error('The page is held; the call returned.')
+    stop.name = 'AbortError'
+    own.abort(stop)
+    running.catch(() => {})
+    return {
+      held: withTabId(
+        ctx,
+        page,
+        pageHoldResult(toolName, page, outcome.held, stage, startedAt),
+      ),
+    }
+  } finally {
+    hold.dispose()
+    own.dispose()
+  }
+}
+
+/**
  * Runs `work`, handing back `held` instead once the page is held by a dialog,
  * an unanswered navigation or a busy main thread for the grace period (see
  * pageHoldGuard). With `parking`, work handed back for a busy page keeps
@@ -830,7 +876,7 @@ async function runTool(
 }
 
 function withTabId(
-  ctx: ToolContext,
+  ctx: Pick<ToolContext, 'session'>,
   pageId: number,
   result: ToolResult,
 ): ToolResult {
