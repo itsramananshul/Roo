@@ -167,6 +167,37 @@ describe('tab ownership guard', () => {
     expect(JSON.stringify(again.content)).toContain('handed off')
   })
 
+  it('keeps its claim while its page shows an internal browser page', async () => {
+    const { session } = fakeSession()
+    tabOwnershipOf(session).claim(101, agent)
+    const pages = [
+      {
+        pageId: 1,
+        tabId: 101,
+        targetId: 't1',
+        url: 'chrome-extension://abc/page.html',
+        hidden: true,
+      },
+      {
+        pageId: 2,
+        tabId: 102,
+        targetId: 't2',
+        url: 'https://other.test',
+      },
+    ]
+    Object.assign(session.pages, {
+      list: async (options?: { includeHidden?: boolean }) =>
+        options?.includeHidden ? pages : pages.filter((page) => !page.hidden),
+    })
+    const listed = await executeTool(
+      tabs,
+      { action: 'list' },
+      { session, caller: agent },
+    )
+    expect(JSON.stringify(listed.content)).not.toContain('chrome-extension')
+    expect(tabOwnershipOf(session).get(101)?.ownerId).toBe(agent.id)
+  })
+
   it('opens new tabs in the background even when asked for the foreground', async () => {
     const { session, calls } = fakeSession()
     await executeTool(

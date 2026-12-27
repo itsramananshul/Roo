@@ -24,6 +24,8 @@ export interface PageInfo {
   windowId?: number
   index?: number
   groupId?: string
+  /** Internal browser pages (extensions, devtools) that are not offered as pages. */
+  hidden?: true
 }
 
 export interface PageSession {
@@ -188,14 +190,11 @@ export class PageManager {
   }
 
   /** Reconcile the registry with the browser's live tabs (upsert + drop vanished). */
-  async list(): Promise<PageInfo[]> {
+  async list(options: { includeHidden?: boolean } = {}): Promise<PageInfo[]> {
     await this.ensureConnected()
     const result = await this.cdp.Browser.getTabs()
-    for (const tab of result.tabs as ProtocolTabInfo[]) this.noteWindow(tab)
-    const tabs = (result.tabs as ProtocolTabInfo[]).filter(
-      (tab) =>
-        !EXCLUDED_URL_PREFIXES.some((prefix) => tab.url.startsWith(prefix)),
-    )
+    const tabs = result.tabs as ProtocolTabInfo[]
+    for (const tab of tabs) this.noteWindow(tab)
 
     const seen = new Set<string>()
     for (const tab of tabs) {
@@ -227,7 +226,9 @@ export class PageManager {
       }
     }
 
-    return [...this.pages.values()].sort((a, b) => a.pageId - b.pageId)
+    return [...this.pages.values()]
+      .filter((info) => options.includeHidden || !info.hidden)
+      .sort((a, b) => a.pageId - b.pageId)
   }
 
   getInfo(pageId: number): PageInfo | undefined {
@@ -298,7 +299,8 @@ export class PageManager {
 
     await this.list()
     const tab = result.tab as ProtocolTabInfo
-    return this.findByTarget(tab.targetId) ?? null
+    const page = this.findByTarget(tab.targetId)
+    return page && !page.hidden ? page : null
   }
 
   async refresh(pageId: number): Promise<PageInfo | undefined> {
@@ -822,11 +824,13 @@ function pageInfoFromProtocol(
   fallback: { windowId?: number; url?: string } = {},
 ): PageInfo {
   const windowId = tab.windowId ?? fallback.windowId
+  const url = tab.url || fallback.url || ''
+  const hidden = EXCLUDED_URL_PREFIXES.some((prefix) => url.startsWith(prefix))
   return {
     pageId,
     targetId: tab.targetId,
     tabId: tab.tabId,
-    url: tab.url || fallback.url || '',
+    url,
     title: tab.title,
     isActive: tab.isActive,
     isLoading: tab.isLoading,
@@ -835,5 +839,6 @@ function pageInfoFromProtocol(
     ...(windowId !== undefined && { windowId }),
     ...(tab.index !== undefined && { index: tab.index }),
     ...(tab.groupId !== undefined && { groupId: tab.groupId }),
+    ...(hidden && { hidden: true as const }),
   }
 }

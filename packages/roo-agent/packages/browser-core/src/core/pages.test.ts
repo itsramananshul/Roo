@@ -305,6 +305,41 @@ describe('PageManager', () => {
     expect(listed[0]).not.toHaveProperty('isHidden')
   })
 
+  it('keeps a page id across an internal browser page', async () => {
+    let extensionUrl = 'chrome-extension://abc/page.html'
+    const cdp = {
+      Browser: {
+        getTabs: async () => ({
+          tabs: [
+            tab('target-a', 'https://a.example'),
+            { ...tab('target-ext', ''), tabId: 43, url: extensionUrl },
+          ],
+        }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+    expect((await pages.list()).map((page) => page.url)).toEqual([
+      'https://a.example',
+    ])
+    const all = await pages.list({ includeHidden: true })
+    expect(all.map((page) => [page.pageId, page.url])).toEqual([
+      [1, 'https://a.example'],
+      [2, 'chrome-extension://abc/page.html'],
+    ])
+    expect(all[1]?.hidden).toBe(true)
+
+    extensionUrl = 'https://b.example'
+    expect((await pages.list()).map((page) => [page.pageId, page.url])).toEqual(
+      [
+        [1, 'https://a.example'],
+        [2, 'https://b.example'],
+      ],
+    )
+    expect(pages.getInfo(2)?.hidden).toBeUndefined()
+  })
+
   it('does not overwrite a newer page rebind with a stale response', async () => {
     let tabs = [tab('target-a', 'https://a.example')]
     let releaseRefresh: (value: { tab: ReturnType<typeof tab> }) => void = () =>
