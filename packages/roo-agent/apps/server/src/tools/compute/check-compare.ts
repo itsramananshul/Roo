@@ -76,10 +76,11 @@ function matchSets(
   if (!expectedSet && !actualSet) return undefined
   const left = expectedSet ?? (Array.isArray(expected) ? expected : undefined)
   const right = actualSet ?? (Array.isArray(actual) ? actual : undefined)
+  if (!left || !right || left.length !== right.length) return false
+  const byKey = (items: unknown[]) =>
+    [...items].sort((x, y) => sortKey(x).localeCompare(sortKey(y)))
   return (
-    !!left &&
-    !!right &&
-    left.length === right.length &&
+    valuesMatch(byKey(left), byKey(right), tolerance) ||
     unorderedGreedy(left, right, tolerance)
   )
 }
