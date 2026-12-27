@@ -571,6 +571,9 @@ async function openWidgetOptions(
   axParams: { frameId?: string },
 ): Promise<AxOption[] | undefined> {
   const opens = info.expanded !== 'true'
+  // The click scrolls to the control. Scroll first, or options of another
+  // list that this brings into view would seem to have been opened by it.
+  if (opens) await scrollIntoView(session, backendNodeId)
   const earlier = opens ? await readAxOptions(session, undefined, axParams) : []
   const before = new Set(earlier.map((o) => o.backendNodeId))
   // Options of a list already in the page but hidden (opacity 0, pointer-events

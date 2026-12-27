@@ -771,7 +771,8 @@ describe('whose options they are', () => {
 })
 
 describe('a dropdown list kept in the page and faded in', () => {
-  function hiddenOptionsPage() {
+  /** `scrolledOnly`: another list, always shown, that starts off screen. */
+  function hiddenOptionsPage(scrolledOnly = false) {
     const { document } = parseHTML(
       '<html><body><button id="c" role="combobox" aria-expanded="false">pick</button><div id="list" role="listbox"><p role="option">Alpha</p><p role="option">Beta</p><p role="option">Gamma</p></div></body></html>',
     )
@@ -832,7 +833,9 @@ describe('a dropdown list kept in the page and faded in', () => {
         describeNode: async ({ objectId }: { objectId: string }) => ({
           node: { backendNodeId: Number(objectId) },
         }),
-        scrollIntoViewIfNeeded: async () => {},
+        scrollIntoViewIfNeeded: async () => {
+          if (scrolledOnly) visible = true
+        },
         getContentQuads: async (node: { backendNodeId: number }) => {
           const y = node.backendNodeId * 10
           return { quads: [[0, y, 50, y, 50, y + 10, 0, y + 10]] }
@@ -850,6 +853,7 @@ describe('a dropdown list kept in the page and faded in', () => {
             if (event.y >= 10 && event.y < 20) visible = true
             return
           }
+          clicked.push(hit.textContent ?? '')
           control.textContent = hit.textContent
           visible = false
         },
@@ -890,15 +894,28 @@ describe('a dropdown list kept in the page and faded in', () => {
         },
       },
     } as unknown as ProtocolApi
-    return selectInControl(session, { press: async () => {} }, 1, 'Beta')
+    const clicked: string[] = []
+    const outcome = selectInControl(
+      session,
+      { press: async () => {} },
+      1,
+      'Beta',
+    )
+    return outcome.then((result) => ({ result, clicked }))
   }
 
   it('finds the options that became visible after the click', async () => {
-    expect(await hiddenOptionsPage()).toMatchObject({
+    expect((await hiddenOptionsPage()).result).toMatchObject({
       ok: true,
       selected: 'Beta',
       via: 'widget',
     })
+  })
+
+  it('leaves another list alone that only scrolled into view', async () => {
+    const { result, clicked } = await hiddenOptionsPage(true)
+    expect(result).toMatchObject({ ok: false, code: 'option_not_found' })
+    expect(clicked).toEqual([])
   })
 })
 
