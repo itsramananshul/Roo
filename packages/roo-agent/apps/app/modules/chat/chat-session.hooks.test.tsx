@@ -23,8 +23,14 @@ import {
   savedConversation,
   server,
   shownTexts,
+  storageTiming,
   unroutePanel,
 } from './chat-session.test-harness'
+
+// Loaded after the harness has installed the extension storage.
+const { conversationPanelSelectionsStorage } = await import(
+  '@/lib/browser/conversationPanelStorage'
+)
 
 beforeEach(resetServer)
 
@@ -129,6 +135,53 @@ describe('a side panel opened again', () => {
     ])
     await panel.unmount()
   })
+
+  it('sends a message typed before the remembered chat is read into that chat', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    await conversationPanelSelectionsStorage.setValue({ 7: id })
+    storageTiming.getMs = 150
+    const panel = await mountSession()
+    expect(panel.session().isRestoringConversation).toBe(false)
+    expect(panel.session().sendMessage({ text: 'at once' })).toBe(true)
+    await panel.settle(20)
+    expect(server.turns).toHaveLength(0)
+    storageTiming.getMs = 0
+    await panel.settle(350)
+    expect(server.turns).toHaveLength(1)
+    expect(server.turns[0]).toMatchObject({
+      conversationId: id,
+      message: 'at once',
+    })
+    expect(panel.session().conversationId).toBe(id)
+    await panel.unmount()
+  })
+
+  it('sends to the new chat when reading the remembered chat takes too long', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    await conversationPanelSelectionsStorage.setValue({ 7: id })
+    storageTiming.getMs = 1_100
+    const panel = await mountSession()
+    expect(panel.session().isRestoringConversation).toBe(false)
+    expect(panel.session().sendMessage({ text: 'still here' })).toBe(true)
+    await panel.settle(900)
+    storageTiming.getMs = 0
+    await panel.settle(300)
+    expect(server.turns).toHaveLength(1)
+    expect(server.turns[0]).toMatchObject({
+      conversationId: panel.session().conversationId,
+      message: 'still here',
+    })
+    expect(panel.session().conversationId).not.toBe(id)
+    await panel.unmount()
+  }, 10_000)
 
   it('is blank again after the user starts a new chat', async () => {
     savedConversation(
