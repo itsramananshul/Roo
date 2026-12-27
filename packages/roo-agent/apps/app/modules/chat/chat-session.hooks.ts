@@ -1661,7 +1661,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           parts: [...(files ?? []), { type: 'text', text }],
         })
         if (activeTab) {
-          void sending.finally(() => newtabActiveTabsRef.current.delete(id))
+          const forget = () => newtabActiveTabsRef.current.delete(id)
+          void sending.then(forget, forget)
         }
         return sending
       }).catch((error) => logError(error))
