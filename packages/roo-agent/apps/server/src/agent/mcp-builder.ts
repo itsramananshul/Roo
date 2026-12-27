@@ -166,8 +166,9 @@ export async function connectMcpClient(
     return { client, tools: clientTools as ToolSet }
   } catch (error) {
     // A transport can connect successfully and then fail during tools/list.
-    // Until this function returns, it still owns that partial client.
-    await connectedClient?.close().catch(() => undefined)
+    // Close the partial client without waiting: a frozen server must not hold
+    // up the message past the connection limit.
+    void connectedClient?.close().catch(() => undefined)
     // A connect that lost the race to the timeout may still succeed later;
     // nobody else holds that client, so close it when it arrives.
     if (!connectedClient) {
