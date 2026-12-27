@@ -134,7 +134,13 @@ export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
       continue
     }
     if (previous) {
-      const prefix = [previousText, previousRest]
+      const candidates = [previousText]
+      // A single word may simply be said again at the start of the next cue;
+      // only a multi-word tail looks like a roll-up line.
+      if (previousRest !== previousText && /\s/.test(previousRest)) {
+        candidates.push(previousRest)
+      }
+      const prefix = candidates
         .filter((candidate) => candidate && text.startsWith(candidate))
         .filter((candidate) => {
           const nextChar = text[candidate.length]
