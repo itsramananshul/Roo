@@ -46,6 +46,15 @@ const COVER_FN = `function (hit) {
   };
   if (hit && hit.nodeType !== 1) hit = hit.parentElement || parent(hit);
   if (!hit || hit.nodeType !== 1) return null;
+  if (hit.ownerDocument && this.ownerDocument && hit.ownerDocument !== this.ownerDocument) {
+    // The hit is in another document (a frame's parent). A frame that holds
+    // this document lets the click through; anything else there covers it.
+    var frame = this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement;
+    for (var f = frame; f; f = f.ownerDocument && f.ownerDocument.defaultView && f.ownerDocument.defaultView.frameElement) {
+      if (f === hit) return null;
+    }
+    return describe(hit) + ' (outside the target frame)';
+  }
   if (contains(this, hit)) return null;
   const isShadowHost = (n) => {
     for (let r = this.getRootNode(); r && r.host; r = r.host.getRootNode()) if (r.host === n) return true;
