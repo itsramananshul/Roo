@@ -109,14 +109,14 @@ function formatPageContent(tab: Tab): string {
     )
 
   const maxChars = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
-  const sanitizedText = sanitizeForPrompt(page.text)
+  const sanitizedText = sanitizeForPrompt(wellFormedText(page.text))
   const truncated =
     page.textTruncated === true ||
     sanitizedText.length > maxChars ||
     (page.textTruncated === undefined && page.text.length > maxChars)
   const pageText = truncated
     ? `${wellFormedText(sanitizedText.slice(0, maxChars))}\n${pageTruncatedNote(page.textTotalLength, maxChars)}`
-    : wellFormedText(sanitizedText)
+    : sanitizedText
   const content = [
     `URL: ${sanitizeForPrompt(page.url)}`,
     `Title: ${sanitizeForPrompt(page.title)}`,
@@ -243,14 +243,14 @@ export function formatUserMessage(
   let selectedTextBlock = ''
   if (selectedText) {
     const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
-    const sanitizedText = sanitizeForPrompt(selectedText)
+    const sanitizedText = sanitizeForPrompt(wellFormedText(selectedText))
     const truncated =
       selectedTextTruncated === true ||
       sanitizedText.length > maxChars ||
       (selectedTextTruncated === undefined && selectedText.length > maxChars)
-    const shown = wellFormedText(
-      truncated ? sanitizedText.slice(0, maxChars) : sanitizedText,
-    )
+    const shown = truncated
+      ? wellFormedText(sanitizedText.slice(0, maxChars))
+      : sanitizedText
     const note = truncated
       ? `\n${selectedTruncatedNote(selectedTextTotalLength, maxChars)}`
       : ''
