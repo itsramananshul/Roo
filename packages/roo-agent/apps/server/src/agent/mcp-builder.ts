@@ -264,6 +264,94 @@ export async function canConnectMcpServer(url: string): Promise<boolean> {
   return connected !== null
 }
 
+function isMcpSessionExpiredError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  return (
+    /MCP session expired/i.test(error.message) ||
+    /no valid session id/i.test(error.message)
+  )
+}
+
+/**
+ * Keeps a custom app's tools usable after its server restarts and forgets the
+ * old MCP session id: on that error it starts a fresh client once and retries.
+ */
+function withReconnectingMcpTools(
+  spec: McpServerSpec,
+  initial: { client: { close(): Promise<void> }; tools: ToolSet },
+): { client: { close(): Promise<void> }; tools: ToolSet } {
+  let current = initial
+  let pending:
+    | Promise<{
+        client: { close(): Promise<void> }
+        tools: ToolSet
+      } | null>
+    | undefined
+  let closed = false
+  const reconnect = async () => {
+    if (closed) return null
+    if (!pending) {
+      pending = connectMcpClient({ ...spec, connectTimeoutMs: undefined })
+        .then(async (next) => {
+          if (!next) return null
+          if (closed) {
+            await next.client.close().catch(() => undefined)
+            return null
+          }
+          const old = current
+          current = next
+          void old.client.close().catch(() => undefined)
+          return next
+        })
+        .catch(() => null)
+        .finally(() => {
+          pending = undefined
+        })
+    }
+    return pending
+  }
+  const tools: ToolSet = {}
+  for (const [name, tool] of Object.entries(initial.tools)) {
+    const originalExecute = tool.execute
+    if (!originalExecute) {
+      tools[name] = tool
+      continue
+    }
+    tools[name] = {
+      ...tool,
+      execute: async (
+        ...args: Parameters<NonNullable<typeof originalExecute>>
+      ) => {
+        const activeExecute = current.tools[name]?.execute as
+          | typeof originalExecute
+          | undefined
+        if (!activeExecute) throw new Error(`MCP tool "${name}" is gone`)
+        try {
+          return await activeExecute(...args)
+        } catch (error) {
+          if (!isMcpSessionExpiredError(error)) throw error
+          const next = await reconnect()
+          const nextExecute = next?.tools[name]?.execute as
+            | typeof originalExecute
+            | undefined
+          if (!nextExecute) throw error
+          return await nextExecute(...args)
+        }
+      },
+    }
+  }
+  return {
+    tools,
+    client: {
+      async close() {
+        closed = true
+        if (pending) await pending.catch(() => null)
+        await current.client.close().catch(() => undefined)
+      },
+    },
+  }
+}
+
 /** Connects MCP servers and returns their merged toolset. */
 export async function createMcpClients(
   specs: McpServerSpec[],
@@ -303,10 +391,13 @@ export async function createMcpClients(
   for (const [index, result] of results.entries()) {
     if (result) {
       const spec = specs[index]
-      clients.push(result.client)
+      const managed = spec.required
+        ? result
+        : withReconnectingMcpTools(spec, result)
+      clients.push(managed.client)
       toolsByServer.push({
         name: spec.appName ?? spec.name.replace(/^custom-/, ''),
-        tools: result.tools,
+        tools: managed.tools,
       })
     } else {
       unavailable.push(specs[index].url)
