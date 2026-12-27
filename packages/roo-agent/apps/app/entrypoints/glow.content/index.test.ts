@@ -83,6 +83,7 @@ function loadingPage() {
       document.dispatchEvent(new window.Event('DOMContentLoaded'))
     },
     overlays: () => document.querySelectorAll('#roo-glow-overlay').length,
+    styles: () => document.getElementById('roo-glow-styles')?.textContent ?? '',
     clickStop: (isTrusted: boolean) => {
       const click = new window.Event('click')
       Object.defineProperty(click, 'isTrusted', { value: isTrusted })
@@ -125,6 +126,20 @@ describe('glow overlay on a page still loading', () => {
 
     expect(page.overlays()).toBe(1)
   })
+})
+
+it('hides the glow overlay and stop button when printing', () => {
+  const page = loadingPage()
+  page.send(true)
+  page.finishParsing()
+
+  const css = page.styles()
+  expect(css).toMatch(
+    /@media print\s*\{[\s\S]*#roo-glow-overlay[\s\S]*display:\s*none\s*!important/,
+  )
+  expect(css).toMatch(
+    /@media print\s*\{[\s\S]*#roo-glow-stop-btn[\s\S]*display:\s*none\s*!important/,
+  )
 })
 
 it('stops the agent for the user, not for a click the page makes up', () => {
