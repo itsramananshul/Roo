@@ -23,6 +23,8 @@ export interface BrowserMcpServerOptions extends BrowserToolDefaults {
   browserSession: BrowserSession
   instructions?: string
   registration?: BrowserToolRegistrationOptions
+  /** False for 2025-era per-request serving, which has no list-changed channel. */
+  listChanged?: boolean
 }
 
 /** Creates a Roo MCP server with only the shared browser tool surface. */
@@ -41,6 +43,9 @@ export function createBrowserMcpServer(
         MODERN_PROTOCOL_VERSION,
         ...SUPPORTED_PROTOCOL_VERSIONS,
       ],
+      ...(options.listChanged === false && {
+        capabilities: { tools: { listChanged: false } },
+      }),
     },
   )
 

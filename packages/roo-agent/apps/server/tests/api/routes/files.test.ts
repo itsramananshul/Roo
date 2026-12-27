@@ -89,6 +89,44 @@ describe('GET /files', () => {
     expect(byName.has('link.txt')).toBe(false)
   })
 
+  it('does not list an unfinished .crdownload file', async () => {
+    const partial = join(outputDir, 'download-abc', 'slow big.zip.crdownload')
+    writeFileSync(partial, 'partial')
+    try {
+      const response = await app.request('/')
+      const { files } = (await response.json()) as {
+        files: Array<{ name: string }>
+      }
+      expect(files.map((file) => file.name)).not.toContain(
+        'slow big.zip.crdownload',
+      )
+    } finally {
+      rmSync(partial, { force: true })
+    }
+  })
+
+  it('marks crawl state and mac-apps screenshots as captures', async () => {
+    const crawl = join(outputDir, 'crawl-0123456789abcdef.state.json')
+    const appsDir = join(outputDir, 'mac-apps')
+    const shot = join(appsDir, 'screenshot-1798267179416.jpg')
+    mkdirSync(appsDir, { recursive: true })
+    writeFileSync(crawl, '{}')
+    writeFileSync(shot, 'jpg')
+    try {
+      const response = await app.request('/')
+      const { files } = (await response.json()) as {
+        files: Array<{ name: string; kind: string }>
+      }
+      const byName = new Map(files.map((file) => [file.name, file.kind]))
+      expect(byName.get('crawl-0123456789abcdef.state.json')).toBe('capture')
+      expect(byName.get('screenshot-1798267179416.jpg')).toBe('capture')
+    } finally {
+      rmSync(crawl, { force: true })
+      rmSync(shot, { force: true })
+      rmSync(appsDir, { recursive: true, force: true })
+    }
+  })
+
   it('still lists documents and downloads behind 500 newer captures', async () => {
     const busyDir = join(root, 'busy')
     mkdirSync(join(busyDir, 'download-abc'), { recursive: true })

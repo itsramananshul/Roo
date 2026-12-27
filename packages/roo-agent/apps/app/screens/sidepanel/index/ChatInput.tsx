@@ -104,6 +104,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [isDragging, setIsDragging] = useState(false)
     const [pastingCount, setPastingCount] = useState(0)
     const pasteCountRef = useRef(0)
+    const [activeTabOption, setActiveTabOption] = useState<string | undefined>(
+      undefined,
+    )
     const [mentionState, setMentionState] = useState<MentionState>({
       isOpen: false,
       filterText: '',
@@ -375,7 +378,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </button>
             <button
               type="button"
-              onClick={onStop}
+              onClick={() => {
+                onStop()
+                textareaRef.current?.focus()
+              }}
               className="cursor-pointer rounded-full bg-red-600 p-2 text-white shadow-sm transition-all duration-200 hover:bg-red-900"
             >
               <SquareStop className="h-3.5 w-3.5" />
@@ -472,6 +478,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             }}
             onClose={closeMention}
             anchorRef={textareaRef}
+            onActiveOptionChange={setActiveTabOption}
           />
           {/* Text on top; quiet input tools sit at its top right. These
               wrappers are not positioned, so the voice status bubble still
@@ -502,6 +509,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               }}
               placeholder="Ask Roo anything…"
               rows={1}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={mentionState.isOpen}
+              aria-controls={
+                mentionState.isOpen ? 'tab-picker-options' : undefined
+              }
+              aria-activedescendant={
+                mentionState.isOpen ? activeTabOption : undefined
+              }
             />
             <div className="flex shrink-0 items-center gap-0.5 pt-1">
               {onAddFiles && (

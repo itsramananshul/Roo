@@ -133,6 +133,24 @@ describe('connectKlavisStrataSession', () => {
     expect(await session.callTool('execute_action', {})).toMatchObject(sent)
   })
 
+  it('drops a cached address whose connection fails so the next try asks again', async () => {
+    const provider = startKlavis()
+    klavis = provider
+    const cache = new KlavisStrataCache()
+    const deps = {
+      client: new KlavisClient({ apiKey: null, baseUrl: provider.url }),
+      cache,
+      rooId: 'roo-1',
+      servers: ['Gmail'],
+    }
+    await cache.getOrFetch(deps.client, deps.rooId, deps.servers)
+    provider.strata = 2
+
+    await expect(connectKlavisStrataSession(deps)).rejects.toThrow()
+    session = await connectKlavisStrataSession(deps)
+    expect(session.tools.map((tool) => tool.name)).toContain('execute_action')
+  })
+
   it('never repeats a call that may have been carried out', async () => {
     await connect()
     klavis.callStatus = 500

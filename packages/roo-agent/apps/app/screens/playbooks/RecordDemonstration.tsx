@@ -261,6 +261,7 @@ export const RecordDemonstration: FC = () => {
                 <button
                   key={tab.id}
                   type="button"
+                  aria-pressed={phase.tabId === tab.id}
                   onClick={() => setPhase({ ...phase, tabId: tab.id })}
                   className={`w-full rounded-md border px-3 py-2 text-left text-sm ${
                     phase.tabId === tab.id

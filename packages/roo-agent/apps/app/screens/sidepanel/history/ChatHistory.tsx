@@ -1,4 +1,5 @@
 import { type FC, useMemo } from 'react'
+import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
@@ -12,6 +13,12 @@ import type { HistoryConversation } from './components/types'
 import { conversationPinnedLabel, groupConversations } from './components/utils'
 
 /**
+ * Another tab or the phone can add or finish a chat while History is open.
+ * Matches the sidebar list; React Query pauses polling while the page is hidden.
+ */
+const HISTORY_REFRESH_MS = 5_000
+
+/**
  * Conversations stored on this machine.
  *
  * This used to be the union of two lists, the local server's and the account's,
@@ -23,14 +30,16 @@ export const ChatHistory: FC = () => {
     data: serverConversations = [],
     isPending,
     isError,
-  } = useServerConversations()
+  } = useServerConversations(true, HISTORY_REFRESH_MS)
   const { data: runningConversationIds = [] } = useRunningConversations()
   const { chatTargets } = useChatTargetSelection()
   const {
     conversationId: activeConversationId,
     openConversation,
     leaveDeletedConversation,
+    resetConversation,
   } = useChatSessionContext()
+  const navigate = useNavigate()
 
   const deleteConversation = useDeleteServerConversation({
     onDeleted: leaveDeletedConversation,
@@ -61,6 +70,10 @@ export const ChatHistory: FC = () => {
         activeConversationId={activeConversationId}
         onDelete={(id) => deleteConversation.mutate(id)}
         onOpen={(id) => openConversation(id)}
+        onStartNew={() => {
+          resetConversation()
+          navigate('/')
+        }}
         // While loading, or when the server can't be reached, the list is
         // empty too: saying there are no conversations then is wrong.
         emptyMessage={

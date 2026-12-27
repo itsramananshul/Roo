@@ -33,7 +33,12 @@ type CreateMcpTransportFn = (
 ) => InstanceType<typeof WebStandardStreamableHTTPServerTransport>
 
 interface McpRouteDeps {
-  browserMcp: Pick<BrowserMcpModule, 'createMcpServer' | 'validateLeaseToken'>
+  browserMcp: Pick<
+    BrowserMcpModule,
+    'createMcpServer' | 'validateLeaseToken'
+  > & {
+    onToolListChanged?: (listener: () => void) => () => void
+  }
   createMcpTransport?: CreateMcpTransportFn
 }
 
@@ -170,6 +175,7 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       leaseToken: scope.leaseToken,
       requestedReadOnly: scope.requestedReadOnly,
       includeStructuredContent: scope.includeStructuredContent,
+      ...(ctx.era === 'legacy' && { listChanged: false }),
       ...(scope.toolCallBudgetMs !== undefined && {
         toolCallBudgetMs: scope.toolCallBudgetMs,
       }),
@@ -181,13 +187,19 @@ export function createMcpRoutes(deps: McpRouteDeps) {
   // which preserves the existing single-JSON (non-SSE) response shape that the
   // internal ACP client depends on.
   const modern = createMcpHandler(buildServer, { legacy: 'reject' })
+  deps.browserMcp.onToolListChanged?.(() => modern.notify.toolsChanged())
 
-  app.get('/', (c) =>
-    c.json({
+  app.get('/', (c) => {
+    // An MCP client asking for the event stream gets the spec's "no stream
+    // here" answer; a 200 page makes official clients retry once a second.
+    if (c.req.header('accept')?.includes('text/event-stream')) {
+      return c.body(null, 405, { Allow: 'POST' })
+    }
+    return c.json({
       status: 'ok',
       message: 'MCP server is running. Use POST to interact.',
-    }),
-  )
+    })
+  })
 
   app.post('/', async (c) => {
     const raw = c.req.raw

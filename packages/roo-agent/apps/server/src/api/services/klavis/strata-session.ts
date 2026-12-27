@@ -62,10 +62,17 @@ async function openConnection(
   const transport = new StreamableHTTPClientTransport(
     new URL(strata.strataServerUrl),
   )
-  await withTimeout(client.connect(transport), 'connect')
-
-  const { tools } = await withTimeout(client.listTools(), 'listTools')
-  return { client, tools, pending: 0 }
+  try {
+    await withTimeout(client.connect(transport), 'connect')
+    const { tools } = await withTimeout(client.listTools(), 'listTools')
+    return { client, tools, pending: 0 }
+  } catch (error) {
+    // The cached address may have been retired; the next attempt asks Klavis
+    // for a fresh one instead of failing against it until the cache expires.
+    deps.cache.invalidate(deps.rooId)
+    void client.close().catch(() => {})
+    throw error
+  }
 }
 
 /**

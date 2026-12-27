@@ -559,10 +559,11 @@ describe('BrowserMcpModule', () => {
     const readOnlyServer = inspect(
       runtime.createMcpServer({ leaseToken: readOnlyLease.token }),
     )
-    const readOnly =
-      await readOnlyServer._registeredTools.connector_mcp_servers.handler({})
-    expect(readOnly.isError).toBe(true)
-    expect(readOnly.content[0]?.text).toContain('read-only')
+    // A read-only catalogue lists only tools marked read-only, so managed
+    // connectors that always refuse here are left out entirely.
+    expect(
+      readOnlyServer._registeredTools.connector_mcp_servers,
+    ).toBeUndefined()
     expect(getUserIntegrations).toHaveBeenCalledTimes(1)
   })
 

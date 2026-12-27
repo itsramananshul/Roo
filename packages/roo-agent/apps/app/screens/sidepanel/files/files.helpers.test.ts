@@ -89,6 +89,33 @@ describe('downloadFileAndWait', () => {
     expect(downloads.listeners.size).toBe(0)
   })
 
+  it('retries without a filename when Chrome refuses the name', async () => {
+    const downloads = fakeDownloads(9)
+    const calls: Array<{ url: string; filename?: string }> = []
+    downloads.api.download = async (options) => {
+      calls.push(options)
+      if ('filename' in options) throw new Error('Invalid filename')
+      return 9
+    }
+    const done = downloadFileAndWait(downloads.api, {
+      url: 'http://127.0.0.1/files/raw?path=/out/aux.txt&download=1',
+      filename: 'aux.txt',
+    }).then(
+      () => 'resolved',
+      (error) => `rejected:${error}`,
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(calls).toEqual([
+      {
+        url: 'http://127.0.0.1/files/raw?path=/out/aux.txt&download=1',
+        filename: 'aux.txt',
+      },
+      { url: 'http://127.0.0.1/files/raw?path=/out/aux.txt&download=1' },
+    ])
+    downloads.emit({ id: 9, state: { current: 'complete' } })
+    await expect(done).resolves.toBe('resolved')
+  })
+
   it('rejects when the server answers 404 after the download was created', async () => {
     const downloads = fakeDownloads(4)
     const done = downloadFileAndWait(downloads.api, {

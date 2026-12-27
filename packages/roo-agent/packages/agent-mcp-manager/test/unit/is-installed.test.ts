@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-
+import { resolveAgentMcpConfigPath } from '../../src/agents'
 import { isInstalled } from '../../src/api'
 
 // isInstalled resolves per-agent config paths via
@@ -16,17 +16,29 @@ import { isInstalled } from '../../src/api'
 let workspaceDir: string
 let originalHome: string | undefined
 let originalUserProfile: string | undefined
+let originalAppData: string | undefined
+let originalLocalAppData: string | undefined
+let originalCodexHome: string | undefined
+let originalClaudeConfigDir: string | undefined
 
 beforeEach(async () => {
   workspaceDir = await mkdtemp(join(tmpdir(), 'acpx-installed-'))
   originalHome = process.env.HOME
   originalUserProfile = process.env.USERPROFILE
+  originalAppData = process.env.APPDATA
+  originalLocalAppData = process.env.LOCALAPPDATA
+  originalCodexHome = process.env.CODEX_HOME
+  originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.HOME = workspaceDir
   // Redirect the win32 home token too so the catalog's win32
   // installCheckPaths / systemPaths (all `$USERPROFILE`-based) stay
   // hermetic under the tmp dir. Without this, tests running on a
   // win32 runner would silently probe the developer's real home.
   process.env.USERPROFILE = workspaceDir
+  process.env.APPDATA = workspaceDir
+  process.env.LOCALAPPDATA = workspaceDir
+  delete process.env.CODEX_HOME
+  delete process.env.CLAUDE_CONFIG_DIR
 })
 
 afterEach(async () => {
@@ -34,6 +46,15 @@ afterEach(async () => {
   else process.env.HOME = originalHome
   if (originalUserProfile === undefined) delete process.env.USERPROFILE
   else process.env.USERPROFILE = originalUserProfile
+  if (originalAppData === undefined) delete process.env.APPDATA
+  else process.env.APPDATA = originalAppData
+  if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA
+  else process.env.LOCALAPPDATA = originalLocalAppData
+  if (originalCodexHome === undefined) delete process.env.CODEX_HOME
+  else process.env.CODEX_HOME = originalCodexHome
+  if (originalClaudeConfigDir === undefined)
+    delete process.env.CLAUDE_CONFIG_DIR
+  else process.env.CLAUDE_CONFIG_DIR = originalClaudeConfigDir
   await rm(workspaceDir, { recursive: true, force: true })
 })
 
@@ -138,12 +159,37 @@ describe('isInstalled', () => {
     expect(result.opencode).toBe(true)
   })
 
-  test('returns true when the legacy installCheckPaths entry exists', async () => {
+  test('returns true when only the legacy installCheckPaths entry exists', async () => {
     // Older OpenCode installs live under ~/.opencode/. That directory
     // alone still counts as installed even without any of the
     // XDG-style systemPath files.
     await mkdir(join(workspaceDir, '.opencode'), { recursive: true })
     const result = await isInstalled({ agents: ['opencode'] })
     expect(result.opencode).toBe(true)
+  })
+
+  test('uses CODEX_HOME for Codex installation and config path', async () => {
+    const codexHome = join(workspaceDir, 'moved-codex')
+    await mkdir(codexHome, { recursive: true })
+    await Bun.write(join(codexHome, 'config.toml'), '')
+    process.env.CODEX_HOME = codexHome
+
+    expect((await isInstalled({ agents: ['codex'] })).codex).toBe(true)
+    expect(await resolveAgentMcpConfigPath('codex')).toBe(
+      join(codexHome, 'config.toml'),
+    )
+  })
+
+  test('finds Claude Code from CLAUDE_CONFIG_DIR alone', async () => {
+    const configDir = join(workspaceDir, 'moved-claude')
+    await mkdir(configDir, { recursive: true })
+    await Bun.write(join(configDir, '.claude.json'), '{}')
+    process.env.CLAUDE_CONFIG_DIR = configDir
+
+    const result = await isInstalled({ agents: ['claude-code'] })
+    expect(result['claude-code']).toBe(true)
+    expect(await resolveAgentMcpConfigPath('claude-code')).toBe(
+      join(configDir, '.claude.json'),
+    )
   })
 })

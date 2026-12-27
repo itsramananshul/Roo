@@ -33,8 +33,21 @@ export const ShortcutRecorder: FC<{
   onRecorded: (shortcut: VoiceShortcut) => void
 }> = ({ isMac, recording, setRecording, onRecorded }) => {
   const [held, setHeld] = useState<string[]>([])
+  const recordButtonRef = useRef<HTMLButtonElement>(null)
+  const wasRecording = useRef(false)
   const callbacks = useRef({ setRecording, onRecorded })
   callbacks.current = { setRecording, onRecorded }
+
+  useEffect(() => {
+    if (recording) {
+      wasRecording.current = true
+      return
+    }
+    if (wasRecording.current) {
+      wasRecording.current = false
+      recordButtonRef.current?.focus()
+    }
+  }, [recording])
 
   useEffect(() => {
     if (!recording) return
@@ -73,7 +86,12 @@ export const ShortcutRecorder: FC<{
 
   if (!recording) {
     return (
-      <Button variant="outline" size="sm" onClick={() => setRecording(true)}>
+      <Button
+        ref={recordButtonRef}
+        variant="outline"
+        size="sm"
+        onClick={() => setRecording(true)}
+      >
         <Keyboard className="size-4" />
         Record shortcut
       </Button>

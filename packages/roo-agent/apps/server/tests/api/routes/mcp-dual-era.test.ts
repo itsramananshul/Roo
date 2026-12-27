@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { createMultiAgentBrowser } from '@roo/browser-mcp/tools/multi-agent-browser.test-support'
 import { createMcpRoutes } from '../../../src/api/routes/mcp'
 import { BrowserMcpModule } from '../../../src/api/services/mcp/browser-mcp-module'
 import { buildServerTools } from '../../../src/api/services/mcp/server-tools'
@@ -97,6 +98,14 @@ describe('mcp dual-era serving', () => {
     expect(
       (init.json.result as { protocolVersion?: string })?.protocolVersion,
     ).toBe('2025-11-25')
+    // 2025-era serving is per request and has no list-changed channel.
+    expect(
+      (
+        init.json.result as {
+          capabilities?: { tools?: { listChanged?: boolean } }
+        }
+      )?.capabilities?.tools?.listChanged,
+    ).toBe(false)
 
     const list = await post(app, {
       jsonrpc: '2.0',
@@ -131,10 +140,70 @@ describe('mcp dual-era serving', () => {
 
     expect(discover.status).toBe(200)
     expect(discover.json.error).toBeUndefined()
-    const supportedVersions = (
-      discover.json.result as { supportedVersions?: string[] }
-    )?.supportedVersions
-    expect(supportedVersions).toContain('2026-07-28')
+    const result = discover.json.result as {
+      supportedVersions?: string[]
+      capabilities?: { tools?: { listChanged?: boolean } }
+    }
+    expect(result?.supportedVersions).toContain('2026-07-28')
+    expect(result?.capabilities?.tools?.listChanged).toBe(true)
+  })
+
+  it('notifies modern listeners when the tool catalogue changes', async () => {
+    const browser = createMultiAgentBrowser()
+    const browserMcp = new BrowserMcpModule({
+      version: '0.0.0-test',
+      browserSession: browser.session,
+      conversationRuns: { activeRun: () => undefined },
+    })
+    const app = createMcpRoutes({ browserMcp })
+    const server = Bun.serve({ port: 0, fetch: app.fetch })
+    try {
+      const abort = new AbortController()
+      const response = await fetch(`http://127.0.0.1:${server.port}/`, {
+        method: 'POST',
+        signal: abort.signal,
+        headers: {
+          ...BASE,
+          'MCP-Protocol-Version': '2026-07-28',
+          'Mcp-Method': 'subscriptions/listen',
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'subscriptions/listen',
+          params: {
+            notifications: { toolsListChanged: true },
+            _meta: CLIENT_META,
+          },
+        }),
+      })
+      expect(response.status).toBe(200)
+      const reader = response.body?.getReader()
+      if (!reader) throw new Error('expected a listen stream')
+      const decoder = new TextDecoder()
+      let seen = ''
+      const reading = (async () => {
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done) break
+          seen += decoder.decode(value, { stream: true })
+        }
+      })().catch(() => undefined)
+      await Bun.sleep(50)
+      browserMcp.notifyToolListChanged()
+      const deadline = Date.now() + 2_000
+      while (
+        !seen.includes('notifications/tools/list_changed') &&
+        Date.now() < deadline
+      ) {
+        await Bun.sleep(10)
+      }
+      expect(seen).toContain('notifications/tools/list_changed')
+      abort.abort()
+      await reading
+    } finally {
+      await server.stop(true)
+    }
   })
 
   it('runs a modern tool call', async () => {

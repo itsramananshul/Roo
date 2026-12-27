@@ -6,12 +6,14 @@ export interface TabListItemProps {
   tab: chrome.tabs.Tab
   isSelected: boolean
   className?: string
+  onToggle?: () => void
 }
 
 export const TabListItem: FC<TabListItemProps> = ({
   tab,
   isSelected,
   className,
+  onToggle,
 }) => {
   return (
     <div
@@ -20,7 +22,17 @@ export const TabListItem: FC<TabListItemProps> = ({
         className,
       )}
     >
+      <input
+        type="checkbox"
+        checked={isSelected}
+        tabIndex={-1}
+        onChange={onToggle}
+        onClick={(event) => event.stopPropagation()}
+        aria-label={tab.title ? `Attach ${tab.title}` : 'Attach tab'}
+        className="sr-only"
+      />
       <div
+        aria-hidden="true"
         className={cn(
           'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border transition-colors',
           isSelected

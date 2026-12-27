@@ -171,6 +171,15 @@ describe('typing @ in the composer', () => {
     expect(sent).toEqual(['compare @zebra with the others'])
   })
 
+  it('points the message box at the highlighted tab option', async () => {
+    await open()
+    await type('ask @')
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    expect(field.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => picker.onActiveOptionChange?.('tab-option-2'))
+    expect(field.getAttribute('aria-activedescendant')).toBe('tab-option-2')
+  })
+
   it('offers the tabs again for a second @ after a pick', async () => {
     await open()
     await type('compare @zebra')
@@ -181,6 +190,46 @@ describe('typing @ in the composer', () => {
     await type(' ')
     expect(picker.isOpen).toBe(false)
     expect(text).toBe('compare @zebra @li ')
+  })
+})
+
+describe('stopping a run from the keyboard', () => {
+  it('returns focus to the message box', async () => {
+    let stopped = 0
+    await act(async () =>
+      root.render(
+        createElement(ChatInput, {
+          chatId: 'chat',
+          input: '',
+          status: 'streaming',
+          onInputChange: () => {},
+          onSubmit: () => {},
+          onStop: () => {
+            stopped += 1
+          },
+          selectedTabs: [],
+          onToggleTab: () => {},
+        }),
+      ),
+    )
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    let focused = false
+    ;(field as unknown as { focus: () => void }).focus = () => {
+      focused = true
+    }
+    const stop = [...document.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('Stop'),
+    )
+    if (!stop) throw new Error('missing stop button')
+    const key = Object.keys(stop).find((each) =>
+      each.startsWith('__reactProps$'),
+    )
+    const stopProps = (
+      stop as unknown as Record<string, { onClick: (event: unknown) => void }>
+    )[key ?? '']
+    await act(async () => stopProps.onClick({}))
+    expect(stopped).toBe(1)
+    expect(focused).toBe(true)
   })
 })
 

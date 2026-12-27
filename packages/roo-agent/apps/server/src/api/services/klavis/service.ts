@@ -128,6 +128,7 @@ export class KlavisService {
   /** Each connection attempt belongs to one start; an older one must not win. */
   private generation = 0
   private status: KlavisProxyStatus
+  private readonly toolChangeListeners = new Set<() => void>()
 
   constructor(deps: KlavisServiceDeps) {
     this.rooId = deps.rooId ?? undefined
@@ -174,6 +175,22 @@ export class KlavisService {
   /** True when the user has connected apps or is using Connect apps. */
   isActive(): boolean {
     return this.active
+  }
+
+  /** Registers for changes to the tools Klavis exposes to MCP clients. */
+  onToolsChanged(listener: () => void): () => void {
+    this.toolChangeListeners.add(listener)
+    return () => {
+      this.toolChangeListeners.delete(listener)
+    }
+  }
+
+  private notifyToolsChanged(): void {
+    for (const listener of this.toolChangeListeners) {
+      try {
+        listener()
+      } catch {}
+    }
   }
 
   /**
@@ -224,7 +241,9 @@ export class KlavisService {
     if (!this.isConfigured() || this.status.state === 'disabled') {
       return
     }
+    const wasActive = this.active
     this.active = true
+    if (!wasActive) this.notifyToolsChanged()
     if (
       this.status.state === 'connecting' ||
       this.status.state === 'retrying' ||
@@ -249,6 +268,7 @@ export class KlavisService {
       this.retryTimer = undefined
     }
     const session = this.session
+    const hadTools = session !== null || this.status.state === 'ready'
     this.session = null
     this.status = this.idleStatus()
     await session?.close().catch((error) => {
@@ -256,6 +276,7 @@ export class KlavisService {
         error: error instanceof Error ? error.message : String(error),
       })
     })
+    if (hadTools) this.notifyToolsChanged()
   }
 
   getProxyStatus(): KlavisProxyStatus {
@@ -285,7 +306,17 @@ export class KlavisService {
       ),
       ...now.filter((name) => !before.includes(name)),
     ])
+    // A good answer means the service is back after a failed connection.
+    this.restartIfUnavailable()
     return integrations
+  }
+
+  /**
+   * Starts another connection attempt after an outage stopped retrying, so
+   * the next MCP list, chat build or app check brings the tools back.
+   */
+  private restartIfUnavailable(): void {
+    if (this.active && this.status.state === 'unavailable') this.start()
   }
 
   async getConnectorInventory(
@@ -355,10 +386,12 @@ export class KlavisService {
 
   /** Empty until built-in apps are in use, so listing tools never calls out. */
   buildAiSdkToolSet(scope: ConnectorToolScope = {}): ToolSet {
-    if (!this.isConfigured() || !this.active) {
-      return {}
-    }
-    return buildKlavisToolSet(this.toolAdapterDeps(scope))
+    const toolSet =
+      !this.isConfigured() || !this.active
+        ? {}
+        : buildKlavisToolSet(this.toolAdapterDeps(scope))
+    this.restartIfUnavailable()
+    return toolSet
   }
 
   registerMcpTools(
@@ -380,6 +413,7 @@ export class KlavisService {
       sessionToolCount: this.session?.tools.length ?? 0,
     })
     registerKlavisTools(server, this.toolAdapterDeps(scope), options)
+    this.restartIfUnavailable()
   }
 
   private async attemptConnect(
@@ -414,13 +448,15 @@ export class KlavisService {
         attempt: attemptIndex + 1,
         toolCount: session.tools.length,
       })
+      this.notifyToolsChanged()
     } catch (error) {
       if (!isCurrent()) {
         return
       }
 
       const msg = error instanceof Error ? error.message : String(error)
-      if (attemptIndex < this.retryDelaysMs.length) {
+      const isAuthFailure = /\bKlavis error: (401|403)\b/.test(msg)
+      if (attemptIndex < this.retryDelaysMs.length && !isAuthFailure) {
         const delay = this.retryDelaysMs[attemptIndex]
         this.status = {
           state: 'retrying',

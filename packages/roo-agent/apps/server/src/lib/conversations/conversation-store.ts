@@ -34,6 +34,7 @@ import {
   extractMessageText,
   searchConversationMessages,
   tokenizeSearchQuery,
+  truncateText,
 } from './conversation-search'
 
 export type ConversationTargetType = 'browseros' | 'claude' | 'codex' | 'custom'
@@ -201,9 +202,13 @@ function likeSpellings(term: string): string[] {
     return flexible === escaped ? [escaped] : [escaped, flexible]
   }
   const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
-  return [
-    ...new Set([term, capitalised, term.toUpperCase()].map(escapeLikePattern)),
-  ]
+  const forms = new Set<string>()
+  // Stored JSON is not normalised, so try both Unicode forms.
+  for (const spelling of [term, capitalised, term.toUpperCase()]) {
+    forms.add(escapeLikePattern(spelling))
+    forms.add(escapeLikePattern(spelling.normalize('NFD')))
+  }
+  return [...forms]
 }
 
 export class DbConversationStore implements ConversationStore {
@@ -221,12 +226,17 @@ export class DbConversationStore implements ConversationStore {
   }
 
   async list(): Promise<ConversationSummary[]> {
-    return this.db
-      .select(SUMMARY_COLUMNS)
-      .from(conversations)
-      .orderBy(desc(conversations.lastMessagedAt))
-      .all()
-      .map(toSummary)
+    return (
+      this.db
+        .select(SUMMARY_COLUMNS)
+        .from(conversations)
+        // An empty fork stays hidden until its first turn is saved; a failed
+        // edit or replay must not leave an Untitled conversation behind.
+        .where(sql`${conversations.messages} <> ${'[]'}`)
+        .orderBy(desc(conversations.lastMessagedAt))
+        .all()
+        .map(toSummary)
+    )
   }
 
   async get(id: string): Promise<ConversationDetail | null> {
@@ -287,12 +297,16 @@ export class DbConversationStore implements ConversationStore {
           .where(eq(conversations.id, id))
           .get() ?? null
       if (!existing) return null
+      const now = Date.now()
+      const pinnedAt = -now
       const next: SummaryFields = {
         ...existing,
         providerId: target?.providerId ?? null,
         modelId: target?.modelId ?? null,
-        pinnedAt: target ? Date.now() : null,
-        updatedAt: Date.now(),
+        // A negative time marks a pin chosen after this version; older rows
+        // stored a positive time on every save, which is not a user pin.
+        pinnedAt,
+        updatedAt: now,
       }
       this.db
         .update(conversations)
@@ -537,17 +551,28 @@ export class DbConversationStore implements ConversationStore {
     const legacyStoredPin =
       input.targetType !== 'browseros' && existing?.providerId != null
     const keepPin = sameTarget && !legacyStoredPin
+    // A pin chosen after the turn started (even Agent default) wins over the
+    // turn's own stale target when it checkpoints again. Older rows carry a
+    // positive time from ordinary saves, so only the negative marker counts.
+    const preservePin =
+      keepPin &&
+      existing?.pinnedAt != null &&
+      existing.pinnedAt < 0 &&
+      !legacyInputPin
     // A turn carries the target it ran on, but not necessarily a pin; keep
     // the stored pin only when the target did not change.
-    const providerId =
-      input.targetType === 'browseros'
+    const providerId = preservePin
+      ? existing.providerId
+      : input.targetType === 'browseros'
         ? (input.providerId ??
           (sameTarget ? existing?.providerId : null) ??
           null)
         : null
-    const modelId = legacyInputPin
-      ? null
-      : (input.modelId ?? (keepPin ? existing?.modelId : null) ?? null)
+    const modelId = preservePin
+      ? existing.modelId
+      : legacyInputPin
+        ? null
+        : (input.modelId ?? (keepPin ? existing?.modelId : null) ?? null)
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -557,12 +582,7 @@ export class DbConversationStore implements ConversationStore {
       agentId: input.agentId ?? null,
       providerId,
       modelId,
-      pinnedAt:
-        providerId || modelId
-          ? now
-          : keepPin
-            ? (existing?.pinnedAt ?? null)
-            : null,
+      pinnedAt: preservePin ? (existing?.pinnedAt ?? null) : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.
@@ -642,7 +662,12 @@ function toSummary(row: SummaryFields): ConversationSummary {
     agentId: row.agentId ?? undefined,
     providerId: target.providerId ?? undefined,
     modelId: target.modelId ?? undefined,
-    pinnedAt: row.pinnedAt ?? undefined,
+    pinnedAt:
+      target.providerId || target.modelId
+        ? row.pinnedAt != null && row.pinnedAt < 0
+          ? -row.pinnedAt
+          : undefined
+        : undefined,
     accessMode: toAccessMode(row.accessMode),
     forkedFromConversationId: row.forkedFromConversationId ?? undefined,
     forkedFromMessageId: row.forkedFromMessageId ?? undefined,
@@ -736,7 +761,7 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     if (isInternalNote(message)) {
       const request = (message.metadata as { request?: unknown }).request
       if (typeof request === 'string' && request.trim()) {
-        return request.trim().slice(0, MAX_SNIPPET_CHARS)
+        return truncateText(request.trim(), MAX_SNIPPET_CHARS)
       }
       continue
     }
@@ -747,7 +772,7 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     const text = raw.endsWith(GOAL_CONTINUE_MESSAGE)
       ? raw.slice(0, -GOAL_CONTINUE_MESSAGE.length).trim()
       : raw
-    if (text) return text.slice(0, MAX_SNIPPET_CHARS)
+    if (text) return truncateText(text, MAX_SNIPPET_CHARS)
   }
   return undefined
 }

@@ -77,6 +77,22 @@ const buttonWithText = (text: string) =>
     (button) => button.textContent?.trim() === text,
   )
 
+it('shows Remove from recents when it has keyboard focus', async () => {
+  await open({
+    triggerText: 'Folder',
+    element: createElement(
+      WorkspaceSelector,
+      null,
+      createElement('button', { type: 'button' }, 'Folder'),
+    ),
+  })
+  const remove = document.querySelector(
+    'button[aria-label^="Remove Taxes"]',
+  ) as HTMLElement | null
+  expect(remove).not.toBeNull()
+  expect(remove?.className).toContain('focus-visible:opacity-100')
+})
+
 it('lets Enter on Choose a different folder reach the button', async () => {
   await open({
     triggerText: 'Folder',

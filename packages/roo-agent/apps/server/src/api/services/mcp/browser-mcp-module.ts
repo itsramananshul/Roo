@@ -128,6 +128,8 @@ export interface CreateBrowserMcpServerInput {
   includeStructuredContent?: boolean
   /** The client's per-call ceiling minus a margin (lib/mcp-call-budget.ts). */
   toolCallBudgetMs?: number
+  /** False for 2025-era per-request serving, which has no list-changed channel. */
+  listChanged?: boolean
 }
 
 const STRICTEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
@@ -174,6 +176,7 @@ export class InvalidBrowserToolLeaseError extends Error {
 export class BrowserMcpModule {
   private readonly leases = new Map<string, LeaseRecord>()
   private readonly tabGroups: Pick<ConversationTabGroups, 'addCreatedPages'>
+  private readonly toolListListeners = new Set<() => void>()
   /** Leased calls running now, per conversation. */
   private readonly openCalls = new Map<string, number>()
   /**
@@ -210,6 +213,24 @@ export class BrowserMcpModule {
       )
       void this.releaseTabs(conversationId, tabIds)
     })
+    deps.klavis?.onToolsChanged?.(() => this.notifyToolListChanged())
+  }
+
+  /** Registers for changes to the MCP tool catalogue (list-changed notifications). */
+  onToolListChanged(listener: () => void): () => void {
+    this.toolListListeners.add(listener)
+    return () => {
+      this.toolListListeners.delete(listener)
+    }
+  }
+
+  /** Tells listeners the MCP tool catalogue changed. */
+  notifyToolListChanged(): void {
+    for (const listener of this.toolListListeners) {
+      try {
+        listener()
+      } catch {}
+    }
   }
 
   createLease(input: BrowserToolLeaseInput): BrowserToolLease {
@@ -311,6 +332,9 @@ export class BrowserMcpModule {
       // Long browser tools (crawl, wait, downloads) hand back before it.
       callBudgetMs: toolCallBudgetMs,
       instructions: MCP_INSTRUCTIONS,
+      ...(input.listChanged !== undefined && {
+        listChanged: input.listChanged,
+      }),
       registration: {
         tools,
         includeStructuredContent: input.includeStructuredContent ?? false,
@@ -325,23 +349,22 @@ export class BrowserMcpModule {
       },
     })
 
-    this.deps.klavis?.registerMcpTools(
-      server,
-      { selectedServerNames },
-      {
-        // Managed connectors bypass the browser executor, so repeat the two
-        // endpoint-wide guards at that protocol seam.
-        authorizeCall: () => {
-          if (lease && !this.runFor(lease)) {
-            return 'MCP tools require an active conversation run.'
-          }
-          if (readOnly) {
-            return 'Managed connector tools are unavailable in read-only mode.'
-          }
-          return undefined
+    if (!readOnly) {
+      this.deps.klavis?.registerMcpTools(
+        server,
+        { selectedServerNames },
+        {
+          // Managed connectors bypass the browser executor, so repeat the two
+          // endpoint-wide guards at that protocol seam.
+          authorizeCall: () => {
+            if (lease && !this.runFor(lease)) {
+              return 'MCP tools require an active conversation run.'
+            }
+            return undefined
+          },
         },
-      },
-    )
+      )
+    }
     return server
   }
 
@@ -390,7 +413,7 @@ export class BrowserMcpModule {
     }
     const done = lease && this.countCall(lease.conversationId)
     try {
-      return await dispatchBrowserTool({
+      const result = await dispatchBrowserTool({
         tool,
         args,
         context: leasedContext,
@@ -401,6 +424,14 @@ export class BrowserMcpModule {
         source,
         tabGroups: this.tabGroups,
       })
+      if (
+        tool.name === 'site_api' &&
+        !result.isError &&
+        (args.action === 'save' || args.action === 'delete')
+      ) {
+        this.notifyToolListChanged()
+      }
+      return result
     } finally {
       done?.()
       // A stopped run's call may have opened or used a tab after the run ended.

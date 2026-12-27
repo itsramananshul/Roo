@@ -82,18 +82,37 @@ describe('createMcpRoutes', () => {
         leaseToken: undefined,
         requestedReadOnly: false,
         includeStructuredContent: false,
+        listChanged: false,
       },
       {
         leaseToken: undefined,
         requestedReadOnly: true,
         includeStructuredContent: true,
+        listChanged: false,
       },
       {
         leaseToken: undefined,
         requestedReadOnly: false,
         includeStructuredContent: false,
+        listChanged: false,
       },
     ])
+  })
+
+  it('answers an event-stream GET with 405 so clients do not poll the status page', async () => {
+    const app = createTestMcpRoutes()
+
+    const eventStream = await app.request('/', {
+      method: 'GET',
+      headers: { Accept: 'text/event-stream' },
+    })
+    expect(eventStream.status).toBe(405)
+    expect(eventStream.headers.get('allow')).toContain('POST')
+    await eventStream.body?.cancel()
+
+    const plain = await app.request('/', { method: 'GET' })
+    expect(plain.status).toBe(200)
+    expect(await plain.json()).toMatchObject({ status: 'ok' })
   })
 
   it('returns the transport response verbatim, including its error status', async () => {

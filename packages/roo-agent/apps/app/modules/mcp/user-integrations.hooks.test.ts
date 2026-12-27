@@ -26,7 +26,9 @@ mock.module('@/modules/browser/agent-server-url.hooks', () => ({
   }),
 }))
 
-const { getUserMCPIntegrations } = await import('./user-integrations.hooks')
+const { filterSignedInManagedServers, getUserMCPIntegrations } = await import(
+  './user-integrations.hooks'
+)
 
 const originalFetch = globalThis.fetch
 afterEach(() => {
@@ -44,6 +46,22 @@ describe('getUserMCPIntegrations', () => {
     ) as never
     await expect(getUserMCPIntegrations('http://127.0.0.1:9')).rejects.toThrow(
       'Failed to fetch user integrations',
+    )
+  })
+
+  it('drops managed apps shown not signed in and keeps them when unknown', () => {
+    const integrations = {
+      integrations: [
+        { name: 'Gmail', is_authenticated: true },
+        { name: 'Slack', is_authenticated: false },
+      ],
+      count: 2,
+    }
+    expect(
+      filterSignedInManagedServers(['Gmail', 'Slack'], integrations),
+    ).toEqual(['Gmail'])
+    expect(filterSignedInManagedServers(['Gmail', 'Slack'], undefined)).toEqual(
+      ['Gmail', 'Slack'],
     )
   })
 })

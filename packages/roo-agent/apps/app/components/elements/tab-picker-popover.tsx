@@ -32,6 +32,8 @@ export interface TabPickerMentionPopoverProps extends TabPickerCommonProps {
   onClose: () => void
   anchorRef: React.RefObject<HTMLElement | null>
   side?: PopoverSide
+  /** The highlighted option's id, so the message box can point at it. */
+  onActiveOptionChange?: (id: string | undefined) => void
 }
 
 export interface TabPickerSelectorPopoverProps
@@ -59,6 +61,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
   onClose,
   anchorRef,
   side,
+  onActiveOptionChange,
 }) => {
   const { tabs, allTabs, isLoading } = useAvailableTabs({
     enabled: isOpen,
@@ -134,6 +137,13 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
     }
   }, [focusedIndex])
 
+  const activeTab = isOpen ? tabs[focusedIndex] : undefined
+  const activeOptionId =
+    activeTab?.id !== undefined ? `tab-option-${activeTab.id}` : undefined
+  useEffect(() => {
+    onActiveOptionChange?.(activeOptionId)
+  }, [activeOptionId, onActiveOptionChange])
+
   if (!isOpen) return null
 
   return (
@@ -152,6 +162,11 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
         <Command
           className="[&_svg:not([class*='text-'])]:text-muted-foreground"
           shouldFilter={false}
+          value={activeTab ? `${activeTab.id}` : ''}
+          onValueChange={(value) => {
+            const index = tabs.findIndex((tab) => `${tab.id}` === value)
+            if (index >= 0) setFocusedIndex(index)
+          }}
         >
           <div className="border-border/50 border-b px-3 py-2">
             <div className="flex items-center justify-between">
@@ -171,6 +186,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
           </div>
           <CommandList
             ref={listRef}
+            id="tab-picker-options"
             className="max-h-64 overflow-auto"
             role="listbox"
             aria-label="Available tabs"
@@ -200,6 +216,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
               {tabs.map((tab, index) => (
                 <CommandItem
                   key={tab.id}
+                  id={`tab-option-${tab.id}`}
                   data-tab-item
                   value={`${tab.id}`}
                   onSelect={() => onToggleTab(tab)}
@@ -209,6 +226,7 @@ const TabPickerMentionPopover: FC<TabPickerMentionPopoverProps> = ({
                   <TabListItem
                     tab={tab}
                     isSelected={selectedTabIds.has(tab.id)}
+                    onToggle={() => onToggleTab(tab)}
                     className={index === focusedIndex ? 'bg-accent' : undefined}
                   />
                 </CommandItem>
@@ -309,6 +327,7 @@ const TabPickerSelectorPopover: FC<TabPickerSelectorPopoverProps> = ({
                   <TabListItem
                     tab={tab}
                     isSelected={selectedTabIds.has(tab.id)}
+                    onToggle={() => onToggleTab(tab)}
                     className="p-3"
                   />
                 </CommandItem>

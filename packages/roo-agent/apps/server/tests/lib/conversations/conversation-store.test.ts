@@ -442,6 +442,62 @@ describe('DbConversationStore', () => {
     ).toBeNull()
   })
 
+  test('a model picked while a turn is running survives later saves', async () => {
+    const store = createStore()
+    const turn = {
+      id: CONVERSATION_ID,
+      targetType: 'claude' as const,
+      agentId: 'c',
+      modelId: 'opus',
+      messages: [userMessage('u1', 'hello')],
+    }
+    await store.save(turn)
+    await store.pin(CONVERSATION_ID, { modelId: 'sonnet' })
+    await store.save({
+      ...turn,
+      messages: [...turn.messages, assistantMessage('a1', 'hi')],
+    })
+    expect((await store.get(CONVERSATION_ID))?.modelId).toBe('sonnet')
+
+    await store.pin(CONVERSATION_ID, null)
+    await store.save({
+      ...turn,
+      messages: [
+        ...turn.messages,
+        assistantMessage('a1', 'hi'),
+        userMessage('u2', 'more'),
+      ],
+    })
+    const detail = await store.get(CONVERSATION_ID)
+    expect(detail?.modelId).toBeUndefined()
+    expect(detail?.pinnedAt).toBeUndefined()
+  })
+
+  test('a saved target from an older version is not mistaken for a pin', async () => {
+    const store = createStore()
+    const chat = {
+      id: CONVERSATION_ID,
+      targetType: 'browseros' as const,
+      messages: [userMessage('u1', 'hello')],
+    }
+    await store.save({
+      ...chat,
+      providerId: 'old-provider',
+      modelId: 'old-model',
+    })
+    getDb().run('UPDATE conversations SET pinned_at = 123')
+    expect((await store.list())[0]?.pinnedAt).toBeUndefined()
+    const updated = await store.save({
+      ...chat,
+      messages: [...chat.messages, assistantMessage('a1', 'hi')],
+      providerId: 'new-provider',
+      modelId: 'new-model',
+    })
+    expect(updated.providerId).toBe('new-provider')
+    expect(updated.modelId).toBe('new-model')
+    expect(updated.pinnedAt).toBeUndefined()
+  })
+
   test('drops a provider and model when the conversation moves to an agent', async () => {
     const store = createStore()
     await store.save({

@@ -269,6 +269,33 @@ describe('remote routes', () => {
     expect(wrongMethod.status).toBe(404)
   })
 
+  it('lets a phone unpair itself and stops its old token', async () => {
+    const { phone, service } = createApp(true)
+    const { code } = await service.createPairingCode()
+    const paired = await phone('/pair', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code, name: 'UnpairMe' }),
+    })
+    const { token } = (await paired.json()) as { token: string }
+    const authorization = { authorization: `Bearer ${token}` }
+
+    expect((await phone('/unpair', { method: 'POST' })).status).toBe(401)
+    const unpaired = await phone('/unpair', {
+      method: 'POST',
+      headers: authorization,
+    })
+    expect(unpaired.status).toBe(200)
+    expect(await service.getStatus()).toMatchObject({ devices: [] })
+    expect(
+      (
+        await phone('/api/conversations', {
+          headers: authorization,
+        })
+      ).status,
+    ).toBe(401)
+  })
+
   it('lets a paired phone list and answer ask_user questions, nothing more', async () => {
     const { phone, service, forwarded } = createApp(true)
     const { code } = await service.createPairingCode()

@@ -145,14 +145,25 @@ export function tokenizeSearchQuery(query: string): string[] {
     foldText(query).match(
       /[\p{L}\p{N}\p{M}][\p{L}\p{N}\p{M}+#]*|\p{Extended_Pictographic}+/gu,
     ) ?? []
-  const meaningful =
-    tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
+  const longTokens = tokens.filter((token) => token.length > 1)
+  const meaningful = longTokens.length > 0 ? longTokens : tokens
   const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
   // A query of only filler words still searches for what was typed.
   return [...new Set(useful.length > 0 ? useful : meaningful)].slice(
     0,
     MAX_TERMS,
   )
+}
+
+/** Cuts to at most `maxUnits` UTF-16 units without splitting a character. */
+export function truncateText(text: string, maxUnits: number): string {
+  if (text.length <= maxUnits) return text
+  let cut = ''
+  for (const char of text) {
+    if (cut.length + char.length > maxUnits) break
+    cut += char
+  }
+  return cut
 }
 
 /** Escapes LIKE wildcards for a pattern used with `ESCAPE '\'`. */
@@ -190,7 +201,7 @@ function searchableMessageText(message: UIMessage): string {
   ) {
     const request = metadata.request
     return typeof request === 'string'
-      ? request.replace(/\s+/g, ' ').trim()
+      ? request.replace(/\s+/g, ' ').trim().normalize('NFC')
       : ''
   }
   return extractMessageText(message)
@@ -311,6 +322,13 @@ function buildSnippet(
     const space = text.lastIndexOf(' ', end)
     if (space > anchor) end = space
   }
+  // A slice through a surrogate pair leaves a lone half in the snippet.
+  if (start > 0 && start < text.length && isLowSurrogate(text, start)) {
+    start -= 1
+  }
+  if (end > 0 && end < text.length && isHighSurrogate(text, end - 1)) {
+    end += 1
+  }
   const prefix = start > 0 ? '…' : ''
   const suffix = end < text.length ? '…' : ''
   const snippet = `${prefix}${text.slice(start, end)}${suffix}`
@@ -340,6 +358,16 @@ function buildSnippet(
   return { snippet, highlights }
 }
 
+function isHighSurrogate(text: string, index: number): boolean {
+  const code = text.charCodeAt(index)
+  return code >= 0xd800 && code <= 0xdbff
+}
+
+function isLowSurrogate(text: string, index: number): boolean {
+  const code = text.charCodeAt(index)
+  return code >= 0xdc00 && code <= 0xdfff
+}
+
 function findAnchor(
   text: string,
   phrase: string,
@@ -357,9 +385,12 @@ function findAnchor(
 }
 
 function conversationTitle(messages: readonly UIMessage[]): string | undefined {
-  const first = messages.find((message) => message.role === 'user')
-  const text = first ? searchableMessageText(first) : ''
-  return text ? text.slice(0, MAX_TITLE_CHARS) : undefined
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const text = searchableMessageText(message)
+    if (text) return truncateText(text, MAX_TITLE_CHARS)
+  }
+  return undefined
 }
 
 function countMatches(text: string, pattern: RegExp): number {

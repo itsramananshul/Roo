@@ -5,7 +5,7 @@ import { Outlet, useLocation } from 'react-router'
 import { RooBackdrop } from '@/components/layout/RooBackdrop'
 import { SettingsSidebar } from '@/components/sidebar/SettingsSidebar'
 import { Button } from '@/components/ui/button'
-import { Sheet, SheetContent } from '@/components/ui/sheet'
+import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { RpcClientProvider } from '@/lib/rpc/RpcClientProvider'
 
@@ -29,6 +29,7 @@ export const SettingsSidebarLayout: FC = () => {
               variant="ghost"
               size="icon"
               className="-ml-1 size-7"
+              aria-label="Open settings menu"
               onClick={() => setMobileOpen(true)}
             >
               <Menu className="size-4" />
@@ -42,6 +43,7 @@ export const SettingsSidebarLayout: FC = () => {
           </main>
           <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
             <SheetContent side="left" className="w-72 bg-background p-2">
+              <SheetTitle className="sr-only">Settings</SheetTitle>
               <SettingsSidebar />
             </SheetContent>
           </Sheet>

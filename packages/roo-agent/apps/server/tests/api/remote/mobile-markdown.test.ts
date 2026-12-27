@@ -163,6 +163,12 @@ describe('phone markdown renderer', () => {
       expect(html).toContain('<td style="text-align:left">B | C</td>')
     })
 
+    it('keeps a final # in a heading unless a space closes it', () => {
+      expect(md.render('## Learning C#')).toBe('<h2>Learning C#</h2>')
+      expect(md.render('# F# and C#')).toBe('<h1>F# and C#</h1>')
+      expect(md.render('## Title ##')).toBe('<h2>Title</h2>')
+    })
+
     it('renders headings, quotes, rules and emphasis', () => {
       expect(
         md.render('# Title\n\n> quoted **bold**\n\n---\n\n*a* _b_ ~~c~~'),

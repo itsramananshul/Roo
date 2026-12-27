@@ -77,6 +77,132 @@ export interface CaptureInput {
   options: ScreenshotCaptureOptions
 }
 
+/**
+ * How long one Page.captureScreenshot waits before trying once more. A
+ * capture that is waiting when the page navigates can be left unanswered by
+ * Chromium until the CDP request timeout, so a short wait and one retry on
+ * the new page keeps the tool responsive. The first capture is not abandoned:
+ * a slow page's late answer still counts, and only a capture that never
+ * answers fails after a much longer budget.
+ */
+export const screenshotCaptureTiming = { attemptMs: 1_000 }
+
+/** How many attempt windows a slow capture may take before giving up. */
+const CAPTURE_GIVE_UP_FACTOR = 40
+
+interface CaptureAttempt<T> {
+  params: Parameters<ProtocolApi['Page']['captureScreenshot']>[0]
+  meta: T
+}
+
+interface CapturedScreenshot<T> {
+  result: Awaited<ReturnType<ProtocolApi['Page']['captureScreenshot']>>
+  retried: boolean
+  meta: T
+}
+
+async function captureScreenshotWithin<T>(
+  pageSession: ProtocolApi,
+  firstAttempt: CaptureAttempt<T>,
+  options: {
+    allowRetry?: boolean
+    rebuild?: () => Promise<CaptureAttempt<T>>
+  } = {},
+): Promise<CapturedScreenshot<T>> {
+  const attemptMs = screenshotCaptureTiming.attemptMs
+  const allowRetry = options.allowRetry ?? true
+  return await new Promise<CapturedScreenshot<T>>((resolve, reject) => {
+    let settled = false
+    let firstPending = true
+    let secondStarted = false
+    let firstRejected = false
+    let secondRejected = false
+    let lastError: unknown
+    let attemptTimer: ReturnType<typeof setTimeout> | undefined
+    let giveUpTimer: ReturnType<typeof setTimeout> | undefined
+    const finish = (value?: CapturedScreenshot<T>, error?: unknown) => {
+      if (settled) return
+      settled = true
+      if (attemptTimer) clearTimeout(attemptTimer)
+      if (giveUpTimer) clearTimeout(giveUpTimer)
+      if (value) {
+        resolve(value)
+        return
+      }
+      reject(
+        error ??
+          lastError ??
+          new Error(
+            'The page did not answer the screenshot because it is navigating or not responding. Try again once it has loaded.',
+          ),
+      )
+    }
+    const checkRejected = () => {
+      if (!settled && secondStarted && firstRejected && secondRejected) {
+        finish(undefined, lastError)
+      }
+    }
+    const startSecond = () => {
+      if (settled || secondStarted || !allowRetry) return
+      secondStarted = true
+      const prepared = options.rebuild
+        ? options.rebuild()
+        : Promise.resolve(firstAttempt)
+      prepared.then(
+        (attempt) => {
+          if (settled) return
+          const retry = pageSession.Page.captureScreenshot(attempt.params)
+          retry.then(
+            (result) => {
+              if (!settled && result) {
+                finish({ result, retried: true, meta: attempt.meta })
+              }
+            },
+            (error) => {
+              secondRejected = true
+              lastError = error
+              checkRejected()
+            },
+          )
+        },
+        (error) => {
+          secondRejected = true
+          lastError = error
+          checkRejected()
+        },
+      )
+    }
+    const first = pageSession.Page.captureScreenshot(firstAttempt.params)
+    first.then(
+      (result) => {
+        firstPending = false
+        if (!settled && result) {
+          finish({ result, retried: false, meta: firstAttempt.meta })
+        }
+      },
+      (error) => {
+        firstPending = false
+        firstRejected = true
+        lastError = error
+        if (allowRetry) {
+          startSecond()
+          checkRejected()
+        } else {
+          finish(undefined, error)
+        }
+      },
+    )
+    if (allowRetry) {
+      attemptTimer = setTimeout(() => {
+        if (!settled && firstPending) startSecond()
+      }, attemptMs)
+    }
+    giveUpTimer = setTimeout(() => {
+      if (!settled) finish(undefined, lastError)
+    }, attemptMs * CAPTURE_GIVE_UP_FACTOR)
+  })
+}
+
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
 export async function captureScreenshotWithAnnotations({
   pageSession,
@@ -108,17 +234,28 @@ async function capturePlainScreenshot(
 ): Promise<ScreenshotCaptureResult> {
   const format = options.format ?? 'png'
   const fullPage = options.fullPage ?? false
-  const whole = fullPage ? await fullPageClip(pageSession) : undefined
-  const clip = captureClip(options, whole)
-
-  const result = await pageSession.Page.captureScreenshot({
-    format,
-    fromSurface: true,
-    ...(format !== 'png' &&
-      options.quality !== undefined && { quality: options.quality }),
-    captureBeyondViewport: fullPage,
-    ...(clip && { clip }),
-  })
+  const buildAttempt = async () => {
+    const whole = fullPage ? await fullPageClip(pageSession) : undefined
+    const clip = captureClip(options, whole)
+    return {
+      params: {
+        format,
+        fromSurface: true,
+        ...(format !== 'png' &&
+          options.quality !== undefined && { quality: options.quality }),
+        captureBeyondViewport: fullPage,
+        ...(clip && { clip }),
+      },
+      meta: { whole },
+    }
+  }
+  const firstAttempt = await buildAttempt()
+  const { result, meta } = await captureScreenshotWithin(
+    pageSession,
+    firstAttempt,
+    { rebuild: buildAttempt },
+  )
+  const whole = meta.whole
 
   return {
     data: result.data,
@@ -173,25 +310,46 @@ async function captureAnnotatedScreenshot({
       overlayInjected = true
     }
 
-    const whole = fullPage ? await fullPageClip(pageSession) : undefined
-    const clip = captureClip(options, whole)
-    const result = await pageSession.Page.captureScreenshot({
-      format,
-      fromSurface: true,
-      ...(format !== 'png' &&
-        options.quality !== undefined && { quality: options.quality }),
-      captureBeyondViewport: fullPage,
-      ...(clip && { clip }),
-    })
+    const buildAttempt = async () => {
+      const whole = fullPage ? await fullPageClip(pageSession) : undefined
+      const clip = captureClip(options, whole)
+      return {
+        params: {
+          format,
+          fromSurface: true,
+          ...(format !== 'png' &&
+            options.quality !== undefined && { quality: options.quality }),
+          captureBeyondViewport: fullPage,
+          ...(clip && { clip }),
+        },
+        meta: { whole },
+      }
+    }
+    const firstAttempt = await buildAttempt()
+    const { result, retried, meta } = await captureScreenshotWithin(
+      pageSession,
+      firstAttempt,
+      {
+        // Retrying after navigation would pair the new page's picture with
+        // boxes collected from the old page.
+        allowRetry: annotations.length === 0,
+        rebuild: buildAttempt,
+      },
+    )
+    const whole = meta.whole
     return {
       data: result.data,
       mimeType: `image/${format}`,
-      annotations: projectAnnotations(
-        annotations,
-        scroll,
-        fullPage ? whole?.cssScale : options.clip && pictureScale(options.clip),
-      ),
-      ...(skipped.length > 0 && { skipped }),
+      annotations: retried
+        ? []
+        : projectAnnotations(
+            annotations,
+            scroll,
+            fullPage
+              ? whole?.cssScale
+              : options.clip && pictureScale(options.clip),
+          ),
+      ...(skipped.length > 0 && !retried && { skipped }),
       ...(whole && { page: whole.page }),
       ...(whole?.shrunk && { shrunk: whole.shrunk }),
     }

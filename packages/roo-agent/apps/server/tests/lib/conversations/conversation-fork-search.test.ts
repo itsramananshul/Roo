@@ -98,6 +98,24 @@ describe('DbConversationStore fork', () => {
     expect(live.conversation.messages).toHaveLength(4)
   })
 
+  test('matches a fork hint that keeps a decomposed accent', async () => {
+    const store = createStore(tempDirs)
+    const text = 'Cafe\u0301 in Paris'
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', text)],
+      targetType: 'browseros',
+    })
+    const result = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'client-id',
+      mode: 'through',
+      hint: { role: 'user', text, occurrence: 0 },
+    })
+    if (!result.ok) throw new Error(result.reason)
+    expect(result.conversation.messages[0]?.id).toBe('u1')
+  })
+
   test('branches after the last reply of a run the panel shows as one', async () => {
     const store = createStore(tempDirs)
     const long = 'step '.repeat(1_000).trim()
@@ -160,6 +178,34 @@ describe('DbConversationStore fork', () => {
     })
     if (!empty.ok) throw new Error(empty.reason)
     expect(empty.conversation.messages).toEqual([])
+  })
+
+  test('an empty fork stays out of the list until something is saved', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+    })
+    const result = await store.fork({
+      sourceId: SOURCE_ID,
+      messageId: 'u1',
+      mode: 'before',
+      newId: FORK_ID,
+    })
+    if (!result.ok) throw new Error(result.reason)
+    expect(
+      await store.list().then((rows) => rows.map((row) => row.id)),
+    ).toEqual([SOURCE_ID])
+
+    await store.save({
+      id: FORK_ID,
+      messages: [user('e1', 'edited first message'), assistant('e2', 'ok')],
+      targetType: 'browseros',
+    })
+    const rows = await store.list()
+    expect(rows.map((row) => row.id)).toContain(FORK_ID)
+    expect((await store.get(FORK_ID))?.forkedFromConversationId).toBe(SOURCE_ID)
   })
 
   test('lineage survives later saves of the fork', async () => {
@@ -740,6 +786,130 @@ describe('conversation search scoring', () => {
       10,
     )
     expect(titled?.title).toBe('book a table at Noma')
+  })
+
+  test('keeps one-character words when a query has only those', () => {
+    expect(tokenizeSearchQuery('B C')).toEqual(['b', 'c'])
+    expect(tokenizeSearchQuery('猫 狗')).toEqual(['猫', '狗'])
+    for (const [text, query] of [
+      ['plan B or C', 'B C'],
+      ['我想要 猫 狗 图片', '猫 狗'],
+      ['compare C++ and C#', 'C++ C#'],
+    ]) {
+      const hits = searchConversationMessages(
+        [
+          {
+            id: 'c1',
+            updatedAt: 1,
+            lastMessagedAt: 1,
+            messages: [user('m1', text)],
+          },
+        ],
+        query,
+        10,
+      )
+      expect(hits.map((hit) => hit.messageId)).toEqual(['m1'])
+    }
+  })
+
+  test('treats composed and decomposed accents as the same', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      await store.save({
+        id: SOURCE_ID,
+        messages: [
+          user('nfd', 'Cafe\u0301 in Paris'),
+          user('nfc', 'Caf\u00e9 in Paris'),
+        ],
+        targetType: 'browseros',
+      })
+      expect(
+        (await store.search('caf\u00e9', 10))
+          .map((hit) => hit.messageId)
+          .sort(),
+      ).toEqual(['nfc', 'nfd'])
+      expect(
+        (await store.search('cafe\u0301', 10))
+          .map((hit) => hit.messageId)
+          .sort(),
+      ).toEqual(['nfc', 'nfd'])
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
+  test('hides Roo restart notes from results and titles but finds their request', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      const note: UIMessage = {
+        id: 'r1',
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: '[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: purchase a ticket]',
+          },
+        ],
+        metadata: { runResumed: true, request: 'book a table at Noma' },
+      }
+      await store.save({
+        id: SOURCE_ID,
+        messages: [note],
+        targetType: 'browseros',
+      })
+      expect(await store.search('purchase', 5)).toEqual([])
+      expect(await store.search('interrupted', 5)).toEqual([])
+      const [hit] = await store.search('noma', 5)
+      expect(hit).toMatchObject({
+        messageId: 'r1',
+        role: 'user',
+        title: 'book a table at Noma',
+      })
+      expect((await store.list())[0]?.lastUserMessage).toBe(
+        'book a table at Noma',
+      )
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
+  test('cuts titles and snippets without splitting an emoji', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      const longName = `${'a'.repeat(199)}🎉`
+      await store.save({
+        id: SOURCE_ID,
+        messages: [user('u1', longName)],
+        targetType: 'browseros',
+      })
+      const listed = (await store.list())[0]
+      expect(listed?.lastUserMessage).toBe('a'.repeat(199))
+      expect(listed?.lastUserMessage?.isWellFormed()).toBe(true)
+
+      const emojiMessage = `x${'🎉'.repeat(200)}needle${'🎉'.repeat(200)}`
+      await store.save({
+        id: OTHER_ID,
+        messages: [user('u2', emojiMessage)],
+        targetType: 'browseros',
+      })
+      const [hit] = await store.search('needle', 5)
+      expect(hit?.title?.isWellFormed()).toBe(true)
+      expect(hit?.snippet.isWellFormed()).toBe(true)
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
   })
 
   test('cuts a snippet around the match with highlight ranges', () => {
