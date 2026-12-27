@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { boxFromQuad, find, pickAttributes } from './find'
+import { boxFromQuad, collectDomInfo, find, pickAttributes } from './find'
 import {
   type FindCandidate,
   parseQuery,
@@ -271,6 +271,86 @@ describe('find helpers', () => {
         height: 100,
       }).inViewport,
     ).toBe(false)
+  })
+})
+
+describe('DOM info', () => {
+  it('reads attributes and row text inside shadow roots and iframes', async () => {
+    let pierce: boolean | undefined
+    const session = {
+      DOM: {
+        getDocument: async (params: { pierce?: boolean }) => {
+          pierce = params.pierce
+          return {
+            root: {
+              backendNodeId: 1,
+              children: [
+                {
+                  backendNodeId: 10,
+                  nodeName: 'DIV',
+                  shadowRoots: [
+                    {
+                      backendNodeId: 11,
+                      nodeName: '#document-fragment',
+                      children: [
+                        {
+                          backendNodeId: 20,
+                          nodeName: 'LI',
+                          children: [
+                            {
+                              backendNodeId: 21,
+                              nodeType: 3,
+                              nodeValue: 'Red kettle ',
+                            },
+                            {
+                              backendNodeId: 30,
+                              nodeName: 'BUTTON',
+                              attributes: ['data-testid', 'wishlist-open'],
+                              children: [
+                                {
+                                  backendNodeId: 31,
+                                  nodeType: 3,
+                                  nodeValue: 'Remove',
+                                },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    },
+                  ],
+                  contentDocument: {
+                    backendNodeId: 40,
+                    nodeName: '#document',
+                    children: [
+                      {
+                        backendNodeId: 50,
+                        nodeName: 'LI',
+                        children: [
+                          {
+                            backendNodeId: 51,
+                            nodeType: 3,
+                            nodeValue: 'Green bowl ',
+                          },
+                          { backendNodeId: 60, nodeName: 'BUTTON' },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+          }
+        },
+      },
+    }
+    const info = await collectDomInfo(
+      session as unknown as Parameters<typeof collectDomInfo>[0],
+    )
+    expect(pierce).toBe(true)
+    expect(info.rowText(30)).toBe('Red kettle')
+    expect(info.rowText(60)).toBe('Green bowl')
+    expect(info.attributes.get(30)).toEqual({ testId: 'wishlist-open' })
   })
 })
 
