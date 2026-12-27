@@ -69,7 +69,7 @@ export interface DownloadDelta {
 }
 
 export interface DownloadsApi {
-  download(options: { url: string; filename: string }): Promise<number>
+  download(options: { url: string; filename?: string }): Promise<number>
   erase?(query: { id: number }): Promise<unknown>
   onChanged: {
     addListener(listener: (delta: DownloadDelta) => void): void
@@ -120,7 +120,14 @@ export async function downloadFileAndWait(
   }
   downloads.onChanged.addListener(listener)
   try {
-    id = await downloads.download(options)
+    try {
+      id = await downloads.download(options)
+    } catch (error) {
+      // Chrome refuses names unsafe on any system (aux.txt, x.lnk); without
+      // one it uses the server's Content-Disposition name.
+      if (!options.filename) throw error
+      id = await downloads.download({ url: options.url })
+    }
   } catch (error) {
     settled = true
     downloads.onChanged.removeListener(listener)
