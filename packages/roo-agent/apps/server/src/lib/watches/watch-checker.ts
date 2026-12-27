@@ -44,21 +44,22 @@ const inFlight = new Map<string, Promise<CheckWatchResult>>()
 export function isWatchDue(
   watch: Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
   now: number,
+  earlyByMs = 0,
 ): boolean {
   if (!watch.enabled) return false
   if (watch.lastCheckedAt == null) return true
   // A check in the future means the clock was set back since; waiting for that
   // time to come round again could pause the watch for days.
   if (watch.lastCheckedAt > now) return true
-  return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000
+  return now - watch.lastCheckedAt >= watch.intervalMinutes * 60_000 - earlyByMs
 }
 
 /** Due watches, the longest-waiting first so none is starved. */
 export function selectDueWatches<
   T extends Pick<PageWatchRow, 'enabled' | 'lastCheckedAt' | 'intervalMinutes'>,
->(watches: readonly T[], now: number): T[] {
+>(watches: readonly T[], now: number, earlyByMs = 0): T[] {
   return watches
-    .filter((watch) => isWatchDue(watch, now))
+    .filter((watch) => isWatchDue(watch, now, earlyByMs))
     .sort((a, b) => (a.lastCheckedAt ?? 0) - (b.lastCheckedAt ?? 0))
 }
 
