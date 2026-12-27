@@ -123,13 +123,19 @@ function toDocBlocks(blocks: BlockInput[]): DocBlock[] | string {
   return result
 }
 
+/** Whether a block was written as Markdown, where "\*" means "*". */
+type TextSource = 'markdown' | 'plain'
+
 function runsFor(
   text: string,
+  source: TextSource,
   base: { bold?: boolean; italics?: boolean; font?: string } = {},
 ): Array<TextRun | ExternalHyperlink> {
   const result: Array<TextRun | ExternalHyperlink> = []
   const paragraphRtl = isRightToLeftText(text)
-  for (const run of parseInline(text) as InlineRun[]) {
+  for (const run of parseInline(text, {
+    escapes: source === 'markdown',
+  }) as InlineRun[]) {
     const rightToLeft =
       isRightToLeftText(run.text) ||
       (paragraphRtl && textDirection(run.text) === undefined)
@@ -154,7 +160,10 @@ function runsFor(
   return result
 }
 
-function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
+function tableFor(
+  block: Extract<DocBlock, { type: 'table' }>,
+  source: TextSource,
+): Table {
   const width = Math.max(
     block.header?.length ?? 0,
     ...block.rows.map((row) => row.length),
@@ -173,7 +182,7 @@ function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
       children: [
         new Paragraph({
           ...(rtl ? { bidirectional: true } : {}),
-          children: runsFor(text, { bold: header }),
+          children: runsFor(text, source, { bold: header }),
         }),
       ],
       ...(header && {
@@ -253,6 +262,7 @@ class ListNumbering {
 function renderDocxChildren(
   blocks: DocBlock[],
   numbering: ListNumbering,
+  source: TextSource,
 ): Array<Paragraph | Table> {
   const children: Array<Paragraph | Table> = []
   for (const block of blocks) {
@@ -263,7 +273,7 @@ function renderDocxChildren(
           new Paragraph({
             heading: HEADINGS[Math.min(Math.max(block.level, 1), 6) - 1],
             ...(rtl ? { bidirectional: true } : {}),
-            children: runsFor(block.text),
+            children: runsFor(block.text, source),
           }),
         )
         break
@@ -273,7 +283,7 @@ function renderDocxChildren(
         children.push(
           new Paragraph({
             ...(rtl ? { bidirectional: true } : {}),
-            children: runsFor(block.text),
+            children: runsFor(block.text, source),
           }),
         )
         break
@@ -284,7 +294,7 @@ function renderDocxChildren(
           new Paragraph({
             indent: { left: 720 },
             ...(rtl ? { bidirectional: true } : {}),
-            children: runsFor(block.text, { italics: true }),
+            children: runsFor(block.text, source, { italics: true }),
           }),
         )
         break
@@ -318,14 +328,14 @@ function renderDocxChildren(
                 ? { numbering: { reference, level } }
                 : { bullet: { level } }),
               ...(rtl ? { bidirectional: true } : {}),
-              children: runsFor(text),
+              children: runsFor(text, source),
             }),
           )
         }
         break
       }
       case 'table':
-        children.push(tableFor(block))
+        children.push(tableFor(block, source))
         // Word merges adjacent tables; an empty paragraph keeps them apart.
         children.push(new Paragraph({}))
         break
@@ -345,13 +355,17 @@ const NUMBER_FORMATS = [
   LevelFormat.LOWER_LETTER,
 ]
 
-/** Builds the .docx bytes for a title and blocks. */
+/** Builds the .docx bytes for a title, blocks and the blocks read from Markdown. */
 export async function buildDocx(
   title: string | undefined,
   blocks: DocBlock[],
+  markdownBlocks: DocBlock[] = [],
 ): Promise<Uint8Array> {
   const numbering = new ListNumbering()
-  const children = renderDocxChildren(blocks, numbering)
+  const children = [
+    ...renderDocxChildren(blocks, numbering, 'plain'),
+    ...renderDocxChildren(markdownBlocks, numbering, 'markdown'),
+  ]
   const doc = new Document({
     creator: 'Roo',
     title: title ?? 'Document',
@@ -380,7 +394,7 @@ export async function buildDocx(
                 new Paragraph({
                   heading: HeadingLevel.TITLE,
                   ...(isRightToLeftText(title) ? { bidirectional: true } : {}),
-                  children: runsFor(title),
+                  children: runsFor(title, 'plain'),
                 }),
               ]
             : []),
@@ -425,23 +439,25 @@ export const document_docx = defineTool({
     if (typeof structured === 'string') {
       return errorResult(`document_docx: ${structured}`)
     }
-    const blocks = [
-      ...structured,
-      ...(args.markdown ? parseMarkdownBlocks(args.markdown) : []),
-    ]
-    const bytes = await buildDocx(args.title?.trim() || undefined, blocks)
+    const written = args.markdown ? parseMarkdownBlocks(args.markdown) : []
+    const blockCount = structured.length + written.length
+    const bytes = await buildDocx(
+      args.title?.trim() || undefined,
+      structured,
+      written,
+    )
     const path = await writeNamedToolOutputFile({
       filename: args.filename ?? (args.title?.trim() || 'document'),
       extension: 'docx',
       content: bytes,
     })
     return textResult(
-      `Saved the Word document (${blocks.length} blocks, ${bytes.length} bytes) to: ${path}`,
+      `Saved the Word document (${blockCount} blocks, ${bytes.length} bytes) to: ${path}`,
       {
         filename: path.split(/[\\/]/).pop() ?? path,
         path,
         bytes: bytes.length,
-        blocks: blocks.length,
+        blocks: blockCount,
       },
     )
   },
