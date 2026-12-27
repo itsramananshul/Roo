@@ -1221,6 +1221,42 @@ describe('runMacApps refusals', () => {
     },
   )
 
+  it('does not blame Screen Recording when a capture fails after it was allowed', async () => {
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'check')
+        return {
+          trusted: true,
+          screenCapture: true,
+          screen: { w: 1200, h: 800 },
+        }
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'window_id')
+        return {
+          id: 5,
+          window: { index: 0, title: 'Untitled' },
+          bounds: { x: 100, y: 100, w: 400, h: 300 },
+        }
+      return {}
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file) =>
+        file.endsWith('screencapture')
+          ? {
+              ok: false,
+              stdout: '',
+              stderr: 'could not create image from window',
+            }
+          : { ok: true, stdout: '', stderr: '' },
+    })
+    const result = await runMacApps(
+      input({ action: 'screenshot', app: 'TextEdit' }),
+      ctx,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.text).toContain('could not create image from window')
+    expect(result.text).not.toContain('Screen Recording')
+  })
+
   it('waits until the element appears, and stops on abort', async () => {
     let polls = 0
     const fake = fakeRunner((req) => {
