@@ -84,6 +84,16 @@ var RooStream = (function(){
     return part;
   }
 
+  /* Ids are unique only within one turn, and a run chains several turns into
+     one stream; a start always opens a fresh part for the new turn. */
+  function openLivePart(live, id, type){
+    var key = (type === 'reasoning' ? 'r:' : 't:') + (id == null ? '_' : id);
+    var part = { type: type, text: '' };
+    live.texts[key] = part;
+    live.parts.push(part);
+    return part;
+  }
+
   function liveTool(live, event){
     var id = event.toolCallId == null ? '_' : String(event.toolCallId);
     var part = live.tools[id];
@@ -107,13 +117,13 @@ var RooStream = (function(){
         if (event.messageId) live.id = event.messageId;
         return false;
       case 'text-start':
-        livePart(live, event.id, 'text');
+        openLivePart(live, event.id, 'text');
         return false;
       case 'text-delta':
         livePart(live, event.id, 'text').text += event.delta || event.textDelta || '';
         return true;
       case 'reasoning-start':
-        livePart(live, event.id, 'reasoning');
+        openLivePart(live, event.id, 'reasoning');
         return false;
       case 'reasoning-delta':
         livePart(live, event.id, 'reasoning').text += event.delta || '';
