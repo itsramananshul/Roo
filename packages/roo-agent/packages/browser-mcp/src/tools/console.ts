@@ -36,6 +36,7 @@ export interface ConsoleCapture {
   buffer: RingBuffer<ConsoleEntry>
   readSeqs: Set<number>
   started: Promise<void> | null
+  previews: Set<Promise<void>>
 }
 
 const CONSOLE_KEY = 'console'
@@ -67,6 +68,68 @@ function describeRemote(value: RemoteObject): string {
     return `${open}${body}${value.preview.overflow ? ', …' : ''}${close}`
   }
   return value.description ?? value.type
+}
+
+function needsPropertyRead(value: RemoteObject): boolean {
+  return (
+    value.type === 'object' &&
+    !value.preview &&
+    value.value === undefined &&
+    !value.unserializableValue &&
+    typeof value.objectId === 'string'
+  )
+}
+
+async function describeObjectWithProperties(
+  session: PageMonitor['session'],
+  value: RemoteObject,
+): Promise<string> {
+  try {
+    const { result } = await session.Runtime.getProperties({
+      objectId: value.objectId as string,
+      ownProperties: true,
+    })
+    const properties = (result ?? []).filter(
+      (property) => property.enumerable !== false,
+    )
+    const body = properties
+      .map(
+        (property) =>
+          `${property.name}: ${property.value ? describeRemote(property.value) : 'undefined'}`,
+      )
+      .join(', ')
+    const open = value.subtype === 'array' ? '[' : '{'
+    const close = value.subtype === 'array' ? ']' : '}'
+    return `${open}${body}${close}`
+  } catch {
+    return describeRemote(value)
+  }
+}
+
+async function describeConsoleArgs(
+  session: PageMonitor['session'],
+  args: readonly RemoteObject[],
+): Promise<string> {
+  const parts = await Promise.all(
+    args.map((value) =>
+      needsPropertyRead(value)
+        ? describeObjectWithProperties(session, value)
+        : describeRemote(value),
+    ),
+  )
+  return truncate(parts.join(' '))
+}
+
+async function settlePreviews(capture: ConsoleCapture): Promise<void> {
+  const pending = [...capture.previews]
+  if (pending.length === 0) return
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 100)
+    Promise.allSettled(pending).then(() => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
 }
 
 export function consoleLevelFor(type: string): ConsoleLevel {
@@ -134,13 +197,23 @@ export async function ensureConsoleCapture(
     buffer: new RingBuffer(MONITOR_LIMITS.CONSOLE_ENTRIES),
     readSeqs: new Set(),
     started: null,
+    previews: new Set(),
   }))
   if (!capture.started) {
     const unsubscribes = [
       monitor.on('Runtime.consoleAPICalled', (params) => {
-        capture.buffer.push(
-          entryFromConsoleCall(params as ConsoleAPICalledEvent),
-        )
+        const event = params as ConsoleAPICalledEvent
+        const entry = entryFromConsoleCall(event)
+        capture.buffer.push(entry)
+        if (event.args.some(needsPropertyRead)) {
+          const pending = describeConsoleArgs(monitor.session, event.args)
+            .then((text) => {
+              entry.text = text
+            })
+            .catch(() => {})
+          capture.previews.add(pending)
+          void pending.finally(() => capture.previews.delete(pending))
+        }
       }),
       monitor.on('Runtime.exceptionThrown', (params) => {
         capture.buffer.push(entryFromException(params as ExceptionThrownEvent))
@@ -275,6 +348,7 @@ export const consoleTool = defineTool({
       })
     }
 
+    await settlePreviews(capture)
     const buffered = capture.buffer.all()
     const unread = args.all
       ? buffered

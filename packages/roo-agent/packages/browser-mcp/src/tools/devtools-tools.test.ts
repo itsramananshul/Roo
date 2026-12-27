@@ -27,6 +27,7 @@ function fakeConnection(
     cookies?: unknown[]
     responseBody?: { body: string; base64Encoded: boolean }
     runtimeEnableFailsOnce?: boolean
+    objectProperties?: Record<string, unknown[]>
   } = {},
 ) {
   const handlers = new Map<string, Handler[]>()
@@ -85,6 +86,12 @@ function fakeConnection(
                       }),
                     )
                     return { invocationId: 'inv-1' }
+                  }
+                  if (name === 'Runtime.getProperties') {
+                    const objectId = (params as { objectId?: string })?.objectId
+                    return {
+                      result: options.objectProperties?.[objectId ?? ''] ?? [],
+                    }
                   }
                   if (name === 'Network.getResponseBody') {
                     return (
@@ -313,6 +320,52 @@ describe('console tool', () => {
     expect(text).toContain('[error exception] coupon expired')
     expect(text).toContain('[error exception] no network')
     expect(text).toContain('[error exception] {code: 7, message: declined}')
+  })
+
+  it('shows the properties of objects logged before capture started', async () => {
+    const fake = fakeConnection({
+      objectProperties: {
+        'obj-1': [
+          {
+            name: 'total',
+            enumerable: true,
+            value: { type: 'number', value: 42, description: '42' },
+          },
+          {
+            name: 'items',
+            enumerable: true,
+            value: {
+              type: 'object',
+              subtype: 'array',
+              className: 'Array',
+              description: 'Array(2)',
+            },
+          },
+        ],
+      },
+    })
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'log',
+      args: [
+        { type: 'string', value: 'cart' },
+        {
+          type: 'object',
+          subtype: 'object',
+          className: 'Object',
+          description: 'Object',
+          objectId: 'obj-1',
+        },
+      ],
+      timestamp: 1_700_000_003_000,
+      executionContextId: 1,
+    })
+    const read = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(read)).toContain('cart {total: 42, items: Array(2)}')
   })
 
   it('does not duplicate entries after a failed first enable', async () => {
