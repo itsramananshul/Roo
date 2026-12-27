@@ -417,3 +417,44 @@ describe('document_xlsx and document_csv', () => {
     )
   })
 })
+
+describe('document_xlsx formula compatibility', () => {
+  it('updates sheet references when a sheet name has to change', async () => {
+    const result = await executeTool(
+      document_xlsx,
+      {
+        sheets: [
+          { name: 'Income/Expenses', rows: [[5]] },
+          { name: 'Quarterly revenue by region and team', rows: [[7]] },
+          {
+            name: 'Sum',
+            rows: [
+              [{ formula: "'Income/Expenses'!A1" }],
+              [
+                {
+                  formula: "'Quarterly revenue by region and team'!A1",
+                },
+              ],
+            ],
+          },
+        ],
+      },
+      { session },
+    )
+    const path = pathOf(result)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const workbookXml =
+      (await zip.file('xl/workbook.xml')?.async('string')) ?? ''
+    expect(workbookXml).toContain('name="Income Expenses"')
+    expect(workbookXml).toContain('name="Quarterly revenue by region and"')
+    const sheetXml = (
+      (await zip.file('xl/worksheets/sheet3.xml')?.async('string')) ?? ''
+    ).replace(/&apos;/g, "'")
+    expect(sheetXml).toContain("'Income Expenses'!A1")
+    expect(sheetXml).toContain("'Quarterly revenue by region and'!A1")
+    expect(JSON.stringify(result.content)).toContain('Income Expenses')
+    expect(JSON.stringify(result.content)).toContain(
+      'Quarterly revenue by region and',
+    )
+  })
+})

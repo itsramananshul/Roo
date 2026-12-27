@@ -1,7 +1,7 @@
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
-import { buildXlsx, type CellValue, toCsv } from './tabular'
+import { buildXlsx, type CellValue, sanitizeSheetNames, toCsv } from './tabular'
 
 /**
  * Spreadsheet deliverables: `document_xlsx` (multi-sheet Excel workbook) and
@@ -85,8 +85,18 @@ export const document_xlsx = defineTool({
     const note = keptAsText
       ? `\n${keptAsText} cell(s) starting with "=" were saved as text. If you wrote them as formulas, create the file again with {"formula": "..."} cells.`
       : ''
+    const originalNames = args.sheets.map((sheet) => sheet.name)
+    const finalNames = sanitizeSheetNames(originalNames)
+    const renamed = originalNames
+      .map((name, index) => ({ from: name, to: finalNames[index] ?? name }))
+      .filter(({ from, to }) => from !== to)
+    const renamedNote = renamed.length
+      ? `\nExcel does not allow some sheet names; saved as ${renamed
+          .map(({ from, to }) => `"${to}" (from "${from}")`)
+          .join(', ')}. Sheet references in formulas were updated.`
+      : ''
     return textResult(
-      `Saved the workbook (${args.sheets.length} sheet(s), ${rows} rows, ${bytes.length} bytes) to: ${path}${note}`,
+      `Saved the workbook (${args.sheets.length} sheet(s), ${rows} rows, ${bytes.length} bytes) to: ${path}${note}${renamedNote}`,
       {
         filename: fileName(path),
         path,
