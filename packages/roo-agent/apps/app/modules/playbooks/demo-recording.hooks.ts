@@ -83,6 +83,8 @@ export function useActiveDemoRecording() {
       return (await response.json()) as ActiveDemoRecording
     },
     enabled: Boolean(baseUrl),
+    // Recorded page and typed text stays in the server's memory, not on disk.
+    meta: { persist: false },
   })
 }
 
@@ -103,6 +105,7 @@ export function useDemoRecordingSteps(recordingId: string | null) {
     },
     enabled: Boolean(baseUrl && recordingId),
     refetchInterval: POLL_MS,
+    meta: { persist: false },
   })
 }
 
