@@ -260,6 +260,17 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps balanced brackets inside a link address', () => {
+    expect(
+      parseInline('[wiki](https://en.wikipedia.org/wiki/Mercury_(planet))'),
+    ).toEqual([
+      {
+        text: 'wiki',
+        link: 'https://en.wikipedia.org/wiki/Mercury_(planet)',
+      },
+    ])
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
