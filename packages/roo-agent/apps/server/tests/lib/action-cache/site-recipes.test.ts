@@ -191,6 +191,17 @@ describe('submit steps nobody can name', () => {
   })
 })
 
+describe('submit steps that type a line end', () => {
+  it('stops before typing that presses Enter', () => {
+    const step = (kind: 'type' | 'fill', value: string | null) =>
+      isSubmitLikeStep({ kind, value })
+    expect(step('type', 'Happy birthday\n')).toBe(true)
+    expect(step('fill', 'Happy birthday\r\n')).toBe(true)
+    expect(step('type', 'Happy birthday')).toBe(false)
+    expect(step('fill', null)).toBe(false)
+  })
+})
+
 describe('submit steps on sites in any language', () => {
   const click = (name: string, role = 'button') => ({
     kind: 'click' as const,
