@@ -100,13 +100,21 @@ interface ActionSpan {
   running: number
 }
 
+interface CloseGrant {
+  callerId: string
+  url?: string
+  runStartedAt?: number
+}
+
 export class TabOwnership {
   private readonly claims = new Map<number, TabClaim>()
   /**
    * User tabs the user approved closing (ask_user approval with
-   * `close_pages`), per tab: the caller allowed to close it. One close each.
+   * `close_pages`), per tab: the caller allowed to close it, the address it
+   * showed then, and the run that asked. One close each, and only in that run
+   * while the tab still shows that address.
    */
-  private readonly closeGrants = new Map<number, string>()
+  private readonly closeGrants = new Map<number, CloseGrant>()
   /** When agents acted in each tab's page, oldest first. */
   private readonly actions = new Map<number, ActionSpan[]>()
   private liveness:
@@ -327,8 +335,26 @@ export class TabOwnership {
    * Records that the user approved `callerId` closing these tabs. Closing is
    * the only thing a grant allows: driving a user tab still needs a hand-over.
    */
-  grantClose(tabIds: Iterable<number>, callerId: string): void {
-    for (const tabId of tabIds) this.closeGrants.set(tabId, callerId)
+  grantClose(
+    tabIds: Iterable<number | { tabId: number; url?: string }>,
+    callerId: string,
+  ): void {
+    let runStartedAt: number | undefined
+    try {
+      const live = this.liveness?.(callerId)
+      if (typeof live === 'object' && live !== null) {
+        runStartedAt = live.startedAt
+      }
+    } catch {}
+    for (const tab of tabIds) {
+      const tabId = typeof tab === 'number' ? tab : tab.tabId
+      const url = typeof tab === 'number' ? undefined : tab.url
+      this.closeGrants.set(tabId, {
+        callerId,
+        ...(url !== undefined && { url }),
+        ...(runStartedAt !== undefined && { runStartedAt }),
+      })
+    }
   }
 
   /**
@@ -336,21 +362,66 @@ export class TabOwnership {
    * or one the user approved closing. Uses up nothing, so a tool that closes
    * several tabs at once can check them all first.
    */
-  mayClose(tabId: number, caller: TabCaller): boolean {
+  mayClose(tabId: number, caller: TabCaller, currentUrl?: string): boolean {
     const claim = this.claims.get(tabId)
     if (claim && !claim.mark && claim.ownerId === caller.id) return true
     if (this.heldByOther(tabId, caller)) return false
-    return (
-      this.closeGrants.get(tabId) === caller.id ||
-      (caller.grantedTabIds?.includes(tabId) ?? false)
-    )
+    const granted = caller.grantedTabIds?.includes(tabId) ?? false
+    const entry = this.closeGrants.get(tabId)
+    if (!entry) return granted
+    if (entry.callerId !== caller.id) return granted
+    if (!this.closeGrantAllows(entry, caller.id, currentUrl)) {
+      this.closeGrants.delete(tabId)
+      return granted
+    }
+    return true
   }
 
   /** Uses up `caller`'s approval to close `tabId`; false when it has none. */
-  takeCloseGrant(tabId: number, caller: TabCaller): boolean {
-    if (this.closeGrants.get(tabId) !== caller.id) return false
+  takeCloseGrant(
+    tabId: number,
+    caller: TabCaller,
+    currentUrl?: string,
+  ): boolean {
+    const entry = this.closeGrants.get(tabId)
+    if (!entry || entry.callerId !== caller.id) return false
+    if (!this.closeGrantAllows(entry, caller.id, currentUrl)) {
+      this.closeGrants.delete(tabId)
+      return false
+    }
     this.closeGrants.delete(tabId)
     return true
+  }
+
+  private closeGrantAllows(
+    entry: CloseGrant,
+    callerId: string,
+    currentUrl: string | undefined,
+  ): boolean {
+    if (entry.callerId !== callerId) return false
+    if (entry.url !== undefined && currentUrl !== undefined) {
+      if (entry.url !== currentUrl) return false
+    }
+    if (entry.runStartedAt !== undefined && this.liveness) {
+      let live: OwnerRun | boolean | undefined
+      try {
+        live = this.liveness(callerId)
+      } catch {
+        return false
+      }
+      if (typeof live === 'object' && live !== null) {
+        return live.startedAt === entry.runStartedAt
+      }
+      return live === true
+    }
+    return true
+  }
+
+  /** Ends unused close approvals of a caller whose run just finished. */
+  clearCloseGrants(callerId: string): void {
+    for (const [tabId, entry] of this.closeGrants) {
+      if (entry.callerId === callerId) this.closeGrants.delete(tabId)
+    }
   }
 
   /** Drops the claim of a closed tab. */

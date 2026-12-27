@@ -423,7 +423,14 @@ async function awaitAnswer(
   ) {
     tabOwnershipOf(ctx.session).grantClose(
       request.closeTabs.flatMap((tab) =>
-        tab.tabId === undefined ? [] : [tab.tabId],
+        tab.tabId === undefined
+          ? []
+          : [
+              {
+                tabId: tab.tabId,
+                ...(tab.url !== undefined && { url: tab.url }),
+              },
+            ],
       ),
       ctx.caller.id,
     )

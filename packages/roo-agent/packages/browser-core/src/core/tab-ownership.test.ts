@@ -231,6 +231,58 @@ describe('TabOwnership', () => {
     expect(tabOwnershipOf(session)).toBe(tabOwnershipOf(proxy))
   })
 
+  it('drops a close approval when the tab shows another address', () => {
+    const ownership = new TabOwnership()
+    ownership.grantClose(
+      [{ tabId: 5, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    expect(ownership.mayClose(5, alice, 'https://shop.test/cart')).toBe(true)
+    expect(ownership.takeCloseGrant(5, alice, 'https://shop.test/letter')).toBe(
+      false,
+    )
+    expect(ownership.takeCloseGrant(5, alice, 'https://shop.test/cart')).toBe(
+      false,
+    )
+  })
+
+  it('ends a close approval with the run that asked for it', () => {
+    let run: { startedAt: number; isBusy: () => boolean } | undefined = {
+      startedAt: 1,
+      isBusy: () => false,
+    }
+    const ownership = new TabOwnership()
+    ownership.setLivenessProbe((id) =>
+      id === alice.id ? (run ? { ...run } : false) : true,
+    )
+    ownership.grantClose(
+      [{ tabId: 5, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    expect(ownership.takeCloseGrant(5, alice, 'https://shop.test/cart')).toBe(
+      true,
+    )
+
+    ownership.grantClose(
+      [{ tabId: 6, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    run = undefined
+    expect(ownership.takeCloseGrant(6, alice, 'https://shop.test/cart')).toBe(
+      false,
+    )
+
+    run = { startedAt: 2, isBusy: () => false }
+    ownership.grantClose(
+      [{ tabId: 7, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    run = { startedAt: 3, isBusy: () => false }
+    expect(ownership.takeCloseGrant(7, alice, 'https://shop.test/cart')).toBe(
+      false,
+    )
+  })
+
   it('forgets closed tabs', () => {
     const ownership = new TabOwnership()
     ownership.claim(1, alice)

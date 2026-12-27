@@ -64,7 +64,7 @@ function fakeBrowser() {
       },
     },
   } as unknown as BrowserSession
-  return { session, closed }
+  return { session, closed, pages }
 }
 
 const run = { id: 'conversation:a', label: 'chat run' }
@@ -146,6 +146,53 @@ describe('closing the user tabs after their approval', () => {
     expect(other.isError).toBe(true)
     expect(ownership.takeCloseGrant(101, run)).toBe(true)
     expect(ownership.takeCloseGrant(101, run)).toBe(false)
+    expect(closed).toEqual([])
+  })
+
+  it('asks again after the approved tab shows another address', async () => {
+    const broker = new AskUserBroker()
+    const { session, closed, pages } = fakeBrowser()
+    const ctx = { session, caller: run }
+    const asking = executeTool(
+      askTool(broker),
+      { question: 'Close tab 1?', kind: 'approval', close_pages: [1] },
+      ctx,
+    )
+    broker.answer((await waitForPending(broker)).id, { approved: true })
+    await asking
+
+    const page = pages.get(1)
+    if (!page) throw new Error('missing page')
+    page.url = 'https://site1.test/half-written-letter'
+    const refused = await executeTool(tabs, { action: 'close', page: 1 }, ctx)
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain("user's own tab")
+    expect(closed).toEqual([])
+  })
+
+  it('asks again once the run that approved closing is over', async () => {
+    const broker = new AskUserBroker()
+    const { session, closed } = fakeBrowser()
+    const ctx = { session, caller: run }
+    let activeRun: { startedAt: number; isBusy: () => boolean } = {
+      startedAt: 1,
+      isBusy: () => false,
+    }
+    tabOwnershipOf(session).setLivenessProbe((id) =>
+      id === run.id ? { ...activeRun } : true,
+    )
+    const asking = executeTool(
+      askTool(broker),
+      { question: 'Close tab 1?', kind: 'approval', close_pages: [1] },
+      ctx,
+    )
+    broker.answer((await waitForPending(broker)).id, { approved: true })
+    await asking
+
+    activeRun = { startedAt: 2, isBusy: () => false }
+    const refused = await executeTool(tabs, { action: 'close', page: 1 }, ctx)
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain("user's own tab")
     expect(closed).toEqual([])
   })
 
