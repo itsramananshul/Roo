@@ -463,6 +463,77 @@ describe.skipIf(!isolated)('a custom MCP server that stops working', () => {
   }, 15_000)
 })
 
+describe.skipIf(!isolated)(
+  'a custom MCP server that restarted with a new session',
+  () => {
+    it('starts a new session and keeps its tools working in an open chat', async () => {
+      const port = await freePort()
+      const url = `http://127.0.0.1:${port}/mcp`
+      const calls: string[] = []
+      let sessions = new Set<string>()
+      const handler = async (request: Request): Promise<Response> => {
+        if (request.method !== 'POST')
+          return new Response(null, { status: 405 })
+        const body = (await request.json()) as {
+          id?: number
+          method: string
+          params?: { name?: string }
+        }
+        const sessionId = request.headers.get('mcp-session-id')
+        if (body.method !== 'initialize') {
+          if (!sessionId)
+            return new Response('No valid session ID provided', {
+              status: 400,
+            })
+          if (!sessions.has(sessionId))
+            return new Response('Session not found', { status: 404 })
+        }
+        if (body.id === undefined) return new Response(null, { status: 202 })
+        const reply = (result: unknown) =>
+          Response.json({ jsonrpc: '2.0', id: body.id, result })
+        if (body.method === 'initialize') {
+          const id = crypto.randomUUID()
+          sessions.add(id)
+          const response = reply({
+            protocolVersion: '2025-03-26',
+            capabilities: { tools: {} },
+            serverInfo: { name: 'test', version: '1' },
+          })
+          response.headers.set('mcp-session-id', id)
+          return response
+        }
+        if (body.method === 'tools/list')
+          return reply({
+            tools: [{ name: 'search', inputSchema: { type: 'object' } }],
+          })
+        if (body.method === 'tools/call') {
+          calls.push(body.params?.name ?? '')
+          return reply({ content: [{ type: 'text', text: 'done' }] })
+        }
+        return Response.json({
+          jsonrpc: '2.0',
+          id: body.id,
+          error: { code: -32601, message: 'Method not found' },
+        })
+      }
+      let server = serve(handler, port)
+      const chat = openChat([url])
+      const { tools } = await chat.send('hello')
+      expect(tools).toContain('search')
+      await chat.send('CALL search')
+      expect(calls).toHaveLength(1)
+
+      await server.stop(true)
+      sessions = new Set()
+      server = serve(handler, port)
+      for (const message of ['CALL search', 'CALL search', 'CALL search']) {
+        await chat.send(message)
+      }
+      expect(calls).toHaveLength(4)
+    }, 15_000)
+  },
+)
+
 describe.skipIf(!isolated)('custom MCP tools with clashing names', () => {
   it('offers both apps tools under their app names and calls the right app', async () => {
     const callsA: string[] = []
