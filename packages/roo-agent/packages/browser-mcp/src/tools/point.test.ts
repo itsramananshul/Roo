@@ -637,6 +637,23 @@ describe('pickElement', () => {
     ).toBe(true)
   })
 
+  it('ends the pick when the page navigates, so clicks are not swallowed', async () => {
+    const tab = fakeTab()
+    const picking = pickElement(tab.session, 1)
+    await tab.until(() => methods(tab.calls).includes('Overlay.setInspectMode'))
+
+    tab.emit('Page.frameNavigated', { frame: { id: 'F2', parentId: 'F1' } })
+    expect(tab.listening('Overlay.inspectNodeRequested')).toBe(true)
+
+    tab.emit('Page.frameNavigated', { frame: { id: 'F1' } })
+    expect(await picking).toEqual({
+      status: 'cancelled',
+      reason: 'The page changed.',
+    })
+    expect(tab.inspectMode()).toBe('none')
+    expect(tab.listening('Overlay.inspectNodeRequested')).toBe(false)
+  })
+
   it('stops when the signal aborts', async () => {
     const tab = fakeTab()
     const abort = new AbortController()
