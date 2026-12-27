@@ -238,6 +238,20 @@ describe('toChatError', () => {
     expect(error.message.length).toBeLessThanOrEqual(20_000)
   })
 
+  it('does not treat a 4xx body that mentions a network wording as a connection failure', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({
+          error: { message: 'Invalid request: network error in upstream' },
+        }),
+      }),
+    )
+    expect(error.code).toBe('unknown')
+    expect(error.retryable).toBe(false)
+  })
+
   it('falls back to unknown while still carrying the real message', () => {
     const error = toChatError(new Error('something exotic broke'))
 
