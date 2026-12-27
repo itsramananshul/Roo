@@ -114,22 +114,42 @@ const KEY_TOKENS: Record<string, string> = {
   insert: 'Insert',
 }
 
+function splitKeyString(keys: string): string[] {
+  const trimmed = keys.trim()
+  if (!trimmed) return []
+  if (trimmed.endsWith('+')) {
+    const head = trimmed.slice(0, -1)
+    const parts = head
+      .split('+')
+      .map((token) => token.trim())
+      .filter(Boolean)
+    return [...parts, '+']
+  }
+  return trimmed
+    .split('+')
+    .map((token) => token.trim())
+    .filter(Boolean)
+}
+
+function keyTokens(keys: string | readonly string[]): string[] {
+  const raw =
+    typeof keys === 'string'
+      ? splitKeyString(keys)
+      : keys.map((token) => token.trim()).filter(Boolean)
+  return raw.map((token) => {
+    const mapped = KEY_TOKENS[token.toLowerCase()]
+    if (mapped) return mapped
+    if (/^f\d{1,2}$/i.test(token)) return token.toUpperCase()
+    return token.length === 1 ? token.toLowerCase() : normalizeKey(token)
+  })
+}
+
 /**
  * xdotool-style ("ctrl+shift+t", "Return", "Page_Down") or OpenAI-style
  * (["CTRL", "A"]) keys -> the "Control+Shift+t" combo pressCombo takes.
  */
 export function toKeyCombo(keys: string | readonly string[]): string {
-  const tokens = (typeof keys === 'string' ? keys.split('+') : keys)
-    .map((token) => token.trim())
-    .filter(Boolean)
-  return tokens
-    .map((token) => {
-      const mapped = KEY_TOKENS[token.toLowerCase()]
-      if (mapped) return mapped
-      if (/^f\d{1,2}$/i.test(token)) return token.toUpperCase()
-      return token.length === 1 ? token.toLowerCase() : normalizeKey(token)
-    })
-    .join('+')
+  return keyTokens(keys).join('+')
 }
 
 interface PageState {
@@ -275,9 +295,10 @@ const MODIFIER_BITS: Record<string, number> = {
 
 function modifierMask(keys: ComputerArgs['keys']): number {
   if (!keys) return 0
-  return toKeyCombo(keys)
-    .split('+')
-    .reduce((mask, key) => mask | (MODIFIER_BITS[key] ?? 0), 0)
+  return keyTokens(keys).reduce(
+    (mask, key) => mask | (MODIFIER_BITS[key] ?? 0),
+    0,
+  )
 }
 
 async function withModifiers<T>(
@@ -285,11 +306,7 @@ async function withModifiers<T>(
   keys: ComputerArgs['keys'],
   run: () => Promise<T>,
 ): Promise<T> {
-  const mods = keys
-    ? toKeyCombo(keys)
-        .split('+')
-        .filter((key) => key in MODIFIER_BITS)
-    : []
+  const mods = keys ? keyTokens(keys).filter((key) => key in MODIFIER_BITS) : []
   for (const key of mods) {
     const info = getKeyInfo(key)
     await session.Input.dispatchKeyEvent({
@@ -320,7 +337,7 @@ async function holdKeys(
   seconds: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  const pressed = toKeyCombo(keys).split('+').filter(Boolean)
+  const pressed = keyTokens(keys)
   if (pressed.length === 0) return
   const mask = modifierMask(keys)
   await ensureInputFocus(session)
