@@ -6,6 +6,7 @@ import {
   challengeHandoffOf,
   describeSolverState,
   handoffBlocksCall,
+  handoffBlocksCallAsync,
   settleChallengeHandoff,
 } from './challenge-handoff'
 import { executeTool } from './framework'
@@ -50,6 +51,68 @@ describe('captcha hand-off solver state', () => {
     expect(handoffBlocksCall(session, 'navigate', { page: 3 })).toBeNull()
     abandonChallengeHandoff(session, 2)
     expect(handoffBlocksCall(session, 'navigate', { page: 2 })).toBeNull()
+  })
+
+  it('refuses closing several tabs, a group or a window holding the solving page', async () => {
+    const session = {
+      pages: {
+        getInfo: (pageId: number) =>
+          pageId === 2 ? { pageId, groupId: 'g1', windowId: 7 } : { pageId },
+      },
+    }
+    beginChallengeHandoff(session, 2, detection)
+    expect(
+      handoffBlocksCall(session, 'tabs', { action: 'close', pages: [1, 2] }),
+    ).toContain('solving')
+    expect(
+      handoffBlocksCall(session, 'tabs', { action: 'close', pages: [1] }),
+    ).toBeNull()
+    expect(
+      handoffBlocksCall(session, 'tab_groups', {
+        action: 'close',
+        groupId: 'g1',
+      }),
+    ).toContain('solving')
+    expect(
+      handoffBlocksCall(session, 'tab_groups', {
+        action: 'close',
+        groupId: 'other',
+      }),
+    ).toBeNull()
+    expect(
+      handoffBlocksCall(session, 'windows', { action: 'close', windowId: 7 }),
+    ).toContain('solving')
+    expect(
+      handoffBlocksCall(session, 'windows', { action: 'close', windowId: 8 }),
+    ).toBeNull()
+
+    const late = {
+      pages: {
+        list: async () => [{ pageId: 2, tabId: 22, windowId: 7 }],
+        resolveTabIds: async (tabIds: number[]) =>
+          new Map(tabIds.filter((id) => id === 22).map((id) => [id, 2])),
+      },
+      cdp: async () => ({ groups: [{ groupId: 'g1', tabIds: [22] }] }),
+    }
+    beginChallengeHandoff(late, 2, detection)
+    expect(
+      await handoffBlocksCallAsync(late, 'tab_groups', {
+        action: 'close',
+        groupId: 'g1',
+      }),
+    ).toContain('solving')
+    expect(
+      await handoffBlocksCallAsync(late, 'windows', {
+        action: 'close',
+        windowId: 7,
+      }),
+    ).toContain('solving')
+    expect(
+      await handoffBlocksCallAsync(late, 'tab_groups', {
+        action: 'close',
+        groupId: 'other',
+      }),
+    ).toBeNull()
   })
 
   it('stops navigate before it touches the page', async () => {
