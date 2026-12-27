@@ -21,7 +21,7 @@ import {
   stoichiometry,
 } from './chemistry'
 import { runComputeHelper } from './helper'
-import { formatCompounds, guessNamespace, lookupCompound } from './pubchem'
+import { formatCompounds, lookupCompound } from './pubchem'
 import {
   type ComputeContext,
   type ComputeToolResult,
@@ -226,8 +226,11 @@ export async function runMath(
         return { text: `${result.text}\nLaTeX: ${result.latex}` }
       }
       case 'compound': {
-        const namespace = args.namespace ?? guessNamespace(expr)
-        const compounds = await lookupCompound(expr, namespace, ctx.signal)
+        const { namespace, compounds } = await lookupCompound(
+          expr,
+          args.namespace,
+          ctx.signal,
+        )
         return { text: formatCompounds(expr, namespace, compounds) }
       }
       case 'units': {
