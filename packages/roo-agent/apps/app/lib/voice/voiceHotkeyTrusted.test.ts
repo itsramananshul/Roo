@@ -46,6 +46,20 @@ const key = (type: 'keydown' | 'keyup', isTrusted: boolean) =>
     metaKey: false,
   })
 
+it('runs in frames that have no address of their own', async () => {
+  const script = (await import('@/entrypoints/voice-hotkey.content'))
+    .default as unknown as {
+    allFrames?: boolean
+    matchAboutBlank?: boolean
+    matchOriginAsFallback?: boolean
+  }
+  expect(script).toMatchObject({
+    allFrames: true,
+    matchAboutBlank: true,
+    matchOriginAsFallback: true,
+  })
+})
+
 it('listens to the keyboard, not to keys the page makes up', async () => {
   const script = (await import('@/entrypoints/voice-hotkey.content'))
     .default as unknown as { main: () => Promise<void> }
