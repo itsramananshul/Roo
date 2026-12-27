@@ -92,11 +92,23 @@ async function describeObjectWithProperties(
     const properties = (result ?? []).filter(
       (property) => property.enumerable !== false,
     )
+    if (properties.length === 0) return describeRemote(value)
     const body = properties
-      .map(
-        (property) =>
-          `${property.name}: ${property.value ? describeRemote(property.value) : 'undefined'}`,
-      )
+      .map((property) => {
+        if (property.value) {
+          return `${property.name}: ${describeRemote(property.value)}`
+        }
+        if (property.get || property.set) {
+          const accessor =
+            property.get && property.set
+              ? 'getter/setter'
+              : property.get
+                ? 'getter'
+                : 'setter'
+          return `${property.name}: [${accessor}]`
+        }
+        return `${property.name}: undefined`
+      })
       .join(', ')
     const open = value.subtype === 'array' ? '[' : '{'
     const close = value.subtype === 'array' ? ']' : '}'

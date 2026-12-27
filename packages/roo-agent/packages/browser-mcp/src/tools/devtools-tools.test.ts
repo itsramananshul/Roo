@@ -368,6 +368,56 @@ describe('console tool', () => {
     expect(textOf(read)).toContain('cart {total: 42, items: Array(2)}')
   })
 
+  it('keeps descriptions of empty objects and names getters', async () => {
+    const fake = fakeConnection({
+      objectProperties: {
+        'obj-date': [],
+        'obj-get': [
+          {
+            name: 'size',
+            enumerable: true,
+            get: { type: 'function', description: 'get size' },
+          },
+          {
+            name: 'shown',
+            enumerable: true,
+            value: { type: 'boolean', value: true, description: 'true' },
+          },
+        ],
+      },
+    })
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'log',
+      args: [
+        {
+          type: 'object',
+          subtype: 'date',
+          className: 'Date',
+          description: 'Thu Dec 27 2026',
+          objectId: 'obj-date',
+        },
+        {
+          type: 'object',
+          subtype: 'object',
+          className: 'Object',
+          description: 'Object',
+          objectId: 'obj-get',
+        },
+      ],
+      timestamp: 1_700_000_004_000,
+      executionContextId: 1,
+    })
+    const read = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(read)).toContain(
+      'Thu Dec 27 2026 {size: [getter], shown: true}',
+    )
+  })
+
   it('does not duplicate entries after a failed first enable', async () => {
     const fake = fakeConnection({ runtimeEnableFailsOnce: true })
     const first = await executeTool(
