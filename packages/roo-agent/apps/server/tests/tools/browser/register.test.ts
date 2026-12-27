@@ -503,8 +503,15 @@ describe('registerBrowserTools', () => {
     registerBrowserTools(fake.server as never, session)
 
     const originalNow = Date.now
-    let nowCalls = 0
-    Date.now = () => (nowCalls++ === 0 ? 0 : Number.MAX_SAFE_INTEGER)
+    // The framework reads the clock before the wait handler starts; advance
+    // by the timeout on every read so the deadline has passed at the first
+    // check, whatever ran before it.
+    let now = 0
+    Date.now = () => {
+      const value = now
+      now += 10000
+      return value
+    }
     try {
       const result = await fake.handlers.get('wait')?.({
         page: 3,
