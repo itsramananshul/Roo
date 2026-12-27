@@ -435,6 +435,7 @@ export class AcpAgentRuntime {
     const startContext = startFailureContext(input.agent)
     let createdSession = false
     let streamStarted = false
+    const setup = newSetup()
 
     try {
       // A pre-warm may be starting this exact session. Wait for it instead of
@@ -452,7 +453,6 @@ export class AcpAgentRuntime {
           },
         )
       }
-      const setup = newSetup()
       // Stop ends the turn now even when the CLI never finishes starting (also
       // when it is restarted during the turn); a setup that completes later is
       // closed rather than kept (see acquireSession).
@@ -567,6 +567,9 @@ export class AcpAgentRuntime {
       })
     } catch (error) {
       if (input.abortSignal?.aborted) {
+        // Let the abandoned start finish closing its process and record before
+        // the caller moves on to another message or deletes the chat.
+        await setup.done.catch(() => {})
         // Stopped while the agent was starting: not a failure to report.
         throw error
       }
@@ -973,7 +976,12 @@ export class AcpAgentRuntime {
         const newer = this.evicting.get(sessionKey)
         // The agent ignored the cancel: restartStuckSession already ends it.
         if (newer !== ending) return newer
-        return this.stopProvider(session.provider, session.pids, 'stopped')
+        return this.stopProvider(
+          session.provider,
+          session.pids,
+          'stopped',
+          sessionKey,
+        )
       })
       .finally(() => {
         if (this.evicting.get(sessionKey) === ending) {
@@ -1064,6 +1072,7 @@ export class AcpAgentRuntime {
               session.provider,
               session.pids,
               'conversation-delete',
+              sessionKey,
             )
           }),
       )
@@ -1116,7 +1125,12 @@ export class AcpAgentRuntime {
       sessions.map(async ([sessionKey, session]) => {
         this.sessions.delete(sessionKey)
         clearIdleTimer(session)
-        await this.stopProvider(session.provider, session.pids, 'agent-delete')
+        await this.stopProvider(
+          session.provider,
+          session.pids,
+          'agent-delete',
+          sessionKey,
+        )
       }),
     )
   }
@@ -1175,7 +1189,7 @@ export class AcpAgentRuntime {
       setup,
     )
     if (deleted.aborted) {
-      await this.stopProvider(provider, pids, 'agent-delete')
+      await this.stopProvider(provider, pids, 'agent-delete', policy.sessionKey)
       deleted.throwIfAborted()
     }
 
@@ -1308,7 +1322,12 @@ export class AcpAgentRuntime {
         setup?.stop.signal,
       )
       if (outcome.kind === 'failed') {
-        await this.stopProvider(provider, pids, 'prepare-failed')
+        await this.stopProvider(
+          provider,
+          pids,
+          'prepare-failed',
+          policy.sessionKey,
+        )
         const { model } = policy.sessionOptions
         throw model && isModelRefusal(outcome.error)
           ? refusedModel(model, outcome.error)
@@ -1318,7 +1337,7 @@ export class AcpAgentRuntime {
         // The turn that asked for it was stopped while the CLI started, and a
         // newer message may already be starting its own process.
         givenUp.abort(new Error('Roo stopped starting this ACP agent'))
-        await this.stopProvider(provider, pids, 'abandoned')
+        await this.stopProvider(provider, pids, 'abandoned', policy.sessionKey)
         throw new DOMException('ACP setup was stopped', 'AbortError')
       }
       if (outcome.kind === 'stalled') {
@@ -1327,7 +1346,12 @@ export class AcpAgentRuntime {
           restarts,
           pids: pids.size,
         })
-        await this.stopProvider(provider, pids, 'setup-unresponsive')
+        await this.stopProvider(
+          provider,
+          pids,
+          'setup-unresponsive',
+          policy.sessionKey,
+        )
         if (restarts >= ACP_MAX_SETUP_RESTARTS) {
           throw new AcpAgentPreparationError(ACP_SETUP_UNRESPONSIVE_MESSAGE)
         }
@@ -1341,7 +1365,12 @@ export class AcpAgentRuntime {
           persistedRecord?.messages.some(isAcpUserMessage) ?? false
         return { provider, pids, givenUp, hasHistory }
       } catch (error) {
-        await this.stopProvider(provider, pids, 'prepare-failed')
+        await this.stopProvider(
+          provider,
+          pids,
+          'prepare-failed',
+          policy.sessionKey,
+        )
         throw error
       }
     }
@@ -1379,12 +1408,18 @@ export class AcpAgentRuntime {
     provider: AcpxProvider,
     pids: Set<number>,
     reason: string,
+    sessionKey: string,
   ): Promise<void> {
     for (const pid of pids) killTrackedChild(pid)
-    await boundedBy(
-      provider.close(reason).catch(() => {}),
-      this.cancelGraceMs,
-    )
+    const closed = provider.close(reason).catch(() => {})
+    const tracked = closed.finally(() => {
+      if (this.evicting.get(sessionKey) === tracked) {
+        this.evicting.delete(sessionKey)
+      }
+    })
+    // Closing writes the saved session record again, so a delete waits for it.
+    this.evicting.set(sessionKey, tracked)
+    await boundedBy(closed, this.cancelGraceMs)
   }
 
   /**
@@ -1465,26 +1500,39 @@ export class AcpAgentRuntime {
     if (session) session.hasHistory &&= hadHistory
   }
 
-  private async resetSession(
+  private resetSession(
     sessionKey: string,
     store: AcpSessionStore,
   ): Promise<void> {
     const session = this.sessions.get(sessionKey)
     this.sessions.delete(sessionKey)
-    if (session) {
-      clearIdleTimer(session)
-      await session.provider.close('resume-failed')
-    }
-    const record = await store.load(sessionKey)
-    if (record) {
-      // ACP session/close is optional and may itself fail for a stale session.
-      // Ask ACPX to replace its local session on the next ensure, retaining
-      // SQLite and the old record until the replacement is ready.
-      await store.save({
-        ...record,
-        acpx: { ...record.acpx, reset_on_next_ensure: true },
-      })
-    }
+    if (session) clearIdleTimer(session)
+    const reset = (async () => {
+      if (session) await session.provider.close('resume-failed')
+      const record = await store.load(sessionKey)
+      if (record) {
+        // ACP session/close is optional and may itself fail for a stale session.
+        // Ask ACPX to replace its local session on the next ensure, retaining
+        // SQLite and the old record until the replacement is ready.
+        await store.save({
+          ...record,
+          acpx: { ...record.acpx, reset_on_next_ensure: true },
+        })
+      }
+    })()
+    // A new message must wait for this close and record update before it can
+    // resume the session, even when the failure returned before it finished.
+    const closing = reset.then(
+      () => {},
+      () => {},
+    )
+    const tracked = closing.finally(() => {
+      if (this.evicting.get(sessionKey) === tracked) {
+        this.evicting.delete(sessionKey)
+      }
+    })
+    this.evicting.set(sessionKey, tracked)
+    return reset
   }
 
   /**
@@ -1522,15 +1570,19 @@ export class AcpAgentRuntime {
       sessionKey,
       killed,
     })
-    const closing = boundedBy(
-      session.provider.close('unresponsive').catch(() => {}),
-      this.cancelGraceMs,
-    ).finally(() => {
-      if (this.evicting.get(sessionKey) === closing) {
-        this.evicting.delete(sessionKey)
-      }
-    })
-    this.evicting.set(sessionKey, closing)
+    const closed = session.provider.close('unresponsive').catch(() => {})
+    // The killed turn saves its record after close returns; a delete waits
+    // for both before removing the files.
+    const finished = closed.then(() => session.provider.waitForTurns())
+    const tracked = finished
+      .catch(() => {})
+      .finally(() => {
+        if (this.evicting.get(sessionKey) === tracked) {
+          this.evicting.delete(sessionKey)
+        }
+      })
+    this.evicting.set(sessionKey, tracked)
+    await boundedBy(finished, this.cancelGraceMs)
   }
 
   private scheduleIdleClose(

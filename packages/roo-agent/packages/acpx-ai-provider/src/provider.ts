@@ -65,6 +65,7 @@ export class AcpxProvider {
     AcpRuntimeAvailableCommand[]
   >()
   private readonly toolCalls = new Map<string, AcpxToolCall>()
+  private readonly turnResults = new Set<Promise<unknown>>()
 
   constructor(settings: AcpxProviderSettings) {
     this.settings = settings
@@ -142,6 +143,21 @@ export class AcpxProvider {
     const cwd = this.settings.cwd ?? process.cwd()
     const agent = opts.agent ?? this.settings.agent
     return `${agent}::${cwd}`
+  }
+
+  trackTurn(result: Promise<unknown>): void {
+    this.turnResults.add(result)
+    const done = () => {
+      this.turnResults.delete(result)
+    }
+    result.then(done, done)
+  }
+
+  /** Waits for turns already started to finish their final record update. */
+  async waitForTurns(): Promise<void> {
+    await Promise.all(
+      [...this.turnResults].map((result) => result.catch(() => {})),
+    )
   }
 
   async cancel(reason = 'cancel'): Promise<void> {

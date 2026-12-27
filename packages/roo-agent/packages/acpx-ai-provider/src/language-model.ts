@@ -80,6 +80,7 @@ export class AcpxLanguageModel implements LanguageModelV2 {
       timeoutMs: this.providerInstance.settings.turnTimeoutMs,
       signal: callOptions.abortSignal,
     })
+    this.providerInstance.trackTurn(turn.result)
     // Only now, so a prompt that could not be converted does not count.
     if (isFresh) {
       this.providerInstance.markSessionKeyUsed(sessionKey, turn.promptStarted)
