@@ -96,6 +96,63 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(true)
   })
 
+  it('reads Retry-After seconds, milliseconds and HTTP dates', () => {
+    const both = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: { 'retry-after': '20', 'retry-after-ms': '20000' },
+      }),
+    )
+    expect(both.retryAfterSeconds).toBe(20)
+
+    const hourBoth = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: {
+          'retry-after': '3600',
+          'retry-after-ms': '3600000',
+        },
+      }),
+    )
+    expect(hourBoth.retryAfterSeconds).toBe(3600)
+
+    const secondsOnly = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: { 'retry-after': '20' },
+      }),
+    )
+    expect(secondsOnly.retryAfterSeconds).toBe(20)
+
+    const msOnly = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: { 'retry-after-ms': '20000' },
+      }),
+    )
+    expect(msOnly.retryAfterSeconds).toBe(20)
+
+    const date = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: {
+          'retry-after': new Date(Date.now() + 20_000).toUTCString(),
+        },
+      }),
+    )
+    expect(date.retryAfterSeconds).toBe(20)
+
+    const hourDate = toChatError(
+      apiCallError({
+        statusCode: 429,
+        responseHeaders: {
+          'retry-after': new Date(Date.now() + 3_600_000).toUTCString(),
+        },
+      }),
+    )
+    expect(hourDate.retryAfterSeconds).toBe(3600)
+  })
+
   it('classifies HTTP 400 context-length refusals from providers', () => {
     const openai = toChatError(
       apiCallError({
