@@ -88,6 +88,20 @@ const BENIGN_PASSWORD_WORDS = new Set([
   'filled',
   'entered',
   'typed',
+  'something',
+  'new',
+  'different',
+  'another',
+  'complicated',
+  'complex',
+  'simple',
+  'easy',
+  'hard',
+  'random',
+  'unique',
+  'personal',
+  'private',
+  'important',
 ])
 
 function luhnValid(digits: string): boolean {
@@ -142,17 +156,18 @@ const SECRET_RULES: SecretRule[] = [
     keepGroup: true,
   },
   {
-    // Labelled with a separator: "api key: abc", "token=abc", "password: x".
+    // Labelled with a separator: "api key: abc", "token=abc", "password is: x".
     kind: 'password',
     pattern:
-      /(\b(?:password|passwd|pwd|passcode|passphrase|secret|client[ _-]?secret|api[ _-]?key|access[ _-]?key|secret[ _-]?key|private[ _-]?key|auth[ _-]?token|access[ _-]?token|refresh[ _-]?token|session[ _-]?token|token)\s*[:=]\s*["'`]?)([^\s"'`,;]{4,})/gi,
+      /(\b(?:password|passwd|pwd|passcode|passphrase|secret|client[ _-]?secret|api[ _-]?key|access[ _-]?key|secret[ _-]?key|private[ _-]?key|auth[ _-]?token|access[ _-]?token|refresh[ _-]?token|session[ _-]?token|token)\s*(?:(?:is|was)\s*[:=]\s*|[:=]\s*)["'`]?)([^\s"'`,;]{4,})/gi,
     keepGroup: true,
   },
   {
-    // Labelled in prose: "my password is hunter2", "the api key was abc123".
+    // Labelled in prose: "my password is hunter2", "the api key was abc123",
+    // "my password for Netflix is hunter2", "my password was changed to x".
     kind: 'password',
     pattern:
-      /(\b(?:password|passwd|passcode|passphrase|api[ _-]?key|access[ _-]?key|secret[ _-]?key|auth[ _-]?token|access[ _-]?token|client[ _-]?secret)\s+(?:is|was|would be|will be)\s+["'`]?)([^\s"'`,;]{4,})/gi,
+      /(\b(?:password|passwd|passcode|passphrase|api[ _-]?key|access[ _-]?key|secret[ _-]?key|auth[ _-]?token|access[ _-]?token|client[ _-]?secret)(?:\s+(?:for|of)\s+[^,.;:!?\n]{1,40})?(?:\s+(?:(?:was|were|is|has been|have been|got)\s+)?(?:changed|updated|reset|set|switched)\s+to\s+|\s+(?:is|was|would be|will be)(?:\s*[:=]\s*|\s+))["'`]?)([^\s"'`,;]{4,})/gi,
     keepGroup: true,
     validate: (_match, value) => {
       const word = value.replace(/[.!?]+$/, '')
@@ -161,7 +176,8 @@ const SECRET_RULES: SecretRule[] = [
   },
   {
     kind: 'password',
-    pattern: /(\bpin(?:\s+(?:code|number))?\s*(?:is|was|:|=)\s*)(\d{4,8})\b/gi,
+    pattern:
+      /(\bpin(?:\s+(?:code|number))?\s*(?:(?:is|was)\s*[:=]?|[:=])\s*)(\d{4,8})\b/gi,
     keepGroup: true,
   },
   {
