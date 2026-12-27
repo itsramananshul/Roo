@@ -223,6 +223,7 @@ describe('a script that frames run first', () => {
       'worker Runtime.runIfWaitingForDebugger',
     ])
     expect(attach('other', 'frame')).toEqual([
+      'frame Target.setAutoAttach',
       'frame Runtime.runIfWaitingForDebugger',
     ])
   })
@@ -236,10 +237,16 @@ function richProcess(options: {
   children?: { id: string; loader: string; url: string }[]
   ax: (frameId?: string) => AXNode[] | undefined
   framesOf?: Record<number, string>
+  onAutoAttach?: () => void
 }): ProtocolApi {
   const children = options.children ?? []
   return {
-    Target: { setAutoAttach: async () => ({}) },
+    Target: {
+      setAutoAttach: async () => {
+        options.onAutoAttach?.()
+        return {}
+      },
+    },
     Page: {
       getFrameTree: async () => ({
         frameTree: {
@@ -361,5 +368,79 @@ describe('frames inside a frame of another site', () => {
     expect(text).toContain('- button "Mid" [ref=')
     expect(text).toContain('- button "Leaf button" [ref=')
     expect(text).toContain('- button "Srcdoc button" [ref=')
+  })
+
+  test('attaches a cross-site frame nested inside another cross-site frame', async () => {
+    const handlers: Record<string, (params: unknown) => void> = {}
+    const main = richProcess({
+      rootId: 'main',
+      loader: 'main-doc',
+      url: 'http://a.test/',
+      ax: (frameId) => {
+        if (frameId !== undefined) return undefined
+        return tree({
+          nodeId: 'frame',
+          role: { type: 'role', value: 'Iframe' },
+          backendDOMNodeId: 100,
+        })
+      },
+      framesOf: { 100: 'banner' },
+    })
+    const banner = richProcess({
+      rootId: 'banner',
+      loader: 'banner-doc',
+      url: 'http://b.test/mid',
+      ax: (frameId) => {
+        if (frameId !== undefined) return undefined
+        return tree({
+          nodeId: 'other',
+          role: { type: 'role', value: 'Iframe' },
+          name: { type: 'computedString', value: 'other' },
+          backendDOMNodeId: 204,
+        })
+      },
+      framesOf: { 204: 'advert' },
+      onAutoAttach: () =>
+        handlers.attachedToTarget?.({
+          sessionId: 'advert-session',
+          targetInfo: { type: 'iframe', targetId: 'advert' },
+        }),
+    })
+    const advert = richProcess({
+      rootId: 'advert',
+      loader: 'advert-doc',
+      url: 'http://c.test/leaf',
+      ax: (frameId) => {
+        if (frameId !== undefined) return undefined
+        return tree(button('Nested button', 303))
+      },
+    })
+    const sessions: Record<string, ProtocolApi> = {
+      'page-session': main,
+      'frame-session': banner,
+      'advert-session': advert,
+    }
+    const cdp = {
+      Target: {
+        on: (event: string, handler: (params: unknown) => void) => {
+          handlers[event] = handler
+        },
+      },
+      session: (id: string) => sessions[id],
+    } as unknown as CdpConnection
+    const registry = new FrameRegistry(cdp)
+    await registry.registerPage(main, 1, 'page-session')
+    handlers.attachedToTarget?.({
+      sessionId: 'frame-session',
+      targetInfo: { type: 'iframe', targetId: 'banner' },
+    })
+    const pages = {
+      getSession: async () => ({ targetId: 'main', session: main }),
+    } as unknown as PageManager
+
+    const { text } = await new Observer(pages, registry, 1).snapshot()
+
+    expect(text).toContain('- iframe "other"')
+    expect(text).toContain('- button "Nested button" [ref=')
   })
 })
