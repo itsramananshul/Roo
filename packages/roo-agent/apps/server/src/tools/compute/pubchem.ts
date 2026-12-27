@@ -4,6 +4,7 @@
  * table. Only the query itself is sent.
  */
 
+import { parseFormula } from './chemistry'
 import { fetchJson, LookupError } from './net'
 
 const PUG = 'https://pubchem.ncbi.nlm.nih.gov/rest/pug'
@@ -43,19 +44,55 @@ export interface PubChemCompound {
   HBondAcceptorCount?: number
 }
 
+function looksLikeFormula(query: string): boolean {
+  if (!/\d/.test(query)) return false
+  try {
+    return parseFormula(query).counts.size > 0
+  } catch {
+    return false
+  }
+}
+
+function looksLikeSmiles(query: string): boolean {
+  if (!query || /\s/.test(query)) return false
+  if (/^[A-Z][a-z]?$/.test(query)) return false
+  if (/[=#@\\/[\]]/.test(query)) return true
+  if (!/^[A-Za-z0-9()+\-.]+$/.test(query)) return false
+  if (!/^(?:Cl|Br|[BCNOPSFIcnops]|\d|[()]|[+\-.])+$/.test(query)) return false
+  // Plain names in lower case are names, not aromatic SMILES.
+  return /[BCNOPSFI]/.test(query) || /\d/.test(query)
+}
+
 /** Guesses the namespace when the agent did not give one. */
 export function guessNamespace(query: string): PubChemNamespace {
   const q = query.trim()
   if (/^\d+$/.test(q)) return 'cid'
-  if (
-    /^([A-Z][a-z]?\d*)+$/.test(q) &&
-    /\d/.test(q) &&
-    !/^[A-Z][a-z]+$/.test(q)
-  ) {
-    return 'formula'
-  }
-  if (/[=#@\\/[\]()]/.test(q) && !/\s/.test(q)) return 'smiles'
+  if (!/\s/.test(q) && looksLikeFormula(q)) return 'formula'
+  if (looksLikeSmiles(q)) return 'smiles'
   return 'name'
+}
+
+/** Hill-order formula for PubChem's formula endpoint: Ca(OH)2 → CaH2O2. */
+function formulaQuery(query: string): string {
+  try {
+    const { counts } = parseFormula(query)
+    const elements = [...counts.keys()]
+    const ordered = counts.has('C')
+      ? [
+          'C',
+          ...(counts.has('H') ? ['H'] : []),
+          ...elements.filter((e) => e !== 'C' && e !== 'H').sort(),
+        ]
+      : [...elements].sort()
+    return ordered
+      .map(
+        (element) =>
+          `${element}${counts.get(element) === 1 ? '' : counts.get(element)}`,
+      )
+      .join('')
+  } catch {
+    return query
+  }
 }
 
 export function pubchemUrl(namespace: PubChemNamespace, query: string): string {
@@ -70,25 +107,53 @@ export function pubchemUrl(namespace: PubChemNamespace, query: string): string {
   return `${PUG}/compound/${namespace}/${encodeURIComponent(query.trim())}/property/${props}/JSON`
 }
 
-export async function lookupCompound(
+export interface CompoundLookup {
+  namespace: PubChemNamespace
+  compounds: PubChemCompound[]
+}
+
+async function lookupKind(
   query: string,
-  namespace: PubChemNamespace = guessNamespace(query),
+  namespace: PubChemNamespace,
   signal?: AbortSignal,
 ): Promise<PubChemCompound[]> {
+  const target = namespace === 'formula' ? formulaQuery(query) : query
   try {
     const data = await fetchJson<{
       PropertyTable?: { Properties?: PubChemCompound[] }
-    }>(pubchemUrl(namespace, query), { signal })
+    }>(pubchemUrl(namespace, target), { signal })
     return (data.PropertyTable?.Properties ?? []).slice(0, MAX_RESULTS)
   } catch (error) {
-    if (
-      error instanceof LookupError &&
-      (error.status === 404 || error.status === 400)
-    ) {
-      return []
-    }
+    if (error instanceof LookupError && error.status === 404) return []
     throw error
   }
+}
+
+export async function lookupCompound(
+  query: string,
+  namespace?: PubChemNamespace,
+  signal?: AbortSignal,
+): Promise<CompoundLookup> {
+  const first = namespace ?? guessNamespace(query)
+  if (namespace) {
+    return { namespace, compounds: await lookupKind(query, namespace, signal) }
+  }
+  const order: PubChemNamespace[] = [
+    first,
+    ...(['name', 'formula', 'smiles'] as const).filter(
+      (kind) => kind !== first,
+    ),
+  ]
+  for (const candidate of order) {
+    try {
+      const compounds = await lookupKind(query, candidate, signal)
+      if (compounds.length > 0) return { namespace: candidate, compounds }
+    } catch (error) {
+      if (error instanceof LookupError && error.status === 400) continue
+      throw error
+    }
+  }
+  return { namespace: first, compounds: [] }
 }
 
 export function formatCompounds(
