@@ -67,6 +67,9 @@ describe('computer on a scaled display', () => {
           clicks.push({ x: event.x, y: event.y })
           events.push({ ...event })
         },
+        dispatchKeyEvent: async (event: Record<string, unknown>) => {
+          events.push({ ...event })
+        },
       },
       Runtime: { evaluate: async () => ({ result: {} }) },
       Emulation: { setFocusEmulationEnabled: async () => {} },
@@ -155,6 +158,76 @@ describe('computer on a scaled display', () => {
       expect(page.clicks.at(-1)).toEqual({ x: 450, y: 300 })
     })
   }
+})
+
+describe('computer held keys and modifiers', () => {
+  function page() {
+    const events: Array<Record<string, unknown>> = []
+    const session = {
+      Page: {
+        getLayoutMetrics: async () => ({
+          visualViewport: { clientWidth: 1200 },
+          cssVisualViewport: {
+            clientWidth: 1200,
+            clientHeight: 800,
+            pageX: 0,
+            pageY: 0,
+            zoom: 1,
+          },
+        }),
+      },
+      Input: {
+        dispatchMouseEvent: async (event: Record<string, unknown>) => {
+          events.push({ ...event })
+        },
+        dispatchKeyEvent: async (event: Record<string, unknown>) => {
+          events.push({ ...event })
+        },
+      },
+      Runtime: { evaluate: async () => ({ result: {} }) },
+      Emulation: { setFocusEmulationEnabled: async () => {} },
+    }
+    const ctx = {
+      session: {
+        protocol: {},
+        pages: { getSession: async () => ({ session }) },
+      },
+    }
+    const run = (args: Record<string, unknown>) =>
+      computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
+    return { run, events }
+  }
+
+  it('presses and releases a non-modifier key in hold_key', async () => {
+    const target = page()
+    await target.run({ action: 'hold_key', keys: 'w', duration: 0 })
+    const keyEvents = target.events.filter(
+      (event) => event.type === 'keyDown' || event.type === 'keyUp',
+    )
+    expect(keyEvents).toEqual([
+      expect.objectContaining({
+        type: 'keyDown',
+        key: 'w',
+        code: 'KeyW',
+        windowsVirtualKeyCode: 87,
+      }),
+      expect.objectContaining({ type: 'keyUp', key: 'w', code: 'KeyW' }),
+    ])
+    const second = page()
+    await second.run({ action: 'hold_key', keys: 'Right', duration: 0 })
+    const right = second.events.filter(
+      (event) => event.type === 'keyDown' || event.type === 'keyUp',
+    )
+    expect(right).toEqual([
+      expect.objectContaining({
+        type: 'keyDown',
+        key: 'ArrowRight',
+        code: 'ArrowRight',
+        windowsVirtualKeyCode: 39,
+      }),
+      expect.objectContaining({ type: 'keyUp', key: 'ArrowRight' }),
+    ])
+  })
 })
 
 describe('toKeyCombo', () => {
