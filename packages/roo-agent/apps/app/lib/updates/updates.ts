@@ -120,15 +120,75 @@ function versionOf(value: string | null | undefined): string | null {
   return text || null
 }
 
-/** Drops a notice for the version that is now installed. */
+function parseVersion(
+  value: string,
+): { parts: number[]; prerelease: string[] } | null {
+  const match =
+    /^(\d+(?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value)
+  if (!match) return null
+  const parts = (match[1] as string).split('.').map((part) => Number(part))
+  if (parts.some((part) => !Number.isSafeInteger(part))) return null
+  return {
+    parts,
+    prerelease: match[2] ? match[2].split('.') : [],
+  }
+}
+
+function compareIdentifier(left: string, right: string): number {
+  const ln = /^\d+$/.test(left) ? Number(left) : null
+  const rn = /^\d+$/.test(right) ? Number(right) : null
+  if (ln !== null && rn !== null) return ln === rn ? 0 : ln < rn ? -1 : 1
+  if (ln !== null) return -1
+  if (rn !== null) return 1
+  return left === right ? 0 : left < right ? -1 : 1
+}
+
+function comparePrerelease(left: string[], right: string[]): number {
+  if (left.length === 0 && right.length === 0) return 0
+  if (left.length === 0) return -1
+  if (right.length === 0) return 1
+  const length = Math.max(left.length, right.length)
+  for (let i = 0; i < length; i++) {
+    const l = left[i]
+    const r = right[i]
+    if (l === undefined) return -1
+    if (r === undefined) return 1
+    const order = compareIdentifier(l, r)
+    if (order !== 0) return order
+  }
+  return 0
+}
+
+/** Orders two versions like the server's version-compare, null if unreadable. */
+function compareVersions(a: string, b: string): number | null {
+  const left = parseVersion(a)
+  const right = parseVersion(b)
+  if (!left || !right) return null
+  const length = Math.max(left.parts.length, right.parts.length)
+  for (let i = 0; i < length; i++) {
+    const l = left.parts[i] ?? 0
+    const r = right.parts[i] ?? 0
+    if (l !== r) return l < r ? -1 : 1
+  }
+  return comparePrerelease(left.prerelease, right.prerelease)
+}
+
+/** True when a notice names a version the running build already has. */
+function noticeIsOld(latest: string, running: string | null | undefined) {
+  const now = versionOf(running)
+  if (!now) return false
+  const order = compareVersions(latest, now)
+  return order !== null && order <= 0
+}
+
+/** Drops a notice for a version the running build already has or passed. */
 export function noticeForRunningVersion(
   notice: UpdateNotice | null,
   running: string | null | undefined,
 ): UpdateNotice | null {
   if (!notice) return null
   const latest = versionOf(notice.latest)
-  const now = versionOf(running)
-  return latest && now && latest === now ? null : notice
+  return latest && noticeIsOld(latest, running) ? null : notice
 }
 
 /**
@@ -153,7 +213,7 @@ export function noticeFromStatus(
   if (
     previous &&
     versionOf(previous.latest) &&
-    versionOf(previous.latest) === versionOf(status.current)
+    noticeIsOld(versionOf(previous.latest) as string, status.current)
   ) {
     return null
   }

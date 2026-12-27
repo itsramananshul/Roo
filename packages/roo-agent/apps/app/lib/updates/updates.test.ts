@@ -64,6 +64,25 @@ describe('noticeFromStatus', () => {
       ),
     ).toBeNull()
   })
+
+  it('clears a notice when a failed check says a newer version is running', () => {
+    const notice = {
+      latest: '0.0.170',
+      current: '0.0.169',
+      checkedAt: '2026-12-09T00:00:00.000Z',
+    }
+    expect(
+      noticeFromStatus(
+        status({
+          available: null,
+          latest: null,
+          current: '0.0.180',
+          error: 'offline',
+        }),
+        notice,
+      ),
+    ).toBeNull()
+  })
 })
 
 describe('noticeForRunningVersion', () => {
@@ -78,6 +97,11 @@ describe('noticeForRunningVersion', () => {
     expect(
       noticeForRunningVersion({ ...notice, latest: 'v0.0.200' }, '0.0.200'),
     ).toBeNull()
+  })
+
+  it('drops a notice when the running version is newer than it', () => {
+    expect(noticeForRunningVersion(notice, '0.0.201')).toBeNull()
+    expect(noticeForRunningVersion(notice, '0.1.0')).toBeNull()
   })
 
   it('keeps a notice for a newer version', () => {

@@ -47,10 +47,13 @@ async function runCheck(refresh: boolean): Promise<boolean> {
 export const updateChecks = () => {
   // The notice comes from the previous build. Do not show it for the version
   // that was just installed while the first check is still waiting or offline.
-  void updateNoticeStorage.getValue().then((notice) => {
-    const kept = noticeForRunningVersion(notice, runningExtensionVersion())
-    if (kept !== notice) return updateNoticeStorage.setValue(kept)
-  })
+  void updateNoticeStorage
+    .getValue()
+    .then((notice) => {
+      const kept = noticeForRunningVersion(notice, runningExtensionVersion())
+      if (kept !== notice) return updateNoticeStorage.setValue(kept)
+    })
+    .catch(() => null)
 
   // The worker restarts often; only create the periodic alarm when missing,
   // or every wake-up would push the next check further away.
