@@ -249,6 +249,65 @@ async function fetchCaptionFile(
   }
 }
 
+/**
+ * A caption file that is one numbered piece of a set (`sub-0.vtt`,
+ * `sub-1.vtt`): its series key and the numbers that order the pieces.
+ */
+function captionFileSeries(
+  url: string,
+): { key: string; order: number[] } | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return undefined
+  }
+  const path = `${parsed.pathname}${parsed.search}${parsed.hash}`
+  const numbers = path.match(/\d+/g)
+  if (!numbers || numbers.length === 0) return undefined
+  return {
+    key: `${parsed.origin}${path.replace(/\d+/g, '#')}`,
+    order: numbers.map(Number),
+  }
+}
+
+function compareNumbers(a: number[], b: number[]): number {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const diff = (a[i] as number) - (b[i] as number)
+    if (diff !== 0) return diff
+  }
+  return a.length - b.length
+}
+
+/**
+ * Joins caption pieces in order. Pieces with absolute times keep them; pieces
+ * whose cues start again at zero are shifted to follow the one before.
+ */
+function combineCaptionPieces(
+  pieces: { url: string; lines: TranscriptLine[]; order: number[] }[],
+): TranscriptLine[] {
+  const sorted = [...pieces].sort((a, b) => compareNumbers(a.order, b.order))
+  const combined: TranscriptLine[] = []
+  let coveredEnd = 0
+  for (const piece of sorted) {
+    const first = Math.min(...piece.lines.map((line) => line.start))
+    const last = Math.max(
+      ...piece.lines.map((line) => Math.max(line.end, line.start)),
+    )
+    const pieceOffset =
+      combined.length > 0 && first < coveredEnd - 0.5 ? coveredEnd : 0
+    for (const line of piece.lines) {
+      combined.push({
+        ...line,
+        start: line.start + pieceOffset,
+        end: line.end + pieceOffset,
+      })
+    }
+    coveredEnd = Math.max(coveredEnd, last + pieceOffset)
+  }
+  return normalizeCues(combined)
+}
+
 /** Whether captions have loaded only up to part of the requested range. */
 function captionCoverage(
   cues: TranscriptLine[],
@@ -327,17 +386,62 @@ async function captionsFor(
   const ordered = chosen?.src
     ? [chosen.src, ...files.filter((url) => url !== chosen.src)]
     : files
+  let primary:
+    | {
+        url: string
+        lines: TranscriptLine[]
+        series: { key: string; order: number[] } | undefined
+      }
+    | undefined
   for (const url of ordered) {
     throwIfAborted(ctx.signal)
     const body = await fetchCaptionFile(session, url, ctx.signal)
     const lines = body ? normalizeCues(parseCaptionFile(body)) : []
     if (lines.length > 0 && !isThumbnailFile(lines)) {
-      return {
-        lines: clipLines(lines, from, to),
-        source: `the caption file ${url}`,
-        kind: 'caption-file',
-        notes,
+      primary = { url, lines, series: captionFileSeries(url) }
+      break
+    }
+  }
+  if (primary) {
+    const pieces: { url: string; lines: TranscriptLine[]; order: number[] }[] =
+      [
+        {
+          url: primary.url,
+          lines: primary.lines,
+          order: primary.series?.order ?? [],
+        },
+      ]
+    if (primary.series) {
+      for (const url of ordered) {
+        if (url === primary.url) continue
+        const series = captionFileSeries(url)
+        if (!series || series.key !== primary.series.key) continue
+        throwIfAborted(ctx.signal)
+        const body = await fetchCaptionFile(session, url, ctx.signal)
+        const lines = body ? normalizeCues(parseCaptionFile(body)) : []
+        if (lines.length > 0 && !isThumbnailFile(lines)) {
+          pieces.push({ url, lines, order: series.order })
+        }
       }
+    }
+    if (pieces.length > 1) {
+      notes.push(
+        `Combined ${pieces.length} caption files that are parts of one set.`,
+      )
+    }
+    const all = pieces.length > 1 ? combineCaptionPieces(pieces) : primary.lines
+    const coverage = captionCoverage(all, durationOf(item), from, to)
+    if (coverage.note) notes.push(coverage.note)
+    return {
+      lines: clipLines(all, from, to),
+      source:
+        pieces.length > 1
+          ? `the caption files ${pieces.map((piece) => piece.url).join(', ')}`
+          : `the caption file ${primary.url}`,
+      kind: 'caption-file',
+      notes,
+      ...(coverage.partial && { partial: true }),
+      ...(coverage.next !== undefined && { next: coverage.next }),
     }
   }
   if (track.loadError && chosen?.src) {
