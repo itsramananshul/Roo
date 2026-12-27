@@ -458,6 +458,43 @@ describe('file_chooser', () => {
     expect(directory.sent).toBe(2)
   })
 
+  it('forgets a waiting chooser when the page navigates', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectSingle',
+        backendNodeId: 7,
+      })
+    })
+    await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e5', diff: 'none' },
+      b.session,
+    )
+    expect(b.tracker.pendingFileChooser(1)).toBeDefined()
+    b.emitSession('Page.frameStartedNavigating', {
+      frameId: 'T1',
+      url: 'https://shop.test/other',
+      navigationType: 'differentDocument',
+    })
+    expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
+    const choose = await run(
+      file_chooser,
+      { action: 'choose', page: 1, file: FILE_A },
+      b.session,
+    )
+    expect(choose.isError).toBe(true)
+    expect(text(choose)).toContain('no file chooser is waiting')
+    b.setClick(async () => {})
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e5', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).not.toContain('A file chooser is waiting')
+  })
+
   it('refuses a file that does not exist instead of choosing it', async () => {
     const b = fakeBrowser()
     b.emitSession('Page.fileChooserOpened', {

@@ -149,14 +149,16 @@ export class PageUiTracker {
       if (pageId !== undefined) this.dialogs.delete(pageId)
     })
     this.events.onSessionEvent('Page.frameStartedNavigating', (raw, sid) => {
-      const pageId = this.mainFrameOf(
-        sid,
-        (raw as { frameId?: string }).frameId,
-      )
-      if (pageId === undefined) return
-      const event = raw as { url?: string; navigationType?: string }
+      const event = raw as {
+        frameId?: string
+        url?: string
+        navigationType?: string
+      }
       // Same-document navigations never wait on the server.
       if (event.navigationType?.startsWith('same')) return
+      this.dropChooserOnNavigation(sid, event.frameId)
+      const pageId = this.mainFrameOf(sid, event.frameId)
+      if (pageId === undefined) return
       this.navigations.set(pageId, {
         pageId,
         url: event.url ?? '',
@@ -170,6 +172,7 @@ export class PageUiTracker {
     this.events.onSessionEvent('Page.frameNavigated', (raw, sid) => {
       const frame = (raw as { frame?: { id?: string; parentId?: string } })
         .frame
+      this.dropChooserOnNavigation(sid, frame?.id)
       if (!frame?.parentId) settled(this.mainFrameOf(sid, frame?.id))
     })
     this.events.onSessionEvent('Page.frameStoppedLoading', (raw, sid) =>
@@ -426,6 +429,29 @@ export class PageUiTracker {
     const pageId = this.pageFor(sessionId)
     if (pageId === undefined || !frameId) return undefined
     return this.targetByPage.get(pageId) === frameId ? pageId : undefined
+  }
+
+  /** A chooser belongs to one document; a navigation of it or its page drops it. */
+  private dropChooserOnNavigation(
+    sessionId: SessionId,
+    frameId: string | undefined,
+  ): void {
+    const pageId = this.pageFor(sessionId)
+    if (pageId === undefined) return
+    const chooser = this.choosers.get(pageId)
+    if (!chooser) return
+    const mainSession = this.sessionByPage.get(pageId)
+    const mainFrame = this.targetByPage.get(pageId)
+    if (
+      sessionId === mainSession &&
+      (frameId === undefined || frameId === mainFrame)
+    ) {
+      this.choosers.delete(pageId)
+      return
+    }
+    if (frameId !== undefined && chooser.frameId === frameId) {
+      this.choosers.delete(pageId)
+    }
   }
 
   private pageForTarget(targetId: string): number | undefined {
