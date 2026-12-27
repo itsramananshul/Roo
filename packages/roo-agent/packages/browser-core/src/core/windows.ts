@@ -18,7 +18,18 @@ export class WindowManager {
 
   async create(): Promise<WindowInfo> {
     await this.ensureConnected()
-    const result = await this.cdp.Browser.createWindow()
+    // Without a normal window named, Chromium would open the new window in
+    // whichever profile was used last, which can be a private one.
+    let browserContextId: string | undefined
+    try {
+      const { windows } = await this.cdp.Browser.getWindows()
+      browserContextId = (windows as WindowInfo[]).find(
+        (window) => window.windowType === 'normal' && window.browserProfileId,
+      )?.browserContextId
+    } catch {}
+    const result = await this.cdp.Browser.createWindow(
+      browserContextId !== undefined ? { browserContextId } : undefined,
+    )
     return result.window as WindowInfo
   }
 

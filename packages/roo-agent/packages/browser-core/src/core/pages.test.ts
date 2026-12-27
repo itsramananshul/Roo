@@ -169,6 +169,51 @@ describe('PageManager', () => {
     })
   })
 
+  it('opens a page without a window in a normal window, not a private one', async () => {
+    const params: unknown[] = []
+    const cdp = {
+      Browser: {
+        getWindows: async () => ({
+          windows: [
+            {
+              windowId: 2,
+              windowType: 'normal',
+              browserContextId: 'Default',
+              isVisible: true,
+              isActive: true,
+            },
+            {
+              windowId: 1,
+              windowType: 'normal',
+              browserContextId: 'Default',
+              browserProfileId: 'Default',
+              isVisible: true,
+              isActive: false,
+            },
+          ],
+        }),
+        createTab: async (request: unknown) => {
+          params.push(request)
+          return { tab: tab('new', 'https://new.example') }
+        },
+        getTabInfo: async () => ({ tab: tab('new', 'https://new.example') }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+
+    await pages.newPage('https://new.example')
+
+    expect(params).toEqual([
+      {
+        url: 'https://new.example',
+        background: true,
+        windowId: 1,
+      },
+    ])
+  })
+
   it('projects protocol tabs into the owned page model', async () => {
     const getTabsCalls: unknown[][] = []
     const cdp = {

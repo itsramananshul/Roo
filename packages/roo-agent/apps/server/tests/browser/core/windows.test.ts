@@ -64,9 +64,34 @@ describe('WindowManager', () => {
 
     expect(calls).toEqual([
       { method: 'getWindows' },
+      { method: 'getWindows' },
       { method: 'createWindow', params: undefined },
       { method: 'closeWindow', params: { windowId: 7 } },
       { method: 'activateWindow', params: { windowId: 8 } },
     ])
+  })
+
+  it('creates a new window in a normal profile when a private window is last used', async () => {
+    const { connection, calls, windows } = createConnection()
+    windows.splice(
+      0,
+      1,
+      makeWindow(2, {
+        isActive: true,
+        browserContextId: 'Work',
+      }),
+      makeWindow(1, {
+        browserContextId: 'Work',
+        browserProfileId: 'Work',
+      }),
+    )
+    const manager = new WindowManager(connection)
+
+    await manager.create()
+
+    expect(calls.at(-1)).toEqual({
+      method: 'createWindow',
+      params: { browserContextId: 'Work' },
+    })
   })
 })

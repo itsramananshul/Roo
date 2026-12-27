@@ -60,4 +60,67 @@ describe('Browser', () => {
       },
     ])
   })
+
+  it('uses a normal window even when a private window is in front', async () => {
+    const createTabCalls: unknown[] = []
+    const tab = {
+      targetId: 'target-1',
+      tabId: 11,
+      url: 'https://example.com',
+      title: 'Example',
+      isActive: false,
+      isLoading: false,
+      loadProgress: 1,
+      isPinned: false,
+      windowId: 3,
+    }
+    const cdp = {
+      Browser: {
+        getWindows: async () => ({
+          windows: [
+            {
+              windowId: 9,
+              windowType: 'normal',
+              bounds: {},
+              isActive: true,
+              isVisible: true,
+              tabCount: 1,
+              browserContextId: 'Default',
+            },
+            {
+              windowId: 3,
+              windowType: 'normal',
+              bounds: {},
+              isActive: false,
+              isVisible: true,
+              tabCount: 1,
+              browserContextId: 'Default',
+              browserProfileId: 'Default',
+            },
+          ],
+        }),
+        createTab: async (params: unknown) => {
+          createTabCalls.push(params)
+          return { tab }
+        },
+        getTabInfo: async () => ({ tab }),
+      },
+      Target: {
+        on: () => () => {},
+      },
+      isConnected: () => true,
+      connectionEpoch: () => 1,
+    } as unknown as CdpBackend
+    const browser = new Browser(cdp)
+
+    await browser.newPage('https://example.com', { background: true })
+
+    expect(createTabCalls).toEqual([
+      {
+        url: 'https://example.com',
+        background: true,
+        windowId: 3,
+      },
+    ])
+  })
 })
