@@ -179,6 +179,26 @@ describe('the side panel composer', () => {
     })
   })
 
+  it('keeps a saved goal and its attached tabs when the send is refused', async () => {
+    const { providers, agents } = connected
+    server.delay = (request) =>
+      request.startsWith('POST') && request.endsWith('/goal') ? 150 : 0
+    try {
+      expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([7])
+      await panel.run(() => footer.onInputChange('/goal export invoices'))
+      await panel.run(submit)
+      connected.providers = []
+      connected.agents = []
+      await panel.run(() => footer.onToggleMemory())
+      await panel.settle(200)
+      expect(server.turns).toEqual([])
+      expect(footer.input).toBe('/goal export invoices')
+      expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([7])
+    } finally {
+      Object.assign(connected, { providers, agents })
+    }
+  })
+
   it('keeps a goal that nothing can run', async () => {
     const { providers, agents } = connected
     connected.providers = []
