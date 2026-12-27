@@ -37,6 +37,25 @@ describe.if(process.platform === 'win32')('code_check on Windows', () => {
     expect((await check('42\r\n', '42\n')).text).toContain('1/1 tests passed')
     expect((await check('42\r\n', '42')).text).toContain('0/1 tests passed')
   })
+
+  it('calls a static method on the class', async () => {
+    const check = (code: string) =>
+      runCodeCheck(
+        {
+          language: 'javascript',
+          code,
+          function: 'S.f',
+          tests: [{ args: [2], expected: 4 }],
+        },
+        { conversationId: 'code-check-windows' },
+      )
+    expect((await check('class S { static f(a){return a*2} }')).text).toContain(
+      '1/1 tests passed',
+    )
+    expect((await check('class S { f(a){return a*2} }')).text).toContain(
+      '1/1 tests passed',
+    )
+  })
 })
 
 describe('findJdk on Windows', () => {
