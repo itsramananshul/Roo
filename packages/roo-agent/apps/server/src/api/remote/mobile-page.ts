@@ -1016,7 +1016,7 @@ ${REMOTE_STREAM_SCRIPT}
 
   var ACCESS = [
     { value: 'full', label: 'Full access', detail: 'Acts on pages and files without asking' },
-    { value: 'auto', label: 'Auto', detail: 'Browses freely; leaves your files and shell alone' },
+    { value: 'auto', label: 'Auto', detail: 'Asks before it sends, buys or deletes; leaves your files and shell alone' },
     { value: 'manual', label: 'Manual', detail: 'Acts only when you explicitly order it' }
   ];
   function accessLabel(value){

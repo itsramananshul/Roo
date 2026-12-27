@@ -31,7 +31,7 @@ import { BentoCard, type Feature } from './BentoCard'
 import { VideoFrame } from './VideoFrame'
 
 // Each card describes a shipped feature; the source of truth is docs/*.mdx.
-const features: Feature[] = [
+export const features: Feature[] = [
   {
     id: 'one-chat',
     Icon: MessagesSquare,
@@ -43,7 +43,7 @@ const features: Feature[] = [
       "Open the side panel with Alt+A and type. Every message goes to a full agent that can answer from the page you are on or do the work in your browser. The access mode pill decides how much it may do on its own: Full access, Auto, or Manual. Runs happen in Roo's local server, so you can switch tabs, close the panel or keep browsing while it works, and several conversations can run at once.",
     highlights: [
       'Page context included: the active tab and any tab you add with @',
-      'Access modes: Full access, Auto or Manual approval',
+      'Access modes: Full access, Auto or Manual; Auto and Manual ask first',
       '/goal keeps working until the goal is done or blocked on you',
       'Run timeline, branching and search across conversations',
     ],
@@ -193,7 +193,7 @@ const features: Feature[] = [
     description:
       'At a CAPTCHA, sign-in or payment step, the agent hands you the tab and waits.',
     detailedDescription:
-      'The agent uses the sessions already in your browser and never types credentials into a page it opened on its own. When it reaches a login wall, a CAPTCHA or a payment step it cannot complete itself, it hands you the tab, waits until you press Done, then carries on. It also closes pop-up windows and answers page dialogs that would otherwise freeze the page. Whether it asks before a change comes from the access mode: Manual asks first, Auto works on its own within its limits, and Full access acts without asking.',
+      'The agent uses the sessions already in your browser and never types credentials into a page it opened on its own. When it reaches a login wall, a CAPTCHA or a payment step it cannot complete itself, it hands you the tab, waits until you press Done, then carries on. It also closes pop-up windows and answers page dialogs that would otherwise freeze the page. In Manual and Auto, Roo asks before it sends, buys or deletes something, uploads a file or keeps a download that may be harmful; Manual also asks before every other change. Full access acts without asking.',
     highlights: [
       'Takeover for CAPTCHAs and sign-ins',
       'Hands over payment details it cannot provide',
