@@ -401,7 +401,7 @@ export function parseInline(text: string): InlineRun[] {
     } else if (code !== undefined) {
       found = [{ text: code, code: true }]
     } else if (label !== undefined) {
-      found = [{ text: label, link }]
+      found = parseInline(label).map((run) => ({ ...run, link }))
     } else {
       continue // A bare web address: part of the text around it.
     }

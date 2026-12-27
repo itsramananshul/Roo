@@ -279,6 +279,17 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('reads bold, italic and code inside a link label', () => {
+    expect(parseInline('[**Title**](https://a.com)')).toEqual([
+      { text: 'Title', bold: true, link: 'https://a.com' },
+    ])
+    expect(parseInline('[*note* and `code`](https://a.com)')).toEqual([
+      { text: 'note', italic: true, link: 'https://a.com' },
+      { text: ' and ', link: 'https://a.com' },
+      { text: 'code', code: true, link: 'https://a.com' },
+    ])
+  })
+
   it('keeps balanced brackets inside a link address', () => {
     expect(
       parseInline('[wiki](https://en.wikipedia.org/wiki/Mercury_(planet))'),
