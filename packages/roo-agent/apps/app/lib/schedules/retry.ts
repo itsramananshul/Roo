@@ -152,13 +152,16 @@ export function planUnreachableRetry(
 }
 
 /** Drops any pending retry of a job, e.g. when it is deleted or disabled. */
-export async function clearRetryAlarms(jobId: string): Promise<void> {
-  const alarms = await chrome.alarms.getAll()
-  await Promise.all(
-    alarms
-      .filter((alarm) => parseRetryAlarm(alarm.name)?.jobId === jobId)
-      .map((alarm) => chrome.alarms.clear(alarm.name)),
+export async function clearRetryAlarms(jobId: string): Promise<RetryAlarm[]> {
+  const alarms = new Map(
+    (await chrome.alarms.getAll()).map((alarm) => [alarm.name, alarm]),
   )
+  const cleared = [...alarms.values()].flatMap((alarm) => {
+    const retry = parseRetryAlarm(alarm.name)
+    return retry?.jobId === jobId ? [{ alarm, retry }] : []
+  })
+  await Promise.all(cleared.map(({ alarm }) => chrome.alarms.clear(alarm.name)))
+  return cleared.map(({ retry }) => retry)
 }
 
 const WATCH_ALARM_PREFIX = 'scheduled-watch:'

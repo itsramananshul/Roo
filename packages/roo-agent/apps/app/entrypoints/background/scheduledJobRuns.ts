@@ -586,6 +586,40 @@ export const scheduledJobRuns = async () => {
    * handleFailure, so the chain is continued here: the next attempt within
    * the job's retries, or the failure notification after the last.
    */
+  /**
+   * A pending retry that a new firing replaced will never run, so the failure
+   * that scheduled it is final and gets the failure notification it was owed.
+   */
+  const notifySupersededRetries = async (
+    jobId: string,
+    job: ScheduledJob | undefined,
+    retries: readonly RetryAlarm[],
+  ) => {
+    if (retries.length === 0) return
+    let runs: ScheduledJobRun[] | null | undefined
+    for (const retry of retries) {
+      const notify =
+        job?.notifyOnFailure ??
+        retry.notifyOnFailure ??
+        DEFAULT_NOTIFY_ON_FAILURE
+      if (!notify) continue
+      runs ??= await listScheduledJobRunsOrNull()
+      const failed = retry.retryOf
+        ? runs?.find((run) => run.id === retry.retryOf)
+        : undefined
+      await notifyRunFailed({
+        runId:
+          failed?.id ?? retry.retryOf ?? `superseded-${jobId}-${retry.attempt}`,
+        jobName: job?.name ?? 'Roo server unreachable',
+        error:
+          failed?.error ??
+          failed?.result ??
+          'The task failed before its last retry, which a new run replaced.',
+        attempts: failed?.attempt ?? Math.max(1, retry.attempt - 1),
+      })
+    }
+  }
+
   const handleUnreachableRetry = async (retry: RetryAlarm) => {
     const plan = planUnreachableRetry(retry)
     if (plan.kind === 'retry') {
@@ -736,14 +770,21 @@ export const scheduledJobRuns = async () => {
     // Pausing or deleting a task only clears the alarm of the profile it was
     // done in; another open profile still fires its own.
     const jobs = await listScheduledJobsOrNull()
+    let job: ScheduledJob | undefined
     if (jobs !== null) {
-      const job = jobs.find((each) => each.id === jobId)
+      job = jobs.find((each) => each.id === jobId)
       if (!job) await clearJobAlarm(jobId)
       if (!job?.enabled) return
     }
     // A regular firing supersedes any retry still pending from the previous
     // firing; leaving it would run the job twice.
-    await clearRetryAlarms(jobId).catch((error) => logError(error))
+    const superseded = await clearRetryAlarms(jobId).catch((error) => {
+      logError(error)
+      return []
+    })
+    await notifySupersededRetries(jobId, job, superseded).catch((error) =>
+      logError(error),
+    )
     try {
       await executeScheduledJob(jobId, { trigger: 'alarm', dueAt })
     } catch (error) {
