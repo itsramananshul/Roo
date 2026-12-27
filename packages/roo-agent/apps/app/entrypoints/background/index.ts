@@ -240,6 +240,15 @@ export default defineBackground(() => {
     },
   )
 
+  onRuntimeMessage(
+    RuntimeMessageType.leaveHomeChat,
+    async ({ data, sender }) => {
+      const tabId = sender.tab?.id
+      if (tabId === undefined) return
+      await conversationPanelBroker.leaveHomeChat(tabId, data.conversationId)
+    },
+  )
+
   onRuntimeMessage(RuntimeMessageType.stopAgent, async ({ data }) => {
     await stopAgentRun(data.conversationId, {
       tellViews: (signal) => stopAgentStorage.setValue(signal),

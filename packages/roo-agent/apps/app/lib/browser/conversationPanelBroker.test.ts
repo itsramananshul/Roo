@@ -1059,6 +1059,57 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
   })
 
+  it('does not bring back a chat the home page left when a website opens there', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'chrome://newtab/#/home/chat?conversationId=old'
+    const routed = assignments([assignment(10, 'old', 'r1', 'completed')])
+    delete routed.assignments[0]?.autoOpenId
+    await f.broker.reconcile(routed)
+    expect(f.local.homeChats['10']).toBe('old')
+
+    // New conversation: the address and one server message still name the chat.
+    await f.broker.leaveHomeChat(10, 'old')
+    await f.broker.reconcile({ ...routed, runningConversations: [] })
+    f.tabs[0].url = 'chrome://newtab/#/home/chat'
+    await f.broker.noteTabUpdated(10, f.tabs[0].url, 1)
+    await f.broker.reconcile(assignments([]))
+    expect(f.local.homeChats).toEqual({})
+
+    f.tabs[0].url = 'https://example.com/'
+    await f.broker.noteTabUpdated(10, f.tabs[0].url, 1)
+    expect(f.opened).toEqual([])
+    expect(f.requests).toEqual([])
+  })
+
+  it('does not move a chat the home page left to the next tab', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'chrome://newtab/#/home/chat'
+    f.local.homeChats['10'] = 'old'
+    await f.broker.leaveHomeChat(10, 'old')
+    f.tabs.splice(0, 1, tab(12, { url: 'https://example.com/', active: true }))
+    await f.broker.removeTab(10, 1, true)
+    expect(f.opened).toEqual([])
+    expect(f.requests).toEqual([])
+  })
+
+  it('keeps a home chat the server stopped routing, and one opened again', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'chrome://newtab/#/home/chat'
+    f.local.homeChats['10'] = 'chat'
+    await f.broker.reconcile(assignments([]))
+    expect(f.local.homeChats['10']).toBe('chat')
+
+    await f.broker.leaveHomeChat(10, 'chat')
+    f.tabs[0].url = 'chrome://newtab/#/home/chat?conversationId=chat'
+    await f.broker.noteTabUpdated(10, f.tabs[0].url, 1)
+    // A late word about another chat changes nothing.
+    await f.broker.leaveHomeChat(10, 'other')
+    f.tabs[0].url = 'https://example.com/'
+    await f.broker.noteTabUpdated(10, f.tabs[0].url, 1)
+    expect(f.opened).toEqual([{ tabId: 10, windowId: 1 }])
+    expect(f.requests).toEqual([{ tabId: 10, conversationId: 'chat' }])
+  })
+
   it('never changes the chat of a panel that is already showing another one', async () => {
     const f = interactiveFixture()
     f.tabs.push(

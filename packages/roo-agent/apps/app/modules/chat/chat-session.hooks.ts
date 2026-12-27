@@ -24,6 +24,10 @@ import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
 import { logError } from '@/lib/log-error'
 import { readPageContexts } from '@/lib/messaging/runtime/read-page-context'
+import {
+  RuntimeMessageType,
+  sendRuntimeMessage,
+} from '@/lib/messaging/runtime/runtimeMessages'
 import type { ChatRequestBrowserContext } from '@/lib/messaging/server/buildChatRequestBody'
 import { searchActionsStorage } from '@/lib/search-actions/searchActionsStorage'
 import { selectedTextStorage } from '@/lib/selected-text/selectedTextStorage'
@@ -1296,6 +1300,35 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // never replaces one the user already moved to.
   const initialPanelConversationRef = useRef(conversationId)
   const initialConversationIdParamRef = useRef(conversationIdParam)
+
+  /**
+   * Tells the background that this home page tab no longer shows its chat, so
+   * the chat does not come back in the side panel of the tab's next page. The
+   * chat named in the address counts too: it may still have been loading.
+   */
+  const leaveHomeChat = useCallback((stillShown?: string | null) => {
+    if (optionsRef.current?.origin !== 'newtab') return
+    const left = new Set([
+      initialConversationIdParamRef.current,
+      conversationIdRef.current,
+    ])
+    for (const id of left) {
+      if (!id || id === stillShown) continue
+      void sendRuntimeMessage(RuntimeMessageType.leaveHomeChat, {
+        conversationId: id,
+      }).catch(() => undefined)
+    }
+  }, [])
+
+  // Going to another page of the app or to another chat. A tab that goes to a
+  // website takes its chat along: the page is gone then and this never runs.
+  useEffect(
+    () => () =>
+      leaveHomeChat(
+        new URLSearchParams(location.hash.split('?')[1]).get('conversationId'),
+      ),
+    [leaveHomeChat],
+  )
   useEffect(() => {
     if (optionsRef.current?.origin === 'newtab') return
     if (initialConversationIdParamRef.current) return
@@ -1842,6 +1875,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // keep their own conversations.
     releasePanelTab(previousConversationId)
     forgetConversation(previousConversationId)
+    leaveHomeChat()
     const nextId = crypto.randomUUID()
     viewGenerationRef.current += 1
     startedHereRef.current.add(nextId)
