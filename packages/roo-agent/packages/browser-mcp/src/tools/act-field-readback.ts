@@ -1,5 +1,6 @@
 import type { FieldText } from '@roo/browser-core/core/input/field'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { isHiddenValue } from '@roo/browser-core/core/snapshot/hidden-values'
 import { onlyFormatted } from './field-format'
 
 /**
@@ -77,6 +78,9 @@ export function formatFieldReadback(
   const name = ref ? `Field ${ref}` : 'Focused field'
   if (field.secret) {
     return `${name} (password) now holds ${field.length} characters.`
+  }
+  if (isHiddenValue(field.text, Date.now(), true)) {
+    return `${name} (${field.kind}) holds a one-time code, which is not shown. It has ${field.length} characters.`
   }
   if (field.picker === 'part' && !field.text) {
     return `${name} is one part of a date or time that has no value until every part is filled.`

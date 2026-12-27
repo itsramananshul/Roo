@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { FieldText } from '@roo/browser-core/core/input/field'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { hideValueInSnapshots } from '@roo/browser-core/core/snapshot/hidden-values'
 import { act } from './act'
 import { formatFieldReadback, READBACK_MAX_CHARS } from './act-field-readback'
 import { executeTool } from './framework'
@@ -15,6 +16,7 @@ function mockSession(after: FieldText | null): BrowserSession {
     input: () => ({
       fill: async () => {},
       type: async () => {},
+      press: async () => {},
       readField: async () => after,
       readFocusedField: async () => after,
     }),
@@ -209,6 +211,25 @@ describe('act text-entry readback', () => {
     )
   })
 
+  it('keeps a one-time code out of the press readback', async () => {
+    hideValueInSnapshots('081804', 10_000)
+    const result = await executeTool(
+      act,
+      { page: 0, kind: 'press', key: 'Enter', diff: 'none' },
+      {
+        session: mockSession({
+          kind: 'input',
+          text: '081804',
+          length: 6,
+          secret: false,
+        }),
+      },
+    )
+    const text = textOf(result)
+    expect(text).not.toContain('081804')
+    expect(text).toContain('6 characters')
+  })
+
   it('adds nothing when focus is in no text field', async () => {
     const result = await executeTool(
       act,
@@ -220,6 +241,26 @@ describe('act text-entry readback', () => {
 })
 
 describe('formatFieldReadback', () => {
+  it('never quotes a one-time code', () => {
+    hideValueInSnapshots('081804', 10_000)
+    const line = formatFieldReadback('e1', {
+      kind: 'input',
+      text: '081804',
+      length: 6,
+      secret: false,
+    })
+    expect(line).not.toContain('081804')
+    expect(line).toContain('6 characters')
+    const spaced = formatFieldReadback(undefined, {
+      kind: 'input',
+      text: '081 804',
+      length: 7,
+      secret: false,
+    })
+    expect(spaced).not.toContain('081 804')
+    expect(spaced).not.toContain('081804')
+  })
+
   it('never quotes a password', () => {
     const line = formatFieldReadback(
       'e2',
