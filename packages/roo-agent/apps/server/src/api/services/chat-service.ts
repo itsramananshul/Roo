@@ -39,7 +39,7 @@ import {
   withAttachedDocumentsMetadata,
   withoutDocumentFileParts,
 } from '../../agent/attachments'
-import { toChatErrorText } from '../../agent/chat-error'
+import { streamErrorLog, toChatErrorText } from '../../agent/chat-error'
 import { computerUseFlavor } from '../../agent/computer-use'
 import { formatUserMessage } from '../../agent/format-message'
 import {
@@ -3088,7 +3088,7 @@ export class ChatService {
             conversationId: request.conversationId,
             provider: agentConfig.provider,
             model: agentConfig.model,
-            message: error instanceof Error ? error.message : String(error),
+            ...streamErrorLog(error),
           })
           return toChatErrorText(error, { provider: agentConfig.provider })
         },

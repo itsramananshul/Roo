@@ -439,3 +439,27 @@ export function toChatErrorText(
 ): string {
   return serializeChatError(toChatError(error, ctx))
 }
+
+/**
+ * Safe log fields for an error that reached the stream. Tool input and tool
+ * errors can carry what the user typed, so only their kind and tool name are
+ * kept; provider errors keep their own message.
+ */
+export function streamErrorLog(error: unknown): Record<string, unknown> {
+  const errorName = error instanceof Error ? error.name : typeof error
+  if (
+    APICallError.isInstance(error) ||
+    StreamProviderError.isInstance(error) ||
+    RetryError.isInstance(error)
+  ) {
+    return { errorName, message: error.message }
+  }
+  const toolName =
+    error !== null &&
+    typeof error === 'object' &&
+    'toolName' in error &&
+    typeof error.toolName === 'string'
+      ? error.toolName
+      : undefined
+  return { errorName, ...(toolName !== undefined && { toolName }) }
+}
