@@ -58,6 +58,8 @@ export interface NetworkCapture {
   dropped: number
   startedAt?: number
   listening: boolean
+  /** Next number for a kept redirect hop; never reused within a capture. */
+  nextHop: number
 }
 
 export function redactHeaders(
@@ -95,7 +97,7 @@ export function applyNetworkEvent(
       const previous = capture.entries.get(event.requestId)
       if (previous && event.redirectResponse) {
         // Keep the redirect hop as its own entry, then reuse the id for the next hop.
-        const hopKey = `${event.requestId}#${capture.order.length}`
+        const hopKey = `${event.requestId}#hop${capture.nextHop++}`
         storeEntry(capture, hopKey, {
           ...previous,
           ...responseFields(event.redirectResponse),
@@ -185,6 +187,7 @@ export function createNetworkCapture(): NetworkCapture {
     order: [],
     dropped: 0,
     listening: false,
+    nextHop: 0,
   }
 }
 
@@ -212,6 +215,7 @@ export async function startNetworkCapture(
   capture.entries.clear()
   capture.order = []
   capture.dropped = 0
+  capture.nextHop = 0
   capture.active = true
   capture.startedAt = Date.now()
   monitor.setPinned('network-capture', true)
