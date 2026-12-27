@@ -1,5 +1,6 @@
 import type { TabGroup } from '@roo/browser-core/tab-groups'
 import { z } from 'zod/v4'
+import { waitForPagesClosed, watchPagesBeforeClose } from './close-wait'
 import {
   defineTool,
   errorResult,
@@ -7,6 +8,7 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
+import { formatDialogNote } from './page-ui-notes'
 import {
   otherAgentRefusal,
   pageHeldByOther,
@@ -235,9 +237,24 @@ export const tab_groups = defineTool({
         if (!args.groupId) {
           return errorResult('tab_groups close: groupId is required.')
         }
+        const pageIds = (await ctx.session.pages.list().catch(() => []))
+          .filter((page) => page.groupId === args.groupId)
+          .map((page) => page.pageId)
+        await watchPagesBeforeClose(ctx.session, pageIds)
         await ctx.session.cdp('Browser.closeTabGroup', {
           groupId: args.groupId,
         })
+        const checked = await waitForPagesClosed(ctx.session, pageIds)
+        if (checked.dialog) {
+          return errorResult(
+            `tab_groups close: group ${args.groupId} is still open. ${formatDialogNote(checked.dialog)}`,
+          )
+        }
+        if (checked.open.length > 0) {
+          return errorResult(
+            `tab_groups close: group ${args.groupId} is still open with page(s) ${checked.open.map((page) => page.pageId).join(', ')}. Answer any leave-page dialog with \`dialog\`, then try again.`,
+          )
+        }
         return textResult(`closed tab group ${args.groupId} and all its tabs`, {
           groupId: args.groupId,
         })

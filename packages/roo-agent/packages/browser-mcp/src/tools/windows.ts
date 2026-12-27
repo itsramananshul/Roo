@@ -1,7 +1,9 @@
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { WindowInfo } from '@roo/browser-core/core/windows'
 import { z } from 'zod/v4'
+import { waitForPagesClosed, watchPagesBeforeClose } from './close-wait'
 import { defineTool, errorResult, textResult } from './framework'
+import { formatDialogNote } from './page-ui-notes'
 import { refuseClosingUserTabs, tabHeldByOther } from './tab-guard'
 
 const ACTIONS = ['list', 'create', 'close', 'activate'] as const
@@ -51,12 +53,12 @@ export const windows = defineTool({
         if (args.windowId === undefined) {
           return errorResult('windows close: windowId is required.')
         }
+        const pages = (await ctx.session.pages.list().catch(() => [])).filter(
+          (page) => page.windowId === args.windowId,
+        )
         // Closing a window closes every tab in it. Refuse when one of them
         // is a tab another agent is still working in, or the user's own.
         if (ctx.caller) {
-          const pages = (await ctx.session.pages.list()).filter(
-            (page) => page.windowId === args.windowId,
-          )
           const foreign = pages.find((page) =>
             tabHeldByOther(ctx.session, ctx.caller, page.tabId),
           )
@@ -78,7 +80,20 @@ export const windows = defineTool({
           )
           if (refusal) return errorResult(`windows close: ${refusal}`)
         }
+        const pageIds = pages.map((page) => page.pageId)
+        await watchPagesBeforeClose(ctx.session, pageIds)
         await ctx.session.windows.close(args.windowId)
+        const checked = await waitForPagesClosed(ctx.session, pageIds)
+        if (checked.dialog) {
+          return errorResult(
+            `windows close: window ${args.windowId} is still open. ${formatDialogNote(checked.dialog)}`,
+          )
+        }
+        if (checked.open.length > 0) {
+          return errorResult(
+            `windows close: window ${args.windowId} is still open with page(s) ${checked.open.map((page) => page.pageId).join(', ')}. Answer any leave-page dialog with \`dialog\`, then try again.`,
+          )
+        }
         return textResult(`closed window ${args.windowId}`, {
           action: 'close',
           windowId: args.windowId,
