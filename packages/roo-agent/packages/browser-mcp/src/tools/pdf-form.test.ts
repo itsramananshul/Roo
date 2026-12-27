@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib'
 import { readPdfTextLayer } from '../documents/pdf'
 import { setDocumentReadScope } from '../documents/read-policy'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
@@ -317,6 +317,63 @@ describe('pdf_form', () => {
     const text = layer.pages[0] ?? ''
     expect(text).not.toContain('SECRET HIDDEN NOTE')
     expect(text).toContain('Ada')
+  })
+
+  it('names fields the PDF calculates itself in inspect and fill', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    for (const [name, value, y] of [
+      ['a', '1', 330],
+      ['b', '2', 295],
+      ['sum', '3', 260],
+    ] as const) {
+      const field = form.createTextField(name)
+      field.setText(value)
+      field.addToPage(page, { x: 50, y, width: 100, height: 24 })
+    }
+    const sum = form.getTextField('sum')
+    sum.acroField.dict.set(
+      PDFName.of('AA'),
+      doc.context.obj({
+        C: doc.context.obj({
+          S: PDFName.of('JavaScript'),
+          JS: PDFString.of('AFSimple_Calculate("SUM", new Array("a","b"));'),
+        }),
+      }),
+    )
+    form.acroForm.dict.set(PDFName.of('CO'), doc.context.obj([sum.ref]))
+    const calcPath = join(dir, 'calc.pdf')
+    writeFileSync(calcPath, await doc.save())
+
+    const inspect = await executeTool(
+      pdf_form,
+      { action: 'inspect', path: calcPath },
+      { session },
+    )
+    expect(inspect.isError).toBeFalsy()
+    const fields = (inspect.structuredContent as { fields: PdfFieldInfo[] })
+      .fields
+    expect(fields.find((field) => field.name === 'sum')).toMatchObject({
+      calculated: true,
+    })
+    expect(textOf(inspect)).toContain('calculated')
+    expect(textOf(inspect)).toContain('sum')
+
+    const fill = await executeTool(
+      pdf_form,
+      {
+        action: 'fill',
+        path: calcPath,
+        values: { a: '10', b: '20' },
+        filename: 'calc-filled',
+      },
+      { session },
+    )
+    expect(fill.isError).toBeFalsy()
+    expect(fill.structuredContent).toMatchObject({ calculatedFields: ['sum'] })
+    expect(textOf(fill)).toContain('sum')
+    expect(textOf(fill)).toContain('calculat')
   })
 
   it('rejects relative paths and non-PDF files', async () => {
