@@ -44,6 +44,27 @@ describe('a replay step that opens a dialog', () => {
     expect(done).toEqual(['deleted Alice', 'refreshed'])
   })
 
+  it('does not tell the agent to resume past a last step that needs a secret', async () => {
+    const steps = [
+      'refresh',
+      { kind: 'type' as const, value: null, secret: true },
+    ]
+    const recipeList = await replayPage(BUTTONS, steps, () => {})
+    const recipe = await recipeList.replay({ recipe: 'r1' })
+    expect(recipe.text).toContain('Stopped at step 2')
+    expect(recipe.text).not.toContain('resumeFrom=3')
+
+    const done: string[] = []
+    const list = await replayPage(BUTTONS, steps, (id) => {
+      if (id === 'refresh') done.push(id)
+    })
+    const playbook = await list.replay()
+    expect(done).toEqual(['refresh'])
+    expect(playbook.text).toContain('Stopped at step 2')
+    expect(playbook.text).not.toContain('resumeFrom=3')
+    expect(playbook.text).toContain('That was the last step')
+  })
+
   it('does the same for a site recipe', async () => {
     const steps = ['delete', 'refresh']
     const list = await replayPage(BUTTONS, steps, async (id, confirm) => {

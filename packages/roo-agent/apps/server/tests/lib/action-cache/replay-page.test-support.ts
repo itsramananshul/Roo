@@ -6,6 +6,7 @@
 import type { CdpConnection } from '@roo/browser-core/core/connection'
 import { PageUiTracker } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { CachedAction } from '@roo/browser-mcp/action-cache/cached-action'
 import { createFakeBrowser } from '@roo/browser-mcp/tools/fake-browser.test-support'
 import { executeTool, type ToolContext } from '@roo/browser-mcp/tools/framework'
 import {
@@ -32,7 +33,7 @@ export type OnClick = (
  */
 export async function replayPage(
   buttons: Record<string, string>,
-  steps: string[],
+  steps: Array<string | CachedAction>,
   onClick: OnClick,
 ) {
   const body = Object.entries(buttons)
@@ -123,15 +124,20 @@ export async function replayPage(
   const recorder = new ActionCacheRecorder(store)
   recorder.start('c1')
   const { scope, version } = playbookScope('pb', '1. Do it')
-  const actions = steps.map((id) => ({
-    kind: 'click' as const,
-    locator: {
-      role: 'button',
-      name: buttons[id] ?? id,
-      css: `#${id}`,
-      urlPattern: PAGE_URL,
-    },
-  }))
+  const actions = steps.map(
+    (step): CachedAction =>
+      typeof step === 'string'
+        ? {
+            kind: 'click',
+            locator: {
+              role: 'button',
+              name: buttons[step] ?? step,
+              css: `#${step}`,
+              urlPattern: PAGE_URL,
+            },
+          }
+        : step,
+  )
   await store.replaceScope(scope, version, actions)
   // The same steps as a site recipe.
   await store.replaceScope(recipeScope('r1'), '', actions)
