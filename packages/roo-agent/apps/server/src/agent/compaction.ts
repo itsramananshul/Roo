@@ -438,16 +438,20 @@ export function createCompactionPrepareStep(
     // older tool call/result/approval chunks. Pruning through the SDK is what
     // keeps tool calls paired with their results.
     // What the user attached in the current turn stays: it is what they ask
-    // about.
+    // about. So does what arrived after the last reply: a screenshot the model
+    // has not seen yet.
     // Reasoning goes first, by our own rule: the SDK's would leave replies
     // pointing at it (see withoutReasoning).
+    const unseenStart =
+      messages.findLastIndex((message) => message.role === 'assistant') + 1
     const compacted = pruneMessages({
       messages: stripBinaryContent(
         messages,
         (message, index) =>
-          index >= turnStart &&
-          message.role === 'user' &&
-          !isToolResultMediaMessage(message),
+          index >= unseenStart ||
+          (index >= turnStart &&
+            message.role === 'user' &&
+            !isToolResultMediaMessage(message)),
       ).map((message) =>
         message.role === 'assistant' && typeof message.content !== 'string'
           ? { ...message, content: withoutReasoning(message.content) }
