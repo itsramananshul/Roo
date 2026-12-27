@@ -89,7 +89,7 @@ export async function buildAcpAgentPolicy(
   const rooDir = input.rooDir?.trim() || getDataDir()
   const workspace = acpWorkspaceDir(rooDir)
   const sessionKey = deriveAcpSessionKey(input.agent.id, input.conversationId)
-  const mcpServers = buildAcpMcpServers({
+  const mcpServers = await buildAcpMcpServers({
     serverPort: input.serverPort,
     browserToolLeaseToken: input.browserToolLeaseToken,
     readOnly: input.readOnly,
