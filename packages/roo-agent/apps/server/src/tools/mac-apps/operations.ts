@@ -760,6 +760,14 @@ async function refPrecheck(
   )
 }
 
+/** Fields whose value is what someone types, so it may change under a ref. */
+const TEXT_ENTRY_ROLES = new Set([
+  'AXTextField',
+  'AXTextArea',
+  'AXComboBox',
+  'AXSearchField',
+])
+
 function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
   const op = args.action as
     | 'press'
@@ -774,7 +782,9 @@ function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
       root: target.root,
       path: target.path,
       role: target.role,
-      ...(target.titleIsName && { title: target.label }),
+      ...((target.titleIsName || !TEXT_ENTRY_ROLES.has(target.role)) && {
+        title: target.label,
+      }),
       ...(target.frame && { frame: target.frame }),
     },
     op,
@@ -850,11 +860,21 @@ async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
   if (!out.ok) return fail(failureText(out))
   const failure = actFailure(kit, args.ref, target, out.value)
   if (failure) return fail(failure)
-  return ok(
-    describeAct(args, args.ref, target, out.value) +
-      allowed.note +
-      unansweredNote(out.value),
-  )
+  const did = describeAct(args, args.ref, target, out.value)
+  noteNewValue(target, out.value)
+  return ok(did + allowed.note + unansweredNote(out.value))
+}
+
+/** Keeps a ref known only by its value usable after Roo changed that value. */
+function noteNewValue(target: RefTarget, value: Record<string, unknown>) {
+  if (target.titleIsName) return
+  const now =
+    value.did === 'set_value'
+      ? value.after
+      : value.did === 'select-option'
+        ? value.option
+        : undefined
+  if (typeof now === 'string') target.label = now
 }
 
 type KeySpec = { code?: number; char?: string; modifiers: string[] }
