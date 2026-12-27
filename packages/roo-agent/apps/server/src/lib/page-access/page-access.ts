@@ -129,11 +129,13 @@ export class PageAccess {
       admit: async (url, options = {}) => {
         const notes: string[] = []
         // A link is asked about by where it leads. It can lead elsewhere once
-        // the user has answered, so it is followed again then.
-        for (let asked = ''; ; ) {
+        // the user has answered, so it is followed again then, until it leads
+        // where this call has been allowed to go already.
+        const asked = new Set<string>()
+        for (;;) {
           const address = await realAddress(url, options.purpose)
-          if (!address || address.key === asked) break
-          asked = address.key
+          if (!address || asked.has(address.key)) break
+          asked.add(address.key)
           if (
             address.kind === 'file' &&
             (await this.isFree(turn, url, address, [options.embeddedIn ?? '']))
