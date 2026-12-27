@@ -48,6 +48,59 @@ describe('renderHtmlToPdf', () => {
     ])
   })
 
+  it('answers JavaScript dialogs in its hidden tab', async () => {
+    const answers: boolean[] = []
+    const listeners = new Set<(dialog: unknown) => void>()
+    let wake = () => {}
+    const tracker = {
+      supported: true,
+      pendingDialog: () => undefined,
+      onDialog: (_pageId: number, listener: (dialog: unknown) => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      clearDialog: () => {},
+    }
+    const page = {
+      getFrameTree: async () => ({ frameTree: { frame: { id: 'main' } } }),
+      setDocumentContent: async () => {
+        for (const listener of [...listeners]) {
+          listener({ pageId: 1, type: 'alert', message: 'Hi' })
+        }
+        await Promise.race([
+          new Promise<void>((resolve) => {
+            wake = resolve
+          }),
+          Bun.sleep(100).then(() => {
+            throw new Error('the alert blocked the page')
+          }),
+        ])
+      },
+      handleJavaScriptDialog: async ({ accept }: { accept: boolean }) => {
+        answers.push(accept)
+        wake()
+      },
+      printToPDF: async () => ({ data: '' }),
+    }
+    const session = {
+      Page: page,
+      Runtime: { evaluate: async () => ({ result: { value: true } }) },
+    }
+    const ctx = {
+      session: {
+        pageUi: tracker,
+        pages: {
+          newPage: async () => 1,
+          getSession: async () => ({ session }),
+          close: async () => {},
+        },
+      },
+    } as unknown as Pick<ToolContext, 'session' | 'defaultWindowId'>
+
+    await renderHtmlToPdf(ctx, '<h1>Hi</h1>', { paperSize: 'a4' })
+    expect(answers).toEqual([true])
+  })
+
   it('waits for a document that a script is still holding up', async () => {
     // A page whose parser waits for an online script: the rest of the
     // document, the image included, does not exist yet.

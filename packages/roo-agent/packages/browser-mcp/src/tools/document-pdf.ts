@@ -2,6 +2,7 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, type ToolContext, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
+import { answerDialogsOnOwnTab } from './page-ui-notes'
 
 /**
  * Builds a PDF from HTML the agent writes, as opposed to `pdf`, which prints a
@@ -111,6 +112,8 @@ export async function renderHtmlToPdf(
       windowId: ctx.defaultWindowId,
     }),
   })
+  // Nobody sees this background tab: answer any dialog so rendering is not blocked.
+  const releaseDialogs = answerDialogsOnOwnTab(ctx.session, pageId)
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
     const frameTree = await session.Page.getFrameTree()
@@ -129,6 +132,7 @@ export async function renderHtmlToPdf(
     })
     return new Uint8Array(Buffer.from(data, 'base64'))
   } finally {
+    releaseDialogs()
     // The tab exists only for this render; leaving it behind would litter the
     // user's window with blank tabs.
     await ctx.session.pages.close(pageId).catch(() => {})
