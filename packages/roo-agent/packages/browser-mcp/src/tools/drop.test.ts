@@ -9,7 +9,9 @@ import { executeTool } from './framework'
 
 const dir = mkdtempSync(join(tmpdir(), 'drop-test-'))
 const file = join(dir, 'photo.png')
+const secondFile = join(dir, 'second.png')
 writeFileSync(file, 'png')
+writeFileSync(secondFile, 'png2')
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
 interface FakeOptions {
@@ -294,7 +296,7 @@ describe('drop tool', () => {
       const { browser, calls } = fakePage({ under: () => input })
       const result = await executeTool(
         drop,
-        { page: 1, ref: 'e4', files: [file, file] },
+        { page: 1, ref: 'e4', files: [file, secondFile] },
         { session: browser },
       )
       expect(calls).not.toContain('drop')
