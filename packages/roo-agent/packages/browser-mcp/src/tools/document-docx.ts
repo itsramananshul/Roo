@@ -24,6 +24,7 @@ import {
   parseMarkdownBlocks,
 } from './markdown-blocks'
 import { writeNamedToolOutputFile } from './output-file'
+import { isRightToLeftText, textDirection } from './text-direction'
 
 /**
  * Builds a Word (.docx) document from structured blocks and/or Markdown. Like
@@ -127,12 +128,17 @@ function runsFor(
   base: { bold?: boolean; italics?: boolean; font?: string } = {},
 ): Array<TextRun | ExternalHyperlink> {
   const result: Array<TextRun | ExternalHyperlink> = []
+  const paragraphRtl = isRightToLeftText(text)
   for (const run of parseInline(text) as InlineRun[]) {
+    const rightToLeft =
+      isRightToLeftText(run.text) ||
+      (paragraphRtl && textDirection(run.text) === undefined)
     const textRuns = run.text.split('\n').map(
       (line, index) =>
         new TextRun({
           text: line,
           ...(index > 0 ? { break: 1 } : {}),
+          ...(rightToLeft ? { rightToLeft: true } : {}),
           bold: base.bold || run.bold,
           italics: base.italics || run.italic,
           ...(run.code || base.font ? { font: base.font ?? MONO_FONT } : {}),
@@ -158,13 +164,23 @@ function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
     ...row,
     ...Array.from({ length: width - row.length }, () => ''),
   ]
-  const cell = (text: string, header: boolean) =>
-    new TableCell({
-      children: [new Paragraph({ children: runsFor(text, { bold: header }) })],
+  const tableRtl = isRightToLeftText(
+    [...(block.header ?? []), ...block.rows.flat()].join(' '),
+  )
+  const cell = (text: string, header: boolean) => {
+    const rtl = tableRtl || isRightToLeftText(text)
+    return new TableCell({
+      children: [
+        new Paragraph({
+          ...(rtl ? { bidirectional: true } : {}),
+          children: runsFor(text, { bold: header }),
+        }),
+      ],
       ...(header && {
         shading: { type: ShadingType.CLEAR, color: 'auto', fill: 'F3F4F6' },
       }),
     })
+  }
   const rows = [
     ...(block.header?.length
       ? [
@@ -179,7 +195,11 @@ function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
         new TableRow({ children: pad(row).map((text) => cell(text, false)) }),
     ),
   ]
-  return new Table({ rows, width: { size: 100, type: WidthType.PERCENTAGE } })
+  return new Table({
+    rows,
+    width: { size: 100, type: WidthType.PERCENTAGE },
+    ...(tableRtl ? { visuallyRightToLeft: true } : {}),
+  })
 }
 
 /** The last item at one nesting level of an open list. */
@@ -237,25 +257,38 @@ function renderDocxChildren(
   const children: Array<Paragraph | Table> = []
   for (const block of blocks) {
     switch (block.type) {
-      case 'heading':
+      case 'heading': {
+        const rtl = isRightToLeftText(block.text)
         children.push(
           new Paragraph({
             heading: HEADINGS[Math.min(Math.max(block.level, 1), 6) - 1],
+            ...(rtl ? { bidirectional: true } : {}),
             children: runsFor(block.text),
           }),
         )
         break
-      case 'paragraph':
-        children.push(new Paragraph({ children: runsFor(block.text) }))
+      }
+      case 'paragraph': {
+        const rtl = isRightToLeftText(block.text)
+        children.push(
+          new Paragraph({
+            ...(rtl ? { bidirectional: true } : {}),
+            children: runsFor(block.text),
+          }),
+        )
         break
-      case 'quote':
+      }
+      case 'quote': {
+        const rtl = isRightToLeftText(block.text)
         children.push(
           new Paragraph({
             indent: { left: 720 },
+            ...(rtl ? { bidirectional: true } : {}),
             children: runsFor(block.text, { italics: true }),
           }),
         )
         break
+      }
       case 'code':
         for (const line of block.text.split('\n')) {
           children.push(
@@ -278,11 +311,13 @@ function renderDocxChildren(
         const references = numbering.forList(block)
         for (const [index, { level, text }] of block.items.entries()) {
           const reference = references[index]
+          const rtl = isRightToLeftText(text)
           children.push(
             new Paragraph({
               ...(reference
                 ? { numbering: { reference, level } }
                 : { bullet: { level } }),
+              ...(rtl ? { bidirectional: true } : {}),
               children: runsFor(text),
             }),
           )
@@ -344,6 +379,7 @@ export async function buildDocx(
             ? [
                 new Paragraph({
                   heading: HeadingLevel.TITLE,
+                  ...(isRightToLeftText(title) ? { bidirectional: true } : {}),
                   children: runsFor(title),
                 }),
               ]

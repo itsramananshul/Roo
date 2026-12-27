@@ -441,6 +441,38 @@ describe('document_docx', () => {
     expect(xml).not.toContain('>12 High Street\nLondon\nUK<')
   })
 
+  it('lays out Arabic text right to left in Word', async () => {
+    const result = await executeTool(
+      document_docx,
+      {
+        title: 'تقرير الربع الثالث',
+        markdown: [
+          '# مقدمة',
+          '',
+          'بلغت المبيعات 1500 وحدة في Q3 (زيادة 10%).',
+          '',
+          '- أول بند.',
+          '- ثاني بند!',
+          '',
+          '| الاسم | العدد |',
+          '|---|---|',
+          '| أحمد | 5 |',
+        ].join('\n'),
+      },
+      { session },
+    )
+    const xml = await documentXml(pathOf(result))
+    expect(xml).toContain('<w:bidi/>')
+    expect(xml).toContain('<w:rtl/>')
+    expect(xml).toContain('<w:bidiVisual/>')
+    const english = await executeTool(
+      document_docx,
+      { markdown: 'Plain English text' },
+      { session },
+    )
+    expect(await documentXml(pathOf(english))).not.toContain('<w:bidi/>')
+  })
+
   it('rejects an empty document and incomplete blocks', async () => {
     const empty = await executeTool(document_docx, { title: 'x' }, { session })
     expect(empty.isError).toBe(true)
@@ -624,6 +656,39 @@ describe('document_xlsx formula compatibility', () => {
 })
 
 describe('document_pptx', () => {
+  it('lays out Arabic text right to left in slides', async () => {
+    const result = await executeTool(
+      document_pptx,
+      {
+        title: 'تقرير الربع الثالث',
+        slides: [
+          {
+            title: 'مقدمة',
+            bullets: ['أول بند.', 'ثاني بند!'],
+          },
+        ],
+      },
+      { session },
+    )
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    for (const part of ['ppt/slides/slide1.xml', 'ppt/slides/slide2.xml']) {
+      const xml = (await zip.file(part)?.async('string')) ?? ''
+      expect(xml).toContain('rtl="1"')
+      expect(xml).toContain('rtlCol="1"')
+      expect(xml).toContain('algn="r"')
+    }
+    const english = await executeTool(
+      document_pptx,
+      { title: 'Report', slides: [{ title: 'Intro', bullets: ['One'] }] },
+      { session },
+    )
+    const englishZip = await JSZip.loadAsync(readFileSync(pathOf(english)))
+    const englishSlide =
+      (await englishZip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(englishSlide).not.toContain('rtl="1"')
+    expect(englishSlide).not.toContain('rtlCol="1"')
+  })
+
   it('replaces control characters so the slide XML stays valid', async () => {
     const result = await executeTool(
       document_pptx,

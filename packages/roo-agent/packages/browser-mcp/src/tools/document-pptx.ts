@@ -1,7 +1,9 @@
+import JSZip from 'jszip'
 import PptxGenJS from 'pptxgenjs'
 import { z } from 'zod/v4'
 import { defineTool, textResult } from './framework'
 import { writeNamedToolOutputFile } from './output-file'
+import { isRightToLeftText } from './text-direction'
 
 /**
  * Builds a PowerPoint deck from a title and slide bullets. Slides are plain
@@ -52,6 +54,31 @@ const slideInput = z
   })
   .strict()
 
+/** PptxGenJS always writes rtlCol="0"; turn it on for text bodies with RTL paragraphs. */
+async function withRtlColumns(bytes: Buffer): Promise<Buffer> {
+  const zip = await JSZip.loadAsync(bytes)
+  let changed = false
+  for (const [name, file] of Object.entries(zip.files)) {
+    if (
+      !/^ppt\/(?:slides\/slide|notesSlides\/notesSlide)\d+\.xml$/.test(name)
+    ) {
+      continue
+    }
+    const xml = await file.async('string')
+    const updated = xml.replace(/<p:txBody>[\s\S]*?<\/p:txBody>/g, (body) =>
+      body.includes('rtl="1"')
+        ? body.replace(/rtlCol="0"/g, 'rtlCol="1"')
+        : body,
+    )
+    if (updated !== xml) {
+      zip.file(name, updated)
+      changed = true
+    }
+  }
+  if (!changed) return bytes
+  return (await zip.generateAsync({ type: 'nodebuffer' })) as Buffer
+}
+
 export const document_pptx = defineTool({
   name: 'document_pptx',
   description:
@@ -82,6 +109,17 @@ export const document_pptx = defineTool({
     const pptx = new PptxGenJS()
     pptx.layout = 'LAYOUT_16x9'
     pptx.title = xmlSafeText(args.title)
+    const hasRtl =
+      isRightToLeftText(args.title) ||
+      (args.subtitle !== undefined && isRightToLeftText(args.subtitle)) ||
+      args.slides.some(
+        (slide) =>
+          isRightToLeftText(slide.title) ||
+          (slide.bullets ?? []).some((text) => isRightToLeftText(text)),
+      )
+    pptx.rtlMode = hasRtl
+    const rtlOptions = (text: string) =>
+      isRightToLeftText(text) ? { rtlMode: true, align: 'right' as const } : {}
 
     const cover = pptx.addSlide()
     cover.background = { color: 'FFFFFF' }
@@ -93,6 +131,7 @@ export const document_pptx = defineTool({
       fill: { color: ACCENT_COLOR },
     })
     cover.addText(xmlSafeText(args.title), {
+      ...rtlOptions(args.title),
       x: 0.9,
       y: 1.9,
       w: 8.2,
@@ -104,6 +143,7 @@ export const document_pptx = defineTool({
     })
     if (args.subtitle) {
       cover.addText(xmlSafeText(args.subtitle), {
+        ...rtlOptions(args.subtitle),
         x: 0.9,
         y: 3.35,
         w: 8.2,
@@ -118,6 +158,7 @@ export const document_pptx = defineTool({
       const current = pptx.addSlide()
       current.background = { color: 'FFFFFF' }
       current.addText(xmlSafeText(slide.title), {
+        ...rtlOptions(slide.title),
         x: 0.6,
         y: 0.4,
         w: 8.8,
@@ -135,12 +176,21 @@ export const document_pptx = defineTool({
         fill: { color: ACCENT_COLOR },
       })
       if (slide.bullets?.length) {
+        const bulletsRtl = slide.bullets.some((text) => isRightToLeftText(text))
         current.addText(
           slide.bullets.map((text) => ({
             text: xmlSafeText(text),
-            options: { bullet: true, breakLine: true },
+            options: {
+              bullet: true,
+              breakLine: true,
+              ...rtlOptions(text),
+              align: isRightToLeftText(text)
+                ? ('right' as const)
+                : ('left' as const),
+            },
           })),
           {
+            ...(bulletsRtl ? { rtlMode: true, align: 'right' as const } : {}),
             x: 0.65,
             y: 1.55,
             w: 8.7,
@@ -167,7 +217,10 @@ export const document_pptx = defineTool({
     const data = (await pptx.write({
       outputType: 'nodebuffer',
     })) as Buffer
-    const bytes = Buffer.isBuffer(data) ? data : Buffer.from(data as Uint8Array)
+    const written = Buffer.isBuffer(data)
+      ? data
+      : Buffer.from(data as Uint8Array)
+    const bytes = await withRtlColumns(written)
     const path = await writeNamedToolOutputFile({
       filename: args.filename ?? args.title,
       extension: 'pptx',
