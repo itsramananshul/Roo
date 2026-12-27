@@ -385,40 +385,58 @@ describe('readPageText in the browser', () => {
     expect(normalizeText(partResult.text)).toBe('Price 99')
   })
 
-  it('reads text inside a same-origin frame, with and without a selector', async () => {
-    const framedDocument = (price: string) => {
-      const priceEl = {
-        innerText: `Price ${price}`,
-        textContent: `Price ${price}`,
+  /** A page with a price in the page itself, and a same-origin frame. */
+  function framedDocument(framePrice: string) {
+    const element = (text: string) => ({
+      innerText: text,
+      textContent: text,
+      querySelectorAll: () => [],
+    })
+    const shadowHost = (text: string) => ({
+      shadowRoot: {
+        childNodes: [{ nodeType: 3, textContent: text }],
         querySelectorAll: () => [],
-      }
-      const frameDoc = {
-        body: { innerText: `Price ${price}` },
-        querySelectorAll: (selector: string) =>
-          selector === '#price' ? [priceEl] : [],
-      }
-      const frame = { contentDocument: frameDoc }
-      return {
-        body: { innerText: '' },
+      },
+    })
+    const frame = {
+      contentDocument: {
+        body: { innerText: `Ad ${framePrice}` },
         querySelectorAll: (selector: string) => {
-          if (selector === 'iframe, frame') return [frame]
-          return []
+          if (selector === '#price') return [element(`Price ${framePrice}`)]
+          return selector === '*' ? [shadowHost(`Offer ${framePrice}`)] : []
         },
-      }
+      },
     }
-    for (const selector of [undefined, '#price']) {
-      const { session } = browserShowing('https://example.com/', '', 200, {
-        document: framedDocument('10'),
-        fetch: (async () => new Response('not pdf')) as unknown as typeof fetch,
-      })
-      const result = await readPageText({
-        url: 'https://example.com',
-        selector,
-        browserSession: session,
-        sleep,
-      })
-      expect(normalizeText(result.text)).toBe('Price 10')
+    return {
+      body: { innerText: 'Shop' },
+      querySelectorAll: (selector: string) => {
+        if (selector === 'iframe, frame') return [frame]
+        return selector === '*' ? [shadowHost('In stock')] : []
+      },
     }
+  }
+
+  async function readFramed(framePrice: string, selector?: string) {
+    const { session } = browserShowing('https://example.com/', '', 200, {
+      document: framedDocument(framePrice),
+    })
+    const result = await readPageText({
+      url: 'https://example.com',
+      selector,
+      browserSession: session,
+      sleep,
+    })
+    return result.text
+  }
+
+  it('leaves frames out of a watch on the whole page', async () => {
+    expect(await readFramed('10')).toBe('Shop\n\nIn stock')
+    expect(await readFramed('99')).toBe('Shop\n\nIn stock')
+  })
+
+  it('finds a selector inside a same-origin frame', async () => {
+    expect(await readFramed('10', '#price')).toBe('Price 10')
+    expect(await readFramed('99', '#price')).toBe('Price 99')
   })
 
   it('refuses a page that redirects to Roo itself', async () => {
