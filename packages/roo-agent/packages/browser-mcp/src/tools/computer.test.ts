@@ -68,6 +68,9 @@ describe('computer on a scaled display', () => {
           clicks.push({ x: event.x, y: event.y })
           events.push({ ...event })
         },
+        dispatchKeyEvent: async (event: Record<string, unknown>) => {
+          events.push({ ...event })
+        },
       },
       Runtime: { evaluate: async () => ({ result: {} }) },
       Emulation: { setFocusEmulationEnabled: async () => {} },
@@ -115,6 +118,33 @@ describe('computer on a scaled display', () => {
     expect(held).toContainEqual(expect.objectContaining({ x: 300, y: 100 }))
     // Never off the L-shaped path, as a straight line from start to end is.
     expect(held.every(({ x, y }) => y === 100 || x === 300)).toBe(true)
+  })
+
+  it('sends held modifier keys along with scroll and drag', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    await page.run({
+      action: 'scroll',
+      coordinate: [50, 50],
+      deltaY: 100,
+      keys: 'ctrl',
+    })
+    const wheel = page.events.find((event) => event.type === 'mouseWheel')
+    expect(wheel).toMatchObject({ modifiers: 2 })
+    page.events.length = 0
+    await page.run({
+      action: 'drag',
+      path: [
+        [50, 50],
+        [100, 100],
+      ],
+      keys: 'shift',
+    })
+    const mouse = page.events.filter(
+      (event) =>
+        typeof event.type === 'string' && event.type.startsWith('mouse'),
+    )
+    expect(mouse.length).toBeGreaterThan(0)
+    expect(mouse.every((event) => event.modifiers === 8)).toBe(true)
   })
 
   it('reports the button mouse_down holds until mouse_up', async () => {
