@@ -322,7 +322,14 @@ export class GatedCall {
         }
         if (!this.gate.guards(url)) continue
         await this.keepOr(url, async () => {
-          if (now.includes(url)) await this.leave(pageId)
+          // The page can have moved on while the user thought about it. It
+          // stays there, unless that needs a yes nobody was asked for.
+          const current = await this.addresses(pageId).catch(() => [url])
+          const known = [...before, ...now]
+          const mustLeave = current.some(
+            (at) => at === url || (!known.includes(at) && this.gate.guards(at)),
+          )
+          if (mustLeave) await this.leave(pageId)
         })
       }
     }
