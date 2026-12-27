@@ -226,6 +226,18 @@ describe('toChatError', () => {
     expect(dns.retryable).toBe(true)
   })
 
+  it('caps a provider-config message built from a large response body', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: `is required for ${'x'.repeat(50_000)}`,
+      }),
+    )
+    expect(error.code).toBe('provider_config')
+    expect(error.message.length).toBeLessThanOrEqual(20_000)
+  })
+
   it('falls back to unknown while still carrying the real message', () => {
     const error = toChatError(new Error('something exotic broke'))
 
