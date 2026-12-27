@@ -36,6 +36,12 @@ export function useKlavisApiKey() {
     queryKey,
     queryFn: async () => readJson(await fetch(`${baseUrl}/klavis/api-key`)),
     enabled: !!baseUrl,
+    // While the server is still connecting in the background, keep asking so
+    // a refused key shows its error without leaving the page.
+    refetchInterval: (query) => {
+      const state = query.state.data?.status.state
+      return state === 'connecting' || state === 'retrying' ? 300 : false
+    },
   })
 
   const accept = (next: KlavisApiKeyStatus) => {

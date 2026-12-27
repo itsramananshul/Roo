@@ -442,7 +442,8 @@ export class KlavisService {
       }
 
       const msg = error instanceof Error ? error.message : String(error)
-      if (attemptIndex < this.retryDelaysMs.length) {
+      const isAuthFailure = /\bKlavis error: (401|403)\b/.test(msg)
+      if (attemptIndex < this.retryDelaysMs.length && !isAuthFailure) {
         const delay = this.retryDelaysMs[attemptIndex]
         this.status = {
           state: 'retrying',
