@@ -20,7 +20,6 @@ export function markToolError(error: unknown, toolName: string): unknown {
 
 /** Whether the error came from running a tool rather than from the model. */
 export function isToolError(error: unknown): boolean {
-  if (typeof error === 'string') return true
   if (error === null || typeof error !== 'object') return false
   return toolErrors.has(error) || InvalidToolInputError.isInstance(error)
 }
