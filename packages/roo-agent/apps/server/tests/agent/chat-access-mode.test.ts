@@ -146,8 +146,9 @@ function openChat(options: {
       createLease: mock(() => ({
         token: 'lease',
         updateBrowserContext: () => {},
-        updateTurn: ({ accessMode }: { accessMode?: ChatAccessMode }) =>
-          leaseModes.push(accessMode),
+        updateTurn: ({ accessMode }: { accessMode?: ChatAccessMode }) => {
+          if (accessMode !== undefined) leaseModes.push(accessMode)
+        },
         revoke: () => {},
       })),
     } as never,
