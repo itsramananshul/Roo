@@ -54,6 +54,36 @@ function sortKey(value: unknown): string {
   return JSON.stringify(value) ?? 'undefined'
 }
 
+const SET_MARKER = '__roo_set__'
+
+/** Items of a set marked by the function-test harness, if this is one. */
+function setItems(value: unknown): unknown[] | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return undefined
+  const keys = Object.keys(value)
+  if (keys.length !== 1 || keys[0] !== SET_MARKER) return undefined
+  const items = (value as Record<string, unknown>)[SET_MARKER]
+  return Array.isArray(items) ? items : undefined
+}
+
+function matchSets(
+  expected: unknown,
+  actual: unknown,
+  tolerance: number,
+): boolean | undefined {
+  const expectedSet = setItems(expected)
+  const actualSet = setItems(actual)
+  if (!expectedSet && !actualSet) return undefined
+  const left = expectedSet ?? (Array.isArray(expected) ? expected : undefined)
+  const right = actualSet ?? (Array.isArray(actual) ? actual : undefined)
+  return (
+    !!left &&
+    !!right &&
+    left.length === right.length &&
+    unorderedGreedy(left, right, tolerance)
+  )
+}
+
 /**
  * Deep equality for function return values (as JSON). Numbers compare with
  * the tolerance when either is fractional; `unordered` ignores the order of
@@ -65,6 +95,8 @@ export function valuesMatch(
   tolerance: number,
   unordered = false,
 ): boolean {
+  const sets = matchSets(expected, actual, tolerance)
+  if (sets !== undefined) return sets
   if (unordered && Array.isArray(expected) && Array.isArray(actual)) {
     if (expected.length !== actual.length) return false
     const a = [...expected].sort((x, y) => sortKey(x).localeCompare(sortKey(y)))
