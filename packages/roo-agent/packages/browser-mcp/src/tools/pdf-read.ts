@@ -133,7 +133,7 @@ function bytesOf(fetched: FetchedBytes): Uint8Array | undefined {
 }
 
 /** Fetches `url` (or the page's own document) inside an open page. */
-async function fromOpenPage(
+export async function fromOpenPage(
   ctx: ToolContext,
   page: number,
   url: string | undefined,

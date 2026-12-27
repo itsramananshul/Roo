@@ -1,6 +1,7 @@
 import { z } from 'zod/v4'
 import { defineTool, textResult } from './framework'
 import { writeTempToolOutputBinaryFile } from './output-file'
+import { fromOpenPage, looksLikePdf } from './pdf-read'
 
 export const pdf = defineTool({
   name: 'pdf',
@@ -26,13 +27,22 @@ export const pdf = defineTool({
     .strict(),
   annotations: { title: 'Save page as PDF', readOnlyHint: true },
   handler: async (args, ctx) => {
-    const { session } = await ctx.session.pages.getSession(args.page)
-    const { data } = await session.Page.printToPDF({
-      landscape: args.landscape ?? false,
-      printBackground: args.printBackground ?? args.background ?? true,
-      preferCSSPageSize: args.preferCSSPageSize,
-    })
-    const bytes = Buffer.from(data, 'base64')
+    let bytes: Uint8Array | undefined
+    try {
+      const open = await fromOpenPage(ctx, args.page, undefined)
+      if (looksLikePdf(open.bytes)) bytes = open.bytes
+    } catch {
+      // Not a PDF the page can fetch (or not an http page): print it below.
+    }
+    if (!bytes) {
+      const { session } = await ctx.session.pages.getSession(args.page)
+      const { data } = await session.Page.printToPDF({
+        landscape: args.landscape ?? false,
+        printBackground: args.printBackground ?? args.background ?? true,
+        preferCSSPageSize: args.preferCSSPageSize,
+      })
+      bytes = Buffer.from(data, 'base64')
+    }
     const path = await writeTempToolOutputBinaryFile({
       toolName: 'pdf',
       extension: 'pdf',
