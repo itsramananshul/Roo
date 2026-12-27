@@ -487,7 +487,9 @@ export function matchOption(
     if (date && !date.ambiguous) {
       const iso = isoDate(date)
       const hit = usable.find((option) => {
-        const parsed = parseDate(option.value) ?? parseDate(option.label)
+        const parsed = [option.value, option.label]
+          .map((text) => parseDate(text, dateOrder))
+          .find((date) => date && !date.ambiguous)
         return parsed !== undefined && isoDate(parsed) === iso
       })
       if (hit) return { option: hit, confidence: 0.9, via: 'same date' }
