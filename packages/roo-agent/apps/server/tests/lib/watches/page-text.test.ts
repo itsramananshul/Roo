@@ -106,11 +106,15 @@ describe('readPageText in the browser', () => {
     status = 200,
     options: {
       goto?: (url: string, opts?: { signal?: AbortSignal }) => Promise<unknown>
+      page?: Record<string, unknown>
+      session?: Record<string, unknown>
+      beforeEvaluate?: () => void
     } = {},
   ) {
     const closed: number[] = []
     const openedIn: unknown[] = []
     const session = {
+      ...(options.session ?? {}),
       isConnected: () => true,
       windows: {
         list: async () => [
@@ -135,24 +139,27 @@ describe('readPageText in the browser', () => {
           session: {
             ...(options.page ? { Page: options.page } : {}),
             Runtime: {
-              evaluate: async ({ expression }: { expression: string }) => ({
-                result: {
-                  value: new Function(
-                    'document',
-                    'location',
-                    'performance',
-                    `return ${expression}`,
-                  )(
-                    {
-                      body: {
-                        innerText: typeof text === 'string' ? text : text(),
+              evaluate: async ({ expression }: { expression: string }) => {
+                options.beforeEvaluate?.()
+                return {
+                  result: {
+                    value: new Function(
+                      'document',
+                      'location',
+                      'performance',
+                      `return ${expression}`,
+                    )(
+                      {
+                        body: {
+                          innerText: typeof text === 'string' ? text : text(),
+                        },
                       },
-                    },
-                    { href },
-                    { getEntriesByType: () => [{ responseStatus: status }] },
-                  ),
-                },
-              }),
+                      { href },
+                      { getEntriesByType: () => [{ responseStatus: status }] },
+                    ),
+                  },
+                }
+              },
             },
           },
         }),
@@ -231,6 +238,58 @@ describe('readPageText in the browser', () => {
     })
     expect(result).toEqual({ text: 'name,price\nA,10', source: 'browser' })
     expect(behaviors).toEqual(['deny'])
+    expect(closed).toEqual([7])
+  })
+
+  it('closes a message box on the page so its text can be read', async () => {
+    let dialog: { type: string } | undefined = { type: 'alert' }
+    const listeners = new Set<(dialog: { type: string }) => void>()
+    const pageUi = {
+      pendingDialog: () => dialog,
+      onDialog: (
+        _pageId: number,
+        listener: (dialog: { type: string }) => void,
+      ) => {
+        listeners.add(listener)
+        if (dialog) listener(dialog)
+        return () => listeners.delete(listener)
+      },
+      clearDialog: () => {
+        dialog = undefined
+      },
+    }
+    let dismissed = false
+    const accepts: boolean[] = []
+    const { session, closed } = browserShowing(
+      'https://example.com/',
+      'Welcome',
+      200,
+      {
+        goto: async () => ({
+          complete: false,
+          dialog: true,
+          url: 'https://example.com/',
+        }),
+        page: {
+          handleJavaScriptDialog: async ({ accept }: { accept: boolean }) => {
+            accepts.push(accept)
+            dismissed = true
+          },
+        },
+        session: { pageUi },
+        beforeEvaluate: () => {
+          if (!dismissed) throw new Error('the page is frozen by a dialog')
+        },
+      },
+    )
+    const result = await readPageText({
+      url: 'https://example.com',
+      browserSession: session,
+      sleep,
+    })
+    expect(result.text).toBe('Welcome')
+    expect(accepts).toEqual([true])
+    expect(listeners.size).toBe(0)
     expect(closed).toEqual([7])
   })
 
