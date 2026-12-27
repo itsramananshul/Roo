@@ -261,19 +261,26 @@ async function objectIdFor(
 // A file input takes dropped files by itself: the page sees no canceled
 // dragover and no drop event, only input and change on the element. Inputs
 // that would refuse the files don't count, because the browser then opens them.
-const INSTALL_PROBE = `function(key,fileCount){
+const INSTALL_PROBE = `function(key,fileCount,itemCount){
   var w=this.ownerDocument.defaultView;
   var rec={overs:0,accepted:false,steady:0,input:false,drop:false,files:0,types:[]};
   var last=null;
   function takes(t){return fileCount>0&&t.localName==='input'&&t.type==='file'&&!t.matches(':disabled')&&
     !t.webkitdirectory&&(t.multiple||fileCount===1);}
+  function editable(t){if(!t||!t.getAttribute)return false;
+    if(t.isContentEditable)return true;
+    if(t.localName==='textarea')return !t.matches(':disabled')&&!t.readOnly;
+    if(t.localName==='input'){var type=(t.getAttribute('type')||'text').toLowerCase();
+      return /^(text|search|url|tel|email|password|number)$/.test(type)&&!t.matches(':disabled')&&!t.readOnly;}
+    return false;}
   function took(){rec.drop=true;rec.files=Math.max(rec.files,last.files.length);rec.types=['Files'];}
   function listen(on){if(!last)return;var f=on?'addEventListener':'removeEventListener';
     last[f]('input',took,true);last[f]('change',took,true);}
   function over(e){var ev=e,t=e.composedPath()[0];rec.overs++;rec.steady=t===last?rec.steady+1:1;
     if(rec.input)listen(false);last=t;
     setTimeout(function(){if(!w[key])return;
-      rec.input=!ev.defaultPrevented&&takes(t);rec.accepted=ev.defaultPrevented||rec.input;
+      rec.input=!ev.defaultPrevented&&takes(t);
+      rec.accepted=ev.defaultPrevented||rec.input||(itemCount>0&&editable(t));
       if(rec.input)listen(true);},0);}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
     rec.files=dt&&dt.files?dt.files.length:0;rec.types=dt?Array.prototype.slice.call(dt.types):[];}catch(_){}}
@@ -303,7 +310,11 @@ async function nativeDrop(
   await session.Runtime.callFunctionOn({
     functionDeclaration: INSTALL_PROBE,
     objectId: target,
-    arguments: [{ value: key }, { value: files.length }],
+    arguments: [
+      { value: key },
+      { value: files.length },
+      { value: items.length },
+    ],
   })
   const data = {
     items,
