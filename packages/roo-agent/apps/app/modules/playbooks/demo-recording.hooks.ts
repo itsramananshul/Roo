@@ -11,6 +11,7 @@ import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
  * own the capture (see apps/server/src/api/routes/demo-recording.ts).
  */
 export const DEMO_RECORDING_QUERY_KEYS = {
+  active: (baseUrl: string) => ['demo-recording', baseUrl, 'active'] as const,
   recording: (baseUrl: string, recordingId: string) =>
     ['demo-recording', baseUrl, recordingId] as const,
 }
@@ -23,6 +24,14 @@ const POLL_MS = 1_000
 export interface DemoStep {
   label: string
   action: CachedAction
+}
+
+export interface ActiveDemoRecording {
+  recordingId: string
+  tabId: number
+  startedAt: number
+  startUrl: string
+  steps: DemoStep[]
 }
 
 function client(baseUrl: string) {
@@ -39,6 +48,7 @@ export async function listRecordableTabs(): Promise<chrome.tabs.Tab[]> {
 
 export function useStartDemoRecording() {
   const { baseUrl } = useAgentServerUrl()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (tabId: number) => {
       if (!baseUrl) throw new Error('The agent server is not available yet.')
@@ -52,6 +62,27 @@ export function useStartDemoRecording() {
       await chrome.tabs.update(tabId, { active: true }).catch(() => undefined)
       return body
     },
+    onSuccess: () => {
+      if (!baseUrl) return
+      void queryClient.invalidateQueries({
+        queryKey: DEMO_RECORDING_QUERY_KEYS.active(baseUrl),
+      })
+    },
+  })
+}
+
+/** The recording still running on the server, if this page was reopened. */
+export function useActiveDemoRecording() {
+  const { baseUrl } = useAgentServerUrl()
+  return useQuery({
+    queryKey: DEMO_RECORDING_QUERY_KEYS.active(baseUrl as string),
+    queryFn: async () => {
+      const response = await client(baseUrl as string).active.$get()
+      if (response.status === 404) return null
+      if (!response.ok) throw await serverError(response)
+      return (await response.json()) as ActiveDemoRecording
+    },
+    enabled: Boolean(baseUrl),
   })
 }
 
@@ -77,6 +108,7 @@ export function useDemoRecordingSteps(recordingId: string | null) {
 
 export function useStopDemoRecording() {
   const { baseUrl } = useAgentServerUrl()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationFn: async (recordingId: string) => {
       if (!baseUrl) throw new Error('The agent server is not available yet.')
@@ -85,6 +117,12 @@ export function useStopDemoRecording() {
       })
       if (!response.ok) throw await serverError(response)
       return (await response.json()) as { startUrl: string; steps: DemoStep[] }
+    },
+    onSettled: () => {
+      if (!baseUrl) return
+      void queryClient.invalidateQueries({
+        queryKey: DEMO_RECORDING_QUERY_KEYS.active(baseUrl),
+      })
     },
   })
 }
