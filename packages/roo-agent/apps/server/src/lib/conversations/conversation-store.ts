@@ -491,6 +491,13 @@ export class DbConversationStore implements ConversationStore {
       existing !== undefined &&
       existing.targetType === input.targetType &&
       (existing.agentId ?? null) === (input.agentId ?? null)
+    // A row moved before the owner rule kept its old provider pin; an agent
+    // chat must not carry the provider's id or model either.
+    const legacyInputPin =
+      input.targetType !== 'browseros' && input.providerId != null
+    const legacyStoredPin =
+      input.targetType !== 'browseros' && existing?.providerId != null
+    const keepPin = sameTarget && !legacyStoredPin
     // A turn carries the target it ran on, but not necessarily a pin; keep
     // the stored pin only when the target did not change.
     const providerId =
@@ -499,8 +506,9 @@ export class DbConversationStore implements ConversationStore {
           (sameTarget ? existing?.providerId : null) ??
           null)
         : null
-    const modelId =
-      input.modelId ?? (sameTarget ? existing?.modelId : null) ?? null
+    const modelId = legacyInputPin
+      ? null
+      : (input.modelId ?? (keepPin ? existing?.modelId : null) ?? null)
     const row: ConversationRow = {
       id: input.id,
       messages,
@@ -511,9 +519,9 @@ export class DbConversationStore implements ConversationStore {
       providerId,
       modelId,
       pinnedAt:
-        input.providerId || input.modelId
+        providerId || modelId
           ? now
-          : sameTarget
+          : keepPin
             ? (existing?.pinnedAt ?? null)
             : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
