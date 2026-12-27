@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { getDb } from '../db'
 import {
   type ConversationSummaryRow,
@@ -515,17 +515,33 @@ function normalizeScope(scope: string | null | undefined): string | null {
  */
 async function addNote(input: AddMemoryNoteInput): Promise<MemoryNote> {
   assertNoSecrets(input.text)
+  const kind = input.kind ?? 'fact'
+  const scope = normalizeScope(input.scope)
+  const [existing] = await getDb()
+    .select(NOTE_COLUMNS)
+    .from(memoryNotes)
+    .where(
+      and(
+        eq(memoryNotes.text, input.text),
+        eq(memoryNotes.kind, kind),
+        scope === null
+          ? isNull(memoryNotes.scope)
+          : eq(memoryNotes.scope, scope),
+      ),
+    )
+    .limit(1)
+  if (existing) return existing
   const now = Date.now()
   const [row] = await getDb()
     .insert(memoryNotes)
     .values({
       id: crypto.randomUUID(),
       text: input.text,
-      kind: input.kind ?? 'fact',
+      kind,
       source: input.source ?? 'auto',
       conversationId: input.conversationId ?? null,
       pinned: input.pinned ?? false,
-      scope: normalizeScope(input.scope),
+      scope,
       createdAt: now,
       updatedAt: now,
     })
