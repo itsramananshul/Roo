@@ -2124,8 +2124,10 @@ async function applySettings(
   } else {
     await applyAskingMode(provider, policy)
   }
-  await applyReasoningEffort(provider, agent)
+  // Some agents reset the effort when the model changes, and only the new
+  // model knows which efforts it accepts, so switch the model first.
   await applyRequestedModel(provider, agent.modelId)
+  await applyReasoningEffort(provider, agent)
 }
 
 /** Starts the agent, which is or may be OpenCode, so that it asks. */
