@@ -197,6 +197,13 @@ export function parseChromiumBookmarks(json: string): ImportedBookmark[] {
   const mobile = childrenOf('synced')
   if (mobile.length)
     result.push({ title: 'Mobile bookmarks', children: mobile })
+  const custom = roots.custom_root
+  if (custom && typeof custom === 'object') {
+    for (const key of ['speedDial', 'unsorted', 'userRoot']) {
+      const folder = convert((custom as Record<string, unknown>)[key], 1)
+      if (folder?.children?.length) result.push(folder)
+    }
+  }
   return result
 }
 

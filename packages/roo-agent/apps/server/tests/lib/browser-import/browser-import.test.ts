@@ -186,6 +186,71 @@ describe('BrowserImportService', () => {
     ])
   })
 
+  it('imports Opera speed dials, unsorted and all bookmarks folders', async () => {
+    const { home, service } = setup()
+    const url = (name: string, href: string) => ({
+      type: 'url',
+      name,
+      url: href,
+    })
+    writeChromiumProfile(join(home, OPERA), {
+      bookmarks: {
+        roots: {
+          bookmark_bar: { type: 'folder', children: [] },
+          custom_root: {
+            speedDial: {
+              type: 'folder',
+              name: 'Speed Dials',
+              children: [
+                {
+                  type: 'folder',
+                  name: 'Group',
+                  children: [url('Amazon', 'https://amazon.example/')],
+                },
+              ],
+            },
+            trash: {
+              type: 'folder',
+              name: 'Trash',
+              children: [url('Deleted', 'https://deleted.example/')],
+            },
+            unsorted: {
+              type: 'folder',
+              name: 'Unsorted bookmarks',
+              children: [url('Later', 'https://later.example/')],
+            },
+            userRoot: {
+              type: 'folder',
+              name: 'All bookmarks',
+              children: [url('All', 'https://all.example/')],
+            },
+          },
+          other: { type: 'folder', children: [] },
+          synced: { type: 'folder', children: [] },
+        },
+      },
+    })
+    expect(await service.readBookmarks('opera:.')).toEqual([
+      {
+        title: 'Speed Dials',
+        children: [
+          {
+            title: 'Group',
+            children: [{ title: 'Amazon', url: 'https://amazon.example/' }],
+          },
+        ],
+      },
+      {
+        title: 'Unsorted bookmarks',
+        children: [{ title: 'Later', url: 'https://later.example/' }],
+      },
+      {
+        title: 'All bookmarks',
+        children: [{ title: 'All', url: 'https://all.example/' }],
+      },
+    ])
+  })
+
   it('reads recent, visible web history ordered by visits', async () => {
     const { home, service } = setup()
     const day = 86_400_000
