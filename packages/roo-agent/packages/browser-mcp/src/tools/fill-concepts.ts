@@ -648,6 +648,7 @@ const COMPANY_DETAILS: ReadonlySet<Concept> = new Set([
   'street-address',
   'address-line1',
   'address-line2',
+  'address-line3',
   'address-level2',
   'address-level1',
   'postal-code',

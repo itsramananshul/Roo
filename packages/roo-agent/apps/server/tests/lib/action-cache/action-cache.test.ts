@@ -458,6 +458,31 @@ describe('ActionCacheRecorder', () => {
     )
   })
 
+  it('shifts later skipped and rewritten steps after an earlier removal', async () => {
+    const store = createMemoryActionCacheStore()
+    const scope = playbookScope('pb-remove', 'steps')
+    const press = (...keys: string[]): CachedAction[] =>
+      keys.map((key) => ({ kind: 'press', key }))
+    await store.replaceScope(
+      scope.scope,
+      scope.version,
+      press('A', 'B', 'C', 'D', 'E'),
+    )
+    const recorder = new ActionCacheRecorder(store)
+    const recording = recorder.start('c-remove')
+    recording.resumeAt(scope, 1, { skippable: true })
+    recording.replay(scope.scope, 2)
+    recording.resumeAt(scope, 3, { skippable: true })
+    recording.replay(scope.scope, 4)
+    recording.resumeAt(scope, 4)
+    recording.observe(actCall({ kind: 'press', key: 'X' }))
+    await recorder.finish(recording, true)
+    const keys = (await store.entries(scope.scope, scope.version)).map(
+      (entry) => (entry.action as { key?: string }).key,
+    )
+    expect(keys).toEqual(['A', 'C', 'X'])
+  })
+
   it('records nothing for failed calls', () => {
     const recorder = new ActionCacheRecorder(createMemoryActionCacheStore())
     const recording = recorder.start('c4')
