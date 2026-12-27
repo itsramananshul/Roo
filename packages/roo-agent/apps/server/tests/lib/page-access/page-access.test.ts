@@ -196,6 +196,51 @@ describe('PageAccess', () => {
     await expect(opening).rejects.toThrow(`no to opening ${secret}`)
   })
 
+  it('is done with a link that goes back and forth between allowed files', async () => {
+    const files = ['a.txt', 'b.txt', 'secret.txt'].map((name) => {
+      writeFileSync(join(root, name), '')
+      return join(root, name)
+    })
+    const link = join(root, 'link.txt')
+    const lead = (to: string) => {
+      rmSync(link, { force: true })
+      symlinkSync(to, link)
+    }
+    let looks = 0
+    let next = (look: number) => files[look % 2]
+    const turn: PageAccessTurn = {
+      conversationId: 'chat',
+      runId: 'run-1',
+      runStartedAt: 0,
+      attachedUrls: [],
+      // Read once each time the link is followed.
+      get workspaceDir() {
+        looks += 1
+        if (looks > 20) throw new Error('it never ends')
+        lead(next(looks))
+        return undefined
+      },
+    }
+    for (const file of files.slice(0, 2)) {
+      const allowed = gate().admit(pathToFileURL(file).href)
+      await answer(true)
+      await allowed
+    }
+
+    lead(files[0])
+    await access.gate(turn).admit(pathToFileURL(link).href)
+    expect(looks).toBeLessThan(5)
+    expect(broker.list()).toEqual([])
+
+    // A third file is still asked about.
+    looks = 0
+    lead(files[0])
+    next = (look) => files[look % 3]
+    const opening = access.gate(turn).admit(pathToFileURL(link).href)
+    expect((await answer(false))?.question).toEndWith(`\n${files[2]}`)
+    await expect(opening).rejects.toThrow(`no to opening ${files[2]}`)
+  })
+
   describe('files a local page shows', () => {
     const url = (...path: string[]) => pathToFileURL(join(root, ...path)).href
     const shown = (urls: string[], turn: Partial<PageAccessTurn> = {}) =>
