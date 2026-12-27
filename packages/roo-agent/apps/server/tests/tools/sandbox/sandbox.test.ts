@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -157,6 +158,21 @@ describe('sandbox workspace', () => {
     expect(first).toBe('ab\n\n[4 more characters; read again with offset=2]')
     const next = await sandboxRead(root, 'emoji.txt', 2, 3)
     expect(next).toBe('😀c\n\n[1 more characters; read again with offset=5]')
+  })
+
+  it('reports a large binary file without reading all of it', async () => {
+    const id = `conv-${randomUUID()}`
+    const root = await ensureSandboxWorkspace(id)
+    const big = join(root, 'big.bin')
+    writeFileSync(big, '')
+    truncateSync(big, 128 * 1024 * 1024)
+    const before = process.memoryUsage().rss
+    const result = await runSandboxRead(id, { path: big }, { fullAccess: true })
+    expect(result.isError).toBeFalsy()
+    expect(result.text).toBe(
+      `${big} is a binary file (134217728 bytes); it cannot be shown as text.`,
+    )
+    expect(process.memoryUsage().rss - before).toBeLessThan(64 * 1024 * 1024)
   })
 
   it('rejects traversal, absolute paths and symlink escapes', async () => {

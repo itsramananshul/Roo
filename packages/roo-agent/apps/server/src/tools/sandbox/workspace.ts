@@ -117,17 +117,14 @@ export async function sandboxRead(
     ? await resolvePath(root, path)
     : await resolveWorkspacePathFromRoot(root, path)
   const followLinks = resolvePath !== undefined
-  const buffer = await readUnlessFolder(resolved, followLinks)
-  if (!buffer) throw new Error(`${path} is a directory; use sandbox_list.`)
-  // A NUL byte in the first 8 KB is the usual binary-file heuristic, but
-  // UTF-16 text (which has a byte order mark) is full of them.
-  const utf16 =
-    (buffer[0] === 0xff && buffer[1] === 0xfe) ||
-    (buffer[0] === 0xfe && buffer[1] === 0xff)
-  if (!utf16 && buffer.subarray(0, 8192).includes(0)) {
-    return `${path} is a binary file (${buffer.byteLength} bytes); it cannot be shown as text.`
+  const file = await readUnlessFolder(resolved, followLinks)
+  if (file.kind === 'folder') {
+    throw new Error(`${path} is a directory; use sandbox_list.`)
   }
-  const text = decodeText(buffer)
+  if (file.kind === 'binary') {
+    return `${path} is a binary file (${file.size} bytes); it cannot be shown as text.`
+  }
+  const text = file.text
   const start = Math.max(0, Math.min(offset, text.length))
   let end = Math.min(text.length, start + maxChars)
   // Do not end a chunk on the high half of a surrogate pair.
@@ -147,18 +144,46 @@ export async function sandboxRead(
     : slice
 }
 
-/** The file at a resolved path, or null for a folder. */
+type ReadableFile =
+  | { kind: 'folder' }
+  | { kind: 'binary'; size: number }
+  | { kind: 'text'; text: string }
+
+/** The file at a resolved path, or that it is a folder or binary. */
 async function readUnlessFolder(
   path: string,
   followLinks: boolean,
-): Promise<Buffer | null> {
+): Promise<ReadableFile> {
   // Windows does not open folders as files, so there only the name can tell.
   if (followLinks || process.platform === 'win32') {
-    if ((await stat(path)).isDirectory()) return null
+    if ((await stat(path)).isDirectory()) return { kind: 'folder' }
   }
   const file = await open(path, followLinks ? 'r' : withoutLinks('r'))
   try {
-    return (await file.stat()).isDirectory() ? null : await file.readFile()
+    const info = await file.stat()
+    if (info.isDirectory()) return { kind: 'folder' }
+    const head = Buffer.alloc(Math.min(8192, info.size))
+    if (head.length > 0) await file.read(head, 0, head.length, 0)
+    // A NUL byte in the first 8 KB is the usual binary-file heuristic, but
+    // UTF-16 text (which has a byte order mark) is full of them.
+    const utf16 =
+      (head[0] === 0xff && head[1] === 0xfe) ||
+      (head[0] === 0xfe && head[1] === 0xff)
+    if (!utf16 && head.includes(0)) return { kind: 'binary', size: info.size }
+    const bytes = Buffer.allocUnsafe(info.size)
+    head.copy(bytes, 0)
+    let filled = head.length
+    while (filled < info.size) {
+      const { bytesRead } = await file.read(
+        bytes,
+        filled,
+        info.size - filled,
+        filled,
+      )
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return { kind: 'text', text: decodeText(bytes.subarray(0, filled)) }
   } finally {
     await file.close()
   }
