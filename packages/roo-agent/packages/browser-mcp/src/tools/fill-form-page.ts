@@ -694,20 +694,39 @@ export function setNativeValueInPage(
   return this.value
 }
 
-/** Selects a native <select> option by value, firing input + change like a user pick. */
+/**
+ * Selects a native <select> option by value, firing input + change like a
+ * user pick. When several options share the value, the label picked tells
+ * them apart ("Canada (+1)" and "United States (+1)" both have value "+1").
+ */
 export function selectValueInPage(
   this: HTMLSelectElement,
   value: string,
+  label?: string,
 ): string | null {
   const options = Array.from(this.options)
-  const index = options.findIndex((option) => option.value === value)
-  if (index < 0) return null
-  this.selectedIndex = index
+  const matches = options
+    .map((option) => ({ option, index: options.indexOf(option) }))
+    .filter(({ option }) => option.value === value)
+  const squash = (text: string | null | undefined) =>
+    (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
+  const wanted = squash(label)
+  const labelled =
+    wanted === ''
+      ? undefined
+      : matches.find(
+          ({ option }) =>
+            squash(option.label) === wanted ||
+            squash(option.textContent) === wanted,
+        )
+  const picked = labelled ?? matches[0]
+  if (!picked) return null
+  this.selectedIndex = picked.index
   // Selecting an option deselects the rest of a single select.
-  options[index].selected = true
+  picked.option.selected = true
   this.dispatchEvent(new Event('input', { bubbles: true }))
   this.dispatchEvent(new Event('change', { bubbles: true }))
-  return options[index].value
+  return picked.option.value
 }
 
 /**

@@ -593,7 +593,11 @@ async function applyEntry(
   const handle = form.handles[raw.element]
   const setInPage = (
     set: typeof setNativeValueInPage | typeof selectValueInPage,
-  ) => actingOnPage(() => callOn(session, handle, set.toString(), [value]))
+    args: unknown[] = [],
+  ) =>
+    actingOnPage(() =>
+      callOn(session, handle, set.toString(), [value, ...args]),
+    )
   switch (raw.kind) {
     case 'text':
     case 'contenteditable': {
@@ -609,7 +613,7 @@ async function applyEntry(
       await setInPage(setNativeValueInPage)
       return
     case 'select': {
-      const selected = await setInPage(selectValueInPage)
+      const selected = await setInPage(selectValueInPage, [entry.display ?? ''])
       if (selected?.value === null)
         throw new Error(`option "${value}" is not in the list any more`)
       return
