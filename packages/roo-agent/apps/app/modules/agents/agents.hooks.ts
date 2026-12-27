@@ -55,7 +55,6 @@ export function useAcpAgents(enabled = true) {
     },
     enabled: Boolean(baseUrl) && !urlLoading && enabled && agentsSupported,
     refetchInterval: recheckWhileUnavailable,
-    refetchIntervalInBackground: true,
   })
 
   return {
