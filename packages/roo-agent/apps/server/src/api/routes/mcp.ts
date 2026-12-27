@@ -43,6 +43,47 @@ interface McpRequestLogContext extends Record<string, unknown> {
   includeStructuredContent: boolean
 }
 
+interface LegacyMessage {
+  id?: unknown
+  method?: unknown
+  params?: { requestId?: unknown; reason?: unknown }
+}
+
+type LegacyTransport = InstanceType<
+  typeof WebStandardStreamableHTTPServerTransport
+>
+
+function requestIdKey(id: unknown): string {
+  return typeof id === 'string' ? `s:${id}` : `n:${String(id)}`
+}
+
+function isLegacyRequestMessage(
+  message: LegacyMessage,
+): message is LegacyMessage & { id: string | number; method: string } {
+  return (
+    typeof message.method === 'string' &&
+    (typeof message.id === 'string' || typeof message.id === 'number')
+  )
+}
+
+async function readLegacyMessages(request: Request): Promise<LegacyMessage[]> {
+  try {
+    const text = await request.clone().text()
+    if (!text.trim()) return []
+    const parsed: unknown = JSON.parse(text)
+    if (Array.isArray(parsed))
+      return parsed.filter(
+        (item): item is LegacyMessage =>
+          typeof item === 'object' && item !== null,
+      )
+    return typeof parsed === 'object' && parsed !== null
+      ? [parsed as LegacyMessage]
+      : []
+  } catch {
+    return []
+  }
+}
+
 /** Creates the Hono routes that expose Roo as a request-scoped MCP server. */
 export function createMcpRoutes(deps: McpRouteDeps) {
   const app = new Hono<Env>()
@@ -50,6 +91,37 @@ export function createMcpRoutes(deps: McpRouteDeps) {
   const makeMcpTransport =
     deps.createMcpTransport ??
     ((options) => new WebStandardStreamableHTTPServerTransport(options))
+
+  /**
+   * Legacy stateless requests each get their own transport, so a 2025-era
+   * client's notifications/cancelled arrives at a different one. Calls are
+   * indexed by the client's session id (or lease) and JSON-RPC request id so
+   * only that client's call is stopped.
+   */
+  const legacyCalls = new Map<string, Map<string, LegacyTransport>>()
+
+  function legacyClientKey(
+    request: Request,
+    leaseToken: string | undefined,
+  ): string | undefined {
+    if (leaseToken) return `lease:${leaseToken}`
+    const sessionId = request.headers.get('mcp-session-id')?.trim()
+    return sessionId ? `session:${sessionId}` : undefined
+  }
+
+  function unregisterLegacyCall(
+    clientKey: string | undefined,
+    ids: readonly string[],
+    transport: LegacyTransport,
+  ): void {
+    if (!clientKey) return
+    const calls = legacyCalls.get(clientKey)
+    if (!calls) return
+    for (const id of ids) {
+      if (calls.get(id) === transport) calls.delete(id)
+    }
+    if (calls.size === 0) legacyCalls.delete(clientKey)
+  }
 
   // The URL selects response/catalog shape. Conversation permissions and
   // mutable context are resolved from the opaque, server-owned lease.
@@ -135,11 +207,41 @@ export function createMcpRoutes(deps: McpRouteDeps) {
       // single-JSON responses. isLegacyRequest reads a clone, leaving `raw`
       // consumable by whichever leg serves the request.
       if (await isLegacyRequest(raw)) {
+        const messages = await readLegacyMessages(raw)
+        const clientKey = legacyClientKey(raw, leaseToken)
+        const initializeRequested = messages.some(
+          (message) => message.method === 'initialize',
+        )
+        // Deliver a cancellation to the transport that owns that call. The
+        // SDK's Protocol aborts only that request handler's signal.
+        for (const message of messages) {
+          if (message.method !== 'notifications/cancelled' || !clientKey) {
+            continue
+          }
+          const requestId = message.params?.requestId
+          if (typeof requestId !== 'string' && typeof requestId !== 'number') {
+            continue
+          }
+          const calls = legacyCalls.get(clientKey)
+          const owner = calls?.get(requestIdKey(requestId))
+          if (!owner) continue
+          calls?.delete(requestIdKey(requestId))
+          if (calls?.size === 0) legacyCalls.delete(clientKey)
+          owner.onmessage?.(message as never, { request: raw } as never)
+        }
+
         const mcpServer = buildServer({ era: 'legacy', requestInfo: raw })
         const transport = makeMcpTransport({
           sessionIdGenerator: undefined,
           enableJsonResponse: true,
         })
+        const cancellableIds = messages
+          .filter(
+            (message) =>
+              isLegacyRequestMessage(message) &&
+              message.method !== 'initialize',
+          )
+          .map((message) => requestIdKey(message.id))
         // A client that gives up on a call (ACP cancel, "steer now", its own
         // per-call limit) closes the request. Closing this request's server
         // aborts the tool's signal, so a wait, crawl or ask_user does not go
@@ -150,14 +252,31 @@ export function createMcpRoutes(deps: McpRouteDeps) {
         const teardown = () => {
           if (closed) return
           closed = true
+          unregisterLegacyCall(clientKey, cancellableIds, transport)
           void Promise.resolve(transport.close?.()).catch(() => {})
           void Promise.resolve(mcpServer.close?.()).catch(() => {})
         }
         raw.signal?.addEventListener('abort', teardown, { once: true })
         try {
           await mcpServer.connect(transport)
+          if (clientKey && cancellableIds.length > 0) {
+            const calls = legacyCalls.get(clientKey) ?? new Map()
+            legacyCalls.set(clientKey, calls)
+            for (const id of cancellableIds) calls.set(id, transport)
+          }
           logger.debug('MCP request transport connected', logContext)
-          const response = await transport.handleRequest(raw)
+          let response = await transport.handleRequest(raw)
+          if (initializeRequested && response?.ok) {
+            const headers = new Headers(response.headers)
+            if (!headers.has('mcp-session-id')) {
+              headers.set('mcp-session-id', crypto.randomUUID())
+            }
+            response = new Response(response.body, {
+              status: response.status,
+              statusText: response.statusText,
+              headers,
+            })
+          }
           logger.debug('MCP request handled', {
             ...logContext,
             status: response?.status,
