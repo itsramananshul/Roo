@@ -10,6 +10,8 @@ Roo keeps its data in your Windows account, in %LOCALAPPDATA%\Roo:
 - Conversations, memory, scheduled tasks, page watches, playbooks, agents,
   providers and their keys, and paired phones, in a local database.
 - Files the agent creates or downloads, and page captures.
+- The messages of chats with CLI agents, one file per chat, until you delete
+  the chat.
 - Downloaded updates and the last install log.
 - Two-factor setup keys and saved site sessions, encrypted with AES-256-GCM.
   The key is a file only your account can read. Neither is ever shown to the
@@ -28,7 +30,9 @@ WHAT LEAVES YOUR COMPUTER
 Roo contacts only these services:
 
 - Your AI model provider: on every turn of Roo's own agent, your message,
-  page context, attachments' text, relevant memory and tool results.
+  page context, attachments' text, relevant memory and tool results. Also
+  when Roo learns memory notes after a turn, loads the list of models or
+  tests a provider in the settings.
 - The CLI agent you choose (for example Claude Code, Codex or OpenCode) and
   whatever service it uses.
 - Voice input is transcribed on this computer by default (whisper.cpp ships
@@ -37,10 +41,15 @@ Roo contacts only these services:
   The experimental Browser engine can use Google's speech service when
   Chromium has no on-device model for your language.
 - GitHub: update checks about every six hours, and update downloads.
-- Websites the agent browses for you, through your own browser session.
-- OpenAI, GitHub or Qwen sign-in pages, if you use those sign-ins.
-- Klavis Strata, through a hosted relay or with your own Klavis key, if you
-  connect built-in apps.
+- Websites the agent browses for you, through your own browser session. Some
+  pages are read directly by Roo's server, without your cookies: GitHub
+  repository pages, RSS feeds, PDF, audio and caption files, and page watches
+  when no browser tab can be opened.
+- OpenAI, GitHub or Qwen sign-in pages, if you use those sign-ins. Your
+  messages then go to ChatGPT, GitHub Copilot or Qwen.
+- Klavis, through the BrowserOS relay (llm.browseros.com) or directly with
+  your own Klavis key, only if you connect built-in apps. Roo sends a random
+  installation id and any keys you enter for an app.
 - The npm registry: if npx is on your PATH, the Windows launcher fetches the
   Claude Code and Codex ACP adapter packages in the background after an
   install or version change, even if you do not use those agents. Roo also
@@ -50,11 +59,18 @@ Roo contacts only these services:
   downloaded into Roo's data folder. The agent can also install extra
   packages.
 - Google's favicon service: the new-tab page loads icons for your most
-  visited sites from www.google.com/s2/favicons.
+  visited sites from www.google.com/s2/favicons, so Google sees the names of
+  those sites. The LLM Hub does the same for its provider sites.
 - DOI, Crossref, Open Library and PubChem: only when the agent uses the
   citation or chemistry tools to look up a DOI, ISBN or compound.
 - MCP servers you add: whenever the agent uses their tools.
-- Roo's feedback survey page, only when you finish it and press send.
+- Roo's website, which passes it on to the developer: your feedback survey
+  answers, Roo version and operating system, only when you finish the survey
+  and press send.
+- Chromium's own background services, such as Safe Browsing and component
+  updates, as Chromium ships them.
+
+In Full access, commands the agent runs can reach any address on the network.
 
 No analytics or crash reports: Roo's agent server and extension send nothing
 about how you use Roo. In this Windows build the usage-metrics and
