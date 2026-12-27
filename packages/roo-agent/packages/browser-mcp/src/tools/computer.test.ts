@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { z } from 'zod/v4'
 import {
   computer,
   computerInput,
@@ -170,6 +171,28 @@ describe('toKeyCombo', () => {
 })
 
 describe('computer input', () => {
+  it('uses plain number arrays for coordinates and regions in its JSON schema', () => {
+    const schema = JSON.stringify(z.toJSONSchema(computerInput))
+    expect(schema).not.toContain('prefixItems')
+    expect(schema).not.toContain('"items":false')
+    const ok = (args: Record<string, unknown>) =>
+      computerInput.safeParse({ page: 1, ...args }).success
+    expect(ok({ action: 'click', coordinate: [10, 20] })).toBe(true)
+    expect(ok({ action: 'click', coordinate: [10] })).toBe(false)
+    expect(ok({ action: 'click', coordinate: [10, 20, 30] })).toBe(false)
+    expect(ok({ action: 'zoom', region: [0, 0, 10, 10] })).toBe(true)
+    expect(ok({ action: 'zoom', region: [0, 0, 10] })).toBe(false)
+    expect(
+      ok({
+        action: 'drag',
+        path: [
+          [0, 0],
+          [10, 10],
+        ],
+      }),
+    ).toBe(true)
+  })
+
   it('validates actions and bounds', () => {
     expect(
       computerInput.safeParse({
