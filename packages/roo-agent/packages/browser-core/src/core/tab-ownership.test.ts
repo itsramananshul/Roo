@@ -140,6 +140,29 @@ describe('TabOwnership', () => {
     )
   })
 
+  it('does not let the same run reclaim a tab it handed back', () => {
+    let now = 100
+    let runStartedAt = 50
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe((id) =>
+      id === alice.id ? { startedAt: runStartedAt, isBusy: () => false } : true,
+    )
+    ownership.claim(1, alice)
+    expect(ownership.mark(1, alice, 'handoff')).toBe(true)
+    const sameTurn = { ...alice, grantedTabIds: [1] }
+    expect(ownership.checkDrive(1, sameTurn)).toMatchObject({
+      ok: false,
+      reason: 'user-tab',
+    })
+    // The user starts the next message on the tab: that hand-over is new.
+    runStartedAt = 200
+    now = 200
+    expect(ownership.checkDrive(1, sameTurn)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+  })
+
   it('expires idle claims of callers without a liveness probe', () => {
     let now = 0
     const ownership = new TabOwnership(() => now)

@@ -285,10 +285,31 @@ export class TabOwnership {
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
     if (caller.grantedTabIds?.includes(tabId)) {
+      const startedAt = claim?.mark ? this.runStartedAt(caller.id) : undefined
+      if (
+        claim?.markedAt !== undefined &&
+        startedAt !== undefined &&
+        claim.markedAt >= startedAt
+      ) {
+        // The grant came before the caller handed the tab back in this run.
+        return { ok: false, reason: 'user-tab', claim }
+      }
       this.claim(tabId, caller).handedOver = true
       return { ok: true, claimed: true }
     }
     return { ok: false, reason: 'user-tab', ...(claim && { claim }) }
+  }
+
+  private runStartedAt(ownerId: string): number | undefined {
+    if (!this.liveness) return undefined
+    try {
+      const live = this.liveness(ownerId)
+      return typeof live === 'object' && live !== null
+        ? live.startedAt
+        : undefined
+    } catch {
+      return undefined
+    }
   }
 
   /**
