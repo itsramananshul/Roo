@@ -66,22 +66,32 @@ export const VISIBLE_RECT_WITH_POINT_FN = `function(inner){
     if(doc&&typeof doc.elementFromPoint==='function'&&r){
       var pt=r.point||{x:r.x+r.width/2,y:r.y+r.height/2};
       var view=doc.defaultView||window;
-      if(pt.x>=0&&pt.y>=0&&pt.x<(view.innerWidth||1e9)&&pt.y<(view.innerHeight||1e9)){
+      var style=view&&view.getComputedStyle?view.getComputedStyle(this):null;
+      var pointerEvents=style&&style.pointerEvents;
+      if(pointerEvents!=='none'&&pt.x>=0&&pt.y>=0&&pt.x<(view.innerWidth||1e9)&&pt.y<(view.innerHeight||1e9)){
+        var related=function(node){
+          var ok=node===this||(node.contains&&node.contains(this))||(this.contains&&this.contains(node));
+          if(!ok&&this.labels){
+            ok=Array.prototype.some.call(this.labels,function(l){return l===node||l.contains(node)||node.contains(l);});
+          }
+          if(!ok&&node.control===this)ok=true;
+          if(!ok&&node.getRootNode){
+            var root=node.getRootNode();
+            for(var h=0;root&&root.host&&h<10;h++){
+              if(root.host===this){ok=true;break;}
+              root=root.host.getRootNode&&root.host.getRootNode();
+            }
+          }
+          return !!ok;
+        };
         var hit=doc.elementFromPoint(pt.x,pt.y);
         for(var d=0;hit&&hit.shadowRoot&&hit.shadowRoot.elementFromPoint&&d<10;d++){
+          if(related.call(this,hit))break;
           var inner=hit.shadowRoot.elementFromPoint(pt.x,pt.y);
           if(!inner||inner===hit)break;
           hit=inner;
         }
-        if(hit){
-          var hitContainsThis=hit.contains&&hit.contains(this);
-          var ok=hit===this||hitContainsThis||(this.contains&&this.contains(hit));
-          if(!ok&&this.labels){
-            ok=Array.prototype.some.call(this.labels,function(l){return l===hit||l.contains(hit)||hit.contains(l);});
-          }
-          if(!ok&&hit.control===this)ok=true;
-          if(!ok)return null;
-        }
+        if(hit&&!related.call(this,hit))return null;
       }
     }
   }catch(e){}

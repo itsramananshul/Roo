@@ -162,6 +162,55 @@ describe('the visible part of an element', () => {
       width: 100,
       height: 30,
     })
+    const passive = make('cover')
+    passive.element.style = { ...PLAIN, pointerEvents: 'none' }
+    expect(visible.call(passive.element)).toEqual({
+      x: 10,
+      y: 100,
+      width: 100,
+      height: 30,
+    })
+  })
+
+  test('keeps an open shadow host with a visible box', () => {
+    const inner = {
+      getRootNode: () => ({ host: element }),
+    }
+    const document = {
+      documentElement: { style: PLAIN },
+      body: { style: PLAIN },
+      defaultView: {
+        innerWidth: 800,
+        innerHeight: 600,
+        getComputedStyle: (el: { style: typeof PLAIN }) => el.style,
+      },
+      elementFromPoint: (): unknown => element,
+    }
+    const element: Record<string, unknown> = {
+      ownerDocument: document,
+      parentElement: null,
+      style: PLAIN,
+      matches: () => false,
+      getRootNode: () => ({}),
+      shadowRoot: { elementFromPoint: () => inner },
+      getBoundingClientRect: () => ({
+        left: 10,
+        top: 100,
+        width: 100,
+        height: 30,
+        right: 110,
+        bottom: 130,
+      }),
+      getClientRects: () => [{ left: 10, top: 100, right: 110, bottom: 130 }],
+      contains: () => false,
+    }
+    const visible = new Function(`return ${VISIBLE_RECT_WITH_POINT_FN}`)()
+    expect(visible.call(element)).toEqual({
+      x: 10,
+      y: 100,
+      width: 100,
+      height: 30,
+    })
   })
 
   test('has a point on the first line of a wrapped inline element', () => {
