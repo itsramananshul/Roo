@@ -16,6 +16,11 @@ import {
   server,
 } from './chat-session.test-harness'
 
+// Loaded after the harness has installed the extension storage.
+const { conversationPanelSelectionsStorage } = await import(
+  '@/lib/browser/conversationPanelStorage'
+)
+
 type Mode = 'auto' | 'manual' | 'full'
 
 /** The access modes the scripted server keeps, by conversation. */
@@ -430,11 +435,11 @@ describe('the access mode of a chat', () => {
     it('sends a message that had to wait in the mode shown', async () => {
       await (await pickedAndBack('manual')).unmount()
       // A reopened panel remembers its last chat; clear it to start a new one.
-      await chrome.storage.session.remove(
-        'roo.side_panel.conversation_selections',
-      )
+      await conversationPanelSelectionsStorage.setValue({})
+      expect(await conversationPanelSelectionsStorage.getValue()).toEqual({})
       connected.loading = true
       const panel = await mountSession()
+      expect(panel.session().conversationId).not.toBe(A)
       await panel.run((s) => s.sendMessage({ text: 'hello' }))
       expect(sentModes()).toEqual([])
       connected.loading = false
