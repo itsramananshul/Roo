@@ -278,6 +278,29 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
     expect(js.text).toContain('1/1 tests passed')
   })
 
+  it('supports dataclasses with postponed annotations', async () => {
+    const future = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'from __future__ import annotations\nfrom dataclasses import dataclass\n@dataclass\nclass P:\n    x: int\ndef f(a):\n    return P(a).x',
+        tests: [{ args: [3], expected: 3 }],
+      },
+      ctx,
+    )
+    expect(future.text).toContain('1/1 tests passed')
+    const quoted = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: "from dataclasses import dataclass\n@dataclass\nclass P:\n    x: 'int'\ndef f(a):\n    return P(a).x",
+        tests: [{ args: [3], expected: 3 }],
+      },
+      ctx,
+    )
+    expect(quoted.text).toContain('1/1 tests passed')
+  })
+
   it('stops infinite loops and memory hogs at their limits', async () => {
     const result = await runCodeCheck(
       {
