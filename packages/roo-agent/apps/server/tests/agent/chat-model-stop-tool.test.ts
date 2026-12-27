@@ -25,7 +25,10 @@ import { MockLanguageModelV3 } from 'ai/test'
 import { z } from 'zod'
 import * as aiSdkAgentModule from '../../src/agent/ai-sdk-agent'
 import { STOPPED_TOOL_ERROR_TEXT } from '../../src/agent/message-validation'
-import { sessionModelConfig } from '../../src/agent/session-store'
+import {
+  sessionModelConfig,
+  sessionPromptConfig,
+} from '../../src/agent/session-store'
 import { ChatService } from '../../src/api/services/chat-service'
 import { ConversationRuns } from '../../src/api/services/conversation-runs'
 import { askUserBroker } from '../../src/lib/ask-user/ask-user-broker'
@@ -156,6 +159,7 @@ function fixture(options: {
       model: 'gpt-5',
       apiKey: 'test-key',
     }),
+    promptConfig: sessionPromptConfig({}),
   })
   const service = new ChatService({
     conversationStore: {
