@@ -865,6 +865,39 @@ describe('runMacApps refusals', () => {
     expect(opened).toEqual([['/usr/bin/open', '-b', 'md.obsidian']])
   })
 
+  it('falls back to the app name when a dotted name is not a bundle id', async () => {
+    const opened: string[][] = []
+    const fake = fakeRunner((req) => {
+      if (req.mode !== 'resolve_app') return {}
+      if (req.name === 'Foo.Bar')
+        return {
+          app: {
+            path: '/Applications/Foo.Bar.app',
+            bundleId: 'com.example.FooBar',
+            name: 'Foo.Bar',
+          },
+        }
+      return { app: null }
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file, args) => {
+        opened.push([file, ...args])
+        return { ok: true, stdout: '', stderr: '' }
+      },
+    })
+    const result = await runMacApps(
+      input({ action: 'open', app: 'Foo.Bar' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(
+      fake.calls.map((c) =>
+        c.mode === 'resolve_app' ? ('bundleId' in c ? c.bundleId : c.name) : '',
+      ),
+    ).toEqual(['Foo.Bar', 'Foo.Bar'])
+    expect(opened).toEqual([['/usr/bin/open', '-b', 'com.example.FooBar']])
+  })
+
   it('refuses a Delete button the user did not ask for, without an approval channel', async () => {
     const { ctx, refOf, fake } = await withTree()
     const result = await runMacApps(
