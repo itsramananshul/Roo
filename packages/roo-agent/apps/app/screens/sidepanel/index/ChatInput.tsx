@@ -410,9 +410,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
         }}
         onDragLeave={() => setIsDragging(false)}
         onDrop={(event) => {
-          event.preventDefault()
+          const files = Array.from(event.dataTransfer?.files ?? [])
           setIsDragging(false)
-          if (canAttach) addFiles(event.dataTransfer.files)
+          if (files.length === 0) return
+          event.preventDefault()
+          if (canAttach) addFiles(files)
         }}
       >
         {(attachments.length > 0 || isDragging) && (
