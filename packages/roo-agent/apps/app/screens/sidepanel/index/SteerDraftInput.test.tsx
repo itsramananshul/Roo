@@ -126,4 +126,64 @@ describe('editing a waiting message', () => {
     )
     expect(done).toEqual([null])
   })
+
+  it.each([
+    ['Cmd+Enter', { metaKey: true, ctrlKey: false }],
+    ['Ctrl+Enter', { metaKey: false, ctrlKey: true }],
+  ])('saves edited text with %s', async (_name, keys) => {
+    await mount('one line')
+    await act(async () =>
+      handlers('textarea').onChange({
+        target: { value: 'one line changed' },
+      }),
+    )
+    let prevented = false
+    await act(async () =>
+      handlers('textarea').onKeyDown({
+        key: 'Enter',
+        shiftKey: false,
+        ...keys,
+        nativeEvent: { isComposing: false },
+        preventDefault: () => {
+          prevented = true
+        },
+      }),
+    )
+    expect(prevented).toBe(true)
+    expect(done).toEqual(['one line changed'])
+  })
+
+  it('does not save Enter that confirms an input method candidate', async () => {
+    await mount('日本語')
+    let prevented = false
+    await act(async () =>
+      handlers('textarea').onKeyDown({
+        key: 'Enter',
+        shiftKey: false,
+        metaKey: false,
+        ctrlKey: false,
+        nativeEvent: { isComposing: true },
+        preventDefault: () => {
+          prevented = true
+        },
+      }),
+    )
+    expect(prevented).toBe(false)
+    expect(done).toEqual([])
+  })
+
+  it('does not cancel with Escape that dismisses an input method candidate', async () => {
+    await mount('日本語')
+    await act(async () =>
+      handlers('textarea').onKeyDown({
+        key: 'Escape',
+        shiftKey: false,
+        metaKey: false,
+        ctrlKey: false,
+        nativeEvent: { isComposing: true },
+        preventDefault: () => {},
+      }),
+    )
+    expect(done).toEqual([])
+  })
 })

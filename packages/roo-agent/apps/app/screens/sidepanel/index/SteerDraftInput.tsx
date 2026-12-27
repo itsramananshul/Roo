@@ -30,8 +30,6 @@ export const SteerDraftInput: FC<{
           if (
             event.key === 'Enter' &&
             !event.shiftKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
             !event.nativeEvent.isComposing
           ) {
             event.preventDefault()
