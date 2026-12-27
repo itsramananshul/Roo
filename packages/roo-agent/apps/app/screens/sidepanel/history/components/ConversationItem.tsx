@@ -89,7 +89,7 @@ export const ConversationItem: FC<ConversationItemProps> = ({
           <button
             type="button"
             onClick={handleDeleteClick}
-            className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+            className="shrink-0 rounded p-1 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
             title="Delete conversation"
           >
             <Trash2 className="h-3.5 w-3.5" />
