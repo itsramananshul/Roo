@@ -1,5 +1,6 @@
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { connectMcpClient } from '../../src/agent/mcp-builder'
+import { logger } from '../../src/lib/logger'
 import { detectMcpTransport } from '../../src/lib/mcp-transport-detect'
 
 const cleanups: (() => unknown)[] = []
@@ -27,6 +28,25 @@ describe('MCP transport detection', () => {
   it('falls back to SSE when HTTP rejects the request', async () => {
     const url = serve(() => new Response('method not allowed', { status: 405 }))
     expect(await detectMcpTransport(url)).toBe('sse')
+  })
+
+  it('logs only the origin of the probed address', async () => {
+    const url = serve(
+      () => new Response('method not allowed', { status: 405 }),
+    ).replace(
+      '/mcp',
+      '/mcp-secret/s/FAKE-PATH-TOKEN/mcp?api_key=FAKE-QUERY-TOKEN',
+    )
+    const debug = spyOn(logger, 'debug').mockImplementation(() => {})
+    try {
+      expect(await detectMcpTransport(url)).toBe('sse')
+      const logged = JSON.stringify(debug.mock.calls)
+      expect(logged).toContain(new URL(url).origin)
+      expect(logged).not.toContain('FAKE-PATH-TOKEN')
+      expect(logged).not.toContain('FAKE-QUERY-TOKEN')
+    } finally {
+      debug.mockRestore()
+    }
   })
 
   it('does not take the server’s only session during the probe', async () => {

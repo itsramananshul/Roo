@@ -25,6 +25,15 @@ interface CachedTransport {
 
 const transportCache = new Map<string, CachedTransport>()
 
+/** Only the origin; paths and query strings can carry service secrets. */
+function loggableUrl(value: string): string {
+  try {
+    return new URL(value).origin
+  } catch {
+    return '(invalid url)'
+  }
+}
+
 /** Drops a remembered transport, which a failed connection puts in doubt. */
 export function forgetMcpTransport(url: string): void {
   transportCache.delete(url)
@@ -66,7 +75,7 @@ export async function detectMcpTransport(
     await response.body?.cancel()
 
     logger.debug('MCP transport probe response', {
-      url,
+      url: loggableUrl(url),
       status: response.status,
       contentType,
     })
@@ -87,7 +96,7 @@ export async function detectMcpTransport(
     if (response.status >= 500) shouldCache = false
   } catch (error) {
     logger.debug('MCP transport probe failed', {
-      url,
+      url: loggableUrl(url),
       error: error instanceof Error ? error.message : String(error),
     })
     const timedOut =
@@ -104,7 +113,7 @@ export async function detectMcpTransport(
     })
   }
   logger.debug('Detected MCP transport', {
-    url,
+    url: loggableUrl(url),
     transport,
     cached: shouldCache,
   })
