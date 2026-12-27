@@ -1531,6 +1531,40 @@ describe('crawl tool', () => {
     expect(browser.visits).not.toContain('https://docs.test/blog/news')
   })
 
+  it('treats an empty selectors object as no exact schema', async () => {
+    const browser = createFakeBrowser(SHOP)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://shop.test/products?page=1',
+        maxPages: 1,
+        fields: ['name', 'price'],
+        selectors: {},
+      },
+      { session: browser.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const data = result.structuredContent as Structured
+    expect(data.columns).toEqual(['name', 'price'])
+    expect(data.fillRate).toEqual({ name: 1, price: 1 })
+
+    const expected = await executeTool(
+      crawl,
+      {
+        url: 'https://shop.test/products?page=1',
+        maxPages: 1,
+        itemSelector: '#results > .card.product',
+        fields: ['name', 'price'],
+        selectors: {},
+      },
+      { session: createFakeBrowser(SHOP).session },
+    )
+    expect(expected.isError).toBeFalsy()
+    const exact = expected.structuredContent as Structured
+    expect(exact.columns).toEqual(['name', 'price'])
+    expect(exact.fillRate).toEqual({ name: 1, price: 1 })
+  })
+
   it('validates input strictly', async () => {
     const browser = createFakeBrowser(SHOP)
     const unknown = await executeTool(

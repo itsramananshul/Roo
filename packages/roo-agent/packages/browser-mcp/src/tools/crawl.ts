@@ -352,7 +352,11 @@ export const crawl = defineTool({
     openWorldHint: true,
   },
   handler: async (args, ctx) => {
-    if (args.selectors && !args.itemSelector) {
+    if (
+      args.selectors &&
+      Object.keys(args.selectors).length > 0 &&
+      !args.itemSelector
+    ) {
       return errorResult('crawl: selectors requires itemSelector.')
     }
     let state: CrawlState
@@ -399,7 +403,11 @@ async function configFrom(
   const requested = [
     ...new Set([...(args.fields ?? []), ...parseTarget(args.target)]),
   ]
-  const selectors = args.selectors
+  const rawSelectors = args.selectors
+  const selectors =
+    rawSelectors && Object.keys(rawSelectors).length > 0
+      ? rawSelectors
+      : undefined
   return {
     config: {
       startUrl,
