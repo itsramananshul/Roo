@@ -129,6 +129,34 @@ describe('chemistry', () => {
     expect(parseFormula('e-').charge).toBe(-1)
   })
 
+  it('reads decimal subscripts and hydrate multipliers', () => {
+    expect(Object.fromEntries(parseFormula('CaSO4·0.5H2O').counts)).toEqual({
+      Ca: 1,
+      S: 1,
+      O: 4.5,
+      H: 1,
+    })
+    expect(molarMass('CaSO4·0.5H2O').molarMass).toBeCloseTo(145.14, 2)
+    expect(Object.fromEntries(parseFormula('Fe0.95O').counts)).toEqual({
+      Fe: 0.95,
+      O: 1,
+    })
+    expect(molarMass('Fe0.95O').molarMass).toBeCloseTo(69.05, 2)
+    expect(Object.fromEntries(parseFormula('YBa2Cu3O6.5').counts)).toEqual({
+      Y: 1,
+      Ba: 2,
+      Cu: 3,
+      O: 6.5,
+    })
+    // A plain dot before a whole multiplier is still the old hydrate form.
+    expect(Object.fromEntries(parseFormula('CuSO4.5H2O').counts)).toEqual({
+      Cu: 1,
+      S: 1,
+      O: 9,
+      H: 10,
+    })
+  })
+
   it('computes molar masses from IUPAC abridged weights', () => {
     expect(molarMass('H2O').molarMass).toBeCloseTo(18.015, 3)
     expect(molarMass('C6H12O6').molarMass).toBeCloseTo(180.156, 3)
