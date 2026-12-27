@@ -317,6 +317,64 @@ describe('document_docx', () => {
     ).toEqual(['1 one', '2 two', '3 three', '1 first'])
   })
 
+  it('writes the written starting number into the Word numbering', async () => {
+    const result = await executeTool(
+      document_docx,
+      { markdown: '5. five\n6. six\n\n2026. The year was good' },
+      { session },
+    )
+    const path = pathOf(result)
+    const zip = await JSZip.loadAsync(readFileSync(path))
+    const numbering =
+      (await zip.file('word/numbering.xml')?.async('string')) ?? ''
+    expect(numbering).toContain('<w:start w:val="5"/>')
+    expect(numbering).toContain('<w:start w:val="2026"/>')
+    expect(paragraphs(await documentXml(path))).toEqual([
+      'five',
+      'six',
+      'The year was good',
+    ])
+    const year = await executeTool(
+      document_docx,
+      { markdown: 'The best year was\n2019. We sold a lot' },
+      { session },
+    )
+    expect(paragraphs(await documentXml(pathOf(year)))).toEqual([
+      'The best year was 2019. We sold a lot',
+    ])
+  })
+
+  it('keeps line breaks inside paragraphs, quotes, bullets and cells', async () => {
+    const result = await executeTool(
+      document_docx,
+      {
+        blocks: [
+          { type: 'paragraph', text: '12 High Street\nLondon\nUK' },
+          { type: 'quote', text: 'Roses\nViolets' },
+          { type: 'bullets', items: ['a\nb'] },
+          { type: 'table', header: ['h'], rows: [['x\ny']] },
+        ],
+      },
+      { session },
+    )
+    const xml = await documentXml(pathOf(result))
+    expect((xml.match(/<w:br/g) ?? []).length).toBeGreaterThanOrEqual(5)
+    for (const piece of [
+      '12 High Street',
+      'London',
+      'UK',
+      'Roses',
+      'Violets',
+      'a',
+      'b',
+      'x',
+      'y',
+    ]) {
+      expect(xml).toContain(`>${piece}<`)
+    }
+    expect(xml).not.toContain('>12 High Street\nLondon\nUK<')
+  })
+
   it('rejects an empty document and incomplete blocks', async () => {
     const empty = await executeTool(document_docx, { title: 'x' }, { session })
     expect(empty.isError).toBe(true)
