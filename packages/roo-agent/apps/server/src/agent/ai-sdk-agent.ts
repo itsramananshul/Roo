@@ -293,7 +293,7 @@ export class AiSdkAgent {
     readonly missingMcpServers: readonly string[],
     private turn: { messages: number },
     /** Whether a connected custom app now offers a different tool list. */
-    private _customToolsChanged?: () => Promise<boolean>,
+    private _customToolsChanged?: (signal?: AbortSignal) => Promise<boolean>,
   ) {}
 
   /** How many user messages at the end of the chat the next turn works on. */
@@ -307,9 +307,9 @@ export class AiSdkAgent {
   }
 
   /** Whether a connected custom app now offers a different tool list. */
-  async customMcpToolsChanged(): Promise<boolean> {
+  async customMcpToolsChanged(signal?: AbortSignal): Promise<boolean> {
     if (!this._customToolsChanged) return false
-    return await this._customToolsChanged().catch(() => false)
+    return await this._customToolsChanged(signal).catch(() => false)
   }
 
   /** The page the agent last used, for the agent that replaces this one. */

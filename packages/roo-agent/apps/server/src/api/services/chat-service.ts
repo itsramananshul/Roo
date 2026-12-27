@@ -2798,7 +2798,7 @@ export class ChatService {
       !!session &&
       !mcpChanged &&
       connectableMcpServers.length === 0 &&
-      (await session.agent.customMcpToolsChanged())
+      (await session.agent.customMcpToolsChanged(abortSignal))
     abortSignal.throwIfAborted()
 
     // One rebuild reflects every change, because rebuildSession reads the
