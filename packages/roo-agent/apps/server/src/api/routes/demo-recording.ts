@@ -62,11 +62,17 @@ const BBoxSchema = z.object({
   height: z.number(),
 })
 
+const LocatorRootSchema = z.object({
+  kind: z.enum(['shadow', 'frame']),
+  css: z.string().max(1000),
+})
+
 const LocatorSchema = z.object({
   role: z.string().max(64),
   name: z.string().max(MAX_TEXT_CHARS),
   css: z.string().max(1000).optional(),
   xpath: z.string().max(1000).optional(),
+  rootPath: z.array(LocatorRootSchema).max(16).optional(),
   text: z.string().max(200).optional(),
   tag: z.string().max(64).optional(),
   row: z

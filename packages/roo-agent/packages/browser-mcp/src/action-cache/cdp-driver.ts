@@ -29,22 +29,43 @@ const OBJECT_GROUP = 'roo-action-replay'
 const SETTLE_LOAD_MS = 10_000
 const SETTLE_START_MS = 150
 
+/** Resolves the document or shadow root the element was recorded in. */
+function rootExpression(bundle: LocatorBundle): string {
+  if (!bundle.rootPath?.length) return 'document'
+  return `(function(){
+    var root=document,steps=${JSON.stringify(bundle.rootPath)};
+    for(var i=0;i<steps.length;i++){
+      var step=steps[i];
+      if(!step||!step.css)return null;
+      var el=null;
+      try{el=root.querySelector(step.css)}catch(e){return null}
+      if(!el)return null;
+      if(step.kind==='shadow')root=el.shadowRoot;
+      else{try{root=el.contentDocument}catch(e){root=null}}
+      if(!root)return null;
+    }
+    return root;
+  })()`
+}
+
 /** Finds elements for one strategy in the page; returns an array object. */
 function candidateExpression(
   bundle: LocatorBundle,
   strategy: LocateStrategy,
 ): string {
   const max = MAX_CANDIDATES
+  const root = rootExpression(bundle)
   if (strategy === 'css') {
-    return `(function(){try{return Array.prototype.slice.call(document.querySelectorAll(${JSON.stringify(bundle.css)}),0,${max})}catch(e){return []}})()`
+    return `(function(){try{var root=${root};if(!root)return [];return Array.prototype.slice.call(root.querySelectorAll(${JSON.stringify(bundle.css)}),0,${max})}catch(e){return []}})()`
   }
   if (strategy === 'xpath') {
-    return `(function(){try{var r=document.evaluate(${JSON.stringify(bundle.xpath)},document,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null),out=[];for(var i=0;i<r.snapshotLength&&out.length<${max};i++){var n=r.snapshotItem(i);if(n&&n.nodeType===1)out.push(n)}return out}catch(e){return []}})()`
+    return `(function(){try{var root=${root};if(!root)return [];var doc=root.ownerDocument||root;var r=doc.evaluate(${JSON.stringify(bundle.xpath)},root,null,XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,null),out=[];for(var i=0;i<r.snapshotLength&&out.length<${max};i++){var n=r.snapshotItem(i);if(n&&n.nodeType===1)out.push(n)}return out}catch(e){return []}})()`
   }
   // Text: the deepest elements whose visible text is exactly the recorded text.
-  return `(function(){var want=${JSON.stringify((bundle.text ?? '').replace(/\s+/g, ' ').trim())};
+  return `(function(){var root=${root};if(!root)return [];
+    var want=${JSON.stringify((bundle.text ?? '').replace(/\s+/g, ' ').trim())};
     var tag=${JSON.stringify(bundle.tag ?? '')};
-    var all=document.querySelectorAll(tag||'a,button,input,select,textarea,label,summary,option,li,td,th,span,div,p,h1,h2,h3,h4,[role]');
+    var all=root.querySelectorAll(tag||'a,button,input,select,textarea,label,summary,option,li,td,th,span,div,p,h1,h2,h3,h4,[role]');
     var out=[];for(var i=0;i<all.length&&out.length<${max * 4};i++){var el=all[i];
       var t=(el.innerText||el.textContent||'').replace(/\\s+/g,' ').trim();if(t===want)out.push(el)}
     out=out.filter(function(el){return !out.some(function(o){return o!==el&&el.contains(o)})});

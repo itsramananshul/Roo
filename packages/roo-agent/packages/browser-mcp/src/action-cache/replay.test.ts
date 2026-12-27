@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
 import {
   type CachedAction,
   cacheKey,
@@ -8,6 +10,7 @@ import {
 } from './cached-action'
 import { createCdpReplayDriver } from './cdp-driver'
 import {
+  captureLocator,
   LOCATOR_FN,
   type LocatorBundle,
   matchesIdentity,
@@ -220,6 +223,140 @@ describe('locator helpers', () => {
         secret: true,
       }),
     ).toBe('Type "[ask the user]" into textbox "Password"')
+  })
+})
+
+/** A fake page for capture and candidate lookup over a linkedom document. */
+function locatorPage(
+  document: Document,
+  target: Element,
+  backendNodeId: number,
+) {
+  const CSS = { escape: (text: string) => text }
+  const win = { CSS }
+  const objects = new Map<string, Element>()
+  const objectIds = new Map<Element, string>()
+  const backends = new Map<Element, number>()
+  const arrays = new Map<string, Element[]>()
+  let next = 0
+  const register = (el: Element, backend?: number) => {
+    let id = objectIds.get(el)
+    if (!id) {
+      id = `obj-${++next}`
+      objectIds.set(el, id)
+      objects.set(id, el)
+    }
+    if (backend !== undefined) backends.set(el, backend)
+    return id
+  }
+  register(target, backendNodeId)
+  return {
+    Runtime: {
+      callFunctionOn: async (a: {
+        functionDeclaration: string
+        objectId: string
+        arguments?: { value: unknown }[]
+      }) => {
+        const el = objects.get(a.objectId)
+        const fn = new Function(
+          'window',
+          'document',
+          'CSS',
+          `return (${a.functionDeclaration})`,
+        )(win, document, CSS) as (...args: unknown[]) => unknown
+        return {
+          result: {
+            value: fn.apply(
+              el,
+              (a.arguments ?? []).map((arg) => arg.value),
+            ),
+          },
+        }
+      },
+      evaluate: async ({ expression }: { expression: string }) => {
+        const value = new Function(
+          'window',
+          'document',
+          'CSS',
+          `return ${expression}`,
+        )(win, document, CSS) as Element[]
+        const id = `array-${next++}`
+        arrays.set(id, Array.from(value))
+        return { result: { objectId: id } }
+      },
+      getProperties: async ({ objectId }: { objectId: string }) => ({
+        result: (arrays.get(objectId) ?? []).map((el, index) => ({
+          name: String(index),
+          value: { objectId: register(el) },
+        })),
+      }),
+      releaseObject: async () => ({}),
+      releaseObjectGroup: async () => ({}),
+    },
+    DOM: {
+      resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => {
+        const el = [...backends].find(([, id]) => id === backendNodeId)?.[0]
+        return {
+          object: {
+            objectId: el ? register(el, backendNodeId) : undefined,
+          },
+        }
+      },
+      describeNode: async ({ objectId }: { objectId: string }) => {
+        const el = objects.get(objectId) as Element
+        if (!backends.has(el)) backends.set(el, 100 + backends.size)
+        return { node: { backendNodeId: backends.get(el) } }
+      },
+    },
+  } as unknown as ProtocolApi
+}
+
+function sessionOf(session: ProtocolApi): BrowserSession {
+  return {
+    pages: { getSession: async () => ({ session }) },
+  } as unknown as BrowserSession
+}
+
+describe('steps inside a shadow root or an embedded frame', () => {
+  it('records and finds a button in a shadow root, not the page button', async () => {
+    const { document } = parseHTML(
+      '<body><button>Close</button><div id="host"></div></body>',
+    )
+    const host = document.getElementById('host') as unknown as HTMLElement
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = '<section><button>Close</button></section>'
+    const target = shadow.querySelector('button') as unknown as Element
+    const session = locatorPage(document as unknown as Document, target, 7)
+    const found = await captureLocator(session, 7, 'https://app.example/', {
+      role: 'button',
+      name: 'Close',
+    })
+    expect(found.rootPath).toEqual([{ kind: 'shadow', css: '#host' }])
+    const driver = createCdpReplayDriver(sessionOf(session), 1)
+    expect(await driver.candidates(found, 'css')).toEqual([7])
+  })
+
+  it('records and finds a button in an embedded frame, not the page button', async () => {
+    const { document } = parseHTML(
+      '<body><iframe id="frame"></iframe><button>Close</button></body>',
+    )
+    const { document: child } = parseHTML('<body><button>Close</button></body>')
+    const frame = document.getElementById('frame') as unknown as HTMLElement
+    const childDoc = child as unknown as Document
+    Object.defineProperty(frame, 'contentDocument', { value: childDoc })
+    Object.defineProperty(child, 'defaultView', {
+      value: { frameElement: frame, top: null },
+      configurable: true,
+    })
+    const target = child.querySelector('button') as unknown as Element
+    const session = locatorPage(document as unknown as Document, target, 7)
+    const found = await captureLocator(session, 7, 'https://app.example/', {
+      role: 'button',
+      name: 'Close',
+    })
+    expect(found.rootPath).toEqual([{ kind: 'frame', css: '#frame' }])
+    const driver = createCdpReplayDriver(sessionOf(session), 1)
+    expect(await driver.candidates(found, 'css')).toEqual([7])
   })
 })
 

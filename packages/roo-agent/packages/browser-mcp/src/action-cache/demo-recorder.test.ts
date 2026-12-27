@@ -73,6 +73,20 @@ describe('parseDemoEvent', () => {
     expect(parseDemoEvent('{not json')).toBeNull()
     expect(parseDemoEvent('x'.repeat(20_000))).toBeNull()
   })
+
+  it('keeps the shadow or frame path of the element', () => {
+    const event = parseDemoEvent(
+      payload({
+        type: 'click',
+        role: 'button',
+        name: 'Close',
+        rootPath: [{ kind: 'shadow', css: '#host' }],
+      }),
+    )
+    expect(event && actionFromEvent(event).locator?.rootPath).toEqual([
+      { kind: 'shadow', css: '#host' },
+    ])
+  })
 })
 
 describe('demonstration steps', () => {
