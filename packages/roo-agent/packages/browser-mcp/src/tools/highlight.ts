@@ -1,4 +1,5 @@
 import type { Observer } from '@roo/browser-core/core/observer/observer'
+import { readScrollOffsets } from '@roo/browser-core/core/screenshot-geometry'
 import { VISIBLE_RECT_FN } from '@roo/browser-core/core/screenshot-visible-rect'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -110,12 +111,17 @@ export const highlight = defineTool({
     }
 
     const world = await isolatedWorld(pageSession)
+    const originScroll = await readScrollOffsets(pageSession).catch(() => ({
+      x: 0,
+      y: 0,
+    }))
     const { specs, elementArgs, skipped } = await resolveTargets(
       ctx.session.observe(args.page),
       pageSession,
       world,
       targets,
       args.scroll !== false,
+      originScroll,
     )
 
     if (specs.length === 0) {
@@ -164,6 +170,7 @@ async function resolveTargets(
   world: number,
   targets: readonly Target[],
   scrollFirst: boolean,
+  originScroll: { x: number; y: number },
 ): Promise<ResolvedTargets> {
   const out: ResolvedTargets = { specs: [], elementArgs: [], skipped: [] }
   let scrolled = !scrollFirst
@@ -171,8 +178,8 @@ async function resolveTargets(
     if (item.ref === undefined) {
       out.specs.push({
         arg: null,
-        x: item.x,
-        y: item.y,
+        x: (item.x ?? 0) + originScroll.x,
+        y: (item.y ?? 0) + originScroll.y,
         width: item.width,
         height: item.height,
         label: item.label ?? '',
@@ -328,7 +335,6 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
   host.setAttribute('popover','manual');
   host.style.cssText='all:initial;display:block;position:fixed;left:0;top:0;width:0;height:0;border:0;padding:0;margin:0;overflow:visible;background:transparent;pointer-events:none;z-index:2147483647;';
   var root=host.attachShadow({mode:'closed'});
-  var sx=window.scrollX,sy=window.scrollY;
   var boxes=specs.map(function(s){
     var b=document.createElement('div');
     b.style.cssText='position:fixed;box-sizing:border-box;border:3px solid '+color+';border-radius:6px;'+
@@ -338,7 +344,7 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
       'padding:1px 7px;border-radius:5px;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;';
     if(!s.label)l.style.display='none';
     b.appendChild(l);root.appendChild(b);
-    return {b:b,l:l,s:s,el:s.arg===null?null:els[s.arg],dx:(s.x||0)+sx,dy:(s.y||0)+sy};
+    return {b:b,l:l,s:s,el:s.arg===null?null:els[s.arg],dx:s.x||0,dy:s.y||0};
   });
   document.documentElement.appendChild(host);
   if(host.showPopover){try{host.showPopover();}catch(e){}}

@@ -8,7 +8,13 @@ import {
   PAGE_VISIBLE_RECT_FN,
 } from './highlight'
 
-function fakeBrowser(options: { crossFrameRef?: string } = {}) {
+function fakeBrowser(
+  options: {
+    crossFrameRef?: string
+    scroll?: { x: number; y: number }
+    rendered?: boolean
+  } = {},
+) {
   const calls: Array<[string, unknown]> = []
   const frameSession = { DOM: { scrollIntoViewIfNeeded: async () => ({}) } }
   const pageSession = {
@@ -33,8 +39,14 @@ function fakeBrowser(options: { crossFrameRef?: string } = {}) {
       getContentQuads: async () => ({ quads: [] }),
     },
     Runtime: {
-      callFunctionOn: async (params: { arguments: unknown[] }) => {
+      callFunctionOn: async (params: {
+        arguments: unknown[]
+        functionDeclaration?: string
+      }) => {
         calls.push(['Runtime.callFunctionOn', params])
+        if (params.functionDeclaration?.includes('getClientRects')) {
+          return { result: { value: options.rendered ?? true } }
+        }
         return {
           result: {
             value: (params.arguments[0] as { value: unknown[] }).value.length,
@@ -43,7 +55,7 @@ function fakeBrowser(options: { crossFrameRef?: string } = {}) {
       },
       evaluate: async (params: { expression: string }) => {
         calls.push(['Runtime.evaluate', params.expression])
-        return { result: { value: undefined } }
+        return { result: { value: options.scroll } }
       },
     },
   }
@@ -119,6 +131,31 @@ describe('highlight tool', () => {
     expect(draw.arguments.slice(4)).toEqual([
       { objectId: 'iso-11' },
       { objectId: 'iso-12' },
+    ])
+  })
+
+  it('anchors boxes to where the page was before it scrolled for a ref', async () => {
+    const { browser, calls } = fakeBrowser({ scroll: { x: 5, y: 100 } })
+    await executeTool(
+      highlight,
+      {
+        page: 1,
+        targets: [
+          { x: 10, y: 20, width: 30, height: 40, label: 'Chart' },
+          { ref: 'e1' },
+        ],
+      },
+      { session: browser },
+    )
+    const draw = calls.find(
+      ([name, value]) =>
+        name === 'Runtime.callFunctionOn' &&
+        (value as { functionDeclaration: string }).functionDeclaration ===
+          OVERLAY_FN,
+    )?.[1] as { arguments: Array<{ value?: unknown }> } | undefined
+    expect(draw?.arguments[0]?.value).toEqual([
+      { arg: null, x: 15, y: 120, width: 30, height: 40, label: 'Chart' },
+      { arg: 0, label: 'Checkout' },
     ])
   })
 
