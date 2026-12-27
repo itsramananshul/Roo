@@ -97,7 +97,11 @@ async function searchPages(
   // pages, which suits the recall tool but would read as matches in a search box.
   if (!buildFtsQuery(query) && cjkSubstrings(query).length === 0) return []
   try {
-    return await store.search({ query, limit: Math.min(limit, 20) })
+    return await store.search({
+      query,
+      limit: Math.min(limit, 20),
+      prefix: true,
+    })
   } catch (error) {
     logger.warn('Browsing memory search failed', {
       error: error instanceof Error ? error.message : String(error),

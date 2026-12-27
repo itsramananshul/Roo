@@ -189,6 +189,7 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
         since: sinceMs,
         site,
         limit,
+        prefix: true,
       })
       return c.json({ query: q, pages })
     })

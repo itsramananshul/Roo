@@ -80,6 +80,8 @@ export interface BrowsingSearchOptions {
   site?: string
   limit?: number
   now?: number
+  /** Match the last word as a prefix; on for the search box, off for recall. */
+  prefix?: boolean
 }
 
 export interface UpsertPageInput {
@@ -294,7 +296,7 @@ async function search(
     : sql``
   const query = options.query
   const trimmed = query.trim()
-  const match = buildFtsQuery(query)
+  const match = buildFtsQuery(query, { prefixLast: options.prefix === true })
   const pieces = cjkSubstrings(query)
   if (trimmed && !match && pieces.length === 0) return []
 

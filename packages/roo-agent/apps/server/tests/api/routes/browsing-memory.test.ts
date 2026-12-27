@@ -14,6 +14,7 @@ import { createMemorySiteRecipeStore } from '../../../src/lib/action-cache/site-
 import { BrowsingMemoryCapturer } from '../../../src/lib/browsing-memory/browsing-capture'
 import { dbBrowsingMemoryStore as store } from '../../../src/lib/browsing-memory/browsing-store'
 import { closeDb, initializeDb } from '../../../src/lib/db'
+import { dbMemoryStore } from '../../../src/lib/memory/memory-store'
 
 const tempDirs: string[] = []
 
@@ -248,6 +249,25 @@ describe('/browsing-memory routes', () => {
     const cleared = await app.request('/pages', { method: 'DELETE' })
     expect(await cleared.json()).toEqual({ deleted: 0, siteRecipesDeleted: 1 })
     expect(await recipes.count()).toBe(0)
+  })
+
+  it('finds partial words in memory and pages from the search box', async () => {
+    useTempDb()
+    await dbMemoryStore.addNote({ text: 'Lisbon trip note' })
+    await store.upsertPage({
+      url: 'https://lisbon.example/guide',
+      host: 'lisbon.example',
+      title: 'Lisbon guide',
+      content: 'Lisbon travel tips',
+      visitedAt: Date.now(),
+    })
+    const routes = createSearchRoutes()
+    const body = (await (await routes.request('/?q=lisb')).json()) as {
+      memory: Array<{ text: string }>
+      pages: Array<{ title: string }>
+    }
+    expect(body.memory.map((note) => note.text)).toEqual(['Lisbon trip note'])
+    expect(body.pages.map((page) => page.title)).toEqual(['Lisbon guide'])
   })
 
   it('/search adds "Pages I\'ve seen" next to conversations and memory', async () => {
