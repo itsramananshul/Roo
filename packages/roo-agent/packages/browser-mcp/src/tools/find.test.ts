@@ -46,6 +46,18 @@ function candidates(): FindCandidate[] {
 }
 
 describe('parseSnapshotRefs', () => {
+  it('does not read states out of a text field value', () => {
+    const parsed = parseSnapshotRefs(
+      '  - textbox "Notes" [ref=e1]: "[done] call Bob [disabled]"',
+    )
+    expect(parsed.get('e1')).toMatchObject({
+      role: 'textbox',
+      name: 'Notes',
+      states: [],
+      value: '[done] call Bob [disabled]',
+    })
+  })
+
   it('extracts states, values and context per ref', () => {
     const parsed = parseSnapshotRefs(SNAPSHOT)
     expect(parsed.get('e4')).toMatchObject({

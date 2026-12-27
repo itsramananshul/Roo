@@ -512,7 +512,10 @@ export function parseSnapshotRefs(text: string): Map<string, SnapshotRefLine> {
     const depth = (match[1] ?? '').length / 2
     const role = match[2] ?? ''
     const name = decodeName(match[3])
-    const rest = match[4] ?? ''
+    const rawRest = match[4] ?? ''
+    const valueMatch = /: ("(?:[^"\\]|\\.)*")$/.exec(rawRest)
+    // The field's value can contain [word] text; keep it out of state parsing.
+    const rest = valueMatch ? rawRest.slice(0, -valueMatch[0].length) : rawRest
     while (stack.length > 0 && (stack.at(-1)?.depth ?? -1) >= depth) {
       stack.pop()
     }
@@ -526,7 +529,6 @@ export function parseSnapshotRefs(text: string): Map<string, SnapshotRefLine> {
             !state.startsWith('cursor=') &&
             !state.startsWith('hint='),
         )
-      const valueMatch = /: ("(?:[^"\\]|\\.)*")$/.exec(rest)
       const context = stack
         .slice()
         .reverse()
