@@ -16,6 +16,8 @@ import { isInstalled } from '../../src/api'
 let workspaceDir: string
 let originalHome: string | undefined
 let originalUserProfile: string | undefined
+let originalAppData: string | undefined
+let originalLocalAppData: string | undefined
 let originalCodexHome: string | undefined
 let originalClaudeConfigDir: string | undefined
 
@@ -23,6 +25,8 @@ beforeEach(async () => {
   workspaceDir = await mkdtemp(join(tmpdir(), 'acpx-installed-'))
   originalHome = process.env.HOME
   originalUserProfile = process.env.USERPROFILE
+  originalAppData = process.env.APPDATA
+  originalLocalAppData = process.env.LOCALAPPDATA
   originalCodexHome = process.env.CODEX_HOME
   originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR
   process.env.HOME = workspaceDir
@@ -31,6 +35,8 @@ beforeEach(async () => {
   // hermetic under the tmp dir. Without this, tests running on a
   // win32 runner would silently probe the developer's real home.
   process.env.USERPROFILE = workspaceDir
+  process.env.APPDATA = workspaceDir
+  process.env.LOCALAPPDATA = workspaceDir
   delete process.env.CODEX_HOME
   delete process.env.CLAUDE_CONFIG_DIR
 })
@@ -40,6 +46,10 @@ afterEach(async () => {
   else process.env.HOME = originalHome
   if (originalUserProfile === undefined) delete process.env.USERPROFILE
   else process.env.USERPROFILE = originalUserProfile
+  if (originalAppData === undefined) delete process.env.APPDATA
+  else process.env.APPDATA = originalAppData
+  if (originalLocalAppData === undefined) delete process.env.LOCALAPPDATA
+  else process.env.LOCALAPPDATA = originalLocalAppData
   if (originalCodexHome === undefined) delete process.env.CODEX_HOME
   else process.env.CODEX_HOME = originalCodexHome
   if (originalClaudeConfigDir === undefined)
