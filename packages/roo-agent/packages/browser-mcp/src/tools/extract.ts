@@ -388,6 +388,12 @@ async function extractScrolling(
       await settleAfterStep(pending, requests, ctx)
     }
     let result = await page.read()
+    let tablesFound = result.tablesFound
+    const trackTables = (read: ExtractPageResult) => {
+      if (read.tablesFound !== undefined) {
+        tablesFound = Math.max(tablesFound ?? 0, read.tablesFound)
+      }
+    }
     let isDropping = false
     let made = 0
     let isGrowing = true
@@ -405,6 +411,7 @@ async function extractScrolling(
         pendingBefore,
       )
       const next = await page.read()
+      trackTables(next)
       isDropping ||= rowsWereDropped(result.datasets, next.datasets)
       result = next
     }
@@ -421,7 +428,9 @@ async function extractScrolling(
         await pass(move)
         await settleAfterStep(pending, requests, ctx)
         const { top, bottom, height } = await pass(false)
-        collector.add((await page.read()).datasets)
+        const read = await page.read()
+        trackTables(read)
+        collector.add(read.datasets)
         if (collector.isFull(page.maxRows)) return 'maxRows'
         if (bottom >= Math.min(height, goal) - 2 || top <= last) return 'end'
         if (budget.expired()) return 'time'
@@ -432,7 +441,10 @@ async function extractScrolling(
     const collected = await collect()
     collector.addUnseen(result.datasets)
     return {
-      result: { datasets: collector.datasets(page.maxRows) },
+      result: {
+        datasets: collector.datasets(page.maxRows),
+        ...(tablesFound !== undefined && { tablesFound }),
+      },
       passes: made,
       collected,
     }

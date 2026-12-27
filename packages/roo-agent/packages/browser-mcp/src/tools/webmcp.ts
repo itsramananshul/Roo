@@ -27,6 +27,8 @@ interface WebMcpState {
   /** Responses that arrived before their invokeTool call resolved. */
   early: Map<string, ToolRespondedEvent>
   listening: boolean
+  /** The browser has no WebMCP command; do not enable it again. */
+  unsupported?: string
   /** Fingerprint of the catalog last announced in a normal tool result. */
   announced?: string
 }
@@ -60,6 +62,7 @@ async function enableWebMcp(
   signal?: AbortSignal,
 ): Promise<{ state: WebMcpState; unavailable?: string }> {
   const state = stateFor(monitor)
+  if (state.unsupported) return { state, unavailable: state.unsupported }
   if (!state.listening) {
     monitor.on('WebMCP.toolsAdded', (params) => {
       for (const tool of (params as ToolsAddedEvent).tools) {
@@ -103,6 +106,15 @@ async function enableWebMcp(
     return { state }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
+    // Only an unknown CDP command is permanent. Aborts and transient errors
+    // must not hide the page's tools for the rest of the session.
+    if (
+      /wasn't found|not found|does not exist|not supported|unknown method/i.test(
+        message,
+      )
+    ) {
+      state.unsupported = message
+    }
     return { state, unavailable: message }
   }
 }

@@ -140,6 +140,11 @@ export async function findCursorHits(
     })
     found = result.result?.value as ScanHit[] | undefined
   } catch {
+    await session.Runtime.evaluate({
+      expression: cleanMarkersJs(markerAttr),
+      ...inContext,
+      returnByValue: true,
+    }).catch(() => {})
     return hits
   }
   if (!found?.length) return hits
