@@ -252,6 +252,36 @@ describe('what the browser lists afterwards', () => {
   })
 })
 
+describe('a slow site', () => {
+  it('leaves the names of his downloads alone until the own one begins', async () => {
+    downloadTiming.captureMs = 2_000
+    const listed: string[] = []
+    const t = setup(() => {
+      const start = (name: string, cause: Cause, guid: string) => {
+        const finish = t.begin(name, cause, guid)
+        listed.push(basename(finish.filePath))
+        finish()
+      }
+      setTimeout(() => {
+        start('two-a.txt', { by: 'user' }, 'guid-a')
+        start('two-b.txt', { by: 'user' }, 'guid-b')
+      }, 20)
+      setTimeout(() => start('late.txt', BY_AGENT, 'guid-late'), 80)
+    })
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session: t.session, caller },
+    )
+    await t.tracker.waitForFinish('guid-a')
+    await t.tracker.waitForFinish('guid-b')
+    expect(listed).toEqual(['two-a.txt', 'two-b.txt', 'late.txt'])
+    expect(pathOf(result)).toEndWith('/late.txt')
+    expect(readdirSync(hisFolder).sort()).toEqual(['two-a.txt', 'two-b.txt'])
+    expect(notes()).toEqual([])
+  })
+})
+
 describe('a suggested name too long for the filesystem', () => {
   it('says that the name may be why nothing was saved', async () => {
     const run = async (name: string) => {
