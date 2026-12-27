@@ -623,11 +623,21 @@ async function decodeAudio(
   let failure = first.result
   if (failure.fetchFailed && /^https?:/i.test(item.src)) {
     // Usually CORS: the file's own origin may read it, with the same cookies.
-    const second = await inBackgroundTab(ctx, item.src, 'load', (tab) =>
-      decodeIn(tab, item.src, from, to, ctx.signal, format),
-    )
-    if (second.audio) return second.audio
-    failure = second.result
+    try {
+      const second = await inBackgroundTab(ctx, item.src, 'load', (tab) =>
+        decodeIn(tab, item.src, from, to, ctx.signal, format),
+      )
+      if (second.audio) return second.audio
+      failure = second.result
+    } catch (error) {
+      // A file served as a download makes the tab stop (net::ERR_ABORTED):
+      // fall through to recording the player's audio instead.
+      failure = {
+        ok: false,
+        fetchFailed: true,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
   }
   if (failure.error === 'too large') {
     notes.push(
