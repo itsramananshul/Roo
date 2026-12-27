@@ -237,6 +237,25 @@ describe.skipIf(!pythonWorks())('plot helper', () => {
     expect(saved.ylim).toEqual([0, 10])
   })
 
+  it('falls back to fonts with Chinese and Japanese glyphs', async () => {
+    const reply = await runHelper({
+      op: 'plot_data',
+      kind: 'bar',
+      series: [{ x: ['東京', '大阪'], y: [1, 2] }],
+      title: '売上',
+      outdir: join(root, 'cjk-out'),
+    })
+    const saved = await savedPlot(reply)
+    expect(saved.title).toBe('売上')
+    expect(saved.fonts[0]).toBe('DejaVu Sans')
+    const mac = ['Hiragino Sans', 'Arial Unicode MS', 'Apple SD Gothic Neo']
+    const windows = ['Microsoft YaHei', 'Yu Gothic', 'Meiryo', 'SimHei']
+    const linux = ['Noto Sans CJK JP', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei']
+    expect(saved.fonts.some((font) => mac.includes(font))).toBe(true)
+    expect(saved.fonts.some((font) => windows.includes(font))).toBe(true)
+    expect(saved.fonts.some((font) => linux.includes(font))).toBe(true)
+  })
+
   it('applies ylim to a fit plot', async () => {
     const reply = await runHelper({
       op: 'fit',

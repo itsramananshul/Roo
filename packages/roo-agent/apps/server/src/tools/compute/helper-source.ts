@@ -1361,6 +1361,15 @@ def _pyplot():
         'xtick.color': '#666666', 'ytick.color': '#666666',
         'lines.linewidth': 1.6, 'lines.markersize': 6, 'legend.frameon': False,
         'font.size': 10, 'text.color': '#191919',
+        'font.family': 'sans-serif',
+        # DejaVu Sans has no Chinese, Japanese or Korean glyphs; matplotlib
+        # takes missing ones from the next installed font in this list.
+        'font.sans-serif': [
+            'DejaVu Sans', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
+            'Arial Unicode MS', 'Apple SD Gothic Neo', 'Yu Gothic', 'Meiryo',
+            'Microsoft YaHei', 'SimHei', 'Malgun Gothic',
+            'Noto Sans CJK JP', 'Noto Sans CJK SC', 'WenQuanYi Zen Hei',
+        ],
     })
     return plt
 
