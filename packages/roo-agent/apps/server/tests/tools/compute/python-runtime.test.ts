@@ -275,6 +275,34 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
     expect(quoted.text).toContain('1/1 tests passed')
   })
 
+  it('handles large return values and more than 1 MB of output', async () => {
+    const big = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'def f(n):\n    return list(range(n))',
+        tests: [
+          {
+            args: [180000],
+            expected: Array.from({ length: 180000 }, (_, index) => index),
+          },
+        ],
+      },
+      ctx,
+    )
+    expect(big.text).toContain('1/1 tests passed')
+    const noisy = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'def f():\n    print("line\\n" * 300000)\n    return 1',
+        tests: [{ args: [], expected: 1 }],
+      },
+      ctx,
+    )
+    expect(noisy.text).toContain('1/1 tests passed')
+  }, 20_000)
+
   it('stops infinite loops and memory hogs at their limits', async () => {
     const result = await runCodeCheck(
       {
