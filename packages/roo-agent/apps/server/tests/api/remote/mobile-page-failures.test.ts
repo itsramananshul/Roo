@@ -31,6 +31,7 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
     messages: [message('u1', 'user', 'hi'), message('a1', 'assistant', 'yes?')],
     runId: undefined as string | undefined,
     stream: '' as string | ReadableStream<Uint8Array>,
+    stateGate: null as Promise<void> | null,
     /** Answers POST /chat and /steer. */
     post: (_text: string): Response => new Response('data: [DONE]\n\n'),
   }
@@ -61,6 +62,7 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
       return Response.json({ conversationIds: server.runId ? [CHAT] : [] })
     }
     if (path === `/chat/${CHAT}/state`) {
+      if (server.stateGate) await server.stateGate
       return Response.json({
         status: server.runId ? 'running' : 'idle',
         runId: server.runId,
@@ -121,6 +123,7 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
       for (const run of ticks) run()
       return settle()
     },
+    liveBubbles: () => document.querySelectorAll('.msg.live').length,
     send: async (value: string) => {
       input.value = value
       document
@@ -308,5 +311,37 @@ describe('a running chat reopened on the phone', () => {
     await phone.tick()
     expect(count(phone.thread(), 'answer one')).toBe(1)
     expect(phone.thread()).toContain('answer two')
+  })
+
+  it('ignores an older refresh when the next message starts a run', async () => {
+    const phone = await openPhone()
+    let releaseState!: () => void
+    phone.server.stateGate = new Promise<void>((resolve) => {
+      releaseState = resolve
+    })
+    phone.server.post = () =>
+      new Response(
+        chunks(
+          { type: 'start', messageId: 'a2' },
+          { type: 'text-start', id: 't' },
+          { type: 'text-delta', id: 't', delta: 'reply one' },
+        ),
+      )
+    await phone.send('first')
+    phone.server.runId = 'r2'
+    phone.server.messages = [
+      message('u1', 'user', 'hi'),
+      message('a1', 'assistant', 'yes?'),
+      message('u2', 'user', 'first'),
+      message('a2', 'assistant', 'reply one'),
+      message('u3', 'user', 'second'),
+    ]
+    phone.server.stream = new ReadableStream<Uint8Array>()
+    phone.server.post = () => new Response(new ReadableStream<Uint8Array>())
+    await phone.send('second')
+
+    releaseState()
+    await settle()
+    expect(phone.liveBubbles()).toBe(1)
   })
 })
