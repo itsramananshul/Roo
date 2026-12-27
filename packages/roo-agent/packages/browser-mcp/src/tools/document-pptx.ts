@@ -15,6 +15,31 @@ const TITLE_COLOR = '111827'
 const BODY_COLOR = '374151'
 const MUTED_COLOR = '6B7280'
 
+/**
+ * XML 1.0 does not allow most control characters, and PptxGenJS writes text
+ * as given. PowerPoint uses a vertical tab for a soft line break, so turn that
+ * into a line break and drop the rest.
+ */
+function xmlSafeText(value: string): string {
+  let result = ''
+  for (const character of value) {
+    const code = character.codePointAt(0) ?? 0
+    if (code === 0x0b) {
+      result += '\n'
+    } else if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0d ||
+      (code >= 0x20 && code <= 0xd7ff) ||
+      (code >= 0xe000 && code <= 0xfffd) ||
+      (code >= 0x10000 && code <= 0x10ffff)
+    ) {
+      result += character
+    }
+  }
+  return result
+}
+
 const slideInput = z
   .object({
     title: z.string().min(1).describe('Slide heading.'),
@@ -56,7 +81,7 @@ export const document_pptx = defineTool({
   handler: async (args) => {
     const pptx = new PptxGenJS()
     pptx.layout = 'LAYOUT_16x9'
-    pptx.title = args.title
+    pptx.title = xmlSafeText(args.title)
 
     const cover = pptx.addSlide()
     cover.background = { color: 'FFFFFF' }
@@ -67,7 +92,7 @@ export const document_pptx = defineTool({
       h: '100%',
       fill: { color: ACCENT_COLOR },
     })
-    cover.addText(args.title, {
+    cover.addText(xmlSafeText(args.title), {
       x: 0.9,
       y: 1.9,
       w: 8.2,
@@ -78,7 +103,7 @@ export const document_pptx = defineTool({
       valign: 'bottom',
     })
     if (args.subtitle) {
-      cover.addText(args.subtitle, {
+      cover.addText(xmlSafeText(args.subtitle), {
         x: 0.9,
         y: 3.35,
         w: 8.2,
@@ -92,7 +117,7 @@ export const document_pptx = defineTool({
     for (const [index, slide] of args.slides.entries()) {
       const current = pptx.addSlide()
       current.background = { color: 'FFFFFF' }
-      current.addText(slide.title, {
+      current.addText(xmlSafeText(slide.title), {
         x: 0.6,
         y: 0.4,
         w: 8.8,
@@ -112,7 +137,7 @@ export const document_pptx = defineTool({
       if (slide.bullets?.length) {
         current.addText(
           slide.bullets.map((text) => ({
-            text,
+            text: xmlSafeText(text),
             options: { bullet: true, breakLine: true },
           })),
           {
@@ -127,7 +152,7 @@ export const document_pptx = defineTool({
           },
         )
       }
-      if (slide.notes) current.addNotes(slide.notes)
+      if (slide.notes) current.addNotes(xmlSafeText(slide.notes))
       current.addText(String(index + 1), {
         x: 9.1,
         y: 5.05,
