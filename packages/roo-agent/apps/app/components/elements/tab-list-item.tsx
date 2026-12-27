@@ -20,7 +20,16 @@ export const TabListItem: FC<TabListItemProps> = ({
         className,
       )}
     >
+      <input
+        type="checkbox"
+        checked={isSelected}
+        readOnly
+        tabIndex={-1}
+        aria-label={tab.title ? `Attach ${tab.title}` : 'Attach tab'}
+        className="sr-only"
+      />
       <div
+        aria-hidden="true"
         className={cn(
           'flex h-5 w-5 flex-shrink-0 items-center justify-center rounded border transition-colors',
           isSelected
