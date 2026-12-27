@@ -570,6 +570,24 @@ describe('detectWhisper', () => {
     expect(status.model).toBe('/res/models/whisper/ggml-base-q5_1.bin')
   })
 
+  it('prefers a multilingual model in the cache over a bundled English-only one', () => {
+    const status = detectWhisper({
+      env: {},
+      home: '/home/u',
+      resourcesDir: '/res',
+      platform: 'win32',
+      isExecutable: (path) => path.startsWith('/res'),
+      listDir: (dir) =>
+        ({
+          '/res/models/whisper': ['ggml-small.en.bin'],
+          '/home/u/.cache/whisper.cpp': ['ggml-base.bin'],
+        })[dir] ?? [],
+      isFile: () => true,
+    })
+    expect(status.available).toBe(true)
+    expect(status.model).toBe('/home/u/.cache/whisper.cpp/ggml-base.bin')
+  })
+
   it('prefers a multilingual model to an English-only one in the same folders', () => {
     const status = detectWhisper({
       env: { PATH: '/bin' },
