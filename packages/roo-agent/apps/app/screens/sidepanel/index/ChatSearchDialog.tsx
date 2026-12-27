@@ -65,7 +65,8 @@ const SearchBody: FC<{ onPicked: () => void }> = ({ onPicked }) => {
     return () => clearTimeout(timer)
   }, [input])
 
-  const { data, isFetching, isError } = useConversationSearch(query)
+  const { data, isFetching, isError, isPlaceholderData } =
+    useConversationSearch(query)
   const hasQuery = query.trim().length > 0
 
   const pick = (hit: ConversationSearchHit) => {
@@ -109,6 +110,7 @@ const SearchBody: FC<{ onPicked: () => void }> = ({ onPicked }) => {
             Search isn’t available right now.
           </p>
         ) : data &&
+          !isPlaceholderData &&
           data.conversations.length === 0 &&
           (data.memory?.length ?? 0) === 0 &&
           (data.pages?.length ?? 0) === 0 ? (
