@@ -485,7 +485,8 @@ const INSPECT_ELEMENT = `function(){
 }`
 
 const INSPECT_SELECTOR = `function(sel,limit){
-  var all=Array.prototype.slice.call(document.querySelectorAll(sel),0,limit);
+  var all=Array.prototype.slice.call(document.querySelectorAll(sel),0);
+  if(limit>0)all=all.slice(0,limit);
   var inspect=${INSPECT_ELEMENT};
   return all.map(function(el){var o=inspect.call(el);
     o.label='<'+el.tagName.toLowerCase()+(el.id?'#'+el.id:'')+'> '+JSON.stringify(((el.innerText||el.value||el.getAttribute('aria-label')||'')+'').trim().slice(0,60));
@@ -515,7 +516,10 @@ async function resolveElements(
   }
   let matchesIn: (frame?: PageFrame) => Promise<ElementState[]>
   if (check.selector) {
-    const args = [check.selector, MAX_ELEMENT_MATCHES]
+    const args = [
+      check.selector,
+      check.type === 'count' ? 0 : MAX_ELEMENT_MATCHES,
+    ]
     const result = await session.Runtime.evaluate({
       expression: `(${INSPECT_SELECTOR})(${args.map((arg) => JSON.stringify(arg)).join(', ')})`,
       returnByValue: true,
@@ -542,13 +546,15 @@ async function resolveElements(
       return { error: 'needs role, name, text, selector or ref' }
     }
     matchesIn = async (frame) => {
-      const nodes = matchAxNodes(await content.axNodes(frame), {
+      const matched = matchAxNodes(await content.axNodes(frame), {
         role: check.role,
         name,
         exact: check.exact,
         includeText:
           check.type === 'element_visible' || check.type === 'element_absent',
-      }).slice(0, MAX_ELEMENT_MATCHES)
+      })
+      const nodes =
+        check.type === 'count' ? matched : matched.slice(0, MAX_ELEMENT_MATCHES)
       return inspectAxNodes(frame?.session ?? session, nodes)
     }
   }
