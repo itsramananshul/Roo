@@ -651,19 +651,22 @@ async function recordAudio(input: {
   const { ctx, item, from, speed, budget, notes, sampleRate } = input
   const { session, item: player } = await input.drive()
   const duration = durationOf(item)
+  const live = item.duration === 'live' || player.duration === 'live'
+  const origin =
+    live && Number.isFinite(player.currentTime) ? player.currentTime : from
   let limit =
-    input.to ?? duration ?? from + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS
-  limit = Math.min(limit, from + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS)
+    input.to ?? duration ?? origin + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS
+  limit = Math.min(limit, origin + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS)
   const remainingMs = budget.remainingMs()
   if (remainingMs !== undefined) {
     const wallSeconds =
       (remainingMs * TRANSCRIPT_LIMITS.RECORD_BUDGET_SHARE) / 1000
-    limit = Math.min(limit, from + Math.max(5, wallSeconds) * speed)
+    limit = Math.min(limit, origin + Math.max(5, wallSeconds) * speed)
   }
 
   throwIfAborted(ctx.signal)
   let started: RecordStartResult | undefined
-  let reached = from
+  let reached = origin
   let stopped: RecordStopResult = {
     samples: 0,
     marks: [],
