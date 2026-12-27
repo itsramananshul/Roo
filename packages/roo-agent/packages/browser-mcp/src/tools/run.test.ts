@@ -62,6 +62,17 @@ describe('run', () => {
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('return: 2')
   })
+
+  it('supports console.table and console.dir without ending the script', async () => {
+    for (const code of [
+      'console.table([{ a: 1 }]); return 1',
+      'console.dir({ a: 1 }); return 1',
+    ]) {
+      const result = await executeTool(run, { code }, { session })
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toContain('return: 1')
+    }
+  })
 })
 
 describe('run keeps collected values in its result', () => {
