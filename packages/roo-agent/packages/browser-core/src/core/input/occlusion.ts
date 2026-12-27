@@ -244,9 +244,13 @@ export class ElementCoveredError extends Error {
   constructor(
     readonly cover: string,
     readonly point: { x: number; y: number },
+    action: 'click' | 'hover' = 'click',
   ) {
+    const verb = action === 'hover' ? 'hover' : 'click'
+    const past = action === 'hover' ? 'hovered' : 'clicked'
+    const Action = action === 'hover' ? 'Hover' : 'Click'
     super(
-      `Click target is covered by ${cover} at (${Math.round(point.x)}, ${Math.round(point.y)}); a click there would hit it instead, so nothing was clicked. Dismiss it first (consent_dismiss for cookie banners, close the dialog or overlay), scroll the target clear of sticky bars, or click the covering element itself if that is what you meant.`,
+      `${Action} target is covered by ${cover} at (${Math.round(point.x)}, ${Math.round(point.y)}); a ${verb} there would hit it instead, so nothing was ${past}. Dismiss it first (consent_dismiss for cookie banners, close the dialog or overlay), scroll the target clear of sticky bars, or click the covering element itself if that is what you meant.`,
     )
     this.name = 'ElementCoveredError'
   }
