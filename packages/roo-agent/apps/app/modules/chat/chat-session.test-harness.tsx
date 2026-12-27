@@ -177,7 +177,10 @@ export interface SentTurn {
   persist?: boolean
   retry?: boolean
   messageId?: string
-  browserContext?: { selectedTabs?: { id: number }[] }
+  browserContext?: {
+    activeTab?: { id?: number; url?: string }
+    selectedTabs?: { id: number }[]
+  }
 }
 
 /** The scripted agent server. */

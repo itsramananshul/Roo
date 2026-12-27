@@ -772,18 +772,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           optionsRef.current?.origin === 'newtab'
             ? undefined
             : await owningTab()
+        const request = requestToSend(messages)
+        const capturedNewtabTab =
+          optionsRef.current?.origin === 'newtab' && request.id
+            ? newtabActiveTabsRef.current.get(request.id)
+            : undefined
+        if (request.id) newtabActiveTabsRef.current.delete(request.id)
         const activeTab =
           tabId !== undefined
             ? await chrome.tabs.get(tabId)
-            : (
-                await chrome.tabs.query({ active: true, currentWindow: true })
-              )[0]
+            : capturedNewtabTab
+              ? await capturedNewtabTab
+              : (
+                  await chrome.tabs.query({
+                    active: true,
+                    currentWindow: true,
+                  })
+                )[0]
         const activeTabSelection = activeTab?.id
           ? (selectionMapRef.current[String(activeTab.id)] ?? null)
           : null
         const enabledMcpServers = enabledMcpServersRef.current
         const customMcpServers = enabledCustomServersRef.current
-        const request = requestToSend(messages)
         const action =
           request.shown && sentActionOf(sentActionsRef.current, request.shown)
         // Page awareness is fetched here, at send time, so the turn carries the
@@ -1580,8 +1590,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       files?: FileUIPart[]
       /** Set when held for a conversation still loading, not the shown one. */
       conversationId?: string
+      /** The active tab when a new-tab-page message was sent. */
+      activeTab?: Promise<chrome.tabs.Tab | undefined>
     }>
   >([])
+  /** The sending page's active tab, captured before a new-tab send is held. */
+  const newtabActiveTabsRef = useRef(
+    new Map<string, Promise<chrome.tabs.Tab | undefined>>(),
+  )
 
   // A send made before the remembered chat was known waits for that chat's
   // restore to settle: it goes into that chat once shown, or into the new chat
@@ -1621,7 +1637,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }, [])
 
   const dispatchMessage = useCallback(
-    (text: string, files?: FileUIPart[], action?: ChatAction) => {
+    (
+      text: string,
+      files?: FileUIPart[],
+      action?: ChatAction,
+      activeTab?: Promise<chrome.tabs.Tab | undefined>,
+    ) => {
       // Returns the turn's promise so a caller sending several can wait for
       // each before starting the next.
       return runLocalRequest(() => {
@@ -1630,14 +1651,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           promptText: text,
         })
         const id = crypto.randomUUID()
+        if (activeTab) newtabActiveTabsRef.current.set(id, activeTab)
         const next = new Map(sentActionsRef.current).set(id, { text, action })
         sentActionsRef.current = next
         setSentActions(next)
-        return baseSendMessage({
+        const sending = baseSendMessage({
           id,
           role: 'user',
           parts: [...(files ?? []), { type: 'text', text }],
         })
+        if (activeTab) {
+          void sending.finally(() => newtabActiveTabsRef.current.delete(id))
+        }
+        return sending
       }).catch((error) => logError(error))
     },
     [baseSendMessage, runLocalRequest, startExecutionTask],
@@ -1678,7 +1704,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     pendingMessagesRef.current = []
 
     void drainPendingSends(queued, (pending) =>
-      dispatchMessage(pending.text, pending.files, pending.action),
+      dispatchMessage(
+        pending.text,
+        pending.files,
+        pending.action,
+        pending.activeTab,
+      ),
     )
   }, [
     agentServerUrl,
@@ -1704,6 +1735,15 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     action?: ChatAction
     files?: FileUIPart[]
   }): boolean => {
+    // On the new tab page the sender is the active tab now, even if the user
+    // switches tabs while the message is held.
+    const activeTab =
+      optionsRef.current?.origin === 'newtab'
+        ? chrome.tabs
+            .query({ active: true, currentWindow: true })
+            .then(([tab]) => tab)
+            .catch(() => undefined)
+        : undefined
     // A message typed while the remembered or opened chat is still loading
     // stays for that chat; it is sent once that chat has loaded.
     const restoringId = restoringConversationIdRef.current
@@ -1711,12 +1751,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       pendingMessagesRef.current.push({
         ...params,
         conversationId: restoringId,
+        activeTab,
       })
       return true
     }
     const lookup = rememberedChatLookupRef.current
     if (lookup.pending) {
-      pendingMessagesRef.current.push(params)
+      pendingMessagesRef.current.push({ ...params, activeTab })
       return true
     }
     const decision = decideChatSend({
@@ -1736,11 +1777,11 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (decision === 'queue') {
       // Retained, not refused: it still reaches the model once the wait is
       // over, so the caller is right to clear the composer.
-      pendingMessagesRef.current.push(params)
+      pendingMessagesRef.current.push({ ...params, activeTab })
       return true
     }
 
-    dispatchMessage(params.text, params.files, params.action)
+    dispatchMessage(params.text, params.files, params.action, activeTab)
     return true
   }
 
