@@ -132,7 +132,7 @@ export function mediaInfoExpression(): string {
         tag: v.tagName.toLowerCase(),
         frameUrl: frameUrl || undefined,
         title: v.getAttribute('aria-label') || v.getAttribute('title') || '',
-        src: src.startsWith('data:') ? src.slice(0, 40) + '…' : src.slice(0, 500),
+        src,
         source,
         drm: Boolean(v.mediaKeys),
         duration: rooTime(v.duration),
