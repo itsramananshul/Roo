@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { PDFDict, PDFDocument, PDFName } from 'pdf-lib'
+import { PDFDict, PDFDocument, PDFName, PDFString } from 'pdf-lib'
 import { setDocumentReadScope } from '../documents/read-policy'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
 import {
@@ -151,6 +151,45 @@ describe('pdf_form', () => {
     const out = (result.structuredContent as { path: string }).path
     const doc = await PDFDocument.load(readFileSync(out))
     expect(doc.getForm().getFields()).toHaveLength(0)
+  })
+
+  it('flattens a form with an unsigned signature field that has no appearance', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    const name = form.createTextField('Name')
+    name.setText('Ada')
+    name.addToPage(page, { x: 50, y: 330, width: 200, height: 24 })
+    const widget = doc.context.obj({
+      Type: PDFName.of('Annot'),
+      Subtype: PDFName.of('Widget'),
+      FT: PDFName.of('Sig'),
+      T: PDFString.of('Signature'),
+      Rect: [50, 200, 250, 240],
+    })
+    const ref = doc.context.register(widget)
+    page.node.addAnnot(ref)
+    ;(
+      form as unknown as { acroForm: { addField(field: unknown): void } }
+    ).acroForm.addField(ref)
+    const sigPath = join(dir, 'sig.pdf')
+    writeFileSync(sigPath, await doc.save())
+
+    const result = await executeTool(
+      pdf_form,
+      {
+        action: 'fill',
+        path: sigPath,
+        values: { Name: 'Ada' },
+        flatten: true,
+        filename: 'sig-flat',
+      },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    const out = (result.structuredContent as { path: string }).path
+    const loaded = await PDFDocument.load(readFileSync(out))
+    expect(loaded.getForm().getFields()).toHaveLength(0)
   })
 
   it('reports every invalid value and writes nothing', async () => {

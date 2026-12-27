@@ -290,8 +290,32 @@ export async function fillPdfForm(
   // A hybrid XFA form would make viewers that prefer XFA ignore the values
   // just written to the AcroForm, so the XFA layer is dropped.
   if (form.hasXFA()) form.deleteXFA()
-  if (flatten) form.flatten()
+  if (flatten) {
+    giveMissingAppearancesEmptyStream(doc, form)
+    form.flatten()
+  }
   return { bytes: await doc.save(), filled }
+}
+
+/**
+ * pdf-lib's flatten() throws for a widget with no normal appearance stream,
+ * such as an unsigned signature field. Give those widgets an empty appearance
+ * so flattening skips over them instead of failing.
+ */
+function giveMissingAppearancesEmptyStream(
+  doc: PDFDocument,
+  form: ReturnType<PDFDocument['getForm']>,
+): void {
+  for (const field of form.getFields()) {
+    for (const widget of field.acroField.getWidgets()) {
+      if (widget.getAppearances()?.normal) continue
+      const { width, height } = widget.getRectangle()
+      const stream = doc.context.formXObject([], {
+        BBox: doc.context.obj([0, 0, Math.max(width, 1), Math.max(height, 1)]),
+      })
+      widget.setNormalAppearance(doc.context.register(stream))
+    }
+  }
 }
 
 const valueInput = z.union([z.string(), z.boolean(), z.array(z.string())])
