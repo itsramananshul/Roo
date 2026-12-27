@@ -95,7 +95,12 @@ async function searchPages(
 ): Promise<BrowsingPageHit[] | null> {
   // Without indexable words or unspaced-script pieces the store lists recent
   // pages, which suits the recall tool but would read as matches in a search box.
-  if (!buildFtsQuery(query) && cjkSubstrings(query).length === 0) return []
+  if (
+    !buildFtsQuery(query, { searchBox: true }) &&
+    cjkSubstrings(query).length === 0
+  ) {
+    return []
+  }
   try {
     return await store.search({
       query,
