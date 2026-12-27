@@ -8,10 +8,12 @@ import { Jimp } from 'jimp'
 import { startCallBudget } from '../call-budget'
 import type { ToolContext } from '../framework'
 import { gifResult } from './actions'
+import { pcmTimeline, setVideoSpeechTranscriber } from './audio'
 import type { VideoCall } from './call'
 import { recordClip } from './export'
 import type { MediaItem } from './media'
-import { captureMediaAudio, SPEECH_PCM } from './transcript'
+import { PCM_SAMPLE_RATE } from './page-scripts'
+import { captureMediaAudio, recognizeCaptured, SPEECH_PCM } from './transcript'
 
 const LENGTH = 1
 
@@ -419,4 +421,60 @@ describe('recording a stream that stops loading', () => {
       expectPutBack()
     },
   )
+})
+
+describe('a short quiet sentence in a long silent recording', () => {
+  afterEach(() => setVideoSpeechTranscriber(undefined))
+
+  it('is still sent to the speech engine', async () => {
+    let calls = 0
+    setVideoSpeechTranscriber(async () => {
+      calls++
+      return { text: 'quiet words', engine: 'test-engine' }
+    })
+    const pcm = new Int16Array(PCM_SAMPLE_RATE * 30)
+    for (let i = PCM_SAMPLE_RATE * 2; i < PCM_SAMPLE_RATE * 4; i++) {
+      pcm[i] = Math.round(Math.sin(i / 5) * 655)
+    }
+    const ctx: ToolContext = { session: {} as BrowserSession }
+    const result = await recognizeCaptured({
+      ctx,
+      captured: {
+        pcm,
+        timeline: pcmTimeline({
+          from: 0,
+          sampleRate: PCM_SAMPLE_RATE,
+          speed: 1,
+        }),
+        speed: 1,
+      },
+      budget: startCallBudget(ctx),
+    })
+    expect(calls).toBe(1)
+    expect(result.lines.map((line) => line.text)).toEqual(['quiet words'])
+  })
+
+  it('leaves a recording of silence alone', async () => {
+    let calls = 0
+    setVideoSpeechTranscriber(async () => {
+      calls++
+      return { text: 'never', engine: 'test-engine' }
+    })
+    const ctx: ToolContext = { session: {} as BrowserSession }
+    const result = await recognizeCaptured({
+      ctx,
+      captured: {
+        pcm: new Int16Array(PCM_SAMPLE_RATE * 30),
+        timeline: pcmTimeline({
+          from: 0,
+          sampleRate: PCM_SAMPLE_RATE,
+          speed: 1,
+        }),
+        speed: 1,
+      },
+      budget: startCallBudget(ctx),
+    })
+    expect(calls).toBe(0)
+    expect(result.lines).toEqual([])
+  })
 })

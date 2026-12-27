@@ -18,6 +18,7 @@ import {
 } from '../web-read/youtube'
 import {
   encodeWav,
+  loudestRms,
   pcmTimeline,
   SILENCE_RMS,
   segmentPcm,
@@ -882,7 +883,11 @@ export async function recognizeCaptured(input: {
       next = timeline(segment.start)
       break
     }
-    if (segment.rms < SILENCE_RMS) continue
+    if (
+      segment.rms < SILENCE_RMS &&
+      loudestRms(pcm, segment.start, segment.end, PCM_SAMPLE_RATE) < SILENCE_RMS
+    )
+      continue
     let result: Awaited<ReturnType<typeof transcriber>>
     try {
       result = await transcriber({
