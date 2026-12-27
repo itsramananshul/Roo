@@ -931,6 +931,35 @@ describe('extract tool', () => {
     expect(text).toContain('only the rendered rows were read')
   })
 
+  it('says how many tables were left out at the table limit', async () => {
+    const tables = Array.from(
+      { length: 60 },
+      (_, index) =>
+        `<table><tr><th>Name</th><th>Value</th></tr><tr><td>Item ${index + 1}</td><td>${index + 1}</td></tr></table>`,
+    ).join('')
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables', format: 'json', previewRows: 0 },
+      { session: fixtureSession(`<html><body>${tables}</body></html>`) },
+    )
+    expect(result.isError).toBeFalsy()
+    const structured = result.structuredContent as {
+      paths: string[]
+      datasets: unknown[]
+      omittedTables?: number
+    }
+    expect(structured.datasets).toHaveLength(50)
+    expect(structured.omittedTables).toBe(10)
+    const saved = JSON.parse(readFileSync(structured.paths[0], 'utf8'))
+    expect(saved).toHaveLength(50)
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('60')
+    expect(text).toContain('10')
+    expect(text).toContain('left out')
+  })
+
   it('keeps names the page chose inside the untrusted markers', async () => {
     const outsideMarkers = async (html: string, pageName: string) => {
       const result = await executeTool(
