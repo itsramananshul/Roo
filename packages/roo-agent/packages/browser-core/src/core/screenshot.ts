@@ -48,10 +48,21 @@ export interface ScreenshotAnnotation {
   box: ScreenshotAnnotationBox
 }
 
+export interface ScreenshotAnnotationSkip {
+  ref: string
+  number: number
+  role: string
+  name?: string
+  /** Why no box could be placed for it, e.g. it is in another site's frame. */
+  reason: string
+}
+
 export interface ScreenshotCaptureResult {
   data: string
   mimeType: string
   annotations: ScreenshotAnnotation[]
+  /** Visible elements that could not be numbered, with the reason. */
+  skipped?: ScreenshotAnnotationSkip[]
   /** The size in CSS pixels of the page a full-page capture shows, if known. */
   page?: FullPageClip['page']
   /** Set when a full page was too long to capture at its normal size. */
@@ -124,6 +135,7 @@ async function captureAnnotatedScreenshot({
   const format = options.format ?? 'png'
   const fullPage = options.fullPage ?? false
   let annotations: RawAnnotation[] = []
+  let skipped: ScreenshotAnnotationSkip[] = []
   let scroll: { x: number; y: number } | undefined
   let overlayInjected = false
   const overlayToken = createOverlayToken()
@@ -136,15 +148,14 @@ async function captureAnnotatedScreenshot({
       : options.clip
         ? { x: 0, y: 0, width: options.clip.width, height: options.clip.height }
         : await readViewportRect(pageSession).catch(() => undefined)
-    annotations = clipAnnotations(
-      await collectAnnotations(
-        pageSession,
-        observer,
-        objectGroup,
-        objectSessions,
-      ),
-      captureArea,
+    const collected = await collectAnnotations(
+      pageSession,
+      observer,
+      objectGroup,
+      objectSessions,
     )
+    annotations = clipAnnotations(collected.annotations, captureArea)
+    skipped = collected.skipped
     if (annotations.length > 0) {
       scroll = fullPage
         ? await readScrollOffsets(pageSession).catch(() => undefined)
@@ -177,6 +188,7 @@ async function captureAnnotatedScreenshot({
         scroll,
         fullPage ? whole?.cssScale : options.clip && pictureScale(options.clip),
       ),
+      ...(skipped.length > 0 && { skipped }),
       ...(whole && { page: whole.page }),
       ...(whole?.shrunk && { shrunk: whole.shrunk }),
     }
@@ -188,17 +200,22 @@ async function captureAnnotatedScreenshot({
   }
 }
 
+interface CollectedAnnotations {
+  annotations: RawAnnotation[]
+  skipped: ScreenshotAnnotationSkip[]
+}
+
 async function collectAnnotations(
   pageSession: ProtocolApi,
   observer: Observer,
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
-): Promise<RawAnnotation[]> {
+): Promise<CollectedAnnotations> {
   const snapshot = await observer.snapshot()
   const entries = [...snapshot.refs.byRef.values()].sort(
     (left, right) => annotationNumber(left.ref) - annotationNumber(right.ref),
   )
-  const annotations = await Promise.all(
+  const collected = await Promise.all(
     entries.map((entry) =>
       collectAnnotation(
         pageSession,
@@ -209,7 +226,12 @@ async function collectAnnotations(
       ),
     ),
   )
-  return annotations.filter((item): item is RawAnnotation => item !== undefined)
+  return {
+    annotations: collected.flatMap((item) =>
+      item.annotation ? [item.annotation] : [],
+    ),
+    skipped: collected.flatMap((item) => (item.skipped ? [item.skipped] : [])),
+  }
 }
 
 async function collectAnnotation(
@@ -218,7 +240,10 @@ async function collectAnnotation(
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
   entry: RefEntry,
-): Promise<RawAnnotation | undefined> {
+): Promise<{
+  annotation?: RawAnnotation
+  skipped?: ScreenshotAnnotationSkip
+}> {
   try {
     const resolved = await observer.resolveRef(entry.ref)
     const localRect = await readElementRect(
@@ -227,29 +252,51 @@ async function collectAnnotation(
       objectGroup,
       objectSessions,
     )
-    if (!localRect) return undefined
+    if (!localRect) return {}
 
-    const rect =
-      entry.frameId === undefined
-        ? localRect
-        : await projectFrameRect(
-            pageSession,
-            objectGroup,
-            objectSessions,
-            entry.frameId,
-            localRect,
-          )
-    if (!rect) return undefined
+    let rect: Rect | undefined = localRect
+    if (entry.frameId !== undefined) {
+      rect = await projectFrameRect(
+        pageSession,
+        objectGroup,
+        objectSessions,
+        entry.frameId,
+        localRect,
+      )
+      if (!rect) {
+        const depth = await frameDepth(pageSession, entry.frameId).catch(
+          () => undefined,
+        )
+        const reason =
+          depth === undefined
+            ? 'inside a cross-site frame'
+            : depth !== 1
+              ? 'inside a nested frame'
+              : 'its frame could not be placed'
+        return {
+          skipped: {
+            ref: entry.ref,
+            number: annotationNumber(entry.ref),
+            role: entry.role,
+            ...(entry.name && { name: entry.name }),
+            reason,
+          },
+        }
+      }
+    }
+    if (!rect) return {}
 
     return {
-      ref: entry.ref,
-      number: annotationNumber(entry.ref),
-      role: entry.role,
-      ...(entry.name && { name: entry.name }),
-      rect,
+      annotation: {
+        ref: entry.ref,
+        number: annotationNumber(entry.ref),
+        role: entry.role,
+        ...(entry.name && { name: entry.name }),
+        rect,
+      },
     }
   } catch {
-    return undefined
+    return {}
   }
 }
 

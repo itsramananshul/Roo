@@ -137,6 +137,44 @@ describe('screenshot_marks', () => {
   })
 })
 
+describe('screenshot_marks skipped frames', () => {
+  it('names visible elements that could not be numbered', async () => {
+    const { session: base } = fakeBrowser()
+    const session = {
+      ...base,
+      screenshot: async () => ({
+        data: Buffer.from('jpeg').toString('base64'),
+        mimeType: 'image/jpeg',
+        annotations: ANNOTATIONS,
+        skipped: [
+          {
+            ref: 'e9',
+            number: 9,
+            role: 'button',
+            name: 'Buy',
+            reason: 'inside a cross-site frame',
+          },
+        ],
+      }),
+    } as unknown as BrowserSession
+    const result = await executeTool(screenshot_marks, { page: 1 }, { session })
+    const text = textOf(result)
+    expect(text).toContain('Not numbered')
+    expect(text).toContain('e9')
+    expect(text).toContain('inside a cross-site frame')
+    expect(result.structuredContent).toMatchObject({
+      skipped: [
+        {
+          ref: 'e9',
+          role: 'button',
+          name: 'Buy',
+          reason: 'inside a cross-site frame',
+        },
+      ],
+    })
+  })
+})
+
 describe('act with marks', () => {
   it('resolves mark to the element ref for ref kinds', async () => {
     const { session, calls } = fakeBrowser()

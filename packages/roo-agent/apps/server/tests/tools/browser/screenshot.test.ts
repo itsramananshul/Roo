@@ -352,6 +352,85 @@ describe('captureScreenshotWithAnnotations', () => {
     ])
   })
 
+  it('names elements in cross-site and nested frames that it cannot place', async () => {
+    const harness = createHarness()
+    const entries = [
+      {
+        ref: 'e1',
+        backendNodeId: 1,
+        role: 'button',
+        name: 'Top',
+        frameId: undefined,
+      },
+      {
+        ref: 'e2',
+        backendNodeId: 2,
+        role: 'button',
+        name: 'Nested',
+        frameId: 'grandchild',
+      },
+      {
+        ref: 'e3',
+        backendNodeId: 3,
+        role: 'link',
+        name: 'Other site',
+        frameId: 'cross-site',
+      },
+    ]
+    const pageSession = {
+      ...harness.pageSession,
+      DOM: {
+        ...harness.pageSession.DOM,
+        getFrameOwner: async () => ({ backendNodeId: 9 }),
+      },
+      Page: {
+        ...harness.pageSession.Page,
+        getFrameTree: async () => ({
+          frameTree: {
+            frame: { id: 'main' },
+            childFrames: [
+              {
+                frame: { id: 'child' },
+                childFrames: [{ frame: { id: 'grandchild' } }],
+              },
+            ],
+          },
+        }),
+      },
+    }
+    const result = await captureScreenshotWithAnnotations({
+      pageSession: pageSession as never,
+      observer: {
+        snapshot: async () => ({
+          refs: { byRef: new Map(entries.map((entry) => [entry.ref, entry])) },
+        }),
+        resolveRef: async (ref: string) => ({
+          session: pageSession,
+          backendNodeId: entries.find((entry) => entry.ref === ref)
+            ?.backendNodeId,
+        }),
+      } as never,
+      options: { format: 'png', fullPage: false, annotate: true },
+    })
+    expect(result.annotations.map((item) => item.ref)).toEqual(['e1'])
+    expect(result.skipped).toEqual([
+      {
+        ref: 'e2',
+        number: 2,
+        role: 'button',
+        name: 'Nested',
+        reason: 'inside a nested frame',
+      },
+      {
+        ref: 'e3',
+        number: 3,
+        role: 'link',
+        name: 'Other site',
+        reason: 'inside a cross-site frame',
+      },
+    ])
+  })
+
   it('scales viewport annotation metadata for clipped screenshots', async () => {
     const harness = createHarness()
     const clip = { x: 0, y: 0, width: 800, height: 600, scale: 0.5 }

@@ -125,6 +125,15 @@ export const screenshot_marks = defineTool({
       content: bytes,
     })
     const scaleNote = await fileScaleNote(ctx.session, args.page)
+    const skipped = capture.skipped ?? []
+    const skippedNote = skipped.length
+      ? `\nNot numbered (${skipped.length} visible element(s) that numbered screenshots cannot place): ${skipped
+          .map(
+            (item) =>
+              `${item.ref} (${item.role}${item.name ? ` "${item.name}"` : ''}, ${item.reason})`,
+          )
+          .join('; ')}`
+      : ''
     const summary =
       marks.length === 0
         ? 'No visible interactive elements were found in the viewport. Scroll, or use snapshot.'
@@ -137,10 +146,15 @@ export const screenshot_marks = defineTool({
         { type: 'image', data: capture.data, mimeType: capture.mimeType },
         {
           type: 'text',
-          text: `${summary}\nImage saved to: ${path}${scaleNote}`,
+          text: `${summary}${skippedNote}\nImage saved to: ${path}${scaleNote}`,
         },
       ],
-      structuredContent: { page: args.page, path, marks },
+      structuredContent: {
+        page: args.page,
+        path,
+        marks,
+        ...(skipped.length > 0 && { skipped }),
+      },
     }
   },
 })
