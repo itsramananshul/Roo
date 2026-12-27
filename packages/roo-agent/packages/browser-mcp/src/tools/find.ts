@@ -165,9 +165,10 @@ export const find = defineTool({
     }
     const text = results
       .map((result, index) => {
-        const where = result.box
-          ? ` at (${result.box.x},${result.box.y} ${result.box.width}x${result.box.height}${result.box.inViewport ? '' : ', offscreen'})`
-          : ''
+        const where =
+          result.box && !result.box.frameRelative
+            ? ` at (${result.box.x},${result.box.y} ${result.box.width}x${result.box.height}${result.box.inViewport ? '' : ', offscreen'})`
+            : ''
         const states = result.states ? ` [${result.states.join(', ')}]` : ''
         const hint = result.hint ? ` [hint=${JSON.stringify(result.hint)}]` : ''
         return `${index + 1}. ${result.ref} ${result.role} ${JSON.stringify(result.name)}${states}${hint} score=${result.score}${where} -> act ${JSON.stringify(result.suggested.args)}`
@@ -377,7 +378,11 @@ async function locate(
     const quads = await session.DOM.getContentQuads({ backendNodeId })
     const quad = quads.quads?.[0] as unknown as number[] | undefined
     if (!quad || quad.length < 8) return undefined
-    return boxFromQuad(quad, viewport, session !== pageSession)
+    return boxFromQuad(
+      quad,
+      session === pageSession ? viewport : undefined,
+      session !== pageSession,
+    )
   } catch {
     return undefined
   }
