@@ -43,7 +43,6 @@ export interface ExecutionTaskRecord {
   startedAt: string
   completedAt?: string
   status: ExecutionTaskStatus
-  responseText?: string
   responsePreview?: string
   actionCount: number
   approvalCount: number
