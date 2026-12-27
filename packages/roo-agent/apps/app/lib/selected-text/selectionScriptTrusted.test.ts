@@ -19,6 +19,8 @@ const before = { window: scope.window, document: scope.document }
 scope.window = {
   getSelection: () => ({ toString: () => marked }),
   location: { href: 'https://a.example/' },
+  addEventListener: (type: string, listener: (event: unknown) => void) =>
+    listeners.set(`window:${type}`, listener),
 }
 scope.document = {
   title: 'A',
@@ -59,4 +61,11 @@ it('clears the previous page selection and takes only text the user marks', asyn
   marked = ''
   mouseUp(false)
   expect(sent).toHaveLength(2)
+
+  listeners.get('window:pageshow')?.({ persisted: true })
+  expect(sent).toHaveLength(3)
+  expect(sent[2]).toBeNull()
+  listeners.get('window:popstate')?.({})
+  expect(sent).toHaveLength(4)
+  expect(sent[3]).toBeNull()
 })

@@ -61,9 +61,14 @@ export default defineContentScript({
   runAt: 'document_idle',
   main() {
     // Text marked on the page before belongs to that page, not this one.
-    sendRuntimeMessage(RuntimeMessageType.selectedText, null).catch(
-      () => undefined,
-    )
+    const clearPreviousSelection = () => {
+      sendRuntimeMessage(RuntimeMessageType.selectedText, null).catch(
+        () => undefined,
+      )
+    }
+    clearPreviousSelection()
+    window.addEventListener('pageshow', clearPreviousSelection)
+    window.addEventListener('popstate', clearPreviousSelection)
 
     onRuntimeMessage(RuntimeMessageType.getPageContext, () =>
       readPageSnapshot(),
