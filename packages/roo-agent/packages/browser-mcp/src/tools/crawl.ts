@@ -797,6 +797,8 @@ class CrawlRunner {
       throw new Error('The link is a file download, not a page')
     if (state?.failed)
       throw new Error(`The page could not be reached (${state.failed})`)
+    if (state?.awaitingResponse)
+      throw new Error('The page did not finish loading in time')
     return await this.readStatus(worker, url)
   }
 
@@ -1257,8 +1259,8 @@ class CrawlRunner {
       const step = this.expansionStep(pagination, scrolledOnce)
       if (step === 'stop') break
       if (
-        !replaying &&
-        (this.pagesThisCall >= this.args.maxPages || this.windingDown())
+        (!replaying && this.pagesThisCall >= this.args.maxPages) ||
+        this.windingDown()
       ) {
         return { rows, complete: false, pagination }
       }
