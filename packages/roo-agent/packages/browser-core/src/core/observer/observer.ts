@@ -137,6 +137,11 @@ export class Observer {
     return target.frameSession ? target.session : undefined
   }
 
+  /** Frame ids of this page's frames that run in their own process. */
+  ownFrameIds(): FrameId[] {
+    return this.frames.ownFrameIds(this.pageId)
+  }
+
   private async capture(): Promise<CaptureResult> {
     const pageSession = await this.pages.getSession(this.pageId)
     for (let attempt = 0; attempt < MAX_STABLE_CAPTURE_ATTEMPTS; attempt++) {

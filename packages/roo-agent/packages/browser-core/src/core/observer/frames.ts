@@ -48,6 +48,11 @@ export class FrameRegistry {
   private readonly pageSessions = new Map<number, SessionId>()
   /** Frames that share a session of another process, e.g. same-site frames inside a cross-site frame. */
   private readonly frameOwners = new Map<FrameId, SessionId>()
+  /** Which page each page or frame session belongs to. */
+  private readonly pageOfSession = new Map<SessionId, number>()
+  /** Cross-site frame sessions of each page, by frame id. */
+  private readonly ownFramesByPage = new Map<number, Set<FrameId>>()
+  private readonly frameBySession = new Map<SessionId, FrameId>()
   /** Script that frames below a session run before their own; see runFirstInFrames. */
   private readonly firstScripts = new Map<SessionId, string>()
 
@@ -73,6 +78,7 @@ export class FrameRegistry {
     sessionId: SessionId,
   ): Promise<void> {
     this.pageSessions.set(pageId, sessionId)
+    this.pageOfSession.set(sessionId, pageId)
     await pageSession.Target.setAutoAttach({
       autoAttach: true,
       waitForDebuggerOnStart: false,
@@ -155,6 +161,11 @@ export class FrameRegistry {
     }
   }
 
+  /** Frame ids of the page's frames that run in their own process. */
+  ownFrameIds(pageId: number): FrameId[] {
+    return [...(this.ownFramesByPage.get(pageId) ?? [])]
+  }
+
   /**
    * The target whose document `frameId` is part of, for a frame that is not a
    * target itself: the page, or the cross-origin iframe around it. Only looks
@@ -195,7 +206,19 @@ export class FrameRegistry {
       }
       return
     }
-    this.oopifSessions.set(params.targetInfo.targetId, params.sessionId)
+    const frameId = params.targetInfo.targetId
+    this.oopifSessions.set(frameId, params.sessionId)
+    this.frameBySession.set(params.sessionId, frameId)
+    const pageId = parent ? this.pageOfSession.get(parent) : undefined
+    if (pageId !== undefined) {
+      this.pageOfSession.set(params.sessionId, pageId)
+      let frames = this.ownFramesByPage.get(pageId)
+      if (!frames) {
+        frames = new Set()
+        this.ownFramesByPage.set(pageId, frames)
+      }
+      frames.add(frameId)
+    }
     const source = parent && this.firstScripts.get(parent)
     if (source) {
       // Sent in this order without waiting for replies: a held frame may
@@ -220,6 +243,17 @@ export class FrameRegistry {
 
   private onDetached(params: DetachedParams): void {
     this.firstScripts.delete(params.sessionId)
+    const pageId = this.pageOfSession.get(params.sessionId)
+    this.pageOfSession.delete(params.sessionId)
+    const frameId = this.frameBySession.get(params.sessionId)
+    this.frameBySession.delete(params.sessionId)
+    if (pageId !== undefined && frameId !== undefined) {
+      const frames = this.ownFramesByPage.get(pageId)
+      if (frames) {
+        frames.delete(frameId)
+        if (frames.size === 0) this.ownFramesByPage.delete(pageId)
+      }
+    }
     for (const [frameId, sessionId] of this.oopifSessions) {
       if (sessionId === params.sessionId) this.oopifSessions.delete(frameId)
     }
