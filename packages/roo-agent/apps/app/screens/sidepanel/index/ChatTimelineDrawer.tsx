@@ -111,7 +111,7 @@ const TimelineBody: FC<{ onReplayed: () => void }> = ({ onReplayed }) => {
     queryFn: () => readConversationExecutionSteps(conversationId),
     refetchInterval: isRunning ? LIVE_REFRESH_MS : false,
   })
-  const turns = buildRunTimeline(messages, stored ?? [], steps ?? [])
+  const turns = buildRunTimeline(messages, stored ?? [], steps ?? [], isRunning)
   const toolCount = turns.reduce((sum, turn) => sum + turn.entries.length, 0)
 
   if (toolCount === 0) {

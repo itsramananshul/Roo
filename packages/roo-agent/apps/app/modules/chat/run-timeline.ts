@@ -111,7 +111,11 @@ function toolNameOf(part: ToolLikePart): string {
     : part.type.slice('tool-'.length)
 }
 
-function statusOf(state: string, errorText?: string): TimelineStatus {
+function statusOf(
+  state: string,
+  errorText: string | undefined,
+  isRunning: boolean,
+): TimelineStatus {
   switch (state) {
     case 'output-available':
       return 'done'
@@ -123,7 +127,7 @@ function statusOf(state: string, errorText?: string): TimelineStatus {
     case 'approval-requested':
       return 'awaiting-approval'
     default:
-      return 'running'
+      return isRunning ? 'running' : 'stopped'
   }
 }
 
@@ -131,11 +135,12 @@ function outcomeOf(
   tool: ToolLikePart,
   output: unknown,
   step: ExecutionStepRecord | undefined,
+  isRunning: boolean,
 ): Pick<TimelineEntry, 'status' | 'errorText'> {
   const failure = failedOutputText(tool.state, output)
   if (failure) return { status: 'error', errorText: failure }
   return {
-    status: statusOf(tool.state, tool.errorText),
+    status: statusOf(tool.state, tool.errorText, isRunning),
     errorText: tool.errorText ?? step?.errorText,
   }
 }
@@ -329,11 +334,14 @@ function durationOf(step: ExecutionStepRecord | undefined): number | undefined {
  * @param storedMessages the server's copy, used only for images the live copy
  *   has stripped
  * @param steps tracker records, used only for start time and duration
+ * @param isRunning whether the chat is still streaming; unfinished calls of a
+ *   settled chat are shown as stopped, not running
  */
 export function buildRunTimeline(
   messages: readonly UIMessage[],
   storedMessages: readonly UIMessage[] = [],
   steps: readonly ExecutionStepRecord[] = [],
+  isRunning = false,
 ): TimelineTurn[] {
   const storedImages = new Map<string, TimelineImage[]>()
   for (const message of storedMessages) {
@@ -388,7 +396,7 @@ export function buildRunTimeline(
         toolCallId: tool.toolCallId,
         toolName,
         argsSummary: summarizeToolArgs(call.input),
-        ...outcomeOf(tool, output, step),
+        ...outcomeOf(tool, output, step, isRunning),
         startedAt: step?.startedAt,
         durationMs: durationOf(step),
         images:
