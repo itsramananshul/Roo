@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -13,7 +14,7 @@ import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Cause } from '@roo/browser-core/core/tab-journal'
-import { leftDownloadsTiming } from './capture-notes'
+import { leftDownloadsTiming, noteCaptured } from './capture-notes'
 import { download } from './download'
 import { downloads } from './downloads'
 import { downloadsOf, downloadTiming } from './downloads-tracker'
@@ -55,6 +56,7 @@ afterEach(() => {
 function setup(onClick: () => void = () => {}) {
   const handlers = new Map<string, Handler>()
   const causes = new Map<string, Cause>()
+  const saved = new Set<string>()
   let folder = hisFolder
   let behavior = 'default'
   const session = {
@@ -93,7 +95,11 @@ function setup(onClick: () => void = () => {}) {
       suggestedFilename: name,
     })
     const savedName = behavior === 'allowAndName' ? guid : name
-    const filePath = join(folder, savedName)
+    const free = join(folder, savedName)
+    const filePath = saved.has(free)
+      ? free.replace(/\.(\w+)$/, ' (1).$1')
+      : free
+    saved.add(filePath)
     return Object.assign(
       () => {
         writeFileSync(filePath, name)
@@ -214,6 +220,66 @@ describe('while `download` waits for its file', () => {
     expect(readFileSync(join(hisFolder, 'his.pdf'), 'utf8')).toBe('his')
     expect(notes()).toEqual([])
     void finish
+  })
+})
+
+/** As if the server that wrote the notes had ended. */
+function abandonNotes() {
+  const gone = Bun.spawnSync(['true']).pid
+  for (const name of notes()) {
+    const file = join(dir, 'tool-output', name)
+    const note = JSON.parse(readFileSync(file, 'utf8'))
+    writeFileSync(file, JSON.stringify({ ...note, pid: gone }))
+  }
+}
+
+describe('two files of one name in the same wait', () => {
+  it('never gives the own file away for his', async () => {
+    const t = setup(() => {
+      t.begin('same.pdf', BY_AGENT, 'guid-own')()
+      t.begin('same.pdf', { by: 'user' }, 'guid-his')
+    })
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session: t.session, caller },
+    )
+    abandonNotes()
+    await setup().tracker.returnLeftDownloads()
+    expect(readdirSync(hisFolder)).toEqual([])
+    expect(lstatSync(pathOf(result)).isFile()).toBe(true)
+  })
+
+  it('finds his file later under the name it was saved with', async () => {
+    const t = setup(() => {
+      t.begin('same.pdf', BY_AGENT, 'guid-own')()
+      t.begin('same.pdf', { by: 'user' }, 'guid-his')()
+    })
+    // His folder cannot be reached just now.
+    const blocked = join(dir, 'blocked')
+    writeFileSync(blocked, '')
+    t.tracker.folderOfUser = async () => join(blocked, 'folder')
+    await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session: t.session, caller },
+    )
+    await t.tracker.waitForFinish('guid-his')
+    abandonNotes()
+    await setup().tracker.returnLeftDownloads()
+    expect(readdirSync(hisFolder)).toEqual(['same (1).pdf'])
+    expect(notes()).toEqual([])
+  })
+})
+
+describe('the note of a download', () => {
+  it('stays inside the private folder whatever name a site suggests', async () => {
+    noteCaptured(join(dir, 'tool-output', 'private'), 'guid', '../../his.pdf')
+    const [name] = notes()
+    const note = JSON.parse(
+      readFileSync(join(dir, 'tool-output', name), 'utf8'),
+    )
+    expect(note.path).toBe(join(dir, 'tool-output', 'private', 'his.pdf'))
   })
 })
 

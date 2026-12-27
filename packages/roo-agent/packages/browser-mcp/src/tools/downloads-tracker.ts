@@ -263,8 +263,16 @@ export class DownloadTracker {
   private noteCapture(record: DownloadRecord): void {
     if (!this.capturing) return
     const { folder, isMine } = this.capturing
+    const name = record.suggestedFilename.toLowerCase()
+    const isTaken = [...this.records.values()].some(
+      (other) =>
+        other.captureFolder === folder &&
+        other.suggestedFilename.toLowerCase() === name,
+    )
     record.captureFolder = folder
-    noteCaptured(folder, record.guid, record.suggestedFilename)
+    // The browser saves a second file of that name under another one, known
+    // only at the end; a note now would lead to the first file.
+    if (!isTaken) noteCaptured(folder, record.guid, record.suggestedFilename)
     record.captured = isMine(record).catch(() => false)
     void record.captured.then((mine) => {
       if (mine) this.forgetCapture(record)
@@ -342,6 +350,10 @@ export class DownloadTracker {
     if (mine === inCapture) {
       this.forgetCapture(record)
       return filePath
+    }
+    if (!mine && record.captureFolder) {
+      // Now the name it really has is known.
+      noteCaptured(record.captureFolder, record.guid, filePath)
     }
     try {
       const path =
