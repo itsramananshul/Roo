@@ -242,7 +242,12 @@ async function elementSpec(
   const quad = quads.quads?.[0] as unknown as number[] | undefined
   if (!quad) return undefined
   const { x, y, width, height } = boxFromQuad(quad, undefined)
-  return { arg: null, x, y, width, height, label }
+  // Quads are viewport-relative; plain specs are anchored in document space.
+  const scroll = await readScrollOffsets(pageSession).catch(() => ({
+    x: 0,
+    y: 0,
+  }))
+  return { arg: null, x: x + scroll.x, y: y + scroll.y, width, height, label }
 }
 
 /** Whether the element still has a box on the page, rather than being hidden. */

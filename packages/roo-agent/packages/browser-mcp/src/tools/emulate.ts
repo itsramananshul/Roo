@@ -750,6 +750,7 @@ async function clearOverride(
       if (overrides.userAgentSource === 'device') {
         delete overrides.userAgent
         delete overrides.userAgentSource
+        delete overrides.device
         await applyUserAgent(session, overrides, realUserAgent)
       }
       break
