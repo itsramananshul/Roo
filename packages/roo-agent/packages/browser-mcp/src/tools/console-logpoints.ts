@@ -41,13 +41,17 @@ interface LogpointState {
 }
 
 function logpointState(monitor: PageMonitor): LogpointState {
-  return monitorState(monitor, 'logpoints', () => ({
-    logpoints: [],
-    scripts: new Map(),
-    nextId: 1,
-    enabled: false,
-    listening: false,
-  }))
+  return monitorState(monitor, 'logpoints', () => {
+    const state: LogpointState = {
+      logpoints: [],
+      scripts: new Map(),
+      nextId: 1,
+      enabled: false,
+      listening: false,
+    }
+    monitor.keepWhile(() => state.logpoints.length > 0)
+    return state
+  })
 }
 
 /** The breakpoint condition: log with a tag, never pause. */

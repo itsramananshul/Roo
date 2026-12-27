@@ -189,7 +189,11 @@ export function createNetworkCapture(): NetworkCapture {
 }
 
 export function networkCaptureFor(monitor: PageMonitor): NetworkCapture {
-  return monitorState(monitor, 'network', createNetworkCapture)
+  return monitorState(monitor, 'network', () => {
+    const capture = createNetworkCapture()
+    monitor.keepWhile(() => capture.active)
+    return capture
+  })
 }
 
 const NETWORK_EVENTS = [

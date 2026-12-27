@@ -46,6 +46,7 @@ export class PageMonitor {
   private readonly listeners = new Map<string, Set<EventHandler>>()
   private readonly unsubscribes: (() => void)[] = []
   private readonly enabled = new Set<string>()
+  private readonly activeChecks: (() => boolean)[] = []
   closed = false
 
   constructor(
@@ -87,11 +88,21 @@ export class PageMonitor {
     this.enabled.delete(key)
   }
 
+  /** Keeps this monitor from being dropped for capacity while `check()` is true. */
+  keepWhile(check: () => boolean): void {
+    this.activeChecks.push(check)
+  }
+
+  hasActiveWork(): boolean {
+    return this.activeChecks.some((check) => check())
+  }
+
   dispose(): void {
     this.closed = true
     for (const unsubscribe of this.unsubscribes) unsubscribe()
     this.unsubscribes.length = 0
     this.listeners.clear()
+    this.activeChecks.length = 0
   }
 }
 
@@ -148,6 +159,7 @@ export async function getPageMonitor(
     // Refresh LRU order.
     registry.monitors.delete(targetId)
     registry.monitors.set(targetId, existing)
+    await evictOverflow(browser, registry, targetId)
     return existing
   }
   if (existing) {
@@ -165,7 +177,7 @@ export async function getPageMonitor(
     })
     const monitor = new PageMonitor(connection, targetId, sessionId, epoch)
     registry.monitors.set(targetId, monitor)
-    await evictOverflow(browser, registry)
+    await evictOverflow(browser, registry, targetId)
     return monitor
   })()
   registry.pending.set(targetId, creation)
@@ -179,18 +191,48 @@ export async function getPageMonitor(
 async function evictOverflow(
   browser: BrowserSession,
   registry: MonitorRegistry,
+  keepTarget: string,
 ): Promise<void> {
   while (registry.monitors.size > MONITOR_LIMITS.MONITORED_PAGES) {
-    const [oldestTarget, oldest] = registry.monitors.entries().next().value as [
-      string,
-      PageMonitor,
-    ]
+    const victim = [...registry.monitors.entries()].find(
+      ([targetId, monitor]) =>
+        targetId !== keepTarget && !monitor.hasActiveWork(),
+    )
+    if (!victim) return
+    const [oldestTarget, oldest] = victim
     registry.monitors.delete(oldestTarget)
     oldest.dispose()
     await browser.protocol.Target.detachFromTarget({
       sessionId: oldest.sessionId,
     }).catch(() => {})
   }
+}
+
+/** The existing monitor for a page, if any, without attaching a new one. */
+export async function existingPageMonitor(
+  browser: BrowserSession,
+  pageId: number,
+): Promise<PageMonitor | undefined> {
+  const registry = registries.get(browser.protocol as object)
+  if (!registry) return undefined
+  const { targetId } = await browser.pages.getSession(pageId)
+  const monitor = registry.monitors.get(targetId)
+  return monitor && !monitor.closed ? monitor : undefined
+}
+
+/** All live monitors of this connection, oldest first. */
+export function livePageMonitors(browser: BrowserSession): PageMonitor[] {
+  const registry = registries.get(browser.protocol as object)
+  if (!registry) return []
+  return [...registry.monitors.values()].filter((monitor) => !monitor.closed)
+}
+
+/** State attached to a monitor, without creating it. */
+export function peekMonitorState<T>(
+  monitor: PageMonitor,
+  key: string,
+): T | undefined {
+  return extensions.get(monitor)?.get(key) as T | undefined
 }
 
 /** Attaches named state to a monitor, created on first access. */

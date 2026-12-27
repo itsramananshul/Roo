@@ -69,12 +69,16 @@ interface RouteState {
 }
 
 function routeState(monitor: PageMonitor): RouteState {
-  return monitorState(monitor, 'routes', () => ({
-    routes: [],
-    nextId: 1,
-    listening: false,
-    fetchEnabled: false,
-  }))
+  return monitorState(monitor, 'routes', () => {
+    const state: RouteState = {
+      routes: [],
+      nextId: 1,
+      listening: false,
+      fetchEnabled: false,
+    }
+    monitor.keepWhile(() => state.routes.length > 0)
+    return state
+  })
 }
 
 /** Glob with `*` (any run) and `?` (one char), the syntax Fetch patterns use. */

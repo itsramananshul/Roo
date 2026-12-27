@@ -36,12 +36,16 @@ function toolKey(frameId: string, name: string): string {
 }
 
 function stateFor(monitor: PageMonitor): WebMcpState {
-  return monitorState(monitor, 'webmcp', () => ({
-    tools: new Map(),
-    pending: new Map(),
-    early: new Map(),
-    listening: false,
-  }))
+  return monitorState(monitor, 'webmcp', () => {
+    const state: WebMcpState = {
+      tools: new Map(),
+      pending: new Map(),
+      early: new Map(),
+      listening: false,
+    }
+    monitor.keepWhile(() => state.pending.size > 0)
+    return state
+  })
 }
 
 /** Enables WebMCP on the monitor session; returns a reason when unavailable. */
