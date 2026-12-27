@@ -1,4 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import type { FrameId } from '../connection'
+
+const WORLD = 'rooCursorScan'
 
 // Finds elements that behave as interactive but carry no ARIA role (cursor:pointer divs, onclick
 // handlers, tabindex, contenteditable) — the SPA pattern the accessibility tree misses. Tags each
@@ -46,13 +49,31 @@ interface ScanHit {
 /** backendNodeId → reasons for cursor-interactive elements in this frame. Best-effort. */
 export async function findCursorHits(
   session: ProtocolApi,
+  frameId?: FrameId,
 ): Promise<Map<number, string[]>> {
   const hits = new Map<number, string[]>()
+
+  // Runtime.evaluate runs in the session's top document; a frame that shares
+  // its session needs a world of its own document.
+  let contextId: number | undefined
+  try {
+    if (frameId !== undefined) {
+      const world = await session.Page.createIsolatedWorld({
+        frameId,
+        worldName: WORLD,
+      })
+      contextId = world.executionContextId
+    }
+  } catch {
+    return hits
+  }
+  const inContext = contextId === undefined ? {} : { contextId }
 
   let found: ScanHit[] | undefined
   try {
     const result = await session.Runtime.evaluate({
       expression: CURSOR_SCAN_JS,
+      ...inContext,
       returnByValue: true,
     })
     found = result.result?.value as ScanHit[] | undefined
@@ -65,6 +86,7 @@ export async function findCursorHits(
     try {
       const query = await session.Runtime.evaluate({
         expression: `document.querySelector('[data-__bcid="${hit.marker}"]')`,
+        ...inContext,
         returnByValue: false,
       })
       const objectId = query.result?.objectId
@@ -80,6 +102,7 @@ export async function findCursorHits(
   await session.Runtime.evaluate({
     expression:
       "document.querySelectorAll('[data-__bcid]').forEach(function(e){e.removeAttribute('data-__bcid')})",
+    ...inContext,
     returnByValue: true,
   }).catch(() => {})
 

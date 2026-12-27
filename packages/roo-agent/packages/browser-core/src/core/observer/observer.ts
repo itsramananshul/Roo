@@ -185,7 +185,7 @@ export class Observer {
       ? await this.readFrameDocuments(session).catch(() => new Map())
       : frameDocuments
     const nodes = await fetchAxTree(session, axParams)
-    const cursorHits = await findCursorHits(session).catch(
+    const cursorHits = await findCursorHits(session, frameId).catch(
       () => new Map<number, string[]>(),
     )
     const documentId = await this.stableDocumentIdForFrame(
