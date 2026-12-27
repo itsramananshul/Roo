@@ -73,6 +73,11 @@ describe('credential guard', () => {
     expect(redactSecrets('https://x.com/r?token=[redacted]&id=1')).toBe(
       'https://x.com/r?token=[redacted]&id=1',
     )
+    expect(detectSecret('password: [redacted]hunter2')).toBe('password')
+    expect(redactSecrets('password: [redacted]hunter2')).toBe(
+      'password: [redacted]',
+    )
+    expect(detectSecret('token=[redacted]abc123')).toBe('password')
   })
 
   test('a number that fails the Luhn check is not a card', () => {

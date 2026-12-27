@@ -227,15 +227,14 @@ export function createPlaybookSaveTool(
           `Not saved: the playbook contains what looks like ${describeSecret(secret)}. Replace it with [ask the user] and save again.`,
         )
       }
+      const suppliedDomain = normalizeDomain(args.domain)
       const activeDomain =
         args.kind === 'site'
           ? displayHost(scope.getBrowserContext()?.activeTab?.url)
           : null
       const domain =
-        args.kind === 'site'
-          ? (normalizeDomain(args.domain) ?? activeDomain)
-          : normalizeDomain(args.domain)
-      const hasDomain = args.domain !== undefined
+        args.kind === 'site' ? (suppliedDomain ?? activeDomain) : suppliedDomain
+      const hasDomain = suppliedDomain != null
       try {
         const existing = args.replace
           ? await store.findByName(args.name, args.kind)

@@ -493,6 +493,22 @@ describe('playbook agent tools', () => {
     const site = await dbPlaybookStore.findByName('GitHub reviews', 'site')
     expect(site?.playbook.domain).toBe('github.com')
 
+    await save.handler(
+      {
+        name: 'GitHub reviews',
+        steps: '1. Open the PRs as drafts',
+        kind: 'site',
+        domain: '',
+        replace: true,
+      },
+      ctx,
+      response,
+    )
+    expect(
+      (await dbPlaybookStore.findByName('GitHub reviews', 'site'))?.playbook
+        .domain,
+    ).toBe('github.com')
+
     await dbPlaybookStore.create({
       name: 'Skill with site',
       kind: 'skill',

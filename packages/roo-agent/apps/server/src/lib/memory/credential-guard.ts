@@ -36,6 +36,17 @@ interface SecretRule {
 
 export const REDACTED = '[redacted]'
 
+/**
+ * A value that is a redaction placeholder, possibly followed by a separator
+ * or rest of the line ("token=[redacted]&id=1", "password is [redacted].").
+ * Anything that continues with credential characters is not trusted.
+ */
+function isRedactedPlaceholder(value: string): boolean {
+  if (!value.startsWith(REDACTED)) return false
+  const rest = value.slice(REDACTED.length)
+  return rest === '' || !/^[A-Za-z0-9_+/=-]/.test(rest)
+}
+
 /** Lowercase words that follow "password is" without being a password. */
 const BENIGN_PASSWORD_WORDS = new Set([
   'a',
@@ -216,7 +227,7 @@ export function detectSecret(text: string): SecretKind | null {
     for (const match of text.matchAll(rule.pattern)) {
       const value = rule.keepGroup ? (match[2] ?? match[0]) : match[0]
       // Already-redacted text stays safe through a second guard pass.
-      if (value.startsWith(REDACTED)) continue
+      if (isRedactedPlaceholder(value)) continue
       if (!rule.validate || rule.validate(match[0], value)) return rule.kind
     }
   }
@@ -235,7 +246,7 @@ export function redactSecrets(text: string): string {
       const match = args[0] as string
       const label = rule.keepGroup ? (args[1] as string) : ''
       const value = rule.keepGroup ? (args[2] as string) : match
-      if (value.startsWith(REDACTED)) return match
+      if (isRedactedPlaceholder(value)) return match
       if (rule.validate && !rule.validate(match, value)) return match
       return `${label}${REDACTED}`
     })
