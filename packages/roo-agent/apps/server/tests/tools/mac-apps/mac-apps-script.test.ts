@@ -397,3 +397,34 @@ describe('typing with tabs in the text', () => {
     expect(mac.log.join(' ')).not.toContain('secret')
   })
 })
+
+describe('a text field named only by its value', () => {
+  it('can be set twice with the same ref', () => {
+    const field = element('AXTextField', '', [0, 0, 100, 20])
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [element('AXWindow', 'Mail', [0, 0, 500, 400], [field])],
+    }
+    const mac = fakeMac([app])
+    const target: ScriptRequest = {
+      mode: 'act',
+      op: 'set_value',
+      value: 'helo',
+      target: {
+        pid: 1,
+        root: { kind: 'window', index: 0, title: 'Mail' },
+        path: [0],
+        role: 'AXTextField',
+        title: '',
+      },
+    }
+    expect(mac.run(target)).toMatchObject({
+      did: 'set_value',
+      after: 'helo',
+    })
+    expect(
+      mac.run({ ...target, value: 'hello' } as ScriptRequest),
+    ).toMatchObject({ did: 'set_value', after: 'hello' })
+  })
+})
