@@ -271,11 +271,12 @@ export async function* walkFiles(
   baseDir: string,
   onUnreadable?: (path: string) => void,
   active: Set<string> = new Set([dir]),
+  openDir: string = dir,
 ): AsyncGenerator<WalkFileEntry> {
   let entries: Dirent[]
   try {
     entries = await inFolderWithoutLinks(
-      dir,
+      openDir,
       async (folder) =>
         (await readdir(folder, { withFileTypes: true })) as Dirent[],
     )
@@ -287,20 +288,22 @@ export async function* walkFiles(
   }
 
   for (const entry of entries) {
-    const fullPath = join(dir, entry.name as string)
+    const name = entry.name as string
+    const fullPath = join(dir, name)
+    const openPath = join(openDir, name)
     if (entry.isDirectory()) {
-      if (IGNORED_DIRS.has(entry.name as string)) continue
+      if (IGNORED_DIRS.has(name)) continue
       active.add(fullPath)
       try {
-        yield* walkFiles(fullPath, baseDir, onUnreadable, active)
+        yield* walkFiles(fullPath, baseDir, onUnreadable, active, openPath)
       } finally {
         active.delete(fullPath)
       }
     } else if (entry.isFile() || entry.isSymbolicLink()) {
-      const canonical = await realpath(fullPath).catch(() => null)
+      const canonical = await realpath(openPath).catch(() => null)
       if (!canonical) {
         // Links stay unreported: where they lead is unknown, maybe outside.
-        if (onUnreadable && (await isFileInside(baseDir, dir, entry.name))) {
+        if (onUnreadable && (await isFileInside(baseDir, dir, name))) {
           onUnreadable(relative(baseDir, fullPath))
         }
         continue
@@ -309,11 +312,11 @@ export async function* walkFiles(
       if (entry.isSymbolicLink()) {
         const target = await stat(canonical).catch(() => null)
         if (target?.isDirectory()) {
-          if (IGNORED_DIRS.has(entry.name as string)) continue
+          if (IGNORED_DIRS.has(name)) continue
           if (active.has(canonical)) continue
           active.add(canonical)
           try {
-            yield* walkFiles(fullPath, baseDir, onUnreadable, active)
+            yield* walkFiles(fullPath, baseDir, onUnreadable, active, canonical)
           } finally {
             active.delete(canonical)
           }
