@@ -210,8 +210,11 @@ async function openNewPage(
   }
   let download = downloads?.since(cursor ?? 0, accept)[0]
   if (!download && cursor !== undefined) {
-    const deadline = Date.now() + NEW_PAGE_SETTLE_MS
-    while (Date.now() < deadline) {
+    for (
+      let waited = 0;
+      waited < NEW_PAGE_SETTLE_MS;
+      waited += NEW_PAGE_POLL_MS
+    ) {
       await sleep(NEW_PAGE_POLL_MS)
       download = downloads?.since(cursor, accept)[0]
       if (download) break
