@@ -76,6 +76,13 @@ function storageArea() {
 /** The tab the panel belongs to, and whether its window is incognito. */
 export const browserState = { incognito: false }
 
+type TabUpdatedListener = (
+  tabId: number,
+  changeInfo: chrome.tabs.OnUpdatedInfo,
+  tab: chrome.tabs.Tab,
+) => void
+const tabUpdatedListeners = new Set<TabUpdatedListener>()
+
 const chromeFake = {
   runtime: { id: 'roo' },
   storage: { local: storageArea(), session: storageArea() },
@@ -85,6 +92,12 @@ const chromeFake = {
   tabs: {
     get: async (id: number) => ({ id, windowId: 1, url: 'https://a.test/' }),
     query: async () => [{ id: 7, windowId: 1, url: 'https://a.test/' }],
+    onUpdated: {
+      addListener: (listener: TabUpdatedListener) =>
+        tabUpdatedListeners.add(listener),
+      removeListener: (listener: TabUpdatedListener) =>
+        tabUpdatedListeners.delete(listener),
+    },
   },
 }
 Object.assign(globalThis, { chrome: chromeFake, browser: chromeFake })
@@ -451,4 +464,13 @@ export function shownTexts(messages: UIMessage[]): string[] {
         .map((part) => (part.type === 'text' ? part.text : ''))
         .join('')}`,
   )
+}
+
+/** Tells the mounted views that a tab changed, as the browser does. */
+export function updateTab(
+  tabId: number,
+  changeInfo: chrome.tabs.OnUpdatedInfo,
+  tab: chrome.tabs.Tab,
+): void {
+  for (const listener of tabUpdatedListeners) listener(tabId, changeInfo, tab)
 }
