@@ -371,9 +371,14 @@ export function detectWhisper(
   let model: string | null = null
   if (explicitModel && isFile(explicitModel)) model = explicitModel
   if (!model) {
+    const bundledModel = findWhisperModel(bundled.models, listDir)
+    const homeModel = findWhisperModel(whisperModelDirs(home), listDir)
     model =
-      findWhisperModel(bundled.models, listDir) ??
-      findWhisperModel(whisperModelDirs(home), listDir)
+      bundledModel && !isEnglishOnlyWhisperModel(bundledModel)
+        ? bundledModel
+        : homeModel && !isEnglishOnlyWhisperModel(homeModel)
+          ? homeModel
+          : (bundledModel ?? homeModel)
   }
 
   if (!binary) {
