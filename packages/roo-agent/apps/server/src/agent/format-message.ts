@@ -30,6 +30,17 @@ const MAX_SITE_KNOWLEDGE_CHARS = 2000
 /** Matches the panel's own cap so a hostile client cannot grow the prompt. */
 const MAX_HEADINGS = 40
 
+/**
+ * Removes lone UTF-16 surrogates. A cut can leave half of a two-unit character
+ * such as an emoji at the end, and strict JSON parsers reject that.
+ */
+function wellFormedText(text: string): string {
+  return text.replace(
+    /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    '',
+  )
+}
+
 function formatBrowserContext(browserContext?: BrowserContext): string {
   if (!browserContext?.activeTab && !browserContext?.selectedTabs?.length) {
     return ''
@@ -104,8 +115,8 @@ function formatPageContent(tab: Tab): string {
     sanitizedText.length > maxChars ||
     (page.textTruncated === undefined && page.text.length > maxChars)
   const pageText = truncated
-    ? `${sanitizedText.slice(0, maxChars)}\n${pageTruncatedNote(page.textTotalLength, maxChars)}`
-    : sanitizedText
+    ? `${wellFormedText(sanitizedText.slice(0, maxChars))}\n${pageTruncatedNote(page.textTotalLength, maxChars)}`
+    : wellFormedText(sanitizedText)
   const content = [
     `URL: ${sanitizeForPrompt(page.url)}`,
     `Title: ${sanitizeForPrompt(page.title)}`,
@@ -237,7 +248,9 @@ export function formatUserMessage(
       selectedTextTruncated === true ||
       sanitizedText.length > maxChars ||
       (selectedTextTruncated === undefined && selectedText.length > maxChars)
-    const shown = truncated ? sanitizedText.slice(0, maxChars) : sanitizedText
+    const shown = wellFormedText(
+      truncated ? sanitizedText.slice(0, maxChars) : sanitizedText,
+    )
     const note = truncated
       ? `\n${selectedTruncatedNote(selectedTextTotalLength, maxChars)}`
       : ''
