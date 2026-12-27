@@ -20,7 +20,6 @@
     "jszip": "^3.10.2",
     "linkedom": "0.18.15",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "6.5.438",
     "pptxgenjs": "^4.0.1",
     "turndown": "7.2.5",
     "unpdf": "^2.2.3",
