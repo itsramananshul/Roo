@@ -103,6 +103,7 @@ function fakeDebugger(options: { refuseUrl?: string } = {}) {
       return () => listeners.delete(event)
     },
     markDisabled: () => {},
+    setPinned: () => {},
   } as unknown as PageMonitor
   return {
     monitor,

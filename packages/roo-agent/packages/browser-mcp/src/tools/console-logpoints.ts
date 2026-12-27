@@ -283,6 +283,7 @@ export async function addLogpoint(
     throw error
   }
   state.logpoints.push(logpoint)
+  monitor.setPinned('logpoints', true)
   return logpoint
 }
 
@@ -302,6 +303,7 @@ export async function removeLogpoint(
     }
   }
   state.logpoints = state.logpoints.filter((lp) => !removed.includes(lp))
+  monitor.setPinned('logpoints', state.logpoints.length > 0)
   if (state.logpoints.length === 0 && state.enabled) {
     await monitor.session.Debugger.disable().catch(() => {})
     monitor.markDisabled('Debugger')

@@ -215,6 +215,7 @@ async function syncInterception(
   monitor: PageMonitor,
   state: RouteState,
 ): Promise<void> {
+  monitor.setPinned('routes', state.routes.length > 0)
   if (!state.listening) {
     monitor.on('Fetch.requestPaused', (params) => {
       void handlePaused(monitor, state, params as RequestPausedEvent)

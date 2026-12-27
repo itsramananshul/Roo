@@ -46,6 +46,7 @@ export class PageMonitor {
   private readonly listeners = new Map<string, Set<EventHandler>>()
   private readonly unsubscribes: (() => void)[] = []
   private readonly enabled = new Set<string>()
+  private readonly pins = new Set<string>()
   closed = false
 
   constructor(
@@ -85,6 +86,16 @@ export class PageMonitor {
 
   markDisabled(key: string): void {
     this.enabled.delete(key)
+  }
+
+  /** Pinned monitors hold active tool state and are not evicted. */
+  setPinned(key: string, pinned: boolean): void {
+    if (pinned) this.pins.add(key)
+    else this.pins.delete(key)
+  }
+
+  get pinned(): boolean {
+    return this.pins.size > 0
   }
 
   dispose(): void {
@@ -181,10 +192,11 @@ async function evictOverflow(
   registry: MonitorRegistry,
 ): Promise<void> {
   while (registry.monitors.size > MONITOR_LIMITS.MONITORED_PAGES) {
-    const [oldestTarget, oldest] = registry.monitors.entries().next().value as [
-      string,
-      PageMonitor,
-    ]
+    const entry = [...registry.monitors.entries()].find(
+      ([, monitor]) => !monitor.pinned,
+    )
+    if (!entry) return
+    const [oldestTarget, oldest] = entry
     registry.monitors.delete(oldestTarget)
     oldest.dispose()
     await browser.protocol.Target.detachFromTarget({
