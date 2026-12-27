@@ -5012,21 +5012,23 @@ const GOAL_CONTINUED_METADATA: GoalContinuedMetadata = { goalContinued: true }
 
 /** What an interrupted run was asked that the chat's messages do not hold. */
 function missingRunMessages(
-  { request, userRequest, progress }: RunStateRecord,
+  { runId, request, userRequest, progress }: RunStateRecord,
   messages: readonly UIMessage[],
 ): UIMessage[] {
   const asked: UIMessage[] = []
   let earlier: string | undefined
-  const { messageId } = request
-  if (typeof messageId === 'string') {
-    earlier = messageId
-    if (!requestInHistory(progress)) {
-      asked.push({
-        id: messageId,
-        role: 'user',
-        parts: [{ type: 'text', text: userRequest }],
-      })
-    }
+  // Records from before message ids were saved still hold their request.
+  const requestId =
+    typeof request.messageId === 'string'
+      ? request.messageId
+      : `run-${runId}-request`
+  earlier = requestId
+  if (!requestInHistory(progress)) {
+    asked.push({
+      id: requestId,
+      role: 'user',
+      parts: [{ type: 'text', text: userRequest }],
+    })
   }
   for (const { id, text } of progress.messages ?? []) {
     asked.push({
