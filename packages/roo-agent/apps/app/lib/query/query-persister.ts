@@ -22,23 +22,34 @@ export function createQueryPersister(
   storage: AsyncStorage<string>,
   throttleTime?: number,
 ) {
-  const inner = createAsyncStoragePersister({ storage, throttleTime })
   let lastSaved: string | undefined
+  let pendingSnapshot: string | undefined
+  const inner = createAsyncStoragePersister({
+    storage: {
+      getItem: (key) => storage.getItem(key),
+      removeItem: async (key) => {
+        lastSaved = undefined
+        await storage.removeItem(key)
+      },
+      setItem: async (key, value) => {
+        if (pendingSnapshot === lastSaved) return
+        await storage.setItem(key, value)
+        lastSaved = pendingSnapshot
+      },
+    },
+    throttleTime,
+    serialize: (client) => {
+      pendingSnapshot = snapshotOf(client)
+      return JSON.stringify(client)
+    },
+  })
   return {
     restoreClient: async () => {
       const restored = await inner.restoreClient()
       lastSaved = restored ? snapshotOf(restored) : undefined
       return restored
     },
-    removeClient: async () => {
-      lastSaved = undefined
-      await inner.removeClient()
-    },
-    persistClient: (client: PersistedClient) => {
-      const snapshot = snapshotOf(client)
-      if (snapshot === lastSaved) return Promise.resolve()
-      lastSaved = snapshot
-      return inner.persistClient(client)
-    },
+    removeClient: inner.removeClient,
+    persistClient: inner.persistClient,
   }
 }
