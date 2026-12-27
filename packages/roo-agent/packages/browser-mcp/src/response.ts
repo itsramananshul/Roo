@@ -1,4 +1,7 @@
-import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
+import {
+  captureInTime,
+  runExclusiveScreenshotCapture,
+} from '@roo/browser-core/core/screenshot-queue'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { SnapshotDiff } from '@roo/browser-core/core/snapshot/diff'
 import { type DiffDetail, formatDiffResult } from './tools/diff-format'
@@ -139,7 +142,7 @@ export class ToolResponse {
           action.page,
         )
         const result = await runExclusiveScreenshotCapture(pageSession, () =>
-          pageSession.Page.captureScreenshot({
+          captureInTime(pageSession, {
             format: 'png',
             captureBeyondViewport: false,
           }),

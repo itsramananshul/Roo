@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'bun:test'
-import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
+import {
+  runExclusiveScreenshotCapture,
+  screenshotCaptureTiming,
+} from '@roo/browser-core/core/screenshot-queue'
 import { z } from 'zod/v4'
 import {
   computer,
@@ -129,6 +132,20 @@ describe('computer on a scaled display', () => {
     other.resolve()
     await Promise.all([running, shot])
     expect(page.clips).toHaveLength(1)
+  })
+
+  it('says so when the page does not answer the picture', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    page.session.Page.captureScreenshot = () => new Promise(() => {})
+    const { giveUpMs } = screenshotCaptureTiming
+    screenshotCaptureTiming.giveUpMs = 30
+    try {
+      await expect(page.run({ action: 'screenshot' })).rejects.toThrow(
+        'did not answer the screenshot',
+      )
+    } finally {
+      screenshotCaptureTiming.giveUpMs = giveUpMs
+    }
   })
 
   it('refuses clicks, scrolls and zooms outside the last screenshot', async () => {
