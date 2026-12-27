@@ -279,6 +279,7 @@ export function grabFrameExpression(input: {
       seeked = await rooWait(v, 'seeked', 15000);
     }
     for (let i = 0; i < 30 && v.readyState < 2; i++) await new Promise((r) => setTimeout(r, 100));
+    if (!seeked) return { time: v.currentTime, seeked: false };
     if (document.visibilityState === 'visible' && v.requestVideoFrameCallback) {
       await Promise.race([new Promise((r) => v.requestVideoFrameCallback(() => r())), new Promise((r) => setTimeout(r, 250))]);
     }

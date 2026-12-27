@@ -356,6 +356,11 @@ export class FrameGrabber {
         ...(this.options.grid && { grid: this.options.grid }),
       }),
     )
+    if (grab.seeked === false) {
+      throw new Error(
+        `the video did not reach ${clock(time ?? grab.time)} (that part is not loaded), so no frame was taken from it.`,
+      )
+    }
     if (grab.error) throw new Error(grab.error)
     if (grab.tainted && !this.screen) {
       this.screen = true
