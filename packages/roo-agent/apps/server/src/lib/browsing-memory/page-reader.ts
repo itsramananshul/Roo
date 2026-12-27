@@ -49,23 +49,62 @@ export interface TabReader {
  */
 export const PAGE_PROBE_EXPRESSION = `(function(){
   var doc = document;
-  var hasPassword = !!doc.querySelector('input[type="password" i]');
+  var hasPassword = false;
   var hasPayment = false;
-  var fields = doc.querySelectorAll('input, select');
   var cardName = /(card.?(number|num|no)|cc.?(num|number)|cvv|cvc|csc|security.?code|expir)/i;
-  for (var i = 0; i < fields.length && i < 400 && !hasPayment; i++) {
-    var f = fields[i];
-    var ac = String(f.getAttribute('autocomplete') || '').toLowerCase();
-    if (ac.indexOf('cc-') >= 0) hasPayment = true;
-    else if (cardName.test(String(f.name || '') + ' ' + String(f.id || ''))) hasPayment = true;
+  var payHost = /(js\\.stripe\\.com|checkout\\.stripe\\.com|braintreegateway\\.com|assets\\.braintreegateway|checkoutshopper|adyen\\.com|paypal\\.com\\/sdk|squareup\\.com|checkout\\.com|recurly\\.com|chargebee\\.com)/i;
+  var fieldsChecked = 0;
+  var framesChecked = 0;
+  var elementsChecked = 0;
+  var roots = [];
+  var seen = [];
+
+  function alreadySeen(item) {
+    for (var i = 0; i < seen.length; i++) if (seen[i] === item) return true;
+    return false;
   }
-  if (!hasPayment) {
-    var frames = doc.querySelectorAll('iframe[src]');
-    var payHost = /(js\\.stripe\\.com|checkout\\.stripe\\.com|braintreegateway\\.com|assets\\.braintreegateway|checkoutshopper|adyen\\.com|paypal\\.com\\/sdk|squareup\\.com|checkout\\.com|recurly\\.com|chargebee\\.com)/i;
-    for (var j = 0; j < frames.length && j < 60 && !hasPayment; j++) {
-      if (payHost.test(String(frames[j].src || ''))) hasPayment = true;
+
+  function scan(root) {
+    if (!root || roots.length >= 60 || alreadySeen(root)) return;
+    seen.push(root);
+    roots.push(root);
+    if (!hasPassword && root.querySelector) {
+      if (root.querySelector('input[type="password" i]')) hasPassword = true;
+    }
+    if (!hasPayment && root.querySelectorAll) {
+      var fields = root.querySelectorAll('input, select');
+      for (var i = 0; i < fields.length && fieldsChecked < 400 && !hasPayment; i++) {
+        fieldsChecked++;
+        var f = fields[i];
+        var ac = String(f.getAttribute ? f.getAttribute('autocomplete') || '' : f.autocomplete || '').toLowerCase();
+        if (ac.indexOf('cc-') >= 0) hasPayment = true;
+        else if (cardName.test(String(f.name || '') + ' ' + String(f.id || ''))) hasPayment = true;
+      }
+    }
+    if (!root.querySelectorAll) return;
+    var frames = root.querySelectorAll('iframe');
+    for (var j = 0; j < frames.length && framesChecked < 60; j++) {
+      framesChecked++;
+      var frame = frames[j];
+      var src = String((frame.getAttribute && frame.getAttribute('src')) || frame.src || '');
+      if (!hasPayment && src && payHost.test(src)) hasPayment = true;
+      var frameDoc = null;
+      try { frameDoc = frame.contentDocument; } catch (e) {}
+      if (frameDoc && (frameDoc.body || frameDoc.querySelector)) scan(frameDoc);
+    }
+    if (hasPassword && hasPayment) return;
+    var all = root.querySelectorAll('*');
+    for (var k = 0; k < all.length && elementsChecked < 2000 && (!hasPassword || !hasPayment); k++) {
+      elementsChecked++;
+      var el = all[k];
+      var shadow = null;
+      try { shadow = el.shadowRoot; } catch (e) {}
+      if (shadow) scan(shadow);
     }
   }
+
+  scan(doc);
+
   var mainSelector = null;
   var candidates = ['main', 'article', '[role="main"]', '#content', '#main'];
   for (var k = 0; k < candidates.length; k++) {

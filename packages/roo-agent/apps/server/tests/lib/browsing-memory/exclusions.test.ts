@@ -145,6 +145,115 @@ describe('normalizeDomainEntry', () => {
   })
 })
 
+interface FakeElement {
+  tagName: string
+  type?: string
+  name?: string
+  id?: string
+  role?: string
+  autocomplete?: string
+  src?: string
+  innerText?: string
+  shadowRoot?: FakeRoot | null
+  contentDocument?: FakeRoot | null
+  getAttribute(name: string): string | null
+}
+
+interface FakeRoot {
+  title?: string
+  querySelector(selector: string): FakeElement | null
+  querySelectorAll(selector: string): FakeElement[]
+}
+
+function fakeElement(
+  tagName: string,
+  props: Partial<Omit<FakeElement, 'tagName' | 'getAttribute'>> = {},
+): FakeElement {
+  return {
+    tagName: tagName.toUpperCase(),
+    ...props,
+    getAttribute(name: string) {
+      if (name === 'type') return this.type ?? null
+      if (name === 'autocomplete') return this.autocomplete ?? null
+      if (name === 'src') return this.src ?? null
+      if (name === 'role') return this.role ?? null
+      return null
+    },
+  }
+}
+
+function fakeRoot(elements: FakeElement[], title = 'Page'): FakeRoot {
+  const matches = (el: FakeElement, selector: string): boolean => {
+    const s = selector.trim()
+    if (s === '*') return true
+    if (s === 'input[type="password" i]')
+      return el.tagName === 'INPUT' && el.type?.toLowerCase() === 'password'
+    if (s === 'input, select')
+      return el.tagName === 'INPUT' || el.tagName === 'SELECT'
+    if (s === 'iframe[src]') return el.tagName === 'IFRAME' && !!el.src
+    if (s === 'iframe') return el.tagName === 'IFRAME'
+    if (s === 'article') return el.tagName === 'ARTICLE'
+    if (s === 'main') return el.tagName === 'MAIN'
+    if (s === '[role="main"]') return el.role === 'main'
+    if (s.startsWith('#')) return el.id === s.slice(1)
+    return false
+  }
+  const querySelectorAll = (selector: string) =>
+    elements.filter((el) => matches(el, selector))
+  return {
+    title,
+    querySelector: (selector) => querySelectorAll(selector)[0] ?? null,
+    querySelectorAll,
+  }
+}
+
+function runProbe(root: FakeRoot, url = 'https://example.com/page') {
+  const run = new Function(
+    'document',
+    'location',
+    `return ${PAGE_PROBE_EXPRESSION}`,
+  ) as (doc: FakeRoot, location: { href: string }) => Record<string, unknown>
+  return run(root, { href: url })
+}
+
+describe('PAGE_PROBE_EXPRESSION', () => {
+  it('finds a password field in a same-origin iframe', () => {
+    const frame = fakeRoot([
+      fakeElement('input', { type: 'password', name: 'password' }),
+    ])
+    const top = fakeRoot([
+      fakeElement('iframe', {
+        src: 'https://example.com/login',
+        contentDocument: frame,
+      }),
+    ])
+    expect(runProbe(top).hasPassword).toBe(true)
+  })
+
+  it('finds a payment field in a same-origin iframe', () => {
+    const frame = fakeRoot([fakeElement('input', { name: 'cardnumber' })])
+    const top = fakeRoot([
+      fakeElement('iframe', {
+        src: 'https://example.com/pay',
+        contentDocument: frame,
+      }),
+    ])
+    expect(runProbe(top).hasPayment).toBe(true)
+  })
+
+  it('finds password and payment fields in open shadow roots', () => {
+    const login = fakeRoot([fakeElement('input', { type: 'password' })])
+    const pay = fakeRoot([fakeElement('input', { autocomplete: 'cc-number' })])
+    const top = fakeRoot([
+      fakeElement('div', { shadowRoot: login }),
+      fakeElement('div', { shadowRoot: pay }),
+    ])
+    const probe = runProbe(top)
+    expect(probe.hasPassword).toBe(true)
+    expect(probe.hasPayment).toBe(true)
+  })
+})
+
 describe('readWithEvaluate (page probe decisions)', () => {
   const fakePage = (probe: Record<string, unknown>, markdown = '# Hi') => {
     const calls: string[] = []
