@@ -5,7 +5,12 @@ import {
   readDocumentFile,
   resolveReadableDocumentPath,
 } from '../documents/read-policy'
-import { GLYPH_HEIGHT, GLYPH_WIDTH, glyph } from './bitmap-font'
+import {
+  GLYPH_HEIGHT,
+  GLYPH_WIDTH,
+  glyph,
+  unsupportedCharacters,
+} from './bitmap-font'
 import { defineTool, errorResult, type ToolContext } from './framework'
 import {
   writeNamedToolOutputFile,
@@ -210,7 +215,7 @@ export function measureText(
   scale: number,
 ): { width: number; height: number } {
   const lines = text.split('\n')
-  const longest = Math.max(...lines.map((line) => line.length), 0)
+  const longest = Math.max(...lines.map((line) => [...line].length), 0)
   return {
     width: longest ? (longest * (GLYPH_WIDTH + 1) - 1) * scale : 0,
     height: (lines.length * (GLYPH_HEIGHT + 1) - 1) * scale,
@@ -398,6 +403,20 @@ const SHAPE_DRAWERS = {
  * Applies shapes to the bitmap in order. Coordinates, line widths and text
  * sizes are multiplied by `scale`, so marks keep their look on 2x captures.
  */
+/** Characters in the shapes' labels that the bitmap font cannot draw. */
+export function undrawableCharacters(
+  shapes: readonly AnnotationShape[],
+): string[] {
+  const missing: string[] = []
+  for (const shape of shapes) {
+    if (!shape.text) continue
+    for (const char of unsupportedCharacters(shape.text)) {
+      if (!missing.includes(char)) missing.push(char)
+    }
+  }
+  return missing
+}
+
 export function drawShapes(
   bitmap: Bitmap,
   shapes: AnnotationShape[],
@@ -461,7 +480,7 @@ async function loadSource(
 export const image_annotate = defineTool({
   name: 'image_annotate',
   description:
-    'Draw rectangles, arrows and text labels on an image and save the result as a new PNG, returning it inline plus its path. Source: `path` (absolute path to a PNG/JPEG, e.g. from screenshot_marks or download) with coordinates in image pixels, or `page` to annotate a fresh screenshot of the visible viewport with coordinates in CSS pixels (the same x/y that screenshot_marks reports). Use it to show the user where something is. The source file is never modified.',
+    'Draw rectangles, arrows and text labels on an image and save the result as a new PNG, returning it inline plus its path. Source: `path` (absolute path to a PNG/JPEG, e.g. from screenshot_marks or download) with coordinates in image pixels, or `page` to annotate a fresh screenshot of the visible viewport with coordinates in CSS pixels (the same x/y that screenshot_marks reports). Text uses a small built-in font: plain Latin with common accents and symbols work; other characters are drawn as "?" and listed in the result. Use it to show the user where something is. The source file is never modified.',
   input: z
     .object({
       path: z
@@ -499,6 +518,7 @@ export const image_annotate = defineTool({
     }
     const source = await loadSource(args, ctx)
     const image = await Jimp.read(source.bytes)
+    const missing = undrawableCharacters(args.shapes)
     const problems = drawShapes(
       image.bitmap,
       args.shapes,
@@ -527,7 +547,11 @@ export const image_annotate = defineTool({
         },
         {
           type: 'text',
-          text: `Annotated ${source.label} with ${args.shapes.length} shape(s). Saved to: ${path}`,
+          text: `Annotated ${source.label} with ${args.shapes.length} shape(s). Saved to: ${path}${
+            missing.length > 0
+              ? `\nCould not draw these characters, shown as "?": ${missing.map((char) => JSON.stringify(char)).join(', ')}`
+              : ''
+          }`,
         },
       ],
       structuredContent: {
@@ -536,6 +560,7 @@ export const image_annotate = defineTool({
         height: image.bitmap.height,
         shapes: args.shapes.length,
         bytes: png.length,
+        ...(missing.length > 0 && { unsupportedCharacters: missing }),
       },
     }
   },

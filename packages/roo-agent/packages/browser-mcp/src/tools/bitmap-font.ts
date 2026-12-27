@@ -108,15 +108,182 @@ const GLYPHS: Record<string, string> = {
   '~': '.....|.....|.#...|#.#.#|...#.|.....|.....|.....',
 }
 
+// Common letters that have no combining-mark decomposition, plus symbols and currency.
+Object.assign(GLYPHS, {
+  '×': '.....|.....|#...#|.#.#.|..#..|.#.#.|#...#|.....',
+  '€': '..###|.#...|####.|#....|####.|.#...|..###|.....',
+  '£': '.###.|#...#|#....|####.|#....|#....|#####|.....',
+  '¥': '#...#|.#.#.|..#..|#####|..#..|#####|..#..|.....',
+  '→': '.....|..#..|...#.|#####|...#.|..#..|.....|.....',
+  '←': '.....|..#..|.#...|#####|.#...|..#..|.....|.....',
+  '↑': '..#..|.###.|#.#.#|..#..|..#..|..#..|..#..|.....',
+  '↓': '..#..|..#..|..#..|..#..|#.#.#|.###.|..#..|.....',
+  '…': '.....|.....|.....|.....|.....|.....|#.#.#|.....',
+  '°': '.###.|#...#|#...#|.###.|.....|.....|.....|.....',
+  '±': '.....|..#..|..#..|#####|..#..|..#..|.....|#####',
+  '÷': '.....|.....|..#..|.....|#####|.....|..#..|.....',
+  '•': '.....|.....|.###.|.###.|.###.|.....|.....|.....',
+  '©': '.###.|#...#|#.#.#|#.#.#|#.#.#|#...#|.###.|.....',
+  '®': '.###.|#...#|#.#.#|#.#.#|#.#.#|#...#|.###.|.....',
+  ß: '.###.|#...#|#...#|####.|#...#|#...#|####.|.....',
+  æ: '.....|.....|##.#.|#.#.#|#####|#.#.#|##.#.|.....',
+  œ: '.....|.....|##.#.|#.#.#|#.#.#|#.#.#|##.#.|.....',
+  ø: '....#|...#.|.###.|#..##|#.#.#|##..#|.###.|....#',
+  Ø: '....#|.###.|#..##|#.#.#|##..#|.###.|....#|.....',
+  Ł: '#....|#...#|#..#.|#.#..|##...|#....|#####|.....',
+  ł: '.##..|..#.#|..#..|.#.#.|..#..|..#..|.###.|.....',
+  Đ: '###..|#..#.|#...#|#####|#...#|#..#.|###..|.....',
+  đ: '....#|....#|.####|#####|#...#|#...#|.####|.....',
+  ð: '.###.|#...#|.###.|#...#|#...#|#...#|.###.|.....',
+  Ð: '###..|#..#.|#...#|#####|#...#|#..#.|###..|.....',
+  þ: '#....|#....|####.|#...#|#...#|####.|#....|#....',
+  Þ: '#....|#....|####.|#...#|####.|#....|#....|.....',
+  ı: '.....|.....|.##..|..#..|..#..|..#..|.###.|.....',
+  ŋ: '.....|.....|##.#.|#.#.#|#.#.#|#.#.#|#...#|.....',
+})
+
+const TYPOGRAPHIC: Record<string, string> = {
+  '’': "'",
+  '‘': "'",
+  '‚': "'",
+  '‛': "'",
+  '“': '"',
+  '”': '"',
+  '„': '"',
+  '‟': '"',
+  '′': "'",
+  '″': '"',
+  '‹': "'",
+  '›': "'",
+  '–': '-',
+  '—': '-',
+  '−': '-',
+  '‐': '-',
+  '‑': '-',
+  '‒': '-',
+  '\u00a0': ' ',
+  '\u2009': ' ',
+  '\u202f': ' ',
+  '\ufeff': '',
+}
+
+interface AccentRows {
+  above?: [string, string]
+  upper?: string
+  below?: string
+}
+
+const ACCENTS: Record<string, AccentRows> = {
+  '\u0300': { above: ['.#...', '..#..'], upper: '.#...' },
+  '\u0301': { above: ['...#.', '..#..'], upper: '...#.' },
+  '\u0302': { above: ['..#..', '.#.#.'], upper: '.#.#.' },
+  '\u0303': { above: ['.##.#', '#.##.'], upper: '.###.' },
+  '\u0304': { above: ['#####', '.....'], upper: '#####' },
+  '\u0306': { above: ['#...#', '.###.'], upper: '#...#' },
+  '\u0307': { above: ['..#..', '.....'], upper: '..#..' },
+  '\u0308': { above: ['.#.#.', '.....'], upper: '.#.#.' },
+  '\u030a': { above: ['..#..', '.#.#.'], upper: '..#..' },
+  '\u030b': { above: ['#.#..', '.#.#.'], upper: '#.#..' },
+  '\u030c': { above: ['.#.#.', '..#..'], upper: '.#.#.' },
+  '\u0327': { below: '..#..' },
+  '\u0328': { below: '..#..' },
+}
+
 const parsed = new Map<string, boolean[][]>()
 
-/** Ink rows for one character; characters outside printable ASCII render as "?". */
+function parseRows(spec: string): boolean[][] {
+  return spec.split('|').map((row) => [...row].map((c) => c === '#'))
+}
+
+export function normalizeCharacter(char: string): string {
+  return TYPOGRAPHIC[char] ?? char
+}
+
+function blankRow(): boolean[] {
+  return [false, false, false, false, false]
+}
+
+function composeAccented(char: string): boolean[][] | undefined {
+  const parts = [...char.normalize('NFD')]
+  const base = parts[0]
+  const rest = parts.slice(1)
+  if (!base || rest.length === 0) return undefined
+  const spec = GLYPHS[base]
+  if (!spec) return undefined
+  const marks = rest
+    .map((mark) => ACCENTS[mark])
+    .filter((mark): mark is AccentRows => mark !== undefined)
+  if (marks.length === 0) return undefined
+  const rows = parseRows(spec)
+  const accent = marks[0]
+  const isUpper = base !== base.toLowerCase() && base === base.toUpperCase()
+  if (accent.below) {
+    if (rows[7]?.every((ink) => !ink)) {
+      rows[7] = [...accent.below].map((c) => c === '#')
+    }
+    return rows
+  }
+  if (!accent.above && !accent.upper) return rows
+  const upper = accent.upper ?? accent.above?.[0] ?? ''
+  if (isUpper) {
+    const shifted = [blankRow(), ...rows.slice(0, 7)]
+    for (let x = 0; x < 5; x++) shifted[0][x] = upper[x] === '#'
+    return shifted
+  }
+  if (base === 'i' || base === 'j') rows[0] = blankRow()
+  const hasInkTop = rows[0].some(Boolean) || rows[1].some(Boolean)
+  if (hasInkTop) {
+    const shifted = [blankRow(), ...rows.slice(0, 7)]
+    for (let x = 0; x < 5; x++) shifted[0][x] = upper[x] === '#'
+    return shifted
+  }
+  if (accent.above) {
+    for (let x = 0; x < 5; x++) {
+      if (accent.above[0][x] === '#') rows[0][x] = true
+      if (accent.above[1][x] === '#') rows[1][x] = true
+    }
+  }
+  return rows
+}
+
+/** Whether text can be drawn without replacing a character with "?". */
+export function canDrawCharacter(char: string): boolean {
+  const mapped = normalizeCharacter(char)
+  if (mapped === '') return true
+  return GLYPHS[mapped] !== undefined || composeAccented(mapped) !== undefined
+}
+
+/** Characters in text that have no glyph and would be drawn as "?". */
+export function unsupportedCharacters(text: string): string[] {
+  const missing: string[] = []
+  for (const char of text) {
+    if (char === '\n') continue
+    if (!canDrawCharacter(char) && !missing.includes(char)) {
+      missing.push(char)
+    }
+  }
+  return missing
+}
+
+/** Ink rows for one character; unsupported characters render as "?". */
 export function glyph(char: string): boolean[][] {
-  const key = GLYPHS[char] !== undefined ? char : '?'
-  let rows = parsed.get(key)
+  const mapped = normalizeCharacter(char)
+  if (mapped === '') return parseRows(GLYPHS[' '])
+  const key = GLYPHS[mapped] !== undefined ? mapped : undefined
+  if (key) {
+    let rows = parsed.get(key)
+    if (!rows) {
+      rows = parseRows(GLYPHS[key])
+      parsed.set(key, rows)
+    }
+    return rows
+  }
+  const composed = composeAccented(mapped)
+  if (composed) return composed
+  let rows = parsed.get('?')
   if (!rows) {
-    rows = GLYPHS[key].split('|').map((row) => [...row].map((c) => c === '#'))
-    parsed.set(key, rows)
+    rows = parseRows(GLYPHS['?'])
+    parsed.set('?', rows)
   }
   return rows
 }

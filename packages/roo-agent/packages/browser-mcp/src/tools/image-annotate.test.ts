@@ -5,9 +5,14 @@ import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { Jimp } from 'jimp'
 import { setDocumentReadScope } from '../documents/read-policy'
-import { glyph } from './bitmap-font'
+import { glyph, normalizeCharacter, unsupportedCharacters } from './bitmap-font'
 import { executeTool as executeToolRaw, type ToolResult } from './framework'
-import { image_annotate, measureText, parseColor } from './image-annotate'
+import {
+  drawShapes,
+  image_annotate,
+  measureText,
+  parseColor,
+} from './image-annotate'
 import {
   createBrowserOutputFileAccess,
   withBrowserOutputFileAccess,
@@ -37,6 +42,12 @@ async function pixels(path: string) {
     const data = image.bitmap.data
     return { r: data[index], g: data[index + 1], b: data[index + 2] }
   }
+}
+
+function textOf(result: ToolResult): string {
+  return result.content
+    .map((item) => ('text' in item ? item.text : ''))
+    .join('\n')
 }
 
 function outputPath(result: ToolResult): string {
@@ -72,6 +83,17 @@ describe('image_annotate helpers', () => {
       for (const row of rows) expect(row).toHaveLength(5)
     }
     expect(measureText('ab', 2)).toEqual({ width: 22, height: 16 })
+  })
+
+  it('draws accents, currency and arrows, and folds curly punctuation', () => {
+    expect(unsupportedCharacters('Größe: 5 €')).toEqual([])
+    expect(unsupportedCharacters('Łódź café → it’s 5×3')).toEqual([])
+    expect(normalizeCharacter('’')).toBe("'")
+    expect(normalizeCharacter('—')).toBe('-')
+    expect(glyph('ö')).not.toEqual(glyph('?'))
+    expect(glyph('ß')).not.toEqual(glyph('?'))
+    expect(glyph('€')).not.toEqual(glyph('?'))
+    expect(unsupportedCharacters('価格')).toEqual(['価', '格'])
   })
 })
 
@@ -138,6 +160,28 @@ describe('image_annotate', () => {
     const at = await pixels(path)
     expect(at(20, 30)).toEqual(RED) // CSS (10,15) -> device (20,30)
     expect(at(10, 30)).toEqual(WHITE)
+  })
+
+  it('names characters it cannot draw in the result', async () => {
+    const bitmap = {
+      width: 120,
+      height: 60,
+      data: new Uint8Array(120 * 60 * 4).fill(255),
+    }
+    const shapes = [{ type: 'text' as const, x: 2, y: 2, text: '価格' }]
+    expect(drawShapes(bitmap, shapes, 1)).toEqual([])
+    const result = await executeTool(
+      image_annotate,
+      { path: sourcePath, shapes },
+      { session: {} as BrowserSession },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('Could not draw')
+    expect(textOf(result)).toContain('価')
+    expect(textOf(result)).toContain('格')
+    expect(result.structuredContent).toMatchObject({
+      unsupportedCharacters: ['価', '格'],
+    })
   })
 
   it('validates the source and shape fields', async () => {
