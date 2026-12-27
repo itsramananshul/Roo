@@ -413,6 +413,7 @@ function pageHoldResult(
   hold: PageHold,
   stage: HeldStage,
   startedAt: number,
+  workKept = true,
 ): ToolResult {
   if (hold.kind === 'dialog') {
     const { dialog } = hold
@@ -435,7 +436,9 @@ function pageHoldResult(
     return textResult(
       stage === 'readback'
         ? `${silent} ${READBACK_HELD}: check the page with snapshot, or ${freshTab}, if it stays stuck.`
-        : `${silent} This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or ${freshTab}, if it stays stuck.`,
+        : workKept
+          ? `${silent} This call checked in while its work keeps running: repeat the same call to wait for its result (it picks up where this one left off), or ${freshTab}, if it stays stuck.`
+          : `${silent} This call stopped its work and returned without finishing: repeat the same call to start it again, or ${freshTab}, if it stays stuck.`,
       { page: pageId, unresponsive: true, silentMs: hold.silentMs },
     )
   }
@@ -523,7 +526,7 @@ export async function racePageHold<T>(
       held: withTabId(
         ctx,
         page,
-        pageHoldResult(toolName, page, outcome.held, stage, startedAt),
+        pageHoldResult(toolName, page, outcome.held, stage, startedAt, false),
       ),
     }
   } finally {

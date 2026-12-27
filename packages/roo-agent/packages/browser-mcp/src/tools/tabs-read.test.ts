@@ -244,6 +244,8 @@ describe('tabs_read with a tab that cannot answer', () => {
     expect(text).toContain('Readable content.')
     expect(text).toContain('## Page 2: Stuck')
     expect(text).toContain('page 2 has not responded')
+    expect(text).not.toContain('keeps running')
+    expect(text).toContain('stopped its work')
     expect(result.isError).toBeUndefined()
   })
 
