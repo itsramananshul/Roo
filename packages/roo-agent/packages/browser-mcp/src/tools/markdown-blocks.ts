@@ -294,12 +294,26 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
   const blocks: DocBlock[] = []
   const lists: ListState = {}
-  let paragraph: string[] = []
+  let paragraph: Array<{ text: string; hardBreak: boolean }> = []
   const flushParagraph = () => {
     if (paragraph.length) {
-      blocks.push({ type: 'paragraph', text: paragraph.join(' ') })
+      let text = paragraph[0].text
+      for (let i = 1; i < paragraph.length; i++) {
+        text += paragraph[i - 1].hardBreak ? '\n' : ' '
+        text += paragraph[i].text
+      }
+      blocks.push({ type: 'paragraph', text })
       paragraph = []
     }
+  }
+  const pushParagraphLine = (line: string) => {
+    const backslashes = /\\+$/.exec(line)?.[0].length ?? 0
+    const backslashBreak = backslashes % 2 === 1
+    const text = line.trim()
+    paragraph.push({
+      text: backslashBreak ? text.slice(0, -1) : text,
+      hardBreak: backslashBreak || / {2,}$/.test(line),
+    })
   }
 
   let index = 0
@@ -316,7 +330,7 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
       item.number !== 1
     ) {
       // Only an item numbered 1 may interrupt a paragraph.
-      paragraph.push(lines[index].trim())
+      pushParagraphLine(lines[index])
       index++
       continue
     }
@@ -333,7 +347,7 @@ export function parseMarkdownBlocks(markdown: string): DocBlock[] {
       if (read.block) blocks.push(read.block)
       index = read.next
     } else {
-      paragraph.push(lines[index].trim())
+      pushParagraphLine(lines[index])
       index++
     }
   }
