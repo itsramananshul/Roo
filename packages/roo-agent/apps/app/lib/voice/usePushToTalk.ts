@@ -252,7 +252,12 @@ export function usePushToTalk({
         if (tabId !== null) event.preventDefault()
         void closePanelOfHold(tabId)
       }
-      if (swallow && tracker.isActive && tracker.isComboKey(event.code)) {
+      if (
+        swallow &&
+        (tracker.isActive ||
+          (event.repeat && tracker.isTypingKeyDown(event.code))) &&
+        tracker.isComboKey(event.code)
+      ) {
         event.preventDefault()
       }
     }
