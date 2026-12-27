@@ -373,6 +373,21 @@ describe('readWithEvaluate (page probe decisions)', () => {
     expect(outcome).toEqual({ kind: 'unavailable' })
   })
 
+  it('ignores a late rejection from an evaluate call that timed out', async () => {
+    let reject: (error: Error) => void = () => {}
+    const pending = readWithEvaluate(
+      () =>
+        new Promise((_, fail) => {
+          reject = fail
+        }),
+      'https://example.com/a',
+      25,
+    )
+    await expect(pending).resolves.toEqual({ kind: 'unavailable' })
+    reject(new Error('tab closed'))
+    await Bun.sleep(5)
+  })
+
   it('reads markdown from the main root when the page has one', async () => {
     const page = fakePage(
       {
