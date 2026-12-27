@@ -1,4 +1,4 @@
-import { stat } from 'node:fs/promises'
+import { access, constants, stat } from 'node:fs/promises'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
@@ -48,18 +48,32 @@ export const upload = defineTool({
 })
 
 /**
- * The complaint for paths that do not exist, or undefined. The browser takes
- * them without an error and hands the page an empty, unreadable file.
+ * The complaint for paths that do not exist or cannot be read, or undefined.
+ * The browser takes missing paths without an error and hands the page an
+ * empty, unreadable file; an unreadable one fails only when the page reads it.
  */
 export async function missingUploadFiles(
   files: string[],
 ): Promise<string | undefined> {
   const missing: string[] = []
+  const unreadable: string[] = []
   for (const file of files) {
-    if (!(await stat(file).catch(() => undefined))) missing.push(file)
+    const info = await stat(file).catch(() => undefined)
+    if (!info) {
+      missing.push(file)
+      continue
+    }
+    const readable = await access(file, constants.R_OK).then(
+      () => true,
+      () => false,
+    )
+    if (!readable) unreadable.push(file)
   }
-  return missing.length > 0
-    ? `file(s) not found on this computer: ${missing.join(', ')}`
+  if (missing.length > 0) {
+    return `file(s) not found on this computer: ${missing.join(', ')}`
+  }
+  return unreadable.length > 0
+    ? `file(s) not readable on this computer: ${unreadable.join(', ')}`
     : undefined
 }
 
