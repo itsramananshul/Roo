@@ -338,9 +338,11 @@ function acceptExtractedNotes(
     }
     let scope: string | null = null
     if (note.kind === 'site_rule') {
-      scope =
-        normalizeDomain(note.scope) ??
-        normalizeDomain(input.candidates.activeDomain)
+      const given = note.scope?.trim()
+      // A given scope that is not a host must not silently move to the tab.
+      scope = given
+        ? normalizeDomain(given)
+        : normalizeDomain(input.candidates.activeDomain)
       // A site rule with no site would never be retrieved again.
       if (!scope) continue
     }
