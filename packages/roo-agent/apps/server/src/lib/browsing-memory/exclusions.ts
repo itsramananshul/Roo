@@ -16,6 +16,7 @@
  * to it or remove any entry from Settings > Memory.
  */
 
+import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
 import { isReservedWatchTarget } from '../watches/watch-input'
 
@@ -98,9 +99,12 @@ export function normalizeDomainEntry(raw: string): string | null {
   // One spelling per name: pasted text may hold "ü" as "u" plus an accent.
   value = value.normalize('NFC')
   if (!value || value.length > MAX_DOMAIN_CHARS) return null
+  if (/^\[[0-9a-f:.]+\]$/i.test(value)) {
+    return isIP(value.slice(1, -1)) === 6 ? value.toLowerCase() : null
+  }
   // Marks and joiners are part of names in scripts such as Hindi and Thai.
   if (
-    !/^[\p{L}\p{M}\p{N}\p{Join_C}-]+(\.[\p{L}\p{M}\p{N}\p{Join_C}-]+)*$/u.test(
+    !/^[\p{L}\p{M}\p{N}\p{Join_C}_-]+(\.[\p{L}\p{M}\p{N}\p{Join_C}_-]+)*$/u.test(
       value,
     )
   ) {

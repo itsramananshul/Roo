@@ -167,6 +167,18 @@ describe('browsing memory search', () => {
     expect(await titles('उदाहरण.भारत')).toEqual(['Hindi'])
   })
 
+  it('matches an underscore site literally rather than as a LIKE wildcard', async () => {
+    useTempDb()
+    await page('http://my_shop.test/a', 'Shop', 'words here', NOW)
+    await page('http://myxshop.test/b', 'Lookalike', 'words here', NOW)
+    const hits = await store.search({
+      query: 'words',
+      site: 'my_shop.test',
+      now: NOW,
+    })
+    expect(hits.map((hit) => hit.title)).toEqual(['Shop'])
+  })
+
   it('lists recent pages when the query has no indexable words', async () => {
     useTempDb()
     await page('https://a.example/1', 'First', 'alpha', NOW - 2 * DAY)

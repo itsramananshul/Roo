@@ -143,6 +143,26 @@ describe('normalizeDomainEntry', () => {
       'a.com',
     ])
   })
+
+  it('accepts underscores and bracketed IPv6 hosts Chromium opens', () => {
+    expect(normalizeDomainEntry('my_shop.example.com')).toBe(
+      'my_shop.example.com',
+    )
+    expect(normalizeDomainEntry('http://[::1]:8080/x')).toBe('[::1]')
+    expect(normalizeDomainEntry('[::1]')).toBe('[::1]')
+    expect(
+      checkUrlEligibility('http://my_shop.example.com/a', {
+        excludedDomains: ['my_shop.example.com'],
+        pausedHosts: [],
+      }),
+    ).toMatchObject({ ok: false, reason: 'excluded-domain' })
+    expect(
+      checkUrlEligibility('http://[::1]/a', {
+        excludedDomains: [],
+        pausedHosts: ['[::1]'],
+      }),
+    ).toMatchObject({ ok: false, reason: 'paused-site' })
+  })
 })
 
 interface FakeElement {
