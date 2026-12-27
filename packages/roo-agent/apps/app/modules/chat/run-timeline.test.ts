@@ -191,6 +191,62 @@ describe('buildRunTimeline', () => {
     expect(restored.entries[1].images).toHaveLength(1)
   })
 
+  it('uses the real request behind a resume note and skips server notes', () => {
+    const note = (
+      id: string,
+      metadata: Record<string, unknown>,
+      text: string,
+    ) => ({
+      id,
+      role: 'user' as const,
+      metadata,
+      parts: [{ type: 'text' as const, text }],
+    })
+    const messages: UIMessage[] = [
+      { id: 'u1', role: 'user', parts: [{ type: 'text', text: 'open it' }] },
+      {
+        id: 'a1',
+        role: 'assistant',
+        parts: [toolPart('t1', 'navigate', 'output-available')],
+      },
+      note('r1', { runResumed: true }, '[Roo restarted while you were work'),
+      {
+        id: 'a2',
+        role: 'assistant',
+        parts: [toolPart('t2', 'navigate', 'output-available')],
+      },
+      note('c1', { turnContinued: true }, 'Your previous reply was cut off'),
+      note('m1', { accessModeChanged: true }, 'The access mode changed'),
+      {
+        id: 'a3',
+        role: 'assistant',
+        parts: [toolPart('t3', 'navigate', 'output-available')],
+      },
+      note(
+        'r2',
+        { runResumed: true, request: 'check my orders' },
+        '[Roo restarted while you were working]',
+      ),
+      {
+        id: 'a4',
+        role: 'assistant',
+        parts: [toolPart('t4', 'navigate', 'output-available')],
+      },
+    ]
+    const turns = buildRunTimeline(messages)
+    expect(turns.map((turn) => turn.promptText)).toEqual([
+      'open it',
+      'check my orders',
+    ])
+    expect(turns[0]?.entries.map((entry) => entry.toolCallId)).toEqual([
+      't1',
+      't2',
+      't3',
+    ])
+    expect(turns[1]?.entries.map((entry) => entry.toolCallId)).toEqual(['t4'])
+    expect(turns[1]?.userMessage?.id).toBe('r2')
+  })
+
   it('leaves other tools with such fields and unreadable results alone', () => {
     const input = { server: 'db1', tool: 'psql', arguments: { url: 'x' } }
     const part = (toolCallId: string, toolName: string, output: string) => ({

@@ -102,7 +102,7 @@ import { useExecutionHistoryTracker } from './execution-history-tracker.hooks'
 import { partsOf } from './message-parts'
 import { PanelConversationAttachment } from './panel-conversation-attachment'
 import { useRequestedConversation } from './requested-conversation.hooks'
-import { isServerNote } from './run-resume'
+import { isServerNote, resumedRequestOf } from './run-resume'
 import {
   isShownInAnotherView,
   markConversationShown,
@@ -1890,7 +1890,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   /** Replay: the same request again, as a new turn in a fresh branch. */
   const replayTurn = (message: UIMessage) => {
     // The prompt exactly as sent, not the whitespace-collapsed match text.
-    const text = messageRawText(message)
+    const text = resumedRequestOf(message) ?? messageRawText(message)
     if (!text.trim() || message.role !== 'user') return Promise.resolve(false)
     return branchWith(message, 'before', { text })
   }
