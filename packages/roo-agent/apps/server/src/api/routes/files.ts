@@ -38,6 +38,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import { getToolOutputDir } from '../../lib/data-dir'
 import { logger } from '../../lib/logger'
+import { fetchPublicBinary } from '../../tools/compute/net'
 import type { Env } from '../types'
 
 interface ShelfFile {
@@ -78,6 +79,36 @@ const RawQuerySchema = z.object({
 })
 
 const RevealSchema = z.object({ path: z.string().min(1).max(4096) })
+
+const PictureQuerySchema = z.object({ url: z.string().min(1).max(4096) })
+
+/** Matches the composer's per-attachment limit. */
+const MAX_PICTURE_BYTES = 25 * 1024 * 1024
+const PICTURE_TIMEOUT_MS = 10_000
+const PICTURE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif'
+
+/** The picture types the composer attaches as images, from their first bytes. */
+function pictureType(bytes: Uint8Array): string | null {
+  const starts = (prefix: number[]) =>
+    bytes.length >= prefix.length &&
+    prefix.every((byte, index) => bytes[index] === byte)
+  if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
+    return 'image/png'
+  }
+  if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (starts([0x47, 0x49, 0x46, 0x38])) return 'image/gif'
+  if (
+    bytes.length >= 12 &&
+    starts([0x52, 0x49, 0x46, 0x46]) &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  return null
+}
 
 class FileAccessError extends Error {
   constructor(
@@ -199,10 +230,22 @@ export function createFilesRoutes(
   options: {
     getOutputDir?: () => Promise<string>
     platform?: NodeJS.Platform
+    /** Test seam for the public picture loader. */
+    fetchPicture?: (
+      url: string,
+    ) => Promise<{ status: number; bytes: Uint8Array }>
   } = {},
 ) {
   const getOutputDir = options.getOutputDir ?? getToolOutputDir
   const platform = options.platform ?? process.platform
+  const fetchPicture =
+    options.fetchPicture ??
+    ((url: string) =>
+      fetchPublicBinary(url, {
+        timeoutMs: PICTURE_TIMEOUT_MS,
+        maxBytes: MAX_PICTURE_BYTES,
+        accept: PICTURE_ACCEPT,
+      }))
 
   return new Hono<Env>()
     .get('/', async (c) => {
@@ -250,6 +293,52 @@ export function createFilesRoutes(
         )
       }
       return new Response(Bun.file(file.path).stream(), { headers })
+    })
+    .get('/picture', zValidator('query', PictureQuerySchema), async (c) => {
+      const { url: rawUrl } = c.req.valid('query')
+      let url: URL
+      try {
+        url = new URL(rawUrl)
+      } catch {
+        return c.json({ error: 'Not a valid picture address.' }, 400)
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        return c.json({ error: 'Only web pictures can be loaded.' }, 400)
+      }
+      if (url.username || url.password) {
+        return c.json(
+          { error: 'Picture addresses with sign-in are not loaded.' },
+          400,
+        )
+      }
+      try {
+        const picture = await fetchPicture(url.toString())
+        if (picture.status < 200 || picture.status >= 300) {
+          return c.json(
+            { error: `The picture server answered HTTP ${picture.status}.` },
+            502,
+          )
+        }
+        const mediaType = pictureType(picture.bytes)
+        if (!mediaType) {
+          return c.json(
+            { error: 'That address did not return a picture.' },
+            415,
+          )
+        }
+        return new Response(Buffer.from(picture.bytes), {
+          headers: {
+            'Content-Type': mediaType,
+            'Content-Length': String(picture.bytes.byteLength),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        })
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : 'Could not load the picture.'
+        return c.json({ error: message }, 502)
+      }
     })
     .post('/reveal', zValidator('json', RevealSchema), async (c) => {
       let file: Awaited<ReturnType<typeof resolveShelfFile>>

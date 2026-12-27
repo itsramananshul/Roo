@@ -16,6 +16,7 @@ import {
   useState,
 } from 'react'
 import { TabPickerPopover } from '@/components/elements/tab-picker-popover'
+import { handleClipboardPaste } from '@/lib/clipboard-paste'
 import { cn } from '@/lib/utils'
 import { PointAtButton } from './PointAtButton'
 import { VoiceInputButton } from './VoiceInputButton'
@@ -59,6 +60,8 @@ interface ChatInputProps {
   attachments?: PendingAttachment[]
   onAddFiles?: (files: File[]) => void
   onRemoveAttachment?: (id: string) => void
+  /** Existing attachment error display (toast in the side panel). */
+  onAttachmentError?: (message: string) => void
   /** Pills shown in the bottom row, left of the send button. */
   toolbar?: ReactNode
   /** Extra icon controls shown beside the attach, point and voice icons. */
@@ -89,6 +92,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       attachments = [],
       onAddFiles,
       onRemoveAttachment,
+      onAttachmentError,
       toolbar,
       inlineTools,
     },
@@ -466,13 +470,13 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
-                const clipboard = event.clipboardData
-                const files = Array.from(clipboard?.files ?? [])
-                const text = clipboard?.getData('text/plain') ?? ''
-                if (files.length > 0 && !text && canAttach) {
-                  event.preventDefault()
-                  addFiles(files)
-                }
+                const result = handleClipboardPaste(event.clipboardData, {
+                  canAttach,
+                  existingAttachmentCount: attachments.length,
+                  attach: (files) => addFiles(files),
+                  onError: onAttachmentError,
+                })
+                if (result.preventDefault) event.preventDefault()
               }}
               placeholder="Ask Roo anything…"
               rows={1}

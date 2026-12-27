@@ -174,6 +174,92 @@ describe('GET /files/raw', () => {
   })
 })
 
+function pngBytes(width = 64, height = 48): Uint8Array {
+  const bytes = new Uint8Array(33)
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  bytes.set([0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 8)
+  const view = new DataView(bytes.buffer)
+  view.setUint32(16, width)
+  view.setUint32(20, height)
+  return bytes
+}
+
+describe('GET /files/picture', () => {
+  it('serves a real picture loaded from its public address', async () => {
+    const requested: string[] = []
+    const route = createFilesRoutes({
+      getOutputDir: async () => outputDir,
+      fetchPicture: async (url) => {
+        requested.push(url)
+        return { status: 200, bytes: pngBytes(120, 80) }
+      },
+    })
+    const response = await route.request(
+      `/picture?url=${encodeURIComponent('https://example.com/cat.png')}`,
+    )
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/png')
+    expect(response.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(requested).toEqual(['https://example.com/cat.png'])
+    expect(new Uint8Array(await response.arrayBuffer()).byteLength).toBe(33)
+  })
+
+  it('refuses addresses that are not web pictures', async () => {
+    for (const url of [
+      'file:///C:/Users/me/cat.png',
+      'data:image/png;base64,iVBORw0KGgo=',
+      'not a url',
+      'https://user:pass@example.com/cat.png',
+    ]) {
+      const response = await app.request(
+        `/picture?url=${encodeURIComponent(url)}`,
+      )
+      expect(response.status).toBe(400)
+    }
+  })
+
+  it('refuses addresses of this computer and the home network', async () => {
+    for (const url of [
+      'http://127.0.0.1:9311/files',
+      'http://localhost/cat.png',
+      'http://10.0.0.1/cat.png',
+      'http://192.168.1.1/cat.png',
+      'http://[::1]/cat.png',
+      'http://printer.local/cat.png',
+    ]) {
+      const response = await app.request(
+        `/picture?url=${encodeURIComponent(url)}`,
+      )
+      expect(response.status).toBe(502)
+    }
+  })
+
+  it('refuses an answer that is not a picture or an HTTP error', async () => {
+    const notPicture = createFilesRoutes({
+      getOutputDir: async () => outputDir,
+      fetchPicture: async () => ({
+        status: 200,
+        bytes: new TextEncoder().encode('<svg></svg>'),
+      }),
+    })
+    expect(
+      (
+        await notPicture.request(
+          '/picture?url=https%3A%2F%2Fexample.com%2Fa.svg',
+        )
+      ).status,
+    ).toBe(415)
+    const failed = createFilesRoutes({
+      getOutputDir: async () => outputDir,
+      fetchPicture: async () => ({ status: 404, bytes: new Uint8Array() }),
+    })
+    expect(
+      (await failed.request('/picture?url=https%3A%2F%2Fexample.com%2Fa.png'))
+        .status,
+    ).toBe(502)
+  })
+})
+
 describe('on Windows', () => {
   it('refuses a share on another computer without looking it up', async () => {
     const windows = createFilesRoutes({
