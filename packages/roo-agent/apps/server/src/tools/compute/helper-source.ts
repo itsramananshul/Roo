@@ -1058,22 +1058,40 @@ def _sympy_reply(req):
             value = sympy.Matrix(value)
         if not isinstance(value, sympy.MatrixBase):
             raise UserError('matrix needs a matrix such as [[1, 2], [3, 4]] or an expression of Matrix(...)')
+        approximate = any(entry.has(sympy.Float) for entry in value)
+        shown = value
+        if approximate:
+            # Decimal entries are fractions: rounding noise must not look like a
+            # non-zero determinant or a rank above the real one.
+            value = value.applyfunc(_exact)
+
+        def display(result):
+            if not approximate:
+                return result
+            if isinstance(result, sympy.MatrixBase):
+                return result.evalf(digits)
+            if isinstance(result, (list, tuple)):
+                return type(result)(display(item) for item in result)
+            if isinstance(result, sympy.Basic) and not result.free_symbols:
+                return sympy.N(result, digits)
+            return result
+
         op = req.get('matrixOp') or 'summary'
         if op == 'det':
-            return _out(sympy.simplify(value.det()))
+            return _out(display(sympy.simplify(value.det())))
         if op == 'inverse':
             if value.rows != value.cols or value.det() == 0:
                 raise UserError('the matrix is not invertible')
-            return _out(sympy.simplify(value.inv()))
+            return _out(display(sympy.simplify(value.inv())))
         if op == 'rref':
             reduced, pivots = value.rref()
-            return _out(reduced, extra={'pivots': list(pivots)})
+            return _out(display(reduced), extra={'pivots': list(pivots)})
         if op == 'rank':
             return _out(value.rank())
         if op == 'transpose':
-            return _out(value.T)
+            return _out(display(value.T))
         if op == 'nullspace':
-            return _out(value.nullspace())
+            return _out(display(value.nullspace()))
         if op == 'eigen':
             vals = value.eigenvals()
             vects = value.eigenvects()
@@ -1082,17 +1100,17 @@ def _sympy_reply(req):
             return {'text': '\n'.join(lines), 'latex': latex}
         if op == 'charpoly':
             lam = sympy.Symbol('lambda')
-            return _out(value.charpoly(lam).as_expr())
+            return _out(display(value.charpoly(lam).as_expr()))
         lines = ['%d x %d matrix' % (value.rows, value.cols), 'rank: %d' % value.rank()]
-        latex = [sympy.latex(value)]
+        latex = [sympy.latex(shown)]
         if value.rows == value.cols:
             det = sympy.simplify(value.det())
-            lines.append('determinant: %s' % sympy.sstr(det))
-            latex.append('\\det = %s' % sympy.latex(det))
+            lines.append('determinant: %s' % sympy.sstr(display(det)))
+            latex.append('\\det = %s' % sympy.latex(display(det)))
             if det != 0:
                 inv = sympy.simplify(value.inv())
-                lines.append('inverse: %s' % sympy.sstr(inv))
-                latex.append('A^{-1} = %s' % sympy.latex(inv))
+                lines.append('inverse: %s' % sympy.sstr(display(inv)))
+                latex.append('A^{-1} = %s' % sympy.latex(display(inv)))
         return {'text': '\n'.join(lines), 'latex': ' \\quad '.join(latex)}
     raise UserError('unknown action %s' % action)
 

@@ -156,6 +156,36 @@ describe.skipIf(!available)('expressions', () => {
   )
 
   it(
+    'checks decimal matrices as exact fractions before giving an inverse',
+    async () => {
+      const singular = await compute({
+        op: 'sympy',
+        action: 'matrix',
+        expr: '[[0.1,0.2,0.3],[0.4,0.5,0.6],[0.7,0.8,0.9]]',
+      })
+      expect(singular.text).toContain('rank: 2')
+      expect(singular.text).toContain('determinant: 0')
+      expect(singular.text).not.toContain('inverse:')
+      const scaled = await compute({
+        op: 'sympy',
+        action: 'matrix',
+        expr: '[[1.1,2.2,3.3],[4.4,5.5,6.6],[7.7,8.8,9.9]]',
+      })
+      expect(scaled.text).toContain('rank: 2')
+      expect(scaled.text).toContain('determinant: 0')
+      expect(scaled.text).not.toContain('inverse:')
+      const det = await compute({
+        op: 'sympy',
+        action: 'matrix',
+        matrixOp: 'det',
+        expr: '[[0.1,0.2],[0.3,0.5]]',
+      })
+      expect(Number(det.text)).toBeCloseTo(-0.01, 6)
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     'reads mixed numbers as a whole number and a fraction',
     async () => {
       const length = await compute({
