@@ -53,6 +53,16 @@ describe('page markdown keeps separate things apart', () => {
     )
   })
 
+  it('keeps a table caption', () => {
+    expect(
+      read(
+        '<table><caption>Prices in thousands of euros, 2024</caption><tr><th>Item</th><th>Price</th></tr><tr><td>Flat</td><td>300</td></tr></table>',
+      ),
+    ).toBe(
+      'Prices in thousands of euros, 2024\n\n| Item | Price |\n| --- | --- |\n| Flat | 300 |',
+    )
+  })
+
   it('separates the cells of a nested table', () => {
     expect(
       read(
