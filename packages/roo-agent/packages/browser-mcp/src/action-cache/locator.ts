@@ -15,6 +15,13 @@ import { ROW_LIB, rowLabel } from './row'
  * accessibility tree, so "the same element" means the same thing to the
  * cache as to the agent. A bundle never holds a typed value.
  */
+export interface LocatorRoot {
+  /** A shadow root of the host, or the document of an embedded frame. */
+  kind: 'shadow' | 'frame'
+  /** Selector of the host or frame element in the root around it. */
+  css: string
+}
+
 export interface LocatorBundle {
   /** Accessibility role and name when recorded (validation target). */
   role: string
@@ -23,6 +30,8 @@ export interface LocatorBundle {
   css?: string
   /** Absolute XPath from the document root. */
   xpath?: string
+  /** Steps into shadow roots or frames to reach the element's own root. */
+  rootPath?: LocatorRoot[]
   /** Visible text (trimmed, bounded). */
   text?: string
   tag?: string
@@ -165,26 +174,31 @@ export const LOCATOR_FN = `function(maxText){
   var el=this,doc=el.ownerDocument||document;
   ${ROW_LIB}
   function esc(s){return (window.CSS&&CSS.escape)?CSS.escape(s):String(s).replace(/[^a-zA-Z0-9_-]/g,function(c){return '\\\\'+c})}
-  function uniq(sel){try{return doc.querySelectorAll(sel).length===1}catch(e){return false}}
+  function scopeOf(node){
+    var root=node.getRootNode?node.getRootNode():null;
+    return (root&&root.querySelectorAll)?root:(node.ownerDocument||document);
+  }
+  function uniq(sel,scope){try{return scope.querySelectorAll(sel).length===1}catch(e){return false}}
   function stableId(id){return id&&!/\\d{3,}|^\\d|[:]/.test(id)&&id.length<64}
-  function css(){
-    var tag=el.localName;
-    if(stableId(el.id)){var s='#'+esc(el.id);if(uniq(s))return s}
+  function cssIn(target,scope){
+    var tag=target.localName;
+    if(stableId(target.id)){var s='#'+esc(target.id);if(uniq(s,scope))return s}
     var attrs=['data-testid','data-test','data-qa','data-cy','name','aria-label','placeholder','title','href','type'];
-    for(var i=0;i<attrs.length;i++){var v=el.getAttribute&&el.getAttribute(attrs[i]);
-      if(v&&v.length<100){var q=tag+'['+attrs[i]+'="'+v.replace(/\\\\/g,'\\\\\\\\').replace(/"/g,'\\\\"')+'"]';if(uniq(q))return q}}
-    var parts=[],cur=el;
-    while(cur&&cur.nodeType===1&&cur!==doc.documentElement){
+    for(var i=0;i<attrs.length;i++){var v=target.getAttribute&&target.getAttribute(attrs[i]);
+      if(v&&v.length<100){var q=tag+'['+attrs[i]+'="'+v.replace(/\\\\/g,'\\\\\\\\').replace(/"/g,'\\\\"')+'"]';if(uniq(q,scope))return q}}
+    var parts=[],cur=target,rootEl=scope.nodeType===9?scope.documentElement:null;
+    while(cur&&cur.nodeType===1&&cur!==rootEl){
       var t=cur.localName,part=t;
-      if(cur!==el&&stableId(cur.id)){parts.unshift('#'+esc(cur.id));var a=parts.join(' > ');if(uniq(a))return a;parts.shift()}
+      if(cur!==target&&stableId(cur.id)){parts.unshift('#'+esc(cur.id));var a=parts.join(' > ');if(uniq(a,scope))return a;parts.shift()}
       var p=cur.parentElement;
       if(p){var same=0,idx=0;for(var c=p.firstElementChild;c;c=c.nextElementSibling){if(c.localName===t){same++;if(c===cur)idx=same}}
         if(same>1)part+=':nth-of-type('+idx+')'}
-      parts.unshift(part);var sel=parts.join(' > ');if(uniq(sel))return sel;
+      parts.unshift(part);var sel=parts.join(' > ');if(uniq(sel,scope))return sel;
       cur=p;
     }
     return parts.join(' > ');
   }
+  function css(){return cssIn(el,scopeOf(el))}
   function xpath(){
     var parts=[],cur=el;
     while(cur&&cur.nodeType===1){
@@ -194,6 +208,30 @@ export const LOCATOR_FN = `function(maxText){
     }
     return '/'+parts.join('/');
   }
+  function rootPath(){
+    var steps=[],node=el;
+    for(var guard=0;node&&guard<16;guard++){
+      var root=node.getRootNode?node.getRootNode():null;
+      if(root&&root.host){
+        var host=root.host;
+        steps.unshift({kind:'shadow',css:cssIn(host,scopeOf(host))});
+        node=host;
+        continue;
+      }
+      var win=null;
+      try{win=(node.ownerDocument||document).defaultView}catch(e){}
+      var frame=null;
+      try{frame=win&&win.frameElement}catch(e){}
+      if(frame&&frame.nodeType===1){
+        steps.unshift({kind:'frame',css:cssIn(frame,scopeOf(frame))});
+        node=frame;
+        continue;
+      }
+      try{if(win&&win.top&&win.top!==win)steps.unshift({kind:'frame',css:''});}catch(e){steps.unshift({kind:'frame',css:''});}
+      break;
+    }
+    return steps;
+  }
   var text=(el.innerText||el.textContent||'');
   if(el.localName==='input'||el.localName==='textarea'||el.localName==='select')text='';
   text=text.replace(/\\s+/g,' ').trim().slice(0,maxText);
@@ -201,10 +239,11 @@ export const LOCATOR_FN = `function(maxText){
   var sensitive=(el.localName==='input'&&(el.type||'').toLowerCase()==='password')||
     /(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp)/.test(ac);
   var r=el.getBoundingClientRect?el.getBoundingClientRect():{left:0,top:0,width:0,height:0};
-  var sel=css(),row;
+  var sel=css(),row,path=rootPath(),shadow=false;
+  for(var i=0;i<path.length;i++)if(path[i].kind==='shadow')shadow=true;
   try{var seen=new Map(),block=rowOf(el,seen);
     if(block&&rowPinned(sel,block,doc)!=='id')row=rowSays(block,seen)||undefined}catch(e){}
-  return {css:sel,xpath:xpath(),row:row,text:text,tag:el.localName,sensitive:sensitive,
+  return {css:sel,xpath:shadow?'':xpath(),row:row,text:text,tag:el.localName,sensitive:sensitive,rootPath:path,
     bbox:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)}};
 }`
 
@@ -304,6 +343,22 @@ export async function captureLocator(
     name: who.name.slice(0, MAX_NAME_CHARS),
     ...(raw.css && { css: raw.css.slice(0, MAX_SELECTOR_CHARS) }),
     ...(raw.xpath && { xpath: raw.xpath.slice(0, MAX_SELECTOR_CHARS) }),
+    ...(Array.isArray(raw.rootPath) && raw.rootPath.length
+      ? {
+          rootPath: raw.rootPath
+            .filter(
+              (step) =>
+                step &&
+                (step.kind === 'shadow' || step.kind === 'frame') &&
+                typeof step.css === 'string',
+            )
+            .slice(0, 16)
+            .map((step) => ({
+              kind: step.kind,
+              css: step.css.slice(0, MAX_SELECTOR_CHARS),
+            })),
+        }
+      : {}),
     ...(raw.text && { text: raw.text }),
     ...(raw.tag && { tag: raw.tag }),
     ...(raw.row && { row: raw.row }),
