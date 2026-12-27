@@ -126,6 +126,36 @@ describe.skipIf(!available)('expressions', () => {
   )
 
   it(
+    'ends a function without brackets at *, / or the next function',
+    async () => {
+      expect((await simplify('sin x cos x')).text).toBe('sin(2*x)/2')
+      expect(
+        (
+          await compute({
+            op: 'sympy',
+            action: 'diff',
+            expr: 'sin x * e^x',
+          })
+        ).text,
+      ).toBe('sqrt(2)*exp(x)*sin(x + pi/4)')
+      const integral = await compute({
+        op: 'sympy',
+        action: 'integrate',
+        expr: 'cos x sin x',
+        lower: 0,
+        upper: 'pi/2',
+      })
+      expect(integral.text).toBe('1/2')
+      expect(integral.numeric).toStartWith('0.5')
+      expect(
+        (await compute({ op: 'sympy', action: 'evaluate', expr: 'sqrt 2 * 3' }))
+          .text,
+      ).toContain('3*sqrt(2)')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     'still read maths the way people write it',
     async () => {
       const results: [string, string][] = [

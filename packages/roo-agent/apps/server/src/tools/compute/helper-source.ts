@@ -413,11 +413,81 @@ def _refuse_other_functions(text, names):
             raise NotMaths('%s() is not available here' % name)
 
 
+_ARGUMENT_ENDS = frozenset(['*', '/', '//', '%', '+', '-', '<', '>', '<=', '>=', '==', '!=', '=', '!',
+                            ',', ';', ':', '@', '&', '|', '->'])
+
+_SKIPPED_TOKENS = frozenset([tokenize.ENCODING, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT,
+                             tokenize.DEDENT, tokenize.ENDMARKER, tokenize.COMMENT])
+
+
+# A function written without brackets takes only the factors up to an explicit
+# * or /, a sign or the next function: "sin x cos x" is sin(x)*cos(x), not
+# sin(x*cos(x)).
+def _bracket_functions(text, local, known):
+    sympy = _sympy()
+
+    def callable_name(token):
+        if token[0] != tokenize.NAME:
+            return False
+        func = local.get(token[1])
+        if func is None:
+            func = known.get(token[1])
+        return callable(func) and not isinstance(func, sympy.Symbol)
+
+    try:
+        tokens = [(kind, string) for kind, string, _, _, _ in tokenize.generate_tokens(io.StringIO(text).readline)
+                  if kind not in _SKIPPED_TOKENS]
+    except Exception:
+        return text
+    if any(kind == tokenize.ERRORTOKEN for kind, _ in tokens):
+        return text
+
+    def wrap(pieces):
+        result, at = [], 0
+        while at < len(pieces):
+            token = pieces[at]
+            following = pieces[at + 1] if at + 1 < len(pieces) else None
+            if (callable_name(token) and following and following[0] in (tokenize.NAME, tokenize.NUMBER)
+                    and not (at and pieces[at - 1] == (tokenize.OP, '.'))):
+                depth, seen, end = 0, False, at + 1
+                while end < len(pieces):
+                    kind, value = pieces[end]
+                    if kind == tokenize.OP:
+                        if value in ('(', '[', '{'):
+                            depth += 1
+                        elif value in (')', ']', '}'):
+                            if depth == 0:
+                                break
+                            depth -= 1
+                        elif depth == 0 and value in _ARGUMENT_ENDS:
+                            break
+                    if depth == 0 and seen and callable_name(pieces[end]):
+                        break
+                    if depth == 0 and kind in (tokenize.NAME, tokenize.NUMBER):
+                        seen = True
+                    end += 1
+                result.append(token)
+                result.append((tokenize.OP, '('))
+                result.extend(wrap(pieces[at + 1:end]))
+                result.append((tokenize.OP, ')'))
+                at = end
+                continue
+            result.append(token)
+            at += 1
+        return result
+
+    try:
+        return tokenize.untokenize(wrap(tokens))
+    except Exception:
+        return text
+
+
 def _read(text, local, known, names):
     """One expression's value. sympy writes the text as Python; _value works it out."""
     from sympy.parsing.sympy_parser import (
         stringify_expr, standard_transformations, implicit_multiplication,
         implicit_application, function_exponentiation, convert_xor)
+    text = _bracket_functions(text, local, known)
     transformations = standard_transformations + (
         _split_names(names), implicit_multiplication, implicit_application, function_exponentiation, convert_xor)
     code = stringify_expr(text, dict(local), known, transformations)
