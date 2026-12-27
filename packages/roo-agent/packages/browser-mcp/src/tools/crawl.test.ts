@@ -718,6 +718,103 @@ describe('crawl tool', () => {
     expect(json[0]?.source_page).toBe('https://h.test/#/shop')
   })
 
+  it('reports failed pages instead of saving the browser error page', async () => {
+    const errorPage =
+      "<html><head><title>This site can't be reached</title></head><body><h1>This site can't be reached</h1></body></html>"
+    const list = createFakeBrowser({
+      'https://dead.test/robots.txt': { status: 404, body: '' },
+      'https://dead.test/list': `<main id="results"><div class="card product"><h3 class="title"><a href="/p/1">Kettle</a></h3><span class="price">$10.00</span></div><div class="card product"><h3 class="title"><a href="/p/2">Toaster</a></h3><span class="price">$20.00</span></div><div class="card product"><h3 class="title"><a href="/p/3">Mixer</a></h3><span class="price">$30.00</span></div></main>`,
+      'https://dead.test/p/1': {
+        redirect: 'http://127.0.0.1:1/',
+        body: '',
+      },
+      'http://127.0.0.1:1/': {
+        failed: 'net::ERR_CONNECTION_REFUSED',
+        body: errorPage,
+      },
+      'https://dead.test/p/2':
+        '<html><head><title>Toaster detail</title></head><body><h1>Toaster</h1></body></html>',
+      'https://dead.test/p/3':
+        '<html><head><title>Mixer detail</title></head><body><h1>Mixer</h1></body></html>',
+    })
+    const listed = await executeTool(
+      crawl,
+      {
+        url: 'https://dead.test/list',
+        mode: 'list+detail',
+        target: 'products: name, price, url',
+        detailFields: ['title'],
+      },
+      { session: list.session },
+    )
+    const listData = listed.structuredContent as Structured
+    expect(listData.items).toBe(3)
+    expect(listData.failures).toEqual([
+      {
+        url: 'https://dead.test/p/1',
+        error: expect.stringContaining('net::ERR_CONNECTION_REFUSED'),
+      },
+    ])
+    const listJson = readFileSync(
+      listData.paths.find((path) => path.endsWith('.json')) as string,
+      'utf-8',
+    )
+    expect(listJson).not.toContain("This site can't be reached")
+    expect(listJson).toContain('Kettle')
+    expect(listJson).toContain('"title": "Toaster"')
+
+    const sitemap = createFakeBrowser({
+      'https://sm.test/robots.txt': { status: 404, body: '' },
+      'https://sm.test/sitemap.xml': `<urlset><url><loc>https://sm.test/good</loc></url><url><loc>https://sm.test/bad</loc></url></urlset>`,
+      'https://sm.test/good':
+        '<html><head><title>Good page</title><meta name="description" content="A good page."></head><body><h1>Good page</h1></body></html>',
+      'https://sm.test/bad': {
+        failed: 'net::ERR_CONNECTION_REFUSED',
+        body: errorPage,
+      },
+    })
+    const mapped = await executeTool(
+      crawl,
+      { url: 'https://sm.test/', mode: 'sitemap' },
+      { session: sitemap.session },
+    )
+    const mapData = mapped.structuredContent as Structured
+    expect(mapData.items).toBe(1)
+    expect(mapData.failures).toEqual([
+      {
+        url: 'https://sm.test/bad',
+        error: expect.stringContaining('net::ERR_CONNECTION_REFUSED'),
+      },
+    ])
+    const mapJson = readFileSync(
+      mapData.paths.find((path) => path.endsWith('.json')) as string,
+      'utf-8',
+    )
+    expect(mapJson).not.toContain('chrome-error')
+    expect(mapJson).not.toContain("This site can't be reached")
+
+    const down = createFakeBrowser({
+      'https://down.test/robots.txt': { status: 404, body: '' },
+      'https://down.test/': {
+        failed: 'net::ERR_CONNECTION_REFUSED',
+        body: errorPage,
+      },
+    })
+    const unreachable = await executeTool(
+      crawl,
+      { url: 'https://down.test/' },
+      { session: down.session },
+    )
+    expect(textOf(unreachable)).not.toContain('no repeating records')
+    expect(textOf(unreachable)).toContain('net::ERR_CONNECTION_REFUSED')
+    expect((unreachable.structuredContent as Structured).failures).toEqual([
+      {
+        url: 'https://down.test/',
+        error: expect.stringContaining('net::ERR_CONNECTION_REFUSED'),
+      },
+    ])
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(

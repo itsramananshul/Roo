@@ -793,6 +793,8 @@ class CrawlRunner {
     // another page's data.
     if (state?.download)
       throw new Error('The link is a file download, not a page')
+    if (state?.failed)
+      throw new Error(`The page could not be reached (${state.failed})`)
     return await this.readStatus(worker, url)
   }
 
