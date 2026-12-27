@@ -53,6 +53,8 @@ function createStore(initial: MemoryRetrieval = { notes: [], summaries: [] }) {
       const created = note({
         text: input.text,
         kind: input.kind ?? 'fact',
+        source: input.source ?? 'auto',
+        pinned: input.pinned ?? false,
         scope: input.scope ?? null,
       })
       state.notes.push(created)
@@ -213,6 +215,40 @@ describe('MemoryService', () => {
     expect(state.notes).toEqual([])
     expect(state.deleted).toEqual([])
     expect(state.summaries).toEqual([])
+  })
+
+  test('learn keeps the pin of a note it replaces', async () => {
+    const pinned = note({
+      id: 'pinned',
+      text: 'User lives in Pune',
+      pinned: true,
+    })
+    const candidates = { notes: [pinned], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () =>
+        ({
+          notes: [
+            {
+              text: 'User lives in Mumbai',
+              kind: 'fact',
+              supersedes: ['pinned'],
+            },
+            { text: 'Prefers window seats', kind: 'preference' },
+          ],
+        }) satisfies MemoryExtraction,
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.deleted).toEqual(['pinned'])
+    expect(
+      state.notes.map((n) => ({ text: n.text, pinned: n.pinned })),
+    ).toEqual([
+      { text: 'User lives in Mumbai', pinned: true },
+      { text: 'Prefers window seats', pinned: false },
+    ])
   })
 
   test('a chat deleted while its summary was being written stays forgotten', async () => {
