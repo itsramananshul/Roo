@@ -76,6 +76,17 @@ describe('page markdown keeps separate things apart', () => {
     ).toBe('Kettle $10\n5 left')
   })
 
+  it('keeps line breaks inside code blocks', () => {
+    expect(
+      read(
+        '<pre><code><span class="token-line">npm install foo<br></span><span class="token-line">cd foo<br></span><span class="token-line">npm start<br></span></code></pre>',
+      ),
+    ).toBe('```\nnpm install foo\ncd foo\nnpm start\n```')
+    expect(
+      read('<pre><code><div>line one</div><div>line two</div></code></pre>'),
+    ).toBe('```\nline one\nline two\n```')
+  })
+
   it('keeps headings whose text is in a button', () => {
     expect(
       read(
