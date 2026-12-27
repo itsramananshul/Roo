@@ -55,9 +55,11 @@ export function useBrowsingMemoryMutations() {
   const queryClient = useQueryClient()
   const accept = (settings: BrowsingMemorySettings) => {
     queryClient.setQueryData(BROWSING_MEMORY_QUERY_KEYS.settings, settings)
-    void invalidateEverywhere(queryClient, [
-      BROWSING_MEMORY_QUERY_KEYS.settings,
-    ])
+    void invalidateEverywhere(
+      queryClient,
+      [BROWSING_MEMORY_QUERY_KEYS.settings],
+      { local: false },
+    )
     void browsingMemoryEnabledHint.setValue(settings.enabled)
   }
 
