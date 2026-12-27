@@ -128,9 +128,12 @@ export const tabs = defineTool({
         })
       }
       case 'new': {
+        const url = args.url ?? 'about:blank'
+        const invalid = newTabUrlError(url)
+        if (invalid) return errorResult(`tabs new: ${invalid}`)
         return await openNewPage(
           ctx,
-          args.url ?? 'about:blank',
+          url,
           ctx.defaultWindowId,
           ctx.defaultTabGroupId,
         )
@@ -247,7 +250,32 @@ async function openNewPage(
       `tabs new: the tab for ${JSON.stringify(url)} closed before it could be used. It may have started a download.`,
     )
   }
-  return textResult(`opened page ${page}`, { page })
+  return textResult(`opened page ${page}: ${url}`, { page })
+}
+
+const NEW_TAB_PROTOCOLS = new Set([
+  'http:',
+  'https:',
+  'file:',
+  'about:',
+  'chrome:',
+  'chrome-extension:',
+  'data:',
+  'blob:',
+  'view-source:',
+])
+
+function newTabUrlError(url: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return `${JSON.stringify(url)} is not a full URL. Give an address with its scheme, such as https://example.com.`
+  }
+  if (!NEW_TAB_PROTOCOLS.has(parsed.protocol)) {
+    return `${JSON.stringify(url)} is not a valid web address; give a full URL with its scheme, such as https://example.com.`
+  }
+  return undefined
 }
 
 const USER_ANSWERS_LEAVE =

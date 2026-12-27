@@ -178,6 +178,31 @@ describe('tab ownership guard', () => {
     expect(calls.some((call) => call.startsWith('activate:'))).toBe(false)
   })
 
+  it('refuses a new-tab address without a scheme instead of opening a blank tab', async () => {
+    const { session, calls } = fakeSession()
+    for (const url of [
+      'example.test',
+      'www.example.test/in',
+      'localhost:3000/in',
+    ]) {
+      const result = await executeTool(
+        tabs,
+        { action: 'new', url },
+        { session },
+      )
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toMatch(/scheme|full URL/i)
+    }
+    expect(calls.filter((call) => call.startsWith('new:'))).toEqual([])
+    const good = await executeTool(
+      tabs,
+      { action: 'new', url: 'http://example.test:3000/in' },
+      { session },
+    )
+    expect(good.isError).toBeFalsy()
+    expect(calls).toContain('new:background=true')
+  })
+
   it('shows the user a tab the agent works in, with its reason', async () => {
     const { session, calls } = fakeSession()
     const ctx = { session, caller: agent }
