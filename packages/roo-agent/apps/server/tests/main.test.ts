@@ -169,6 +169,7 @@ async function setupApplicationTest() {
     browsingStore,
     'forgetExcludedPages',
   ).mockImplementation(async () => 0)
+  spyOn(browsingStore, 'purgeExpired').mockImplementation(async () => 0)
   const installationId = '2e087632-1f4e-4ee7-b8bb-cf8ad53e91a8'
   spyOn(installationIdModule, 'loadOrCreateInstallationId').mockImplementation(
     async () => installationId,
