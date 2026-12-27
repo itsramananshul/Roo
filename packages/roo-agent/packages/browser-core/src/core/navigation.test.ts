@@ -107,6 +107,7 @@ function navigationFor(options: {
     currentIndex: number
     entries: Array<{ id: number; url: string }>
   }
+  pending?: { url: string }
 }) {
   const page = pageSession(options.states ?? ['complete'])
   const sent: string[] = []
@@ -129,10 +130,15 @@ function navigationFor(options: {
   const pages = {
     getSession: async () => ({ session }),
   } as unknown as PageManager
-  const nav = new Navigation(pages, 1, (listener) => {
-    fire = listener
-    return () => {}
-  })
+  const nav = new Navigation(
+    pages,
+    1,
+    (listener) => {
+      fire = listener
+      return () => {}
+    },
+    options.pending ? () => options.pending : undefined,
+  )
   return { nav, sent, fireDialog: () => fire() }
 }
 
@@ -150,6 +156,53 @@ describe('Navigation: commands the browser does not answer', () => {
       awaitingResponse: true,
     })
     expect(Date.now() - started).toBeLessThan(2_000)
+  })
+
+  it('reports a reload waiting on its server, even though the browser answers at once', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      states: ['hang'],
+      pending: { url: 'https://slow.test/' },
+    })
+    const started = Date.now()
+    const state = await nav.reload({ returnAfterMs: 150 })
+    expect(state).toMatchObject({
+      complete: false,
+      url: 'https://slow.test/',
+      awaitingResponse: true,
+    })
+    expect(Date.now() - started).toBeLessThan(1_500)
+  })
+
+  it('reports a back navigation waiting on its server', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      states: ['hang'],
+      pending: { url: 'https://a.test/' },
+      history: {
+        currentIndex: 1,
+        entries: [
+          { id: 10, url: 'https://a.test/' },
+          { id: 11, url: 'https://b.test/' },
+        ],
+      },
+    })
+    const state = await nav.back({ returnAfterMs: 150 })
+    expect(state).toMatchObject({
+      complete: false,
+      url: 'https://a.test/',
+      awaitingResponse: true,
+    })
+  })
+
+  it('does not call a frozen page awaiting the server when nothing is pending', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      states: ['hang'],
+    })
+    const state = await nav.reload({ returnAfterMs: 150 })
+    expect(state).toMatchObject({ complete: false })
+    expect(state.awaitingResponse).toBeUndefined()
   })
 
   it('returns when a leave-page dialog holds the navigation', async () => {

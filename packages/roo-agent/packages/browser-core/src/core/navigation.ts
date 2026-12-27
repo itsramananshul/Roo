@@ -264,6 +264,7 @@ export class Navigation {
     private readonly pages: PageManager,
     private readonly pageId: number,
     private readonly watchDialog?: DialogWatch,
+    private readonly pendingNavigation?: () => { url: string } | undefined,
   ) {}
 
   /**
@@ -350,6 +351,19 @@ export class Navigation {
     const load = await waitForLoad(session, opts, this.watchDialog)
     if (answer?.isDownload) return { ...load, download: true }
     if (answer?.errorText) return { ...load, failed: answer.errorText }
+    // Reload and history moves are answered before the server replies, so a
+    // page still waiting on it looks like any other incomplete load.
+    if (!load.complete && !load.dialog) {
+      const pending = this.pendingNavigation?.()
+      if (pending) {
+        return {
+          ...load,
+          readyState: 'waiting for the server to respond',
+          url: pending.url || load.url,
+          awaitingResponse: true,
+        }
+      }
+    }
     return load
   }
 }
