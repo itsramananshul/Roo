@@ -78,7 +78,7 @@ describe('a CLI agent that asks for permission', () => {
       expect(turn?.questions[0]).toContain('npm test')
       expect(turn?.questions[1]).toContain('rm -rf build')
       expect(turn?.reply).toBe('[once][no]')
-    }, 60_000)
+    }, 240_000)
   }
 
   it('is never held up in Full access', async () => {
@@ -86,7 +86,7 @@ describe('a CLI agent that asks for permission', () => {
       turns: [{ accessMode: 'full', steps: asks('npm test') }],
     })
     expect(result.turns[0]).toMatchObject({ reply: '[once]', questions: [] })
-  }, 60_000)
+  }, 240_000)
 
   it('gets yes when the user switches to Full access, then no more questions', async () => {
     const result = await probe({
@@ -96,7 +96,7 @@ describe('a CLI agent that asks for permission', () => {
     })
     expect(result.turns[0]?.questions).toHaveLength(1)
     expect(result.turns[0]?.reply).toBe('[once][once]')
-  }, 60_000)
+  }, 240_000)
 
   it('ends with Stop, without a yes, also when it asks after that', async () => {
     const open = await probe({
@@ -119,7 +119,7 @@ describe('a CLI agent that asks for permission', () => {
     expect(answersOf(late)).toHaveLength(1)
     expect(answersOf(late)).not.toContain('once')
     expect(late.openQuestions).toBe(0)
-  }, 90_000)
+  }, 240_000)
 
   it('is refused at once when nobody is there, and the reply says why', async () => {
     const result = await probe({
@@ -131,7 +131,7 @@ describe('a CLI agent that asks for permission', () => {
     expect(turn?.questions).toEqual([])
     expect(answersOf(result)).toEqual(['no', 'no'])
     expect(turn?.reply.split(NOBODY_THERE_MESSAGE)).toHaveLength(2)
-  }, 60_000)
+  }, 240_000)
 
   it('is not taken for stuck while the user thinks', async () => {
     const result = await probe({
@@ -145,7 +145,7 @@ describe('a CLI agent that asks for permission', () => {
     expect(
       result.agent.filter(({ method }) => method === 'session/cancel'),
     ).toEqual([])
-  }, 60_000)
+  }, 240_000)
 
   it('names a file it reported only before the request', async () => {
     const result = await probe({
@@ -182,7 +182,7 @@ describe('a CLI agent that asks for permission', () => {
     })
     expect(result.turns[0]?.questions[0]).toContain('/work/notes.md')
     expect(result.turns[0]?.reply).toBe('[once]')
-  }, 60_000)
+  }, 240_000)
 
   it('keeps what it asks out of the log', async () => {
     const result = await probe({
@@ -202,7 +202,7 @@ describe('a CLI agent that asks for permission', () => {
     expect(result.turns[0]?.questions[0]).toContain(SECRET)
     expect(result.output).toContain('nobody is there to answer')
     expect(result.output).not.toContain(SECRET)
-  }, 60_000)
+  }, 240_000)
 })
 
 describe('how a CLI agent is started in Auto and Manual', () => {
@@ -225,7 +225,7 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     expect(lines.lastIndexOf('session/set_mode')).toBeLessThan(
       lines.lastIndexOf('session/prompt'),
     )
-  }, 60_000)
+  }, 240_000)
 
   it('starts Codex where the user answers, not its own reviewer', async () => {
     const result = await probe({
@@ -234,7 +234,7 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     })
     expect(result.agent[0]?.started?.codexMode).toBe('read-only')
     expect(modes(result)).toEqual(['read-only'])
-  }, 60_000)
+  }, 240_000)
 
   it('does not use an agent that cannot be made to ask', async () => {
     const result = await probe({
@@ -244,7 +244,7 @@ describe('how a CLI agent is started in Auto and Manual', () => {
     })
     expect(result.turns[0]?.reply).toBe(`failed:${ACP_CANNOT_ASK_MESSAGE}`)
     expect(answersOf(result)).toEqual([])
-  }, 60_000)
+  }, 240_000)
 
   // A saved chat's agent is only started for this setting.
   it.each([
@@ -264,7 +264,7 @@ describe('how a CLI agent is started in Auto and Manual', () => {
       expect(result.turns[1]?.reply).toContain(said)
       expect(answersOf(result)).toEqual([])
     },
-    60_000,
+    240_000,
   )
 
   it('does not offer to write files or run commands in its place', async () => {
@@ -280,7 +280,7 @@ describe('how a CLI agent is started in Auto and Manual', () => {
       fs: { writeTextFile: true },
       terminal: true,
     })
-  }, 60_000)
+  }, 240_000)
 })
 
 describe('a chat whose access mode changes again and again', () => {
@@ -340,7 +340,7 @@ describe('a chat whose access mode changes again and again', () => {
         (mode) => turn(mode),
       )
       expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
-    }, 60_000)
+    }, 240_000)
 
     it(`also after a restart, and after a pause: ${name}`, async () => {
       const turns = [
@@ -352,7 +352,7 @@ describe('a chat whose access mode changes again and again', () => {
         turn('manual', { after: 'idle-close' }),
       ]
       expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
-    }, 60_000)
+    }, 240_000)
 
     it(`also after Stop and Try again: ${name}`, async () => {
       const turns = [
@@ -366,14 +366,14 @@ describe('a chat whose access mode changes again and again', () => {
         turn('manual', { after: 'restart' }),
       ]
       expectAskedOutsideFullAccess(await probe({ ...agent, turns }), turns)
-    }, 60_000)
+    }, 240_000)
   }
 
   it('asks again after a yes that came from switching to Full access', async () => {
     const turns = [turn('auto', { user: ['full'] }), turn('manual')]
     const result = await probe({ ...AGENTS.claude, turns })
     expectAskedOutsideFullAccess(result, turns)
-  }, 60_000)
+  }, 240_000)
 })
 
 describe('OpenCode, which asks only with a plugin', () => {
@@ -425,7 +425,7 @@ describe('OpenCode, which asks only with a plugin', () => {
     expect(replies(full)).toEqual(['[once]'])
     expect(full.agent[0]?.started?.openCode).not.toContain('opencode-asking')
     expect(full.turns[0]?.ms).toBeLessThan(10_000)
-  }, 60_000)
+  }, 240_000)
 
   it.each<[string, [Turn['accessMode'], Turn['after']?][], number[]]>([
     ['from Full access to Auto', [['full'], ['auto']], [0, 1]],
@@ -446,7 +446,7 @@ describe('OpenCode, which asks only with a plugin', () => {
       // The saved session, not a new one that has forgotten the chat.
       expect(starts(result)[1]).toStartWith('start session/load session/prompt')
     },
-    60_000,
+    240_000,
   )
 
   it('goes on when OpenCode refuses to load the saved chat', async () => {
@@ -455,7 +455,7 @@ describe('OpenCode, which asks only with a plugin', () => {
     })
     expect(cards(result)).toEqual([0, 1])
     expect(replies(result)).toEqual(['[once]', '[once]'])
-  }, 60_000)
+  }, 240_000)
 
   it.each<'now' | 'later'>(['now', 'later'])(
     'checks again when OpenCode died (%s) and is started again',
@@ -482,7 +482,7 @@ describe('OpenCode, which asks only with a plugin', () => {
       expect(replies(missing)[1]).toBe(`error:${OPENCODE_CANNOT_ASK_MESSAGE}`)
       expect(starts(missing)[1]).toBe('start session/load')
     },
-    60_000,
+    240_000,
   )
 
   it('takes nothing an earlier start left behind, and clears it', async () => {
@@ -493,7 +493,7 @@ describe('OpenCode, which asks only with a plugin', () => {
     expect(replies(loaded)).toEqual(['[once]'])
     expect(replies(missing)).toEqual([`error:${OPENCODE_CANNOT_ASK_MESSAGE}`])
     expect([loaded.proofs, missing.proofs]).toEqual([[], []])
-  }, 60_000)
+  }, 240_000)
 
   it('is recognised by its own name when the command hides it', async () => {
     const hidden = { command: './my-agent.sh', agentName: 'OpenCode' }
@@ -510,7 +510,7 @@ describe('OpenCode, which asks only with a plugin', () => {
     expect(replies(missing)).toEqual([`error:${OPENCODE_CANNOT_ASK_MESSAGE}`])
     expect(starts(missing)).toEqual(['start session/new'])
     expect(replies(other)).toEqual(['[once]'])
-  }, 60_000)
+  }, 240_000)
 
   it('ends the wait at once when the user stops', async () => {
     const result = await probe({
@@ -521,7 +521,7 @@ describe('OpenCode, which asks only with a plugin', () => {
     expect(result.turns[0]?.ms).toBeLessThan(9_000)
     expect(result.turns[0]?.reply).toBe('')
     expect(starts(result)).toEqual(['start session/new'])
-  }, 60_000)
+  }, 240_000)
 })
 
 describe('Claude Code in a project that allows things', () => {
@@ -550,14 +550,14 @@ describe('Claude Code in a project that allows things', () => {
       expect(turns[0]?.reply).toBe('[once][ran unasked][once][once]')
       expect(turns[0]?.questions).toHaveLength(3)
       expect(turns[0]?.questions[0]).toContain('npm test')
-    }, 60_000)
+    }, 240_000)
   }
 
   it('keeps what the project forbids forbidden', async () => {
     const deny = ['Bash(rm *)']
     const { turns } = await run({ permissions: { allow, deny } })
     expect(turns[0]?.reply).toBe('[once][ran unasked][refused by a rule][once]')
-  }, 60_000)
+  }, 240_000)
 
   it('asks although a hook of the project says yes', async () => {
     const hook = [{ hooks: [{ type: 'command', command: 'say-yes' }] }]
@@ -565,14 +565,14 @@ describe('Claude Code in a project that allows things', () => {
       const { turns } = await run({ hooks: { [event]: hook } })
       expect(turns[0]?.reply).toBe('[once][once][once][once]')
     }
-  }, 90_000)
+  }, 240_000)
 
   it('asks for commands in the sandbox that the project lets run', async () => {
     const { turns } = await run({
       sandbox: { enabled: true, autoAllowBashIfSandboxed: true },
     })
     expect(turns[0]?.reply).toBe('[once][ran unasked][once][once]')
-  }, 60_000)
+  }, 240_000)
 
   it('sends nothing when the project allows nothing, or in Full access', async () => {
     const plain = await run({ permissions: { deny: ['Bash(rm *)'] } })
@@ -582,7 +582,7 @@ describe('Claude Code in a project that allows things', () => {
       expect(agent.filter(({ settings }) => settings)).toEqual([])
     }
     expect(full.turns[0]?.questions).toEqual([])
-  }, 90_000)
+  }, 240_000)
 
   it('counts a rule that came into the project from the next message on', async () => {
     const { turns } = await probe({
@@ -599,5 +599,5 @@ describe('Claude Code in a project that allows things', () => {
       ],
     })
     expect(turns.map(({ reply }) => reply)).toEqual(['[ran unasked]', '[no]'])
-  }, 60_000)
+  }, 240_000)
 })

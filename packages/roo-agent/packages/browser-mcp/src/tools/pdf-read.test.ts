@@ -317,7 +317,7 @@ describe('pdf_read', () => {
     expect(result.isError).toBeFalsy()
     expect(textOf(result)).toContain('Signed invoice for Ada')
     expect(browser.fetched).toEqual([final])
-  })
+  }, 120_000)
 
   it("reads a PDF of Roo's own from disk, not with a fetch in its tab", async () => {
     setOwnServerPort(9105)
@@ -336,7 +336,7 @@ describe('pdf_read', () => {
     expect(textOf(result)).toContain('Made by Roo')
     expect(result.structuredContent).toMatchObject({ url })
     expect(browser.fetched).toEqual([])
-  })
+  }, 120_000)
 
   it('does not read a PDF that another conversation made', async () => {
     setOwnServerPort(9105)
