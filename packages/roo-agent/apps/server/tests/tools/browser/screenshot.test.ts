@@ -179,6 +179,12 @@ describe('captureScreenshotWithAnnotations', () => {
       "c.setAttribute('popover', 'manual')",
     )
     expect(harness.expressions[1]).toContain('c.showPopover()')
+    expect(harness.expressions[1]).toContain(
+      "document.createElement('roo-screenshot-annotations')",
+    )
+    expect(harness.expressions[1]).toContain(
+      "c.attachShadow({ mode: 'closed' })",
+    )
     expect(harness.expressions[1]).toContain('"number":1')
     expect(result).toEqual({
       data: 'png-data',
