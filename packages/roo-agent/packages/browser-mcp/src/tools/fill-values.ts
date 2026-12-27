@@ -169,6 +169,34 @@ export function parseDate(
   return undefined
 }
 
+/** A month and year as a <input type=month> takes them: "March 2026", "2026-03". */
+function parseMonth(raw: string): { year: number; month: number } | undefined {
+  const text = raw.trim()
+  const iso = /^(\d{4})[-/.](\d{1,2})$/.exec(text)
+  const numeric = /^(\d{1,2})[-/.](\d{4})$/.exec(text)
+  const nameFirst = /^([a-z]{3,9})\.?,?\s+(\d{4})$/i.exec(text)
+  const yearFirst = /^(\d{4})\s+([a-z]{3,9})\.?$/i.exec(text)
+  const found = iso
+    ? { year: Number(iso[1]), month: Number(iso[2]) }
+    : numeric
+      ? { year: Number(numeric[2]), month: Number(numeric[1]) }
+      : nameFirst
+        ? {
+            year: Number(nameFirst[2]),
+            month: MONTHS[nameFirst[1].toLowerCase()],
+          }
+        : yearFirst
+          ? {
+              year: Number(yearFirst[1]),
+              month: MONTHS[yearFirst[2].toLowerCase()],
+            }
+          : undefined
+  if (!found || !found.month) return undefined
+  if (found.year < 1000 || found.year > 9999) return undefined
+  if (found.month < 1 || found.month > 12) return undefined
+  return found
+}
+
 const pad = (value: number, width = 2) => String(value).padStart(width, '0')
 
 export function isoDate(date: ParsedDate): string {
@@ -309,6 +337,14 @@ function adaptDateInput(
   type: string,
   dateOrder?: DateOrder,
 ): AdaptedValue {
+  if (type === 'month') {
+    const month = parseMonth(value)
+    if (month)
+      return {
+        value: `${pad(month.year, 4)}-${pad(month.month)}`,
+        confidence: 1,
+      }
+  }
   const parsed = parseDate(value, dateOrder)
   if (!parsed)
     return { value, confidence: 0, error: `"${value}" is not a date` }
