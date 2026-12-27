@@ -188,7 +188,16 @@ export async function getPageMonitor(
     })
     const monitor = new PageMonitor(connection, targetId, sessionId, epoch)
     registry.monitors.set(targetId, monitor)
-    await evictOverflow(browser, registry, targetId)
+    if (!(await evictOverflow(browser, registry, targetId))) {
+      registry.monitors.delete(targetId)
+      monitor.dispose()
+      await browser.protocol.Target.detachFromTarget({
+        sessionId: monitor.sessionId,
+      }).catch(() => {})
+      throw new Error(
+        `Too many pages (${MONITOR_LIMITS.MONITORED_PAGES}) are being monitored with active routes, capture or traces. Stop one of those before watching another page.`,
+      )
+    }
     return monitor
   })()
   registry.pending.set(targetId, creation)
@@ -203,13 +212,22 @@ async function evictOverflow(
   browser: BrowserSession,
   registry: MonitorRegistry,
   keepTarget: string,
-): Promise<void> {
+): Promise<boolean> {
+  const epoch = browser.connectionEpoch()
   while (registry.monitors.size > MONITOR_LIMITS.MONITORED_PAGES) {
-    const victim = [...registry.monitors.entries()].find(
-      ([targetId, monitor]) =>
-        targetId !== keepTarget && !monitor.pinned && !monitor.hasActiveWork(),
+    const entries = [...registry.monitors.entries()].filter(
+      ([targetId]) =>
+        targetId !== keepTarget && !registry.pending.has(targetId),
     )
-    if (!victim) return
+    const victim =
+      entries.find(
+        ([, monitor]) =>
+          monitor.epoch !== epoch ||
+          (!monitor.pinned && !monitor.hasActiveWork()),
+      ) ??
+      entries.find(([, monitor]) => !monitor.pinned) ??
+      entries[0]
+    if (!victim) return false
     const [oldestTarget, oldest] = victim
     registry.monitors.delete(oldestTarget)
     oldest.dispose()
@@ -217,6 +235,7 @@ async function evictOverflow(
       sessionId: oldest.sessionId,
     }).catch(() => {})
   }
+  return true
 }
 
 /** The existing monitor for a page, if any, without attaching a new one. */
@@ -228,14 +247,30 @@ export async function existingPageMonitor(
   if (!registry) return undefined
   const { targetId } = await browser.pages.getSession(pageId)
   const monitor = registry.monitors.get(targetId)
-  return monitor && !monitor.closed ? monitor : undefined
+  if (!monitor || monitor.closed) return undefined
+  if (monitor.epoch !== browser.connectionEpoch()) {
+    monitor.dispose()
+    registry.monitors.delete(targetId)
+    return undefined
+  }
+  return monitor
 }
 
 /** All live monitors of this connection, oldest first. */
 export function livePageMonitors(browser: BrowserSession): PageMonitor[] {
   const registry = registries.get(browser.protocol as object)
   if (!registry) return []
-  return [...registry.monitors.values()].filter((monitor) => !monitor.closed)
+  const epoch = browser.connectionEpoch()
+  const live: PageMonitor[] = []
+  for (const [targetId, monitor] of registry.monitors) {
+    if (monitor.closed || monitor.epoch !== epoch) {
+      if (!monitor.closed) monitor.dispose()
+      registry.monitors.delete(targetId)
+      continue
+    }
+    live.push(monitor)
+  }
+  return live
 }
 
 /** State attached to a monitor, without creating it. */

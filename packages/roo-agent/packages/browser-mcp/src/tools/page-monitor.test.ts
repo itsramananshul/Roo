@@ -4,6 +4,11 @@ import { consoleTool } from './console'
 import { executeTool } from './framework'
 import { network } from './network'
 import { network_route } from './network-route'
+import {
+  existingPageMonitor,
+  livePageMonitors,
+  MONITOR_LIMITS,
+} from './page-monitor'
 import { tabs } from './tabs'
 
 type Handler = (params: unknown, sessionId: string) => void
@@ -14,6 +19,7 @@ function fakePages() {
   const calls: { method: string; sessionId: string; params?: unknown }[] = []
   const detached: string[] = []
   let nextMonitor = 0
+  let epoch = 1
   const sessionApi = (sessionId: string) =>
     new Proxy(
       {},
@@ -57,7 +63,7 @@ function fakePages() {
   const url = (pageId: number) => `https://p${pageId}.test/`
   const session = {
     protocol,
-    connectionEpoch: () => 1,
+    connectionEpoch: () => epoch,
     pages: {
       getSession: async (pageId: number) => ({
         targetId: `t${pageId}`,
@@ -74,7 +80,15 @@ function fakePages() {
       refresh: async (pageId: number) => ({ url: url(pageId) }),
     },
   } as unknown as BrowserSession
-  return { session, emit, calls, detached }
+  return {
+    session,
+    emit,
+    calls,
+    detached,
+    setEpoch: (value: number) => {
+      epoch = value
+    },
+  }
 }
 
 function textOf(result: { content: unknown[] }): string {
@@ -224,5 +238,49 @@ describe('page monitor eviction', () => {
       reader,
     )
     expect(textOf(capture)).toContain('Not capturing')
+  })
+
+  it('bounds the registry when every monitored page is pinned', async () => {
+    const fake = fakePages()
+    const ctx = { session: fake.session }
+    for (let page = 1; page <= MONITOR_LIMITS.MONITORED_PAGES; page++) {
+      const added = await executeTool(
+        network_route,
+        { page, action: 'add', urlPattern: `*/page${page}*`, effect: 'block' },
+        ctx,
+      )
+      expect(added.isError).toBeFalsy()
+    }
+    const added = await executeTool(
+      network_route,
+      { page: 25, action: 'add', urlPattern: '*/page25*', effect: 'block' },
+      ctx,
+    )
+    expect(added.isError).toBeFalsy()
+    expect(livePageMonitors(fake.session)).toHaveLength(
+      MONITOR_LIMITS.MONITORED_PAGES,
+    )
+    expect(fake.detached).not.toContain('m25')
+    const list = await executeTool(
+      network_route,
+      { page: 25, action: 'list' },
+      ctx,
+    )
+    expect(textOf(list)).toContain('*/page25*')
+  })
+
+  it('does not return monitors from an old browser connection', async () => {
+    const fake = fakePages()
+    const ctx = { session: fake.session }
+    await executeTool(
+      network_route,
+      { page: 1, action: 'add', urlPattern: '*/order*', effect: 'block' },
+      ctx,
+    )
+    expect(await existingPageMonitor(fake.session, 1)).toBeDefined()
+    expect(livePageMonitors(fake.session)).toHaveLength(1)
+    fake.setEpoch(2)
+    expect(await existingPageMonitor(fake.session, 1)).toBeUndefined()
+    expect(livePageMonitors(fake.session)).toHaveLength(0)
   })
 })
