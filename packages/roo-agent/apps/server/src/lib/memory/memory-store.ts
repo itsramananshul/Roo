@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { and, desc, eq, inArray, ne, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, ne, or, sql } from 'drizzle-orm'
+import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 import { getDb } from '../db'
 import {
   type ConversationSummaryRow,
@@ -267,6 +268,50 @@ export function buildFtsQuery(text: string): string | null {
   return unique.map((token) => `"${token.replaceAll('"', '""')}"`).join(' OR ')
 }
 
+/** Scripts that write whole phrases without spaces between words. */
+const UNSPACED_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
+
+export function usesUnspacedScript(text: string): boolean {
+  return UNSPACED_SCRIPT.test(text)
+}
+
+/**
+ * Words for a substring search: ordinary words whole, unspaced-script runs
+ * as overlapping pairs so a word inside a longer phrase is found.
+ */
+export function buildSubstringTerms(text: string): string[] {
+  const tokens = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  const terms: string[] = []
+  for (const token of tokens) {
+    if (usesUnspacedScript(token)) {
+      const chars = [...token]
+      if (chars.length <= 2) {
+        terms.push(token)
+      } else {
+        for (let index = 0; index < chars.length - 1; index++) {
+          terms.push(`${chars[index]}${chars[index + 1]}`)
+        }
+      }
+    } else if (token.length > 1 && !STOP_WORDS.has(token)) {
+      terms.push(token)
+    }
+  }
+  return [...new Set(terms)].slice(0, MAX_FTS_TERMS)
+}
+
+function likePattern(term: string): string {
+  return `%${term.replace(/[\\%_]/g, (char) => `\\${char}`)}%`
+}
+
+function substringFilter(column: AnySQLiteColumn, terms: readonly string[]) {
+  return or(
+    ...terms.map(
+      (term) => sql`${column} LIKE ${likePattern(term)} ESCAPE '\\'`,
+    ),
+  )
+}
+
 const DEFAULT_SETTINGS: MemorySettings = {
   notesEnabled: true,
   historyEnabled: true,
@@ -304,6 +349,11 @@ async function listNotes(
 ): Promise<MemoryNote[]> {
   const limit = options.limit ?? 200
   if (options.query !== undefined) {
+    if (usesUnspacedScript(options.query)) {
+      const terms = buildSubstringTerms(options.query)
+      if (terms.length === 0) return []
+      return await findNotesBySubstring(terms, limit, options.kind)
+    }
     const match = buildFtsQuery(options.query)
     // A search with no indexable terms matches nothing; falling back to the
     // unfiltered list would make a nonsense query look like "show everything".
@@ -346,6 +396,21 @@ async function findNotes(
   `)
   // Raw rows carry the integer 0/1 that SQLite stores for the boolean column.
   return rows.map((row) => ({ ...row, pinned: Boolean(row.pinned) }))
+}
+
+async function findNotesBySubstring(
+  terms: readonly string[],
+  limit: number,
+  kind?: MemoryNoteKind,
+): Promise<MemoryNote[]> {
+  const filters = [substringFilter(memoryNotes.text, terms)]
+  if (kind) filters.push(eq(memoryNotes.kind, kind))
+  return await getDb()
+    .select(NOTE_COLUMNS)
+    .from(memoryNotes)
+    .where(and(...filters))
+    .orderBy(desc(memoryNotes.updatedAt))
+    .limit(limit)
 }
 
 async function getNote(id: string): Promise<MemoryNote | null> {
@@ -464,6 +529,17 @@ async function findSummaries(
   query: string,
   limit: number,
 ): Promise<ConversationSummary[]> {
+  if (usesUnspacedScript(query)) {
+    const terms = buildSubstringTerms(query)
+    if (terms.length === 0) return []
+    const rows = await getDb()
+      .select(SUMMARY_COLUMNS)
+      .from(conversationSummaries)
+      .where(substringFilter(conversationSummaries.summary, terms))
+      .orderBy(desc(conversationSummaries.updatedAt))
+      .limit(limit)
+    return rows
+  }
   const match = buildFtsQuery(query)
   if (!match) return []
   const rows = await getDb().all<ConversationSummaryRow>(sql`
