@@ -129,15 +129,25 @@ export function detectChallenge(
     }
   }
 
-  for (const marker of signals.markers ?? []) {
-    const provider = MARKER_RULES[marker]
-    if (provider) return { provider, evidence: `page element ${marker}` }
-  }
-
   const title = (signals.title ?? '').trim()
   const text = signals.text ?? ''
   const cfTitle = CLOUDFLARE_TITLES.some((pattern) => pattern.test(title))
   const cfText = CLOUDFLARE_TEXT.find((pattern) => pattern.test(text))
+  const markers = signals.markers ?? []
+  const cloudflarePage =
+    cfTitle ||
+    Boolean(cfText) ||
+    /__cf_chl_|\/cdn-cgi\/challenge-platform\/h\//.test(signals.url) ||
+    markers.includes('script[src*="/orchestrate/chl_page/"]')
+  for (const marker of markers) {
+    const provider = MARKER_RULES[marker]
+    if (!provider) continue
+    // A form id is common on ordinary pages; only Cloudflare's own page
+    // signals make it the Cloudflare check.
+    if (marker === '#challenge-form' && !cloudflarePage) continue
+    return { provider, evidence: `page element ${marker}` }
+  }
+
   if (cfText && (cfTitle || /__cf_chl_/.test(signals.url))) {
     return {
       provider: 'Cloudflare challenge page',
@@ -219,8 +229,21 @@ const PROBE_EXPRESSION = `(() => {
       solved: false,
     });
   }
+  const visibleMarker = (el) => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      if (n.hasAttribute('hidden') || n.hidden) return false;
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) <= 0.05) return false;
+    }
+    return true;
+  };
   const markers = ${JSON.stringify(Object.keys(MARKER_RULES))}.filter((sel) => {
-    try { return !!document.querySelector(sel); } catch { return false; }
+    try {
+      const el = document.querySelector(sel);
+      if (!el) return false;
+      if (sel.startsWith('script')) return true;
+      return visibleMarker(el);
+    } catch { return false; }
   });
   return {
     title: String(document.title || '').slice(0, 200),
