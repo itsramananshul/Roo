@@ -48,15 +48,19 @@ mock.module('@/modules/mcp/managed-mcp-servers.hooks', () => ({
 }))
 
 const { createRoot } = await import('react-dom/client')
-const { QueryClientProvider } = await import('@tanstack/react-query')
+const { QueryClient, QueryClientProvider } = await import(
+  '@tanstack/react-query'
+)
 const { createQueryClient } = await import('@/lib/query/query-client')
 const { INTEGRATIONS_QUERY_KEY } = await import('./user-integrations.hooks')
 const { useSyncRemoteIntegrations } = await import(
   './sync-remote-integrations.hooks'
 )
 
+let sync: ReturnType<typeof useSyncRemoteIntegrations> | undefined
+
 function Probe() {
-  useSyncRemoteIntegrations()
+  sync = useSyncRemoteIntegrations()
   return null
 }
 
@@ -66,6 +70,7 @@ let root: Root
 
 beforeEach(() => {
   stored.clear()
+  sync = undefined
   answer = () => Response.json({ integrations: [], count: 0 })
   globalThis.fetch = (async (input: RequestInfo | URL) =>
     answer(String(input))) as typeof fetch
@@ -122,5 +127,18 @@ describe('remote integrations syncing', () => {
       })
     const client = await render()
     expect(JSON.stringify(dehydrate(client))).not.toContain('Gmail')
+  })
+
+  it('finishes syncing when the list fails so chat can still send', async () => {
+    answer = () =>
+      Response.json(
+        { error: 'Failed to fetch user integrations' },
+        { status: 500 },
+      )
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, networkMode: 'always' } },
+    })
+    await render(client, 50)
+    expect(sync).toEqual({ isSyncing: false, hasSynced: true })
   })
 })

@@ -46,7 +46,12 @@ export function useSyncRemoteIntegrations(): SyncStatus {
   useEffect(() => {
     // Wait for a fresh answer, never a cached list from an earlier page
     // (another panel may still have an app that was since removed).
-    if (isIntegrationsLoading || isError || isFetching) return
+    if (isIntegrationsLoading || isFetching) return
+    if (isError) {
+      // No list to sync; a chat must still be able to send.
+      setSyncState({ isSyncing: false, hasSynced: true })
+      return
+    }
     if (!isFetchedAfterMount) return
 
     // No integrations at all — nothing to sync, mark done
