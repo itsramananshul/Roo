@@ -7,6 +7,7 @@ import { DOWNLOAD_START_CHECK_IN_MS } from './download'
 import {
   claimerOf,
   type DownloadRecord,
+  downloadState,
   downloadsOf,
   formatDownload,
   stalledForMs,
@@ -22,7 +23,7 @@ function toStructured(record: DownloadRecord) {
     guid: record.guid,
     filename: record.suggestedFilename,
     url: record.url,
-    state: record.state,
+    state: downloadState(record),
     receivedBytes: record.receivedBytes,
     totalBytes: record.totalBytes,
     ...(record.filePath && { path: record.filePath }),
@@ -147,7 +148,9 @@ export const downloads = defineTool({
 
     if (args.action === 'cancel') {
       if (target.state !== 'inProgress') {
-        return errorResult(`downloads cancel: it is already ${target.state}.`)
+        return errorResult(
+          `downloads cancel: it is already ${downloadState(target)}.`,
+        )
       }
       await tracker.cancel(target.guid)
       return textResult(
