@@ -279,6 +279,15 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('shows backslash-escaped signs as plain text', () => {
+    expect(parseInline('Price \\*excl. VAT\\* 5')).toEqual([
+      { text: 'Price *excl. VAT* 5' },
+    ])
+    expect(parseInline('\\[not a link\\](x) and \\\\')).toEqual([
+      { text: '[not a link](x) and \\' },
+    ])
+  })
+
   it('reads bold, italic and code inside a link label', () => {
     expect(parseInline('[**Title**](https://a.com)')).toEqual([
       { text: 'Title', bold: true, link: 'https://a.com' },
