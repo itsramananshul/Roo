@@ -12,13 +12,14 @@
  * agree on which entries apply.
  */
 
-const HOST_PATTERN = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+const HOST_PATTERN = /^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*$/
 const IPV4_PATTERN = /^\d{1,3}(?:\.\d{1,3}){3}$/
 
 /**
  * Turns user or model input ("GitHub.com", "https://www.github.com/x",
  * "*.github.com") into the stored host form, or null when it is not a host.
  * A leading `www.` is dropped so a rule written either way matches both.
+ * Non-ASCII names are stored in the same punycode form a URL's host gives.
  */
 export function normalizeDomain(
   input: string | null | undefined,
