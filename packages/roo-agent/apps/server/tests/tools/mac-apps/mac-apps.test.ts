@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import { writeFile } from 'node:fs/promises'
 import { formatAttachmentsForPrompt } from '../../../src/agent/attachments'
 import { formatUserMessage } from '../../../src/agent/format-message'
+import { normalizeMessagesForModel } from '../../../src/agent/message-normalization'
 import {
   buildMacAppsToolSet,
   macAppsToolNames,
@@ -502,6 +503,40 @@ describe('safety rules', () => {
       'delete it',
     )
     expect(latestUserRequest([])).toBe('')
+  })
+
+  it('keeps the user request after a screenshot tool result', () => {
+    const messages = normalizeMessagesForModel(
+      [
+        { role: 'user', content: 'Delete the old draft in Mail' },
+        {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'Taking a look' }],
+        },
+        {
+          role: 'tool',
+          content: [
+            {
+              type: 'tool-result',
+              toolCallId: 't1',
+              toolName: 'screenshot',
+              output: {
+                type: 'content',
+                value: [
+                  {
+                    type: 'file',
+                    data: { type: 'data', data: 'aW1hZ2U=' },
+                    mediaType: 'image/jpeg',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+      { supportsImages: true, supportsMediaInToolResults: false },
+    )
+    expect(latestUserRequest(messages)).toBe('Delete the old draft in Mail')
   })
 
   describe('text from pages and files never counts as the user request', () => {
