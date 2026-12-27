@@ -161,44 +161,76 @@ async function readInBrowser(
   try {
     await session.Page.setDownloadBehavior({ behavior: 'deny' })
   } catch {}
-  // With the runner's signal, goto waits for document.readyState ===
-  // 'complete' (or until the runner stops) instead of returning the half-read
-  // page when a slow load passes the default wait.
-  const load = await browserSession
-    .nav(pageId)
-    .goto(url, signal ? { signal } : undefined)
-  if (load?.download) {
-    return readWithFetch(url, selector, options.fetchImpl ?? fetch, signal)
+  const pageUi = (browserSession as { pageUi?: BrowserSession['pageUi'] })
+    .pageUi
+  let answering: Promise<void> = Promise.resolve()
+  let answeringDialog: unknown
+  const answer = (dialog: { type?: string }) => {
+    if (answeringDialog === dialog) return
+    answeringDialog = dialog
+    answering = answering.then(async () => {
+      try {
+        await session.Page.handleJavaScriptDialog({
+          accept: dialog.type === 'alert' || dialog.type === 'beforeunload',
+        })
+      } catch {}
+      pageUi?.clearDialog(pageId)
+    })
   }
-  if (load?.complete === false && !load.failed && !load.dialog) {
-    throw new Error('The page is still loading')
-  }
-  let reading: PageReading | undefined
-  let quietMs = 0
-  let quietNeededMs = CHANGED_QUIET_MS
-  for (
-    let waitedMs = 0;
-    waitedMs < MAX_SETTLE_MS && quietMs < quietNeededMs;
-    waitedMs += READ_EVERY_MS
-  ) {
-    await sleep(READ_EVERY_MS)
-    signal?.throwIfAborted()
-    const next = await readOnce(session, selector)
-    if (next && 'unloaded' in next) {
-      throw new Error('The page could not be loaded')
+  const stopDialogs = pageUi?.onDialog
+    ? pageUi.onDialog(pageId, answer)
+    : () => {}
+  try {
+    // With the runner's signal, goto waits for document.readyState ===
+    // 'complete' (or until the runner stops) instead of returning the half-read
+    // page when a slow load passes the default wait.
+    const load = await browserSession
+      .nav(pageId)
+      .goto(url, signal ? { signal } : undefined)
+    if (load?.download) {
+      return readWithFetch(url, selector, options.fetchImpl ?? fetch, signal)
     }
-    quietMs = Bun.deepEquals(next, reading) ? quietMs + READ_EVERY_MS : 0
-    quietNeededMs =
-      next && 'text' in next && isUnchanged?.(next.text)
-        ? UNCHANGED_QUIET_MS
-        : CHANGED_QUIET_MS
-    reading = next
+    if (load?.dialog) {
+      const pending = pageUi?.pendingDialog?.(pageId)
+      if (pending) answer(pending)
+      else if (!pageUi?.onDialog) {
+        await session.Page.handleJavaScriptDialog({ accept: false }).catch(
+          () => {},
+        )
+      }
+      await answering
+    } else if (load?.complete === false && !load.failed) {
+      throw new Error('The page is still loading')
+    }
+    let reading: PageReading | undefined
+    let quietMs = 0
+    let quietNeededMs = CHANGED_QUIET_MS
+    for (
+      let waitedMs = 0;
+      waitedMs < MAX_SETTLE_MS && quietMs < quietNeededMs;
+      waitedMs += READ_EVERY_MS
+    ) {
+      await sleep(READ_EVERY_MS)
+      signal?.throwIfAborted()
+      const next = await readOnce(session, selector)
+      if (next && 'unloaded' in next) {
+        throw new Error('The page could not be loaded')
+      }
+      quietMs = Bun.deepEquals(next, reading) ? quietMs + READ_EVERY_MS : 0
+      quietNeededMs =
+        next && 'text' in next && isUnchanged?.(next.text)
+          ? UNCHANGED_QUIET_MS
+          : CHANGED_QUIET_MS
+      reading = next
+    }
+    if (!reading) throw new Error('Could not read the page')
+    if ('status' in reading) throw httpStatusError(reading.status)
+    if ('text' in reading) return reading.text
+    if (selector) throw new SelectorNotFoundError(selector)
+    throw new Error('The page has no body to read')
+  } finally {
+    stopDialogs()
   }
-  if (!reading) throw new Error('Could not read the page')
-  if ('status' in reading) throw httpStatusError(reading.status)
-  if ('text' in reading) return reading.text
-  if (selector) throw new SelectorNotFoundError(selector)
-  throw new Error('The page has no body to read')
 }
 
 /** What the tab shows now; undefined while it moves on to another document. */
