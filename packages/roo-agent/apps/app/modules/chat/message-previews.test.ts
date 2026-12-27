@@ -37,6 +37,15 @@ describe('findTextPreviewTargets', () => {
     expect(targets[1]?.delimiter).toBe(',')
   })
 
+  it('finds a bare path wrapped in bold markers', () => {
+    const targets = findTextPreviewTargets('Saved to **/Users/me/a.pdf**')
+    expect(targets.map((t) => [t.kind, t.name])).toEqual([['pdf', 'a.pdf']])
+    expect(targets[0]?.source).toEqual({
+      type: 'path',
+      path: '/Users/me/a.pdf',
+    })
+  })
+
   it('ignores URLs, relative paths, traversal and unknown extensions', () => {
     expect(
       findTextPreviewTargets(
