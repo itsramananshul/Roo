@@ -10,10 +10,17 @@ import type { ChildProcess } from 'node:child_process'
 import { spawn, spawnSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import {
+  BROWSER_STATE_DIR_ENV,
   BROWSER_SWITCHES,
   browserSwitch,
 } from '@roo/shared/constants/browser-interface'
 import { readEnv } from '@roo/shared/env/roo-env'
+import {
+  assertSafeTestBrowserBinary,
+  assertSafeTestPort,
+  assertSafeTestProfilePath,
+  isInstalledRooDataPath,
+} from './test-safety'
 
 const TEST_USER_DATA_PREFIX = 'roo-test-'
 // Keep teardown below Bun's default 5s hook timeout.
@@ -82,6 +89,16 @@ function killOrphanedTestBrowsers(
 export async function spawnBrowser(
   config: BrowserConfig,
 ): Promise<BrowserState> {
+  assertSafeTestBrowserBinary(config.binaryPath)
+  assertSafeTestProfilePath(config.userDataDir)
+  assertSafeTestPort(config.cdpPort, 'CDP port')
+  assertSafeTestPort(config.serverPort, 'server port')
+  assertSafeTestPort(config.extensionPort, 'extension port')
+  const currentDataDir = readEnv('ROO_DIR')
+  const isolatedStateDir =
+    currentDataDir && !isInstalledRooDataPath(currentDataDir)
+      ? currentDataDir
+      : config.userDataDir
   if (browserState && browserState.config.cdpPort === config.cdpPort) {
     if (await isBrowserRunning(config.cdpPort)) {
       console.log(`Reusing existing browser on CDP port ${config.cdpPort}`)
@@ -120,6 +137,11 @@ export async function spawnBrowser(
     ],
     {
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        ROO_DIR: isolatedStateDir,
+        [BROWSER_STATE_DIR_ENV]: isolatedStateDir,
+      },
     },
   )
 

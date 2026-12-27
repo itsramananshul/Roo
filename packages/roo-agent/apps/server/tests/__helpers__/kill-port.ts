@@ -1,6 +1,8 @@
 import { execSync } from 'node:child_process'
+import { assertSafeTestPort } from './test-safety'
 
 export async function killProcessOnPort(port: number): Promise<void> {
+  assertSafeTestPort(port, 'port to clean up')
   try {
     console.log(`Finding process on port ${port}...`)
 

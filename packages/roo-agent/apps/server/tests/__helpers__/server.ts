@@ -9,6 +9,8 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { BROWSER_STATE_DIR_ENV } from '@roo/shared/constants/browser-interface'
+import { assertSafeTestPort, isInstalledRooDataPath } from './test-safety'
 
 const SERVER_ENTRYPOINT_PATH = resolve(
   dirname(import.meta.path),
@@ -120,6 +122,9 @@ export function getServerState(): ServerState | null {
 }
 
 export async function spawnServer(config: ServerConfig): Promise<ServerState> {
+  assertSafeTestPort(config.cdpPort, 'CDP port')
+  assertSafeTestPort(config.serverPort, 'server port')
+  assertSafeTestPort(config.extensionPort, 'extension port')
   if (
     serverState &&
     JSON.stringify(serverState.config) === JSON.stringify(config)
@@ -166,6 +171,12 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
     )}\n`,
   )
 
+  const configuredDataDir =
+    globalThis.process.env.ROO_DIR || globalThis.process.env.BROWSEROS_DIR
+  const dataDir =
+    configuredDataDir && !isInstalledRooDataPath(configuredDataDir)
+      ? configuredDataDir
+      : mkdtempSync(join(tmpdir(), 'roo-test-server-data-'))
   const stdoutBuffer: string[] = []
   const stderrBuffer: string[] = []
   const process = spawn(
@@ -176,6 +187,8 @@ export async function spawnServer(config: ServerConfig): Promise<ServerState> {
       env: {
         ...globalThis.process.env,
         NODE_ENV: 'test',
+        ROO_DIR: dataDir,
+        [BROWSER_STATE_DIR_ENV]: dataDir,
         ROO_USE_MOCK_LLM: 'true',
       },
     },
