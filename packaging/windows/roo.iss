@@ -374,11 +374,35 @@ begin
   WizardForm.RunList.Height := WizardForm.RunList.Height - Added;
 end;
 
+// Roo.exe copies the common Start menu shortcut into the user's own Start
+// menu so a taskbar pin can be stamped. Remove that copy on uninstall, but
+// only when it starts this install's Roo.exe; a shortcut of the user's own is
+// left alone.
+procedure RemoveOwnStartMenuShortcut;
+var
+  Shell, Link: Variant;
+  Path, Target: String;
+begin
+  Path := ExpandConstant('{userprograms}\Roo.lnk');
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    Target := Link.TargetPath;
+  except
+    Log('could not read shortcut ' + Path);
+    Exit;
+  end;
+  if Lowercase(Target) <> Lowercase(ExpandConstant('{app}\Roo.exe')) then Exit;
+  if DeleteFile(Path) then Log('removed ' + Path) else Log('could not remove ' + Path);
+end;
+
 // Everything {app} holds of an update that was cut off, before the uninstaller
 // removes the files it knows.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep <> usUninstall then Exit;
+  if IsAdminInstallMode then RemoveOwnStartMenuShortcut;
   if RestorePrevious(ExpandConstant('{app}')) then DeleteOldFolders(ExpandConstant('{app}'));
 end;
 
