@@ -49,6 +49,8 @@ it.each([
   ['../a\\b:c*?"<>|\u202e\0', 'a-b-c.docx'],
   ['report_v2.docx', 'report_v2.docx'],
   ['con', 'con-file.docx'],
+  ['con.10', 'con-file.10.docx'],
+  ['final.', 'final.docx'],
   ['!!!', 'document.docx'],
 ])('names the document %p %p', async (filename, expected) => {
   const path = await writeNamedToolOutputFile({
@@ -59,19 +61,21 @@ it.each([
   expect(basename(path)).toBe(expected)
 })
 
-it('keeps a name ending after a dot when it is not the file extension', async () => {
-  const names = await Promise.all(
-    ['Report v1.5', 'Invoice 12.2026'].map(async (filename) =>
-      basename(
-        await writeNamedToolOutputFile({
-          filename,
-          extension: 'pdf',
-          content: new Uint8Array([1]),
-        }),
-      ),
-    ),
-  )
-  expect(names).toEqual(['Report-v1-5.pdf', 'Invoice-12-2026.pdf'])
+it.each([
+  ['Report v1.2', 'Report-v1.2.csv'],
+  ['Invoice 12.2026', 'Invoice-12.2026.csv'],
+  ['Statement 2026.10', 'Statement-2026.10.csv'],
+  ['Statement 2026.11', 'Statement-2026.11.csv'],
+  ['data.2', 'data.2.csv'],
+  ['report.csv', 'report.csv'],
+  ['report.pdf', 'report.csv'],
+])('keeps the part after a dot in %p', async (filename, expected) => {
+  const path = await writeNamedToolOutputFile({
+    filename,
+    extension: 'csv',
+    content: new Uint8Array([1]),
+  })
+  expect(basename(path)).toBe(expected)
 })
 
 it('saves two documents with one very long title', async () => {
