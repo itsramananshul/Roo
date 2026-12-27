@@ -75,6 +75,24 @@ export function isSecureField(element: { role?: string; subrole?: string }) {
 export const SECURE_FIELD_MESSAGE =
   'Refused: that is a password field (AXSecureTextField). mac_apps never types or sets passwords; ask the user to enter it themselves. Nothing was typed.'
 
+/**
+ * Typing stopped after a Tab or new line had moved the focus: `typed`
+ * characters of `text` are on the screen already. Says how many, never which:
+ * they may be a password.
+ */
+export function stoppedTypingMessage(
+  text: string,
+  typed: number,
+  where: { blocked?: BlockedApp } | 'password-field',
+): string {
+  const key = text[typed - 1] === '\t' ? 'Tab' : 'new line'
+  const reason =
+    where === 'password-field'
+      ? 'the focus is in a password field (AXSecureTextField). mac_apps never types or sets passwords; ask the user to enter it themselves.'
+      : `${where.blocked?.name ?? 'an off-limits app'} is in front, and mac_apps does not operate it${where.blocked ? ` (${where.blocked.reason})` : ''}.`
+  return `Stopped typing: after a ${key}, ${reason} The first ${typed} of ${text.length} characters, that ${key} included, were already typed; the rest was not. Do not type the first part again.`
+}
+
 export type DestructiveKind = 'empty-trash' | 'uninstall' | 'erase' | 'delete'
 
 const DESTRUCTIVE_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
