@@ -331,7 +331,7 @@ describe('markdown blocks', () => {
       'Share: \\\\server\\public\\_new and D:\\Exports\\',
       S`C:\Program Files (x86)\_old, (C:\Users\Anna Smith\.ssh)`,
       S`%APPDATA%\.roo`,
-      S`C:\logs\*.txt`,
+      S`C:\logs\*.txt and C:\tmp\*.txt, D:\a\*.* or D:\b\*`,
     ]) {
       expect(parseInline(text)).toEqual([{ text }])
     }
