@@ -310,6 +310,108 @@ describe('waitExpression', () => {
     expect(run('selector', '#shadow-btn')).toBe(true)
     expect(run('selector', '#missing')).toBe(false)
   })
+
+  it('does not match hidden text in or behind a shadow root', () => {
+    const hidden = {
+      nodeType: 1,
+      tagName: 'P',
+      checkVisibility: () => false,
+      childNodes: [{ nodeType: 3, nodeValue: 'Secret hidden words' }],
+    }
+    const shown = {
+      nodeType: 1,
+      tagName: 'P',
+      checkVisibility: () => true,
+      childNodes: [{ nodeType: 3, nodeValue: 'Shown words' }],
+    }
+    const shadowRoot = {
+      nodeType: 11,
+      querySelector: () => null,
+      querySelectorAll: () => [hidden, shown],
+      childNodes: [hidden, shown],
+    }
+    const hiddenHost = {
+      nodeType: 1,
+      tagName: 'X-HIDDEN',
+      checkVisibility: () => false,
+      shadowRoot: {
+        nodeType: 11,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        childNodes: [{ nodeType: 3, nodeValue: 'Host hidden words' }],
+      },
+    }
+    const host = {
+      nodeType: 1,
+      tagName: 'X-CARD',
+      checkVisibility: () => true,
+      shadowRoot,
+    }
+    const doc = {
+      body: { innerText: 'Light text' },
+      createDocumentFragment: () => ({ querySelector: () => null }),
+      querySelector: () => null,
+      querySelectorAll: (selector: string) =>
+        selector === '*' ? [host, hiddenHost] : [],
+    }
+    const run = (value: string) =>
+      new Function('document', `return ${waitExpression('text', value)}`)(doc)
+    expect(run('Shown words')).toBe(true)
+    expect(run('Secret hidden words')).toBe(false)
+    expect(run('Host hidden words')).toBe(false)
+  })
+
+  it('does not match text across separate blocks', () => {
+    const first = {
+      nodeType: 1,
+      tagName: 'P',
+      childNodes: [{ nodeType: 3, nodeValue: 'alpha' }],
+    }
+    const second = {
+      nodeType: 1,
+      tagName: 'P',
+      childNodes: [{ nodeType: 3, nodeValue: 'beta' }],
+    }
+    const shadowRoot = {
+      nodeType: 11,
+      querySelector: () => null,
+      querySelectorAll: () => [first, second],
+      childNodes: [first, second],
+    }
+    const host = { nodeType: 1, tagName: 'X-CARD', shadowRoot }
+    const doc = {
+      body: { innerText: 'Light text' },
+      createDocumentFragment: () => ({ querySelector: () => null }),
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => (selector === '*' ? [host] : []),
+    }
+    const run = (value: string) =>
+      new Function('document', `return ${waitExpression('text', value)}`)(doc)
+    expect(run('alphabeta')).toBe(false)
+    expect(run('alpha')).toBe(true)
+  })
+
+  it('does not check visibility of every plain element on a large page', () => {
+    let styleChecks = 0
+    const plain = Array.from({ length: 5000 }, () => ({
+      nodeType: 1,
+      tagName: 'DIV',
+      get checkVisibility() {
+        styleChecks++
+        return () => true
+      },
+    }))
+    const doc = {
+      body: { innerText: 'Light text' },
+      createDocumentFragment: () => ({ querySelector: () => null }),
+      querySelector: () => null,
+      querySelectorAll: (selector: string) => (selector === '*' ? plain : []),
+    }
+    const run = (value: string) =>
+      new Function('document', `return ${waitExpression('text', value)}`)(doc)
+    expect(run('Missing')).toBe(false)
+    expect(styleChecks).toBe(0)
+  })
 })
 
 describe('wait for a selector', () => {

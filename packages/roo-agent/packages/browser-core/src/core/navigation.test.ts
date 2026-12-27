@@ -205,6 +205,18 @@ describe('Navigation: commands the browser does not answer', () => {
     expect(state.awaitingResponse).toBeUndefined()
   })
 
+  it('reports a failed load as failed even when a navigation is pending', async () => {
+    const { nav } = navigationFor({
+      answer: 'now',
+      result: { errorText: 'net::ERR_NAME_NOT_RESOLVED' },
+      states: ['hang'],
+      pending: { url: 'https://slow.test/' },
+    })
+    const state = await nav.goto('https://down.test/', { returnAfterMs: 150 })
+    expect(state).toMatchObject({ failed: 'net::ERR_NAME_NOT_RESOLVED' })
+    expect(state.awaitingResponse).toBeUndefined()
+  })
+
   it('returns when a leave-page dialog holds the navigation', async () => {
     const { nav, fireDialog } = navigationFor({ answer: 'never' })
     const waiting = nav.goto('https://next.test/', {
