@@ -46,6 +46,19 @@ describe('run', () => {
     })
   }
 
+  it('does not end at once for a timeout past the timer limit', async () => {
+    const result = await executeTool(
+      run,
+      {
+        code: 'await new Promise((resolve) => setTimeout(resolve, 300)); return 1',
+        timeout: 3_000_000_000,
+      },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('return: 1')
+  })
+
   it('adds no hint to other errors', async () => {
     const result = await executeTool(
       run,
