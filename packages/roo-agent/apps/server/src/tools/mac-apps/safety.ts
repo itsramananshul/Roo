@@ -77,7 +77,7 @@ export type DestructiveKind = 'empty-trash' | 'uninstall' | 'erase' | 'delete'
 const DESTRUCTIVE_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
   ['empty-trash', /\bempty\s+(the\s+)?(trash|bin)\b/i],
   ['uninstall', /\buninstall/i],
-  ['erase', /\b(erase|wipe|format)\b/i],
+  ['erase', /\b(erase|wipe)\b/i],
   [
     'delete',
     /\b(delete|remove|move\s+to\s+(the\s+)?(trash|bin)|put\s+in\s+(the\s+)?(trash|bin))\b/i,

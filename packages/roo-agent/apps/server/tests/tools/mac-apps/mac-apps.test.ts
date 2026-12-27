@@ -428,6 +428,9 @@ describe('safety rules', () => {
     ).toBeUndefined()
     expect(destructiveKind('Save', 'AXButton')).toBeUndefined()
     expect(destructiveKind("Don't Save", 'AXButton')).toBeUndefined()
+    expect(destructiveKind('Format', 'AXMenuBarItem')).toBeUndefined()
+    expect(destructiveKind('Format', 'AXCheckBox')).toBeUndefined()
+    expect(destructiveKind('Format:', 'AXPopUpButton')).toBeUndefined()
   })
 
   it('requires the matching words in the user request', () => {
@@ -767,6 +770,132 @@ describe('runMacApps refusals', () => {
       role: 'AXButton',
       title: 'Delete',
     })
+  })
+
+  it('does not ask to erase for harmless Format controls', async () => {
+    const questions: string[] = []
+    const tree = {
+      app: { pid: 101, name: 'TextEdit', bundleId: 'com.apple.TextEdit' },
+      windows: ['Untitled'],
+      root: { kind: 'window', index: 0, title: 'Untitled' },
+      truncated: false,
+      node: {
+        role: 'AXWindow',
+        title: 'Untitled',
+        x: 100,
+        y: 50,
+        w: 600,
+        h: 400,
+        path: [],
+        c: [
+          {
+            role: 'AXPopUpButton',
+            title: 'Format:',
+            value: 'PDF',
+            x: 10,
+            y: 10,
+            w: 100,
+            h: 20,
+          },
+          {
+            role: 'AXCheckBox',
+            title: 'Format',
+            x: 120,
+            y: 10,
+            w: 80,
+            h: 20,
+          },
+        ],
+      },
+      menubar: {
+        role: 'AXMenuBar',
+        path: [],
+        x: 0,
+        y: 0,
+        w: 300,
+        h: 20,
+        c: [
+          {
+            role: 'AXMenuBarItem',
+            title: 'Edit',
+            x: 0,
+            y: 0,
+            w: 30,
+            h: 20,
+            c: [
+              {
+                role: 'AXMenu',
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 0,
+                c: [
+                  {
+                    role: 'AXMenuItem',
+                    title: 'Format',
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    }
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps') return APPS
+      if (req.mode === 'tree') return tree
+      if (req.mode === 'menu')
+        return { did: 'menu', resolved: ['Format'], app: APPS.apps[0] }
+      if (req.mode === 'act')
+        return req.op === 'select'
+          ? {
+              did: 'select-option',
+              option: 'PDF',
+              info: { role: req.target.role },
+            }
+          : { did: 'AXPress', info: { role: req.target.role } }
+      return {}
+    })
+    const ctx = ctxWith(fake.run, {
+      userRequest: () => 'make the title bold',
+      requestApproval: async (question) => {
+        questions.push(question)
+        return false
+      },
+    })
+    const treeResult = await runMacApps(
+      input({ action: 'tree', app: 'TextEdit', menus: true }),
+      ctx,
+    )
+    const refOf = (needle: string) =>
+      treeResult.text
+        .split('\n')
+        .find((line) => line.includes(needle))
+        ?.match(/\[(e\d+)\]/)?.[1] as string
+    const checkbox = await runMacApps(
+      input({ action: 'press', ref: refOf('CheckBox "Format"') }),
+      ctx,
+    )
+    const popup = await runMacApps(
+      input({
+        action: 'select',
+        ref: refOf('PopUpButton "Format:"'),
+        option: 'PDF',
+      }),
+      ctx,
+    )
+    const menu = await runMacApps(
+      input({ action: 'menu', app: 'TextEdit', menu_path: 'Edit > Format' }),
+      ctx,
+    )
+    expect(checkbox.isError).toBeFalsy()
+    expect(popup.isError).toBeFalsy()
+    expect(menu.isError).toBeFalsy()
+    expect(questions).toEqual([])
   })
 
   it('asks for approval when the request does not mention it, and honours a denial', async () => {
