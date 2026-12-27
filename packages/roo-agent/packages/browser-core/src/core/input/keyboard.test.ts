@@ -94,6 +94,19 @@ describe('select-all over CDP', () => {
   })
 })
 
+describe('the Space key', () => {
+  it('is the space character whichever way it is named', async () => {
+    for (const combo of ['Space', 'space', 'Shift+Space', ' ']) {
+      const events: KeyEvent[] = []
+      await pressCombo(fakeSession(events), combo)
+      const main = events.find((e) => e.type === 'keyDown' && e.key !== 'Shift')
+      expect(main?.key).toBe(' ')
+      expect(main?.code).toBe('Space')
+      expect(main?.windowsVirtualKeyCode).toBe(32)
+    }
+  })
+})
+
 describe('typeText', () => {
   it('types a Windows line ending as one new line', async () => {
     const events: KeyEvent[] = []
