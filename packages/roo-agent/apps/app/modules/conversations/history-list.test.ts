@@ -77,6 +77,15 @@ describe('local history navigation', () => {
     )
   })
 
+  it('finds lines split by a line break or extra spaces', () => {
+    const conversations = [
+      row('a', now, 'Compare these\nflights to Lisbon'),
+      row('b', now, 'Compare  these notes'),
+    ]
+    expect(historyList(conversations, 'these flights', 6, now).total).toBe(1)
+    expect(historyList(conversations, 'compare these', 6, now).total).toBe(2)
+  })
+
   it('handles untitled, empty and unmatched histories', () => {
     expect(conversationTitle('  ')).toBe('Untitled conversation')
     expect(historyList([], '', 6, now)).toEqual({
