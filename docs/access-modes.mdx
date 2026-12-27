@@ -5,7 +5,7 @@ description: "Full access, Auto and Manual: exactly what the agent may do in eac
 
 The pill under the composer sets how much the agent may do in this conversation. The default
 is **Full access**, where Roo never stops to ask for approval. In **Auto** and **Manual**, Roo
-asks you before the agent opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
+asks you before the agent sends, buys or deletes something, opens [Roo's own pages or a file on your computer](#roos-own-pages-and-local-files)
 in a tab, [uploads a file](#files-the-agent-uploads), changes something on the browser's settings or extensions pages,
 [runs a script of its own](#the-agents-own-scripts), or keeps
 [a download that may be harmful](#downloads-that-may-be-harmful), and on Windows before it
@@ -23,7 +23,7 @@ itself. A tab the agent handed to you, for example to log in, still waits for yo
 | Mode | In the picker | In one line |
 |---|---|---|
 | **Full access** | "Acts on pages and files without asking" | The agent can act anywhere on your computer that your user account can |
-| **Auto** | "Browses freely; leaves your files and shell alone" | Fully autonomous in the browser, read-only on your disk, no shell |
+| **Auto** | "Asks before it sends, buys or deletes; leaves your files and shell alone" | Works on its own in the browser, but asks before sending, buying, deleting, uploading or keeping a risky download; read-only on your disk, no shell |
 | **Manual** | "Acts only when you explicitly order it" | Same tools as Full access, but it says what it will change and waits for your go-ahead |
 
 ## What each mode allows
@@ -32,7 +32,7 @@ For a **native model agent** (a provider you added in Roo):
 
 | | Full access | Auto | Manual |
 |---|---|---|---|
-| Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes | Yes; changes only after your go-ahead |
+| Browser tools (read, click, type, navigate, tabs, downloads, documents…) | Yes | Yes; asks before sending, buying or deleting something | Yes; changes only after your go-ahead |
 | Roo's own pages and local files, opened or read in a tab | Yes | Only after you say yes | Only after you say yes |
 | Files on your computer, uploaded or dropped into a website | Yes | Only after you say yes | Only after you say yes |
 | Browser settings and extensions pages (`chrome://…`) | Yes | Reads freely; changes only after you say yes | Reads freely; changes only after you say yes |

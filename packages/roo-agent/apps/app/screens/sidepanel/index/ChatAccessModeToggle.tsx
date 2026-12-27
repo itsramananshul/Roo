@@ -30,7 +30,8 @@ const ACCESS_MODES: Array<{
   {
     value: 'auto',
     label: 'Auto',
-    description: 'Browses freely; leaves your files and shell alone',
+    description:
+      'Asks before it sends, buys or deletes; leaves your files and shell alone',
     icon: ShieldHalf,
   },
   {
