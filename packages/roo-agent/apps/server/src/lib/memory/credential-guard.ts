@@ -215,6 +215,8 @@ export function detectSecret(text: string): SecretKind | null {
     rule.pattern.lastIndex = 0
     for (const match of text.matchAll(rule.pattern)) {
       const value = rule.keepGroup ? (match[2] ?? match[0]) : match[0]
+      // Already-redacted text stays safe through a second guard pass.
+      if (value.startsWith(REDACTED)) continue
       if (!rule.validate || rule.validate(match[0], value)) return rule.kind
     }
   }
@@ -233,6 +235,7 @@ export function redactSecrets(text: string): string {
       const match = args[0] as string
       const label = rule.keepGroup ? (args[1] as string) : ''
       const value = rule.keepGroup ? (args[2] as string) : match
+      if (value.startsWith(REDACTED)) return match
       if (rule.validate && !rule.validate(match, value)) return match
       return `${label}${REDACTED}`
     })
