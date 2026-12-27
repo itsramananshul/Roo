@@ -174,7 +174,9 @@ export async function readGithub(
       r.topics?.length ? `Topics: ${r.topics.join(', ')}` : '',
       readme.status === 200
         ? `\n## README\n\n${clip(readme.body, GITHUB_LIMITS.README_CHARS)}`
-        : '\n(No README available.)',
+        : readme.status === 404
+          ? '\n(No README available.)'
+          : `\n(README could not be loaded: HTTP ${readme.status}.)`,
     ]
     return {
       status: 200,
@@ -222,6 +224,13 @@ export async function readGithub(
     if (i.comments > list.length) {
       lines.push('', `… ${i.comments - list.length} more comments on GitHub.`)
     }
+  } else if (i.comments > 0) {
+    lines.push(
+      '',
+      `## Comments (${i.comments})`,
+      '',
+      `(Comments could not be loaded: HTTP ${comments.status}.)`,
+    )
   }
   return {
     status: 200,

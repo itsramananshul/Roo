@@ -473,6 +473,65 @@ describe('github', () => {
     expect(extracted?.markdown).toContain('## README')
   })
 
+  it('says when the README could not be loaded, not that the repo has none', async () => {
+    const fetcher: JsonFetcher = async (url) => {
+      if (url.endsWith('/readme')) return { status: 403, body: '{}' }
+      return {
+        status: 200,
+        body: JSON.stringify({
+          full_name: 'kepano/defuddle',
+          description: null,
+          html_url: 'https://github.com/kepano/defuddle',
+          homepage: null,
+          stargazers_count: 1,
+          forks_count: 1,
+          open_issues_count: 0,
+          language: null,
+          license: null,
+          default_branch: 'main',
+          pushed_at: '2026-11-20T00:00:00Z',
+          archived: false,
+          fork: false,
+        }),
+      }
+    }
+    const { extracted } = await readGithub(
+      { kind: 'repo', owner: 'kepano', repo: 'defuddle' },
+      fetcher,
+    )
+    expect(extracted?.markdown).toContain('README could not be loaded')
+    expect(extracted?.markdown).toContain('HTTP 403')
+    expect(extracted?.markdown).not.toContain('No README available')
+  })
+
+  it('says when the comments could not be loaded instead of hiding them', async () => {
+    const fetcher: JsonFetcher = async (url) => {
+      if (url.includes('/comments'))
+        return { status: 403, body: '{"message":"rate limit"}' }
+      return {
+        status: 200,
+        body: JSON.stringify({
+          title: 'Broken button',
+          state: 'open',
+          html_url: 'https://github.com/kepano/defuddle/issues/7',
+          user: { login: 'ada' },
+          body: 'It does not work.',
+          labels: [],
+          comments: 7,
+          created_at: '2026-11-20T00:00:00Z',
+          closed_at: null,
+        }),
+      }
+    }
+    const { extracted } = await readGithub(
+      { kind: 'issue', owner: 'kepano', repo: 'defuddle', number: 7 },
+      fetcher,
+    )
+    expect(extracted?.markdown).toContain('Comments (7)')
+    expect(extracted?.markdown).toContain('Comments could not be loaded')
+    expect(extracted?.markdown).toContain('HTTP 403')
+  })
+
   it('returns null with the status when the API refuses (private or rate limited)', async () => {
     const result = await readGithub(
       { kind: 'issue', owner: 'a', repo: 'b', number: 1 },
