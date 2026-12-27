@@ -262,6 +262,19 @@ describe('suggestAction', () => {
       'click',
     )
   })
+
+  it('suggests fill for a combobox that is a text field', () => {
+    for (const tag of ['INPUT', 'TEXTAREA']) {
+      expect(
+        suggestAction({ ref: 'e1', role: 'combobox', tag }, 2).args.kind,
+      ).toBe('fill')
+    }
+    for (const tag of ['SELECT', 'DIV', 'BUTTON']) {
+      expect(
+        suggestAction({ ref: 'e1', role: 'combobox', tag }, 2).args.kind,
+      ).toBe('select')
+    }
+  })
 })
 
 describe('find helpers', () => {
