@@ -978,7 +978,17 @@ def _sympy_reply(req):
             value = sympy.reduce_inequalities(relations, syms[0])
             return _out(value)
         started = time.monotonic()
-        solutions = sympy.solve(relations, syms, dict=True)
+        try:
+            solutions = sympy.solve(relations, syms, dict=True)
+        except NotImplementedError:
+            if not any(rel.has(sympy.Abs) for rel in relations):
+                raise
+            # solve refuses Abs unless the variables are known to be real.
+            real_syms = [sympy.Symbol(s.name, real=True) for s in syms]
+            back = dict(zip(real_syms, syms))
+            real_relations = [rel.subs(dict(zip(syms, real_syms))) for rel in relations]
+            solutions = [{back.get(k, k): v.subs(back) for k, v in solution.items()}
+                         for solution in sympy.solve(real_relations, real_syms, dict=True)]
         solved_note = None
         # An empty list does not mean that there is no solution.
         if not solutions and len(relations) == 1 and isinstance(relations[0], (sympy.Eq, sympy.Expr)):
