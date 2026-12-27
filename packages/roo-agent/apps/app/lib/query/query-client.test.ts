@@ -11,9 +11,12 @@ const flush = async () => {
 
 /** Moves fake time forward, with the promises before and after settled. */
 const pass = async (ms: number) => {
-  await flush()
-  jest.advanceTimersByTime(ms)
-  await flush()
+  const step = 250
+  for (let done = 0; done < ms; done += step) {
+    await flush()
+    jest.advanceTimersByTime(Math.min(step, ms - done))
+    await flush()
+  }
 }
 
 // The Roo server is on this computer, so it answers without Wi-Fi too. Paused
@@ -66,6 +69,28 @@ it('keeps asking while the local server is still starting', async () => {
     serverUp = true
     await pass(60_000)
     expect(await outcome).toBe('ready')
+  } finally {
+    jest.useRealTimers()
+  }
+})
+
+it('gives other errors the short retry window', async () => {
+  jest.useFakeTimers()
+  try {
+    const client = createQueryClient()
+    let calls = 0
+    const outcome = client
+      .fetchQuery({
+        queryKey: ['bad'],
+        queryFn: async () => {
+          calls++
+          throw new TypeError('Cannot read properties of undefined')
+        },
+      })
+      .catch(() => 'gave up')
+    await pass(20_000)
+    expect(await outcome).toBe('gave up')
+    expect(calls).toBe(4)
   } finally {
     jest.useRealTimers()
   }
