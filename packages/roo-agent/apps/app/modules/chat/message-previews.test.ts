@@ -246,15 +246,38 @@ describe('local URLs', () => {
         )) as unknown as typeof fetch
       expect(
         await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
-      ).toEqual({
-        available: false,
-        reason: 'Only files in the agent output folder can be opened',
-      })
+      ).toEqual({ available: false, missing: false })
       globalThis.fetch = (async () =>
         new Response('bytes', { status: 200 })) as unknown as typeof fetch
       expect(
         await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
       ).toEqual({ available: true })
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  it('treats any 404 answer as a missing file, whatever its error text', async () => {
+    const original = globalThis.fetch
+    try {
+      for (const error of ['File not found', 'ENOENT: no such file']) {
+        globalThis.fetch = (async () =>
+          new Response(JSON.stringify({ error }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          })) as unknown as typeof fetch
+        expect(
+          await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
+        ).toEqual({ available: false, missing: true })
+      }
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ error: 'Server error' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        })) as unknown as typeof fetch
+      expect(
+        await checkLocalFile('http://127.0.0.1:9100/files/raw?path=%2Fx.pdf'),
+      ).toEqual({ available: false, missing: false })
     } finally {
       globalThis.fetch = original
     }

@@ -248,34 +248,36 @@ export function previewUrl(
   return baseUrl ? rawFileUrl(baseUrl, source.path, options) : undefined
 }
 
+export const PREVIEW_UNAVAILABLE = 'Preview unavailable'
+export const MISSING_FILE = 'This file is no longer there.'
+
 export type LocalFileCheck =
   | { available: true }
-  | { available: false; reason: string }
+  | { available: false; missing: boolean }
+
+/** The words a card shows when a local file cannot be previewed. */
+export function localFileNote(missing: boolean): string {
+  return missing ? MISSING_FILE : PREVIEW_UNAVAILABLE
+}
 
 /**
  * Asks the agent server whether a local file can be opened. The server only
- * serves its output folder and answers other paths with a JSON error, which
- * is the message the user should see instead of a dead button.
+ * serves its output folder and answers other paths with a JSON error; a 404
+ * means the file itself is gone, in new and released servers alike.
  */
 export async function checkLocalFile(url: string): Promise<LocalFileCheck> {
   let response: Response
   try {
     response = await fetch(url)
   } catch {
-    return { available: false, reason: 'Preview unavailable' }
+    return { available: false, missing: false }
   }
   if (response.ok) {
     await response.body?.cancel().catch(() => undefined)
     return { available: true }
   }
-  let reason = 'Preview unavailable'
-  try {
-    const body = (await response.json()) as { error?: unknown }
-    if (typeof body?.error === 'string' && body.error) reason = body.error
-  } catch {
-    // Not the server's JSON error.
-  }
-  return { available: false, reason }
+  await response.body?.cancel().catch(() => undefined)
+  return { available: false, missing: response.status === 404 }
 }
 
 // Absolute paths on this computer start in a system folder or name a file
