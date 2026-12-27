@@ -32,6 +32,7 @@ import {
 import {
   ensureSandboxWorkspace,
   sandboxDirName,
+  sandboxRead,
 } from '../../../src/tools/sandbox/workspace'
 
 const previous = process.env.ROO_DIR
@@ -147,6 +148,15 @@ describe('sandbox workspace', () => {
     writeFileSync(join(root, 'utf16.txt'), utf16)
     const decoded = await runSandboxRead(conversationId, { path: 'utf16.txt' })
     expect(decoded.text).toBe('Café ☕\n')
+  })
+
+  it('does not cut an emoji in half between read chunks', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    writeFileSync(join(root, 'emoji.txt'), 'ab😀cd')
+    const first = await sandboxRead(root, 'emoji.txt', 0, 3)
+    expect(first).toBe('ab\n\n[4 more characters; read again with offset=2]')
+    const next = await sandboxRead(root, 'emoji.txt', 2, 3)
+    expect(next).toBe('😀c\n\n[1 more characters; read again with offset=5]')
   })
 
   it('rejects traversal, absolute paths and symlink escapes', async () => {
