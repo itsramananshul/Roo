@@ -591,18 +591,25 @@ function frameMatch(
   }
 }
 
-function inspectAxNodes(
+async function inspectAxNodes(
   session: ProtocolApi,
   nodes: readonly AXNode[],
 ): Promise<ElementState[]> {
-  return Promise.all(
-    nodes.map(async (node) => ({
-      ...(await inspectNode(session, node.backendDOMNodeId as number).catch(
-        () => ({ visible: false }),
+  const states: ElementState[] = []
+  for (let start = 0; start < nodes.length; start += MAX_ELEMENT_MATCHES) {
+    const batch = nodes.slice(start, start + MAX_ELEMENT_MATCHES)
+    states.push(
+      ...(await Promise.all(
+        batch.map(async (node) => ({
+          ...(await inspectNode(session, node.backendDOMNodeId as number).catch(
+            () => ({ visible: false }),
+          )),
+          label: `${String(node.role?.value ?? '')} ${JSON.stringify(String(node.name?.value ?? ''))}`,
+        })),
       )),
-      label: `${String(node.role?.value ?? '')} ${JSON.stringify(String(node.name?.value ?? ''))}`,
-    })),
-  )
+    )
+  }
+  return states
 }
 
 async function inspectNode(
