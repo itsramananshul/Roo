@@ -78,6 +78,15 @@ export function panelClosedKey(tabId: number, conversationId: string): string {
   return `${tabId}:${conversationId}`
 }
 
+/** The active tab of each window, so closing a tab knows whether it was in front. */
+export type ConversationActiveTabs = Record<string, number>
+
+export const conversationActiveTabsStorage =
+  storage.defineItem<ConversationActiveTabs>(
+    'session:roo.side_panel.active_tabs',
+    { fallback: {} },
+  )
+
 /** Which conversation each tab's panel last showed, remembered across panel closes. */
 export type ConversationPanelSelections = Record<string, string>
 

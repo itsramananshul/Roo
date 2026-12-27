@@ -115,6 +115,10 @@ export class ConversationPanelBroker {
   private stopped = true
   private reconciliation: Promise<void> = Promise.resolve()
   private readonly closedTabs = new Set<number>()
+  private readonly failedOpens = new Map<
+    string,
+    { conversationId: string; url: string }
+  >()
   private localState: ConversationPanelLocalState = emptyLocalState()
   private selections: ConversationPanelSelections = {}
   private lastTabRemoval: { at: number; windowId?: number } | undefined
@@ -145,9 +149,14 @@ export class ConversationPanelBroker {
   }
 
   /** Remove closed tabs locally and on the server, without stopping their agent. */
-  async removeTab(tabId: number, windowId?: number): Promise<void> {
+  async removeTab(
+    tabId: number,
+    windowId?: number,
+    wasActive = false,
+  ): Promise<void> {
     this.lastTabRemoval = { at: Date.now(), windowId }
     this.closedTabs.add(tabId)
+    this.failedOpens.delete(String(tabId))
     const cleaned = this.enqueue(async () => {
       // A tab-close event can wake a cold worker before the SSE connection.
       // Load retained open receipts before constructing the remaining table.
@@ -176,30 +185,38 @@ export class ConversationPanelBroker {
         runningConversations: this.running,
       })
 
-      // A tab that was showing the chat closed: the chat's panel opens in the
-      // tab now in front of that window.
-      if (showedChat && conversationId && this.isInteractive()) {
-        const tabs = await this.safeListTabs()
-        const front = tabs.find(
-          (tab) =>
-            tab.id !== undefined &&
-            tab.id !== tabId &&
-            tab.active === true &&
-            (windowId === undefined || tab.windowId === windowId),
-        )
-        if (front?.id !== undefined) {
-          const frontKey = String(front.id)
-          const frontShown =
-            this.views[frontKey]?.conversationId ??
-            this.selections[frontKey] ??
-            this.localState.open[frontKey]?.conversationId
-          // Closing the removed tab can also close the front tab's native
-          // panel. A panel there that showed another chat keeps its own chat.
+      if (!this.isInteractive()) return
+      const tabs = await this.safeListTabs()
+      const front = tabs.find(
+        (tab) =>
+          tab.id !== undefined &&
+          tab.id !== tabId &&
+          tab.active === true &&
+          (windowId === undefined || tab.windowId === windowId),
+      )
+      if (front?.id === undefined) return
+      const frontKey = String(front.id)
+      const frontShown =
+        this.views[frontKey]?.conversationId ??
+        this.selections[frontKey] ??
+        this.localState.open[frontKey]?.conversationId
+      // A background tab closing must not open its chat in the user's front
+      // tab. It can still close that front tab's native panel as a side
+      // effect; restore only the front tab's own chat in that case.
+      if (wasActive) {
+        if (showedChat && conversationId) {
+          // A panel in front that showed another chat keeps its own chat.
           if (frontShown && frontShown !== conversationId) {
             await this.openChatInTab(front.id, frontShown, { tab: front })
           } else {
             await this.openChatInTab(front.id, conversationId, { tab: front })
           }
+        }
+      } else if (this.localState.open[frontKey]) {
+        if (frontShown) {
+          await this.openChatInTab(front.id, frontShown, { tab: front })
+        } else {
+          await this.restoreOpenPanel(front)
         }
       }
     })
@@ -256,6 +273,8 @@ export class ConversationPanelBroker {
         this.recentlyUnlit.delete(removedTabId)
         this.recentlyUnlit.set(addedTabId, unlit)
       }
+      this.failedOpens.delete(removedKey)
+      this.failedOpens.delete(addedKey)
       // Assignments already in flight carry the old id and must not bring it back.
       this.closedTabs.add(removedTabId)
       this.closedTabs.delete(addedTabId)
@@ -306,6 +325,7 @@ export class ConversationPanelBroker {
     return this.enqueue(async () => {
       await this.ensureLoaded()
       await this.currentSelections()
+      this.failedOpens.delete(String(tabId))
       await this.resumePendingOpen(tabId)
     })
   }
@@ -344,6 +364,7 @@ export class ConversationPanelBroker {
       await this.ensureLoaded()
       await this.currentSelections()
       const key = String(tabId)
+      this.failedOpens.delete(key)
       if (isHomeChatUrl(url)) {
         const conversationId =
           this.localState.homeChats[key] ??
@@ -379,6 +400,7 @@ export class ConversationPanelBroker {
       await this.ensureLoaded()
       await this.currentSelections()
       const key = String(tabId)
+      this.failedOpens.delete(key)
       const existing = this.localState.open[key]?.conversationId
       const conversationId =
         this.selections[key] ?? this.views[key]?.conversationId ?? existing
@@ -624,6 +646,21 @@ export class ConversationPanelBroker {
     return changed
   }
 
+  private async restoreOpenPanel(tab: PanelTabInfo): Promise<void> {
+    if (tab.id === undefined) return
+    if (await this.isTabPanelOpen(tab.id)) return
+    const key = String(tab.id)
+    try {
+      await this.deps.openPanel({ tabId: tab.id, windowId: tab.windowId })
+      this.failedOpens.delete(key)
+    } catch (error) {
+      delete this.localState.open[key]
+      await this.deps.writeLocalState?.(this.localState)
+      this.failedOpens.set(key, { conversationId: '', url: tab.url ?? '' })
+      this.reportError(error, { phase: 'open-panel', tabId: tab.id })
+    }
+  }
+
   private async openChatInTab(
     tabId: number,
     conversationId: string,
@@ -636,6 +673,14 @@ export class ConversationPanelBroker {
     if (!tab || this.isShowingHomeChat(tab)) return
     if (await this.isTabPanelOpen(tabId)) return
     const key = String(tabId)
+    const failed = this.failedOpens.get(key)
+    if (
+      failed &&
+      failed.conversationId === conversationId &&
+      failed.url === (tab.url ?? '')
+    ) {
+      return
+    }
     if (this.views[key]?.conversationId !== conversationId) {
       try {
         await this.deps.requestConversation?.(tabId, conversationId)
@@ -652,9 +697,14 @@ export class ConversationPanelBroker {
         tabId,
         windowId: tab.windowId,
       })
+      this.failedOpens.delete(key)
     } catch (error) {
       delete this.localState.open[key]
       await this.deps.writeLocalState?.(this.localState)
+      this.failedOpens.set(key, {
+        conversationId,
+        url: tab.url ?? '',
+      })
       // The tab may have closed or native registration may have failed. Never
       // convert an uncertain result into a recurring instruction to reopen.
       this.reportError(error, {

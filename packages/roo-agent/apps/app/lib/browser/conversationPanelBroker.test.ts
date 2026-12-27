@@ -709,14 +709,13 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.local.open['11']).toEqual({ conversationId: 'chat' })
   })
 
-  it('moves the panel to the tab in front when the panel tab closes', async () => {
+  it('moves the panel to the tab in front when the active panel tab closes', async () => {
     const f = interactiveFixture()
+    f.tabs[0].active = false
     f.tabs.push(
-      tab(11, { url: 'http://site/b' }),
+      tab(11, { url: 'http://site/b', active: true }),
       tab(12, { url: 'http://site/c' }),
     )
-    f.tabs[0].active = false
-    f.tabs[1].active = true
     f.openPanelState(11, true)
     f.selections['11'] = 'chat'
     await f.broker.reconcile(
@@ -726,10 +725,78 @@ describe('ConversationPanelBroker panel following', () => {
 
     f.tabs.splice(1, 1)
     f.tabs[1].active = true
-    await f.broker.removeTab(11, 1)
+    await f.broker.removeTab(11, 1, true)
 
     expect(f.opened).toEqual([{ tabId: 12, windowId: 1 }])
     expect(f.requests).toEqual([{ tabId: 12, conversationId: 'chat' }])
+  })
+
+  it('does not open a background panel tab chat in the user tab in front', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, { url: 'http://site/b' }),
+      tab(12, { url: 'http://site/c', active: true }),
+    )
+    f.openPanelState(11, true)
+    f.selections['11'] = 'chat'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'chat', 'r1', 'completed')]),
+    )
+    await f.broker.notePanelOpened(11)
+
+    f.tabs.splice(1, 1)
+    await f.broker.removeTab(11, 1, false)
+
+    expect(f.opened).toEqual([])
+    expect(f.requests).toEqual([])
+    expect(f.panelOpen.get(12)).toBeFalsy()
+  })
+
+  it('restores a front panel the browser closed when an unrelated tab closes', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, { url: 'http://site/c', active: true }),
+      tab(12, { url: 'http://site/d' }),
+    )
+    f.openPanelState(11, true)
+    f.selections['11'] = 'other-chat'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'other-chat', 'r1', 'completed')]),
+    )
+    await f.broker.notePanelOpened(11)
+    f.tabs.splice(2, 1)
+    f.openPanelState(11, false)
+
+    await f.broker.removeTab(12, 1, false)
+
+    expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+    expect(f.requests).toEqual([])
+    expect(f.local.open['11']).toEqual({ conversationId: 'other-chat' })
+  })
+
+  it('stops retrying a panel that cannot open on a restricted page', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(tab(11, { url: 'chrome://settings', active: true }))
+    f.failOpenTabs.add(11)
+    f.openPanelState(10, true)
+    f.selections['10'] = 'chat'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'chat', 'r1', 'completed')]),
+    )
+    await f.broker.noteTabActivated(11, 1)
+    await f.broker.reconcile(
+      assignments([assignment(11, 'chat', 'r1', 'completed')]),
+    )
+    expect(f.openAttempts).toEqual([11])
+
+    f.failOpenTabs.delete(11)
+    f.tabs[1].url = 'http://site/page'
+    await f.broker.noteTabUpdated(11, 'http://site/page', 1)
+    await f.broker.noteTabActivated(11, 1)
+    expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
   })
 
   it('reopens the panel in a tab replaced by the browser when it was open', async () => {
@@ -772,7 +839,7 @@ describe('ConversationPanelBroker panel following', () => {
     f.openPanelState(11, false)
     f.openPanelState(12, false)
 
-    await f.broker.removeTab(11, 1)
+    await f.broker.removeTab(11, 1, false)
 
     expect(f.opened).toEqual([{ tabId: 12, windowId: 1 }])
     expect(f.requests).toEqual([])
@@ -885,7 +952,9 @@ interface InteractiveFixture {
     pendingOpen: Record<string, string>
   }
   panelOpen: Map<number, boolean>
+  failOpenTabs: Set<number>
   opened: Array<{ tabId: number; windowId: number }>
+  openAttempts: number[]
   requests: Array<{ tabId: number; conversationId: string }>
   broker: ConversationPanelBroker
   restart(): ConversationPanelBroker
@@ -922,7 +991,9 @@ function interactiveFixture(): InteractiveFixture {
       pendingOpen: {},
     },
     panelOpen: new Map(),
+    failOpenTabs: new Set(),
     opened: [],
+    openAttempts: [],
     requests: [],
     broker: undefined as unknown as ConversationPanelBroker,
     restart: () => undefined as unknown as ConversationPanelBroker,
@@ -950,6 +1021,9 @@ function interactiveFixture(): InteractiveFixture {
       state.requests.push({ tabId, conversationId })
     },
     openPanel: async (target) => {
+      state.openAttempts.push(target.tabId)
+      if (state.failOpenTabs.has(target.tabId))
+        throw new Error(`Panel did not open for tab ${target.tabId}`)
       state.opened.push(target)
       state.panelOpen.set(target.tabId, true)
     },
