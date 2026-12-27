@@ -7,7 +7,7 @@
  */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { computeEnv, runLimited } from '../../../src/tools/compute/confine'
@@ -209,6 +209,48 @@ describe.skipIf(!available)('expressions', () => {
           })
         ).text,
       ).toStartWith('7/2 = 3.5')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
+    'puts each bar series value above its own category',
+    async () => {
+      const reordered = await compute({
+        op: 'plot_data',
+        kind: 'bar',
+        outdir: join(dir, 'bars-reordered'),
+        series: [
+          { x: ['Jan', 'Feb', 'Mar'], y: [1, 2, 3], label: 'A' },
+          { x: ['Mar', 'Feb', 'Jan'], y: [30, 20, 10], label: 'B' },
+        ],
+      })
+      const aligned = await compute({
+        op: 'plot_data',
+        kind: 'bar',
+        outdir: join(dir, 'bars-aligned'),
+        series: [
+          { x: ['Jan', 'Feb', 'Mar'], y: [1, 2, 3], label: 'A' },
+          { x: ['Jan', 'Feb', 'Mar'], y: [10, 20, 30], label: 'B' },
+        ],
+      })
+      expect(reordered.error).toBeUndefined()
+      expect(aligned.error).toBeUndefined()
+      expect(
+        readFileSync(reordered.files?.[0] ?? '').equals(
+          readFileSync(aligned.files?.[0] ?? ''),
+        ),
+      ).toBe(true)
+      const mismatch = await compute({
+        op: 'plot_data',
+        kind: 'bar',
+        outdir: join(dir, 'bars-mismatch'),
+        series: [
+          { x: ['Jan', 'Feb'], y: [1, 2] },
+          { x: ['Jan', 'Mar'], y: [1, 2] },
+        ],
+      })
+      expect(mismatch.error).toContain('categories')
     },
     TIMEOUT_MS,
   )

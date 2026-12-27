@@ -1501,14 +1501,32 @@ def op_plot_data(req):
     labelled = False
     if kind == 'bar':
         import numpy as np
-        cats = series[0].get('x') or list(range(1, len(series[0]['y']) + 1))
+        first = series[0]
+        cats = first.get('x') or list(range(1, len(first['y']) + 1))
+        keys = [json.dumps(category, sort_keys=True) for category in cats]
+        if len(set(keys)) != len(keys):
+            raise UserError('bar chart categories must be unique')
         n = len(series)
         width = 0.8 / n
         positions = np.arange(len(cats))
         for i, s in enumerate(series):
             ys = _floats(s['y'], 'y')
-            if len(ys) != len(cats):
-                raise UserError('every bar series needs one value per category')
+            xs = s.get('x')
+            if xs is None:
+                if len(ys) != len(cats):
+                    raise UserError('every bar series needs one value per category')
+            else:
+                if len(xs) != len(ys):
+                    raise UserError('x and y must have the same length')
+                by_category = {}
+                for category, value in zip(xs, ys):
+                    key = json.dumps(category, sort_keys=True)
+                    if key in by_category:
+                        raise UserError('bar chart categories must be unique in each series')
+                    by_category[key] = value
+                if set(by_category) != set(keys):
+                    raise UserError('every bar series must have the same categories as the first one')
+                ys = [by_category[key] for key in keys]
             ax.bar(positions + (i - (n - 1) / 2) * width, ys, width * 0.92, label=s.get('label'))
             labelled = labelled or bool(s.get('label'))
         ax.set_xticks(positions)
