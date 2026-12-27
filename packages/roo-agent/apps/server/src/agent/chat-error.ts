@@ -276,21 +276,6 @@ function fromApiCallError(
     }
   }
 
-  // Some providers report a rejected key as a plain 400 (Google: "API key not
-  // valid"): the wording says it is an auth failure, not a bad request.
-  if (rejectsApiKey(errorMatchText(error))) {
-    return {
-      ...base,
-      code: 'auth_failed',
-      title: 'Authentication failed',
-      message: safeMessage(
-        error.message,
-        'The provider rejected your credentials. Check your API key in AI settings.',
-      ),
-      retryable: false,
-    }
-  }
-
   // Network failures carry no status, and some providers report a context or
   // content refusal as a plain 400: the wording and codes say what it is.
   const matched = fromMessage(
@@ -307,6 +292,21 @@ function fromApiCallError(
     }
   }
 
+  // Some providers report a rejected key as a plain 400 (Google: "API key not
+  // valid"): the wording says it is an auth failure, not a bad request.
+  if (rejectsApiKey(errorMatchText(error))) {
+    return {
+      ...base,
+      code: 'auth_failed',
+      title: 'Authentication failed',
+      message: safeMessage(
+        error.message,
+        'The provider rejected your credentials. Check your API key in AI settings.',
+      ),
+      retryable: false,
+    }
+  }
+
   return {
     ...base,
     code: 'unknown',
@@ -317,8 +317,10 @@ function fromApiCallError(
 }
 
 function rejectsApiKey(text: string): boolean {
-  return /api[_ ]key (?:not valid|is invalid|expired|invalid)|invalid api[_ ]key|api_key_invalid/i.test(
-    text,
+  return (
+    /\bapi[_ ]key\s+(?:is\s+)?(?:not\s+valid|invalid|expired)\b/i.test(text) ||
+    /\binvalid[_ ]api[_ ]key\b/i.test(text) ||
+    /\bapi[_ ]key[_ ](?:not[_ ]valid|invalid|expired)\b/i.test(text)
   )
 }
 
