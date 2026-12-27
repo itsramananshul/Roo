@@ -75,6 +75,46 @@ export interface CaptureInput {
   options: ScreenshotCaptureOptions
 }
 
+/**
+ * How long one Page.captureScreenshot waits before trying once more. A
+ * capture that is waiting when the page navigates can be left unanswered by
+ * Chromium until the CDP request timeout, so a short wait and one retry on
+ * the new page keeps the tool responsive.
+ */
+export const screenshotCaptureTiming = { attemptMs: 1_000 }
+
+async function captureScreenshotWithin(
+  pageSession: ProtocolApi,
+  params: Parameters<ProtocolApi['Page']['captureScreenshot']>[0],
+): Promise<Awaited<ReturnType<ProtocolApi['Page']['captureScreenshot']>>> {
+  let lastError: unknown
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const capture = pageSession.Page.captureScreenshot(params)
+    capture.catch(() => {})
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const answer = await Promise.race([
+        capture,
+        new Promise<undefined>((resolve) => {
+          timer = setTimeout(
+            () => resolve(undefined),
+            screenshotCaptureTiming.attemptMs,
+          )
+        }),
+      ])
+      if (answer) return answer
+    } catch (error) {
+      lastError = error
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+  if (lastError) throw lastError
+  throw new Error(
+    'The page did not answer the screenshot because it is navigating or not responding. Try again once it has loaded.',
+  )
+}
+
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
 export async function captureScreenshotWithAnnotations({
   pageSession,
@@ -109,7 +149,7 @@ async function capturePlainScreenshot(
   const whole = fullPage ? await fullPageClip(pageSession) : undefined
   const clip = captureClip(options, whole)
 
-  const result = await pageSession.Page.captureScreenshot({
+  const result = await captureScreenshotWithin(pageSession, {
     format,
     fromSurface: true,
     ...(format !== 'png' &&
@@ -173,7 +213,7 @@ async function captureAnnotatedScreenshot({
 
     const whole = fullPage ? await fullPageClip(pageSession) : undefined
     const clip = captureClip(options, whole)
-    const result = await pageSession.Page.captureScreenshot({
+    const result = await captureScreenshotWithin(pageSession, {
       format,
       fromSurface: true,
       ...(format !== 'png' &&
