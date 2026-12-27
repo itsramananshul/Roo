@@ -53,6 +53,8 @@ export const DatabaseNoticeToast: FC = () => {
     const { title, text, keptLabel } = describeDatabaseNotice(notice)
     toast.warning(title, {
       id: toastId,
+      // Keep this notice off the message field and send button at the bottom.
+      position: 'top-center',
       duration: Number.POSITIVE_INFINITY,
       onDismiss: () => dismiss(notice.id),
       description: (

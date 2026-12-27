@@ -163,6 +163,14 @@ describe('DatabaseNoticeToast', () => {
     },
   )
 
+  it('stays at the top away from the message field', async () => {
+    await open()
+    await answer()
+    await frame()
+    expect(message()?.getAttribute('data-y-position')).toBe('top')
+    expect(message()?.getAttribute('data-x-position')).toBe('center')
+  })
+
   it('does not show a cached message before the server confirms it', async () => {
     stored = null
     await open()
