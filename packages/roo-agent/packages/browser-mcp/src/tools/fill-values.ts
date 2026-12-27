@@ -386,8 +386,14 @@ export function adaptTextValue(
   const value = raw.replace(/\s+/g, ' ').trim()
   const type = field.inputType
   if (DATE_INPUTS.has(type)) return adaptDateInput(value, type, dateOrder)
-  if (DATE_CONCEPTS.has(concept ?? '') && type !== 'number') {
-    return adaptDateText(value, field, dateOrder)
+  if (type !== 'number') {
+    const dates =
+      DATE_CONCEPTS.has(concept ?? '') ||
+      (dateFormatHint(
+        `${field.placeholder} ${field.label} ${field.pattern ?? ''}`,
+      ) !== undefined &&
+        parseDate(value, dateOrder) !== undefined)
+    if (dates) return adaptDateText(value, field, dateOrder)
   }
   if (type === 'number' || type === 'range') {
     // The dashes and spaces of a phone number are not signs or separators.

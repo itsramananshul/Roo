@@ -256,6 +256,29 @@ describe('value normalization', () => {
     ).toBe('03121990')
   })
 
+  it('follows the layout of a date text box whatever its label', () => {
+    const field = {
+      kind: 'text' as const,
+      label: 'Start date',
+      placeholder: 'DD/MM/YYYY',
+      inputType: 'text',
+    }
+    expect(adaptTextValue('2020-03-12', undefined, field)).toEqual({
+      value: '12/03/2020',
+      confidence: 1,
+    })
+    const plan = buildFillPlan(
+      fieldsOf(
+        '<html><body><label>Start date <input placeholder="DD/MM/YYYY"></label></body></html>',
+      ),
+      factsFromData({ 'start date': '2020-03-12' }),
+    )
+    expect(plan.entries[0]).toMatchObject({
+      action: 'fill',
+      value: '12/03/2020',
+    })
+  })
+
   it('formats date text boxes to satisfy their pattern and maxlength', () => {
     const field = {
       kind: 'text' as const,
