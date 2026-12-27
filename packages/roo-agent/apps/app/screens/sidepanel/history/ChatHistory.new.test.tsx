@@ -30,6 +30,39 @@ beforeEach(async () => {
   savedConversation({ id: ID, targetType: 'browseros' }, 'hello', 'hi')
 })
 
+it('refreshes while the history page stays open', async () => {
+  await resetServer()
+  const panel = await mountTree(
+    createElement(
+      ChatSessionProvider,
+      null,
+      createElement(
+        Routes,
+        null,
+        createElement(Route, {
+          path: '/history',
+          element: createElement(ChatHistory),
+        }),
+        createElement(Route, { path: '*', element: null }),
+      ),
+    ),
+    '/history',
+  )
+  await panel.settle()
+  expect(document.body.textContent).not.toContain('Chat from the phone')
+
+  savedConversation(
+    { id: ID, targetType: 'browseros' },
+    'Chat from the phone',
+    'ok',
+  )
+  const added = server.saved.get(ID)
+  if (added) added.lastUserMessage = 'Chat from the phone'
+  await panel.settle(2500)
+  expect(document.body.textContent).toContain('Chat from the phone')
+  await panel.unmount()
+})
+
 it('starts a fresh chat from the empty history action', async () => {
   const panel = await mountTree(
     createElement(
