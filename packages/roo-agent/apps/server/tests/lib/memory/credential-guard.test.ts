@@ -66,6 +66,15 @@ describe('credential guard', () => {
     expect(detectSecret(text)).toBeNull()
   })
 
+  test('a redacted placeholder is not itself a secret', () => {
+    expect(detectSecret('https://x.com/r?token=[redacted]&id=1')).toBeNull()
+    expect(detectSecret('Use api key: [redacted] to sign in')).toBeNull()
+    expect(detectSecret('Sign in, my password is [redacted]')).toBeNull()
+    expect(redactSecrets('https://x.com/r?token=[redacted]&id=1')).toBe(
+      'https://x.com/r?token=[redacted]&id=1',
+    )
+  })
+
   test('a number that fails the Luhn check is not a card', () => {
     expect(detectSecret('tracking 4111111111111112')).toBeNull()
   })
