@@ -70,6 +70,7 @@ export interface KlavisSessionHandle {
   callTool: (
     name: string,
     args: Record<string, unknown>,
+    signal?: AbortSignal,
   ) => Promise<CallToolResult>
   close: () => Promise<void>
 }

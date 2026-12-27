@@ -228,8 +228,10 @@ export function buildKlavisToolSet(deps: KlavisToolAdapterDeps): ToolSet {
       inputSchema: jsonSchema(
         t.inputSchema as Parameters<typeof jsonSchema>[0],
       ),
-      execute: async (args: Record<string, unknown>) =>
-        session.callTool(name, args),
+      execute: async (
+        args: Record<string, unknown>,
+        options?: { abortSignal?: AbortSignal },
+      ) => session.callTool(name, args, options?.abortSignal),
       toModelOutput: ({ output }: { output: unknown }) =>
         klavisResultToModelOutput(output),
     } satisfies ToolSet[string]
@@ -350,7 +352,10 @@ export function registerKlavisTools(
           strataTool.inputSchema as Parameters<typeof fromJsonSchema>[0],
         ),
       },
-      async (args: Record<string, unknown>) => {
+      async (
+        args: Record<string, unknown>,
+        ctx: { mcpReq: { signal: AbortSignal } },
+      ) => {
         const rejection = rejectUnauthorizedMcpCall(options)
         if (rejection) return rejection
 
@@ -366,7 +371,11 @@ export function registerKlavisTools(
           args: summarizeKlavisArgs(args),
         })
         try {
-          const result = await session.callTool(strataTool.name, args)
+          const result = await session.callTool(
+            strataTool.name,
+            args,
+            ctx.mcpReq.signal,
+          )
           const durationMs = Math.round(performance.now() - startTime)
 
           logger.debug('MCP Klavis tool completed', {

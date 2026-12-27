@@ -3,7 +3,7 @@
  * Copyright 2025 BrowserOS
  */
 
-import { afterEach, describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it, spyOn } from 'bun:test'
 import { KlavisClient } from '../../../../src/api/services/klavis/client'
 import { KlavisStrataCache } from '../../../../src/api/services/klavis/strata-cache'
 import { connectKlavisStrataSession } from '../../../../src/api/services/klavis/strata-session'
@@ -19,6 +19,8 @@ function startKlavis() {
     /** The Strata address in use; any other answers 404. */
     strata: 1,
     callStatus: 200,
+    /** Keeps a tool call's answer waiting until this settles. */
+    callWait: undefined as Promise<void> | undefined,
     forget: () => sessions.clear(),
     stop: () => server.stop(true),
   }
@@ -68,6 +70,7 @@ function startKlavis() {
         })
       }
       klavis.carriedOut++
+      if (klavis.callWait) await klavis.callWait
       if (klavis.callStatus !== 200) {
         return new Response('failed', { status: klavis.callStatus })
       }
@@ -149,5 +152,62 @@ describe('connectKlavisStrataSession', () => {
     await expect(call).rejects.toThrow()
     await expect(session.callTool('execute_action', {})).rejects.toThrow()
     expect(klavis.carriedOut).toBe(0)
+  })
+
+  it('does not cut off a slow tool call with its own clock', async () => {
+    await connect()
+    let answer: () => void = () => {}
+    klavis.callWait = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const realSetTimeout = globalThis.setTimeout
+    const delays: number[] = []
+    const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((
+      run: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof ms === 'number') delays.push(ms)
+      return realSetTimeout(run, ms, ...args)
+    }) as typeof setTimeout)
+    try {
+      const call = session.callTool('execute_action', {}).then(
+        (result) => result,
+        (error: unknown) => error,
+      )
+      await Bun.sleep(20)
+      expect(klavis.carriedOut).toBe(1)
+      expect(delays.filter((ms) => ms === 30_000 || ms === 60_000)).toEqual([])
+      timer.mockRestore()
+      answer()
+      expect(await call).toMatchObject(sent)
+    } finally {
+      timer.mockRestore()
+      answer()
+    }
+  })
+
+  it('ends a waiting tool call when its signal is aborted', async () => {
+    await connect()
+    let answer: () => void = () => {}
+    klavis.callWait = new Promise<void>((resolve) => {
+      answer = resolve
+    })
+    const controller = new AbortController()
+    try {
+      const call = session.callTool('execute_action', {}, controller.signal)
+      await Bun.sleep(20)
+      controller.abort()
+      const outcome = await Promise.race([
+        call.then(
+          () => 'answered',
+          () => 'aborted',
+        ),
+        Bun.sleep(500).then(() => 'still waiting'),
+      ])
+      expect(outcome).toBe('aborted')
+    } finally {
+      answer()
+    }
   })
 })
