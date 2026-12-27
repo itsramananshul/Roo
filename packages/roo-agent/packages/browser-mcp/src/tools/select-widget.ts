@@ -282,6 +282,42 @@ async function ownOptions(
 
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/** Whether a list draws only some of its rows, or says it holds more. */
+const LIST_SHAPE_FN = `function(){
+  var el=this,max=0,opts=el.querySelectorAll?el.querySelectorAll('[role=option]'):[];
+  for(var i=0;i<opts.length;i++){var n=parseInt(opts[i].getAttribute('aria-setsize')||'',10);if(n>max)max=n}
+  return {scrollable:el.scrollHeight>el.clientHeight+1,setsize:max};
+}`
+
+async function hasMoreOptions(
+  session: ProtocolApi,
+  container: number | undefined,
+  readCount: number,
+): Promise<boolean> {
+  if (container === undefined) return false
+  const shape = (await callOn(session, container, LIST_SHAPE_FN).catch(
+    () => undefined,
+  )) as { scrollable?: boolean; setsize?: number } | undefined
+  if (!shape) return false
+  return (
+    shape.scrollable === true ||
+    (typeof shape.setsize === 'number' && shape.setsize > readCount)
+  )
+}
+
+async function listShowsMore(
+  session: ProtocolApi,
+  options: AxOption[],
+  role: string,
+  backendNodeId: number,
+): Promise<boolean> {
+  if (options.length === 0) return false
+  const listId =
+    options.find((option) => option.list !== undefined)?.list ??
+    (role === 'listbox' ? backendNodeId : undefined)
+  return hasMoreOptions(session, listId, options.length)
+}
+
 /**
  * A real click on an element in its own frame session's coordinates (a
  * portalled popup lives in the same document as its trigger). Falls back to a
@@ -549,7 +585,8 @@ async function selectWidget(
       { options: [] },
     )
   }
-  const choice = resolveChoice(options, value)
+  const partial = await listShowsMore(session, options, role, backendNodeId)
+  const choice = resolveChoice(options, value, { partial })
   // A listbox was on the page before; a popup may still be opening.
   if (role !== 'listbox') {
     const probe = options['ok' in choice ? 0 : choice.index] as AxOption

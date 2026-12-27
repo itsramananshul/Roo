@@ -894,6 +894,88 @@ describe('a native select that takes several choices', () => {
   })
 })
 
+describe('a list that shows only some of its options', () => {
+  function partialPage(shape: {
+    scrollable: boolean
+    setsize: number
+    count: number
+  }) {
+    const nodes = [
+      {
+        nodeId: '1',
+        backendDOMNodeId: 1,
+        role: { value: 'listbox' },
+        childIds: ['2', '3'],
+      },
+      {
+        nodeId: '2',
+        backendDOMNodeId: 2,
+        role: { value: 'option' },
+        name: { value: 'Alabama' },
+      },
+      {
+        nodeId: '3',
+        backendDOMNodeId: 3,
+        role: { value: 'option' },
+        name: { value: 'Georgia' },
+      },
+    ]
+    const session = {
+      DOM: {
+        resolveNode: async (node: { backendNodeId: number }) => ({
+          object: { objectId: String(node.backendNodeId) },
+        }),
+      },
+      Accessibility: {
+        getPartialAXTree: async () => ({ nodes: nodes.slice(0, 1) }),
+        getFullAXTree: async () => ({ nodes }),
+      },
+      Runtime: {
+        callFunctionOn: async (call: { functionDeclaration: string }) => {
+          if (call.functionDeclaration.includes('scrollHeight')) {
+            return { result: { value: shape } }
+          }
+          return {
+            result: {
+              value: {
+                tag: 'div',
+                role: 'listbox',
+                expanded: null,
+                controls: '',
+              },
+            },
+          }
+        },
+      },
+    } as unknown as ProtocolApi
+    return selectInControl(session, { press: async () => {} }, 1, 'Iowa')
+  }
+
+  it('says more options may appear after scrolling or typing', async () => {
+    for (const shape of [
+      { scrollable: true, setsize: 0, count: 2 },
+      { scrollable: false, setsize: 19, count: 2 },
+    ]) {
+      const outcome = await partialPage(shape)
+      expect(outcome).toMatchObject({ ok: false, code: 'option_not_found' })
+      if (outcome.ok) throw new Error('expected a refusal')
+      expect(outcome.message).toMatch(/scroll/i)
+      expect(outcome.message).toMatch(/type/i)
+    }
+  })
+
+  it('does not say so when the list is complete', async () => {
+    const outcome = await partialPage({
+      scrollable: false,
+      setsize: 0,
+      count: 2,
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'option_not_found' })
+    if (outcome.ok) throw new Error('expected a refusal')
+    expect(outcome.message).not.toMatch(/scroll/i)
+  })
+})
+
 describe('a custom list that takes several choices', () => {
   function listPage(multi: boolean) {
     const clicked: number[] = []
