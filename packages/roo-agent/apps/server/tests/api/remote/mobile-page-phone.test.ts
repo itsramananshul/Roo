@@ -268,6 +268,38 @@ describe('what a chat remembers about its model', () => {
   })
 })
 
+describe('notes Roo writes itself', () => {
+  it('do not appear as messages the user wrote', async () => {
+    const phone = await openPhone()
+    phone.server.messages = [
+      message('u1', 'user', 'hi'),
+      message(
+        'n1',
+        'user',
+        'Your previous reply was cut off by a temporary model provider error.',
+        { turnContinued: true },
+      ),
+      message('a1', 'assistant', 'Done'),
+    ]
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.thread()).toContain('hi')
+    expect(phone.thread()).toContain('Done')
+    expect(phone.thread()).not.toContain('cut off')
+
+    phone.server.messages = [
+      message('n2', 'user', 'A run was interrupted by a restart.', {
+        runResumed: true,
+        request: 'book a table',
+      }),
+      message('a2', 'assistant', 'Booked'),
+    ]
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.thread()).toContain('book a table')
+    expect(phone.thread()).toContain('Booked')
+    expect(phone.thread()).not.toContain('interrupted by a restart')
+  })
+})
+
 describe('questions on the phone', () => {
   it('keeps a half-typed answer and focus when the list refreshes', async () => {
     const phone = await openPhone()
