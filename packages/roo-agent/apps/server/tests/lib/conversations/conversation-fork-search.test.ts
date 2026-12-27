@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage } from 'ai'
 import { sql } from 'drizzle-orm'
+import * as conversationSearch from '../../../src/lib/conversations/conversation-search'
 import {
   extractMessageText,
   searchConversationMessages,
@@ -437,6 +438,40 @@ describe('DbConversationStore fork', () => {
     expect(ticks).toBeGreaterThan(0)
   })
 
+  test('opens only the chats that may hold the words', async () => {
+    const opened = spyOn(conversationSearch, 'searchConversationMessages')
+    try {
+      const store = createStore(tempDirs)
+      const texts = [
+        'a long talk about travel, hotels and prices',
+        'Škoda in Prague',
+        'S\u030ckoda, saved with a separate accent',
+        'notes about C++ and 🎉',
+        'plan B',
+      ]
+      for (const [index, text] of texts.entries()) {
+        await store.save({
+          id: `00000000-0000-4000-8000-00000000010${index}`,
+          messages: [user('m1', text)],
+          targetType: 'browseros',
+        })
+      }
+      const search = async (query: string) => {
+        opened.mockClear()
+        const hits = await store.search(query, 10)
+        return [hits.length, opened.mock.calls.length]
+      }
+      // The second number may count the chat with the separate accent too.
+      expect(await search('zebra')).toEqual([0, 1])
+      expect(await search('skoda')).toEqual([2, 2])
+      expect(await search('C++')).toEqual([1, 2])
+      expect(await search('🎉')).toEqual([1, 2])
+      expect(await search('hotels')).toEqual([1, 2])
+    } finally {
+      opened.mockRestore()
+    }
+  })
+
   test('search skips a damaged chat and still finds the others', async () => {
     const { store, db } = createStoreWithDb(tempDirs)
     for (const id of [SOURCE_ID, OTHER_ID]) {
@@ -709,6 +744,38 @@ describe('conversation search scoring', () => {
         tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
       )
     }
+  })
+
+  test('the pre-filter lets through every spelling the search finds', () => {
+    const missed: string[] = []
+    for (let code = 0x41; code < 0x2000; code += 1) {
+      const char = String.fromCharCode(code)
+      const forms = [
+        char,
+        char.toLowerCase(),
+        char.toUpperCase(),
+        char.normalize('NFD'),
+        char.normalize('NFD').replace(/[\u0300-\u036f]/g, ''),
+      ]
+      for (const query of forms) {
+        const terms = tokenizeSearchQuery(query)
+        if (terms.length === 0) continue
+        const mayMatch = conversationSearch.searchPrefilter(terms)
+        for (const text of forms) {
+          const chat = {
+            id: 'c1',
+            updatedAt: 1,
+            lastMessagedAt: 1,
+            messages: [user('m1', text)],
+          }
+          const hits = searchConversationMessages([chat], query, 1)
+          if (hits.length > 0 && !mayMatch.test(JSON.stringify(text))) {
+            missed.push(`${query} in ${text}`)
+          }
+        }
+      }
+    }
+    expect(missed).toEqual([])
   })
 
   test('keeps symbols and emoji in search terms', async () => {
