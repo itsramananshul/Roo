@@ -261,6 +261,32 @@ describe('PAGE_PROBE_EXPRESSION', () => {
     expect(runProbe(top).hasPayment).toBe(true)
   })
 
+  it('ignores Stripe invisible helper frames but still counts card frames', () => {
+    const helperOnly = fakeRoot([
+      fakeElement('iframe', {
+        src: 'https://js.stripe.com/v3/m-outer-3437aaddcdf6922d623e172c2d6f9278.html',
+      }),
+      fakeElement('iframe', {
+        src: 'https://js.stripe.com/v3/controller-abc123.html',
+      }),
+    ])
+    expect(runProbe(helperOnly).hasPayment).toBe(false)
+
+    const card = fakeRoot([
+      fakeElement('iframe', {
+        src: 'https://js.stripe.com/v3/elements-inner-card-123.html',
+      }),
+    ])
+    expect(runProbe(card).hasPayment).toBe(true)
+
+    const checkout = fakeRoot([
+      fakeElement('iframe', {
+        src: 'https://checkout.stripe.com/c/pay/cs_test_123',
+      }),
+    ])
+    expect(runProbe(checkout).hasPayment).toBe(true)
+  })
+
   it('reads every article instead of only the first when a page has several', () => {
     const article = (text: string) =>
       fakeElement('article', { innerText: `${text} `.repeat(120) })
