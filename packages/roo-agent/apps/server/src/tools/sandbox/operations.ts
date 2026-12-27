@@ -7,6 +7,7 @@
  * descriptions and result text defined here, so the tools behave identically.
  */
 
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve, win32 } from 'node:path'
 import { z } from 'zod/v4'
@@ -276,6 +277,13 @@ export async function runSandboxExec(
   } catch (error) {
     return {
       text: error instanceof Error ? error.message : String(error),
+      isError: true,
+    }
+  }
+  const cwdInfo = await stat(cwd).catch(() => null)
+  if (!cwdInfo?.isDirectory()) {
+    return {
+      text: `Working directory ${cwd} ${cwdInfo ? 'is not a folder' : 'does not exist'}.`,
       isError: true,
     }
   }
