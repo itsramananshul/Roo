@@ -196,7 +196,13 @@ function likeSpellings(term: string): string[] {
   // biome-ignore lint/suspicious/noControlCharactersInRegex: ASCII range test
   if (/^[\x00-\x7f]*$/.test(term)) return [term]
   const capitalised = term.charAt(0).toUpperCase() + term.slice(1)
-  return [...new Set([term, capitalised, term.toUpperCase()])]
+  const forms = new Set<string>()
+  // Stored JSON is not normalised, so try both Unicode forms.
+  for (const spelling of [term, capitalised, term.toUpperCase()]) {
+    forms.add(spelling)
+    forms.add(spelling.normalize('NFD'))
+  }
+  return [...forms]
 }
 
 export class DbConversationStore implements ConversationStore {

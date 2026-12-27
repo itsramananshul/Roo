@@ -107,7 +107,12 @@ const FILLER_WORDS = new Set([
 
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
-  const tokens = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
+  const tokens =
+    query
+      .normalize('NFC')
+      .toLowerCase()
+      .normalize('NFC')
+      .match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
   const longTokens = tokens.filter((token) => token.length > 1)
   const meaningful = longTokens.length > 0 ? longTokens : tokens
   const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
@@ -131,6 +136,7 @@ export function extractMessageText(message: UIMessage): string {
     .join('\n')
     .replace(/\s+/g, ' ')
     .trim()
+    .normalize('NFC')
 }
 
 /**
@@ -148,7 +154,12 @@ export function searchConversationMessages(
 ): ConversationSearchHit[] {
   const terms = tokenizeSearchQuery(query)
   if (terms.length === 0 || limit <= 0) return []
-  const phrase = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const phrase = query
+    .normalize('NFC')
+    .trim()
+    .toLowerCase()
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
   const termPatterns = terms.map(
     (term) => new RegExp(escapeRegExp(term), 'giu'),
   )

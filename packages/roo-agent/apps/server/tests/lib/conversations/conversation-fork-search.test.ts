@@ -621,6 +621,36 @@ describe('conversation search scoring', () => {
     }
   })
 
+  test('treats composed and decomposed accents as the same', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      await store.save({
+        id: SOURCE_ID,
+        messages: [
+          user('nfd', 'Cafe\u0301 in Paris'),
+          user('nfc', 'Caf\u00e9 in Paris'),
+        ],
+        targetType: 'browseros',
+      })
+      expect(
+        (await store.search('caf\u00e9', 10))
+          .map((hit) => hit.messageId)
+          .sort(),
+      ).toEqual(['nfc', 'nfd'])
+      expect(
+        (await store.search('cafe\u0301', 10))
+          .map((hit) => hit.messageId)
+          .sort(),
+      ).toEqual(['nfc', 'nfd'])
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
   test('cuts a snippet around the match with highlight ranges', () => {
     const filler = 'lorem ipsum dolor sit amet '.repeat(20)
     const [hit] = searchConversationMessages(
