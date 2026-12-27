@@ -439,8 +439,9 @@ func sfTranscribe(url: URL, requested: Locale, words wantWords: Bool) async {
       if resumed { return }
       if let error {
         resumed = true
-        // The rest of the clip was silent: what was said before still counts.
-        if !spoken.isEmpty, isNoSpeechError(error) {
+        // No words in the clip (or the rest of it): what was said before
+        // still counts, and a clip with no speech at all is empty text.
+        if isNoSpeechError(error) {
           continuation.resume(returning: spoken)
           return
         }
