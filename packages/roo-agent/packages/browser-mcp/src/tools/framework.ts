@@ -11,7 +11,7 @@ import {
   ToolResponse,
 } from '../response'
 import type { ActionLedger } from './action-ledger'
-import { handoffBlocksCallAsync } from './challenge-handoff'
+import { handoffBlocksCall, handoffBlocksCallAsync } from './challenge-handoff'
 import {
   ELEMENT_TARGETING_TOOLS,
   isStaleTargetFailure,
@@ -771,7 +771,12 @@ async function runGated(
   args: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolResult> {
-  const midSolve = await handoffBlocksCallAsync(ctx.session, def.name, args)
+  const midSolve =
+    handoffBlocksCall(ctx.session, def.name, args) ??
+    ((def.name === 'tab_groups' || def.name === 'windows') &&
+    args.action === 'close'
+      ? await handoffBlocksCallAsync(ctx.session, def.name, args)
+      : null)
   if (midSolve) return errorResult(`${def.name}: ${midSolve}`)
   if (!ctx.pageGate) {
     noteOutputSource(UNCHECKED_SOURCE)
