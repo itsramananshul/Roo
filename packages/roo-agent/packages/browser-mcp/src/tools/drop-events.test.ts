@@ -106,6 +106,7 @@ function makeDataTransfer(data: TransferData) {
     files,
     items,
     types,
+    dropEffect: 'copy',
     getData: (type: string) => contents.get(type) ?? '',
     setData: (type: string, value: string) => {
       if (!types.includes(type)) types.push(type)
@@ -433,10 +434,14 @@ function makePage(html: string) {
           dispatch('dragenter', data)
         } else if (type === 'dragOver') {
           const event = dispatch('dragover', data)
+          const refused =
+            (event.dataTransfer as { dropEffect?: string }).dropEffect ===
+            'none'
           dragAccepted =
-            event.defaultPrevented ||
-            (target.localName === 'input' && target.type === 'file') ||
-            (editable() && (data.items?.length ?? 0) > 0)
+            !refused &&
+            (event.defaultPrevented ||
+              (target.localName === 'input' && target.type === 'file') ||
+              (editable() && (data.items?.length ?? 0) > 0))
         } else if (type === 'drop' && dragAccepted) {
           const event = dispatch('drop', data)
           if (!event.defaultPrevented) insertDefault(data)
@@ -568,6 +573,38 @@ describe('drop probe', () => {
     expect(result.isError).toBeFalsy()
     expect(entries).toBe(1)
     expect(result.structuredContent).toMatchObject({ via: 'native' })
+  })
+
+  it('does not push files into a drop box that refuses them', async () => {
+    const page = makePage('')
+    let drops = 0
+    page.target.addEventListener('dragover', (event) => {
+      event.preventDefault()
+      ;(event.dataTransfer as { dropEffect: string }).dropEffect = 'none'
+    })
+    page.target.addEventListener('drop', (event) => {
+      event.preventDefault()
+      drops++
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file: fileA },
+      { session: page.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(drops).toBe(0)
+    const text = (result.content as { text?: string }[])
+      .map((item) => item.text ?? '')
+      .join('')
+    expect(text).toContain('refused the drop')
+    expect(text).not.toContain('handled the drop')
+    expect(result.structuredContent).toMatchObject({
+      refused: true,
+      received: { handled: false },
+    })
+    expect(
+      page.calls.filter((call) => call.startsWith('DOM.setFileInputFiles')),
+    ).toEqual([])
   })
 
   it('drops an existing folder natively without refusing it', async () => {

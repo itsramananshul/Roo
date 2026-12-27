@@ -39,6 +39,8 @@ interface DropProbe {
   overs: number
   /** Whether the latest dragover was accepted. */
   accepted: boolean
+  /** The page set dropEffect to none, refusing the drop. */
+  refused: boolean
   /** Dragovers in a row on the same element. */
   steady: number
   /** The drag is over a file input that takes the files without any script. */
@@ -123,6 +125,24 @@ export const drop = defineTool({
           },
         )
       }
+      if (native.refused) {
+        return textResult(
+          `The drop target ${args.ref} refused the drop (dragover set dropEffect to "none"), so nothing was dropped.`,
+          {
+            page: args.page,
+            ref: args.ref,
+            via: 'native',
+            files: files.length,
+            types: items.map((item) => item.mimeType),
+            refused: true,
+            received: {
+              files: native.files,
+              types: native.types,
+              handled: false,
+            },
+          },
+        )
+      }
       const delivered =
         native.drop &&
         (files.length === 0 || native.files >= files.length) &&
@@ -168,6 +188,7 @@ export const drop = defineTool({
         {
           overs: 0,
           accepted: synthetic.handled,
+          refused: false,
           steady: 0,
           input: false,
           drop: true,
@@ -281,7 +302,7 @@ async function objectIdFor(
 // that would refuse the files don't count, because the browser then opens them.
 const INSTALL_PROBE = `function(key,fileCount,itemCount){
   var w=this.ownerDocument.defaultView;
-  var rec={overs:0,accepted:false,steady:0,input:false,drop:false,files:0,types:[]};
+  var rec={overs:0,accepted:false,refused:false,steady:0,input:false,drop:false,files:0,types:[]};
   var last=null;
   function takes(t){return fileCount>0&&t.localName==='input'&&t.type==='file'&&!t.matches(':disabled')&&
     !t.webkitdirectory&&(t.multiple||fileCount===1);}
@@ -298,7 +319,8 @@ const INSTALL_PROBE = `function(key,fileCount,itemCount){
     if(rec.input)listen(false);last=t;
     setTimeout(function(){if(!w[key])return;
       rec.input=!ev.defaultPrevented&&takes(t);
-      rec.accepted=ev.defaultPrevented||rec.input||(itemCount>0&&editable(t));
+      rec.refused=!!(ev.defaultPrevented&&ev.dataTransfer&&ev.dataTransfer.dropEffect==='none');
+      rec.accepted=!rec.refused&&(ev.defaultPrevented||rec.input||(itemCount>0&&editable(t)));
       if(rec.input)listen(true);},0);}
   function dropped(e){rec.drop=true;try{var dt=e.dataTransfer;
     rec.files=dt&&dt.files?dt.files.length:0;
@@ -315,7 +337,7 @@ const INSTALL_PROBE = `function(key,fileCount,itemCount){
 const READ_PROBE = `function(key){
   var w=this.ownerDocument.defaultView;var rec=w[key];
   if(!rec)return null;rec.remove();delete w[key];
-  return {overs:rec.overs,accepted:rec.accepted,steady:rec.steady,input:rec.input,drop:rec.drop,files:rec.files,types:rec.types};
+  return {overs:rec.overs,accepted:rec.accepted,refused:rec.refused,steady:rec.steady,input:rec.input,drop:rec.drop,files:rec.files,types:rec.types};
 }`
 
 async function nativeDrop(
@@ -359,7 +381,7 @@ async function nativeDrop(
       const peek = await readProbe(session, target, key, false)
       // No new dragover means the element changed; its answer is still open.
       accepted = !!peek?.accepted && peek.overs > overs
-      if (accepted && peek && peek.steady >= 2) break
+      if ((accepted || peek?.refused) && peek && peek.steady >= 2) break
       overs = peek?.overs ?? 0
     }
     if (accepted) {
@@ -389,6 +411,7 @@ async function nativeDrop(
     probe ?? {
       overs: 0,
       accepted: false,
+      refused: false,
       steady: 0,
       input: false,
       drop: false,
@@ -407,7 +430,7 @@ async function readProbe(
   const result = await session.Runtime.callFunctionOn({
     functionDeclaration: remove
       ? READ_PROBE
-      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{overs:r.overs,accepted:r.accepted,steady:r.steady,input:r.input,drop:r.drop,files:r.files,types:r.types}:null}',
+      : 'function(key){var r=this.ownerDocument.defaultView[key];return r?{overs:r.overs,accepted:r.accepted,refused:r.refused,steady:r.steady,input:r.input,drop:r.drop,files:r.files,types:r.types}:null}',
     objectId: target,
     arguments: [{ value: key }],
     returnByValue: true,
