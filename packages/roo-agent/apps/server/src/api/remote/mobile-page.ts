@@ -943,7 +943,11 @@ ${REMOTE_STREAM_SCRIPT}
     return typeLabel(target.type);
   }
 
+  var targetsSeq = 0;
+
   async function loadTargets(){
+    var seq = ++targetsSeq;
+    var before = S.targets.map(function(t){ return targetKey(t.target) + '|' + t.name + '|' + t.detail; }).join('\n') + '#' + targetKey(S.target);
     var previous = S.targets || [];
     var agentTargets = [];
     var providerTargets = [];
@@ -951,6 +955,7 @@ ${REMOTE_STREAM_SCRIPT}
     var providersOk = false;
     try {
       var agents = await api('/remote/api/agents');
+      if (seq !== targetsSeq) return;
       var list = (agents && agents.agents) || [];
       agentsOk = true;
       for (var i = 0; i < list.length; i++) {
@@ -966,6 +971,7 @@ ${REMOTE_STREAM_SCRIPT}
     } catch (error) { if (error.status === 401) return; }
     try {
       var providers = await api('/remote/api/providers');
+      if (seq !== targetsSeq) return;
       var rows = (providers && providers.providers) || [];
       providersOk = true;
       for (var j = 0; j < rows.length; j++) {
@@ -980,6 +986,7 @@ ${REMOTE_STREAM_SCRIPT}
         });
       }
     } catch (error) { if (error.status === 401) return; }
+    if (seq !== targetsSeq) return;
     if (!agentsOk && !providersOk) return;
     if (!agentsOk) agentTargets = previous.filter(function(t){ return t.target.agentId; });
     if (!providersOk) providerTargets = previous.filter(function(t){ return !t.target.agentId; });
@@ -990,7 +997,8 @@ ${REMOTE_STREAM_SCRIPT}
     }
     // The header names the model, so read the agent's list the way the side panel does.
     if (S.target && S.target.agentId) loadAgentModels(S.target.agentId);
-    renderTargets();
+    var after = S.targets.map(function(t){ return targetKey(t.target) + '|' + t.name + '|' + t.detail; }).join('\n') + '#' + targetKey(S.target);
+    if (after !== before) renderTargets();
     updateHeader();
     renderDrawerList();
   }
@@ -1979,12 +1987,34 @@ ${REMOTE_STREAM_SCRIPT}
     autosize();
   }
 
+  var sendPreparing = false;
+
   async function send(){
     var text = $('input').value.trim();
     if (!text) return;
     if (S.running) return steer(text);
     if (!S.current) newChat();
-    if (!S.target && !S.targets.length) await loadTargets();
+    if (!S.target && !S.targets.length) {
+      if (sendPreparing) return;
+      var sendConv = S.current;
+      sendPreparing = true;
+      $('input').readOnly = true;
+      $('input').value = '';
+      autosize();
+      try {
+        await loadTargets();
+      } finally {
+        sendPreparing = false;
+        $('input').readOnly = false;
+      }
+      if (S.current !== sendConv || S.running) { putBack(text); return; }
+      if (!S.target) {
+        putBack(text);
+        if (S.targets.length) { showErr('Choose who should run this chat first.'); openTargetSheet(); }
+        else showErr('No agents or models are connected on the computer yet. Add one in Roo, then try again.');
+        return;
+      }
+    }
     if (!S.target) {
       if (S.targets.length) { showErr('Choose who should run this chat first.'); openTargetSheet(); }
       else showErr('No agents or models are connected on the computer yet. Add one in Roo, then try again.');
@@ -2397,7 +2427,7 @@ ${REMOTE_STREAM_SCRIPT}
     var params = new URLSearchParams(location.search);
     var code = params.get('code');
     if (!token || code) {
-      if (token) { storeDel(TOKEN_KEY); token = null; }
+      if (code) token = null;
       showPair();
       if (code) { $('pairCode').value = code; $('pairName').focus(); }
       return;

@@ -209,6 +209,17 @@ describe('a phone that was removed on the computer', () => {
     ).toBe('123456')
     expect(phone.document.getElementById('pairErr')?.textContent).toBe('')
   })
+
+  it('keeps the stored pairing until a new code is accepted', async () => {
+    const phone = await openPhone({
+      chat: 'new',
+      search: '?code=123456',
+    })
+    expect(
+      phone.document.getElementById('pairView')?.classList.contains('hidden'),
+    ).toBe(false)
+    expect(phone.stored.get('bos.remote.token')).toBe('fake-token')
+  })
 })
 
 describe('the phone target list', () => {
