@@ -126,18 +126,26 @@ function runsFor(
   text: string,
   base: { bold?: boolean; italics?: boolean; font?: string } = {},
 ): Array<TextRun | ExternalHyperlink> {
-  return parseInline(text).map((run: InlineRun) => {
-    const textRun = new TextRun({
-      text: run.text,
-      bold: base.bold || run.bold,
-      italics: base.italics || run.italic,
-      ...(run.code || base.font ? { font: base.font ?? MONO_FONT } : {}),
-      ...(run.link ? { style: 'Hyperlink' } : {}),
-    })
-    return run.link
-      ? new ExternalHyperlink({ link: run.link, children: [textRun] })
-      : textRun
-  })
+  const result: Array<TextRun | ExternalHyperlink> = []
+  for (const run of parseInline(text) as InlineRun[]) {
+    const textRuns = run.text.split('\n').map(
+      (line, index) =>
+        new TextRun({
+          text: line,
+          ...(index > 0 ? { break: 1 } : {}),
+          bold: base.bold || run.bold,
+          italics: base.italics || run.italic,
+          ...(run.code || base.font ? { font: base.font ?? MONO_FONT } : {}),
+          ...(run.link ? { style: 'Hyperlink' } : {}),
+        }),
+    )
+    if (run.link) {
+      result.push(new ExternalHyperlink({ link: run.link, children: textRuns }))
+    } else {
+      result.push(...textRuns)
+    }
+  }
+  return result
 }
 
 function tableFor(block: Extract<DocBlock, { type: 'table' }>): Table {
