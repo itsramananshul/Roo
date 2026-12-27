@@ -237,14 +237,20 @@ export const tab_groups = defineTool({
         if (!args.groupId) {
           return errorResult('tab_groups close: groupId is required.')
         }
-        const pageIds = (await ctx.session.pages.list().catch(() => []))
-          .filter((page) => page.groupId === args.groupId)
-          .map((page) => page.pageId)
+        const groupPages = (
+          await ctx.session.pages.list().catch(() => [])
+        ).filter((page) => page.groupId === args.groupId)
+        const pageIds = groupPages.map((page) => page.pageId)
         await watchPagesBeforeClose(ctx.session, pageIds)
         await ctx.session.cdp('Browser.closeTabGroup', {
           groupId: args.groupId,
         })
-        const checked = await waitForPagesClosed(ctx.session, pageIds)
+        const checked = await waitForPagesClosed(
+          ctx.session,
+          pageIds,
+          undefined,
+          groupPages,
+        )
         if (checked.dialog) {
           return errorResult(
             `tab_groups close: group ${args.groupId} is still open. ${formatDialogNote(checked.dialog)}`,

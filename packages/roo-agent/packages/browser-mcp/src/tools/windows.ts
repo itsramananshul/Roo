@@ -83,7 +83,12 @@ export const windows = defineTool({
         const pageIds = pages.map((page) => page.pageId)
         await watchPagesBeforeClose(ctx.session, pageIds)
         await ctx.session.windows.close(args.windowId)
-        const checked = await waitForPagesClosed(ctx.session, pageIds)
+        const checked = await waitForPagesClosed(
+          ctx.session,
+          pageIds,
+          undefined,
+          pages,
+        )
         if (checked.dialog) {
           return errorResult(
             `windows close: window ${args.windowId} is still open. ${formatDialogNote(checked.dialog)}`,

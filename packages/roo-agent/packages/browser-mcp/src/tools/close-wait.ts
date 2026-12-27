@@ -35,11 +35,15 @@ export async function waitForPagesClosed(
   session: BrowserSession,
   pageIds: readonly number[],
   timeoutMs = CLOSE_WAIT_MS,
+  openBefore: readonly PageInfo[] = [],
 ): Promise<CloseCheck> {
   if (pageIds.length === 0) return { open: [] }
   const tracker = pageUiOf(session)
   const deadline = Date.now() + timeoutMs
-  let open: PageInfo[] = []
+  let open: PageInfo[] = openBefore.filter((page) =>
+    pageIds.includes(page.pageId),
+  )
+  let listed = false
   for (;;) {
     const dialog = tracker
       ?.pendingDialogs?.()
@@ -48,10 +52,11 @@ export async function waitForPagesClosed(
     try {
       const pages = await session.pages.list()
       open = pages.filter((page) => pageIds.includes(page.pageId))
+      listed = true
     } catch {
-      open = []
+      // A failed listing is not proof of a close; wait for a good one.
     }
-    if (open.length === 0) return { open: [] }
+    if (listed && open.length === 0) return { open: [] }
     if (Date.now() >= deadline) return { open }
     await sleep(CLOSE_POLL_MS)
   }
