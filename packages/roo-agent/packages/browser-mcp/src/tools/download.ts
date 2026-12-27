@@ -251,6 +251,18 @@ export const download = defineTool({
           : 'download: the download did not finish: the site or the connection failed, or it was canceled.',
       )
     }
+    if (finished.trackingLost) {
+      return textResult(
+        `download: the browser connection dropped before "${finished.suggestedFilename}" finished, so it is no longer tracked and nothing was canceled. Check the browser's download folder for the file.`,
+        {
+          page: args.page,
+          ref: args.ref,
+          started: true,
+          guid: finished.guid,
+          state: downloadState(finished),
+        },
+      )
+    }
     // This call collected it: a later plain `downloads wait` moves on.
     tracker.claim(finished.guid, claimer)
     for (const record of others) tracker.claim(record.guid, claimer)
