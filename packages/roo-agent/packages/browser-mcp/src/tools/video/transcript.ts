@@ -24,6 +24,7 @@ import {
   videoSpeechTranscriber,
 } from './audio'
 import {
+  cleanCueText,
   clipLines,
   clock,
   isThumbnailFile,
@@ -372,7 +373,9 @@ async function captionsFor(
     readTextTrackExpression(item.index, options.language),
   )
   const chosen = track.chosen === null ? undefined : track.tracks[track.chosen]
-  const cues = normalizeCues(track.cues)
+  const cues = normalizeCues(
+    track.cues.map((cue) => ({ ...cue, text: cleanCueText(cue.text) })),
+  )
   if (chosen && cues.length > 0) {
     const name = [chosen.label, chosen.language].filter(Boolean).join(', ')
     const coverage = captionCoverage(cues, durationOf(item), from, to)
