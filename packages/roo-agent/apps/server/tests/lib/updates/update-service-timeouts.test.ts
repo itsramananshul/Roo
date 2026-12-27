@@ -135,6 +135,21 @@ describe('update timeouts', () => {
     expect(status.error).toContain('Could not reach GitHub')
   })
 
+  it('remembers a timed-out check so the next status does not hang again', async () => {
+    latest = 'hang'
+    const { service } = makeService()
+    const first = await within(service.getStatus())
+    expect(first.errorKind).toBe('offline')
+    expect(latestRequests).toBe(1)
+    latest = 'ok'
+    const cached = await within(service.getStatus())
+    expect(cached.available).toBeNull()
+    expect(latestRequests).toBe(1)
+    const refreshed = await within(service.getStatus({ refresh: true }))
+    expect(refreshed.available).toBe(true)
+    expect(latestRequests).toBe(2)
+  })
+
   it('starts a new check on refresh while one is stuck', async () => {
     latest = 'hang'
     const { service } = makeService()
