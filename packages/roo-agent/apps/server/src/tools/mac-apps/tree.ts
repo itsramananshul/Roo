@@ -94,11 +94,13 @@ const MAX_VALUE = 200
 export function nodeLabel(node: {
   title?: string
   description?: string
+  help?: string
   value?: unknown
 }): string {
   return (
     node.title ||
     node.description ||
+    node.help ||
     (typeof node.value === 'string' ? node.value : '') ||
     ''
   )
@@ -133,7 +135,7 @@ export function describeNode(node: RawAxNode, ref: string): string {
       : ''
   const secure = isSecureNode(node)
   const parts = [`[${ref}] ${role}${sub}`]
-  const label = node.title || node.description || ''
+  const label = node.title || node.description || node.help || ''
   if (label) parts.push(JSON.stringify(clip(label, MAX_LABEL)))
   if (node.title && node.description && node.description !== node.title) {
     parts.push(`desc=${JSON.stringify(clip(node.description, MAX_LABEL))}`)
