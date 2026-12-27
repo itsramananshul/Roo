@@ -32,6 +32,18 @@ export class ModelStreamStallError extends Error {
 }
 
 /**
+ * The error a reply whose provider stream ended without its finish part gets.
+ * Its wording matches the OpenAI-compatible client's, and the turn chain treats
+ * it as transient and resumes the reply.
+ */
+export class ModelStreamCutError extends Error {
+  constructor() {
+    super('The model response stream ended without a finish reason.')
+    this.name = 'ModelStreamCutError'
+  }
+}
+
+/**
  * The error when the re-sent requests stayed silent too. It is not worded as
  * transient: each request already had its full time, and the turn chain trying
  * them all again would keep the user waiting for hours.
@@ -135,6 +147,8 @@ async function watchStream(
   let current = await openWithRetries()
   let produced = false
   let startSent = false
+  let finished = false
+  let errored = false
 
   // After a stall: true when a re-sent request now replaces the silent one,
   // false when the stream has been ended instead.
@@ -159,6 +173,8 @@ async function watchStream(
     retried++
     try {
       current = await openWithRetries()
+      finished = false
+      errored = false
       return true
     } catch (error) {
       fail(controller, error)
@@ -184,10 +200,19 @@ async function watchStream(
           return
         }
         if (next.done) {
-          controller.close()
+          // A stream that closes without its finish part was cut off (a proxy
+          // or gateway can end the response cleanly). Say so instead of
+          // treating the partial output as a finished reply.
+          if (!finished && !errored && !outer?.aborted) {
+            fail(controller, new ModelStreamCutError())
+          } else {
+            controller.close()
+          }
           return
         }
         const part = next.value
+        if (part.type === 'finish') finished = true
+        if (part.type === 'error') errored = true
         if (part.type === 'stream-start') {
           // A re-sent request starts again; the consumer saw one start.
           if (startSent) continue
