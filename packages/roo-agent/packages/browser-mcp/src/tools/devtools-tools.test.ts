@@ -338,6 +338,24 @@ describe('console tool', () => {
     expect(textOf(rest)).not.toContain('broke')
   })
 
+  it('treats an empty level list as no filter', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'error',
+      args: [{ type: 'string', value: 'boom one' }],
+      timestamp: 1_700_000_002_000,
+      executionContextId: 1,
+    })
+    const result = await executeTool(
+      consoleTool,
+      { page: 1, levels: [] },
+      { session: fake.session },
+    )
+    expect(textOf(result)).toContain('1 new entry')
+    expect(textOf(result)).toContain('boom one')
+  })
+
   it('keeps entries beyond the limit for the next read', async () => {
     const fake = fakeConnection()
     await executeTool(consoleTool, { page: 1 }, { session: fake.session })
