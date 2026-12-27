@@ -694,6 +694,8 @@ async function actTree(kit: Kit): Promise<MacAppsToolResult> {
     args.window !== undefined &&
     !out.value.node &&
     !out.value.root &&
+    args.menus !== true &&
+    !out.value.menubar &&
     listed.length > 0
   ) {
     const app = out.value.app as { name?: string } | undefined
