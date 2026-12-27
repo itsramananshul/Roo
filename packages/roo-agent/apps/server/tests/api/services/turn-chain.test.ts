@@ -362,6 +362,82 @@ describe('interrupted turns (steer now)', () => {
     expect(chunks.at(-1)?.type).toBe('finish')
   })
 
+  /** A turn that streams a tool chunk, is interrupted and ends. */
+  function turnWithTool(
+    chunks: UIMessageChunk[],
+    onCut: () => void,
+  ): ReadableStream<UIMessageChunk> {
+    return new ReadableStream<UIMessageChunk>({
+      start(controller) {
+        controller.enqueue({ type: 'start', messageId: 'm' })
+        for (const chunk of chunks) controller.enqueue(chunk)
+        onCut()
+        controller.enqueue({ type: 'abort' })
+        controller.close()
+      },
+    })
+  }
+
+  it('does not turn a denied tool call into a stopped one', async () => {
+    let interrupted = false
+    const chunks = await collect(
+      chainTurnStreams(
+        turnWithTool(
+          [
+            {
+              type: 'tool-input-available',
+              toolCallId: 'denied',
+              toolName: 'pay',
+              input: {},
+            },
+            { type: 'tool-output-denied', toolCallId: 'denied' },
+          ],
+          () => {
+            interrupted = true
+          },
+        ),
+        () => undefined,
+        String,
+        { interrupted: () => interrupted },
+      ),
+    )
+    expect(chunks.filter((c) => c.type === 'tool-output-error')).toEqual([])
+  })
+
+  it('keeps a preliminary tool output open until it is interrupted', async () => {
+    let interrupted = false
+    const chunks = await collect(
+      chainTurnStreams(
+        turnWithTool(
+          [
+            {
+              type: 'tool-input-available',
+              toolCallId: 'streaming',
+              toolName: 'read',
+              input: {},
+            },
+            {
+              type: 'tool-output-available',
+              toolCallId: 'streaming',
+              output: { partial: true },
+              preliminary: true,
+            },
+          ],
+          () => {
+            interrupted = true
+          },
+        ),
+        () => undefined,
+        String,
+        { interrupted: () => interrupted },
+      ),
+    )
+    expect(chunks.find((c) => c.type === 'tool-output-error')).toMatchObject({
+      type: 'tool-output-error',
+      toolCallId: 'streaming',
+    })
+  })
+
   it('forwards errors and aborts of a turn that was not interrupted', async () => {
     const outcomes: unknown[] = []
     const chunks = await collect(
