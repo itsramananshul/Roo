@@ -196,6 +196,33 @@ describe('takeover solver lock', () => {
     expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
   })
 
+  it('keeps the lock when another question about the page is answered', async () => {
+    const broker = new AskUserBroker()
+    const session = captchaSession()
+    const tool = takeoverTool(broker)
+    const takeover = executeTool(
+      tool,
+      { question: 'Please solve the check', kind: 'takeover', page: PAGE },
+      { session },
+    ).catch(() => undefined)
+    while (broker.list().length === 0)
+      await new Promise((r) => setTimeout(r, 2))
+    const plain = executeTool(
+      tool,
+      { question: 'Which account?', page: PAGE },
+      { session },
+    )
+    while (broker.list().length < 2) await new Promise((r) => setTimeout(r, 2))
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+    const request = broker.list().find((entry) => entry.kind === 'question')
+    if (!request) throw new Error('plain question was not registered')
+    expect(broker.answer(request.id, { text: 'work' })).toEqual({ ok: true })
+    await plain
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+    await broker.withdrawConversation('conv-1')
+    await takeover
+  })
+
   it('leaves another question about the same page alone', () => {
     const broker = new AskUserBroker()
     let released = 0

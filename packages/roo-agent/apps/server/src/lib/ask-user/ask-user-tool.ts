@@ -331,13 +331,19 @@ export function createAskUserToolFactory(
           Date.now(),
           {
             onWithdrawn: releaseHandoff,
-            onAnswered: () => {
+            onAnswered: (response) => {
               if (
-                handedPage !== undefined &&
-                handoff &&
-                challengeHandoffOf(ctx.session, handedPage) === handoff
-              )
+                handedPage === undefined ||
+                !handoff ||
+                challengeHandoffOf(ctx.session, handedPage) !== handoff
+              ) {
+                return
+              }
+              if (response.kind === 'takeover' && 'declined' in response) {
+                abandonChallengeHandoff(ctx.session, handedPage)
+              } else {
                 markChallengeHandoffAnswered(ctx.session, handedPage)
+              }
             },
           },
         )
@@ -415,11 +421,8 @@ async function awaitAnswer(
       budgetMs,
     })
   } catch (error) {
-    // Stopped or withdrawn: nobody is solving on that tab any more, so it
-    // must not stay locked against navigation.
-    if (request.page?.pageId !== undefined) {
-      abandonChallengeHandoff(ctx.session, request.page.pageId)
-    }
+    // Stopped or withdrawn: the broker's onWithdrawn releases the lock this
+    // question made, and another question's lock stays.
     throw error
   }
   if (result.status === 'waiting') {
@@ -468,8 +471,6 @@ async function awaitAnswer(
       if (solver) text += `\n${solver}`
     }
     text += await snapshotPage(ctx, pageId)
-  } else if (pageId !== undefined) {
-    abandonChallengeHandoff(ctx.session, pageId)
   }
   return textResult(text, {
     requestId: request.id,
