@@ -23,6 +23,10 @@ import { SteerQueueCard } from '@/screens/sidepanel/index/SteerQueueCard'
 export const NewTabChat: FC = () => {
   const [searchParams, setSearchParams] = useSearchParams()
   const hasSentInitialRef = useRef(false)
+  // A handoff goal whose save failed stays retryable with its attachments.
+  const failedHandoffRef = useRef<{ goal: string; send: () => void } | null>(
+    null,
+  )
   const { setId: setActiveConversationId } = useActiveConversation()
 
   const {
@@ -134,6 +138,7 @@ export const NewTabChat: FC = () => {
         if (!(await setConversationGoal(goal))) {
           toast.error('Couldn’t save the goal. Please try again.')
           setInput(`/goal ${goal}`)
+          failedHandoffRef.current = { goal, send }
           return
         }
         send()
@@ -142,6 +147,30 @@ export const NewTabChat: FC = () => {
       send()
     }
   }, [])
+
+  const handleSubmitWithHandoffRetry = (e: React.FormEvent) => {
+    const retry = failedHandoffRef.current
+    if (!retry) {
+      handleSubmit(e)
+      return
+    }
+    const command = parseGoalCommand(input)
+    if (command?.kind !== 'set' || command.goal !== retry.goal) {
+      failedHandoffRef.current = null
+      handleSubmit(e)
+      return
+    }
+    e.preventDefault()
+    void (async () => {
+      if (!(await setConversationGoal(retry.goal))) {
+        toast.error('Couldn’t save the goal. Please try again.')
+        return
+      }
+      failedHandoffRef.current = null
+      setInput('')
+      retry.send()
+    })()
+  }
 
   const handleNewConversation = () => {
     resetConversation()
@@ -274,7 +303,7 @@ export const NewTabChat: FC = () => {
           onToggleMemory={() => setMemoryEnabled((value) => !value)}
           input={input}
           onInputChange={setInput}
-          onSubmit={handleSubmit}
+          onSubmit={handleSubmitWithHandoffRetry}
           onSteerNow={handleSteerNow}
           status={status}
           onStop={handleStop}
