@@ -54,6 +54,8 @@ CACHE="$WORK/cache"
 STAGE="$WORK/stage"
 DIST="$SCRIPT_DIR/dist"
 DMG_PATH="${1:-$CACHE/BrowserOS_neo_v${BROWSER_VERSION}_arm64.dmg}"
+step() { printf '\n==> %s\n' "$1"; }
+fail() { echo "$1" >&2; exit 1; }
 SOURCE_APP="${ROO_BROWSER_APP:-}"
 PREBUILT_BROWSER=0
 if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
@@ -63,9 +65,6 @@ if [ -n "${ROO_PREBUILT_BROWSER_APP:-}" ]; then
   PREBUILT_BROWSER=1
 fi
 USE_COMPONENT=0
-
-step() { printf '\n==> %s\n' "$1"; }
-fail() { echo "$1" >&2; exit 1; }
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "build-macos.sh runs on macOS only." >&2
