@@ -137,7 +137,16 @@ function walk(node, ctx) {
 
   var el = node;
   var T = el.tagName;
-  if (SKIP[T] || FORM[T]) return '';
+  if (SKIP[T]) return '';
+  if (
+    FORM[T] &&
+    !(
+      T === 'BUTTON' &&
+      el.closest &&
+      el.closest('h1,h2,h3,h4,h5,h6')
+    )
+  )
+    return '';
   if (hidden(el)) return '';
 
   var t;
