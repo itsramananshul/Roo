@@ -309,7 +309,9 @@ export class UpdateService {
       const result = await entry.promise
       if (this.inflight === entry) {
         this.inflight = null
-        if (!controller.signal.aborted) this.cache = result
+        // A timeout is a normal failed check and is cached; only an aborted
+        // older check replaced by a refresh must not overwrite the cache.
+        if (!controller.signal.aborted || timedOut) this.cache = result
       }
       return result
     } finally {
