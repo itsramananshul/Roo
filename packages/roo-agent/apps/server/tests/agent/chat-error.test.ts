@@ -50,6 +50,27 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(false)
   })
 
+  it('classifies a rejected Google API key carried by a 400 as auth failure', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({
+          error: {
+            code: 400,
+            message: 'API key not valid. Please pass a valid API key.',
+            status: 'INVALID_ARGUMENT',
+          },
+        }),
+      }),
+      { provider: 'google' },
+    )
+
+    expect(error.code).toBe('auth_failed')
+    expect(error.title).toBe('Authentication failed')
+    expect(error.retryable).toBe(false)
+  })
+
   it('classifies 5xx as a transient provider outage', () => {
     const error = toChatError(
       apiCallError({ message: 'overloaded', statusCode: 503 }),
