@@ -61,4 +61,16 @@ it('does not save the same selection again on later clicks', async () => {
   await mouseUp()
   expect(sent).toHaveLength(3)
   expect(sent[2]).toMatchObject({ text: 'a marked paragraph' })
+
+  // Selecting that same paragraph again saves it again, even though the
+  // panel sent or dismissed the earlier quote.
+  listeners.get('selectstart')?.({ isTrusted: true })
+  await mouseUp()
+  expect(sent).toHaveLength(4)
+  expect(sent[3]).toMatchObject({ text: 'a marked paragraph' })
+
+  // A selectstart the page makes up does not attach the quote again.
+  listeners.get('selectstart')?.({ isTrusted: false })
+  await mouseUp()
+  expect(sent).toHaveLength(4)
 })
