@@ -208,12 +208,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       const state = mentionStateRef.current
 
       if (state.isOpen) {
-        const textAfterAt = value.slice(state.startPosition + 1)
-        const spaceIndex = textAfterAt.search(/\s/)
-        const filterText =
-          spaceIndex === -1 ? textAfterAt : textAfterAt.slice(0, spaceIndex)
         // Only up to the caret: the text after it was there already.
         const typed = value.slice(state.startPosition + 1, cursorPosition)
+        const spaceIndex = typed.search(/\s/)
+        const filterText =
+          spaceIndex === -1 ? typed : typed.slice(0, spaceIndex)
         // A word without a pick is an ordinary @ in a sentence. After a pick a
         // space may still lead to more picks, but the next word is the message.
         const wroteOn = pickedInMentionRef.current
