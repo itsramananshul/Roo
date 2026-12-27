@@ -87,7 +87,13 @@ function fakeBrowser(options: { inputAttributes?: string[] } = {}) {
         }
         return { result: { value: 'page text' } }
       },
-      callFunctionOn: record('Runtime.callFunctionOn'),
+      callFunctionOn: async (params: { functionDeclaration?: string }) => {
+        calls.push({ method: 'Runtime.callFunctionOn', params })
+        if (params.functionDeclaration?.includes('this.files?')) {
+          return { result: { value: 1 } }
+        }
+        return {}
+      },
     },
     Fetch: {
       enable: record('Fetch.enable'),

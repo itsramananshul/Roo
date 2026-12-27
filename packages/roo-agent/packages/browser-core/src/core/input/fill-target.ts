@@ -29,6 +29,66 @@ const TYPED_FIELD_FN = `function(){
   return !!this.isContentEditable;
 }`
 
+const FOLDER_LIST_TIMEOUT_MS = 2_000
+const FOLDER_LIST_POLL_MS = 50
+
+/**
+ * A folder input lists its contents asynchronously, and Chromium cancels that
+ * for a tab that is not in front. Waiting for the listing turns that silent
+ * failure into an error instead of a report that the folder was uploaded.
+ */
+export async function assertFolderUploadListed(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<void> {
+  const folder = await isFolderInput(session, backendNodeId)
+  if (!folder) return
+  const deadline = Date.now() + FOLDER_LIST_TIMEOUT_MS
+  for (;;) {
+    const count = await callOnElement(
+      session,
+      backendNodeId,
+      'function(){return this.files?this.files.length:0}',
+    )
+    if (typeof count === 'number' && count > 0) return
+    if (Date.now() >= deadline) break
+    await new Promise((resolve) => setTimeout(resolve, FOLDER_LIST_POLL_MS))
+  }
+  const hidden = await callOnElement(
+    session,
+    backendNodeId,
+    "function(){return this.ownerDocument.visibilityState==='hidden'}",
+  ).catch(() => false)
+  throw new Error(
+    hidden === true
+      ? 'The tab was in the background, so the browser did not list the folder on this input. Bring the tab to the front (tabs show) and try again.'
+      : 'The browser did not list any files from this folder on the input. A folder can only be listed while its tab is in front; bring the tab to the front (tabs show) and try again.',
+  )
+}
+
+async function isFolderInput(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  try {
+    const { node } = await session.DOM.describeNode({ backendNodeId })
+    if (Array.isArray(node.attributes)) {
+      return node.attributes.some(
+        (name, index) => index % 2 === 0 && name === 'webkitdirectory',
+      )
+    }
+  } catch {
+    // Fall through to the page when the node cannot be described.
+  }
+  return (
+    (await callOnElement(
+      session,
+      backendNodeId,
+      "function(){return this.type==='file'&&!!this.webkitdirectory}",
+    )) === true
+  )
+}
+
 /**
  * Whether the element itself can take the keyboard for typing. False for a
  * stand-in that opens an editor when clicked, a disabled field included: pages

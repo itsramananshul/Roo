@@ -14,6 +14,7 @@ import {
   selectFieldContents,
 } from './field'
 import {
+  assertFolderUploadListed,
   assertTakesFiles,
   fieldTakingText,
   holdsFocus,
@@ -505,12 +506,14 @@ export class Input {
       const { session, backendNodeId } = await this.observer.resolveRef(target)
       await assertTakesFiles(session, backendNodeId, files.length)
       await session.DOM.setFileInputFiles({ files, backendNodeId })
+      await assertFolderUploadListed(session, backendNodeId)
       return
     }
 
-    await this.withPageSessionRetry((session) =>
-      session.DOM.setFileInputFiles({ files, backendNodeId: target }),
-    )
+    await this.withPageSessionRetry(async (session) => {
+      await session.DOM.setFileInputFiles({ files, backendNodeId: target })
+      await assertFolderUploadListed(session, target)
+    })
   }
 
   async handleDialog(accept: boolean, promptText?: string): Promise<void> {
