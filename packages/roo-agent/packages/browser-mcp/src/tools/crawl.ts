@@ -556,6 +556,8 @@ class CrawlRunner {
   private robots: RobotsPolicy | undefined
   /** robots.txt of `state.landed`. */
   private landedRobots: RobotsPolicy | undefined
+  /** Loaded robots.txt by origin; other origins are read before their first visit. */
+  private readonly originRobots = new Map<string, RobotsPolicy>()
   private nextStartAt = 0
   private delayMs = 0
   /** A budget (maxPages/maxItems) ended the list phase; detail pages still run. */
@@ -918,6 +920,7 @@ class CrawlRunner {
 
   private async loadLandedRobots(worker: Worker, url: string): Promise<void> {
     this.landedRobots = await this.readRobots(worker, url)
+    this.originRobots.set(new URL(url).origin, this.landedRobots)
     this.applyCrawlDelay(this.landedRobots)
   }
 
@@ -925,6 +928,7 @@ class CrawlRunner {
     const worker = await this.idleWorker()
     if (!worker) return
     this.robots = await this.readRobots(worker, this.config.startUrl)
+    this.originRobots.set(new URL(this.config.startUrl).origin, this.robots)
     this.applyCrawlDelay(this.robots)
     if (this.robots.disallowAll) {
       throw new StopCrawl({
@@ -983,10 +987,11 @@ class CrawlRunner {
   }
 
   private robotsFor(url: string): RobotsPolicy | undefined {
-    const { landed } = this.state
-    return landed && sameOrigin(url, landed.url)
-      ? this.landedRobots
-      : this.robots
+    try {
+      return this.originRobots.get(new URL(url).origin)
+    } catch {
+      return undefined
+    }
   }
 
   /** sitemap mode: section URLs from the site's sitemaps; same-section links otherwise. */
@@ -1199,6 +1204,16 @@ class CrawlRunner {
   }
 
   private async process(worker: Worker, entry: FrontierEntry): Promise<void> {
+    if (this.config.respectRobots && !this.robotsFor(entry.url)) {
+      const policy = await this.readRobots(worker, entry.url)
+      this.originRobots.set(new URL(entry.url).origin, policy)
+      this.applyCrawlDelay(policy)
+    }
+    const robots = this.robotsFor(entry.url)
+    if (robots && !robotsAllows(robots, entry.url)) {
+      this.state.robotsBlocked.push(entry.url)
+      return
+    }
     if (entry.kind === 'detail') return await this.processDetail(worker, entry)
     if (entry.kind === 'sitemap')
       return await this.processSitemapPage(worker, entry)
