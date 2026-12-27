@@ -475,8 +475,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
               onChange={(e) => handleInputChange(e.target.value)}
               onKeyDown={handleKeyDown}
               onPaste={(event) => {
-                const files = Array.from(event.clipboardData?.files ?? [])
-                if (files.length > 0 && canAttach) {
+                const clipboard = event.clipboardData
+                const files = Array.from(clipboard?.files ?? [])
+                const text = clipboard?.getData('text/plain') ?? ''
+                if (files.length > 0 && !text && canAttach) {
                   event.preventDefault()
                   addFiles(files)
                 }

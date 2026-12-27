@@ -36,6 +36,7 @@ const { ChatInput } = await import('./ChatInput')
 let text = ''
 let caret = 0
 let sent: string[] = []
+let addedFiles: File[] = []
 
 function Composer({ draft }: { draft: string }) {
   const [input, setInput] = useState(draft)
@@ -49,6 +50,7 @@ function Composer({ draft }: { draft: string }) {
     onStop: () => {},
     selectedTabs: [],
     onToggleTab: () => {},
+    onAddFiles: (files: File[]) => addedFiles.push(...files),
   })
 }
 
@@ -92,6 +94,7 @@ async function type(value: string) {
 
 beforeEach(() => {
   sent = []
+  addedFiles = []
   const container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -157,5 +160,46 @@ describe('typing @ in the composer', () => {
     await type(' ')
     expect(picker.isOpen).toBe(false)
     expect(text).toBe('compare @zebra @li ')
+  })
+})
+
+describe('pasting and dropping in the composer', () => {
+  const picture = () => new File(['png'], 'image.png', { type: 'image/png' })
+
+  it('pastes the text when the clipboard also holds a picture', async () => {
+    await open()
+    let prevented = 0
+    await act(async () =>
+      handlers('textarea').onPaste({
+        clipboardData: {
+          files: [picture()],
+          getData: (type: string) =>
+            type === 'text/plain' ? 'Name\tPrice' : '',
+        },
+        preventDefault: () => {
+          prevented += 1
+        },
+      }),
+    )
+    expect(prevented).toBe(0)
+    expect(addedFiles).toHaveLength(0)
+  })
+
+  it('attaches a picture pasted without text', async () => {
+    await open()
+    let prevented = 0
+    await act(async () =>
+      handlers('textarea').onPaste({
+        clipboardData: {
+          files: [picture()],
+          getData: () => '',
+        },
+        preventDefault: () => {
+          prevented += 1
+        },
+      }),
+    )
+    expect(prevented).toBe(1)
+    expect(addedFiles).toHaveLength(1)
   })
 })

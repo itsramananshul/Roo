@@ -574,7 +574,10 @@ export const ConversationInput: FC<ConversationInputProps> = ({
   }
 
   const handlePaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = event.clipboardData?.items
+    const clipboard = event.clipboardData
+    if (!clipboard) return
+    if ((clipboard.getData('text/plain') ?? '').length > 0) return
+    const items = clipboard.items
     if (!items) return
     const files: File[] = []
     for (const item of items) {
