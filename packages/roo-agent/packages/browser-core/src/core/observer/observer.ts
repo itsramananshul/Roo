@@ -92,7 +92,7 @@ export class Observer {
       throw new Error(`Unknown ref ${ref}; take a new snapshot.`)
     }
     await this.pages.getSession(this.pageId)
-    const { session, frameSession } = this.frames.resolveFrameTarget(
+    const { session, frameSession, axParams } = this.frames.resolveFrameTarget(
       this.pageId,
       entry.frameId,
     )
@@ -106,7 +106,7 @@ export class Observer {
     if (!(await this.showsDocumentOf(entry, session))) {
       throw staleRefError(entry)
     }
-    return element
+    return { ...element, axParams }
   }
 
   /** Whether the ref's frame still shows the very document it was read from. */

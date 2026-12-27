@@ -704,16 +704,15 @@ async function select(
     return errorResult('act select: ref and value are required.')
   }
   const observer = env.session.observe(env.page)
-  const entry = observer.lastRefs.get(args.ref)
-  const axParams =
-    entry?.frameId && !entry.frameSession ? { frameId: entry.frameId } : {}
-  const { session, backendNodeId } = await observer.resolveRef(args.ref)
+  const { session, backendNodeId, axParams } = await observer.resolveRef(
+    args.ref,
+  )
   const outcome = await selectInControl(
     session,
     { press: (key) => input.press(key) },
     backendNodeId,
     args.value,
-    axParams,
+    axParams ?? {},
   )
   if (!outcome.ok) return selectRefusal(outcome)
   if (outcome.note) env.notes.push(outcome.note)

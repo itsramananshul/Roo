@@ -4,6 +4,8 @@ import type { RefEntry } from '../snapshot/refs'
 export interface ResolvedElement {
   session: ProtocolApi
   backendNodeId: number
+  /** Frame parameter for this element's session (a frame in another target). */
+  axParams?: { frameId?: string }
 }
 
 /**
