@@ -106,7 +106,7 @@ describe('installVideoSpeechTranscriber', () => {
         calls++
         if (calls === 1) {
           throw new LocalTranscriptionError(
-            'transcription_failed',
+            'local_error',
             'On-device recognition failed: No speech detected',
           )
         }
