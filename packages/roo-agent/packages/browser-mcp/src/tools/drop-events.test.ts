@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -9,8 +9,10 @@ import { executeTool } from './framework'
 const dir = mkdtempSync(join(tmpdir(), 'drop-events-'))
 const fileA = join(dir, 'a.txt')
 const fileB = join(dir, 'b.txt')
+const folder = join(dir, 'folder')
 writeFileSync(fileA, 'a')
 writeFileSync(fileB, 'b')
+mkdirSync(folder)
 
 interface FakeFile {
   name: string
@@ -566,6 +568,48 @@ describe('drop probe', () => {
     expect(result.isError).toBeFalsy()
     expect(entries).toBe(1)
     expect(result.structuredContent).toMatchObject({ via: 'native' })
+  })
+
+  it('drops an existing folder natively without refusing it', async () => {
+    const page = makePage('')
+    const names: string[] = []
+    page.target.addEventListener('dragover', (event) => {
+      event.preventDefault()
+    })
+    page.target.addEventListener('drop', (event) => {
+      event.preventDefault()
+      const files = (event.dataTransfer as { files: FakeFile[] }).files
+      names.push(...files.map((file) => file.name))
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file: folder },
+      { session: page.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({
+      via: 'native',
+      received: { handled: true, files: 1 },
+    })
+    expect(names).toEqual(['folder'])
+  })
+
+  it('says it cannot script a folder when the target refuses the native drop', async () => {
+    const page = makePage('')
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file: folder },
+      { session: page.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    const text = (result.content as { text?: string }[])
+      .map((item) => item.text ?? '')
+      .join('')
+    expect(text).toContain('cannot carry folders')
+    expect(text).toContain('nothing was dropped')
+    expect(
+      page.calls.filter((call) => call.startsWith('DOM.setFileInputFiles')),
+    ).toEqual([])
   })
 
   it('drops text into a textarea with no script', async () => {
