@@ -281,6 +281,25 @@ describe.skipIf(!available)('expressions', () => {
   )
 
   it(
+    'fits constant data and sends no NaN in the reply',
+    async () => {
+      const fit = await compute({
+        op: 'fit',
+        x: [1, 2, 3, 4],
+        y: [5, 5, 5, 5],
+        plot: false,
+      })
+      expect(fit.error).toBeUndefined()
+      expect(fit.r2).toBeNull()
+      expect(fit.text).toContain('slope = 0 ± 0')
+      expect(fit.text).toContain('intercept = 5 ± 0')
+      expect(fit.text).toContain('R² = not defined')
+      expect(fit.text).toContain('Pearson r = not defined')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     'still read maths the way people write it',
     async () => {
       const results: [string, string][] = [
