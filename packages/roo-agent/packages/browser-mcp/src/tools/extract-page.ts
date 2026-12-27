@@ -1009,14 +1009,16 @@ export interface ScrollPosition {
 
 /**
  * One lazy-load scroll pass: scrolls the page (or its dominant scroll
- * container when the document itself does not scroll) to the bottom and
- * reports its scroll height, so the caller can stop once it stops growing.
- * With `move` false it only measures the same target; "top" goes back to the
- * start and "down" moves on by less than a screen, so nothing is skipped.
+ * container when that has more room) down and reports its scroll height, so
+ * the caller can stop once it stops growing. `true` moves down in steps of
+ * about one window, leaving a frame between them, so a loading marker above
+ * a tall footer is on screen at some step. With `move` false it only measures
+ * the same target; "top" goes back to the start and "down" moves on by less
+ * than a screen, so nothing is skipped.
  */
-export function scrollPassInPage(
+export async function scrollPassInPage(
   move: boolean | 'top' | 'down',
-): ScrollPosition {
+): Promise<ScrollPosition> {
   const doc = document.scrollingElement ?? document.documentElement
   let target: Element = doc
   let bestRoom = Math.max(
@@ -1038,15 +1040,47 @@ export function scrollPassInPage(
       bestRoom = room
     }
   }
-  if (move === true) target.scrollTop = target.scrollHeight
-  else if (move) {
-    const down = target.scrollTop + target.clientHeight * 0.7
-    // At once, also on pages that ask for smooth scrolling.
-    target.scrollTo({ top: move === 'top' ? 0 : down, behavior: 'instant' })
+  const scrollByTop = (top: number) => {
+    if (typeof target.scrollTo === 'function') {
+      target.scrollTo({ top, behavior: 'instant' })
+    } else {
+      target.scrollTop = top
+    }
   }
+  if (move === true) {
+    const clientHeight = target.clientHeight || window.innerHeight || 0
+    const maxTop = Math.max(0, (target.scrollHeight || 0) - clientHeight)
+    const step = Math.max(1, Math.floor(clientHeight * 0.8))
+    if (maxTop > 0) {
+      const nextFrame = () =>
+        new Promise<void>((resolve) => {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => {
+              requestAnimationFrame(() => resolve())
+            })
+          } else {
+            setTimeout(resolve, 0)
+          }
+        })
+      let top = Math.min(Math.max(0, target.scrollTop || 0), maxTop)
+      while (top < maxTop) {
+        top = Math.min(maxTop, top + step)
+        target.scrollTop = top
+        await nextFrame()
+      }
+    } else {
+      // Pages without layout still get the scroll assignment (and event).
+      target.scrollTop = target.scrollHeight
+    }
+  } else if (move) {
+    const down = target.scrollTop + target.clientHeight * 0.7
+    scrollByTop(move === 'top' ? 0 : down)
+  }
+  const top = target.scrollTop || 0
+  const clientHeight = target.clientHeight || window.innerHeight || 0
   return {
-    height: target.scrollHeight,
-    top: target.scrollTop,
-    bottom: target.scrollTop + target.clientHeight,
+    height: target.scrollHeight || 0,
+    top,
+    bottom: top + clientHeight,
   }
 }
