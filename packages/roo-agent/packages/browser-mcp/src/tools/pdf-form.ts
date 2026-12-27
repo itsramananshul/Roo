@@ -113,10 +113,16 @@ function describeField(field: PDFField): PdfFieldInfo {
   }
   if (field instanceof PDFTextField) {
     const maxLength = field.getMaxLength()
+    let value: string | null = null
+    try {
+      value = field.getText() ?? null
+    } catch {
+      // pdf-lib cannot read an empty rich-text field; keep the other fields usable.
+    }
     return {
       ...base,
       type: 'text',
-      value: field.getText() ?? null,
+      value,
       multiline: field.isMultiline(),
       ...(maxLength !== undefined && { maxLength }),
     }
