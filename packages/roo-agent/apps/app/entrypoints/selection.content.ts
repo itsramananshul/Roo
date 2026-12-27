@@ -84,25 +84,30 @@ export default defineContentScript({
     // and must not be able to attach its text to the user's next message.
     document.addEventListener('mouseup', (event) => {
       if (!event.isTrusted) return
-      const text = window.getSelection()?.toString().trim()
-      const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
-      const truncated = text ? text.length > maxChars : false
+      const pageUrl = window.location.href
+      const pageTitle = document.title
+      // A click that unmarks text clears the selection only after this event.
+      setTimeout(() => {
+        const text = window.getSelection()?.toString().trim() ?? ''
+        const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
+        const truncated = text ? text.length > maxChars : false
 
-      // The background keeps it: pages cannot reach session storage. Fails
-      // only when the extension was reloaded and this script is orphaned.
-      sendRuntimeMessage(
-        RuntimeMessageType.selectedText,
-        text
-          ? {
-              text: fitText(text, maxChars),
-              pageUrl: window.location.href,
-              pageTitle: document.title,
-              ...(truncated
-                ? { truncated: true, totalLength: text.length }
-                : {}),
-            }
-          : null,
-      ).catch(() => undefined)
+        // The background keeps it: pages cannot reach session storage. Fails
+        // only when the extension was reloaded and this script is orphaned.
+        sendRuntimeMessage(
+          RuntimeMessageType.selectedText,
+          text
+            ? {
+                text: fitText(text, maxChars),
+                pageUrl,
+                pageTitle,
+                ...(truncated
+                  ? { truncated: true, totalLength: text.length }
+                  : {}),
+              }
+            : null,
+        ).catch(() => undefined)
+      }, 0)
     })
   },
 })

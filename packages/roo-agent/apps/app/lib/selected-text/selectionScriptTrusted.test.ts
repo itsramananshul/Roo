@@ -33,21 +33,25 @@ afterAll(() => {
   delete scope.defineContentScript
 })
 
+const tick = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 it('clears the previous page selection and takes only text the user marks', async () => {
   const script = (await import('@/entrypoints/selection.content'))
     .default as unknown as { main: () => void }
   script.main()
   expect(sent).toEqual([null])
 
-  const mouseUp = (isTrusted: boolean) =>
+  const mouseUp = async (isTrusted: boolean) => {
     listeners.get('mouseup')?.({ isTrusted })
+    if (isTrusted) await tick()
+  }
 
   marked = 'hidden orders'
-  mouseUp(false)
+  await mouseUp(false)
   expect(sent).toEqual([null])
 
   marked = 'marked by the user'
-  mouseUp(true)
+  await mouseUp(true)
   expect(sent).toEqual([
     null,
     {
@@ -59,7 +63,7 @@ it('clears the previous page selection and takes only text the user marks', asyn
 
   // Nor can the page take the user's quote away again.
   marked = ''
-  mouseUp(false)
+  await mouseUp(false)
   expect(sent).toHaveLength(2)
 
   listeners.get('window:pageshow')?.({ persisted: true })
