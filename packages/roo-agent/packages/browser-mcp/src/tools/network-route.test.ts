@@ -294,6 +294,26 @@ describe('replaying a request with a live answer stream', () => {
     expect(answer?.text).toContain('data: hi')
   })
 
+  it('returns when an event stream sends no data', async () => {
+    const body = new ReadableStream({ start() {} })
+    const runtime = pageRuntime(async () => ({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      url: 'https://shop.test/sse',
+      headers: new Headers({ 'content-type': 'text/event-stream' }),
+      body,
+      text: () => new Promise(() => {}),
+    }))
+    const answer = await Promise.race([
+      pageRequest(runtime, 'https://shop.test/sse'),
+      Bun.sleep(1_000).then(() => null),
+    ])
+    expect(answer).not.toBeNull()
+    expect(answer?.status).toBe(200)
+    expect(answer?.text).toBe('')
+  })
+
   it('returns the whole body when an event stream ends', async () => {
     const body = new ReadableStream({
       start(controller) {

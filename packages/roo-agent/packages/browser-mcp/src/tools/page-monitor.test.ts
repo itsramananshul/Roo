@@ -140,6 +140,19 @@ describe('page monitor eviction', () => {
     expect(fake.detached).toContain('m2')
   })
 
+  it('keeps a new page monitor when every other page is pinned', async () => {
+    const fake = fakePages()
+    const ctx = { session: fake.session }
+    for (let page = 1; page <= 24; page++) {
+      await executeTool(network, { page, action: 'start' }, ctx)
+    }
+    await executeTool(consoleTool, { page: 25 }, ctx)
+    expect(fake.detached).not.toContain('m25')
+    const again = await executeTool(consoleTool, { page: 25 }, ctx)
+    expect(again.isError).toBeFalsy()
+    expect(fake.detached).not.toContain('m25')
+  })
+
   it('clears routes and logpoints when a tab is given back', async () => {
     const fake = fakePages()
     const caller = {
@@ -148,6 +161,7 @@ describe('page monitor eviction', () => {
       grantedTabIds: [101],
     }
     const ctx = { session: fake.session, caller }
+    await executeTool(network, { page: 1, action: 'start' }, ctx)
     await executeTool(
       network_route,
       { page: 1, action: 'add', urlPattern: '*/pay', effect: 'block' },
@@ -180,6 +194,7 @@ describe('page monitor eviction', () => {
     expect(back.isError).toBeFalsy()
     expect(textOf(back)).toContain('Its routes were removed.')
     expect(textOf(back)).toContain('Its logpoints were removed.')
+    expect(textOf(back)).toContain('Its network capture was stopped.')
     expect(
       fake.calls.some(
         (c) => c.method === 'Fetch.disable' && c.sessionId === 'm1',
@@ -203,5 +218,11 @@ describe('page monitor eviction', () => {
       reader,
     )
     expect(textOf(logpoints)).not.toContain('lp1')
+    const capture = await executeTool(
+      network,
+      { page: 1, action: 'list' },
+      reader,
+    )
+    expect(textOf(capture)).toContain('Not capturing')
   })
 })
