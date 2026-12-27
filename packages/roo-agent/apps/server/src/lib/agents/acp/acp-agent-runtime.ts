@@ -148,6 +148,8 @@ interface ActiveAcpSession {
    * request behind the stuck one.
    */
   unwinding?: Promise<void>
+  /** The reasoning effort this live session last accepted, to reset it. */
+  appliedEffort?: { key: string; value: string }
 }
 
 /** A session being started for a turn or a warm-up. */
@@ -872,7 +874,12 @@ export class AcpAgentRuntime {
       const outcome = await this.superviseSettings(
         policy.sessionKey,
         acquired,
-        applySettings(acquired.session.provider, policy, input.agent),
+        applySettings(
+          acquired.session.provider,
+          policy,
+          input.agent,
+          acquired.session,
+        ),
         setup,
       )
       if (outcome.kind === 'ready') return acquired
@@ -2118,6 +2125,7 @@ async function applySettings(
   provider: AcpxProvider,
   policy: AcpAgentPolicy,
   agent: AcpAgentDefinition,
+  session?: ActiveAcpSession,
 ): Promise<void> {
   if (policy.fullAccess) {
     await applyFullAccess(provider, policy)
@@ -2127,7 +2135,7 @@ async function applySettings(
   // Some agents reset the effort when the model changes, and only the new
   // model knows which efforts it accepts, so switch the model first.
   await applyRequestedModel(provider, agent.modelId)
-  await applyReasoningEffort(provider, agent)
+  await applyReasoningEffort(provider, agent, session)
 }
 
 /** Starts the agent, which is or may be OpenCode, so that it asks. */
@@ -2220,11 +2228,31 @@ function resolveReasoningEffortKey(agent: AcpAgentDefinition): string {
 async function applyReasoningEffort(
   provider: AcpxProvider,
   agent: AcpAgentDefinition,
+  session?: ActiveAcpSession,
 ): Promise<void> {
-  if (!agent.reasoningEffort || !provider.runtime.setConfigOption) return
+  if (!provider.runtime.setConfigOption) return
+  if (!agent.reasoningEffort) {
+    if (!session?.appliedEffort) return
+    const { key } = session.appliedEffort
+    try {
+      await provider.setConfigOption(key, 'default')
+      session.appliedEffort = undefined
+    } catch (error) {
+      logger.warn('ACP reasoning effort was rejected', {
+        agentId: agent.id,
+        adapter: agent.type,
+        reasoningEffort: 'default',
+        ...agentErrorLog(error, { agentName: agent.name }),
+      })
+    }
+    return
+  }
   const key = resolveReasoningEffortKey(agent)
   try {
     await provider.setConfigOption(key, agent.reasoningEffort)
+    if (session) {
+      session.appliedEffort = { key, value: agent.reasoningEffort }
+    }
   } catch (error) {
     logger.warn('ACP reasoning effort was rejected', {
       agentId: agent.id,
