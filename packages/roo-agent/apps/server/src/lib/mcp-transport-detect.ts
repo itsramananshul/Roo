@@ -39,6 +39,55 @@ export function forgetMcpTransport(url: string): void {
   transportCache.delete(url)
 }
 
+const INITIALIZE = {
+  method: 'initialize',
+  params: {
+    protocolVersion: '2025-03-26',
+    capabilities: {},
+    clientInfo: { name: 'roo-probe', version: '1.0.0' },
+  },
+}
+
+/** Posts one JSON-RPC request and reads from the answer what the server speaks. */
+async function probe(
+  url: string,
+  request: { method: string; params?: unknown },
+  signal: AbortSignal,
+): Promise<{ status: number; speaksHttp: boolean }> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 0, ...request }),
+    signal,
+  })
+  const { status } = response
+  const contentType = response.headers.get('content-type') ?? ''
+  let speaksHttp =
+    (status === 200 &&
+      /application\/json|text\/event-stream/.test(contentType)) ||
+    status === 401 ||
+    // Servers built with rmcp (Rust) answer so before `initialize`.
+    status === 422 ||
+    status >= 500
+  if (status === 400) {
+    // "Server not initialized" or "Missing session ID", as a JSON-RPC error.
+    speaksHttp = (await response.text()).includes('"jsonrpc"')
+  } else {
+    // Release the connection — avoid leaking open streams (especially SSE)
+    await response.body?.cancel()
+  }
+  logger.debug('MCP transport probe response', {
+    url: loggableUrl(url),
+    method: request.method,
+    status,
+    contentType,
+  })
+  return { status, speaksHttp }
+}
+
 export async function detectMcpTransport(
   url: string,
   probeTimeoutMs: number = TIMEOUTS.MCP_TRANSPORT_PROBE,
@@ -51,49 +100,17 @@ export async function detectMcpTransport(
   let transport: McpTransportType
   let shouldCache = true
   try {
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-      },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 0,
-        // A ping, not initialize: it tells a Streamable HTTP endpoint from an
-        // SSE-only one without creating a session the probe would leave open.
-        method: 'ping',
-      }),
-      signal: AbortSignal.timeout(probeTimeoutMs),
-    })
-
-    const contentType = response.headers.get('content-type') ?? ''
-    const isJsonResponse = contentType.includes('application/json')
-    const isStreamResponse = contentType.includes('text/event-stream')
-
-    // Release the connection — avoid leaking open streams (especially SSE)
-    await response.body?.cancel()
-
-    logger.debug('MCP transport probe response', {
-      url: loggableUrl(url),
-      status: response.status,
-      contentType,
-    })
-
-    // An uninitialized Streamable HTTP server answers a ping with 400
-    // ("Server not initialized" / session header required) or rejects its
-    // headers with 406/415, still telling it apart from an SSE-only endpoint,
-    // which rejects the POST with 404/405.
-    if (
-      (response.status === 200 && (isJsonResponse || isStreamResponse)) ||
-      [400, 401, 403, 406, 415].includes(response.status) ||
-      response.status >= 500
-    ) {
-      transport = 'streamable-http'
-    } else {
-      transport = 'sse'
+    const signal = AbortSignal.timeout(probeTimeoutMs)
+    // A ping first: most servers show with it that they speak Streamable HTTP,
+    // without opening a session the probe would leave behind.
+    let answer = await probe(url, { method: 'ping' }, signal)
+    // Any other refusal can come from either kind of server (a 404 or 405, a
+    // 400 or 403 from something in front of it). Only `initialize` tells.
+    if (!answer.speaksHttp) {
+      answer = await probe(url, INITIALIZE, signal)
     }
-    if (response.status >= 500) shouldCache = false
+    transport = answer.speaksHttp ? 'streamable-http' : 'sse'
+    shouldCache = answer.status < 500
   } catch (error) {
     logger.debug('MCP transport probe failed', {
       url: loggableUrl(url),
