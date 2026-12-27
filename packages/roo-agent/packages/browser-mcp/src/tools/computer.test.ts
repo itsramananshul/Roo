@@ -161,6 +161,88 @@ describe('computer on a scaled display', () => {
   }
 })
 
+describe('computer on a pinch-zoomed page', () => {
+  function pinchedPage() {
+    let pinched = true
+    const clicks: Array<{ x: number; y: number }> = []
+    const png = () => {
+      const bytes = Buffer.alloc(33)
+      bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13])
+      bytes.write('IHDR', 12, 'latin1')
+      return bytes
+    }
+    const session = {
+      Page: {
+        getLayoutMetrics: async () =>
+          pinched
+            ? {
+                cssVisualViewport: {
+                  pageX: 337,
+                  pageY: 187,
+                  clientWidth: 787,
+                  clientHeight: 511,
+                  scale: 1.6,
+                  zoom: 1,
+                },
+                visualViewport: { clientWidth: 787, clientHeight: 511 },
+              }
+            : {
+                cssVisualViewport: {
+                  pageX: 0,
+                  pageY: 0,
+                  clientWidth: 1260,
+                  clientHeight: 819,
+                  scale: 1,
+                  zoom: 1,
+                },
+                visualViewport: { clientWidth: 1260, clientHeight: 819 },
+              },
+        captureScreenshot: async ({
+          clip,
+        }: {
+          clip: { width: number; height: number; scale: number }
+        }) => {
+          pinched = false
+          const image = png()
+          image.writeUInt32BE(Math.round(clip.width * clip.scale), 16)
+          image.writeUInt32BE(Math.round(clip.height * clip.scale), 20)
+          return { data: image.toString('base64') }
+        },
+      },
+      Emulation: {
+        resetPageScaleFactor: async () => {
+          pinched = false
+        },
+      },
+      Input: {
+        dispatchMouseEvent: async (event: { x: number; y: number }) => {
+          clicks.push({ x: event.x, y: event.y })
+        },
+      },
+      Runtime: { evaluate: async () => ({ result: { value: 1 } }) },
+    }
+    const ctx = {
+      session: {
+        protocol: {},
+        pages: { getSession: async () => ({ session }) },
+      },
+    }
+    const run = (args: Record<string, unknown>) =>
+      computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
+    return { run, clicks }
+  }
+
+  it('shows the page the click coordinates match after the zoom is reset', async () => {
+    const page = pinchedPage()
+    const shot = (await page.run({ action: 'screenshot' })) as {
+      structuredContent: { width: number; height: number }
+    }
+    expect(shot.structuredContent).toMatchObject({ width: 1260, height: 819 })
+    await page.run({ action: 'click', coordinate: [915, 515] })
+    expect(page.clicks.at(-1)).toEqual({ x: 915, y: 515 })
+  })
+})
+
 describe('computer held keys and modifiers', () => {
   function page() {
     const events: Array<Record<string, unknown>> = []
