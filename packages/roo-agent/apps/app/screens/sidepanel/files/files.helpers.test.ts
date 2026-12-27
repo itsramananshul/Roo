@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import dayjs from 'dayjs'
 import {
+  type DownloadDelta,
+  type DownloadsApi,
+  downloadFileAndWait,
   fileIconKind,
   filterShelfFiles,
   formatFileSize,
@@ -50,5 +53,56 @@ describe('files shelf helpers', () => {
       'image',
     )
     expect(fileIconKind({ name: 'x.csv', mediaType: 'text/csv' })).toBe('sheet')
+  })
+})
+
+function fakeDownloads(id: number) {
+  const listeners = new Set<(delta: DownloadDelta) => void>()
+  const erased: number[] = []
+  const api: DownloadsApi = {
+    download: async () => id,
+    erase: async (query) => {
+      erased.push(query.id)
+    },
+    onChanged: {
+      addListener: (listener) => listeners.add(listener),
+      removeListener: (listener) => listeners.delete(listener),
+    },
+  }
+  const emit = (delta: DownloadDelta) => {
+    for (const listener of [...listeners]) listener(delta)
+  }
+  return { api, listeners, erased, emit }
+}
+
+describe('downloadFileAndWait', () => {
+  it('waits for the download to complete and then stops listening', async () => {
+    const downloads = fakeDownloads(7)
+    const done = downloadFileAndWait(downloads.api, {
+      url: 'http://127.0.0.1/files/raw?path=/out/a.pdf&download=1',
+      filename: 'a.pdf',
+    })
+    await Promise.resolve()
+    expect(downloads.listeners.size).toBe(1)
+    downloads.emit({ id: 7, state: { current: 'complete' } })
+    await expect(done).resolves.toBeUndefined()
+    expect(downloads.listeners.size).toBe(0)
+  })
+
+  it('rejects when the server answers 404 after the download was created', async () => {
+    const downloads = fakeDownloads(4)
+    const done = downloadFileAndWait(downloads.api, {
+      url: 'http://127.0.0.1/files/raw?path=/out/zap.pdf&download=1',
+      filename: 'zap.pdf',
+    })
+    await Promise.resolve()
+    downloads.emit({
+      id: 4,
+      state: { current: 'interrupted' },
+      error: { current: 'SERVER_BAD_CONTENT' },
+    })
+    await expect(done).rejects.toThrow('SERVER_BAD_CONTENT')
+    expect(downloads.listeners.size).toBe(0)
+    expect(downloads.erased).toEqual([4])
   })
 })

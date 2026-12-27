@@ -61,3 +61,70 @@ export function filterShelfFiles(
     return true
   })
 }
+
+export interface DownloadDelta {
+  id: number
+  state?: { current: string }
+  error?: { current: string }
+}
+
+export interface DownloadsApi {
+  download(options: { url: string; filename: string }): Promise<number>
+  erase?(query: { id: number }): Promise<unknown>
+  onChanged: {
+    addListener(listener: (delta: DownloadDelta) => void): void
+    removeListener(listener: (delta: DownloadDelta) => void): void
+  }
+}
+
+/**
+ * Starts a download and waits for Chrome to finish it. A missing file still
+ * creates a download first and fails later with an interrupted state, so the
+ * shelf needs to watch that state to report the failure and drop its entry.
+ */
+export async function downloadFileAndWait(
+  downloads: DownloadsApi,
+  options: { url: string; filename: string },
+): Promise<void> {
+  let id: number | undefined
+  let settled = false
+  const queued: DownloadDelta[] = []
+  let resolve!: () => void
+  let reject!: (error: Error) => void
+  const done = new Promise<void>((yes, no) => {
+    resolve = yes
+    reject = no
+  })
+  const listener = (delta: DownloadDelta) => {
+    if (id === undefined) {
+      queued.push(delta)
+      return
+    }
+    if (settled || delta.id !== id) return
+    if (delta.state?.current === 'complete') {
+      settled = true
+      downloads.onChanged.removeListener(listener)
+      resolve()
+    } else if (delta.state?.current === 'interrupted') {
+      settled = true
+      downloads.onChanged.removeListener(listener)
+      if (downloads.erase) {
+        void Promise.resolve(downloads.erase({ id })).catch(() => undefined)
+      }
+      reject(new Error(delta.error?.current ?? 'Download interrupted'))
+    }
+  }
+  downloads.onChanged.addListener(listener)
+  try {
+    id = await downloads.download(options)
+  } catch (error) {
+    settled = true
+    downloads.onChanged.removeListener(listener)
+    throw error
+  }
+  for (const delta of queued) {
+    if (delta.id === id) listener(delta)
+  }
+  queued.length = 0
+  return done
+}

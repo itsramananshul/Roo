@@ -26,6 +26,8 @@ import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { logError } from '@/lib/log-error'
 import { rawFileUrl } from '@/modules/chat/message-previews'
 import {
+  type DownloadsApi,
+  downloadFileAndWait,
   type FileIconKind,
   fileIconKind,
   filterShelfFiles,
@@ -180,7 +182,7 @@ const FileRow: FC<{ file: ShelfFile; baseUrl: string }> = ({
 
   const download = async () => {
     try {
-      await chrome.downloads.download({
+      await downloadFileAndWait(chrome.downloads as unknown as DownloadsApi, {
         url: rawFileUrl(baseUrl, file.path, { download: true }),
         filename: file.name,
       })
