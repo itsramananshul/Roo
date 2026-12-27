@@ -2,6 +2,7 @@ import { defaultRehypePlugins } from 'streamdown'
 import { rehypeHeadingIds } from './markdown-heading-ids'
 import { rehypeLiteralTags } from './markdown-html'
 import { isLocalFileLink, rehypeLocalFileLinks } from './markdown-local-links'
+import { rehypeTableLinkUrls } from './markdown-table-link-urls'
 
 interface MarkdownNode {
   type: string
@@ -73,5 +74,6 @@ export const SAFE_REHYPE_PLUGINS = [
   rehypeLiteralTags,
   ...Object.values(defaultRehypePlugins),
   rehypeHeadingIds,
+  rehypeTableLinkUrls,
   rehypeRemotePicturesAsLinks,
 ]
