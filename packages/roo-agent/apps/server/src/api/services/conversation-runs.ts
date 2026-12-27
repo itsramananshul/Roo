@@ -1266,23 +1266,30 @@ export class ConversationRuns {
       record.turn = undefined
       record.workingTabIds.clear()
       record.steers.length = 0
+      // A completed run without its transcript is no longer a state a panel
+      // may hydrate from: release its tabs so they open the saved history.
+      this.releasePanelBindings(record)
     }, this.deps.completedPayloadRetentionMs ??
       DEFAULT_COMPLETED_PAYLOAD_RETENTION_MS)
     payload.unref?.()
     const evict = setTimeout(() => {
       if (this.runs.get(record.conversationId) !== record) return
       this.runs.delete(record.conversationId)
-      let changed = false
-      for (const [tabId, owner] of this.panelByTab) {
-        if (owner !== record) continue
-        this.panelByTab.delete(tabId)
-        changed = true
-      }
+      this.releasePanelBindings(record)
       record.retentionTimers = []
-      if (changed) this.publishPanelAssignments()
     }, this.deps.finishedRunRetentionMs ?? DEFAULT_FINISHED_RUN_RETENTION_MS)
     evict.unref?.()
     record.retentionTimers = [payload, evict]
+  }
+
+  private releasePanelBindings(record: ConversationRunRecord): void {
+    let changed = false
+    for (const [tabId, owner] of this.panelByTab) {
+      if (owner !== record) continue
+      this.panelByTab.delete(tabId)
+      changed = true
+    }
+    if (changed) this.publishPanelAssignments()
   }
 
   private clearRetention(record: ConversationRunRecord): void {
