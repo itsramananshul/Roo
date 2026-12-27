@@ -312,6 +312,39 @@ describe('waitExpression', () => {
     expect(run('selector', '#missing')).toBe(false)
   })
 
+  it('takes another case for whole words only', () => {
+    const shows = (innerText: string, value: string) =>
+      new Function('document', `return ${waitExpression('text', value)}`)({
+        body: { innerText },
+        querySelectorAll: () => [],
+      })
+    for (const [page, value] of [
+      ['Invoice 12: Unpaid', 'Paid'],
+      ['Status: Disconnected', 'Connected'],
+      ['ORDER 123', 'Order 12'],
+      ['НЕОПЛАЧЕНО', 'Оплачено'],
+      ['CAFE\u0301S', 'cafe'],
+      ['UNPAID!', 'Paid!'],
+    ] as const) {
+      expect(shows(page, value), `${value} in ${page}`).toBe(false)
+    }
+    for (const [page, value] of [
+      ['Invoice 12: PAID', 'Paid'],
+      ['Unpaid, now PAID.', 'Paid'],
+      // The same case is found inside a word, as a substring.
+      ['Unpaid', 'paid'],
+      ['Order 123', 'Order 12'],
+      ['СТАТУС: ОПЛАЧЕНО', 'Оплачено'],
+      ['状態OK中', 'ok'],
+      ['お支払い完了しました', '完了'],
+      ['TOTALS: $20 (USD)5', 'totals: $20 (usd)'],
+      ['A+ GRADE*2', '+ Grade*'],
+      ['C:\\TEMP [X]', 'c:\\temp [x]'],
+    ] as const) {
+      expect(shows(page, value), `${value} in ${page}`).toBe(true)
+    }
+  })
+
   it('matches capitals, non-breaking spaces and line breaks', () => {
     const doc = {
       body: {
