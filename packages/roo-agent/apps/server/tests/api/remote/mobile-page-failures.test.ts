@@ -30,7 +30,7 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
   const server = {
     messages: [message('u1', 'user', 'hi'), message('a1', 'assistant', 'yes?')],
     runId: undefined as string | undefined,
-    stream: '',
+    stream: '' as string | ReadableStream<Uint8Array>,
     /** Answers POST /chat and /steer. */
     post: (_text: string): Response => new Response('data: [DONE]\n\n'),
   }
@@ -69,7 +69,7 @@ async function openPhone(chat: 'saved' | 'new' = 'saved') {
     }
     if (path.startsWith(`/chat/${CHAT}/stream`)) {
       server.runId = undefined
-      return new Response(server.stream)
+      return new Response(server.stream as BodyInit)
     }
     return Response.json({})
   }
@@ -271,5 +271,42 @@ describe('a run that failed', () => {
     await phone.tick()
     expect(phone.thread()).toContain('try again')
     expect(phone.thread()).not.toContain(failure.errorText)
+  })
+})
+
+describe('a running chat reopened on the phone', () => {
+  const chunks = (...events: object[]) =>
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+  const count = (text: string, part: string) => text.split(part).length - 1
+
+  it('shows an earlier stored reply once when the run replays it', async () => {
+    const phone = await openPhone()
+    phone.server.messages = [
+      message('u1', 'user', 'first'),
+      message('a1', 'assistant', 'answer one'),
+      message('u2', 'user', 'second'),
+    ]
+    phone.server.runId = 'r1'
+    const encoder = new TextEncoder()
+    phone.server.stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(
+          encoder.encode(
+            chunks(
+              { type: 'start', messageId: 'a1' },
+              { type: 'text-start', id: 'txt-0' },
+              { type: 'text-delta', id: 'txt-0', delta: 'answer one' },
+              { type: 'text-end', id: 'txt-0' },
+              { type: 'start', messageId: 'a2' },
+              { type: 'text-start', id: 'txt-0' },
+              { type: 'text-delta', id: 'txt-0', delta: 'answer two' },
+            ),
+          ),
+        )
+      },
+    })
+    await phone.tick()
+    expect(count(phone.thread(), 'answer one')).toBe(1)
+    expect(phone.thread()).toContain('answer two')
   })
 })
