@@ -304,7 +304,8 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
   var els=Array.prototype.slice.call(arguments,4),pageRect=${PAGE_RECT_FN};
   document.querySelectorAll('['+attr+']').forEach(function(e){e.remove()});
   var host=document.createElement('roo-highlight');host.setAttribute(attr,'');
-  host.style.cssText='all:initial;position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;z-index:2147483647;';
+  host.setAttribute('popover','manual');
+  host.style.cssText='all:initial;display:block;position:fixed;left:0;top:0;width:0;height:0;border:0;padding:0;margin:0;overflow:visible;background:transparent;pointer-events:none;z-index:2147483647;';
   var root=host.attachShadow({mode:'closed'});
   var sx=window.scrollX,sy=window.scrollY;
   var boxes=specs.map(function(s){
@@ -318,7 +319,8 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
     b.appendChild(l);root.appendChild(b);
     return {b:b,l:l,s:s,el:s.arg===null?null:els[s.arg],dx:(s.x||0)+sx,dy:(s.y||0)+sy};
   });
-  (document.body||document.documentElement).appendChild(host);
+  document.documentElement.appendChild(host);
+  if(host.showPopover){try{host.showPopover();}catch(e){}}
   var href=location.href,stopped=false,timer=0,watch=0;
   function stop(){if(stopped)return;stopped=true;if(timer)clearTimeout(timer);clearInterval(watch);
     removeEventListener('scroll',update,true);removeEventListener('resize',update);host.remove();}
