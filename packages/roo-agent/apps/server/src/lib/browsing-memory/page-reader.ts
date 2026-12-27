@@ -108,6 +108,7 @@ export const PAGE_PROBE_EXPRESSION = `(function(){
   var mainSelector = null;
   var candidates = ['main', 'article', '[role="main"]', '#content', '#main'];
   for (var k = 0; k < candidates.length; k++) {
+    if (candidates[k] === 'article' && doc.querySelectorAll('article').length !== 1) continue;
     var el = doc.querySelector(candidates[k]);
     if (el && String(el.innerText || '').length > 400) { mainSelector = candidates[k]; break; }
   }
