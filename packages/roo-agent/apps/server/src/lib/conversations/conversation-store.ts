@@ -11,7 +11,7 @@ import {
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, or, type SQL, sql } from 'drizzle-orm'
 import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
 import { partsOf } from '../../agent/message-validation'
 import {
@@ -30,6 +30,7 @@ import {
 import { logger } from '../logger'
 import {
   type ConversationSearchHit,
+  escapeLikePattern,
   extractMessageText,
   searchConversationMessages,
   tokenizeSearchQuery,
@@ -375,34 +376,48 @@ export class DbConversationStore implements ConversationStore {
     // A coarse pre-filter over the stored JSON (it also matches keys and tool
     // payloads); real matching happens on extracted message text below. It
     // folds case for ASCII letters, so other letters also try their
-    // capitalised and upper-case spellings, as SQLite's LIKE did.
-    const spellings = [
-      ...new Set(terms.flatMap((term) => likeSpellings(term))),
-    ].map((spelling) => spelling.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    const prefilter = new RegExp(spellings.join('|'), 'i')
+    // capitalised and upper-case spellings.
+    const filters: SQL[] = terms.flatMap((term) =>
+      likeSpellings(term).map(
+        (spelling) =>
+          sql`${conversations.messages} LIKE ${`%${escapeLikePattern(spelling)}%`} ESCAPE '\\'`,
+      ),
+    )
+    const prefilter = filters.length === 1 ? filters[0] : or(...filters)
     const hits: ConversationSearchHit[] = []
     let cursor = 0
     // Read a few chats at a time and let other work run between them, so a
     // large history never blocks the server while it is searched.
     while (true) {
+      const batch = this.db
+        .select({ rowid: sql<number>`rowid` })
+        .from(conversations)
+        .where(sql`rowid > ${cursor}`)
+        .orderBy(sql`rowid`)
+        .limit(SEARCH_BATCH_ROWS)
+        .all()
+      const first = batch[0]
+      const last = batch[batch.length - 1]
+      if (!first || !last) break
+      cursor = last.rowid
       const rows = this.db
         .select({
-          rowid: sql<number>`rowid`,
           id: conversations.id,
           raw: sql<string>`${conversations.messages}`,
           updatedAt: conversations.updatedAt,
           lastMessagedAt: conversations.lastMessagedAt,
         })
         .from(conversations)
-        .where(sql`rowid > ${cursor}`)
+        .where(
+          and(
+            sql`rowid >= ${first.rowid} AND rowid <= ${last.rowid}`,
+            prefilter,
+          ),
+        )
         .orderBy(sql`rowid`)
-        .limit(SEARCH_BATCH_ROWS)
         .all()
-      if (rows.length === 0) break
       for (const row of rows) {
-        cursor = row.rowid
         try {
-          if (!prefilter.test(row.raw)) continue
           const { messages } = parseStoredMessages(row.raw)
           hits.push(
             ...searchConversationMessages(
@@ -424,8 +439,8 @@ export class DbConversationStore implements ConversationStore {
             conversationId: row.id,
           })
         }
-        await Bun.sleep(0)
       }
+      await Bun.sleep(0)
     }
     return hits
       .sort(
