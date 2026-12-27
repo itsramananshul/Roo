@@ -335,10 +335,10 @@ function withReconnectingMcpTools(
     | Promise<{ client: McpClientHandle; tools: ToolSet } | null>
     | undefined
   let closed = false
-  const reconnect = async () => {
+  const reconnect = async (connectTimeoutMs?: number) => {
     if (closed) return null
     if (!pending) {
-      pending = connectMcpClient({ ...spec, connectTimeoutMs: undefined })
+      pending = connectMcpClient({ ...spec, connectTimeoutMs })
         .then(async (next) => {
           if (!next) return null
           if (closed) {
@@ -398,17 +398,32 @@ function withReconnectingMcpTools(
     tools,
     async readToolDefinitions(timeoutMs) {
       if (closed) return undefined
-      try {
-        return await listToolDefinitions(current.client, timeoutMs)
-      } catch (error) {
-        if (!isMcpSessionExpiredError(error)) return undefined
-        const next = await reconnect()
-        if (!next) return undefined
+      const deadline = Date.now() + timeoutMs
+      const left = () => Math.max(1, deadline - Date.now())
+      const work = (async () => {
         try {
-          return await listToolDefinitions(next.client, timeoutMs)
-        } catch {
-          return undefined
+          return await listToolDefinitions(current.client, left())
+        } catch (error) {
+          if (!isMcpSessionExpiredError(error)) return undefined
+          const next = await reconnect(left())
+          if (!next) return undefined
+          try {
+            return await listToolDefinitions(next.client, left())
+          } catch {
+            return undefined
+          }
         }
+      })()
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        return await Promise.race([
+          work,
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), timeoutMs)
+          }),
+        ])
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
       }
     },
   }
@@ -481,18 +496,20 @@ export async function createMcpClients(
         name: spec.appName ?? spec.name.replace(/^custom-/, ''),
         tools: managed.tools,
       })
-      const signature = initialSignatures[index]
-      if (signature) {
-        toolChangeChecks.push(async () => {
-          const current = await managed.readToolDefinitions(
-            TOOL_LIST_CHECK_TIMEOUT_MS,
-          )
-          return (
-            current !== undefined &&
-            toolDefinitionsSignature(current) !== signature
-          )
-        })
-      }
+      let signature = initialSignatures[index]
+      toolChangeChecks.push(async () => {
+        const current = await managed.readToolDefinitions(
+          TOOL_LIST_CHECK_TIMEOUT_MS,
+        )
+        if (current === undefined) return false
+        const nextSignature = toolDefinitionsSignature(current)
+        // A slow or failed first read is retried as the baseline later.
+        if (signature === undefined) {
+          signature = nextSignature
+          return false
+        }
+        return nextSignature !== signature
+      })
     } else {
       unavailable.push(specs[index].url)
     }
