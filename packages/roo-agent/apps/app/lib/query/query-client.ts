@@ -7,6 +7,19 @@ import { defaultShouldDehydrateQuery, QueryClient } from '@tanstack/react-query'
  */
 const CHAT_TEXT_FAMILIES: readonly unknown[] = ['chat-platform', 'ask-user']
 
+/** How many times a query is tried for an answer that is not a connection failure. */
+const RETRIES = 3
+/** Connection failures are not final while the local server is still starting. */
+const SERVER_START_RETRIES = 6
+
+// With the library's backoff six retries keep asking for about a minute, which
+// covers a launcher's server start on a busy computer. Browsers open pages
+// before that server listens, and fetch reports it as a TypeError.
+function shouldRetryQuery(failureCount: number, error: unknown): boolean {
+  const limit = error instanceof TypeError ? SERVER_START_RETRIES : RETRIES
+  return failureCount < limit
+}
+
 /** The one query client of an extension page. */
 export const createQueryClient = () =>
   new QueryClient({
@@ -17,6 +30,7 @@ export const createQueryClient = () =>
         networkMode: 'always',
         // Off by default with 'always'; some answers do come from the internet.
         refetchOnReconnect: true,
+        retry: shouldRetryQuery,
       },
       mutations: { networkMode: 'always' },
       dehydrate: {
