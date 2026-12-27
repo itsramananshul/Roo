@@ -14,6 +14,7 @@
 import { Database } from 'bun:sqlite'
 import { mkdir } from 'node:fs/promises'
 import { dirname } from 'node:path'
+import { trackStatements } from './db/statements'
 
 const WAIT_MS = 10_000
 const RETRY_MS = 20
@@ -52,7 +53,7 @@ async function runLocked<T>(
 ): Promise<T> {
   signal?.throwIfAborted()
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const lock = new Database(`${path}.lock`)
+  const lock = trackStatements(new Database(`${path}.lock`))
   try {
     const giveUpAt = performance.now() + waitMs
     while (!tryLock(lock)) {

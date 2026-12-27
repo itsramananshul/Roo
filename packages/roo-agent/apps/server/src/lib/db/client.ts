@@ -22,6 +22,7 @@ import {
 } from './damaged/replace-damaged-database'
 import { onUnreadableMessages } from './damaged/stored-messages'
 import * as schema from './schema'
+import { trackStatements } from './statements'
 
 export type RooDatabase = BunSQLiteDatabase<typeof schema> & {
   $client: BunDatabase
@@ -116,8 +117,7 @@ function openAndUpdate(
   options: OpenDbOptions,
   migrationsDir: string | null,
 ): BunDatabase {
-  const sqlite = new BunDatabase(options.dbPath)
-  const tracked = trackStatements(sqlite)
+  const sqlite = trackStatements(new BunDatabase(options.dbPath))
   try {
     // Two Roos can share this file (a second install, or one still closing).
     // SQLite's default is not to wait at all, so one write would fail the other.
@@ -142,33 +142,8 @@ function openAndUpdate(
     sqlite.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`)
     return sqlite
   } catch (error) {
-    tracked.finalizeAll()
-    sqlite.close()
+    sqlite.close(true)
     throw error
-  } finally {
-    tracked.stop()
-  }
-}
-
-/**
- * Notes the statements made until `stop`. One that is not finalized keeps the
- * file open after close(), and Windows can't move an open file.
- */
-function trackStatements(sqlite: BunDatabase) {
-  const statements: Array<{ finalize: () => void }> = []
-  const { prepare } = sqlite
-  sqlite.prepare = ((...args: Parameters<typeof prepare>) => {
-    const statement = prepare.apply(sqlite, args)
-    statements.push(statement)
-    return statement
-  }) as typeof prepare
-  return {
-    finalizeAll: () => {
-      for (const statement of statements) statement.finalize()
-    },
-    stop: () => {
-      sqlite.prepare = prepare
-    },
   }
 }
 
@@ -397,15 +372,15 @@ function bootstrapCurrentSchema(sqlite: BunDatabase): void {
     for (const statement of currentDerivedSchemaStatements) {
       sqlite.exec(statement)
     }
-    const insertMigration = sqlite.prepare(`
-      INSERT INTO __drizzle_migrations ("hash", "created_at")
-      SELECT ?, ?
-      WHERE NOT EXISTS (
-        SELECT 1 FROM __drizzle_migrations
-        WHERE created_at = ?
-      )
-    `)
     for (const migration of currentMigrationHistory) {
+      const insertMigration = sqlite.prepare(`
+        INSERT INTO __drizzle_migrations ("hash", "created_at")
+        SELECT ?, ?
+        WHERE NOT EXISTS (
+          SELECT 1 FROM __drizzle_migrations
+          WHERE created_at = ?
+        )
+      `)
       insertMigration.run(
         migration.hash,
         migration.createdAt,

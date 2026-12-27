@@ -8,6 +8,7 @@
  */
 
 import { Database, type SQLQueryBindings } from 'bun:sqlite'
+import { trackStatements } from '../statements'
 import { wholeMessages } from './cut-messages'
 import {
   type CellValue,
@@ -133,7 +134,7 @@ function hasMessages(row: readonly CellValue[]): boolean {
 
 /** Column order as the damaged file stored it; it differs between versions. */
 function storedColumns(createSql: string): TableColumn[] | null {
-  const memory = new Database(':memory:')
+  const memory = trackStatements(new Database(':memory:'))
   try {
     memory.exec(createSql)
     const name = memory
