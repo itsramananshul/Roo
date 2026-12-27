@@ -720,10 +720,14 @@ async function refPrecheck(
       result: fail('select on a popup needs option (the item title).'),
     }
   }
-  const kind =
-    destructiveKind(target.label, target.role) ??
-    (option ? destructiveKind(option, 'AXMenuItem') : undefined)
-  return await consent(kind, option || target.label, target.appName)
+  const targetKind = destructiveKind(target.label, target.role)
+  const optionKind = option ? destructiveKind(option, 'AXMenuItem') : undefined
+  const kind = targetKind ?? optionKind
+  return await consent(
+    kind,
+    targetKind ? target.label : option || target.label,
+    target.appName,
+  )
 }
 
 function actRequest(args: MacAppsInput, target: RefTarget): ScriptRequest {
