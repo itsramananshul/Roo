@@ -37,6 +37,8 @@ describe('run', () => {
     'return document.title',
     'return window.location.href',
     'await page.click("#submit")',
+    'return $("a").length',
+    'return $$("a").length',
   ]) {
     it(`points page JavaScript at evaluate: ${code}`, async () => {
       const result = await executeTool(run, { code }, { session })
