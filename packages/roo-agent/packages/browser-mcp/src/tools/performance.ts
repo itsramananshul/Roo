@@ -64,12 +64,16 @@ interface TraceState {
 }
 
 function traceState(monitor: PageMonitor): TraceState {
-  return monitorState(monitor, 'trace', () => ({
-    recording: false,
-    events: [],
-    dropped: 0,
-    listening: false,
-  }))
+  return monitorState(monitor, 'trace', () => {
+    const state: TraceState = {
+      recording: false,
+      events: [],
+      dropped: 0,
+      listening: false,
+    }
+    monitor.keepWhile(() => state.recording)
+    return state
+  })
 }
 
 async function startTrace(monitor: PageMonitor, page: number): Promise<void> {
