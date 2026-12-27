@@ -126,10 +126,21 @@ describe('tabular helpers', () => {
       '-1 200,00',
       '+12.5%',
       '+44 20 7946 0958',
+      '+1 (555) 123 4567',
+      '-',
+      '--',
     ]) {
       expect(neutralizeFormula(plain)).toBe(plain)
     }
-    for (const live of ['+1-555-0100', "-2+cmd|' /C calc'!A0", '+SUM(A1)']) {
+    for (const live of [
+      '+1-555-0100',
+      '+ 1-555-0100',
+      '+-1-2',
+      '-(3) - 4',
+      '+5%-1',
+      "-2+cmd|' /C calc'!A0",
+      '+SUM(A1)',
+    ]) {
       expect(neutralizeFormula(live)).toBe(`'${live}`)
     }
     expect(toCsv(undefined, [['=1+1']])).toBe('=1+1\r\n')
