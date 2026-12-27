@@ -210,12 +210,15 @@ export function mcpToolCallBudgetMs(
   // Any other ACP agent: Roo can't lift its client's ceiling, and MCP SDK
   // clients abandon a call after 60 s by default. Hand long tools back
   // before that, so a wait or download continues instead of failing.
-  return UNKNOWN_CLIENT_MCP_TIMEOUT_MS - UNKNOWN_CLIENT_MARGIN_MS
+  return UNKNOWN_CLIENT_CALL_BUDGET_MS
 }
 
 /** The MCP SDKs' default request timeout, assumed for agents Roo can't configure. */
 export const UNKNOWN_CLIENT_MCP_TIMEOUT_MS = 60_000
 const UNKNOWN_CLIENT_MARGIN_MS = 15_000
+/** Budget for an unknown client that may abandon a call at 60 s. */
+export const UNKNOWN_CLIENT_CALL_BUDGET_MS =
+  UNKNOWN_CLIENT_MCP_TIMEOUT_MS - UNKNOWN_CLIENT_MARGIN_MS
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
