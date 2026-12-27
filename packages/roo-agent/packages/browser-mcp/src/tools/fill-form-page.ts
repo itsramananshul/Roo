@@ -491,7 +491,9 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
       frame,
       layout,
       'select',
-      select.multiple ? 'select-multiple' : 'select',
+      select.multiple || element.hasAttribute('multiple')
+        ? 'select-multiple'
+        : 'select',
     )
     const options = Array.from(select.querySelectorAll('option')).slice(0, 1000)
     field.options = options.map((option) => ({
@@ -708,6 +710,22 @@ export function selectValueInPage(
   this.dispatchEvent(new Event('input', { bubbles: true }))
   this.dispatchEvent(new Event('change', { bubbles: true }))
   return options[index].value
+}
+
+/** Selects options in a multiple select, keeping those already selected. */
+export function selectValuesInPage(
+  this: HTMLSelectElement,
+  values: string[],
+): string[] | null {
+  const options = Array.from(this.options)
+  const chosen = values.map((value) =>
+    options.find((option) => option.value === value),
+  )
+  if (chosen.some((option) => option === undefined)) return null
+  for (const option of chosen) if (option) option.selected = true
+  this.dispatchEvent(new Event('input', { bubbles: true }))
+  this.dispatchEvent(new Event('change', { bubbles: true }))
+  return chosen.map((option) => option?.value ?? '')
 }
 
 /**
