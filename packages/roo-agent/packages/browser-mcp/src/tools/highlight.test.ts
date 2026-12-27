@@ -233,6 +233,136 @@ describe('highlight tool', () => {
   })
 })
 
+interface OverlayElement {
+  style: Record<string, string>
+  textContent: string
+  children: OverlayElement[]
+  shadow?: { children: OverlayElement[] }
+  offsetHeight: number
+  readonly offsetWidth: number
+  isConnected: boolean
+  setAttribute(): void
+  appendChild(child: OverlayElement): void
+  attachShadow(): { appendChild(child: OverlayElement): void }
+  remove(): void
+}
+
+function overlayBoxes(
+  specs: Array<Record<string, unknown>>,
+  width: number,
+  height: number,
+): OverlayElement[] {
+  const created: OverlayElement[] = []
+  const make = (): OverlayElement => {
+    const element: OverlayElement = {
+      style: {},
+      textContent: '',
+      children: [],
+      offsetHeight: 20,
+      get offsetWidth() {
+        return this.textContent ? Math.min(320, this.textContent.length * 7) : 0
+      },
+      isConnected: true,
+      setAttribute() {},
+      appendChild(child) {
+        this.children.push(child)
+      },
+      attachShadow() {
+        const shadow = { children: [] as OverlayElement[] }
+        element.shadow = shadow
+        return {
+          appendChild(child) {
+            shadow.children.push(child)
+          },
+        }
+      },
+      remove() {},
+    }
+    return element
+  }
+  const document = {
+    createElement: () => {
+      const element = make()
+      created.push(element)
+      return element
+    },
+    documentElement: { appendChild() {} },
+    querySelectorAll: () => [],
+  }
+  const window = {
+    innerWidth: width,
+    innerHeight: height,
+    scrollX: 0,
+    scrollY: 0,
+  }
+  const run = new Function(
+    'window',
+    'document',
+    'location',
+    'addEventListener',
+    'removeEventListener',
+    'setInterval',
+    'clearInterval',
+    'setTimeout',
+    'clearTimeout',
+    'requestAnimationFrame',
+    `return ${OVERLAY_FN}`,
+  )(
+    window,
+    document,
+    { href: 'https://shop.test/' },
+    () => {},
+    () => {},
+    () => 1,
+    () => {},
+    () => 1,
+    () => {},
+    () => {},
+  ) as (specs: unknown, color: string, duration: number, attr: string) => number
+  run(specs, '#f97316', 0, 'data-roo-highlight')
+  return created.find((element) => element.shadow)?.shadow?.children ?? []
+}
+
+describe('highlight labels stay inside the window', () => {
+  it('moves a label back from the right edge and keeps it on a tall element', () => {
+    const boxes = overlayBoxes(
+      [
+        {
+          arg: null,
+          x: 900,
+          y: 40,
+          width: 30,
+          height: 30,
+          label: 'Click here to close the panel',
+        },
+        {
+          arg: null,
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 600,
+          label: 'Side bar',
+        },
+      ],
+      960,
+      600,
+    )
+    const [rightBox, tallBox] = boxes
+    const rightLabel = rightBox?.children[0]
+    expect(rightLabel).toBeDefined()
+    const boxLeft = Number.parseFloat(rightBox?.style.left ?? '')
+    const labelLeft = Number.parseFloat(rightLabel?.style.left ?? '')
+    expect(labelLeft).toBeLessThan(-3)
+    expect(boxLeft + labelLeft).toBeGreaterThanOrEqual(4)
+    expect(
+      boxLeft + labelLeft + (rightLabel?.offsetWidth ?? 0),
+    ).toBeLessThanOrEqual(956)
+
+    const tallLabel = tallBox?.children[0]
+    expect(tallLabel?.style.top).toBe('3px')
+  })
+})
+
 describe('where the outline of an element goes', () => {
   const box = (left: number, top: number, width: number, height: number) => ({
     getBoundingClientRect: () => ({ left, top, width, height }),
