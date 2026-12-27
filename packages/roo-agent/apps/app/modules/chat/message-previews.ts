@@ -248,6 +248,36 @@ export function previewUrl(
   return baseUrl ? rawFileUrl(baseUrl, source.path, options) : undefined
 }
 
+export type LocalFileCheck =
+  | { available: true }
+  | { available: false; reason: string }
+
+/**
+ * Asks the agent server whether a local file can be opened. The server only
+ * serves its output folder and answers other paths with a JSON error, which
+ * is the message the user should see instead of a dead button.
+ */
+export async function checkLocalFile(url: string): Promise<LocalFileCheck> {
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch {
+    return { available: false, reason: 'Preview unavailable' }
+  }
+  if (response.ok) {
+    await response.body?.cancel().catch(() => undefined)
+    return { available: true }
+  }
+  let reason = 'Preview unavailable'
+  try {
+    const body = (await response.json()) as { error?: unknown }
+    if (typeof body?.error === 'string' && body.error) reason = body.error
+  } catch {
+    // Not the server's JSON error.
+  }
+  return { available: false, reason }
+}
+
 /**
  * Rewrites a Markdown image/link target that points at a local file so the
  * extension page can load it. Anything else is returned unchanged.
