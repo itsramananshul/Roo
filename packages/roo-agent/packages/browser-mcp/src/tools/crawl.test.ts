@@ -923,6 +923,62 @@ describe('crawl tool', () => {
     expect(three.stopReason).toBe('complete')
   })
 
+  it('reports maxItems when a page or growing list is cut short', async () => {
+    const card = (id: number) =>
+      `<div class="card product"><h3 class="title"><a href="/p/${id}">Item ${id}</a></h3><span class="price">$${id}.00</span></div>`
+    const cards = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, index) => card(from + index))
+    const staticBrowser = createFakeBrowser({
+      'https://cut.test/robots.txt': { status: 404, body: '' },
+      'https://cut.test/list': `<main id="results">${cards(1, 30).join('')}</main>`,
+    })
+    const cut = await executeTool(
+      crawl,
+      {
+        url: 'https://cut.test/list',
+        target: 'products: name, price',
+        maxItems: 10,
+      },
+      { session: staticBrowser.session },
+    )
+    const cutData = cut.structuredContent as Structured
+    expect(cutData.items).toBe(10)
+    expect(cutData.stopReason).toBe('maxItems')
+    expect(textOf(cut)).not.toContain('no more pages in scope')
+
+    const url = 'https://grow.test/list'
+    const grow = createFakeBrowser(
+      {
+        [url]: `<html><body><main id="results">${cards(1, 3).join('')}</main><button id="more">Load more</button></body></html>`,
+      },
+      {
+        [url]: (page: FakePage) => {
+          const doc = page.document
+          const button = doc.querySelector('#more') as Element
+          const results = doc.querySelector('#results') as Element
+          button.addEventListener('click', () => {
+            const current = results.querySelectorAll('.card.product').length
+            for (let id = current + 1; id <= current + 3; id++)
+              results.insertAdjacentHTML('beforeend', card(id))
+          })
+        },
+      },
+    )
+    const grown = await executeTool(
+      crawl,
+      {
+        url,
+        target: 'products: name, price',
+        maxItems: 12,
+        maxPages: 20,
+      },
+      { session: grow.session },
+    )
+    const grownData = grown.structuredContent as Structured
+    expect(grownData.items).toBe(12)
+    expect(grownData.stopReason).toBe('maxItems')
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(
