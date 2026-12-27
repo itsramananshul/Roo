@@ -530,7 +530,7 @@ describe('typing text that ends with a line end', () => {
   const URL = 'https://forum.example/new'
   function page(body = '') {
     const fake = createFakeBrowser({
-      [URL]: `<html><body><form action="/post" method="post"><input name="msg" data-ref="m" data-at="10,10">${body}<button data-ref="b">Post</button></form></body></html>`,
+      [URL]: `<html><body><form action="/post"><input name="msg" data-ref="m" data-at="10,10">${body}<button data-ref="b">Post</button></form></body></html>`,
     })
     const id = fake.open(URL)
     const ledger = new MemoryActionLedger()
@@ -571,7 +571,7 @@ describe('typing text that ends with a line end', () => {
     const page = top.open(topUrl)
     const bank = createFakeBrowser({
       [bankUrl]:
-        '<html><body><form action="/post" method="post"><input name="msg" data-ref="m"><button>Post</button></form></body></html>',
+        '<html><body><form action="/post"><input name="msg" data-ref="m"><button>Post</button></form></body></html>',
     })
     const bankPage = bank.open(bankUrl)
     const originalInput = top.session.input.bind(top.session)
