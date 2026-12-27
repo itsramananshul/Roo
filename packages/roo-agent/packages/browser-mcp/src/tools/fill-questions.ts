@@ -3,7 +3,12 @@
  * for a number of years, although it names a position.
  */
 
-import { conceptFromText, isExactOnly, normalizeLabel } from './fill-concepts'
+import {
+  conceptFromText,
+  isExactOnly,
+  isNonPostalAddress,
+  normalizeLabel,
+} from './fill-concepts'
 
 /** "State your ..." asks for something; it is no state. */
 const STATE_VERB =
@@ -47,6 +52,7 @@ function askedIn(phrase: string): string {
 export function askedConcept(
   label: string,
 ): ReturnType<typeof conceptFromText> | 'other' {
+  if (isNonPostalAddress(label)) return 'other'
   const whole = conceptFromText(label)
   // "Cover letter: why do you want this position?" takes any text.
   if (whole?.exact || whole?.concept === 'message') return whole
