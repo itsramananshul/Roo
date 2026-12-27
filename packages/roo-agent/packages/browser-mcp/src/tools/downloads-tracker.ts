@@ -113,6 +113,8 @@ export interface DownloadRecord {
    * download's end: what became of it is not known any more.
    */
   trackingLost?: boolean
+  /** It kept the browser's temporary name because the rename failed. */
+  renameFailed?: boolean
   /** Connection epoch the download began in. */
   epoch?: number
   /** Whether a website sent or made it, and not a page on this computer. */
@@ -346,14 +348,19 @@ export class DownloadTracker {
       ? safeDownloadName(record.suggestedFilename)
       : basename(filePath)
     if (mine === inCapture) {
-      this.forgetCapture(record)
-      if (!savedAsGuid || name === basename(filePath)) return filePath
+      if (!savedAsGuid || name === basename(filePath)) {
+        this.forgetCapture(record)
+        return filePath
+      }
       try {
         const folder = dirname(resolvePath(filePath))
         const path = await moveFile(filePath, join(folder, name))
         record.file = identityOf(path)
+        this.forgetCapture(record)
         return path
       } catch {
+        // The note stays, so a later server can still give it its name.
+        record.renameFailed = true
         return filePath
       }
     }
@@ -1057,7 +1064,10 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
   const lost = record.trackingLost
     ? ' [no longer tracked after the browser connection dropped]'
     : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${lost}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+  const renamed = record.renameFailed
+    ? " [could not be renamed from the browser's temporary name]"
+    : ''
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${lost}${renamed}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }
 
 /**
