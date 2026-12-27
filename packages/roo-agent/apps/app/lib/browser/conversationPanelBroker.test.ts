@@ -1110,6 +1110,26 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.requests).toEqual([])
   })
 
+  it('remembers what a home page left when the browser replaces its tab', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].url = 'chrome://newtab/#/home/chat'
+    await f.broker.reconcile(
+      assignments([
+        {
+          tabId: 10,
+          conversationId: 'old',
+          runId: 'r1',
+          status: 'completed',
+        },
+      ]),
+    )
+    await f.broker.leaveHomeChat(10, 'old')
+    f.tabs.splice(0, 1, tab(20, { url: f.tabs[0].url, active: true }))
+    await f.broker.replaceTab(20, 10)
+    await f.broker.noteTabUpdated(20, f.tabs[0].url, 1)
+    expect(f.local.homeChats).toEqual({})
+  })
+
   it('does not move a chat the home page left to the next tab', async () => {
     const f = interactiveFixture()
     f.tabs[0].url = 'chrome://newtab/#/home/chat'
