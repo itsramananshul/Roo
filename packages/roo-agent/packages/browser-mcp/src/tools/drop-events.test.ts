@@ -567,4 +567,30 @@ describe('drop probe', () => {
     expect(entries).toBe(1)
     expect(result.structuredContent).toMatchObject({ via: 'native' })
   })
+
+  it('drops text into a textarea with no script', async () => {
+    const page = makePage('')
+    page.setTag('textarea')
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', text: 'hello' },
+      { session: page.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(page.target.value).toBe('hello')
+    expect(result.structuredContent).toMatchObject({ via: 'native' })
+  })
+
+  it('drops html into a contenteditable with no script', async () => {
+    const page = makePage('')
+    page.setTag('div', { contenteditable: '' })
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', html: '<b>hello</b>' },
+      { session: page.browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(page.target.innerHTML).toContain('<b>hello</b>')
+    expect(result.structuredContent).toMatchObject({ via: 'native' })
+  })
 })
