@@ -61,6 +61,14 @@ export const evaluate = defineTool({
     const { session } = await ctx.session.pages.getSession(args.page)
     // Stop may have come while the page was being attached.
     throwIfAborted(ctx.signal)
+    const pageUi = pageUiOf(ctx.session)
+    const pendingDialog = pageUi?.pendingDialog(args.page)
+    if (pendingDialog) {
+      return textResult(
+        `evaluate: the script was not run: a dialog is already open on page ${args.page}, and the page stays paused until it is answered. ${formatDialogNote(pendingDialog)} Answer it with the dialog tool, then call evaluate again if the script is still needed.`,
+        { page: args.page, dialogOpen: true, scriptRan: false },
+      )
+    }
     const timeout = agentTimeout(args.timeout)
     const script = wrapScript(args.code)
     const startedAt = performance.now()
@@ -85,7 +93,7 @@ export const evaluate = defineTool({
       // Delete) freezes until the dialog is answered. Return as soon as one
       // opens so the agent can answer it, instead of waiting on a page that
       // cannot move until it does.
-      const race = await raceDialog(pageUiOf(ctx.session), args.page, () =>
+      const race = await raceDialog(pageUi, args.page, () =>
         session.Runtime.evaluate({
           expression: script.expression,
           returnByValue: true,
