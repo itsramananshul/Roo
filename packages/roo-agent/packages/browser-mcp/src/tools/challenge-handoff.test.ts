@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { pageAttentionNotes } from './challenge'
 import {
   abandonChallengeHandoff,
   beginChallengeHandoff,
@@ -226,6 +227,155 @@ describe('captcha hand-off solver state', () => {
       ).toBeNull()
     }
     abandonChallengeHandoff(session, 2)
+  })
+
+  it('clears a hand-off when the tab loads another page', () => {
+    let navigated: ((params: unknown) => void) | undefined
+    let unsubscribed = 0
+    const session = {
+      onPageSessionEvent: (
+        pageId: number,
+        method: string,
+        handler: (params: unknown) => void,
+      ) => {
+        if (pageId === 2 && method === 'Page.frameNavigated')
+          navigated = handler
+        return () => {
+          unsubscribed++
+        }
+      },
+    }
+    beginChallengeHandoff(session, 2, detection)
+    expect(handoffBlocksCall(session, 'navigate', { page: 2 })).toContain(
+      'solving',
+    )
+    navigated?.({ frame: { id: 'sub', parentId: 'main' } })
+    expect(challengeHandoffOf(session, 2)?.state).toBe('solving')
+    navigated?.({ frame: { id: 'main' } })
+    expect(challengeHandoffOf(session, 2)).toBeUndefined()
+    expect(handoffBlocksCall(session, 'navigate', { page: 2 })).toBeNull()
+    expect(unsubscribed).toBe(1)
+  })
+
+  it('reports no old solved state for a check found later', async () => {
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: async () => ({
+                result: {
+                  value: {
+                    title: 'Verify',
+                    text: '',
+                    frames: [
+                      {
+                        src: 'https://newassets.hcaptcha.com/captcha/v1/x',
+                        visible: true,
+                      },
+                    ],
+                    markers: [],
+                  },
+                },
+              }),
+            },
+          },
+          url: 'https://other-site.test/',
+        }),
+      },
+    }
+    beginChallengeHandoff(session, 2, detection, 1_000)
+    settleChallengeHandoff(session, 2, null)
+    const attended = await pageAttentionNotes(
+      session as unknown as BrowserSession,
+      2,
+      'https://other-site.test/',
+    )
+    expect(attended.notes.join('\n')).toContain('Human verification detected')
+    expect(attended.notes.join('\n')).not.toContain('Solver state')
+    expect(challengeHandoffOf(session, 2)).toBeUndefined()
+
+    beginChallengeHandoff(session, 2, detection, 1_000)
+    settleChallengeHandoff(session, 2, null)
+    const unattended = await pageAttentionNotes(
+      session as unknown as BrowserSession,
+      2,
+      'https://other-site.test/',
+      { attended: false },
+    )
+    expect(unattended.notes.join('\n')).toContain('Solver state: unavailable')
+    expect(unattended.notes.join('\n')).not.toContain('Solver state: solved')
+  })
+
+  it('keeps an unsolved state only for the same check', async () => {
+    const hcaptcha = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: async () => ({
+                result: {
+                  value: {
+                    title: 'Verify',
+                    text: '',
+                    frames: [
+                      {
+                        src: 'https://newassets.hcaptcha.com/captcha/v1/x',
+                        visible: true,
+                      },
+                    ],
+                    markers: [],
+                  },
+                },
+              }),
+            },
+          },
+        }),
+      },
+    }
+    beginChallengeHandoff(hcaptcha, 2, detection, 1_000)
+    settleChallengeHandoff(hcaptcha, 2, detection)
+    const same = await pageAttentionNotes(
+      hcaptcha as unknown as BrowserSession,
+      2,
+      'https://old-site.test/',
+    )
+    expect(same.notes.join('\n')).toContain('Solver state: unsolved')
+
+    const turnstile = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: async () => ({
+                result: {
+                  value: {
+                    title: 'Verify',
+                    text: '',
+                    frames: [
+                      {
+                        src: 'https://challenges.cloudflare.com/turnstile/v0/x',
+                        visible: true,
+                      },
+                    ],
+                    markers: [],
+                  },
+                },
+              }),
+            },
+          },
+        }),
+      },
+    }
+    beginChallengeHandoff(turnstile, 2, detection, 1_000)
+    settleChallengeHandoff(turnstile, 2, detection)
+    const other = await pageAttentionNotes(
+      turnstile as unknown as BrowserSession,
+      2,
+      'https://new-site.test/',
+    )
+    expect(other.notes.join('\n')).not.toContain('Solver state')
+    expect(challengeHandoffOf(turnstile, 2)).toBeUndefined()
   })
 
   it('does not block after the user has answered the handoff', async () => {
