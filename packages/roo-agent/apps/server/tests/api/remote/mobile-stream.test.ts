@@ -152,6 +152,25 @@ describe('phone stream folding', () => {
     expect(live.error).toBe('boom')
   })
 
+  it('opens a new part when a later turn reuses a text or reasoning id', () => {
+    const live = fold([
+      { type: 'text-start', id: 'txt-0' },
+      { type: 'text-delta', id: 'txt-0', delta: 'first' },
+      { type: 'text-start', id: 'txt-0' },
+      { type: 'text-delta', id: 'txt-0', delta: 'second' },
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'one' },
+      { type: 'reasoning-start', id: 'r' },
+      { type: 'reasoning-delta', id: 'r', delta: 'two' },
+    ])
+    expect(live.parts).toEqual([
+      { type: 'text', text: 'first' },
+      { type: 'text', text: 'second' },
+      { type: 'reasoning', text: 'one' },
+      { type: 'reasoning', text: 'two' },
+    ])
+  })
+
   it('shows the readable title and message of a provider error envelope', () => {
     const envelope = JSON.stringify({
       error: {
