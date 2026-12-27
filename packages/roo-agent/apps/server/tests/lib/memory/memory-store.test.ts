@@ -95,6 +95,21 @@ describe('memory store', () => {
     expect(await store.listNotes({ query: '!!!' })).toEqual([])
   })
 
+  test('finds Hindi and Arabic words with combining marks', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: 'मुझे हिन्दी में मौसम बताओ' })
+    await store.addNote({ text: 'مُحَمَّد يكتب' })
+    expect(
+      (await store.listNotes({ query: 'हिन्दी' })).map((n) => n.text),
+    ).toEqual(['मुझे हिन्दी में मौसम बताओ'])
+    expect(
+      (await store.retrieve('c', 'हिन्दी')).notes.map((n) => n.text),
+    ).toEqual(['मुझे हिन्दी में मौसम बताओ'])
+    expect(
+      (await store.listNotes({ query: 'مُحَمَّد' })).map((n) => n.text),
+    ).toEqual(['مُحَمَّد يكتب'])
+  })
+
   test('retrieve always includes pinned notes and respects both switches', async () => {
     const store = useTempDb()
     await store.addNote({ text: 'Lives in Pune', pinned: true })
