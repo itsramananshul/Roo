@@ -76,7 +76,7 @@ foreach ($p in $running) {
 }
 Wait-RooExit $Grace
 
-foreach ($p in (Get-RooProcesses)) { & taskkill.exe /F /T /PID $p.ProcessId *> $null }
+foreach ($p in (Get-RooProcesses)) { & taskkill.exe /F /PID $p.ProcessId *> $null }
 Wait-RooExit 15
 
 if (-not ((Get-RooProcesses) | Where-Object { $_.Name -ieq 'RooNav.exe' })) { Request-Tabs }
