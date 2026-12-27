@@ -279,7 +279,7 @@ export const consoleTool = defineTool({
     const shownItems = matching.slice(-args.limit)
     // Only what was shown counts as read: entries left out by levels or the
     // limit are still returned by the next read.
-    for (const item of args.all ? buffered : shownItems) {
+    for (const item of shownItems) {
       capture.readSeqs.add(item.seq)
     }
     if (capture.readSeqs.size > 0) {

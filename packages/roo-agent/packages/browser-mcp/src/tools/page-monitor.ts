@@ -176,7 +176,7 @@ export async function getPageMonitor(
     })
     const monitor = new PageMonitor(connection, targetId, sessionId, epoch)
     registry.monitors.set(targetId, monitor)
-    await evictOverflow(browser, registry)
+    await evictOverflow(browser, registry, monitor)
     return monitor
   })()
   registry.pending.set(targetId, creation)
@@ -190,10 +190,11 @@ export async function getPageMonitor(
 async function evictOverflow(
   browser: BrowserSession,
   registry: MonitorRegistry,
+  keep: PageMonitor,
 ): Promise<void> {
   while (registry.monitors.size > MONITOR_LIMITS.MONITORED_PAGES) {
     const entry = [...registry.monitors.entries()].find(
-      ([, monitor]) => !monitor.pinned,
+      ([, monitor]) => monitor !== keep && !monitor.pinned,
     )
     if (!entry) return
     const [oldestTarget, oldest] = entry

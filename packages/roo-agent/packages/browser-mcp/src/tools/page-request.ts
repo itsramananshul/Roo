@@ -106,16 +106,19 @@ export async function pageRequest(
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
         let received = '';
+        const nextChunk = () => Promise.race([
+          reader.read(),
+          new Promise((resolve) => setTimeout(() => resolve(null), 50)),
+        ]);
         try {
-          const first = await reader.read();
-          if (!first.done && first.value) received += decoder.decode(first.value, { stream: true });
-          while (received.length <= ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}) {
-            const next = await Promise.race([
-              reader.read(),
-              new Promise((resolve) => setTimeout(() => resolve(null), 50)),
-            ]);
-            if (!next || next.done) break;
-            if (next.value) received += decoder.decode(next.value, { stream: true });
+          const first = await nextChunk();
+          if (first && !first.done) {
+            if (first.value) received += decoder.decode(first.value, { stream: true });
+            while (received.length <= ${PAGE_REQUEST_LIMITS.RESPONSE_MAX_CHARS}) {
+              const next = await nextChunk();
+              if (!next || next.done) break;
+              if (next.value) received += decoder.decode(next.value, { stream: true });
+            }
           }
         } finally {
           reader.cancel().catch(() => {});
