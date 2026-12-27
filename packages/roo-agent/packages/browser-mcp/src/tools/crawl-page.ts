@@ -260,9 +260,18 @@ export interface PaginationInfo {
  */
 export function paginationInPage(spec: {
   collectLinks: boolean
+  itemSelector?: string
 }): PaginationInfo {
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
+  const inItem = (element: Element) => {
+    if (!spec.itemSelector) return false
+    try {
+      return Boolean(element.closest(spec.itemSelector))
+    } catch {
+      return false
+    }
+  }
   const NEXT =
     /^(?:next|next page|next ›|next »|next →|›|»|→|>|>>|older|older posts|older entries|more results|weiter|nächste|suivant|siguiente|volgende)$/i
   const LOAD_MORE =
@@ -311,13 +320,19 @@ export function paginationInPage(spec: {
     const relNext = document.querySelector(
       'link[rel~="next"][href], a[rel~="next"][href]',
     )
-    if (relNext && usable(relNext.getAttribute('href')) && !disabled(relNext))
+    if (
+      relNext &&
+      usable(relNext.getAttribute('href')) &&
+      !disabled(relNext) &&
+      !inItem(relNext)
+    )
       return hrefOf(relNext)
     const anchor = anchors.find(
       (candidate) =>
         usable(candidate.getAttribute('href')) &&
         !disabled(candidate) &&
         !hidden(candidate) &&
+        !inItem(candidate) &&
         looksNext(candidate),
     )
     return anchor ? hrefOf(anchor) : undefined
@@ -326,7 +341,11 @@ export function paginationInPage(spec: {
     const numbered = new Map<number, string>()
     for (const anchor of anchors) {
       const text = squash(anchor.textContent)
-      if (!/^\d{1,4}$/.test(text) || !usable(anchor.getAttribute('href')))
+      if (
+        !/^\d{1,4}$/.test(text) ||
+        !usable(anchor.getAttribute('href')) ||
+        inItem(anchor)
+      )
         continue
       const container = anchor.closest(
         'nav,[role="navigation"],.pagination,.pager,.paging,.page-numbers,[class*="paginat"],[aria-label*="agination"]',
@@ -346,7 +365,12 @@ export function paginationInPage(spec: {
     )) {
       const text =
         squash(control.textContent) || squash(control.getAttribute('value'))
-      if (!LOAD_MORE.test(text) || disabled(control) || hidden(control))
+      if (
+        !LOAD_MORE.test(text) ||
+        disabled(control) ||
+        hidden(control) ||
+        inItem(control)
+      )
         continue
       if (control.tagName === 'A' && usable(control.getAttribute('href'))) {
         // A real link labelled "Load more" is a next page, not a button.
@@ -383,15 +407,26 @@ export function paginationInPage(spec: {
 }
 
 /** Clicks the visible "Load more" control; returns false when it is gone. */
-export function clickLoadMoreInPage(text: string): boolean {
+export function clickLoadMoreInPage(
+  text: string,
+  itemSelector?: string,
+): boolean {
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
+  const inItem = (element: Element) => {
+    if (!itemSelector) return false
+    try {
+      return Boolean(element.closest(itemSelector))
+    } catch {
+      return false
+    }
+  }
   for (const control of Array.from(
     document.querySelectorAll('button,[role="button"],a,input[type="button"]'),
   )) {
     const label =
       squash(control.textContent) || squash(control.getAttribute('value'))
-    if (label.slice(0, 60) !== text) continue
+    if (label.slice(0, 60) !== text || inItem(control)) continue
     if (
       control.getAttribute('aria-disabled') === 'true' ||
       control.hasAttribute('disabled')

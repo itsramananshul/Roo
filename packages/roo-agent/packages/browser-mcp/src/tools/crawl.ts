@@ -1229,7 +1229,7 @@ class CrawlRunner {
     pagination: PaginationInfo
   }> {
     let rows = initialRows
-    let pagination = await this.pagination(worker, false)
+    let pagination = await this.pagination(worker, false, schema.itemSelector)
     let scrolledOnce = false
     for (;;) {
       throwIfAborted(this.signal)
@@ -1243,7 +1243,7 @@ class CrawlRunner {
       if (step === 'load-more') {
         const clicked = await this.evaluate<boolean>(
           worker.page,
-          `(${clickLoadMoreInPage.toString()})(${JSON.stringify(pagination.loadMore)})`,
+          `(${clickLoadMoreInPage.toString()})(${JSON.stringify(pagination.loadMore)}, ${JSON.stringify(schema.itemSelector)})`,
         )
         if (!clicked) break
       } else {
@@ -1270,7 +1270,7 @@ class CrawlRunner {
           : 'infinite scroll',
       )
       rows = await this.extractRows(worker, schema, pageUrl)
-      pagination = await this.pagination(worker, false)
+      pagination = await this.pagination(worker, false, schema.itemSelector)
     }
     return { rows, complete: true, pagination }
   }
@@ -1321,10 +1321,14 @@ class CrawlRunner {
   private async pagination(
     worker: Worker,
     collectLinks: boolean,
+    itemSelector?: string,
   ): Promise<PaginationInfo> {
     return await this.evaluate<PaginationInfo>(
       worker.page,
-      `(${paginationInPage.toString()})(${JSON.stringify({ collectLinks })})`,
+      `(${paginationInPage.toString()})(${JSON.stringify({
+        collectLinks,
+        ...(itemSelector && { itemSelector }),
+      })})`,
     )
   }
 

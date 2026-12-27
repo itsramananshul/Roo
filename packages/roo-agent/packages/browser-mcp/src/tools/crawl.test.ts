@@ -815,6 +815,63 @@ describe('crawl tool', () => {
     ])
   })
 
+  it('ignores "See more" and "View more" controls inside each item', async () => {
+    const card = (id: number, extra = '') =>
+      `<div class="card product"><h3 class="title"><a href="/product/${id}">Item ${id}</a></h3><span class="price">$${id}.00</span>${extra}</div>`
+    const url = 'https://more.test/list'
+    const more = createFakeBrowser(
+      {
+        [url]: `<html><body><main id="results">${[1, 2, 3].map((id) => card(id, '<button>See more</button>')).join('')}</main><button id="more">Load more</button></body></html>`,
+      },
+      {
+        [url]: (page: FakePage) => {
+          const doc = page.document
+          const button = doc.querySelector('#more') as Element
+          const results = doc.querySelector('#results') as Element
+          button.addEventListener('click', () => {
+            const current = results.querySelectorAll('.card.product').length
+            for (let id = current + 1; id <= current + 3; id++)
+              results.insertAdjacentHTML(
+                'beforeend',
+                card(id, '<button>See more</button>'),
+              )
+            if (results.querySelectorAll('.card.product').length >= 9)
+              button.remove()
+          })
+        },
+      },
+    )
+    const grew = await executeTool(
+      crawl,
+      { url, target: 'products: name, price, url' },
+      { session: more.session },
+    )
+    const grown = grew.structuredContent as Structured
+    expect(grown.items).toBe(9)
+    expect(grown.stopReason).toBe('complete')
+
+    const links = createFakeBrowser({
+      'https://more.test/robots.txt': { status: 404, body: '' },
+      'https://more.test/links': `<main id="results">${[1, 2, 3, 4]
+        .map((id) => card(id, '<a href="/p/1">View more</a>'))
+        .join('')}</main>`,
+      'https://more.test/p/1': `<main id="results">${[1, 2, 3]
+        .map((id) => card(10 + id))
+        .join('')}</main>`,
+    })
+    const listed = await executeTool(
+      crawl,
+      {
+        url: 'https://more.test/links',
+        target: 'products: name, price, url',
+      },
+      { session: links.session },
+    )
+    const data = listed.structuredContent as Structured
+    expect(data.items).toBe(4)
+    expect(links.visits).not.toContain('https://more.test/p/1')
+  })
+
   it('clicks "Load more" until the list stops growing', async () => {
     const browser = createFakeBrowser(FEED, FEED_HOOKS)
     const result = await executeTool(
