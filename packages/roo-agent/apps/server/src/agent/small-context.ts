@@ -294,7 +294,9 @@ function queryTerms(query: string): string[] {
   for (const word of words(query)) {
     if (word.length < 2 || QUERY_STOP_WORDS.has(word)) continue
     terms.add(word)
-    for (const synonym of QUERY_SYNONYMS[word] ?? []) terms.add(synonym)
+    if (Object.hasOwn(QUERY_SYNONYMS, word)) {
+      for (const synonym of QUERY_SYNONYMS[word]) terms.add(synonym)
+    }
   }
   return [...terms]
 }
