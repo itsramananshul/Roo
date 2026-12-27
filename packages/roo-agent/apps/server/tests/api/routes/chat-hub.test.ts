@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import { createChatRoutes } from '../../../src/api/routes/chat'
+import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
 
 const localServer = {
@@ -42,6 +43,42 @@ describe('/chat server-owned run routes', () => {
     source.enqueue({ type: 'text-start', id: 'answer-1' })
     source.close()
     expect(await text).toContain('"type":"text-start"')
+  })
+
+  it('returns a run snapshot that started while recovery was checked', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    const snapshot = {
+      conversationId,
+      runId: 'r1',
+      status: 'running',
+      messages: [],
+      chunkCount: 0,
+    }
+    let reads = 0
+    const getSnapshot = spyOn(
+      ChatService.prototype,
+      'getRunSnapshot',
+    ).mockImplementation(async () => {
+      reads++
+      return (reads === 1 ? undefined : snapshot) as never
+    })
+    const awaiting = spyOn(
+      ChatService.prototype,
+      'isAwaitingResume',
+    ).mockImplementation(async () => false)
+    try {
+      const app = route(runs)
+      const response = await app.request(`/${conversationId}/state`)
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        runId: 'r1',
+        status: 'running',
+      })
+    } finally {
+      getSnapshot.mockRestore()
+      awaiting.mockRestore()
+    }
   })
 
   it('rejects a stream request for a superseded run and removes closed-tab bindings', async () => {

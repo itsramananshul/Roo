@@ -205,8 +205,10 @@ import {
   resumeAfterRestartMessage,
   resumesInARow,
   runAbandonedMessage,
+  STORED_ATTACHMENT_NAMES_KEY,
   STORED_CUSTOM_MCP_NAMES_KEY,
   STORED_HAND_OVER_KEY,
+  STORED_SELECTED_TEXT_KEY,
   sanitizeRunRequest,
   storedAttachmentNames,
   storedCustomMcpServerNames,
@@ -282,6 +284,10 @@ interface RunResumption {
   progress: RunProgress
   /** Custom MCP servers the run had, by name; their URLs are not stored. */
   customMcpServerNames: string[]
+  /** Files attached to the original request, by name; their contents are not stored. */
+  droppedAttachments?: string[]
+  /** Whether the original request had selected page text, which is not stored. */
+  hadSelectedText?: boolean
   /** What the run was told about another agent's work. */
   handOver?: string
 }
@@ -3670,6 +3676,8 @@ export class ChatService {
     // Something may have been queued while the run was being prepared.
     recorded.progress = this.withRunMessages(request.conversationId, progress)
     const names = resumption?.customMcpServerNames ?? []
+    const droppedAttachments = resumption?.droppedAttachments ?? []
+    const hadSelectedText = resumption?.hadSelectedText === true
     const handOver = resumption?.handOver ?? this.handOvers.get(request)
     void this.getRunStates()
       .begin({
@@ -3686,6 +3694,10 @@ export class ChatService {
           // What a resume looks for in the saved history is the user's message.
           messageId: resumption?.requestId ?? asked.id,
           ...(names.length > 0 && { [STORED_CUSTOM_MCP_NAMES_KEY]: names }),
+          ...(droppedAttachments.length > 0 && {
+            [STORED_ATTACHMENT_NAMES_KEY]: droppedAttachments,
+          }),
+          ...(hadSelectedText && { [STORED_SELECTED_TEXT_KEY]: true }),
           ...(handOver && { [STORED_HAND_OVER_KEY]: handOver }),
         },
         progress: recorded.progress,
@@ -4117,125 +4129,139 @@ export class ChatService {
     for (const { record, reason } of plan.abandon) await abandon(record, reason)
 
     const resumed = new Array<boolean>(plan.resume.length).fill(false)
-    await Promise.all(
-      plan.resume.map(async (record, index) => {
-        if (
-          this.conversationRuns.getSnapshot(record.conversationId)?.status ===
-          'running'
-        ) {
-          return
-        }
-        const existed = existing.get(record.conversationId) === true
-        // Answered or deleted while other runs were resumed.
+    // A few at a time: one slow agent must not hold up the others, and many
+    // interrupted chats must not start all their agents at once.
+    const resumeLimit = 4
+    let nextResume = 0
+    const resumeRecord = async (record: RunStateRecord, index: number) => {
+      if (
+        this.conversationRuns.getSnapshot(record.conversationId)?.status ===
+        'running'
+      ) {
+        return
+      }
+      const existed = existing.get(record.conversationId) === true
+      // Answered or deleted while other runs were resumed.
+      if (!(await this.interruptedRunStillWaiting(record, existed))) return
+      const hydrated = await hydrate(record.request).catch(() => ({
+        ok: false as const,
+        reason: 'invalid_request' as const,
+      }))
+      if (!hydrated.ok) {
+        await abandon(record, hydrated.reason)
+        return
+      }
+      if (!(await this.interruptedRunStillWaiting(record, existed))) return
+      const pages = await this.deps.browser.listPages().catch(() => undefined)
+      const customMcpServerNames = storedCustomMcpServerNames(record.request)
+      const droppedAttachments = storedAttachmentNames(record.request)
+      const hadSelectedText = storedHadSelectedText(record.request)
+      const tabs = this.reclaimRunTabs(
+        record,
+        pages,
+        conversationTabGroup({
+          ...hydrated.request,
+          message: record.userRequest,
+        }).title,
+      )
+      // Panels that showed the conversation follow the resumed run again,
+      // while their tab still shows the page it showed (a tab id may name a
+      // different tab after a browser restart).
+      const panelTabs = (record.progress.panelTabs ?? []).flatMap((tab) => {
+        const page = matchSavedTab(tab, pages)
+        return page ? [{ id: tab.id, url: page.url }] : []
+      })
+      const added = record.progress.messages ?? []
+      const current = requestInProgress(record)
+      const handOver = storedHandOver(record.request)
+      let requestSaved: boolean
+      try {
+        requestSaved =
+          (await this.saveRunMessages(record)) ||
+          (await this.isRequestSaved(record))
+      } catch (error) {
+        this.leaveRun(record, error)
+        return
+      }
+      const request = followUpRequest(
+        hydrated.request,
+        resumeAfterRestartMessage(current.text, {
+          droppedCustomMcpServers: customMcpServerNames,
+          droppedAttachments,
+          hadSelectedText,
+          // Saved with the chat, but the agent may never have been given it.
+          fullRequest: current.isLater || !requestInHistory(record.progress),
+          added: current.added,
+          handOver: current.isLater ? undefined : handOver,
+        }),
+        browserContextForResume(hydrated.request.browserContext, pages),
+      )
+      const requestId = this.markResumeNote(request, record, requestSaved)
+      try {
+        await hydrateGoal(record.conversationId)
+        const mode = await this.savedAccessMode(record.conversationId)
         if (!(await this.interruptedRunStillWaiting(record, existed))) return
-        const hydrated = await hydrate(record.request).catch(() => ({
-          ok: false as const,
-          reason: 'invalid_request' as const,
-        }))
-        if (!hydrated.ok) {
-          await abandon(record, hydrated.reason)
-          return
-        }
-        if (!(await this.interruptedRunStillWaiting(record, existed))) return
-        const pages = await this.deps.browser.listPages().catch(() => undefined)
-        const customMcpServerNames = storedCustomMcpServerNames(record.request)
-        const droppedAttachments = storedAttachmentNames(record.request)
-        const hadSelectedText = storedHadSelectedText(record.request)
-        const tabs = this.reclaimRunTabs(
-          record,
-          pages,
-          conversationTabGroup({
-            ...hydrated.request,
-            message: record.userRequest,
-          }).title,
-        )
-        // Panels that showed the conversation follow the resumed run again,
-        // while their tab still shows the page it showed (a tab id may name a
-        // different tab after a browser restart).
-        const panelTabs = (record.progress.panelTabs ?? []).flatMap((tab) => {
-          const page = matchSavedTab(tab, pages)
-          return page ? [{ id: tab.id, url: page.url }] : []
-        })
-        const added = record.progress.messages ?? []
-        const current = requestInProgress(record)
-        const handOver = storedHandOver(record.request)
-        let requestSaved: boolean
-        try {
-          requestSaved =
-            (await this.saveRunMessages(record)) ||
-            (await this.isRequestSaved(record))
-        } catch (error) {
-          this.leaveRun(record, error)
-          return
-        }
-        const request = followUpRequest(
-          hydrated.request,
-          resumeAfterRestartMessage(current.text, {
-            droppedCustomMcpServers: customMcpServerNames,
-            droppedAttachments,
-            hadSelectedText,
-            // Saved with the chat, but the agent may never have been given it.
-            fullRequest: current.isLater || !requestInHistory(record.progress),
-            added: current.added,
-            handOver: current.isLater ? undefined : handOver,
-          }),
-          browserContextForResume(hydrated.request.browserContext, pages),
-        )
-        const requestId = this.markResumeNote(request, record, requestSaved)
-        try {
-          await hydrateGoal(record.conversationId)
-          const mode = await this.savedAccessMode(record.conversationId)
-          if (!(await this.interruptedRunStillWaiting(record, existed))) return
-          // Nothing may wait between this check and the start of the run: a
-          // pick made while runs are being resumed is newer than what was
-          // saved.
-          if (!this.accessModes.has(record.conversationId)) {
-            if (mode === UNREADABLE_MODE) {
-              this.standInForMode(record.conversationId, request.accessMode)
-            } else {
-              this.accessModes.set(
-                record.conversationId,
-                mode ?? request.accessMode ?? 'full',
-              )
-            }
+        // Nothing may wait between this check and the start of the run: a
+        // pick made while runs are being resumed is newer than what was
+        // saved.
+        if (!this.accessModes.has(record.conversationId)) {
+          if (mode === UNREADABLE_MODE) {
+            this.standInForMode(record.conversationId, request.accessMode)
+          } else {
+            this.accessModes.set(
+              record.conversationId,
+              mode ?? request.accessMode ?? 'full',
+            )
           }
-          await this.startRun(request, undefined, {
-            resumeCount: resumesInARow(record),
-            startedAt: record.startedAt,
-            userRequest: record.userRequest,
-            requestId,
-            progress: {
-              saved:
-                requestSaved ||
-                record.progress.saved ||
-                existing.get(record.conversationId) === true,
-              // An existing conversation may hold only earlier turns.
-              requestSaved,
-              ...(added.length > 0 && { messages: added }),
-              tabs,
-              ...(panelTabs.length > 0 && { panelTabs }),
-              // Resuming counts as activity, so a long task resumed now is
-              // not judged by when it first started.
-              lastStepAt: Date.now(),
-            },
-            customMcpServerNames,
-            handOver,
-          })
-          resumed[index] = true
-          logger.info('Resumed a run interrupted by a restart', {
-            conversationId: record.conversationId,
-            resumeCount: resumesInARow(record),
-            reclaimedTabs: tabs.length,
-          })
-        } catch (error) {
-          logger.warn('Failed to resume an interrupted run', {
-            conversationId: record.conversationId,
-            ...anyErrorLog(error),
-          })
-          await abandon(record, 'resume_failed')
         }
-      }),
+        await this.startRun(request, undefined, {
+          resumeCount: resumesInARow(record),
+          startedAt: record.startedAt,
+          userRequest: record.userRequest,
+          requestId,
+          progress: {
+            saved:
+              requestSaved ||
+              record.progress.saved ||
+              existing.get(record.conversationId) === true,
+            // An existing conversation may hold only earlier turns.
+            requestSaved,
+            ...(added.length > 0 && { messages: added }),
+            tabs,
+            ...(panelTabs.length > 0 && { panelTabs }),
+            // Resuming counts as activity, so a long task resumed now is
+            // not judged by when it first started.
+            lastStepAt: Date.now(),
+          },
+          customMcpServerNames,
+          droppedAttachments,
+          hadSelectedText,
+          handOver,
+        })
+        resumed[index] = true
+        logger.info('Resumed a run interrupted by a restart', {
+          conversationId: record.conversationId,
+          resumeCount: resumesInARow(record),
+          reclaimedTabs: tabs.length,
+        })
+      } catch (error) {
+        logger.warn('Failed to resume an interrupted run', {
+          conversationId: record.conversationId,
+          ...anyErrorLog(error),
+        })
+        await abandon(record, 'resume_failed')
+      }
+    }
+    const workers = Array.from(
+      { length: Math.min(resumeLimit, plan.resume.length) },
+      async () => {
+        while (nextResume < plan.resume.length) {
+          const index = nextResume++
+          await resumeRecord(plan.resume[index], index)
+        }
+      },
     )
+    await Promise.all(workers)
     plan.resume.forEach((record, index) => {
       if (resumed[index]) result.resumed.push(record.conversationId)
     })
