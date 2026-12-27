@@ -189,7 +189,7 @@ $InnoSha256 = '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732'
 # check prints after a fresh build. A build in this run (-BuildServer, or a
 # -ServerZip a CI job just built) is checked by version instead.
 $DefaultServerZip = Join-Path $Assets 'roo-server-resources-windows-x64.zip'
-$ServerZipSha256 = 'ae5733bf37c12e5908401d882a88103ac0f4f8761c58058b1f7f18cefc34349e'
+$ServerZipSha256 = 'e52a1c4b9b2969021a5e89149b7fdee76f44624be7b83e47757ba3d3799a8348'
 
 $Csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 
