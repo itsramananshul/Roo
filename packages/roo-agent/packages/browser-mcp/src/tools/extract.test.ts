@@ -656,6 +656,28 @@ describe('extractInPage', () => {
       ).toEqual(items)
     })
 
+    it('ignores lists that are hidden on the page', () => {
+      const hiddenMenu = Array.from(
+        { length: 60 },
+        (_, n) =>
+          `<li><a href="/m${n}">Menu ${n}</a><span>small link text</span></li>`,
+      ).join('')
+      const cards = Array.from(
+        { length: 10 },
+        (_, n) =>
+          `<div class="card"><h3 class="title">Item ${n + 1}</h3><span class="price">$${n + 1}</span></div>`,
+      ).join('')
+      const html = `<html><body><nav style="display:none"><ul>${hiddenMenu}</ul></nav><main>${cards}</main></body></html>`
+      const [records] = runExtract(
+        { mode: 'auto', maxRows: 100, maxCellChars: 100 },
+        html,
+      ).datasets
+      expect(records.rows).toHaveLength(10)
+      expect(records.rows.map((row) => row[0])).toEqual(
+        Array.from({ length: 10 }, (_, n) => `Item ${n + 1}`),
+      )
+    })
+
     it('keeps rows of different kinds apart', () => {
       const stories = eight.map(
         (n) =>
