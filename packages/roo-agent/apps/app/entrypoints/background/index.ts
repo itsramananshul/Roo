@@ -3,6 +3,7 @@ import { storage } from '@wxt-dev/storage'
 import { installAppKey } from '@/lib/browser/appKey'
 import { Capabilities } from '@/lib/browser/capabilities'
 import { createConversationPanelBroker } from '@/lib/browser/conversationPanelBroker.browser'
+import { moveConversationForTab } from '@/lib/browser/conversationPanelStorage'
 import {
   getAgentServerUrl,
   getHealthCheckUrl,
@@ -70,6 +71,15 @@ export default defineBackground(() => {
     .catch(() => undefined)
   chrome.tabs.onCreated.addListener((tab) => {
     if (tab.id !== undefined) preparePanel(tab.id)
+  })
+  // A discarded or prerendered tab reloads under a new id. Its own panel
+  // registration, remembered chat and server routing follow it there.
+  chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
+    preparePanel(addedTabId)
+    void moveConversationForTab(removedTabId, addedTabId).catch(() => undefined)
+    void conversationPanelBroker
+      .replaceTab(addedTabId, removedTabId)
+      .catch(() => undefined)
   })
   // A finished load replaced the page and its glow overlay; relight it when
   // the agent is still working in that tab.

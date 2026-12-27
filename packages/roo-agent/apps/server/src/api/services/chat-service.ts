@@ -2646,6 +2646,10 @@ export class ChatService {
     this.conversationRuns.releasePanelTab(tabId)
   }
 
+  replacePanelTab(fromTabId: number, toTabId: number): void {
+    this.conversationRuns.replacePanelTab(fromTabId, toTabId)
+  }
+
   async stop(conversationId: string, error?: string): Promise<boolean> {
     const stopped = await this.conversationRuns.stop(conversationId, error)
     // Stop is an explicit "not now": an active goal must not silently resume
