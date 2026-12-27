@@ -122,8 +122,10 @@ export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
     .filter((cue) => cue.text && Number.isFinite(cue.start))
     .sort((a, b) => a.start - b.start)
   const out: TranscriptLine[] = []
-  // Full text of the previous cue as captioned, before its repeat was cut.
+  // Full text of the previous cue as captioned, before its repeat was cut,
+  // and the new part it added, which the next roll-up cue may start with.
   let previousText = ''
+  let previousRest = ''
   for (const cue of sorted) {
     const previous = out[out.length - 1]
     const text = cue.text
@@ -131,19 +133,25 @@ export function normalizeCues(cues: TranscriptLine[]): TranscriptLine[] {
       previous.end = Math.max(previous.end, cue.end)
       continue
     }
-    const nextChar = text[previousText.length]
-    if (
-      previous &&
-      previousText &&
-      text.startsWith(previousText) &&
-      (nextChar === undefined || !/[\p{L}\p{N}]/u.test(nextChar))
-    ) {
-      const rest = text.slice(previousText.length).trim()
-      previousText = text
-      if (rest) out.push({ ...cue, text: rest })
-      continue
+    if (previous) {
+      const prefix = [previousText, previousRest]
+        .filter((candidate) => candidate && text.startsWith(candidate))
+        .filter((candidate) => {
+          const nextChar = text[candidate.length]
+          return nextChar === undefined || !/[\p{L}\p{N}]/u.test(nextChar)
+        })
+        .sort((a, b) => b.length - a.length)[0]
+      if (prefix) {
+        const rest = text.slice(prefix.length).trim()
+        previousText = text
+        previousRest = rest
+        if (rest) out.push({ ...cue, text: rest })
+        else previous.end = Math.max(previous.end, cue.end)
+        continue
+      }
     }
     previousText = text
+    previousRest = text
     out.push(cue)
   }
   return out

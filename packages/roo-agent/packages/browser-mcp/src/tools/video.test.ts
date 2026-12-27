@@ -109,6 +109,35 @@ describe('captions', () => {
     expect(looksLikeCaptionFile('<html><body>nope</body></html>')).toBe(false)
   })
 
+  it('drops rolling repeats from two-line captions', () => {
+    const lines = (gap: number) =>
+      normalizeCues([
+        { start: 0, end: 2, text: 'hello everyone' },
+        {
+          start: 2 + gap,
+          end: 4 + gap,
+          text: 'hello everyone\nwelcome back',
+        },
+        {
+          start: 4 + gap,
+          end: 6 + gap,
+          text: 'welcome back\ntoday we cook',
+        },
+        {
+          start: 6 + gap,
+          end: 8 + gap,
+          text: 'today we cook\nsoup',
+        },
+      ]).map((cue) => cue.text)
+    expect(lines(0)).toEqual([
+      'hello everyone',
+      'welcome back',
+      'today we cook',
+      'soup',
+    ])
+    expect(lines(0.01)).toEqual(lines(0))
+  })
+
   it('keeps words whole when a caption starts like the one before', () => {
     const cues = normalizeCues([
       { start: 0, end: 1, text: 'No' },
