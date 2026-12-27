@@ -224,6 +224,25 @@ describe('memory store', () => {
     ).toEqual([])
   })
 
+  test('does not return a conversation its own summary', async () => {
+    const store = useTempDb()
+    await store.upsertSummary({
+      conversationId: 'conversation-c',
+      summary: 'User compared flights to Lisbon on the 3rd.',
+      topics: ['flights', 'lisbon'],
+    })
+
+    const own = await store.retrieve('conversation-c', 'flights to lisbon')
+    expect(own.summaries).toEqual([])
+    const other = await store.retrieve(
+      'conversation-other',
+      'flights to lisbon',
+    )
+    expect(other.summaries.map((s) => s.conversationId)).toEqual([
+      'conversation-c',
+    ])
+  })
+
   test('finds Chinese and Japanese notes and summaries by substring', async () => {
     const store = useTempDb()
     await store.addNote({ text: '用户喜欢靠窗的座位' })

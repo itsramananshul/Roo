@@ -622,10 +622,14 @@ async function upsertSummary(
 async function findSummaries(
   query: string,
   limit: number,
+  excludeConversationId?: string,
 ): Promise<ConversationSummary[]> {
   const results: ConversationSummary[] = []
   const seen = new Set<string>()
   const match = buildFtsQuery(query)
+  const exclude = excludeConversationId
+    ? sql`AND s.conversation_id != ${excludeConversationId}`
+    : sql``
   if (match) {
     const rows = await getDb().all<ConversationSummaryRow>(sql`
       SELECT
@@ -636,7 +640,7 @@ async function findSummaries(
         s.updated_at AS updatedAt
       FROM conversation_summaries_fts f
       JOIN conversation_summaries s ON s.rowid = f.rowid
-      WHERE conversation_summaries_fts MATCH ${match}
+      WHERE conversation_summaries_fts MATCH ${match} ${exclude}
       ORDER BY bm25(conversation_summaries_fts)
       LIMIT ${limit}
     `)
@@ -664,7 +668,7 @@ async function findSummaries(
         s.created_at AS createdAt,
         s.updated_at AS updatedAt
       FROM conversation_summaries s
-      WHERE (${likes})
+      WHERE (${likes}) ${exclude}
       ORDER BY s.updated_at DESC
       LIMIT ${limit}
     `)
@@ -693,7 +697,7 @@ async function listSiteRules(url: string): Promise<MemoryNote[]> {
 }
 
 async function retrieve(
-  _conversationId: string,
+  conversationId: string,
   query: string,
   options: MemoryRetrieveOptions = {},
 ): Promise<MemoryRetrieval> {
@@ -737,7 +741,7 @@ async function retrieve(
   }
 
   const summaries = settings.historyEnabled
-    ? await findSummaries(query, MAX_TURN_SUMMARIES)
+    ? await findSummaries(query, MAX_TURN_SUMMARIES, conversationId)
     : []
 
   const activeDomain = displayHost(options.url) ?? undefined
