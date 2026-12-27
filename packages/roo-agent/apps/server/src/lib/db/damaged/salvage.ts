@@ -299,20 +299,20 @@ class Salvage {
     const keys = this.witnesses.get(table.name)?.missingKeys() ?? []
     const isKey = table.key.map((name) => `"${name}" = ?`).join(' AND ')
     if (keys.length === 0) return
-    const query = readShown(() =>
-      shown.prepare<Record<string, CellValue>, SQLQueryBindings[]>(
-        `SELECT rowid AS "row id", * FROM "${table.name}" WHERE ${isKey}`,
-      ),
-    )
-    if (!query) return
-    try {
-      for (const key of keys) {
-        if (this.options.patience.isOver()) return
+    for (const key of keys) {
+      if (this.options.patience.isOver()) return
+      const query = readShown(() =>
+        shown.prepare<Record<string, CellValue>, SQLQueryBindings[]>(
+          `SELECT rowid AS "row id", * FROM "${table.name}" WHERE ${isKey}`,
+        ),
+      )
+      if (!query) return
+      try {
         const row = readShown(() => query.get(...(key as SQLQueryBindings[])))
         if (row) this.keepShownRow(table, row, rows)
+      } finally {
+        query.finalize()
       }
-    } finally {
-      query.finalize()
     }
   }
 

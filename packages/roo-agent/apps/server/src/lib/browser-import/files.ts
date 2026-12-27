@@ -14,6 +14,7 @@ import { Database } from 'bun:sqlite'
 import { copyFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { makeTemporaryFolder } from '@roo/shared/private-folder'
+import { trackStatements } from '../db/statements'
 
 /**
  * permission-denied: macOS refused this folder (another app's data).
@@ -100,7 +101,7 @@ export async function readSqliteCopy<T>(
       }
       throw error
     }
-    const db = new Database(copy)
+    const db = trackStatements(new Database(copy))
     try {
       return read(db)
     } finally {

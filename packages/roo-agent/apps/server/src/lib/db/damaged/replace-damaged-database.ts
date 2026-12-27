@@ -29,6 +29,7 @@ import {
 import { dirname, join } from 'node:path'
 import type { ReplacedDatabaseNotice } from '@roo/shared/types/database-notice'
 import { logger } from '../../logger'
+import { trackStatements } from '../statements'
 import {
   isDamaged,
   isDamageError,
@@ -308,8 +309,8 @@ function fillNewDatabase(
 ): Pick<ReplacedDatabaseNotice, 'chats' | 'cutShort' | 'complete'> {
   const { copy, fresh } = workFiles(options.dbPath)
   for (const end of ['', ...COMPANIONS]) rmSync(fresh + end, { force: true })
-  const target = new Database(fresh)
-  const otherLayout = new Database(':memory:')
+  const target = trackStatements(new Database(fresh))
+  const otherLayout = trackStatements(new Database(':memory:'))
   try {
     options.createTablesOtherWay(otherLayout)
     const result = fillDatabase(target, copy, limits.patience, {
@@ -402,7 +403,7 @@ function versionOf(
   // The list of migrations can be damaged too. Then the tables tell.
   const candidates = [recorded, null, ...migrationTimes.toReversed()]
   const fits = (upTo: number | null) => {
-    const empty = new Database(':memory:')
+    const empty = trackStatements(new Database(':memory:'))
     try {
       createTables(empty, upTo)
       return hasRoomFor(empty, schema)
@@ -460,7 +461,7 @@ function takeRepairLock(path: string): (() => void) | null {
   while (now() < giveUpAt) {
     let lock: Database | undefined
     try {
-      lock = new Database(path)
+      lock = trackStatements(new Database(path))
       lock.exec(`PRAGMA busy_timeout = ${OTHER_REPAIR_WAIT_MS}`)
       lock.exec('BEGIN EXCLUSIVE')
       // Fails when the Roo before this one has deleted the file meanwhile.

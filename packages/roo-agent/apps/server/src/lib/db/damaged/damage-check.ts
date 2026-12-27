@@ -15,6 +15,7 @@
 import { constants, Database } from 'bun:sqlite'
 import { closeSync, openSync, readSync, statSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { trackStatements } from '../statements'
 import { PageReader } from './page-reader'
 import { isPageSize, readWal } from './wal-file'
 
@@ -172,11 +173,13 @@ export function openForReading(dbPath: string): Database {
   const exists = (end: string) =>
     statSync(dbPath + end, { throwIfNoEntry: false }) !== undefined
   if (exists('-wal') || exists('-journal')) {
-    return new Database(dbPath, { readonly: true })
+    return trackStatements(new Database(dbPath, { readonly: true }))
   }
-  return new Database(
-    `${pathToFileURL(dbPath).href}?immutable=1`,
-    constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+  return trackStatements(
+    new Database(
+      `${pathToFileURL(dbPath).href}?immutable=1`,
+      constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_URI,
+    ),
   )
 }
 
