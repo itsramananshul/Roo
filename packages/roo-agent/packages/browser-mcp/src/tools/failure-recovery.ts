@@ -1,6 +1,7 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { writeTempToolOutputFile } from './output-file'
 import { pageUiOf, raceDialog } from './page-ui-notes'
+import { safeSliceEnd } from './token-estimate'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -91,7 +92,7 @@ export async function formatRecoverySnapshot(
   if (text.length <= limit) return `${lead}\n${wrapUntrusted(text, origin)}`
   // Cut at a line boundary so no ref is split in half.
   const cut = text.lastIndexOf('\n', limit)
-  const excerpt = text.slice(0, cut > 0 ? cut : limit)
+  const excerpt = text.slice(0, safeSliceEnd(text, cut > 0 ? cut : limit))
   const path = await writeTempToolOutputFile({
     toolName: 'snapshot',
     extension: 'md',

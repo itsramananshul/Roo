@@ -119,6 +119,17 @@ describe('formatSnapshotResult', () => {
       expect(JSON.stringify(result.structured)).not.toContain(lastMarker)
     })
   })
+
+  it('does not split an emoji at the inline cut of a large snapshot', async () => {
+    await withRooDir(async () => {
+      const snapshot = `${'a'.repeat(14_999)}😀${'b'.repeat(40_000)}`
+      const result = await formatSnapshotResult(
+        snapshot,
+        'https://example.com/cut',
+      )
+      expect(result.text.isWellFormed()).toBe(true)
+    })
+  })
 })
 
 describe('annotateControlHints', () => {
