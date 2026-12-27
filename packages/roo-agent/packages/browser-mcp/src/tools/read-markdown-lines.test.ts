@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { buildContentMarkdownExpression } from '@roo/browser-core/content-markdown'
-import { parseHTML } from 'linkedom'
+import { DOMParser, parseHTML } from 'linkedom'
 import { getPageHtml } from './web-read/page-access'
 
 const DISPLAY: Record<string, string> = {
@@ -135,6 +135,34 @@ describe('page markdown keeps separate things apart', () => {
       ),
     ).toBe(
       '### Can I return a used item?\n\nNo.\n\n### Do you ship abroad?\n\nYes, over $50.',
+    )
+  })
+
+  it('keeps structure on XHTML pages and skips SVG icon styles', () => {
+    const parsed = new DOMParser().parseFromString(
+      '<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Big title</h1><table><tr><td>12</td><td>34</td></tr></table><p>one</p><p>two</p><svg xmlns="http://www.w3.org/2000/svg"><style>.cls-1{fill:#f00}</style><title>close icon</title><path d="M0 0"/></svg></body></html>',
+      'application/xhtml+xml' as 'text/html',
+    ) as unknown as {
+      documentElement: Element
+      querySelector: (selector: string) => Element | null
+    }
+    const document = {
+      body: parsed.documentElement.querySelector('body'),
+      querySelector: (selector: string) => parsed.querySelector(selector),
+    }
+    const getComputedStyle = (el: HTMLElement) => ({
+      display:
+        el.style.display || DISPLAY[el.tagName.toUpperCase()] || 'inline',
+      visibility: 'visible',
+    })
+    const output = new Function(
+      'document',
+      'window',
+      'getComputedStyle',
+      `return ${buildContentMarkdownExpression({ includeLinks: true })}`,
+    )(document, { innerHeight: 800, innerWidth: 1200 }, getComputedStyle)
+    expect(output).toBe(
+      '# Big title\n\n| 12 | 34 |\n| --- | --- |\n\none\n\ntwo',
     )
   })
 
