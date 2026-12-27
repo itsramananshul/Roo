@@ -480,10 +480,13 @@ describe('a download that stops receiving data', () => {
 describe('a click that downloads several files', () => {
   it('reports the other files with their guid and state', async () => {
     const browser = fakeBrowser()
-    const files: Array<[string, string, 'completed' | 'inProgress']> = [
+    const files: Array<
+      [string, string, 'completed' | 'inProgress' | 'canceled']
+    > = [
       ['jan', 'jan.bin', 'completed'],
       ['feb', 'feb.bin', 'completed'],
       ['mar', 'mar.bin', 'inProgress'],
+      ['apr', 'apr.bin', 'canceled'],
     ]
     const session = sessionWith(browser, () => {
       for (const [guid, name, state] of files) {
@@ -515,6 +518,7 @@ describe('a click that downloads several files', () => {
     expect(textOf(result)).toContain('feb.bin')
     expect(textOf(result)).toContain('mar: "mar.bin"')
     expect(textOf(result)).toContain('inProgress')
+    expect(textOf(result)).toContain('apr: "apr.bin" failed')
     expect(result.structuredContent).toMatchObject({
       filename: 'jan.bin',
       downloads: expect.arrayContaining([
@@ -528,8 +532,142 @@ describe('a click that downloads several files', () => {
           filename: 'mar.bin',
           state: 'inProgress',
         }),
+        expect.objectContaining({
+          guid: 'apr',
+          filename: 'apr.bin',
+          state: 'failed',
+        }),
       ]),
     })
+  })
+
+  it('reports and claims only this agent’s own downloads', async () => {
+    const browser = fakeBrowser()
+    const causes = new Map<string, { by: string; agentId?: string }>([
+      ['his', { by: 'user' }],
+      ['theirs', { by: 'agent', agentId: 'other' }],
+      ['mine', { by: 'agent', agentId: 'agent' }],
+      ['also-mine', { by: 'agent', agentId: 'agent' }],
+    ])
+    const files = ['his', 'theirs', 'mine', 'also-mine']
+    const session = sessionWith(browser, () => {
+      for (const name of files) {
+        browser.fire('downloadWillBegin', {
+          guid: name,
+          url: `https://files.test/${name}.bin`,
+          suggestedFilename: `${name}.bin`,
+        })
+        browser.fire('downloadProgress', {
+          guid: name,
+          state: 'completed',
+          receivedBytes: 1,
+          totalBytes: 1,
+          filePath: join(rooDir, `${name}.bin`),
+        })
+      }
+    })
+    Object.assign(session, {
+      pages: { getInfo: () => ({}) },
+      downloadCauses: {
+        causeOf: async (guid: string) => causes.get(guid),
+      },
+    })
+    const tracker = downloadsOf(session)
+    if (tracker) tracker.folderOfUser = async () => rooDir
+    const caller = { id: 'agent', label: 'agent run' }
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session, caller, callBudgetMs: 5_000 },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('mine.bin')
+    expect(textOf(result)).toContain('also-mine.bin')
+    expect(textOf(result)).not.toContain('his.bin')
+    expect(textOf(result)).not.toContain('theirs.bin')
+    expect(result.structuredContent).toMatchObject({
+      downloads: [
+        expect.objectContaining({
+          guid: 'also-mine',
+          filename: 'also-mine.bin',
+        }),
+      ],
+    })
+    const listed = await executeTool(
+      downloads,
+      { action: 'list' },
+      { session, caller },
+    )
+    const lines = textOf(listed).split('\n')
+    const lineOf = (name: string) =>
+      lines.find((line) => line.includes(`${name}.bin`)) ?? ''
+    expect(lineOf('his')).not.toContain('[collected]')
+    expect(lineOf('theirs')).not.toContain('[collected]')
+    expect(lineOf('also-mine')).toContain('[collected]')
+  })
+
+  it('leaves the other files uncollected when the first one fails', async () => {
+    const browser = fakeBrowser()
+    const causes = new Map<string, { by: string; agentId?: string }>([
+      ['failed', { by: 'agent', agentId: 'agent' }],
+      ['extra', { by: 'agent', agentId: 'agent' }],
+    ])
+    const session = sessionWith(browser, () => {
+      browser.fire('downloadWillBegin', {
+        guid: 'failed',
+        url: 'https://files.test/failed.bin',
+        suggestedFilename: 'failed.bin',
+      })
+      browser.fire('downloadProgress', {
+        guid: 'failed',
+        state: 'canceled',
+        receivedBytes: 0,
+        totalBytes: 0,
+      })
+      browser.fire('downloadWillBegin', {
+        guid: 'extra',
+        url: 'https://files.test/extra.bin',
+        suggestedFilename: 'extra.bin',
+      })
+      browser.fire('downloadProgress', {
+        guid: 'extra',
+        state: 'completed',
+        receivedBytes: 1,
+        totalBytes: 1,
+        filePath: join(rooDir, 'extra.bin'),
+      })
+    })
+    Object.assign(session, {
+      pages: { getInfo: () => ({}) },
+      downloadCauses: {
+        causeOf: async (guid: string) => causes.get(guid),
+      },
+    })
+    const tracker = downloadsOf(session)
+    if (tracker) tracker.folderOfUser = async () => rooDir
+    const caller = { id: 'agent', label: 'agent run' }
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session, caller, callBudgetMs: 5_000 },
+    )
+    expect(result.isError).toBe(true)
+    const listed = await executeTool(
+      downloads,
+      { action: 'list' },
+      { session, caller },
+    )
+    const extraLine = textOf(listed)
+      .split('\n')
+      .find((line) => line.includes('extra.bin'))
+    expect(extraLine).toBeDefined()
+    expect(extraLine ?? '').not.toContain('[collected]')
+    const waited = await executeTool(
+      downloads,
+      { action: 'wait' },
+      { session, caller, callBudgetMs: 5_000 },
+    )
+    expect(textOf(waited)).toContain('extra.bin')
   })
 })
 
@@ -560,6 +698,17 @@ describe('a download that does not finish', () => {
     const listed = await executeTool(downloads, { action: 'list' }, { session })
     expect(textOf(listed)).toContain('failed')
     expect(textOf(listed)).not.toContain('canceled')
+    expect(listed.structuredContent).toMatchObject({
+      downloads: [expect.objectContaining({ state: 'failed' })],
+    })
+    const waited = await executeTool(
+      downloads,
+      { action: 'wait', guid: 'g-fail' },
+      { session },
+    )
+    expect(waited.structuredContent).toMatchObject({
+      download: expect.objectContaining({ state: 'failed' }),
+    })
   })
 
   it('still says canceled when Roo canceled it', async () => {

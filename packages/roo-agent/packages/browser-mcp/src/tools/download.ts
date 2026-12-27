@@ -11,6 +11,7 @@ import {
   claimerOf,
   type DownloadRecord,
   type DownloadTracker,
+  downloadState,
   downloadsFromPage,
   downloadsOf,
   downloadTiming,
@@ -18,6 +19,7 @@ import {
   stalledForMs,
   stallNote,
   tabsBehind,
+  visibleDownloads,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
@@ -214,20 +216,44 @@ export const download = defineTool({
     const claimer = claimerOf(ctx.caller)
     // Other files the same click started (a "Download all" button): report
     // them too, so the job does not look finished with only the first one.
-    const others = tracker
-      .since(cursor, downloadsFromPage(ctx.session, tracker, args.page))
-      .filter((record) => record.guid !== finished.guid)
-      .sort((a, b) => a.seq - b.seq)
-    for (const record of others) tracker.claim(record.guid, claimer)
+    // Only this agent's own downloads from this page count; the user's or
+    // another agent's are left for their own waits and lists.
+    const visible = visibleDownloads(ctx.session, tracker, ctx.caller)
+    const causes = (ctx.session as Partial<BrowserSession>).downloadCauses
+    const others: DownloadRecord[] = []
+    for (const record of tracker.since(
+      cursor,
+      downloadsFromPage(ctx.session, tracker, args.page),
+    )) {
+      if (record.guid === finished.guid) continue
+      if (visible && !visible(record)) continue
+      const cause = await causes?.causeOf(record.guid)
+      if (cause && !isLikelyOf(cause, ctx.caller?.id)) continue
+      others.push(record)
+    }
+    others.sort((a, b) => a.seq - b.seq)
     const otherNote = others.length
       ? ` Other downloads started by this click: ${others.map((record) => formatDownload(record, claimer)).join('; ')}. Use \`downloads\` action="wait" with a guid to collect one.`
       : ''
     const otherData = others.map((record) => ({
       guid: record.guid,
       filename: record.suggestedFilename,
-      state: record.state,
+      state: downloadState(record),
       ...(record.filePath && { path: record.filePath }),
     }))
+    if (finished.state === 'canceled') {
+      // This call collected it: a later plain `downloads wait` moves on. The
+      // other files stay uncollected so a later wait can still collect them.
+      tracker.claim(finished.guid, claimer)
+      return errorResult(
+        finished.canceledByRoo
+          ? 'download: the download was canceled.'
+          : 'download: the download did not finish: the site or the connection failed, or it was canceled.',
+      )
+    }
+    // This call collected it: a later plain `downloads wait` moves on.
+    tracker.claim(finished.guid, claimer)
+    for (const record of others) tracker.claim(record.guid, claimer)
     if (finished.state === 'inProgress') {
       return textResult(
         `download: still downloading ${formatDownload(finished, claimer)}.${stallNote(finished)} Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.${otherNote}`,
@@ -242,15 +268,6 @@ export const download = defineTool({
           totalBytes: finished.totalBytes,
           ...(otherData.length > 0 && { downloads: otherData }),
         },
-      )
-    }
-    // This call collected it: a later plain `downloads wait` moves on.
-    tracker.claim(finished.guid, claimer)
-    if (finished.state === 'canceled') {
-      return errorResult(
-        finished.canceledByRoo
-          ? 'download: the download was canceled.'
-          : 'download: the download did not finish: the site or the connection failed, or it was canceled.',
       )
     }
 

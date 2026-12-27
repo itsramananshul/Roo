@@ -963,16 +963,21 @@ export function formatBytes(bytes: number): string {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
 }
 
+/** The state shown to the agent: `canceled` only when Roo canceled it. */
+export function downloadState(
+  record: DownloadRecord,
+): DownloadRecord['state'] | 'failed' {
+  return record.state === 'canceled' && !record.canceledByRoo
+    ? 'failed'
+    : record.state
+}
+
 export function formatDownload(record: DownloadRecord, claimerId = ''): string {
   const size = record.totalBytes
     ? `${formatBytes(record.receivedBytes)} of ${formatBytes(record.totalBytes)}`
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
-  const state =
-    record.state === 'canceled' && !record.canceledByRoo
-      ? 'failed'
-      : record.state
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${state} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }
 
 /**
