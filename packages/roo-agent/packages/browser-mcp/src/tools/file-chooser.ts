@@ -4,6 +4,7 @@ import type {
   PageUiTracker,
 } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import {
@@ -193,9 +194,7 @@ async function answer(
     )
   }
   const { backendNodeId } = request
-  const { session: pageSession } = await session.pages.getSession(
-    request.pageId,
-  )
+  const pageSession = await sessionOf(session, request)
   const misplaced = await misplacedFolder(files, async () => ({
     session: pageSession,
     backendNodeId,
@@ -261,13 +260,24 @@ async function closeChooser(
 ): Promise<FileChooserRequest | undefined> {
   const pending = tracker.takeFileChooser(pageId)
   if (pending?.backendNodeId !== undefined) {
-    await dispatchCancel(session, pageId, pending.backendNodeId)
+    await dispatchCancel(session, pending)
   }
   await setIntercept(session, tracker, pageId, false)
   return pending
 }
 
-/** Turns native-picker interception on or off for one page. */
+/** The session that owns a chooser: its cross-site frame's when it has one. */
+async function sessionOf(
+  session: BrowserSession,
+  request: FileChooserRequest,
+): Promise<ProtocolApi> {
+  if (request.frameSession === undefined) {
+    return (await session.pages.getSession(request.pageId)).session
+  }
+  return await session.observe(request.pageId).frameSession(request.frameId)
+}
+
+/** Turns native-picker interception on or off for one page and its frames. */
 export async function setIntercept(
   session: BrowserSession,
   tracker: PageUiTracker,
@@ -275,18 +285,28 @@ export async function setIntercept(
   enabled: boolean,
 ): Promise<void> {
   const { session: pageSession } = await session.pages.getSession(pageId)
-  await pageSession.Page.setInterceptFileChooserDialog({ enabled })
+  const observer = session.observe(pageId)
+  const frameSessions = observer
+    .ownFrameIds()
+    .map((frameId) => observer.ownFrameSession(frameId))
+    .filter((each): each is ProtocolApi => each !== undefined)
+  await Promise.all(
+    [pageSession, ...frameSessions].map((each) =>
+      each.Page.setInterceptFileChooserDialog({ enabled }),
+    ),
+  )
   tracker.setChooserArmed(pageId, enabled)
 }
 
 /** Mirrors a user closing the picker: the input fires `cancel`, files unchanged. */
 async function dispatchCancel(
   session: BrowserSession,
-  pageId: number,
-  backendNodeId: number,
+  request: FileChooserRequest,
 ): Promise<void> {
   try {
-    const { session: pageSession } = await session.pages.getSession(pageId)
+    const { backendNodeId } = request
+    if (backendNodeId === undefined) return
+    const pageSession = await sessionOf(session, request)
     const { object } = await pageSession.DOM.resolveNode({ backendNodeId })
     const { objectId } = object
     if (!objectId) return
