@@ -424,6 +424,35 @@ describe('a ref whose element changes', () => {
   })
 })
 
+describe('typing separators after a tab', () => {
+  it('checks the focused field before a newline after a tab', () => {
+    const name = element('AXTextField', '', [0, 0, 100, 20])
+    name.value = ''
+    const password = element('AXTextField', '', [0, 30, 100, 20])
+    password.subrole = 'AXSecureTextField'
+    password.value = ''
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element('AXWindow', 'Compose', [0, 0, 500, 400], [name, password]),
+      ],
+      focused: name,
+      tabMovesFocusTo: password,
+    }
+    const mac = fakeMac([app])
+    const result = mac.run({
+      mode: 'keys',
+      blocked: [],
+      text: 'bob\t\nsecret\n',
+    })
+    expect(result).toMatchObject({ refused: 'secure' })
+    expect(mac.log.join(' ')).toContain('bob')
+    expect(mac.log.join(' ')).not.toContain('secret')
+    expect(mac.log).not.toContain('keystroke "\\n"')
+  })
+})
+
 describe('a text field named only by its value', () => {
   it('can be set twice with the same ref', () => {
     const field = element('AXTextField', '', [0, 0, 100, 20])
