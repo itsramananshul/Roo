@@ -933,6 +933,112 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.opened).toEqual([])
     expect(f.requests).toEqual([])
   })
+
+  it('reopens a replaced sleeping tab when its window gains focus', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(tab(11, { url: 'http://site/b', active: true }))
+    f.openPanelState(11, true)
+    f.selections['11'] = 'chat'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'chat', 'r1', 'completed')]),
+    )
+    await f.broker.notePanelOpened(11)
+    f.tabs[1].active = false
+    f.tabs.push(tab(20, { url: 'http://site/b', active: false }))
+    await f.broker.replaceTab(20, 11)
+    expect(f.opened).toEqual([])
+
+    f.tabs[0].active = false
+    f.tabs[2].active = true
+    await f.broker.noteWindowFocused(1)
+
+    expect(f.opened).toEqual([{ tabId: 20, windowId: 1 }])
+  })
+
+  it('takes a home chat from the URL and never opens over extension pages', async () => {
+    const f = interactiveFixture()
+    f.tabs.push(tab(11, { url: 'chrome-extension://id/app.html#/home/chat' }))
+    f.local.homeChats['11'] = 'old-chat'
+    await f.broker.noteTabUpdated(
+      11,
+      'chrome-extension://id/app.html#/home/chat?conversationId=new-chat',
+      1,
+    )
+    expect(f.local.homeChats['11']).toBe('new-chat')
+
+    await f.broker.noteTabUpdated(
+      11,
+      'chrome-extension://id/app.html#/settings',
+      1,
+    )
+    expect(f.opened).toEqual([])
+    expect(f.local.homeChats['11']).toBeUndefined()
+  })
+
+  it('moves the chat the panel was showing when its tab closes', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, { url: 'http://site/b', active: true }),
+      tab(12, { url: 'http://site/c' }),
+    )
+    f.openPanelState(11, true)
+    f.selections['11'] = 'shown'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'routed', 'r1', 'completed')]),
+    )
+    await f.broker.notePanelOpened(11)
+    f.tabs.splice(1, 1)
+    f.tabs[1].active = true
+
+    await f.broker.removeTab(11, 1, true)
+
+    expect(f.opened).toEqual([{ tabId: 12, windowId: 1 }])
+    expect(f.requests).toEqual([{ tabId: 12, conversationId: 'shown' }])
+  })
+
+  it('refreshes a newly selected chat before reopening a replaced tab', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(tab(11, { url: 'http://site/b', active: true }))
+    f.openPanelState(11, true)
+    f.selections['11'] = 'old'
+    await f.broker.reconcile(
+      assignments([assignment(11, 'routed', 'r1', 'completed')]),
+    )
+    await f.broker.notePanelOpened(11)
+    f.selections['11'] = 'newer'
+    f.tabs[1].active = false
+    f.tabs.push(tab(20, { url: 'http://site/b', active: true }))
+
+    await f.broker.replaceTab(20, 11)
+
+    expect(f.opened).toEqual([{ tabId: 20, windowId: 1 }])
+    expect(f.requests).toEqual([{ tabId: 20, conversationId: 'newer' }])
+  })
+
+  it('sees a home chat page even when its panel still shows another chat', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, {
+        url: 'chrome-extension://id/app.html#/home/chat',
+        active: false,
+      }),
+      tab(12, { url: 'http://site/b', active: true }),
+    )
+    f.openPanelState(11, true)
+    f.selections['11'] = 'old'
+    f.local.homeChats['11'] = 'chat'
+    await f.broker.reconcile(
+      assignments([assignment(12, 'chat', 'r1', 'completed')]),
+    )
+
+    await f.broker.noteTabActivated(12, 1)
+
+    expect(f.opened).toEqual([{ tabId: 12, windowId: 1 }])
+  })
 })
 
 interface InteractiveFixture {

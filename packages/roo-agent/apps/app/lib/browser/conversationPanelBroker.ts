@@ -122,6 +122,7 @@ export class ConversationPanelBroker {
   private localState: ConversationPanelLocalState = emptyLocalState()
   private selections: ConversationPanelSelections = {}
   private lastTabRemoval: { at: number; windowId?: number } | undefined
+  private interactiveScanKey: string | undefined
 
   constructor(private readonly deps: ConversationPanelBrokerDeps) {}
 
@@ -167,10 +168,10 @@ export class ConversationPanelBroker {
       const openEntry = this.localState.open[key]
       const homeConversation = this.localState.homeChats[key]
       const conversationId =
-        view?.conversationId ??
+        homeConversation ??
         this.selections[key] ??
-        openEntry?.conversationId ??
-        homeConversation
+        view?.conversationId ??
+        openEntry?.conversationId
       const showedChat = Boolean(openEntry || homeConversation)
       const localChanged = this.forgetTabInLocalState(tabId)
       if (localChanged) await this.deps.writeLocalState?.(this.localState)
@@ -197,8 +198,8 @@ export class ConversationPanelBroker {
       if (front?.id === undefined) return
       const frontKey = String(front.id)
       const frontShown =
-        this.views[frontKey]?.conversationId ??
         this.selections[frontKey] ??
+        this.views[frontKey]?.conversationId ??
         this.localState.open[frontKey]?.conversationId
       // A background tab closing must not open its chat in the user's front
       // tab. It can still close that front tab's native panel as a side
@@ -235,16 +236,17 @@ export class ConversationPanelBroker {
     if (addedTabId === removedTabId) return
     const work = this.enqueue(async () => {
       await this.ensureLoaded()
+      await this.currentSelections()
       const removedKey = String(removedTabId)
       const addedKey = String(addedTabId)
       const removedView = this.views[removedKey]
       const oldOpen = this.localState.open[removedKey]
       const oldHome = this.localState.homeChats[removedKey]
       const shownConversation =
-        removedView?.conversationId ??
+        oldHome ??
         this.selections[removedKey] ??
-        oldOpen?.conversationId ??
-        oldHome
+        removedView?.conversationId ??
+        oldOpen?.conversationId
       const wasShowing = Boolean(oldOpen || oldHome)
       this.moveTabInLocalState(removedTabId, addedTabId)
       // The replacement tab's native panel starts closed; openChatInTab
@@ -353,7 +355,10 @@ export class ConversationPanelBroker {
         (tab) =>
           tab.windowId === windowId && tab.active && tab.id !== undefined,
       )
-      if (active?.id !== undefined) await this.maybeOpenForTab(active.id, tabs)
+      if (active?.id !== undefined) {
+        if (await this.resumePendingOpen(active.id)) return
+        await this.maybeOpenForTab(active.id, tabs)
+      }
     })
   }
 
@@ -367,9 +372,9 @@ export class ConversationPanelBroker {
       this.failedOpens.delete(key)
       if (isHomeChatUrl(url)) {
         const conversationId =
+          conversationIdFromHomeUrl(url) ??
           this.localState.homeChats[key] ??
-          this.views[key]?.conversationId ??
-          conversationIdFromHomeUrl(url)
+          this.views[key]?.conversationId
         if (
           conversationId &&
           this.localState.homeChats[key] !== conversationId
@@ -380,16 +385,25 @@ export class ConversationPanelBroker {
         return
       }
       const homeConversation = this.localState.homeChats[key]
+      if (isExtensionAppUrl(url)) {
+        if (homeConversation) {
+          delete this.localState.homeChats[key]
+          await this.deps.writeLocalState?.(this.localState)
+        }
+        return
+      }
       if (!homeConversation) return
       delete this.localState.homeChats[key]
       await this.deps.writeLocalState?.(this.localState)
       const tab = await this.safeGetTab(tabId)
       await this.openChatInTab(tabId, homeConversation, {
-        tab: tab ?? {
-          id: tabId,
-          windowId: windowId ?? 0,
-          url,
-        },
+        tab: tab
+          ? { ...tab, url }
+          : {
+              id: tabId,
+              windowId: windowId ?? 0,
+              url,
+            },
       })
     })
   }
@@ -561,18 +575,18 @@ export class ConversationPanelBroker {
   ): Promise<string | undefined> {
     if (tab.id === undefined) return undefined
     const key = String(tab.id)
-    if (await this.isTabPanelOpen(tab.id)) {
-      return (
-        this.views[key]?.conversationId ??
-        this.selections[key] ??
-        this.localState.open[key]?.conversationId
-      )
-    }
     if (this.isShowingHomeChat(tab)) {
       return (
+        conversationIdFromHomeUrl(tab.url) ??
         this.localState.homeChats[key] ??
+        this.views[key]?.conversationId
+      )
+    }
+    if (await this.isTabPanelOpen(tab.id)) {
+      return (
+        this.selections[key] ??
         this.views[key]?.conversationId ??
-        conversationIdFromHomeUrl(tab.url)
+        this.localState.open[key]?.conversationId
       )
     }
     return undefined
@@ -639,7 +653,10 @@ export class ConversationPanelBroker {
       if (this.localState.homeChats[key] === view.conversationId) continue
       const tab = await this.safeGetTab(Number(key))
       if (tab && isHomeChatUrl(tab.url) && !this.views[key]?.autoOpenId) {
-        this.localState.homeChats[key] = view.conversationId
+        const conversationId =
+          conversationIdFromHomeUrl(tab.url) ?? view.conversationId
+        if (this.localState.homeChats[key] === conversationId) continue
+        this.localState.homeChats[key] = conversationId
         changed = true
       }
     }
@@ -670,7 +687,8 @@ export class ConversationPanelBroker {
   ): Promise<void> {
     if (this.localState.closed[panelClosedKey(tabId, conversationId)]) return
     const tab = options.tab ?? (await this.safeGetTab(tabId))
-    if (!tab || this.isShowingHomeChat(tab)) return
+    if (!tab || this.isShowingHomeChat(tab) || isExtensionAppUrl(tab.url))
+      return
     if (await this.isTabPanelOpen(tabId)) return
     const key = String(tabId)
     const failed = this.failedOpens.get(key)
@@ -749,6 +767,10 @@ export class ConversationPanelBroker {
       .map(([tabId, working]) => ({ tabId: Number(tabId), ...working }))
 
     const interactive = this.isInteractive()
+    const scanKey = interactive
+      ? JSON.stringify({ assignments, views: next })
+      : undefined
+    const scanNeeded = interactive && this.interactiveScanKey !== scanKey
     const toOpen = interactive
       ? []
       : Object.values(next).filter(
@@ -790,7 +812,8 @@ export class ConversationPanelBroker {
       this.recentlyUnlit.delete(tabId)
     }
 
-    if (interactive) {
+    if (scanNeeded) {
+      await this.currentSelections()
       if (await this.rememberWorkedAndHomeChats(assignments, next))
         await this.deps.writeLocalState?.(this.localState)
     }
@@ -798,7 +821,10 @@ export class ConversationPanelBroker {
     await Promise.all(toOpen.map((assignment) => this.open(assignment)))
     await this.deactivate(unlit, next)
     for (const working of lit) await this.activate(working)
-    if (interactive) await this.maybeOpenActiveTabs()
+    if (scanNeeded) {
+      await this.maybeOpenActiveTabs()
+      this.interactiveScanKey = scanKey
+    }
   }
 
   /**
@@ -1092,6 +1118,11 @@ export function isHomeChatUrl(url: string | undefined): boolean {
   if (!url) return false
   if (url.startsWith('chrome://newtab')) return true
   return /\/app\.html#\/home\/chat(?:[?/]|$)/.test(url)
+}
+
+function isExtensionAppUrl(url: string | undefined): boolean {
+  if (!url) return false
+  return /^chrome-extension:\/\/[^/]+\/app\.html(?:[?#]|$)/.test(url)
 }
 
 function conversationIdFromHomeUrl(
