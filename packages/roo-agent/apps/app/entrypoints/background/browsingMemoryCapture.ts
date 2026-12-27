@@ -36,6 +36,7 @@ interface PendingCapture {
 
 const pending = new Map<number, PendingCapture>()
 let retryTimer: ReturnType<typeof setTimeout> | undefined
+let retrying = false
 let retryDelay = RETRY_START_MS
 
 let enabled: boolean | null = null
@@ -66,7 +67,7 @@ async function freshEnabled(): Promise<boolean> {
 }
 
 function scheduleRetry(): void {
-  if (retryTimer !== undefined || pending.size === 0) return
+  if (retrying || retryTimer !== undefined || pending.size === 0) return
   const delay = retryDelay
   retryDelay = Math.min(retryDelay * 2, RETRY_MAX_MS)
   retryTimer = setTimeout(() => {
@@ -110,63 +111,69 @@ async function deliver(
 }
 
 async function retryPending(): Promise<void> {
-  if (pending.size === 0) return
-  let allowed: boolean
+  if (retrying || pending.size === 0) return
+  retrying = true
   try {
-    allowed = await freshEnabled()
-  } catch {
-    scheduleRetry()
-    return
-  }
-  if (!allowed) {
-    pending.clear()
-    retryDelay = RETRY_START_MS
-    return
-  }
-  let baseUrl: string
-  try {
-    baseUrl = await getAgentServerUrl()
-  } catch {
-    scheduleRetry()
-    return
-  }
-  for (const capture of [...pending.values()]) {
-    if (pending.get(capture.tabId) !== capture) continue
-    if (capture.expiresAt <= Date.now()) {
-      pending.delete(capture.tabId)
-      continue
-    }
-    let tab: chrome.tabs.Tab
+    let allowed: boolean
     try {
-      tab = await chrome.tabs.get(capture.tabId)
+      allowed = await freshEnabled()
     } catch {
-      pending.delete(capture.tabId)
-      continue
+      return
     }
-    if (!tab || tab.url !== capture.url || !isCapturableTab(tab, baseUrl)) {
-      pending.delete(capture.tabId)
-      continue
+    if (!allowed) {
+      pending.clear()
+      retryDelay = RETRY_START_MS
+      return
     }
+    let baseUrl: string
     try {
-      await browsingMemoryRequest(
-        '/capture',
-        {
-          method: 'POST',
-          body: JSON.stringify(captureBody(capture)),
-        },
-        baseUrl,
-      )
-      if (pending.get(capture.tabId) === capture) pending.delete(capture.tabId)
-    } catch (error) {
-      if (error instanceof TypeError) {
+      baseUrl = await getAgentServerUrl()
+    } catch {
+      return
+    }
+    for (const capture of [...pending.values()]) {
+      if (pending.get(capture.tabId) !== capture) continue
+      if (capture.expiresAt <= Date.now()) {
+        pending.delete(capture.tabId)
         continue
       }
-      if (pending.get(capture.tabId) === capture) pending.delete(capture.tabId)
-      logError(error, { message: 'Browsing memory capture request failed' })
+      let tab: chrome.tabs.Tab
+      try {
+        tab = await chrome.tabs.get(capture.tabId)
+      } catch {
+        pending.delete(capture.tabId)
+        continue
+      }
+      if (!tab || tab.url !== capture.url || !isCapturableTab(tab, baseUrl)) {
+        pending.delete(capture.tabId)
+        continue
+      }
+      try {
+        await browsingMemoryRequest(
+          '/capture',
+          {
+            method: 'POST',
+            body: JSON.stringify(captureBody(capture)),
+          },
+          baseUrl,
+        )
+        if (pending.get(capture.tabId) === capture) {
+          pending.delete(capture.tabId)
+        }
+      } catch (error) {
+        if (error instanceof TypeError) {
+          continue
+        }
+        if (pending.get(capture.tabId) === capture)
+          pending.delete(capture.tabId)
+        logError(error, { message: 'Browsing memory capture request failed' })
+      }
     }
+  } finally {
+    retrying = false
+    if (pending.size > 0) scheduleRetry()
+    else retryDelay = RETRY_START_MS
   }
-  if (pending.size > 0) scheduleRetry()
-  else retryDelay = RETRY_START_MS
 }
 
 async function report(tab: chrome.tabs.Tab): Promise<void> {
