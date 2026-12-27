@@ -479,6 +479,19 @@ describe('document_docx', () => {
     expect(xml).not.toContain('>12 High Street\nLondon\nUK<')
   })
 
+  it('turns <br> in a Markdown table cell into a line break', async () => {
+    const result = await executeTool(
+      document_docx,
+      { markdown: '| A | B |\n|---|---|\n| x<br>y | 2 |' },
+      { session },
+    )
+    const xml = await documentXml(pathOf(result))
+    expect(xml).not.toContain('&lt;br&gt;')
+    expect(xml).toContain('>x<')
+    expect(xml).toContain('>y<')
+    expect(xml).toContain('<w:br')
+  })
+
   it('lays out Arabic text right to left in Word', async () => {
     const result = await executeTool(
       document_docx,
