@@ -124,6 +124,178 @@ export function autoColumnWidths(
   return widths
 }
 
+const FUTURE_FUNCTIONS: Record<string, string> = {
+  aggregate: '_xlfn.AGGREGATE',
+  'beta.dist': '_xlfn.BETA.DIST',
+  'beta.inv': '_xlfn.BETA.INV',
+  'binom.dist': '_xlfn.BINOM.DIST',
+  'binom.dist.range': '_xlfn.BINOM.DIST.RANGE',
+  'binom.inv': '_xlfn.BINOM.INV',
+  'ceiling.math': '_xlfn.CEILING.MATH',
+  'ceiling.precise': '_xlfn.CEILING.PRECISE',
+  'chisq.dist': '_xlfn.CHISQ.DIST',
+  'chisq.dist.rt': '_xlfn.CHISQ.DIST.RT',
+  'chisq.inv': '_xlfn.CHISQ.INV',
+  'chisq.inv.rt': '_xlfn.CHISQ.INV.RT',
+  'chisq.test': '_xlfn.CHISQ.TEST',
+  concat: '_xlfn.CONCAT',
+  'confidence.norm': '_xlfn.CONFIDENCE.NORM',
+  'confidence.t': '_xlfn.CONFIDENCE.T',
+  'covariance.p': '_xlfn.COVARIANCE.P',
+  'covariance.s': '_xlfn.COVARIANCE.S',
+  'erf.precise': '_xlfn.ERF.PRECISE',
+  'erfc.precise': '_xlfn.ERFC.PRECISE',
+  'expon.dist': '_xlfn.EXPON.DIST',
+  'f.dist': '_xlfn.F.DIST',
+  'f.dist.rt': '_xlfn.F.DIST.RT',
+  'f.inv': '_xlfn.F.INV',
+  'f.inv.rt': '_xlfn.F.INV.RT',
+  'f.test': '_xlfn.F.TEST',
+  filterxml: '_xlfn.FILTERXML',
+  'floor.math': '_xlfn.FLOOR.MATH',
+  'floor.precise': '_xlfn.FLOOR.PRECISE',
+  'forecast.ets': '_xlfn.FORECAST.ETS',
+  'forecast.ets.confint': '_xlfn.FORECAST.ETS.CONFINT',
+  'forecast.ets.seasonality': '_xlfn.FORECAST.ETS.SEASONALITY',
+  'forecast.ets.stat': '_xlfn.FORECAST.ETS.STAT',
+  'forecast.linear': '_xlfn.FORECAST.LINEAR',
+  formulatext: '_xlfn.FORMULATEXT',
+  gamma: '_xlfn.GAMMA',
+  'gamma.dist': '_xlfn.GAMMA.DIST',
+  'gamma.inv': '_xlfn.GAMMA.INV',
+  'gammaln.precise': '_xlfn.GAMMALN.PRECISE',
+  gauss: '_xlfn.GAUSS',
+  'hypgeom.dist': '_xlfn.HYPGEOM.DIST',
+  ifna: '_xlfn.IFNA',
+  ifs: '_xlfn.IFS',
+  isformula: '_xlfn.ISFORMULA',
+  'iso.ceiling': '_xlfn.ISO.CEILING',
+  lambda: '_xlfn.LAMBDA',
+  let: '_xlfn.LET',
+  'lognorm.dist': '_xlfn.LOGNORM.DIST',
+  'lognorm.inv': '_xlfn.LOGNORM.INV',
+  makearray: '_xlfn.MAKEARRAY',
+  map: '_xlfn.MAP',
+  maxifs: '_xlfn.MAXIFS',
+  minifs: '_xlfn.MINIFS',
+  'mode.mult': '_xlfn.MODE.MULT',
+  'mode.sngl': '_xlfn.MODE.SNGL',
+  'negbinom.dist': '_xlfn.NEGBINOM.DIST',
+  'networkdays.intl': '_xlfn.NETWORKDAYS.INTL',
+  'norm.dist': '_xlfn.NORM.DIST',
+  'norm.inv': '_xlfn.NORM.INV',
+  'norm.s.dist': '_xlfn.NORM.S.DIST',
+  'norm.s.inv': '_xlfn.NORM.S.INV',
+  numbervalue: '_xlfn.NUMBERVALUE',
+  pduration: '_xlfn.PDURATION',
+  'percentile.exc': '_xlfn.PERCENTILE.EXC',
+  'percentile.inc': '_xlfn.PERCENTILE.INC',
+  'percentrank.exc': '_xlfn.PERCENTRANK.EXC',
+  'percentrank.inc': '_xlfn.PERCENTRANK.INC',
+  permutationa: '_xlfn.PERMUTATIONA',
+  phi: '_xlfn.PHI',
+  'poisson.dist': '_xlfn.POISSON.DIST',
+  'quartile.exc': '_xlfn.QUARTILE.EXC',
+  'quartile.inc': '_xlfn.QUARTILE.INC',
+  'rank.avg': '_xlfn.RANK.AVG',
+  'rank.eq': '_xlfn.RANK.EQ',
+  reduce: '_xlfn.REDUCE',
+  rri: '_xlfn.RRI',
+  scan: '_xlfn.SCAN',
+  sheet: '_xlfn.SHEET',
+  sheets: '_xlfn.SHEETS',
+  'skew.p': '_xlfn.SKEW.P',
+  'stdev.p': '_xlfn.STDEV.P',
+  'stdev.s': '_xlfn.STDEV.S',
+  switch: '_xlfn.SWITCH',
+  't.dist': '_xlfn.T.DIST',
+  't.dist.2t': '_xlfn.T.DIST.2T',
+  't.dist.rt': '_xlfn.T.DIST.RT',
+  't.inv': '_xlfn.T.INV',
+  't.inv.2t': '_xlfn.T.INV.2T',
+  't.test': '_xlfn.T.TEST',
+  textjoin: '_xlfn.TEXTJOIN',
+  unichar: '_xlfn.UNICHAR',
+  unicode: '_xlfn.UNICODE',
+  'var.p': '_xlfn.VAR.P',
+  'var.s': '_xlfn.VAR.S',
+  'weibull.dist': '_xlfn.WEIBULL.DIST',
+  'workday.intl': '_xlfn.WORKDAY.INTL',
+  xlookup: '_xlfn.XLOOKUP',
+  xmatch: '_xlfn.XMATCH',
+  xor: '_xlfn.XOR',
+  'z.test': '_xlfn.Z.TEST',
+  filter: '_xlfn._xlws.FILTER',
+  randarray: '_xlfn._xlws.RANDARRAY',
+  sequence: '_xlfn._xlws.SEQUENCE',
+  sort: '_xlfn._xlws.SORT',
+  sortby: '_xlfn._xlws.SORTBY',
+  unique: '_xlfn._xlws.UNIQUE',
+  bycol: '_xlfn.BYCOL',
+  byrow: '_xlfn.BYROW',
+  choosecols: '_xlfn.CHOOSECOLS',
+  chooserows: '_xlfn.CHOOSEROWS',
+  drop: '_xlfn.DROP',
+  expand: '_xlfn.EXPAND',
+  hstack: '_xlfn.HSTACK',
+  image: '_xlfn.IMAGE',
+  isomitted: '_xlfn.ISOMITTED',
+  take: '_xlfn.TAKE',
+  textafter: '_xlfn.TEXTAFTER',
+  textbefore: '_xlfn.TEXTBEFORE',
+  textsplit: '_xlfn.TEXTSPLIT',
+  tocol: '_xlfn.TOCOL',
+  torow: '_xlfn.TOROW',
+  vstack: '_xlfn.VSTACK',
+  wrapcols: '_xlfn.WRAPCOLS',
+  wraprows: '_xlfn.WRAPROWS',
+}
+
+/** Adds the prefix Excel needs for functions newer than the original file format. */
+function prefixFutureFunctions(formula: string): string {
+  let result = ''
+  let index = 0
+  while (index < formula.length) {
+    const char = formula[index] ?? ''
+    if (char === '"' || char === "'") {
+      result += char
+      index++
+      while (index < formula.length) {
+        const current = formula[index] ?? ''
+        result += current
+        if (current === char) {
+          if (formula[index + 1] === char) {
+            result += formula[index + 1]
+            index += 2
+            continue
+          }
+          index++
+          break
+        }
+        index++
+      }
+      continue
+    }
+    if (/[A-Za-z_]/.test(char)) {
+      let end = index + 1
+      while (end < formula.length && /[A-Za-z0-9_.]/.test(formula[end] ?? '')) {
+        end++
+      }
+      const identifier = formula.slice(index, end)
+      const replacement =
+        formula[end] === '('
+          ? FUTURE_FUNCTIONS[identifier.toLowerCase()]
+          : undefined
+      result += replacement ?? identifier
+      index = end
+      continue
+    }
+    result += char
+    index++
+  }
+  return result
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
@@ -168,8 +340,9 @@ function toExcelValue(
   rewriteFormula: (formula: string) => string = (formula) => formula,
 ): ExcelJS.CellValue {
   if (value === null || typeof value !== 'object') return value
+  const formula = rewriteFormula(value.formula.replace(/^=/, ''))
   return {
-    formula: rewriteFormula(value.formula.replace(/^=/, '')),
+    formula: prefixFutureFunctions(formula),
   } as ExcelJS.CellFormulaValue
 }
 
