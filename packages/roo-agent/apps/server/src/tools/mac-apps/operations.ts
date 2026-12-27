@@ -32,6 +32,7 @@ import {
   isSecureField,
   refusedOpenTarget,
   SECURE_FIELD_MESSAGE,
+  stoppedTypingMessage,
   userAskedFor,
 } from './safety'
 import {
@@ -920,6 +921,15 @@ function keysFailure(
   value: Record<string, unknown>,
 ): string | undefined {
   const front = value.front as AppEntry | null | undefined
+  if (value.refused && typeof value.typed === 'number' && value.typed > 0) {
+    return stoppedTypingMessage(
+      args.text ?? '',
+      value.typed,
+      value.refused === 'secure'
+        ? 'password-field'
+        : { blocked: front ? blockedApp(front) : undefined },
+    )
+  }
   if (value.refused === 'secure') return SECURE_FIELD_MESSAGE
   if (value.refused === 'blocked-app') {
     const blocked = front ? blockedApp(front) : undefined

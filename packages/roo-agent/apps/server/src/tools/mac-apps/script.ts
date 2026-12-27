@@ -620,13 +620,13 @@ function handle(req) {
     if (typing && isSecure(focus.fi)) return { refused: 'secure', front: focus.fa, focused: focus.fi };
     var se = Application('System Events');
     if (req.text !== undefined) {
-      var text = String(req.text), buf = '', needCheck = false;
+      var text = String(req.text), buf = '', needCheck = false, typed = 0;
       var checkReady = function () {
         if (!needCheck) return null;
         needCheck = false;
         var now = readFocus();
-        if (now.fa && req.blocked.indexOf(now.fa.bundleId) >= 0) return { refused: 'blocked-app', front: now.fa };
-        if (isSecure(now.fi)) return { refused: 'secure', front: now.fa, focused: now.fi };
+        if (now.fa && req.blocked.indexOf(now.fa.bundleId) >= 0) return { refused: 'blocked-app', front: now.fa, typed: typed };
+        if (isSecure(now.fi)) return { refused: 'secure', front: now.fa, focused: now.fi, typed: typed };
         focus = now;
         return null;
       };
@@ -635,6 +635,7 @@ function handle(req) {
         if (bad) return bad;
         if (!buf) return null;
         se.keystroke(buf);
+        typed += buf.length;
         buf = '';
         return null;
       };
@@ -645,10 +646,12 @@ function handle(req) {
           if (before) return before;
           if (ch === '\r' && text.charAt(ti + 1) === '\n') ti++;
           se.keystroke(ch === '\r' ? '\n' : ch);
+          typed = ti + 1;
           needCheck = true;
         } else buf += ch;
       }
-      var last = flush();
+      // A closing Tab or new line leaves nothing to type where it led.
+      var last = buf ? flush() : null;
       if (last) return last;
     }
     else if (req.key.code !== undefined) se.keyCode(req.key.code, { using: req.key.modifiers });

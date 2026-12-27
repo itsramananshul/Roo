@@ -36,6 +36,8 @@ export function element(
 export interface FakeApp {
   pid: number
   name: string
+  /** Defaults to `test.<name>`. */
+  bundleId?: string
   /** Front window first. */
   windows: FakeElement[]
   menubar?: FakeElement
@@ -45,6 +47,8 @@ export interface FakeApp {
   focused?: FakeElement
   /** Where Tab moves the focus when System Events types one. */
   tabMovesFocusTo?: FakeElement
+  /** The app a new line brings to the front (a launcher opening it). */
+  newLineOpens?: number
 }
 
 type Value = { value: unknown }
@@ -203,7 +207,7 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
           return {
             isNil: () => !app,
             localizedName: text(app?.name ?? ''),
-            bundleIdentifier: text(`test.${app?.name}`),
+            bundleIdentifier: text(app?.bundleId ?? `test.${app?.name}`),
             activateWithOptions: () => {
               if (app && app.canFront !== false)
                 order.unshift(...order.splice(order.indexOf(app), 1))
@@ -256,6 +260,8 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
       if (text.includes('\t') && app?.tabMovesFocusTo) {
         app.focused = app.tabMovesFocusTo
       }
+      const opened = text.includes('\n') && byPid(app?.newLineOpens ?? -1)
+      if (opened) order.unshift(...order.splice(order.indexOf(opened), 1))
     },
     keyCode: (code: number) => {
       log.push(`key ${code}`)
