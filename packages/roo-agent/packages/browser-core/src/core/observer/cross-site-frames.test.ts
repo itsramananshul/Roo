@@ -227,3 +227,139 @@ describe('a script that frames run first', () => {
     ])
   })
 })
+
+/** A session whose frame tree and accessibility tree are given by the test. */
+function richProcess(options: {
+  rootId: string
+  loader: string
+  url: string
+  children?: { id: string; loader: string; url: string }[]
+  ax: (frameId?: string) => AXNode[] | undefined
+  framesOf?: Record<number, string>
+}): ProtocolApi {
+  const children = options.children ?? []
+  return {
+    Target: { setAutoAttach: async () => ({}) },
+    Page: {
+      getFrameTree: async () => ({
+        frameTree: {
+          frame: {
+            id: options.rootId,
+            loaderId: options.loader,
+            url: options.url,
+          },
+          ...(children.length > 0 && {
+            childFrames: children.map((child) => ({
+              frame: {
+                id: child.id,
+                loaderId: child.loader,
+                url: child.url,
+              },
+            })),
+          }),
+        },
+      }),
+    },
+    DOM: {
+      enable: async () => ({}),
+      describeNode: async ({ backendNodeId }: { backendNodeId: number }) => {
+        const frameId = options.framesOf?.[backendNodeId]
+        return {
+          node: frameId ? { contentDocument: { frameId } } : {},
+        }
+      },
+      resolveNode: async () => ({}),
+    },
+    Accessibility: {
+      enable: async () => ({}),
+      getFullAXTree: async ({ frameId }: { frameId?: string } = {}) => {
+        const nodes = options.ax(frameId)
+        if (nodes === undefined)
+          throw new Error('No such frame in this session')
+        return { nodes }
+      },
+    },
+    Runtime: {
+      evaluate: async () => ({ result: { value: [] } }),
+      callFunctionOn: async () => ({ result: { value: true } }),
+      releaseObject: async () => ({}),
+    },
+  } as unknown as ProtocolApi
+}
+
+describe('frames inside a frame of another site', () => {
+  test('shows a same-site frame and a srcdoc frame of a cross-site frame', async () => {
+    const main = richProcess({
+      rootId: 'main',
+      loader: 'main-doc',
+      url: 'http://a.test/',
+      ax: (frameId) => {
+        if (frameId !== undefined) return undefined
+        return tree({
+          nodeId: 'frame',
+          role: { type: 'role', value: 'Iframe' },
+          backendDOMNodeId: 100,
+        })
+      },
+      framesOf: { 100: 'banner' },
+    })
+    const banner = richProcess({
+      rootId: 'banner',
+      loader: 'banner-doc',
+      url: 'http://b.test/mid',
+      children: [
+        { id: 'leaf', loader: 'leaf-doc', url: '/leaf' },
+        { id: 'sd', loader: 'sd-doc', url: 'about:srcdoc' },
+      ],
+      ax: (frameId) => {
+        if (frameId === 'leaf') return tree(button('Leaf button', 301))
+        if (frameId === 'sd') return tree(button('Srcdoc button', 302))
+        if (frameId !== undefined) return undefined
+        return tree(
+          button('Mid', 201),
+          {
+            nodeId: 'same',
+            role: { type: 'role', value: 'Iframe' },
+            name: { type: 'computedString', value: 'same' },
+            backendDOMNodeId: 202,
+          },
+          {
+            nodeId: 'sd',
+            role: { type: 'role', value: 'Iframe' },
+            name: { type: 'computedString', value: 'sd' },
+            backendDOMNodeId: 203,
+          },
+        )
+      },
+      framesOf: { 202: 'leaf', 203: 'sd' },
+    })
+    const sessions: Record<string, ProtocolApi> = {
+      'page-session': main,
+      'frame-session': banner,
+    }
+    const handlers: Record<string, (params: unknown) => void> = {}
+    const cdp = {
+      Target: {
+        on: (event: string, handler: (params: unknown) => void) => {
+          handlers[event] = handler
+        },
+      },
+      session: (id: string) => sessions[id],
+    } as unknown as CdpConnection
+    const registry = new FrameRegistry(cdp)
+    await registry.registerPage(main, 1, 'page-session')
+    handlers.attachedToTarget?.({
+      sessionId: 'frame-session',
+      targetInfo: { type: 'iframe', targetId: 'banner' },
+    })
+    const pages = {
+      getSession: async () => ({ targetId: 'main', session: main }),
+    } as unknown as PageManager
+
+    const { text } = await new Observer(pages, registry, 1).snapshot()
+
+    expect(text).toContain('- button "Mid" [ref=')
+    expect(text).toContain('- button "Leaf button" [ref=')
+    expect(text).toContain('- button "Srcdoc button" [ref=')
+  })
+})

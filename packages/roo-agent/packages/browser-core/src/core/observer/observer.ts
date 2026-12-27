@@ -1,5 +1,5 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
-import type { FrameId } from '../connection'
+import type { FrameId, SessionId } from '../connection'
 import type { PageManager } from '../pages'
 import { diffSnapshotObservations, type SnapshotDiff } from '../snapshot/diff'
 import { type DocumentId, type RefEntry, RefMap } from '../snapshot/refs'
@@ -149,6 +149,7 @@ export class Observer {
         new Set(),
         pageSession.session,
         before.frameDocuments,
+        undefined,
       )
       const after = await this.readMainFrameState(pageSession.session)
       if (!knownMainFrameChanged(before, after)) {
@@ -166,16 +167,15 @@ export class Observer {
     visited: Set<FrameId>,
     rootSession: ProtocolApi,
     frameDocuments: Map<FrameId | undefined, DocumentId>,
+    ownerSession: SessionId | undefined,
   ): Promise<string> {
     if (frameId !== undefined) {
       if (visited.has(frameId)) return ''
       visited.add(frameId)
     }
 
-    const { session, axParams, frameSession } = this.frames.resolveFrameTarget(
-      this.pageId,
-      frameId,
-    )
+    const { session, sessionId, axParams, frameSession } =
+      this.frames.resolveFrameTarget(this.pageId, frameId, ownerSession)
     // The page's frame tree leaves out frames with their own process, so such a
     // frame's document comes from its own session.
     const documentSession = frameSession ? session : rootSession
@@ -216,6 +216,7 @@ export class Observer {
         visited,
         rootSession,
         frameDocuments,
+        sessionId,
       ).catch(() => '')
       if (childText) lines.splice(stitch.lineIndex + 1, 0, childText)
     }
