@@ -144,9 +144,9 @@ interface ProbeResult {
  * "Delete" on two different rows of one inbox are two actions. For a button
  * that sends or posts, what is typed on the page counts too: the message box is
  * often in no form. Without a row either, `place` says what is around a button
- * that acts on one of many things. Another thing counts as such only if its
- * block looks like this one's (same tag and class, also one level up) and says
- * something else. A "Delete" for ticked rows acts on those; the unticked rows
+ * that acts on one of many things. Another "Confirm" counts as such only if
+ * its block looks like this one's (same tag and class, also one level up) and
+ * says something else; any other Delete or Reply block does. A "Delete" for ticked rows acts on those; the unticked rows
  * are the other things. Buttons that order or pay never get a place: a page can
  * show the same order's button twice. A button that buys one product also counts
  * which one the page names; other numbers there can change for the same order.
@@ -307,16 +307,18 @@ export const COMMIT_PROBE_FN = `function(mode){
     function thing(c){
       for(n=c;;n=p){var p=parent(n);if(!p||holds.get(p)>1)return p?n:null}
     }
-    var mine=thing(control),around=[],others=[],self=mine?says(mine):'',h,d=0;
+    function sig(b){return fnv(looks(b)+'|'+says(b),2166136261)}
+    var mine=thing(control),around=[],others=[],self=mine?sig(mine):'',h,d=0;
     for(n=parent(control);n&&d<15;n=parent(n),d++){
-      h=says(n);
-      if(h&&around.indexOf(h)<0)around.push(h);
+      h=sig(n);
+      if(around.indexOf(h)<0)around.push(h);
     }
     if(self&&around.indexOf(self)<0)around.push(self);
     for(k=0;self&&k<same.length;k++){
       var other=same[k]===control?null:thing(same[k]);
-      if(!other||looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine)))continue;
-      h=says(other);
+      if(!other)continue;
+      if(name==='confirm'&&(looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine))))continue;
+      h=sig(other);
       if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
     }
     if(!others.length&&/^delete/.test(name)){
