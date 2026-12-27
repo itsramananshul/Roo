@@ -83,9 +83,46 @@ export default defineBackground(() => {
   })
   // A finished load replaced the page and its glow overlay; relight it when
   // the agent is still working in that tab.
-  chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (changeInfo.url) {
+      void conversationPanelBroker
+        .noteTabUpdated(tabId, changeInfo.url, tab.windowId)
+        .catch(() => undefined)
+    }
     if (changeInfo.status !== 'complete') return
+    void conversationPanelBroker
+      .noteTabReady(tabId, tab.windowId, tab.url)
+      .catch(() => undefined)
     void conversationPanelBroker.refreshGlow(tabId).catch(() => undefined)
+  })
+  // A chat that is open moves with the user to the run's own tab.
+  chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
+    void conversationPanelBroker
+      .noteTabActivated(tabId, windowId)
+      .catch(() => undefined)
+  })
+  chrome.windows.onFocusChanged.addListener((windowId) => {
+    if (windowId === chrome.windows.WINDOW_ID_NONE) return
+    void conversationPanelBroker
+      .noteWindowFocused(windowId)
+      .catch(() => undefined)
+  })
+  chrome.sidePanel.onOpened?.addListener((info) => {
+    if (info.tabId === undefined) return
+    void conversationPanelBroker
+      .notePanelOpened(info.tabId)
+      .catch(() => undefined)
+  })
+  chrome.sidePanel.onClosed?.addListener((info) => {
+    const tabId = info.tabId
+    if (tabId === undefined) return
+    // A tab closing can fire this for the active tab a moment before the
+    // tab's own onRemoved; let that land first so it is recognized.
+    setTimeout(() => {
+      void conversationPanelBroker
+        .notePanelClosed(tabId, info.windowId)
+        .catch(() => undefined)
+    }, 80)
   })
 
   Capabilities.initialize().catch(() => null)
@@ -159,8 +196,10 @@ export default defineBackground(() => {
     })
   })
 
-  chrome.tabs.onRemoved.addListener((tabId) => {
-    void conversationPanelBroker.removeTab(tabId).catch(() => undefined)
+  chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+    void conversationPanelBroker
+      .removeTab(tabId, removeInfo.windowId)
+      .catch(() => undefined)
   })
 
   onServerMessage('checkHealth', async () => {

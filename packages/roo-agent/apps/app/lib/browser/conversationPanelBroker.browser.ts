@@ -4,11 +4,14 @@ import { bumpScheduleRevision } from '@/modules/schedules/schedules.revision'
 import { ConversationPanelBroker } from './conversationPanelBroker'
 import {
   conversationGlowTabsStorage,
+  conversationPanelLocalStateStorage,
+  conversationPanelSelectionsStorage,
   conversationPanelViewsStorage,
+  requestedConversationStorage,
   runningConversationsStorage,
 } from './conversationPanelStorage'
 import { getAgentServerUrl } from './helpers'
-import { openSidePanel } from './toggleSidePanel'
+import { isSidePanelOpen, openSidePanel } from './toggleSidePanel'
 
 /** Binds the broker's narrow effects to extension APIs in the background realm. */
 export function createConversationPanelBroker(): ConversationPanelBroker {
@@ -17,6 +20,26 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     identify: thisWorker,
     fetch: (input, init) => fetch(input, init),
     getTab: (tabId) => chrome.tabs.get(tabId),
+    listTabs: () => chrome.tabs.query({}),
+    isPanelOpen: (tabId) => isSidePanelOpen(tabId).catch(() => false),
+    readSelections: () => conversationPanelSelectionsStorage.getValue(),
+    readLocalState: () => conversationPanelLocalStateStorage.getValue(),
+    writeLocalState: (state) =>
+      conversationPanelLocalStateStorage.setValue(state),
+    requestConversation: async (tabId, conversationId) => {
+      await requestedConversationStorage.setValue({
+        tabId,
+        conversationId,
+        at: Date.now(),
+      })
+    },
+    getFocusedWindowId: async () => {
+      try {
+        return (await chrome.windows.getLastFocused()).id
+      } catch {
+        return undefined
+      }
+    },
     openPanel: async (target) => {
       const result = await openSidePanel(target)
       if (!result.opened)

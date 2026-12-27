@@ -46,6 +46,38 @@ export const runningConversationsStorage = storage.defineItem<
   ConversationRunning[]
 >('session:roo.side_panel.running_conversations', { fallback: [] })
 
+/** Local side-panel bookkeeping that must survive a background-worker restart. */
+export interface ConversationPanelLocalState {
+  /** Panels the user closed in a tab, key `<tabId>:<conversationId>`. */
+  closed: Record<string, true>
+  /** Tabs a chat's run has worked in, so a later front switch still knows them. */
+  worked: Record<string, string>
+  /** Tabs whose panel is open, with the chat it was asked to show. */
+  open: Record<string, { conversationId?: string }>
+  /** Home-page chat tabs, which show a chat without a side panel. */
+  homeChats: Record<string, string>
+  /** Tabs replaced while asleep, whose panel opens when the tab is ready. */
+  pendingOpen: Record<string, string>
+}
+
+export function emptyPanelLocalState(): ConversationPanelLocalState {
+  return { closed: {}, worked: {}, open: {}, homeChats: {}, pendingOpen: {} }
+}
+
+/**
+ * Session storage survives worker suspension but resets with the browser,
+ * matching the lifetime of Chrome tab ids.
+ */
+export const conversationPanelLocalStateStorage =
+  storage.defineItem<ConversationPanelLocalState>(
+    'session:roo.side_panel.local_state',
+    { fallback: emptyPanelLocalState() },
+  )
+
+export function panelClosedKey(tabId: number, conversationId: string): string {
+  return `${tabId}:${conversationId}`
+}
+
 /** Which conversation each tab's panel last showed, remembered across panel closes. */
 export type ConversationPanelSelections = Record<string, string>
 

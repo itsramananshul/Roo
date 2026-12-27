@@ -177,7 +177,7 @@ describe('ConversationRuns', () => {
     await panels.cancel()
   })
 
-  it('keeps tab bindings across turns and never auto-opens a panel', async () => {
+  it('keeps tab bindings and their creation id across turns', async () => {
     const runs = new ConversationRuns()
     const first = controlledSource()
     await runs.start({
@@ -190,12 +190,12 @@ describe('ConversationRuns', () => {
     if (!run) throw new Error('Expected active run')
     run.associateTabs([11, 12])
     const initial = (await currentPanelAssignments(runs)).assignments
-    // Routing only: the panel is opened on demand, so a tab the agent visits
-    // never asks the extension to open one.
+    // Tabs the run opens carry a creation event so the extension may show
+    // the chat there; the tab that sent the message already has its panel.
     expect(initial.map((assignment) => assignment.autoOpenId)).toEqual([
       undefined,
-      undefined,
-      undefined,
+      expect.any(String),
+      expect.any(String),
     ])
     first.close()
     await collect(runs.subscribe('old'))
@@ -213,7 +213,7 @@ describe('ConversationRuns', () => {
       (await currentPanelAssignments(runs)).assignments.map(
         (assignment) => assignment.autoOpenId,
       ),
-    ).toEqual([undefined, undefined, undefined])
+    ).toEqual([undefined, initial[1]?.autoOpenId, initial[2]?.autoOpenId])
     expect(() => {
       runs.subscribe('old', run.runId)
     }).toThrow('Conversation run not found')
