@@ -213,7 +213,9 @@ async function findInCopy(
   for (;;) {
     throwIfAborted(ctx.signal)
     const page = await readPageMedia(session).catch(() => undefined)
-    const match = page ? matchMediaItem(wanted, page.media) : undefined
+    const match = page
+      ? matchMediaItem(wanted, page.media, page.viewport)
+      : undefined
     if (match && (match.source !== 'none' || Date.now() > deadline)) {
       const loaded = await ensureMediaLoaded(session, match)
       // Its length and shape are known only now.

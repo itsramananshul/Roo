@@ -70,10 +70,15 @@ export function tokens(text: string): string[] {
   return normalized ? normalized.split(' ') : []
 }
 
+const CJK_TERM = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+$/u
+
 /** Stemmed tokens without stopwords, for similarity and topics. */
 export function contentTerms(text: string): string[] {
   return tokens(text)
-    .filter((token) => token.length > 1 && !STOPWORDS.has(token))
+    .filter(
+      (token) =>
+        (token.length > 1 || CJK_TERM.test(token)) && !STOPWORDS.has(token),
+    )
     .map(stem)
 }
 
@@ -209,14 +214,18 @@ export function keyTerms(
   // Report the most common surface form of each stem.
   const surface = new Map<string, Map<string, number>>()
   for (const token of tokens(text)) {
-    if (token.length < 3 || STOPWORDS.has(token)) continue
+    if ((token.length < 3 && !CJK_TERM.test(token)) || STOPWORDS.has(token))
+      continue
     const key = stem(token)
     const forms = surface.get(key) ?? new Map<string, number>()
     forms.set(token, (forms.get(token) ?? 0) + 1)
     surface.set(key, forms)
   }
   const scored = [...counts(contentTerms(text))]
-    .filter(([term]) => term.length >= 3 && !/^\d+$/.test(term))
+    .filter(
+      ([term]) =>
+        (term.length >= 3 || CJK_TERM.test(term)) && !/^\d+$/.test(term),
+    )
     .map(([term, tf]) => {
       const df = docTerms.filter((doc) => doc.has(term)).length
       return {

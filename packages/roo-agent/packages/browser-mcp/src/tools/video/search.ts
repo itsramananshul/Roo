@@ -2,6 +2,9 @@ import type { TranscriptLine } from './captions'
 import type { Slide } from './slides'
 import { findTokenRuns, tokens } from './text-match'
 
+/** Untimed caption lines joined into one search block only when close together. */
+const UNTIMED_LINE_MAX_GAP = 1.5
+
 /**
  * `video` find and moment: where words are said or shown, and what is going
  * on at a given time.
@@ -169,7 +172,13 @@ export function searchSpeech(
       let end = i + 1
       while (
         end < lines.length &&
-        !(lines[end] as TranscriptLine).words?.length
+        !(lines[end] as TranscriptLine).words?.length &&
+        (lines[end] as TranscriptLine).start -
+          Math.max(
+            (lines[end - 1] as TranscriptLine).end,
+            (lines[end - 1] as TranscriptLine).start,
+          ) <=
+          UNTIMED_LINE_MAX_GAP
       ) {
         end++
       }
