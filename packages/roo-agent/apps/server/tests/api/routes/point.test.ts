@@ -92,6 +92,29 @@ describe('point routes', () => {
     expect(await done.json()).toMatchObject({ status: 'cancelled' })
   })
 
+  it('ends a pick nobody polls for a while', async () => {
+    const browser = fakeBrowser()
+    const app = createPointRoutes({
+      browserSession: browser.browserSession,
+      idleMs: 20,
+    } as Parameters<typeof createPointRoutes>[0])
+    const { pickId } = (await (
+      await app.request('/start', json({ tabId: 7 }))
+    ).json()) as { pickId: string }
+    await browser.until(browser.inspecting)
+    await browser.until(
+      () =>
+        (browser.handlers.get('Overlay.inspectNodeRequested')?.size ?? 0) === 0,
+    )
+    expect(
+      browser.handlers.get('Overlay.inspectNodeRequested')?.size ?? 0,
+    ).toBe(0)
+    expect(await (await app.request(`/${pickId}`)).json()).toMatchObject({
+      status: 'cancelled',
+      reason: 'Stopped.',
+    })
+  })
+
   it('cancels the running pick', async () => {
     const browser = fakeBrowser()
     const app = createPointRoutes({ browserSession: browser.browserSession })
