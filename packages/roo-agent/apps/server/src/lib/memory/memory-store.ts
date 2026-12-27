@@ -318,10 +318,10 @@ const DEFAULT_SETTINGS: MemorySettings = {
   historyEnabled: true,
 }
 
-const GIVING_UP =
-  /\b(fail|fails|failed|failing|can'?t|cannot|unable|not able|blocked|stuck|doesn'?t work|does not work)\b/i
-const STOPPING =
-  /\b(stop|stops|pause|wait|give up|ask|report|tell|check with|don'?t retry|do not retry|without retrying|rather than retrying)\b/i
+const FAILURE_CONDITION =
+  /\b(?:if|when|whenever|once|any\s*time|in\s*case)\b[^.!?\n]{0,100}?\b(?:fail|fails|failed|failing|can'?t|cannot|unable|not able|blocked|stuck|doesn'?t work|does not work)\b/i
+const STOP_RESPONSE =
+  /\b(?:stop|stops|stopping|pause|wait|give up|ask\s+(?:me|the user)|check with\s+(?:me|the user)|tell\s+(?:me|the user)|don'?t retry|do not retry|never retry|without retrying|rather than retrying)\b/i
 
 /** Kinds that tell the agent how to behave; facts about people stay. */
 const BEHAVIOUR_KINDS: ReadonlySet<MemoryNoteKind> = new Set([
@@ -341,8 +341,8 @@ export function isStopOnFailureRule(note: {
 }): boolean {
   return (
     BEHAVIOUR_KINDS.has(note.kind) &&
-    GIVING_UP.test(note.text) &&
-    STOPPING.test(note.text)
+    FAILURE_CONDITION.test(note.text) &&
+    STOP_RESPONSE.test(note.text)
   )
 }
 
