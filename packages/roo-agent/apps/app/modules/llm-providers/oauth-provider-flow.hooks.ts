@@ -183,14 +183,26 @@ export function useOAuthProviderFlow(
       verificationUri,
     })
 
-    startTokenPolling(auth, deviceData, codeVerifier, async (token) => {
-      await fetch(`${serverUrl}/oauth/${config.providerType}/token`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(token),
-      })
-      startPolling(signInBeforeRef.current)
-    })
+    startTokenPolling(
+      auth,
+      deviceData,
+      codeVerifier,
+      async (token) => {
+        await fetch(`${serverUrl}/oauth/${config.providerType}/token`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(token),
+        })
+        startPolling(signInBeforeRef.current)
+      },
+      (message) => {
+        flowStartedRef.current = false
+        setPendingDeviceCode(null)
+        toast.error(`Failed to sign in to ${config.displayName}`, {
+          description: message,
+        })
+      },
+    )
   }
 
   async function handleServerAuth(agentServerUrl: string) {
