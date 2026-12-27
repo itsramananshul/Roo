@@ -19,6 +19,7 @@ import {
   keepComposerDraft,
 } from '@/modules/chat/composer-draft'
 import { parseGoalCommand } from '@/modules/chat/goal-command'
+import { usePanelDraft } from '@/modules/chat/panel-draft.hooks'
 import { draftAfterSend } from '@/modules/chat-actions/draft-after-send'
 import { useJtbdPopup } from '@/modules/jtbd-popup/jtbd-popup.hooks'
 import { AskUserCards } from './AskUserCard'
@@ -157,6 +158,30 @@ export const Chat = () => {
     },
     [],
   )
+  const hasRestoredDraftRef = useRef(false)
+  usePanelDraft({
+    conversationId,
+    isRestoring: isRestoringConversation,
+    hasMessages: messages.length > 0,
+    text: input,
+    attachedTabs,
+    restore: (saved) => {
+      hasRestoredDraftRef.current = true
+      // Typing went on while the page was reloaded: this is what came after.
+      setInput((typed) => saved.text + typed)
+      void chrome.tabs
+        .query({})
+        .then((tabs) =>
+          setAttachedTabs(
+            tabs.filter(
+              (tab) =>
+                tab.id !== undefined && saved.attachedTabIds.includes(tab.id),
+            ),
+          ),
+        )
+        .catch(() => undefined)
+    },
+  })
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => {
@@ -172,7 +197,7 @@ export const Chat = () => {
           currentWindow: true,
         })
       ).filter((tab) => tab.url?.startsWith('http'))
-      setAttachedTabs(currentTab)
+      if (!hasRestoredDraftRef.current) setAttachedTabs(currentTab)
     })()
   }, [draft])
 

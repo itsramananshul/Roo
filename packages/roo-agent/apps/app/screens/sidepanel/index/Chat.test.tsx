@@ -22,7 +22,9 @@ import {
   holdReply,
   mountTree,
   resetServer,
+  savedConversation,
   server,
+  storageTiming,
   updateTab,
 } from '@/modules/chat/chat-session.test-harness'
 
@@ -59,6 +61,7 @@ const { Chat } = await import('./Chat')
 const { ChatSessionProvider, useChatSessionContext } = await import(
   '@/modules/chat/chat-session-context'
 )
+const { keepComposerDraft } = await import('@/modules/chat/composer-draft')
 const { chatDictations } = await import('@/lib/voice/dictations')
 
 let showScreen: (screen: 'chat' | 'history') => void
@@ -309,6 +312,179 @@ describe('the side panel composer', () => {
     expect(opened).toHaveBeenLastCalledWith(null)
     opened.mockRestore()
     panel = await mountPanel()
+  })
+})
+
+describe('the draft when the browser reloads the panel', () => {
+  const session = chrome.storage.session
+  const query = chrome.tabs.query
+  const showTab = (tabId: number) => {
+    globalThis.location = new URL(
+      `chrome-extension://roo/sidepanel.html?tabId=${tabId}`,
+    ) as unknown as Location
+  }
+  /** The page goes without a word: only what is stored by now is left. */
+  const leavePage = async () => {
+    const stored = await session.get()
+    const chat = footer.chatId ?? ''
+    await panel.unmount()
+    keepComposerDraft(chat, { input: '', attachedTabs: [], attachments: [] })
+    await session.remove(Object.keys(await session.get()))
+    await session.set(stored)
+  }
+  const reload = async () => {
+    await leavePage()
+    panel = await mountPanel()
+    await panel.settle()
+  }
+  const type = (text: string) => panel.run(() => footer.onInputChange(text))
+  /** Sends a message, so that the tab has a chat to come back to. */
+  const startChat = async () => {
+    await type('hello')
+    await panel.run(submit)
+    const id = footer.chatId ?? ''
+    savedConversation({ id, targetType: 'browseros' }, 'hello', 'ok')
+    return id
+  }
+
+  afterEach(() => {
+    showTab(7)
+    chrome.tabs.query = query
+  })
+
+  it('comes back in its chat', async () => {
+    const chat = await startChat()
+    await type('half a thought')
+    await reload()
+    expect(footer.chatId).toBe(chat)
+    expect(footer.input).toBe('half a thought')
+    await reload()
+    expect(footer.input).toBe('half a thought')
+  })
+
+  it('comes back in a new chat that was never sent', async () => {
+    await type('half a thought')
+    await reload()
+    expect(footer.input).toBe('half a thought')
+    await panel.run(submit)
+    expect(server.turns.map((turn) => turn.message)).toEqual(['half a thought'])
+  })
+
+  it('does not bring back what was sent or cleared', async () => {
+    await type('first')
+    await reload()
+    expect(footer.input).toBe('first')
+    await panel.run(submit)
+    const id = footer.chatId ?? ''
+    savedConversation({ id, targetType: 'browseros' }, 'first', 'ok')
+    await reload()
+    expect(footer.chatId).toBe(id)
+    expect(footer.input).toBe('')
+
+    await type('second')
+    await reload()
+    expect(footer.input).toBe('second')
+    await type('')
+    await reload()
+    expect(footer.input).toBe('')
+  })
+
+  it('does not bring back a message that joined a working agent', async () => {
+    server.answer = holdReply
+    await startChat()
+    await type('also this')
+    await reload()
+    expect(footer.input).toBe('also this')
+    await panel.run(submit)
+    await reload()
+    expect(footer.input).toBe('')
+  })
+
+  it('stays in its own tab when two tabs show the same chat', async () => {
+    const chat = await startChat()
+    await type('for tab 7')
+    await leavePage()
+
+    showTab(8)
+    await session.set({
+      'roo.side_panel.conversation_selections': { 7: chat, 8: chat },
+    })
+    panel = await mountPanel()
+    await panel.settle()
+    expect(footer.chatId).toBe(chat)
+    expect(footer.input).toBe('')
+    await type('for tab 8')
+    await leavePage()
+
+    showTab(7)
+    panel = await mountPanel()
+    await panel.settle()
+    expect(footer.input).toBe('for tab 7')
+  })
+
+  it('does not come back in another chat', async () => {
+    const chat = await startChat()
+    await type('for this chat')
+    await leavePage()
+    savedConversation({ id: 'other', targetType: 'browseros' }, 'hi', 'ok')
+    await session.set({
+      'roo.side_panel.conversation_selections': { 7: 'other' },
+    })
+    panel = await mountPanel()
+    await panel.settle()
+    expect(footer.chatId).toBe('other')
+    expect(footer.input).toBe('')
+
+    await leavePage()
+    await session.set({
+      'roo.side_panel.conversation_selections': { 7: chat },
+    })
+    panel = await mountPanel()
+    await panel.settle()
+    expect(footer.input).toBe('for this chat')
+  })
+
+  it('keeps what is typed while it is read', async () => {
+    await type('half a ')
+    await leavePage()
+    storageTiming.getMs = 80
+    panel = await mountPanel()
+    await type('thought')
+    expect(footer.input).toBe('thought')
+    await panel.settle(200)
+    expect(footer.input).toBe('half a thought')
+    storageTiming.getMs = 0
+    await reload()
+    expect(footer.input).toBe('half a thought')
+  })
+
+  it('outlives a second reload while its chat is still opening', async () => {
+    const chat = await startChat()
+    await type('half a ')
+    await leavePage()
+    server.delay = (request) =>
+      request === `GET /conversations/${chat}` ? 200 : 0
+    panel = await mountPanel()
+    await type(`${footer.input}thought`)
+    await reload()
+    await panel.settle(300)
+    expect(footer.chatId).toBe(chat)
+    expect(footer.input).toBe('half a thought')
+  })
+
+  it('brings its attached tabs that are still open', async () => {
+    const open = [{ id: 7, url: 'https://a.test/' }, TAB] as chrome.tabs.Tab[]
+    chrome.tabs.query = (async (wanted: chrome.tabs.QueryInfo) =>
+      wanted.active ? open.slice(0, 1) : open) as typeof query
+    await panel.run(() => footer.onToggleTab(TAB))
+    await type('compare these')
+    await reload()
+    expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([7, 42])
+
+    open.pop()
+    await reload()
+    expect(footer.input).toBe('compare these')
+    expect(footer.attachedTabs.map((tab) => tab.id)).toEqual([7])
   })
 })
 
