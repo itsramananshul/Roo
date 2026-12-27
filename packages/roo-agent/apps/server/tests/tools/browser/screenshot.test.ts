@@ -341,6 +341,7 @@ describe('captureScreenshotWithAnnotations', () => {
       options: { format: 'png', fullPage: false, annotate: true },
     })
 
+    expect(result.skipped).toBeUndefined()
     expect(result.annotations).toEqual([
       {
         ref: 'e1',
@@ -377,6 +378,7 @@ describe('captureScreenshotWithAnnotations', () => {
         frameId: 'cross-site',
       },
     ]
+    let frameTrees = 0
     const pageSession = {
       ...harness.pageSession,
       DOM: {
@@ -385,17 +387,20 @@ describe('captureScreenshotWithAnnotations', () => {
       },
       Page: {
         ...harness.pageSession.Page,
-        getFrameTree: async () => ({
-          frameTree: {
-            frame: { id: 'main' },
-            childFrames: [
-              {
-                frame: { id: 'child' },
-                childFrames: [{ frame: { id: 'grandchild' } }],
-              },
-            ],
-          },
-        }),
+        getFrameTree: async () => {
+          frameTrees += 1
+          return {
+            frameTree: {
+              frame: { id: 'main' },
+              childFrames: [
+                {
+                  frame: { id: 'child' },
+                  childFrames: [{ frame: { id: 'grandchild' } }],
+                },
+              ],
+            },
+          }
+        },
       },
     }
     const result = await captureScreenshotWithAnnotations({
@@ -413,6 +418,7 @@ describe('captureScreenshotWithAnnotations', () => {
       options: { format: 'png', fullPage: false, annotate: true },
     })
     expect(result.annotations.map((item) => item.ref)).toEqual(['e1'])
+    expect(frameTrees).toBe(1)
     expect(result.skipped).toEqual([
       {
         ref: 'e2',
@@ -426,6 +432,85 @@ describe('captureScreenshotWithAnnotations', () => {
         number: 3,
         role: 'link',
         name: 'Other site',
+        reason: 'inside a cross-site frame',
+      },
+    ])
+  })
+
+  it('leaves out frame elements outside the captured viewport', async () => {
+    const harness = createHarness()
+    const entries = [
+      {
+        ref: 'e1',
+        backendNodeId: 1,
+        role: 'button',
+        name: 'Inside',
+        x: 10,
+        y: 10,
+        frameId: 'cross-site',
+      },
+      {
+        ref: 'e2',
+        backendNodeId: 2,
+        role: 'button',
+        name: 'Below',
+        x: 10,
+        y: 700,
+        frameId: 'cross-site',
+      },
+      {
+        ref: 'e3',
+        backendNodeId: 3,
+        role: 'button',
+        name: 'Right',
+        x: 900,
+        y: 10,
+        frameId: 'cross-site',
+      },
+    ]
+    const pageSession = {
+      ...harness.pageSession,
+      Page: {
+        ...harness.pageSession.Page,
+        getFrameTree: async () => ({
+          frameTree: { frame: { id: 'main' } },
+        }),
+      },
+      Runtime: {
+        ...harness.pageSession.Runtime,
+        callFunctionOn: async ({ objectId }: { objectId: string }) => {
+          const entry = entries.find(
+            (item) => objectId === `node-${item.backendNodeId}`,
+          )
+          return {
+            result: {
+              value: entry
+                ? { x: entry.x, y: entry.y, width: 40, height: 20 }
+                : undefined,
+            },
+          }
+        },
+      },
+    }
+    const result = await captureScreenshotWithAnnotations({
+      pageSession: pageSession as never,
+      observer: {
+        snapshot: async () => ({
+          refs: { byRef: new Map(entries.map((entry) => [entry.ref, entry])) },
+        }),
+        resolveRef: async (ref: string) => {
+          const entry = entries.find((item) => item.ref === ref)
+          return { session: pageSession, backendNodeId: entry?.backendNodeId }
+        },
+      } as never,
+      options: { format: 'png', fullPage: false, annotate: true },
+    })
+    expect(result.skipped).toEqual([
+      {
+        ref: 'e1',
+        number: 1,
+        role: 'button',
+        name: 'Inside',
         reason: 'inside a cross-site frame',
       },
     ])

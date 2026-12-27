@@ -1,7 +1,7 @@
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from './observer/observer'
 import { chromeClip, type PageClip, pictureScale } from './page-clip'
-import { frameDepth } from './screenshot-frame'
+import { frameDepths } from './screenshot-frame'
 import { type FullPageClip, fullPageClip } from './screenshot-full-page'
 import {
   clipAnnotations,
@@ -153,6 +153,7 @@ async function captureAnnotatedScreenshot({
       observer,
       objectGroup,
       objectSessions,
+      captureArea,
     )
     annotations = clipAnnotations(collected.annotations, captureArea)
     skipped = collected.skipped
@@ -210,11 +211,19 @@ async function collectAnnotations(
   observer: Observer,
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
+  captureArea: Rect | undefined,
 ): Promise<CollectedAnnotations> {
   const snapshot = await observer.snapshot()
   const entries = [...snapshot.refs.byRef.values()].sort(
     (left, right) => annotationNumber(left.ref) - annotationNumber(right.ref),
   )
+  let depths: Promise<Map<string, number>> | undefined
+  const depthOf = async (frameId: string) => {
+    if (!depths) {
+      depths = frameDepths(pageSession).catch(() => new Map<string, number>())
+    }
+    return (await depths).get(frameId)
+  }
   const collected = await Promise.all(
     entries.map((entry) =>
       collectAnnotation(
@@ -223,6 +232,8 @@ async function collectAnnotations(
         objectGroup,
         objectSessions,
         entry,
+        captureArea,
+        depthOf,
       ),
     ),
   )
@@ -240,6 +251,8 @@ async function collectAnnotation(
   objectGroup: string,
   objectSessions: Set<ProtocolApi>,
   entry: RefEntry,
+  captureArea: Rect | undefined,
+  depthOf: (frameId: string) => Promise<number | undefined>,
 ): Promise<{
   annotation?: RawAnnotation
   skipped?: ScreenshotAnnotationSkip
@@ -256,17 +269,19 @@ async function collectAnnotation(
 
     let rect: Rect | undefined = localRect
     if (entry.frameId !== undefined) {
-      rect = await projectFrameRect(
+      const projected = await projectFrameRect(
         pageSession,
         objectGroup,
         objectSessions,
         entry.frameId,
         localRect,
+        depthOf,
       )
-      if (!rect) {
-        const depth = await frameDepth(pageSession, entry.frameId).catch(
-          () => undefined,
-        )
+      if (!projected.rect) {
+        // Clipped out of its own frame: just not shown, not a skipped element.
+        if (projected.placed) return {}
+        if (captureArea && !intersectRects(localRect, captureArea)) return {}
+        const depth = await depthOf(entry.frameId)
         const reason =
           depth === undefined
             ? 'inside a cross-site frame'
@@ -283,6 +298,7 @@ async function collectAnnotation(
           },
         }
       }
+      rect = projected.rect
     }
     if (!rect) return {}
 
@@ -306,9 +322,10 @@ async function projectFrameRect(
   objectSessions: Set<ProtocolApi>,
   frameId: string,
   rect: Rect,
-): Promise<Rect | undefined> {
+  depthOf: (frameId: string) => Promise<number | undefined>,
+): Promise<{ rect?: Rect; placed: boolean }> {
   try {
-    if ((await frameDepth(pageSession, frameId)) !== 1) return undefined
+    if ((await depthOf(frameId)) !== 1) return { placed: false }
     const owner = await pageSession.DOM.getFrameOwner({ frameId })
     const offset = await readFrameContentOffset(
       pageSession,
@@ -324,18 +341,21 @@ async function projectFrameRect(
       objectSessions,
       true,
     )
-    if (!offset || !shown) return undefined
-    return intersectRects(
-      {
-        x: offset.x + rect.x,
-        y: offset.y + rect.y,
-        width: rect.width,
-        height: rect.height,
-      },
-      shown,
-    )
+    if (!offset || !shown) return { placed: false }
+    return {
+      placed: true,
+      rect: intersectRects(
+        {
+          x: offset.x + rect.x,
+          y: offset.y + rect.y,
+          width: rect.width,
+          height: rect.height,
+        },
+        shown,
+      ),
+    }
   } catch {
-    return undefined
+    return { placed: false }
   }
 }
 

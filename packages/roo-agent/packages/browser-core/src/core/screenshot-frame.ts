@@ -5,21 +5,24 @@ interface FrameTreeNode {
   childFrames?: FrameTreeNode[]
 }
 
+/** Depths of every frame in the page's frame tree, the main frame at 0. */
+export async function frameDepths(
+  pageSession: ProtocolApi,
+): Promise<Map<string, number>> {
+  const result = await pageSession.Page.getFrameTree()
+  const depths = new Map<string, number>()
+  function visit(node: FrameTreeNode, depth: number): void {
+    depths.set(node.frame.id, depth)
+    for (const child of node.childFrames ?? []) visit(child, depth + 1)
+  }
+  visit(result.frameTree as FrameTreeNode, 0)
+  return depths
+}
+
 /** Finds a frame's depth in the page tree so annotation projection only handles safe frame cases. */
 export async function frameDepth(
   pageSession: ProtocolApi,
   frameId: string,
 ): Promise<number | undefined> {
-  const result = await pageSession.Page.getFrameTree()
-
-  function visit(node: FrameTreeNode): number | undefined {
-    if (node.frame.id === frameId) return 0
-    for (const child of node.childFrames ?? []) {
-      const depth = visit(child)
-      if (depth !== undefined) return depth + 1
-    }
-    return undefined
-  }
-
-  return visit(result.frameTree as FrameTreeNode)
+  return (await frameDepths(pageSession)).get(frameId)
 }
