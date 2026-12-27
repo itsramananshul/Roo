@@ -616,6 +616,42 @@ describe('ACP goal loop', () => {
     expect(chunks.filter((chunk) => chunk.type === 'start')).toHaveLength(1)
   })
 
+  it('keeps queued user text clean and marks automatic goal turns as notes', async () => {
+    const f = fixture()
+    const id = newConversation()
+    setGoal(id, 'export every invoice')
+    const response = await f.service.processMessage(
+      request(id, 'start'),
+      new AbortController().signal,
+    )
+    const done = readAll(response)
+    const first = await f.nextTurn(0)
+    await first.started
+    f.runs.enqueueSteer(id, 'use the EU account')
+    first.reply('step one done')
+    const second = await f.nextTurn(1)
+    const prompt = textOf(second.input.messages.at(-1))
+    expect(prompt.indexOf('use the EU account')).toBeGreaterThanOrEqual(0)
+    expect(prompt.indexOf('use the EU account')).toBeLessThan(
+      prompt.indexOf(GOAL_CONTINUE_MESSAGE),
+    )
+    second.reply('step two done')
+    const third = await f.nextTurn(2)
+    third.reply('GOAL_COMPLETE: ok')
+    await done
+
+    const users = (f.runs.getSnapshot(id)?.messages ?? []).filter(
+      (message) => message.role === 'user',
+    )
+    expect(users.map(textOf)).toEqual([
+      'start',
+      'use the EU account',
+      GOAL_CONTINUE_MESSAGE,
+    ])
+    expect(users[1]?.metadata).not.toMatchObject({ goalContinued: true })
+    expect(users[2]?.metadata).toMatchObject({ goalContinued: true })
+  })
+
   it('does not read the goal outcome from an earlier turn', async () => {
     const f = fixture()
     const id = newConversation()

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'bun:test'
 import {
+  isGoalContinuedMessage,
   isRunAbandonedMessage,
   isRunResumedMessage,
+  isServerNote,
   isTurnContinuedMessage,
   resumedRequestOf,
 } from './run-resume'
@@ -50,6 +52,13 @@ describe('run restart notes', () => {
     expect(
       isRunResumedMessage({ role: 'user', metadata: { turnContinued: true } }),
     ).toBe(false)
+  })
+
+  it('recognizes an automatic goal turn as a server note', () => {
+    const note = { role: 'user', metadata: { goalContinued: true } }
+    expect(isGoalContinuedMessage(note)).toBe(true)
+    expect(isServerNote(note)).toBe(true)
+    expect(isGoalContinuedMessage({ role: 'user', metadata: {} })).toBe(false)
   })
 
   it('recognizes the note left for an abandoned run', () => {
