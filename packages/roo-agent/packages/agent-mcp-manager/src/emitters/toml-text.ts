@@ -13,13 +13,174 @@ import {
   type TextFormat,
 } from './keep'
 
+function skipTomlString(text: string, at: number): number {
+  if (text.startsWith('"""', at) || text.startsWith("'''", at)) {
+    const quote = text.slice(at, at + 3)
+    const end = text.indexOf(quote, at + 3)
+    return end < 0 ? text.length : end + 3
+  }
+  const quote = text[at]
+  let i = at + 1
+  while (i < text.length) {
+    if (quote === '"' && text[i] === '\\') {
+      i += 2
+      continue
+    }
+    if (text[i] === quote) return i + 1
+    i++
+  }
+  return text.length
+}
+
+function skipBalanced(
+  text: string,
+  at: number,
+  open: string,
+  close: string,
+): number {
+  let depth = 0
+  let i = at
+  while (i < text.length) {
+    const char = text[i]
+    if (char === '"' || char === "'") {
+      i = skipTomlString(text, i)
+      continue
+    }
+    if (char === '#') {
+      const end = text.indexOf('\n', i)
+      i = end < 0 ? text.length : end
+      continue
+    }
+    if (char === open) depth++
+    if (char === close) {
+      depth--
+      if (depth === 0) return i + 1
+    }
+    i++
+  }
+  return text.length
+}
+
+function bareValueKind(token: string): string {
+  if (/^(true|false)$/.test(token)) return 'bool'
+  if (/^\d{4}-\d{2}-\d{2}/.test(token)) return 'date'
+  if (/^[+-]?\d/.test(token)) return 'number'
+  return 'other'
+}
+
+interface ArrayScan {
+  end: number
+  kinds: Set<string>
+}
+
+function skipArrayGap(text: string, at: number): number {
+  let i = at
+  while (i < text.length) {
+    const char = text[i] ?? ''
+    if (/\s/.test(char) || char === ',') {
+      i++
+      continue
+    }
+    if (char === '#') {
+      const end = text.indexOf('\n', i)
+      i = end < 0 ? text.length : end
+      continue
+    }
+    break
+  }
+  return i
+}
+
+function scanArray(text: string, at: number): ArrayScan | null {
+  let i = at + 1
+  const kinds = new Set<string>()
+  while (i < text.length) {
+    i = skipArrayGap(text, i)
+    if (i >= text.length) return null
+    if (text[i] === ']') return { end: i, kinds }
+    const start = i
+    const char = text[i] ?? ''
+    if (char === '"' || char === "'") {
+      i = skipTomlString(text, i)
+      kinds.add('string')
+    } else if (char === '{') {
+      i = skipBalanced(text, i, '{', '}')
+      kinds.add('table')
+    } else if (char === '[') {
+      i = skipBalanced(text, i, '[', ']')
+      kinds.add('array')
+    } else {
+      while (i < text.length && !/[\s,\]}#]/.test(text[i] ?? '')) i++
+      kinds.add(bareValueKind(text.slice(start, i)))
+    }
+    if (i === start) return null
+  }
+  return null
+}
+
+function hideMixedArrays(text: string): string {
+  let out = ''
+  let i = 0
+  while (i < text.length) {
+    const char = text[i] as string
+    if (char === '#') {
+      const end = text.indexOf('\n', i)
+      const stop = end < 0 ? text.length : end
+      out += text.slice(i, stop)
+      i = stop
+      continue
+    }
+    if (char === '"' || char === "'") {
+      const end = skipTomlString(text, i)
+      out += text.slice(i, end)
+      i = end
+      continue
+    }
+    if (char === '[') {
+      const scan = scanArray(text, i)
+      if (scan) {
+        out += scan.kinds.size > 1 ? '[]' : text.slice(i, scan.end + 1)
+        i = scan.end + 1
+        continue
+      }
+    }
+    out += char
+    i++
+  }
+  return out
+}
+
+/**
+ * Reads a TOML document. Files with a byte order mark and valid TOML 1.0
+ * inline arrays of mixed types are accepted; only their value is unused.
+ */
+export function parseToml(raw: string): Record<string, unknown> {
+  // Notepad and Windows PowerShell can save UTF-8 with a byte order mark.
+  // Codex reads such a config.toml; @iarna/toml rejects the mark, so drop it.
+  const text = raw.replace(/^\uFEFF/, '')
+  if (!text.trim()) return {}
+  try {
+    return TOML.parse(text) as Record<string, unknown>
+  } catch (err) {
+    const message = (err as { message?: string }).message ?? ''
+    // Valid since TOML 1.0, which @iarna/toml does not know yet. Roo edits
+    // only its own table, so mixed arrays elsewhere are don't-care values.
+    if (message.startsWith('Inline lists must be a single type')) {
+      const relaxed = hideMixedArrays(text)
+      if (relaxed !== text)
+        return TOML.parse(relaxed) as Record<string, unknown>
+    }
+    throw err
+  }
+}
+
 /**
  * @iarna/toml reads and prints, but does not say where things are, and its
  * print has no comments. So a small reader finds the lines of an entry in a
  * file that @iarna/toml has already accepted.
  */
 export const tomlText: TextFormat = {
-  parse: (text) => TOML.parse(text),
+  parse: parseToml,
 
   set(text, path, value, fields) {
     const own = ownStatements(text, path)
