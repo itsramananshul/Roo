@@ -34,8 +34,12 @@ export interface ConsoleEntry {
 
 export interface ConsoleCapture {
   buffer: RingBuffer<ConsoleEntry>
-  readCursor: number
+  readCursors: Record<ConsoleLevel, number>
   started: Promise<void> | null
+}
+
+function emptyCursors(): Record<ConsoleLevel, number> {
+  return { error: 0, warning: 0, info: 0, log: 0, debug: 0 }
 }
 
 const CONSOLE_KEY = 'console'
@@ -131,7 +135,7 @@ export async function ensureConsoleCapture(
 ): Promise<ConsoleCapture> {
   const capture = monitorState<ConsoleCapture>(monitor, CONSOLE_KEY, () => ({
     buffer: new RingBuffer(MONITOR_LIMITS.CONSOLE_ENTRIES),
-    readCursor: 0,
+    readCursors: emptyCursors(),
     started: null,
   }))
   if (!capture.started) {
@@ -261,20 +265,30 @@ export const consoleTool = defineTool({
     if (args.action === 'clear') {
       const cleared = capture.buffer.all().length
       capture.buffer.clear()
-      capture.readCursor = capture.buffer.lastSeq
+      for (const level of LEVELS) {
+        capture.readCursors[level] = capture.buffer.lastSeq
+      }
       return textResult(`Cleared ${cleared} console entries.`, {
         page: args.page,
         cleared,
       })
     }
 
-    const items = args.all
-      ? capture.buffer.all()
-      : capture.buffer.since(capture.readCursor)
-    capture.readCursor = capture.buffer.lastSeq
-    const filtered = items
-      .map((item) => item.value)
-      .filter((entry) => !args.levels || args.levels.includes(entry.level))
+    const levels = args.levels?.length ? new Set(args.levels) : undefined
+    const items = capture.buffer
+      .all()
+      .filter(
+        (item) =>
+          (args.all || item.seq > capture.readCursors[item.value.level]) &&
+          (!levels || levels.has(item.value.level)),
+      )
+    for (const item of items) {
+      capture.readCursors[item.value.level] = Math.max(
+        capture.readCursors[item.value.level],
+        item.seq,
+      )
+    }
+    const filtered = items.map((item) => item.value)
     const shown = filtered.slice(-args.limit)
     const counts: Record<string, number> = {}
     for (const entry of filtered) {

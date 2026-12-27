@@ -248,6 +248,53 @@ describe('console tool', () => {
     expect(textOf(cleared)).toContain('Cleared 3')
   })
 
+  it('keeps filtered-out entries unread and treats an empty level list as no filter', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'error',
+      args: [{ type: 'string', value: 'boom one' }],
+      timestamp: 1_700_000_000_000,
+      executionContextId: 1,
+    })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'log',
+      args: [{ type: 'string', value: 'later' }],
+      timestamp: 1_700_000_000_100,
+      executionContextId: 1,
+    })
+    const onlyLog = await executeTool(
+      consoleTool,
+      { page: 1, levels: ['log'] },
+      { session: fake.session },
+    )
+    expect(textOf(onlyLog)).toContain('1 new entry')
+    expect(textOf(onlyLog)).toContain('later')
+    expect(textOf(onlyLog)).not.toContain('boom one')
+    const rest = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(rest)).toContain('1 new entry')
+    expect(textOf(rest)).toContain('boom one')
+    expect(textOf(rest)).not.toContain('later')
+
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'error',
+      args: [{ type: 'string', value: 'boom two' }],
+      timestamp: 1_700_000_000_200,
+      executionContextId: 1,
+    })
+    const emptyLevels = await executeTool(
+      consoleTool,
+      { page: 1, levels: [] },
+      { session: fake.session },
+    )
+    expect(textOf(emptyLevels)).toContain('1 new entry')
+    expect(textOf(emptyLevels)).toContain('boom two')
+  })
+
   it('bounds the ring buffer and counts drops', () => {
     const buffer = new RingBuffer<number>(3)
     for (let i = 0; i < 5; i++) buffer.push(i)
