@@ -483,6 +483,30 @@ function adaptDateInput(
  * A text box for a date: follow its layout hint ("DD/MM/YYYY") when it has
  * one, otherwise keep the date exactly as the document wrote it.
  */
+const DAY_FIRST_HINTS = [
+  'dd/mm/yyyy',
+  'dd.mm.yyyy',
+  'dd-mm-yyyy',
+  'dd/mm/yy',
+  'dd.mm.yy',
+  'dd-mm-yy',
+  'ddmmyyyy',
+  'dd-mmm-yyyy',
+  'dd mmm yyyy',
+]
+const MONTH_FIRST_HINTS = [
+  'mm/dd/yyyy',
+  'mm.dd.yyyy',
+  'mm-dd-yyyy',
+  'mm/dd/yy',
+  'mm.dd.yy',
+  'mm-dd-yy',
+  'mmddyyyy',
+  'mmm-dd-yyyy',
+  'mmm dd yyyy',
+]
+const YEAR_FIRST_HINTS = ['yyyy-mm-dd', 'yyyy/mm/dd', 'yyyy.mm.dd', 'yyyymmdd']
+
 function adaptDateText(
   value: string,
   field: FieldShape,
@@ -492,16 +516,39 @@ function adaptDateText(
   const hint = dateFormatHint(
     `${field.placeholder} ${field.label} ${field.pattern ?? ''}`,
   )
-  if (parsed && hint) {
-    return parsed.ambiguous
-      ? {
-          value: formatDate(parsed, hint),
-          confidence: 0.35,
-          note: ambiguousNote(value),
-        }
-      : { value: formatDate(parsed, hint), confidence: 1 }
+  const limit =
+    field.maxLength !== undefined && field.maxLength > 0
+      ? field.maxLength
+      : undefined
+  const fits = (candidate: string) =>
+    patternAccepts(field.pattern, candidate) &&
+    (limit === undefined || candidate.length <= limit)
+  if (!parsed) return { value, confidence: 0.75 }
+  if (!hint && fits(value)) return { value, confidence: 0.9 }
+  const ordered =
+    dateOrder === 'mdy'
+      ? [...MONTH_FIRST_HINTS, ...DAY_FIRST_HINTS, ...YEAR_FIRST_HINTS]
+      : [...DAY_FIRST_HINTS, ...MONTH_FIRST_HINTS, ...YEAR_FIRST_HINTS]
+  const formats = [...(hint ? [hint] : []), ...ordered]
+  const seen = new Set<string>()
+  for (const format of formats) {
+    if (seen.has(format)) continue
+    seen.add(format)
+    const candidate = formatDate(parsed, format)
+    if (!fits(candidate)) continue
+    if (parsed.ambiguous) {
+      return { value: candidate, confidence: 0.35, note: ambiguousNote(value) }
+    }
+    return { value: candidate, confidence: format === hint ? 1 : 0.9 }
   }
-  return { value, confidence: parsed ? 0.9 : 0.75 }
+  return {
+    value,
+    confidence: 0.4,
+    note:
+      limit !== undefined && value.length > limit
+        ? `longer than the field's maxlength (${limit})`
+        : `does not match the field's pattern ${field.pattern}`,
+  }
 }
 
 /** Free text under pattern/maxlength constraints; phones try re-punctuated variants. */
