@@ -34,6 +34,7 @@ import {
   extractMessageText,
   searchConversationMessages,
   tokenizeSearchQuery,
+  truncateText,
 } from './conversation-search'
 
 export type ConversationTargetType = 'browseros' | 'claude' | 'codex' | 'custom'
@@ -752,7 +753,7 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     if (isInternalNote(message)) {
       const request = (message.metadata as { request?: unknown }).request
       if (typeof request === 'string' && request.trim()) {
-        return request.trim().slice(0, MAX_SNIPPET_CHARS)
+        return truncateText(request.trim(), MAX_SNIPPET_CHARS)
       }
       continue
     }
@@ -763,7 +764,7 @@ function extractLastUserText(messages: UIMessage[]): string | undefined {
     const text = raw.endsWith(GOAL_CONTINUE_MESSAGE)
       ? raw.slice(0, -GOAL_CONTINUE_MESSAGE.length).trim()
       : raw
-    if (text) return text.slice(0, MAX_SNIPPET_CHARS)
+    if (text) return truncateText(text, MAX_SNIPPET_CHARS)
   }
   return undefined
 }

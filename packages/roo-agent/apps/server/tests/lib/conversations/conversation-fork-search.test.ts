@@ -863,6 +863,37 @@ describe('conversation search scoring', () => {
     }
   })
 
+  test('cuts titles and snippets without splitting an emoji', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      const longName = `${'a'.repeat(199)}🎉`
+      await store.save({
+        id: SOURCE_ID,
+        messages: [user('u1', longName)],
+        targetType: 'browseros',
+      })
+      const listed = (await store.list())[0]
+      expect(listed?.lastUserMessage).toBe('a'.repeat(199))
+      expect(listed?.lastUserMessage?.isWellFormed()).toBe(true)
+
+      const emojiMessage = `x${'🎉'.repeat(200)}needle${'🎉'.repeat(200)}`
+      await store.save({
+        id: OTHER_ID,
+        messages: [user('u2', emojiMessage)],
+        targetType: 'browseros',
+      })
+      const [hit] = await store.search('needle', 5)
+      expect(hit?.title?.isWellFormed()).toBe(true)
+      expect(hit?.snippet.isWellFormed()).toBe(true)
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
   test('cuts a snippet around the match with highlight ranges', () => {
     const filler = 'lorem ipsum dolor sit amet '.repeat(20)
     const [hit] = searchConversationMessages(
