@@ -99,7 +99,19 @@ describe('phone page document', () => {
       REMOTE_MOBILE_PAGE.indexOf('async function answerAsk(', start),
     )
     const { document } = parseHTML('<body><div id="asks"></div></body>')
-    const box = document.getElementById('asks') as unknown as HTMLElement
+    const rawBox = document.getElementById('asks') as unknown as HTMLElement
+    const box = {
+      querySelector: (selector: string) => rawBox.querySelector(selector),
+      querySelectorAll: (selector: string) => rawBox.querySelectorAll(selector),
+      classList: rawBox.classList,
+      get innerHTML() {
+        return rawBox.innerHTML
+      },
+      // Browsers drop one newline right after a <textarea> start tag.
+      set innerHTML(html: string) {
+        rawBox.innerHTML = html.replace(/(<textarea\b[^>]*>)\n/g, '$1')
+      },
+    } as unknown as HTMLElement
     const render = new Function(
       'box',
       `var asksKey = '', asksSeen = {}, asksDraft = {}, S = {current: 'c1'}, ICON = {ask: ''}, navigator = {};
@@ -119,6 +131,7 @@ describe('phone page document', () => {
     const typed = '12 Long Street, third floor'
     render([question('q1', 'First?'), question('q2', 'Second?')])
     const areas = box.querySelectorAll('textarea')
+    ;(areas[0] as unknown as HTMLTextAreaElement).value = 'draft for q1'
     const second = areas[1] as unknown as HTMLTextAreaElement
     second.value = typed
     // The first question is answered: only the second card is rebuilt.
@@ -127,6 +140,21 @@ describe('phone page document', () => {
     // A third question arrives while the answer is still half typed.
     render([question('q2', 'Second?'), question('q3', 'Third?')])
     expect(box.querySelectorAll('textarea')[0]?.value).toBe(typed)
+    // A leading newline is part of the draft, not HTML parser whitespace.
+    const leading = '\nfirst line\nsecond line'
+    ;(
+      box.querySelectorAll('textarea')[0] as unknown as HTMLTextAreaElement
+    ).value = leading
+    render([
+      question('q2', 'Second?'),
+      question('q3', 'Third?'),
+      question('q4', 'Fourth?'),
+    ])
+    expect(box.querySelectorAll('textarea')[0]?.value).toBe(leading)
+    // A draft for a question no longer open is forgotten.
+    render([question('q2', 'Second?')])
+    render([question('q1', 'First?'), question('q2', 'Second?')])
+    expect(box.querySelectorAll('textarea')[0]?.value).toBe('')
   })
 
   it('keeps the bearer token out of URLs', () => {
