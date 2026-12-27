@@ -1,14 +1,15 @@
-import { storage } from '@wxt-dev/storage'
 import type { ChatStatus, UIMessage } from 'ai'
 import { useCallback, useEffect, useRef } from 'react'
 import {
   getResponsePreview,
   normalizeExecutionSteps,
 } from '@/lib/execution-history/normalize'
-import { upsertConversationExecutionTask } from '@/lib/execution-history/storage'
+import {
+  readConversationExecutionHistory,
+  upsertConversationExecutionTask,
+} from '@/lib/execution-history/storage'
 import { taskChangeKey } from '@/lib/execution-history/task-change-key'
 import type {
-  ExecutionHistoryByConversation,
   ExecutionStepRecord,
   ExecutionTaskRecord,
   ExecutionTaskStatus,
@@ -67,25 +68,14 @@ function getFinishedStatus(
 const WRITE_THROTTLE_MS = 400
 
 /**
- * Storage key the tracker writes through `lib/execution-history/storage`.
- * Read here (never written) so the run timeline can show when each tool call
- * started and how long it took, which message parts do not record.
- */
-const EXECUTION_HISTORY_STORAGE_KEY = 'local:executionHistoryByConversation'
-
-/**
  * Every step the tracker recorded for a conversation, across its turns.
  * Empty for incognito chats, which the tracker never persists.
  */
 export async function readConversationExecutionSteps(
   conversationId: string,
 ): Promise<ExecutionStepRecord[]> {
-  const history = await storage.getItem<ExecutionHistoryByConversation>(
-    EXECUTION_HISTORY_STORAGE_KEY,
-  )
-  return (
-    history?.[conversationId]?.tasks.flatMap((task) => task.steps ?? []) ?? []
-  )
+  const history = await readConversationExecutionHistory(conversationId)
+  return history?.tasks.flatMap((task) => task.steps ?? []) ?? []
 }
 
 export function useExecutionHistoryTracker(options?: { enabled?: boolean }) {
@@ -135,7 +125,7 @@ export function useExecutionHistoryTracker(options?: { enabled?: boolean }) {
 
   // Coalesce storage writes newest-per-task and write at most one at a time. A
   // streamed turn produces a task update per token, and each write is a full
-  // read/modify/write of the whole history store, so during streaming they are
+  // read/modify/write of that chat's history, so during streaming they are
   // batched behind a short timer; terminal updates flush immediately (#1972).
   // Keying by task id means a queued terminal write is never dropped when the
   // next turn's task queues before it drains.
@@ -213,12 +203,11 @@ export function useExecutionHistoryTracker(options?: { enabled?: boolean }) {
       const activeTask = activeTaskRef.current
       if (!activeTask) return
 
-      const responseText = input.responseText?.trim() || activeTask.responseText
+      const responseText = input.responseText?.trim()
       const nextTask: ExecutionTaskRecord = {
         ...activeTask,
         completedAt: new Date().toISOString(),
         status: getFinishedStatus(input),
-        responseText,
         responsePreview: responseText
           ? getResponsePreview({
               parts: [{ type: 'text', text: responseText }],
