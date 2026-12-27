@@ -407,6 +407,19 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('lists an ARIA grid built on a real table only once', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid" aria-label="Orders"><table role="presentation">
+        <tr role="row"><td role="columnheader">Item</td><td role="columnheader">Total</td></tr>
+        <tr role="row"><td role="gridcell">Mug</td><td role="gridcell">5</td></tr>
+      </table></div></body></html>`,
+    )
+    expect(result.datasets).toHaveLength(1)
+    expect(result.datasets[0].name).toBe('Orders')
+    expect(result.datasets[0].rows).toEqual([['Mug', '5']])
+  })
+
   it('reads records from an item selector and field map', () => {
     const result = runExtract({
       mode: 'records',

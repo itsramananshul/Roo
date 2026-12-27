@@ -572,7 +572,14 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   const tables = (maxTables: number): ExtractPageResult => {
     const datasets: ExtractedDataset[] = []
-    const htmlTables = Array.from(document.querySelectorAll('table'))
+    const htmlTables = Array.from(document.querySelectorAll('table')).filter(
+      (table) => {
+        const grid = table.closest(
+          '[role="grid"],[role="table"],[role="treegrid"]',
+        )
+        return !grid || grid === table
+      },
+    )
     htmlTables.forEach((table, index) => {
       const dataset = extractHtmlTable(table, index)
       if (dataset) datasets.push(dataset)
