@@ -1,0 +1,199 @@
+/**
+ * @license
+ * Copyright 2026 Roo contributors
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * The phone page's targets, pairing, questions and choices, run against its
+ * real scripts in a DOM without a browser.
+ */
+
+import { describe, expect, it } from 'bun:test'
+import { parseHTML } from 'linkedom'
+import { REMOTE_MOBILE_PAGE } from '../../../src/api/remote/mobile-page'
+
+const CHAT = '4a815af8-7555-4d65-b789-3be98f567a2d'
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+function message(
+  id: string,
+  role: 'user' | 'assistant',
+  text: string,
+  metadata?: unknown,
+) {
+  return {
+    id,
+    role,
+    parts: [{ type: 'text', text }],
+    ...(metadata !== undefined && { metadata }),
+  }
+}
+
+async function openPhone(
+  options: {
+    chat?: 'saved' | 'new'
+    search?: string
+    token?: string | null
+    blockTargets?: boolean
+  } = {},
+) {
+  const server = {
+    messages: [message('u1', 'user', 'hi'), message('a1', 'assistant', 'yes?')],
+    runId: undefined as string | undefined,
+    stream: '' as string | ReadableStream<Uint8Array>,
+    agents: [
+      { id: 'agent-1', name: 'Agent One', type: 'claude', modelId: 'm-one' },
+    ],
+    providers: [{ id: 'p1', kind: 'llm', name: 'Roo Model', modelId: 'r-one' }],
+    models: [
+      { id: 'm-one', name: 'M One' },
+      { id: 'm-two', name: 'M Two' },
+    ],
+    blockTargets: options.blockTargets ?? false,
+    asks: [] as Array<Record<string, unknown>>,
+    sent: [] as Array<Record<string, unknown>>,
+  }
+  const conversation = () => ({
+    id: CHAT,
+    targetType: 'claude',
+    agentId: 'agent-1',
+    modelId: 'm-one',
+    lastUserMessage: 'hi',
+    lastMessagedAt: 1,
+    messages: server.messages,
+  })
+  const fetch = async (url: string, init: RequestInit = {}) => {
+    const path = url.replace('/remote/api', '')
+    if (init.method === 'POST') {
+      if (path === '/chat') {
+        server.sent.push(JSON.parse(String(init.body)))
+        return new Response(server.stream as BodyInit)
+      }
+      if (path === '/pair') {
+        return Response.json({ token: 'new-token' })
+      }
+      if (path.includes('/answer')) return Response.json({ ok: true })
+      return Response.json({})
+    }
+    if (path === '/agents') {
+      if (server.blockTargets) throw new TypeError('Failed to fetch')
+      return Response.json({ agents: server.agents })
+    }
+    if (path === '/providers') {
+      if (server.blockTargets) throw new TypeError('Failed to fetch')
+      return Response.json({ providers: server.providers })
+    }
+    if (path.startsWith('/agents/') && path.endsWith('/models')) {
+      return Response.json({ models: server.models })
+    }
+    if (path === '/ask-user/pending') {
+      return Response.json({ requests: server.asks })
+    }
+    if (path === '/conversations') {
+      return Response.json({ conversations: [conversation()] })
+    }
+    if (path === `/conversations/${CHAT}`) {
+      return Response.json({ conversation: conversation() })
+    }
+    if (path === `/chat/${CHAT}/state`) {
+      return Response.json({
+        status: server.runId ? 'running' : 'idle',
+        runId: server.runId,
+        messages: server.messages,
+      })
+    }
+    if (path.startsWith(`/chat/${CHAT}/stream`)) {
+      server.runId = undefined
+      return new Response(server.stream as BodyInit)
+    }
+    if (path === '/chat/runs') {
+      return Response.json({ conversationIds: server.runId ? [CHAT] : [] })
+    }
+    if (path.endsWith('/access-mode')) {
+      return Response.json({ accessMode: 'full' })
+    }
+    return Response.json({})
+  }
+
+  const { window, document } = parseHTML(REMOTE_MOBILE_PAGE)
+  const stored = new Map<string, string>()
+  if (options.token !== null) {
+    stored.set('bos.remote.token', options.token ?? 'fake-token')
+  }
+  const ticks: Array<() => void> = []
+  const globals: Record<string, unknown> = {
+    window,
+    document,
+    fetch,
+    localStorage: {
+      getItem: (key: string) => stored.get(key) ?? null,
+      setItem: (key: string, value: string) => stored.set(key, value),
+      removeItem: (key: string) => stored.delete(key),
+    },
+    location: { search: options.search ?? '', pathname: '/remote' },
+    history: { replaceState: () => {} },
+    navigator: {},
+    getComputedStyle: () => ({}),
+    requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+    setInterval: (run: () => void) => ticks.push(run),
+  }
+  Object.assign(window, { matchMedia: () => ({ matches: false }) })
+  const scripts = [...document.querySelectorAll('script')]
+    .map((script) => script.textContent)
+    .join('\n;')
+  new Function(...Object.keys(globals), scripts)(...Object.values(globals))
+  await settle()
+  const click = async (selector: string) => {
+    const element = document.querySelector(selector)
+    if (!element) throw new Error(`No ${selector}`)
+    element.dispatchEvent(new window.Event('click', { bubbles: true }))
+    await settle()
+  }
+  if ((options.chat ?? 'saved') === 'saved') {
+    await click(`[data-conv="${CHAT}"]`)
+  }
+  const input = document.getElementById('input') as HTMLTextAreaElement
+  const text = (id: string) => document.getElementById(id)?.textContent ?? ''
+  return {
+    server,
+    stored,
+    document,
+    input,
+    click,
+    thread: () => text('messages'),
+    error: () => text('chatErr'),
+    targets: () => text('targetList'),
+    header: () => text('chatSub'),
+    tick: async () => {
+      for (const run of ticks) run()
+      await settle()
+    },
+    send: async (value: string) => {
+      input.value = value
+      document
+        .getElementById('composer')
+        ?.dispatchEvent(new window.Event('submit', { cancelable: true }))
+      await settle()
+    },
+  }
+}
+
+describe('the phone target list', () => {
+  it('loads agents and models again after a failed start and when the picker opens', async () => {
+    const phone = await openPhone({ chat: 'new', blockTargets: true })
+    expect(phone.targets()).not.toContain('Agent One')
+
+    phone.server.blockTargets = false
+    await phone.send('hello')
+    expect(phone.server.sent).toHaveLength(1)
+
+    phone.server.agents.push({
+      id: 'agent-2',
+      name: 'Agent Two',
+      type: 'codex',
+      modelId: 'm-two',
+    })
+    await phone.tick()
+    await phone.click('#titleBtn')
+    expect(phone.targets()).toContain('Agent Two')
+  })
+})
