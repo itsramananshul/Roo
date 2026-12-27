@@ -143,3 +143,24 @@ it('keeps the message in the box, once, while the server hangs', async () => {
   await page.run(() => answer())
   expect(path).toStartWith('/home/chat?q=my+important+long+task')
 })
+
+it('sends a suggestion once when it is clicked twice quickly', async () => {
+  let answer = () => {}
+  let saves = 0
+  saveDefault = () => {
+    saves += 1
+    return new Promise((resolve) => {
+      answer = resolve
+    })
+  }
+  const suggestion = [...document.querySelectorAll('button')].find(
+    (each) => each.textContent === 'Compare these 3 laptops',
+  )
+  await page.run(() => {
+    suggestion?.dispatchEvent(new window.Event('click', { bubbles: true }))
+    suggestion?.dispatchEvent(new window.Event('click', { bubbles: true }))
+  })
+  expect(saves).toBe(1)
+  await page.run(() => answer())
+  expect(path).toStartWith('/home/chat?q=Compare')
+})
