@@ -31,6 +31,9 @@ describe('conversation goals', () => {
         goal,
       }).success,
     ).toBe(true)
+    expect(
+      GoalRequestSchema.safeParse({ goal: 'x'.repeat(100_001) }).success,
+    ).toBe(false)
   })
 
   it('becomes active when set and is no longer active once finished', () => {
