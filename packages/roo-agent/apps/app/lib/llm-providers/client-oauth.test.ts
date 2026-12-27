@@ -59,8 +59,8 @@ describe('startTokenPolling', () => {
     async (_, answer, expected) => {
       spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(answer))
       const { calls } = firstPoll()
-      const onToken = mock(() => {})
-      const onError = mock(() => {})
+      const onToken = mock((_token: unknown) => {})
+      const onError = mock((_message: string) => {})
       startTokenPolling(auth, device, 'verifier', onToken, onError)
       expect(calls).toHaveLength(1)
 
@@ -78,7 +78,7 @@ describe('startTokenPolling', () => {
     let now = realNow
     spyOn(Date, 'now').mockImplementation(() => now)
     const { calls } = firstPoll()
-    const onError = mock(() => {})
+    const onError = mock((_message: string) => {})
     startTokenPolling(
       auth,
       { ...device, expires_in: 30 },
@@ -100,7 +100,7 @@ describe('startTokenPolling', () => {
       Response.json({ error: 'authorization_pending' }),
     )
     const { calls } = firstPoll()
-    const onError = mock(() => {})
+    const onError = mock((_message: string) => {})
     startTokenPolling(auth, device, 'verifier', () => {}, onError)
 
     await calls[0]()
