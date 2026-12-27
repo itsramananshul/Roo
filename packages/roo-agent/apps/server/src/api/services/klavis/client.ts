@@ -66,7 +66,7 @@ export class KlavisClient {
         )
       }
 
-      return response.json()
+      return await response.json()
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') {
         throw new Error(
