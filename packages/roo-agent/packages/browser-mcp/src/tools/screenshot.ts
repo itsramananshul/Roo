@@ -47,7 +47,7 @@ function screenshotQuality(format: ScreenshotFormat, quality?: number) {
  * answers from the compositor. Past this probe the capture goes ahead without
  * a clip (the current viewport, unscaled) instead of waiting on the page.
  */
-export const screenshotTiming = { layoutProbeMs: 3_000 }
+export const screenshotTiming = { layoutProbeMs: 1_000 }
 
 /** Layout metrics, or undefined when the page does not answer in time. */
 async function layoutMetricsWithin(
