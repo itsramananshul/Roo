@@ -46,7 +46,7 @@ const MAX_TITLE_CHARS = 120
 
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
-  const tokens = query.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
+  const tokens = query.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
   const meaningful =
     tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
   return [...new Set(meaningful)].slice(0, MAX_TERMS)
@@ -87,7 +87,8 @@ export function searchConversationMessages(
     (term) => new RegExp(escapeRegExp(term), 'giu'),
   )
   const wordStartPatterns = terms.map(
-    (term) => new RegExp(`(?<![\\p{L}\\p{N}])${escapeRegExp(term)}`, 'giu'),
+    (term) =>
+      new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escapeRegExp(term)}`, 'giu'),
   )
 
   const hits: ConversationSearchHit[] = []
