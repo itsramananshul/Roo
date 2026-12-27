@@ -436,6 +436,40 @@ describe('extractInPage', () => {
     expect(result.datasets[0].rows).toEqual([['Milk', '3']])
   })
 
+  it('keeps a details table inside a grid row', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid" aria-label="Orders"><table role="presentation">
+        <tr role="row"><td role="columnheader">Order</td></tr>
+        <tr role="row"><td role="gridcell">A1</td></tr>
+        <tr role="row"><td role="gridcell"><table>
+          <tr><th>Item</th><th>Qty</th></tr>
+          <tr><td>Pen</td><td>2</td></tr>
+        </table></td></tr>
+      </table></div></body></html>`,
+    )
+    expect(result.datasets.map(({ source }) => source)).toEqual([
+      '<table> #1',
+      '[role=grid] #1',
+    ])
+    expect(result.datasets[0].header).toEqual(['Item', 'Qty'])
+    expect(result.datasets[0].rows).toEqual([['Pen', '2']])
+  })
+
+  it('keeps a table inside a grid whose rows the grid does not have', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid" aria-label="Prices">
+        <div role="row"><div role="gridcell">Pinned</div></div>
+        <table><tr role="row"><td role="gridcell">Milk</td></tr><tr><td>Bread</td></tr></table>
+      </div></body></html>`,
+    )
+    expect(result.datasets.map(({ rows }) => rows)).toEqual([
+      [['Milk'], ['Bread']],
+      [['Pinned'], ['Milk']],
+    ])
+  })
+
   it('follows a checked box the user unchecked and a select they changed', () => {
     const { document, window } = parseHTML(
       '<html><body><table><tr><td><input type="checkbox" checked></td><td><select><option selected>Default</option><option>Chosen</option></select></td></tr></table></body></html>',
