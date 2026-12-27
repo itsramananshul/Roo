@@ -33,8 +33,11 @@ time (`bun test <file>`) rather than a whole suite.
 
 The `browser` and `integration` server groups, and `bun run test:main`, start a
 real browser. They read the executable from `ROO_BINARY` (`BROWSEROS_BINARY`
-still works for one release) and otherwise use the browser inside
-`/Applications/Roo.app` (`PATHS.DEFAULT_BROWSER_BINARY`).
+still works for one release). Without `ROO_BINARY` those tests are skipped with
+one line; they never fall back to the installed Roo. A `ROO_BINARY` path inside
+an installed Roo (`/Applications/Roo.app`, `C:\Program Files\Roo` or
+`%LOCALAPPDATA%\Programs\Roo`) is refused unless `ROO_TEST_ALLOW_INSTALLED_BROWSER=1`
+is set.
 
 ## Builds
 

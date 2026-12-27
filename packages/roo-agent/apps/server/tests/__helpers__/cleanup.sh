@@ -13,6 +13,12 @@ SERVER_PORT=${SERVER_PORT:-9105}
 EXTENSION_PORT=${EXTENSION_PORT:-9305}
 
 for port in $CDP_PORT $SERVER_PORT $EXTENSION_PORT; do
+  case "$port" in
+    9216|9311)
+      echo "  Skipping installed Roo port $port"
+      continue
+      ;;
+  esac
   pid=$(lsof -ti :$port 2>/dev/null || true)
   if [ -n "$pid" ]; then
     echo "  Killing process on port $port (PID: $pid)"

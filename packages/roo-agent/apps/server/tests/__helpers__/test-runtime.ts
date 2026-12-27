@@ -2,12 +2,14 @@ import { mkdtempSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { PATHS } from '@roo/shared/constants/paths'
 import { TEST_PORTS } from '@roo/shared/constants/ports'
 import { readEnv } from '@roo/shared/env/roo-env'
+import {
+  assertSafeTestPort,
+  INSTALLED_ROO_PORTS,
+  requireTestBrowserBinary,
+} from './test-safety'
 
-const DEFAULT_BINARY_PATH =
-  readEnv('ROO_BINARY') ?? PATHS.DEFAULT_BROWSER_BINARY
 const PORT_SCAN_RANGE = 100
 
 export interface RuntimePorts {
@@ -66,7 +68,7 @@ async function findAvailablePort(
   reserved: Set<number>,
 ): Promise<number> {
   for (let port = startPort; port < startPort + PORT_SCAN_RANGE; port++) {
-    if (reserved.has(port)) {
+    if (reserved.has(port) || INSTALLED_ROO_PORTS.has(port)) {
       continue
     }
     if (await isPortAvailable(port)) {
@@ -86,15 +88,21 @@ function resolveFixedPort(
 ): number | undefined {
   const testPort = parsePort(process.env[testEnvName], testEnvName)
   if (testPort !== undefined) {
+    assertSafeTestPort(testPort, testEnvName)
     return testPort
   }
   if (readEnv('ROO_TEST_USE_ENV_PORTS') === 'true') {
-    return parsePort(process.env[baseEnvName], baseEnvName)
+    const basePort = parsePort(process.env[baseEnvName], baseEnvName)
+    if (basePort !== undefined) assertSafeTestPort(basePort, baseEnvName)
+    return basePort
   }
   return undefined
 }
 
 function assertUniquePorts(ports: RuntimePorts): void {
+  assertSafeTestPort(ports.cdp, 'CDP port')
+  assertSafeTestPort(ports.server, 'server port')
+  assertSafeTestPort(ports.extension, 'extension port')
   const values = new Set([ports.cdp, ports.server, ports.extension])
   if (values.size !== 3) {
     throw new Error(
@@ -141,6 +149,7 @@ export async function resolveRuntimePorts(): Promise<{
 
 /** Resolves test environment settings into an explicit browser launch plan. */
 export async function createTestRuntimePlan(): Promise<TestRuntimePlan> {
+  const binaryPath = requireTestBrowserBinary()
   const resolvedPorts = await resolveRuntimePorts()
   const userDataDir = mkdtempSync(join(tmpdir(), 'roo-test-'))
   const headless = readEnv('ROO_TEST_HEADLESS') !== 'false'
@@ -149,7 +158,7 @@ export async function createTestRuntimePlan(): Promise<TestRuntimePlan> {
   return {
     ports: resolvedPorts.ports,
     userDataDir,
-    binaryPath: DEFAULT_BINARY_PATH,
+    binaryPath,
     headless,
     extraArgs,
     usesFixedPorts: resolvedPorts.usesFixedPorts,
