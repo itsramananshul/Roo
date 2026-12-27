@@ -281,3 +281,32 @@ describe('invoice details in column headings', () => {
     expect(invoice.dueDate?.iso).toBe('2026-12-03')
   })
 })
+
+describe('tax lines and tax numbers', () => {
+  it('does not read the invoice number after TAX INVOICE as tax', () => {
+    const invoice = parseInvoiceText(
+      ['TAX INVOICE', 'Invoice Number: 88', 'Total\t$500.00'].join('\n'),
+    )
+    expect(invoice.total).toBe(500)
+    expect(invoice.tax).toBeUndefined()
+    expect(invoice.taxRate).toBeUndefined()
+  })
+
+  it('ignores a company VAT number in the footer', () => {
+    const invoice = parseInvoiceText(
+      ['VAT 20%\t£20.00', 'Total\t£120.00', 'Company VAT: 123 4567 89'].join(
+        '\n',
+      ),
+    )
+    expect(invoice.tax).toBe(20)
+    expect(invoice.taxRate).toBe(20)
+  })
+
+  it('ignores a federal tax number in the footer', () => {
+    const invoice = parseInvoiceText(
+      ['Tax\t$80.00', 'Total\t$180.00', 'Federal Tax: 12-3456789'].join('\n'),
+    )
+    expect(invoice.tax).toBe(80)
+    expect(invoice.taxRate).toBeUndefined()
+  })
+})
