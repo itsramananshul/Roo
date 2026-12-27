@@ -89,6 +89,31 @@ describe('an old chat reopened in the side panel', () => {
     await panel.unmount()
   })
 
+  it('ignores a provider model left on a row moved to a coding agent', async () => {
+    savedConversation(
+      {
+        id,
+        targetType: 'claude',
+        agentId: CLAUDE.id,
+        providerId: OPENAI.id,
+        modelId: 'gpt-5.5',
+      },
+      'plan my trip',
+      'Plan',
+    )
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().selectedProvider?.id).toBe(CLAUDE.id)
+    expect(panel.session().acpModelId).toBeUndefined()
+    await panel.run((s) => s.sendMessage({ text: 'and the hotel?' }))
+    expect(server.turns[0]?.target).toEqual({
+      type: 'claude',
+      agentId: CLAUDE.id,
+    })
+    expect(server.turns[0]?.modelId).toBeUndefined()
+    await panel.unmount()
+  })
+
   it('continues on its provider while a CLI agent is selected', async () => {
     connected.defaultId = CLAUDE.id
     savedConversation(

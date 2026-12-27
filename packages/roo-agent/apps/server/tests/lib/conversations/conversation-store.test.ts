@@ -113,6 +113,81 @@ describe('DbConversationStore', () => {
     })
   })
 
+  test('keeps a pin only while the same owner continues the chat', async () => {
+    const store = createStore()
+    const browseros = {
+      id: CONVERSATION_ID,
+      targetType: 'browseros' as const,
+      messages: [userMessage('u1', 'plan')],
+    }
+    await store.save({
+      ...browseros,
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+    })
+
+    // A later turn on the same provider keeps the pin it did not name.
+    const kept = await store.save({
+      ...browseros,
+      messages: [userMessage('u2', 'go on')],
+    })
+    expect(kept.providerId).toBe('openai-1')
+    expect(kept.modelId).toBe('gpt-5.5')
+
+    // Moving to a coding agent drops the old provider and its model.
+    const moved = await store.save({
+      id: CONVERSATION_ID,
+      targetType: 'claude',
+      agentId: 'claude-1',
+      messages: [userMessage('u3', 'and now?')],
+    })
+    expect(moved.targetType).toBe('claude')
+    expect(moved.agentId).toBe('claude-1')
+    expect(moved.providerId).toBeUndefined()
+    expect(moved.modelId).toBeUndefined()
+    const listed = (await store.list()).find(
+      (row) => row.id === CONVERSATION_ID,
+    )
+    expect(listed?.providerId).toBeUndefined()
+    expect(listed?.modelId).toBeUndefined()
+
+    // An agent's own pinned model stays while the same agent continues.
+    const agentPin = await store.save({
+      id: CONVERSATION_ID,
+      targetType: 'claude',
+      agentId: 'claude-1',
+      modelId: 'claude-opus',
+      messages: [userMessage('u4', 'back')],
+    })
+    expect(agentPin.modelId).toBe('claude-opus')
+    const sameAgent = await store.save({
+      id: CONVERSATION_ID,
+      targetType: 'claude',
+      agentId: 'claude-1',
+      messages: [userMessage('u5', 'again')],
+    })
+    expect(sameAgent.modelId).toBe('claude-opus')
+
+    // A row already stored with the old provider pin is cleaned on its next
+    // save by the same agent.
+    await store.save({
+      id: CONVERSATION_ID,
+      targetType: 'claude',
+      agentId: 'claude-1',
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+      messages: [userMessage('u6', 'legacy')],
+    })
+    const cleaned = await store.save({
+      id: CONVERSATION_ID,
+      targetType: 'claude',
+      agentId: 'claude-1',
+      messages: [userMessage('u7', 'cleaned')],
+    })
+    expect(cleaned.providerId).toBeUndefined()
+    expect(cleaned.modelId).toBeUndefined()
+  })
+
   test('list returns summaries without the message blob, newest first', async () => {
     const store = createStore()
     await store.save({

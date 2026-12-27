@@ -482,6 +482,15 @@ export class DbConversationStore implements ConversationStore {
     const stored = this.read(input.id)
     if (stored) this.keepDamagedText(stored)
     const existing = stored?.row
+    const sameOwner =
+      existing !== undefined &&
+      historyOwner(existing.targetType, existing.agentId ?? undefined) ===
+        historyOwner(input.targetType, input.agentId)
+    // A row moved before the owner rule kept its old provider pin; an agent
+    // chat must not carry the provider's id or model either.
+    const legacyProviderPin =
+      input.targetType !== 'browseros' && existing?.providerId != null
+    const keepPin = sameOwner && !legacyProviderPin
     const messages = existing
       ? withUnnamedMessages(existing, input)
       : input.messages
@@ -493,11 +502,16 @@ export class DbConversationStore implements ConversationStore {
       targetType: input.targetType,
       agentId: input.agentId ?? null,
       // A turn carries the target it ran on, but not necessarily a pin; keep
-      // the stored pin when the caller did not name one.
-      providerId: input.providerId ?? existing?.providerId ?? null,
-      modelId: input.modelId ?? existing?.modelId ?? null,
+      // the stored pin only while the same owner continues the chat.
+      providerId:
+        input.providerId ?? (keepPin ? (existing?.providerId ?? null) : null),
+      modelId: input.modelId ?? (keepPin ? (existing?.modelId ?? null) : null),
       pinnedAt:
-        input.providerId || input.modelId ? now : (existing?.pinnedAt ?? null),
+        input.providerId || input.modelId
+          ? now
+          : keepPin
+            ? (existing?.pinnedAt ?? null)
+            : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.

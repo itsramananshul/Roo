@@ -155,6 +155,7 @@ export interface SentTurn {
   conversationId: string
   message: string
   target: { type: string; agentId?: string; providerId?: string }
+  modelId?: string
   persist?: boolean
   retry?: boolean
   messageId?: string
@@ -440,6 +441,7 @@ export function savedConversation(
     targetType: string
     agentId?: string
     providerId?: string
+    modelId?: string
   },
   ...texts: string[]
 ) {

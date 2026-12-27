@@ -66,17 +66,22 @@ export const conversationPinnedLabel = (
   conversation: { agentId?: string; providerId?: string; modelId?: string },
   targets: SidepanelChatTarget[],
 ): string | undefined => {
-  const target = conversation.providerId
+  const target = conversation.agentId
     ? targets.find(
-        (entry) => entry.kind === 'llm' && entry.id === conversation.providerId,
+        (entry) => entry.kind === 'acp' && entry.id === conversation.agentId,
       )
-    : conversation.agentId
+    : conversation.providerId
       ? targets.find(
-          (entry) => entry.kind === 'acp' && entry.id === conversation.agentId,
+          (entry) =>
+            entry.kind === 'llm' && entry.id === conversation.providerId,
         )
       : undefined
   if (!target) return undefined
-  return conversation.modelId
-    ? `${target.name} · ${conversation.modelId}`
-    : target.name
+  // An older row moved from a model provider to an agent kept the provider's
+  // id and model; neither belongs to the agent.
+  const modelId =
+    target.kind === 'acp' && conversation.providerId
+      ? undefined
+      : conversation.modelId
+  return modelId ? `${target.name} · ${modelId}` : target.name
 }
