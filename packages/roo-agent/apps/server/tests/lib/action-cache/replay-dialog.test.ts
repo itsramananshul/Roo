@@ -157,4 +157,17 @@ describe('a replay step that opens a dialog', () => {
     expect(text).toContain('resumeFrom=1')
     expect(done).toEqual([])
   })
+
+  it('does not count a recipe replay stopped by the user as a failure', async () => {
+    const list = await replayPage({ refresh: 'Refresh' }, ['refresh'], () => {})
+    const controller = new AbortController()
+    const running = list
+      .replay({ recipe: 'r1' }, { signal: controller.signal })
+      .catch((error) => error)
+    await Bun.sleep(30)
+    controller.abort()
+    await running
+    await Bun.sleep(300)
+    expect(list.outcomes).toEqual([])
+  })
 })

@@ -381,9 +381,12 @@ async function replayRecipe(
     }
   }
   const heldBack = outcome.completed && submitAt !== -1
-  await deps.recipes
-    .recordOutcome(recipe.id, recipeOutcome(outcome, heldBack))
-    .catch(() => undefined)
+  // The user stopping the replay says nothing about whether the recipe fits.
+  if (!ctx.signal?.aborted) {
+    await deps.recipes
+      .recordOutcome(recipe.id, recipeOutcome(outcome, heldBack))
+      .catch(() => undefined)
+  }
   const stopAt = heldBack ? submitAt : -1
   return recipeResult(recipe, scope, actions, outcome, stopAt, notices)
 }
