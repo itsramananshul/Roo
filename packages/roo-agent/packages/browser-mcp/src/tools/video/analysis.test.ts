@@ -337,6 +337,41 @@ describe('search', () => {
     ])
   })
 
+  it('finds phrases that run over two caption lines', () => {
+    const lines = [
+      { start: 1, end: 3, text: 'today we talk about machine' },
+      { start: 3, end: 5, text: 'learning and its limits' },
+    ]
+    expect(searchSpeech(lines, ['machine learning'])).toEqual([
+      {
+        phrase: 'machine learning',
+        time: 1,
+        end: 5,
+        context: 'today we talk about machine learning and its limits',
+        approximate: true,
+      },
+    ])
+    expect(searchSpeech(lines, ['talk about'])).toEqual([
+      {
+        phrase: 'talk about',
+        time: 1,
+        end: 3,
+        context: 'today we talk about machine',
+        approximate: true,
+      },
+    ])
+    expect(searchSpeech(lines, ['machone learning'])).toEqual([
+      {
+        phrase: 'machone learning',
+        time: 1,
+        end: 5,
+        context: 'today we talk about machine learning and its limits',
+        approximate: true,
+        heard: 'machine learning',
+      },
+    ])
+  })
+
   it('finds what is shown on every appearance', () => {
     const slide: Slide = {
       number: 2,
