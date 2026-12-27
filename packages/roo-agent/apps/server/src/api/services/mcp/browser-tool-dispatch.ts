@@ -473,10 +473,27 @@ function trackBrowserSessionPages(
     },
   })
 
+  // A new window the run creates comes with a tab the user lands on; it is
+  // the run's tab like any page it opened, so its panel and glow can follow.
+  const trackedWindows = new Proxy(session.windows, {
+    get(target, property) {
+      const value = Reflect.get(target, property, target)
+      if (property !== 'create' || typeof value !== 'function')
+        return typeof value === 'function' ? value.bind(target) : value
+      return async (...args: unknown[]) => {
+        const window = await Reflect.apply(value, target, args)
+        const tabId = (window as { activeTabId?: unknown })?.activeTabId
+        if (typeof tabId === 'number') run.associateTabs([tabId])
+        return window
+      }
+    },
+  })
+
   let trackedConnection: object | undefined
   return new Proxy(session, {
     get(target, property) {
       if (property === 'pages') return trackedPages
+      if (property === 'windows') return trackedWindows
       const value = Reflect.get(target, property, target)
       // The private connection is what `run` scripts reach for raw CDP. Not
       // `protocol`: tools key per-browser state (tab ownership, kept-live

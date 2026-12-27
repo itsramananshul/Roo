@@ -334,6 +334,8 @@ export class ConversationRunNotFoundError extends Error {
 export class ConversationRuns {
   private readonly runs = new Map<string, ConversationRunRecord>()
   private readonly panelByTab = new Map<number, ConversationRunRecord>()
+  /** Active tab bindings created by a run, keyed by tab, stable across turns. */
+  private readonly autoOpenByTab = new Map<number, string>()
   private readonly panelSubscribers = new Set<PanelAssignmentsSubscriber>()
   private readonly runEndedListeners: RunEndedListener[] = []
   private scheduleRevision = 0
@@ -866,6 +868,7 @@ export class ConversationRuns {
     for (const [tabId, owner] of this.panelByTab) {
       if (owner !== record) continue
       this.panelByTab.delete(tabId)
+      this.autoOpenByTab.delete(tabId)
       panelsChanged = true
     }
     if (panelsChanged) this.publishPanelAssignments()
@@ -965,7 +968,14 @@ export class ConversationRuns {
     for (const [tabId, owner] of this.panelByTab) {
       if (owner.conversationId === record.conversationId) tabIds.add(tabId)
     }
-    for (const tabId of tabIds) this.panelByTab.set(tabId, record)
+    for (const tabId of tabIds) {
+      if (
+        this.panelByTab.get(tabId)?.conversationId !== record.conversationId
+      ) {
+        this.autoOpenByTab.delete(tabId)
+      }
+      this.panelByTab.set(tabId, record)
+    }
     // Published even without tabs: views showing this conversation learn
     // from `runningConversations` that a run started (from the phone, say).
     this.publishPanelAssignments()
@@ -989,9 +999,8 @@ export class ConversationRuns {
     for (const tabId of tabIds) {
       if (!Number.isInteger(tabId) || tabId < 0) continue
       if (this.panelByTab.get(tabId) === record) continue
-      // Routing only. The panel is opened on demand, so a tab the agent visits
-      // gains the run's state but never has its own panel forced open.
       this.panelByTab.set(tabId, record)
+      this.autoOpenByTab.set(tabId, crypto.randomUUID())
       changed = true
     }
     if (changed) this.publishPanelAssignments()
@@ -1038,11 +1047,13 @@ export class ConversationRuns {
    * in that tab, and its glow and favicon dot must stay until it is done.
    */
   releasePanelTab(tabId: number): void {
+    this.autoOpenByTab.delete(tabId)
     if (this.panelByTab.delete(tabId)) this.publishPanelAssignments()
   }
 
   /** The tab closed: drop its routing and any run's work in it. */
   removePanelTab(tabId: number): void {
+    this.autoOpenByTab.delete(tabId)
     let changed = this.panelByTab.delete(tabId)
     for (const record of this.runs.values()) {
       if (record.workingTabIds.delete(tabId)) changed = true
@@ -1058,6 +1069,11 @@ export class ConversationRuns {
     if (record) {
       this.panelByTab.delete(fromTabId)
       this.panelByTab.set(toTabId, record)
+      const autoOpenId = this.autoOpenByTab.get(fromTabId)
+      if (autoOpenId) {
+        this.autoOpenByTab.delete(fromTabId)
+        this.autoOpenByTab.set(toTabId, autoOpenId)
+      }
       changed = true
     }
     for (const run of this.runs.values()) {
@@ -1097,6 +1113,9 @@ export class ConversationRuns {
           conversationId: record.conversationId,
           runId: record.runId,
           status: record.status,
+          ...(this.autoOpenByTab.has(tabId) && {
+            autoOpenId: this.autoOpenByTab.get(tabId),
+          }),
         }))
         .sort((a, b) => a.tabId - b.tabId),
       // Omitted when empty so an idle payload keeps its original shape.
@@ -1305,6 +1324,7 @@ export class ConversationRuns {
     for (const [tabId, owner] of this.panelByTab) {
       if (owner !== record) continue
       this.panelByTab.delete(tabId)
+      this.autoOpenByTab.delete(tabId)
       changed = true
     }
     if (changed) this.publishPanelAssignments()

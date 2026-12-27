@@ -9,6 +9,8 @@ import type { GlowMessage } from '@/entrypoints/glow.content/GlowMessage'
 import type { ThisWorker } from '../schedules/thisWorker'
 import type {
   ConversationGlowTabs,
+  ConversationPanelLocalState,
+  ConversationPanelSelections,
   ConversationPanelViews,
 } from './conversationPanelStorage'
 import { stallGuard, watchActivity } from './streamKeepalive'
@@ -26,8 +28,23 @@ export interface ConversationPanelBrokerDeps {
    */
   identify?(): Promise<ThisWorker>
   fetch(input: string, init: RequestInit): Promise<Response>
-  getTab(tabId: number): Promise<{ id?: number; windowId: number }>
+  getTab(
+    tabId: number,
+  ): Promise<{ id?: number; windowId: number; url?: string }>
   openPanel(target: { tabId: number; windowId: number }): Promise<void>
+  /** All open tabs, for following a chat into the tab the user is shown. */
+  listTabs?(): Promise<PanelTabInfo[]>
+  /** Whether the tab's own side panel is open right now. */
+  isPanelOpen?(tabId: number): Promise<boolean>
+  /** The conversation each tab's panel last showed. */
+  readSelections?(): Promise<ConversationPanelSelections>
+  /** Local close/open/worked bookkeeping, kept across worker restarts. */
+  readLocalState?(): Promise<ConversationPanelLocalState>
+  writeLocalState?(state: ConversationPanelLocalState): Promise<void>
+  /** Asks a newly opened panel to show this conversation. */
+  requestConversation?(tabId: number, conversationId: string): Promise<void>
+  /** The window in focus, so background windows are not opened. */
+  getFocusedWindowId?(): Promise<number | undefined>
   readViews(): Promise<ConversationPanelViews>
   writeViews(views: ConversationPanelViews): Promise<void>
   /** Persisted glow state; without it the glow table lives in memory only. */
@@ -67,6 +84,14 @@ export interface ConversationPanelBrokerDeps {
 const MAX_RECENTLY_UNLIT = 100
 const DEFAULT_STREAM_STALL_MS = 20_000
 
+export interface PanelTabInfo {
+  id?: number
+  windowId: number
+  url?: string
+  active?: boolean
+  discarded?: boolean
+}
+
 export class ConversationPanelBroker {
   private views: ConversationPanelViews = {}
   /**
@@ -90,6 +115,9 @@ export class ConversationPanelBroker {
   private stopped = true
   private reconciliation: Promise<void> = Promise.resolve()
   private readonly closedTabs = new Set<number>()
+  private localState: ConversationPanelLocalState = emptyLocalState()
+  private selections: ConversationPanelSelections = {}
+  private lastTabRemoval: { at: number; windowId?: number } | undefined
 
   constructor(private readonly deps: ConversationPanelBrokerDeps) {}
 
@@ -117,25 +145,64 @@ export class ConversationPanelBroker {
   }
 
   /** Remove closed tabs locally and on the server, without stopping their agent. */
-  async removeTab(tabId: number): Promise<void> {
+  async removeTab(tabId: number, windowId?: number): Promise<void> {
+    this.lastTabRemoval = { at: Date.now(), windowId }
     this.closedTabs.add(tabId)
-    const cleaned = this.reconciliation
-      .catch(() => undefined)
-      .then(async () => {
-        // A tab-close event can wake a cold worker before the SSE connection.
-        // Load retained open receipts before constructing the remaining table.
-        await this.ensureLoaded()
-        await this.applyAssignments({
-          assignments: Object.values(this.views),
-          workingTabs: Object.entries(this.glow).map(([tabId, lit]) => ({
-            tabId: Number(tabId),
-            ...lit,
-          })),
-          // A tab closing changes no run.
-          runningConversations: this.running,
-        })
+    const cleaned = this.enqueue(async () => {
+      // A tab-close event can wake a cold worker before the SSE connection.
+      // Load retained open receipts before constructing the remaining table.
+      await this.ensureLoaded()
+      await this.currentSelections()
+      const key = String(tabId)
+      const view = this.views[key]
+      const openEntry = this.localState.open[key]
+      const homeConversation = this.localState.homeChats[key]
+      const conversationId =
+        view?.conversationId ??
+        this.selections[key] ??
+        openEntry?.conversationId ??
+        homeConversation
+      const showedChat = Boolean(openEntry || homeConversation)
+      const localChanged = this.forgetTabInLocalState(tabId)
+      if (localChanged) await this.deps.writeLocalState?.(this.localState)
+
+      await this.applyAssignments({
+        assignments: Object.values(this.views),
+        workingTabs: Object.entries(this.glow).map(([id, lit]) => ({
+          tabId: Number(id),
+          ...lit,
+        })),
+        // A tab closing changes no run.
+        runningConversations: this.running,
       })
-    this.reconciliation = cleaned
+
+      // A tab that was showing the chat closed: the chat's panel opens in the
+      // tab now in front of that window.
+      if (showedChat && conversationId && this.isInteractive()) {
+        const tabs = await this.safeListTabs()
+        const front = tabs.find(
+          (tab) =>
+            tab.id !== undefined &&
+            tab.id !== tabId &&
+            tab.active === true &&
+            (windowId === undefined || tab.windowId === windowId),
+        )
+        if (front?.id !== undefined) {
+          const frontKey = String(front.id)
+          const frontShown =
+            this.views[frontKey]?.conversationId ??
+            this.selections[frontKey] ??
+            this.localState.open[frontKey]?.conversationId
+          // Closing the removed tab can also close the front tab's native
+          // panel. A panel there that showed another chat keeps its own chat.
+          if (frontShown && frontShown !== conversationId) {
+            await this.openChatInTab(front.id, frontShown, { tab: front })
+          } else {
+            await this.openChatInTab(front.id, conversationId, { tab: front })
+          }
+        }
+      }
+    })
     await cleaned
     const serverUrl = await this.deps.resolveServerUrl()
     const response = await this.deps.fetch(
@@ -149,54 +216,452 @@ export class ConversationPanelBroker {
   /** A tab replaced by the browser keeps its panel routing and glow under the new id. */
   async replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
     if (addedTabId === removedTabId) return
-    const work = this.reconciliation
-      .catch(() => undefined)
-      .then(async () => {
-        await this.ensureLoaded()
-        const removedKey = String(removedTabId)
-        const addedKey = String(addedTabId)
-        const view = this.views[removedKey]
-        if (view) {
-          const nextViews = {
-            ...this.views,
-            [addedKey]: { ...view, tabId: addedTabId },
-          }
-          delete nextViews[removedKey]
-          await this.deps.writeViews(nextViews)
-          this.views = nextViews
+    const work = this.enqueue(async () => {
+      await this.ensureLoaded()
+      const removedKey = String(removedTabId)
+      const addedKey = String(addedTabId)
+      const removedView = this.views[removedKey]
+      const oldOpen = this.localState.open[removedKey]
+      const oldHome = this.localState.homeChats[removedKey]
+      const shownConversation =
+        removedView?.conversationId ??
+        this.selections[removedKey] ??
+        oldOpen?.conversationId ??
+        oldHome
+      const wasShowing = Boolean(oldOpen || oldHome)
+      this.moveTabInLocalState(removedTabId, addedTabId)
+      // The replacement tab's native panel starts closed; openChatInTab
+      // reopens it when the old tab was showing the chat.
+      delete this.localState.open[addedKey]
+      await this.deps.writeLocalState?.(this.localState)
+
+      if (removedView) {
+        const nextViews = {
+          ...this.views,
+          [addedKey]: { ...removedView, tabId: addedTabId },
         }
-        const glow = this.glow[removedKey]
-        if (glow) {
-          const nextGlow = { ...this.glow, [addedKey]: glow }
-          delete nextGlow[removedKey]
-          await this.deps.writeGlow?.(nextGlow)
-          this.glow = nextGlow
+        delete nextViews[removedKey]
+        await this.deps.writeViews(nextViews)
+        this.views = nextViews
+      }
+      const glow = this.glow[removedKey]
+      if (glow) {
+        const nextGlow = { ...this.glow, [addedKey]: glow }
+        delete nextGlow[removedKey]
+        await this.deps.writeGlow?.(nextGlow)
+        this.glow = nextGlow
+      }
+      const unlit = this.recentlyUnlit.get(removedTabId)
+      if (unlit !== undefined) {
+        this.recentlyUnlit.delete(removedTabId)
+        this.recentlyUnlit.set(addedTabId, unlit)
+      }
+      // Assignments already in flight carry the old id and must not bring it back.
+      this.closedTabs.add(removedTabId)
+      this.closedTabs.delete(addedTabId)
+      const serverUrl = await this.deps.resolveServerUrl()
+      const response = await this.deps.fetch(
+        `${serverUrl}/chat/panels/replace`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fromTabId: removedTabId,
+            toTabId: addedTabId,
+          }),
+        },
+      )
+      if (!response.ok)
+        throw new Error(`Panel replace failed (${response.status})`)
+      if (wasShowing && shownConversation && this.isInteractive()) {
+        const addedTab = await this.safeGetTab(addedTabId)
+        if (addedTab?.active && !addedTab.discarded) {
+          await this.openChatInTab(addedTabId, shownConversation, {
+            tab: addedTab,
+          })
+        } else {
+          this.localState.pendingOpen[addedKey] = shownConversation
+          await this.deps.writeLocalState?.(this.localState)
         }
-        const unlit = this.recentlyUnlit.get(removedTabId)
-        if (unlit !== undefined) {
-          this.recentlyUnlit.delete(removedTabId)
-          this.recentlyUnlit.set(addedTabId, unlit)
-        }
-        // Assignments already in flight carry the old id and must not bring it back.
-        this.closedTabs.add(removedTabId)
-        this.closedTabs.delete(addedTabId)
-        const serverUrl = await this.deps.resolveServerUrl()
-        const response = await this.deps.fetch(
-          `${serverUrl}/chat/panels/replace`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              fromTabId: removedTabId,
-              toTabId: addedTabId,
-            }),
-          },
-        )
-        if (!response.ok)
-          throw new Error(`Panel replace failed (${response.status})`)
-      })
+      }
+    })
     this.reconciliation = work
     await work
+  }
+
+  /** The user switched to a tab; follow a chat that is open in another tab. */
+  noteTabActivated(tabId: number, _windowId: number): Promise<void> {
+    if (!this.isInteractive()) return Promise.resolve()
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      if (await this.resumePendingOpen(tabId)) return
+      await this.maybeOpenForTab(tabId)
+    })
+  }
+
+  /** A tab finished loading: finish a pending reopen after a tab replacement. */
+  noteTabReady(tabId: number, _windowId: number, _url?: string): Promise<void> {
+    if (!this.isInteractive()) return Promise.resolve()
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      await this.resumePendingOpen(tabId)
+    })
+  }
+
+  private async resumePendingOpen(tabId: number): Promise<boolean> {
+    const key = String(tabId)
+    const conversationId = this.localState.pendingOpen[key]
+    if (!conversationId) return false
+    const tab = await this.safeGetTab(tabId)
+    if (!tab || tab.discarded) return false
+    delete this.localState.pendingOpen[key]
+    await this.deps.writeLocalState?.(this.localState)
+    await this.openChatInTab(tabId, conversationId, { tab })
+    return true
+  }
+
+  /** The user focused a window; its active tab may be a chat's tab. */
+  noteWindowFocused(windowId: number): Promise<void> {
+    if (!this.isInteractive()) return Promise.resolve()
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      const tabs = await this.safeListTabs()
+      const active = tabs.find(
+        (tab) =>
+          tab.windowId === windowId && tab.active && tab.id !== undefined,
+      )
+      if (active?.id !== undefined) await this.maybeOpenForTab(active.id, tabs)
+    })
+  }
+
+  /** A tab's URL changed; a home-page chat whose page becomes a website gets a panel. */
+  noteTabUpdated(tabId: number, url: string, windowId?: number): Promise<void> {
+    if (!this.isInteractive()) return Promise.resolve()
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      const key = String(tabId)
+      if (isHomeChatUrl(url)) {
+        const conversationId =
+          this.localState.homeChats[key] ??
+          this.views[key]?.conversationId ??
+          conversationIdFromHomeUrl(url)
+        if (
+          conversationId &&
+          this.localState.homeChats[key] !== conversationId
+        ) {
+          this.localState.homeChats[key] = conversationId
+          await this.deps.writeLocalState?.(this.localState)
+        }
+        return
+      }
+      const homeConversation = this.localState.homeChats[key]
+      if (!homeConversation) return
+      delete this.localState.homeChats[key]
+      await this.deps.writeLocalState?.(this.localState)
+      const tab = await this.safeGetTab(tabId)
+      await this.openChatInTab(tabId, homeConversation, {
+        tab: tab ?? {
+          id: tabId,
+          windowId: windowId ?? 0,
+          url,
+        },
+      })
+    })
+  }
+
+  /** The panel opened natively: remember it, and clear a close for its chat. */
+  notePanelOpened(tabId: number): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      const key = String(tabId)
+      const existing = this.localState.open[key]?.conversationId
+      const conversationId =
+        this.selections[key] ?? this.views[key]?.conversationId ?? existing
+      this.localState.open[key] = conversationId ? { conversationId } : {}
+      if (conversationId)
+        delete this.localState.closed[panelClosedKey(tabId, conversationId)]
+      await this.deps.writeLocalState?.(this.localState)
+    })
+  }
+
+  /** The panel closed natively: a user's close keeps this chat closed in this tab. */
+  notePanelClosed(tabId: number, windowId?: number): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      await this.currentSelections()
+      // Browser-initiated closes (tab gone or put to sleep) are not the user
+      // dismissing the panel: keep the open receipt for removal/replacement.
+      const tab = await this.safeGetTab(tabId)
+      if (!tab || tab.discarded) return
+      // Closing another tab in the window can close this tab's panel with it.
+      const removal = this.lastTabRemoval
+      if (
+        removal &&
+        Date.now() - removal.at < 200 &&
+        (removal.windowId === undefined ||
+          windowId === undefined ||
+          removal.windowId === windowId)
+      ) {
+        this.lastTabRemoval = undefined
+        return
+      }
+      // Another tab closing its panel can echo a close for this active tab
+      // while its panel is still open; a real close leaves it closed.
+      if (this.isInteractive() && (await this.isTabPanelOpen(tabId))) return
+      const key = String(tabId)
+      const conversationId =
+        this.selections[key] ??
+        this.views[key]?.conversationId ??
+        this.localState.open[key]?.conversationId
+      delete this.localState.open[key]
+      delete this.localState.pendingOpen[key]
+      if (conversationId)
+        this.localState.closed[panelClosedKey(tabId, conversationId)] = true
+      await this.deps.writeLocalState?.(this.localState)
+    })
+  }
+
+  private enqueue<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.reconciliation.catch(() => undefined).then(() => task())
+    this.reconciliation = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    return next
+  }
+
+  private isInteractive(): boolean {
+    return Boolean(this.deps.listTabs && this.deps.isPanelOpen)
+  }
+
+  private async currentSelections(): Promise<ConversationPanelSelections> {
+    if (this.deps.readSelections) {
+      try {
+        this.selections = await this.deps.readSelections()
+      } catch {
+        // Keep the last known selections.
+      }
+    }
+    return this.selections
+  }
+
+  private async safeListTabs(): Promise<PanelTabInfo[]> {
+    try {
+      return (await this.deps.listTabs?.()) ?? []
+    } catch {
+      return []
+    }
+  }
+
+  private async safeGetTab(tabId: number): Promise<PanelTabInfo | undefined> {
+    try {
+      return await this.deps.getTab(tabId)
+    } catch {
+      return undefined
+    }
+  }
+
+  private async isTabPanelOpen(tabId: number): Promise<boolean> {
+    try {
+      return (await this.deps.isPanelOpen?.(tabId)) ?? false
+    } catch {
+      return false
+    }
+  }
+
+  private forgetTabInLocalState(tabId: number): boolean {
+    const key = String(tabId)
+    let changed = false
+    if (key in this.localState.open) {
+      delete this.localState.open[key]
+      changed = true
+    }
+    if (key in this.localState.worked) {
+      delete this.localState.worked[key]
+      changed = true
+    }
+    if (key in this.localState.homeChats) {
+      delete this.localState.homeChats[key]
+      changed = true
+    }
+    if (key in this.localState.pendingOpen) {
+      delete this.localState.pendingOpen[key]
+      changed = true
+    }
+    for (const closedKey of Object.keys(this.localState.closed)) {
+      if (closedKey.startsWith(`${tabId}:`)) {
+        delete this.localState.closed[closedKey]
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  private moveTabInLocalState(fromTabId: number, toTabId: number): void {
+    const fromKey = String(fromTabId)
+    const toKey = String(toTabId)
+    if (fromKey in this.localState.worked) {
+      this.localState.worked[toKey] = this.localState.worked[fromKey]
+      delete this.localState.worked[fromKey]
+    }
+    if (fromKey in this.localState.homeChats) {
+      this.localState.homeChats[toKey] = this.localState.homeChats[fromKey]
+      delete this.localState.homeChats[fromKey]
+    }
+    if (fromKey in this.localState.pendingOpen) {
+      this.localState.pendingOpen[toKey] = this.localState.pendingOpen[fromKey]
+      delete this.localState.pendingOpen[fromKey]
+    }
+    if (fromKey in this.localState.open) {
+      delete this.localState.open[fromKey]
+    }
+    for (const closedKey of Object.keys(this.localState.closed)) {
+      if (!closedKey.startsWith(`${fromTabId}:`)) continue
+      const conversationId = closedKey.slice(`${fromTabId}:`.length)
+      delete this.localState.closed[closedKey]
+      this.localState.closed[panelClosedKey(toTabId, conversationId)] = true
+    }
+  }
+
+  private isShowingHomeChat(tab: PanelTabInfo): boolean {
+    if (!isHomeChatUrl(tab.url)) return false
+    if (tab.id === undefined) return true
+    return !this.views[String(tab.id)]?.autoOpenId
+  }
+
+  private async tabShowsConversation(
+    tab: PanelTabInfo,
+  ): Promise<string | undefined> {
+    if (tab.id === undefined) return undefined
+    const key = String(tab.id)
+    if (await this.isTabPanelOpen(tab.id)) {
+      return (
+        this.views[key]?.conversationId ??
+        this.selections[key] ??
+        this.localState.open[key]?.conversationId
+      )
+    }
+    if (this.isShowingHomeChat(tab)) {
+      return (
+        this.localState.homeChats[key] ??
+        this.views[key]?.conversationId ??
+        conversationIdFromHomeUrl(tab.url)
+      )
+    }
+    return undefined
+  }
+
+  private async maybeOpenForTab(
+    tabId: number,
+    knownTabs?: PanelTabInfo[],
+  ): Promise<void> {
+    const tabs = knownTabs ?? (await this.safeListTabs())
+    const target = tabs.find((tab) => tab.id === tabId)
+    if (!target || this.isShowingHomeChat(target)) return
+    const key = String(tabId)
+    const owned = new Set<string>()
+    const view = this.views[key]
+    if (view) owned.add(view.conversationId)
+    const glow = this.glow[key]
+    if (glow) owned.add(glow.conversationId)
+    const worked = this.localState.worked[key]
+    if (worked) owned.add(worked)
+    if (owned.size === 0) return
+    const visible = new Set<string>()
+    for (const tab of tabs) {
+      if (tab.id === undefined || tab.id === tabId) continue
+      const shown = await this.tabShowsConversation(tab)
+      if (shown) visible.add(shown)
+    }
+    for (const conversationId of owned) {
+      if (visible.has(conversationId)) {
+        await this.openChatInTab(tabId, conversationId, { tab: target })
+        return
+      }
+    }
+  }
+
+  private async maybeOpenActiveTabs(): Promise<void> {
+    const tabs = await this.safeListTabs()
+    let focusedWindowId: number | undefined
+    try {
+      focusedWindowId = await this.deps.getFocusedWindowId?.()
+    } catch {}
+    for (const tab of tabs) {
+      if (!tab.active || tab.id === undefined) continue
+      if (focusedWindowId !== undefined && tab.windowId !== focusedWindowId)
+        continue
+      await this.maybeOpenForTab(tab.id, tabs)
+    }
+  }
+
+  private async rememberWorkedAndHomeChats(
+    assignments: ConversationPanelAssignments,
+    views: ConversationPanelViews,
+  ): Promise<boolean> {
+    let changed = false
+    for (const working of assignments.workingTabs ?? []) {
+      if (this.closedTabs.has(working.tabId)) continue
+      const key = String(working.tabId)
+      if (this.localState.worked[key] !== working.conversationId) {
+        this.localState.worked[key] = working.conversationId
+        changed = true
+      }
+    }
+    for (const [key, view] of Object.entries(views)) {
+      if (this.localState.homeChats[key] === view.conversationId) continue
+      const tab = await this.safeGetTab(Number(key))
+      if (tab && isHomeChatUrl(tab.url) && !this.views[key]?.autoOpenId) {
+        this.localState.homeChats[key] = view.conversationId
+        changed = true
+      }
+    }
+    return changed
+  }
+
+  private async openChatInTab(
+    tabId: number,
+    conversationId: string,
+    options: {
+      tab?: PanelTabInfo | { id: number; windowId: number; url?: string }
+    } = {},
+  ): Promise<void> {
+    if (this.localState.closed[panelClosedKey(tabId, conversationId)]) return
+    const tab = options.tab ?? (await this.safeGetTab(tabId))
+    if (!tab || this.isShowingHomeChat(tab)) return
+    if (await this.isTabPanelOpen(tabId)) return
+    const key = String(tabId)
+    if (this.views[key]?.conversationId !== conversationId) {
+      try {
+        await this.deps.requestConversation?.(tabId, conversationId)
+      } catch (error) {
+        this.reportError(error, { phase: 'open-panel', tabId })
+        return
+      }
+    }
+    this.localState.open[key] = { conversationId }
+    delete this.localState.pendingOpen[key]
+    await this.deps.writeLocalState?.(this.localState)
+    try {
+      await this.deps.openPanel({
+        tabId,
+        windowId: tab.windowId,
+      })
+    } catch (error) {
+      delete this.localState.open[key]
+      await this.deps.writeLocalState?.(this.localState)
+      // The tab may have closed or native registration may have failed. Never
+      // convert an uncertain result into a recurring instruction to reopen.
+      this.reportError(error, {
+        phase: 'open-panel',
+        tabId,
+      })
+    }
   }
 
   private async applyAssignments(
@@ -233,12 +698,15 @@ export class ConversationPanelBroker {
       .filter(([tabId, working]) => !sameRun(working, previousGlow[tabId]))
       .map(([tabId, working]) => ({ tabId: Number(tabId), ...working }))
 
-    const toOpen = Object.values(next).filter(
-      (assignment) =>
-        assignment.status === 'running' &&
-        assignment.autoOpenId &&
-        assignment.autoOpenId !== assignment.autoOpenAttempted,
-    )
+    const interactive = this.isInteractive()
+    const toOpen = interactive
+      ? []
+      : Object.values(next).filter(
+          (assignment) =>
+            assignment.status === 'running' &&
+            assignment.autoOpenId &&
+            assignment.autoOpenId !== assignment.autoOpenAttempted,
+        )
     // Persist consumption BEFORE the native call. Replaying after an ambiguous
     // failure or worker restart could override a user's close. Heartbeats repair
     // routing only; a new turn keeps the same creation id and cannot reopen it.
@@ -272,9 +740,15 @@ export class ConversationPanelBroker {
       this.recentlyUnlit.delete(tabId)
     }
 
+    if (interactive) {
+      if (await this.rememberWorkedAndHomeChats(assignments, next))
+        await this.deps.writeLocalState?.(this.localState)
+    }
+
     await Promise.all(toOpen.map((assignment) => this.open(assignment)))
     await this.deactivate(unlit, next)
     for (const working of lit) await this.activate(working)
+    if (interactive) await this.maybeOpenActiveTabs()
   }
 
   /**
@@ -486,11 +960,21 @@ export class ConversationPanelBroker {
       const loading = Promise.all([
         this.deps.readViews(),
         this.deps.readGlow?.() ?? Promise.resolve(this.glow),
-      ]).then(([views, glow]) => {
+        this.deps.readSelections?.() ?? Promise.resolve(this.selections),
+        this.deps.readLocalState?.() ?? Promise.resolve(this.localState),
+      ]).then(([views, glow, selections, localState]) => {
         // Session storage carries the last assignment set across MV3 worker
         // suspension, allowing reconciliation to stop glows from a finished run.
         this.views = views
         this.glow = glow
+        this.selections = selections
+        this.localState = {
+          closed: localState?.closed ?? {},
+          worked: localState?.worked ?? {},
+          open: localState?.open ?? {},
+          homeChats: localState?.homeChats ?? {},
+          pendingOpen: localState?.pendingOpen ?? {},
+        }
       })
       this.loadPromise = loading
       try {
@@ -538,6 +1022,36 @@ function sameRun(
 
 function runKey(run: { conversationId: string; runId: string }): string {
   return `${run.conversationId}\0${run.runId}`
+}
+
+function emptyLocalState(): ConversationPanelLocalState {
+  return {
+    closed: {},
+    worked: {},
+    open: {},
+    homeChats: {},
+    pendingOpen: {},
+  }
+}
+
+function panelClosedKey(tabId: number, conversationId: string): string {
+  return `${tabId}:${conversationId}`
+}
+
+export function isHomeChatUrl(url: string | undefined): boolean {
+  if (!url) return false
+  if (url.startsWith('chrome://newtab')) return true
+  return /\/app\.html#\/home\/chat(?:[?/]|$)/.test(url)
+}
+
+function conversationIdFromHomeUrl(
+  url: string | undefined,
+): string | undefined {
+  if (!url) return undefined
+  const query = url.split('?')[1]
+  if (!query) return undefined
+  const value = new URLSearchParams(query).get('conversationId')
+  return value || undefined
 }
 
 function waitFor(milliseconds: number, signal: AbortSignal): Promise<void> {
