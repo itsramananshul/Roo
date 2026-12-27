@@ -33,7 +33,8 @@ function fakeBookmarks() {
       const node = {
         id: String(next++),
         parentId,
-        title,
+        // Like Chrome, store a title without line breaks or tabs.
+        title: title.replace(/[\r\n\t\v\f]/g, ' '),
         // Like Chrome, store the normalized URL.
         ...(url !== undefined ? { url: new URL(url).href } : {}),
       }
@@ -58,6 +59,41 @@ const IMPORT: ImportedBookmark[] = [
 ]
 
 describe('writeBookmarks', () => {
+  it('stores titles with line breaks and tabs as Chrome does, so re-imports skip them', async () => {
+    const { api, tree } = fakeBookmarks()
+    const bookmarks: ImportedBookmark[] = [
+      { title: 'Two\nlines', url: 'https://two.example/' },
+      { title: 'Tab\there', url: 'https://tab.example/' },
+      {
+        title: 'My\nfolder',
+        children: [{ title: 'Child', url: 'https://child.example/' }],
+      },
+    ]
+    expect(
+      await writeBookmarks(api, 'Imported\nfrom Safari', bookmarks),
+    ).toEqual({
+      added: 3,
+      skipped: 0,
+      failed: 0,
+    })
+    expect(
+      await writeBookmarks(api, 'Imported\nfrom Safari', bookmarks),
+    ).toEqual({
+      added: 0,
+      skipped: 3,
+      failed: 0,
+    })
+    expect(tree('1')).toEqual([
+      {
+        'Imported from Safari': [
+          'Two lines https://two.example/',
+          'Tab here https://tab.example/',
+          { 'My folder': ['Child https://child.example/'] },
+        ],
+      },
+    ])
+  })
+
   it('imports into one folder on the bar and skips exact duplicates on re-import', async () => {
     const { api, tree } = fakeBookmarks()
     expect(await writeBookmarks(api, 'Imported from Brave', IMPORT)).toEqual({
