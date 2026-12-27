@@ -337,10 +337,10 @@ export class PageManager {
     }
   }
 
+  /** Internal browser pages (Roo's own included) resolve to no page. */
   async resolveTabIds(tabIds: number[]): Promise<Map<number, number>> {
-    await this.list()
     const tabToPage = new Map<number, number>()
-    for (const info of this.pages.values()) {
+    for (const info of await this.list()) {
       if (tabIds.includes(info.tabId)) tabToPage.set(info.tabId, info.pageId)
     }
     return tabToPage

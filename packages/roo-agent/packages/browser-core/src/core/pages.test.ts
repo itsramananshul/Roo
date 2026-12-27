@@ -340,6 +340,32 @@ describe('PageManager', () => {
     expect(pages.getInfo(2)?.hidden).toBeUndefined()
   })
 
+  it('gives an internal browser page no page id for its tab', async () => {
+    let url = 'chrome-extension://roo/app.html#/settings'
+    const cdp = {
+      Browser: {
+        getTabs: async () => ({
+          tabs: [
+            tab('target-a', 'https://a.example'),
+            { ...tab('target-ext', ''), tabId: 43, url },
+          ],
+        }),
+      },
+      connectionEpoch: () => 1,
+      isConnected: () => true,
+    } as unknown as CdpConnection
+    const pages = new PageManager(cdp)
+    const known = tab('target-a', '').tabId
+    expect([...(await pages.resolveTabIds([known, 43]))]).toEqual([[known, 1]])
+    // Its id is kept, and counts again once the tab shows a normal page.
+    expect(pages.getInfo(2)?.hidden).toBe(true)
+    url = 'https://b.example'
+    expect([...(await pages.resolveTabIds([known, 43]))]).toEqual([
+      [known, 1],
+      [43, 2],
+    ])
+  })
+
   it('does not overwrite a newer page rebind with a stale response', async () => {
     let tabs = [tab('target-a', 'https://a.example')]
     let releaseRefresh: (value: { tab: ReturnType<typeof tab> }) => void = () =>
