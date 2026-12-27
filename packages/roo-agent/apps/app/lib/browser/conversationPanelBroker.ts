@@ -448,6 +448,25 @@ export class ConversationPanelBroker {
     })
   }
 
+  /**
+   * The side panel of this tab left this chat for an empty one. Its open
+   * receipt must not name the chat any more: the browser can close the panel
+   * together with another tab, and the receipt says what comes back.
+   */
+  leavePanelChat(tabId: number, conversationId: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      const key = String(tabId)
+      const { open, pendingOpen } = this.localState
+      const wasOpen = open[key]?.conversationId === conversationId
+      const wasPending = pendingOpen[key] === conversationId
+      if (!wasOpen && !wasPending) return
+      if (wasOpen) open[key] = {}
+      if (wasPending) delete pendingOpen[key]
+      await this.deps.writeLocalState?.(this.localState)
+    })
+  }
+
   private hasLeftHomeChat(tabId: number, conversationId: string): boolean {
     return this.leftHomeChats.get(tabId)?.has(conversationId) ?? false
   }

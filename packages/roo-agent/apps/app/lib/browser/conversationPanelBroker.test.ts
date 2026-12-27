@@ -956,6 +956,51 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.local.open['11']).toEqual({ conversationId: 'other-chat' })
   })
 
+  it('brings a new chat back empty, not the chat that was left for it', async () => {
+    const f = interactiveFixture()
+    f.tabs[0].active = false
+    f.tabs.push(
+      tab(11, { url: 'http://site/c', active: true }),
+      tab(12, { url: 'http://site/d' }),
+      tab(13, { url: 'http://site/e' }),
+    )
+    f.openPanelState(11, true)
+    f.selections['11'] = 'old-chat'
+    await f.broker.notePanelOpened(11)
+    const closeBackgroundTab = async (tabId: number) => {
+      f.tabs.splice(
+        f.tabs.findIndex((each) => each.id === tabId),
+        1,
+      )
+      f.openPanelState(11, false)
+      await f.broker.removeTab(tabId, 1, false)
+    }
+    await closeBackgroundTab(12)
+    expect(f.requests).toEqual([{ tabId: 11, conversationId: 'old-chat' }])
+    f.openPanelState(11, true)
+    await f.broker.notePanelOpened(11)
+
+    delete f.selections['11']
+    await f.broker.leavePanelChat(11, 'old-chat')
+    expect(f.local.open['11']).toEqual({})
+    await closeBackgroundTab(13)
+
+    expect(f.opened).toHaveLength(2)
+    expect(f.requests).toHaveLength(1)
+  })
+
+  it('keeps the receipt of a panel that shows another chat by now', async () => {
+    const f = interactiveFixture()
+    f.tabs.push(tab(11, { url: 'http://site/c' }))
+    f.openPanelState(11, true)
+    f.selections['11'] = 'next-chat'
+    await f.broker.notePanelOpened(11)
+    await f.broker.leavePanelChat(11, 'old-chat')
+    expect(f.local.open['11']).toEqual({ conversationId: 'next-chat' })
+    await f.broker.leavePanelChat(12, 'old-chat')
+    expect(f.local.open['12']).toBeUndefined()
+  })
+
   it('stops retrying a panel that cannot open on a restricted page', async () => {
     const f = interactiveFixture()
     f.tabs[0].active = false

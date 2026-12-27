@@ -16,6 +16,7 @@ import {
   connected,
   holdReply,
   leftHomeChats,
+  leftPanelChats,
   mountSession,
   mountTree,
   OPENAI,
@@ -567,9 +568,12 @@ describe('a chat on the home page', () => {
 
     const panel = await mountSession(undefined, `/?conversationId=${id}`)
     await panel.settle()
+    expect(leftPanelChats).toEqual([])
     await panel.run((s) => s.resetConversation())
     await panel.unmount()
     expect(leftHomeChats).toEqual([])
+    // The background must not open it in that tab again.
+    expect(leftPanelChats).toEqual([{ tabId: 7, conversationId: id }])
   })
 })
 

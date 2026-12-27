@@ -513,7 +513,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     selectionTouchedRef.current = true
     panelTabRef.current ??= resolvePanelTabId()
     void panelTabRef.current
-      .then((tabId) => forgetConversationForTab(tabId, id))
+      .then((tabId) => {
+        if (tabId !== undefined)
+          void sendRuntimeMessage(RuntimeMessageType.leavePanelChat, {
+            tabId,
+            conversationId: id,
+          }).catch(() => undefined)
+        return forgetConversationForTab(tabId, id)
+      })
       .catch((error) =>
         logError(error, { operation: 'forget-panel-conversation' }),
       )

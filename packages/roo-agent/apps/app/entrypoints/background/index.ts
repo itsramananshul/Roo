@@ -254,6 +254,13 @@ export default defineBackground(() => {
     },
   )
 
+  onRuntimeMessage(RuntimeMessageType.leavePanelChat, async ({ data }) => {
+    await conversationPanelBroker.leavePanelChat(
+      data.tabId,
+      data.conversationId,
+    )
+  })
+
   onRuntimeMessage(RuntimeMessageType.stopAgent, async ({ data }) => {
     await stopAgentRun(data.conversationId, {
       tellViews: (signal) => stopAgentStorage.setValue(signal),
