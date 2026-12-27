@@ -197,6 +197,7 @@ function createConversationStore(
   const saves: { id: string; messages: UIMessage[]; targetType: string }[] = []
   return {
     saves,
+    delete: async (id: string) => stored.delete(id),
     get: mock(async (id: string) => {
       const row = stored.get(id)
       return row
@@ -1349,6 +1350,101 @@ describe('ChatService tabs across a restart', () => {
       () => runStates.finished.includes(conversationId),
       'the resumed run to finish',
     )
+  })
+})
+
+describe('ChatService resume while the user acts', () => {
+  it('skips a run that was replaced or whose chat was deleted meanwhile', async () => {
+    agentStreamCalls.length = 0
+    const x = crypto.randomUUID()
+    const y = crypto.randomUUID()
+    const saved = new Map([
+      [
+        x,
+        {
+          targetType: 'browseros' as const,
+          messages: [
+            {
+              id: 'x-hello',
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: 'HELLO' }],
+            },
+            {
+              id: 'x-reply',
+              role: 'assistant' as const,
+              parts: [{ type: 'text' as const, text: 'Hi' }],
+            },
+          ],
+        },
+      ],
+      [
+        y,
+        {
+          targetType: 'browseros' as const,
+          messages: [
+            {
+              id: 'y-hello',
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: 'HELLO' }],
+            },
+            {
+              id: 'y-reply',
+              role: 'assistant' as const,
+              parts: [{ type: 'text' as const, text: 'Hi' }],
+            },
+          ],
+        },
+      ],
+    ])
+    const conversationStore = createConversationStore(saved)
+    const runStates = createRunStates([
+      interruptedRecord(x, { progress: { saved: true, tabs: [] } }),
+      interruptedRecord(y, { progress: { saved: true, tabs: [] } }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    let release: (value: { ok: true; request: never }) => void = () => {}
+    const gate = new Promise<{ ok: true; request: never }>((resolve) => {
+      release = resolve
+    })
+    let hydrateCalls = 0
+    const hydrating = service.resumeInterruptedRuns(async (stored) => {
+      hydrateCalls++
+      if (hydrateCalls === 1) return gate
+      return { ok: true, request: stored as never }
+    })
+    await waitFor(() => hydrateCalls === 1, 'the first resume to wait')
+
+    agentToReturn = createFakeAgent()
+    const response = await service.processMessage(
+      nativeRequest(x, 'forget that, just say hi') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('the new turn did not start')
+    await finishTurn(call, 'Hi again')
+    await waitFor(
+      () => !runStates.rows.has(x),
+      'the new turn to finish and clear its record',
+    )
+
+    await service.deleteSession(y)
+    await conversationStore.delete(y)
+
+    release({ ok: true, request: nativeRequest(x, 'old task') as never })
+    const result = await hydrating
+    expect(result.resumed).toEqual([])
+    expect(await conversationStore.get(y)).toBeNull()
+    const savedX = await conversationStore.get(x)
+    expect(
+      JSON.stringify(savedX?.messages ?? []).includes(
+        'restarted while you were working',
+      ),
+    ).toBe(false)
+    expect(agentStreamCalls).toHaveLength(1)
   })
 })
 

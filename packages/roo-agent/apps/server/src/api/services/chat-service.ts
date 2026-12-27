@@ -4154,6 +4154,17 @@ export class ChatService {
     }
     for (const { record, reason } of plan.abandon) await abandon(record, reason)
 
+    const stillCurrent = async (record: RunStateRecord): Promise<boolean> => {
+      try {
+        const current = await insist(() =>
+          this.getRunStates().get(record.conversationId),
+        )
+        return current?.status === 'running' && current.runId === record.runId
+      } catch (error) {
+        this.leaveRun(record, error)
+        return false
+      }
+    }
     for (const record of plan.resume) {
       if (
         this.conversationRuns.getSnapshot(record.conversationId)?.status ===
@@ -4161,10 +4172,12 @@ export class ChatService {
       ) {
         continue
       }
+      if (!(await stillCurrent(record))) continue
       const hydrated = await hydrate(record.request).catch(() => ({
         ok: false as const,
         reason: 'invalid_request' as const,
       }))
+      if (!(await stillCurrent(record))) continue
       if (!hydrated.ok) {
         await abandon(record, hydrated.reason)
         continue
