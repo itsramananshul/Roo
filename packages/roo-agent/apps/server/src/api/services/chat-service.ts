@@ -4111,6 +4111,7 @@ export class ChatService {
         continue
       }
       const pages = await this.deps.browser.listPages().catch(() => undefined)
+      if (!(await stillCurrent(record))) continue
       const customMcpServerNames = storedCustomMcpServerNames(record.request)
       const tabs = this.reclaimRunTabs(
         record,
@@ -4139,6 +4140,7 @@ export class ChatService {
         this.leaveRun(record, error)
         continue
       }
+      if (!(await stillCurrent(record))) continue
       const request = followUpRequest(
         hydrated.request,
         resumeAfterRestartMessage(current.text, {
@@ -4154,6 +4156,7 @@ export class ChatService {
       try {
         await hydrateGoal(record.conversationId)
         const mode = await this.savedAccessMode(record.conversationId)
+        if (!(await stillCurrent(record))) continue
         // Nothing may wait between this check and the start of the run: a pick
         // made while runs are being resumed is newer than what was saved.
         if (!this.accessModes.has(record.conversationId)) {

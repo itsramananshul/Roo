@@ -1446,6 +1446,85 @@ describe('ChatService resume while the user acts', () => {
     ).toBe(false)
     expect(agentStreamCalls).toHaveLength(1)
   })
+
+  it('skips a run replaced during a later await before it starts', async () => {
+    agentStreamCalls.length = 0
+    const x = crypto.randomUUID()
+    const saved = new Map([
+      [
+        x,
+        {
+          targetType: 'browseros' as const,
+          messages: [
+            {
+              id: 'x-hello',
+              role: 'user' as const,
+              parts: [{ type: 'text' as const, text: 'HELLO' }],
+            },
+            {
+              id: 'x-reply',
+              role: 'assistant' as const,
+              parts: [{ type: 'text' as const, text: 'Hi' }],
+            },
+          ],
+        },
+      ],
+    ])
+    const conversationStore = createConversationStore(saved)
+    const runStates = createRunStates([
+      interruptedRecord(x, { progress: { saved: true, tabs: [] } }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    const browser = (
+      service as unknown as {
+        deps: { browser: { listPages: () => Promise<unknown[]> } }
+      }
+    ).deps.browser
+    const originalListPages = browser.listPages
+    let pagesCalls = 0
+    let releasePages: () => void = () => {}
+    const pagesGate = new Promise<void>((resolve) => {
+      releasePages = resolve
+    })
+    browser.listPages = mock(async () => {
+      pagesCalls++
+      if (pagesCalls === 1) await pagesGate
+      return originalListPages()
+    })
+    const hydrating = service.resumeInterruptedRuns(async (stored) => ({
+      ok: true as const,
+      request: stored as never,
+    }))
+    await waitFor(() => pagesCalls === 1, 'the first resume to list pages')
+
+    agentToReturn = createFakeAgent()
+    const response = await service.processMessage(
+      nativeRequest(x, 'forget that, just say hi') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const call = agentStreamCalls[0]
+    if (!call) throw new Error('the new turn did not start')
+    await finishTurn(call, 'Hi again')
+    await waitFor(
+      () => !runStates.rows.has(x),
+      'the new turn to finish and clear its record',
+    )
+
+    releasePages()
+    const result = await hydrating
+    expect(result.resumed).toEqual([])
+    expect(agentStreamCalls).toHaveLength(1)
+    const savedX = await conversationStore.get(x)
+    expect(
+      JSON.stringify(savedX?.messages ?? []).includes(
+        'restarted while you were working',
+      ),
+    ).toBe(false)
+  })
 })
 
 describe('ChatService internal notes', () => {
