@@ -104,6 +104,15 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps Markdown hard line breaks in a paragraph', () => {
+    expect(parseMarkdownBlocks('Line one  \nLine two\\\nLine three')).toEqual([
+      { type: 'paragraph', text: 'Line one\nLine two\nLine three' },
+    ])
+    expect(parseMarkdownBlocks('Line one\nLine two')).toEqual([
+      { type: 'paragraph', text: 'Line one Line two' },
+    ])
+  })
+
   it('keeps quoted paragraphs and list items on their own lines', () => {
     expect(parseMarkdownBlocks('> one\n>\n> two\n> - a\n> - b')).toEqual([
       { type: 'quote', text: 'one\ntwo\n- a\n- b' },
