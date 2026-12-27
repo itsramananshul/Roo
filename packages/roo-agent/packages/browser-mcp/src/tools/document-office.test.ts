@@ -380,6 +380,37 @@ describe('document_docx', () => {
     ])
   })
 
+  it('keeps line breaks inside paragraphs, quotes, bullets and cells', async () => {
+    const result = await executeTool(
+      document_docx,
+      {
+        blocks: [
+          { type: 'paragraph', text: '12 High Street\nLondon\nUK' },
+          { type: 'quote', text: 'Roses\nViolets' },
+          { type: 'bullets', items: ['a\nb'] },
+          { type: 'table', header: ['h'], rows: [['x\ny']] },
+        ],
+      },
+      { session },
+    )
+    const xml = await documentXml(pathOf(result))
+    expect((xml.match(/<w:br/g) ?? []).length).toBeGreaterThanOrEqual(5)
+    for (const piece of [
+      '12 High Street',
+      'London',
+      'UK',
+      'Roses',
+      'Violets',
+      'a',
+      'b',
+      'x',
+      'y',
+    ]) {
+      expect(xml).toContain(`>${piece}<`)
+    }
+    expect(xml).not.toContain('>12 High Street\nLondon\nUK<')
+  })
+
   it('rejects an empty document and incomplete blocks', async () => {
     const empty = await executeTool(document_docx, { title: 'x' }, { session })
     expect(empty.isError).toBe(true)
