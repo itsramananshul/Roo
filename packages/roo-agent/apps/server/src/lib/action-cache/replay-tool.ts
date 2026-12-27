@@ -363,7 +363,8 @@ async function replayRecipe(
   const actions = entries.map((entry) => entry.action)
   // Replay ends before the first step that would submit something.
   const submitAt = actions.findIndex(
-    (action, index) => index >= startAt && isSubmitLikeStep(action),
+    (action, index) =>
+      index >= startAt && isSubmitLikeStep(action, actions[index - 1]),
   )
   const end = submitAt === -1 ? actions.length : submitAt
   const outcome = await replayActions(actions.slice(0, end), driver, {

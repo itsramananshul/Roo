@@ -124,6 +124,8 @@ describe('commitLabel', () => {
     'Löschen',
     'Envoyer',
     'Acheter',
+    'S’abonner',
+    'Se désabonner',
     '送信',
     '送信する',
     'Отправить',

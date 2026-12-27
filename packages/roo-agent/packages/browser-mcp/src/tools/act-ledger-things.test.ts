@@ -311,6 +311,47 @@ describe('the same buy button on two products', () => {
       ]),
     ).toEqual([true, false])
   })
+
+  it('tells translated buy buttons apart by product too', async () => {
+    for (const label of ['Jetzt kaufen', 'Acheter', 'Comprar ahora']) {
+      const button = `<button data-ref="b">${label}</button>`
+      const withProduct = (id: number) =>
+        `<form><input type="hidden" name="product" value="${id}">${button}</form>`
+      expect(
+        await buy([
+          ['/p/1', withProduct(1)],
+          ['/p/2', withProduct(2)],
+          ['/deals', withProduct(1)],
+        ]),
+      ).toEqual([true, true, false])
+    }
+  })
+})
+
+describe('messages and deletes with buttons in another language', () => {
+  const composer = (label: string, text: string) =>
+    `<main><input type="search"><div><div contenteditable="true">${text}</div><button aria-label="${label}" data-ref="s"></button></div></main>`
+
+  it('sends each message once with a translated send button', async () => {
+    for (const label of ['Senden', 'Envoyer', 'Enviar', 'Отправить']) {
+      const t = open(composer(label, 'Hi Anna, see you at 5'))
+      expect(await t.click('s')).toBe('ran')
+      expect(await t.click('s')).toBe('refused')
+      t.show(composer(label, 'Bring the tickets please'))
+      expect(await t.click('s')).toBe('ran')
+      t.show(composer(label, 'Hi Anna, see you at 5'))
+      expect(await t.click('s')).toBe('refused')
+    }
+  })
+
+  it('deletes each thing once with a translated delete button', async () => {
+    for (const label of ['Löschen', 'Supprimer', 'Eliminar', 'Удалить']) {
+      const t = open(cards(['Ann', 'Bob'], label))
+      expect(await t.click('Ann')).toBe('ran')
+      expect(await t.click('Bob')).toBe('ran')
+      expect(await t.click('Ann')).toBe('refused')
+    }
+  })
 })
 
 describe('the same delete button in a dialog or a small form', () => {
@@ -519,6 +560,45 @@ describe('typing text that ends with a line end', () => {
     expect(await t.run({ kind: 'type', text: 'Great post\n' })).toBe('refused')
     expect(await t.run({ kind: 'type', text: 'plain' })).toBe('ran')
     expect(await t.run({ kind: 'type', text: 'plain' })).toBe('ran')
+  })
+
+  it('guards typing a line end into a field inside a frame from another site', async () => {
+    const topUrl = 'https://shop.example/embed'
+    const bankUrl = 'https://pay.example/form'
+    const top = createFakeBrowser({
+      [topUrl]: '<html><body><iframe></iframe></body></html>',
+    })
+    const page = top.open(topUrl)
+    const bank = createFakeBrowser({
+      [bankUrl]:
+        '<html><body><form action="/post"><input name="msg" data-ref="m"><button>Post</button></form></body></html>',
+    })
+    const bankPage = bank.open(bankUrl)
+    const originalInput = top.session.input.bind(top.session)
+    ;(top.session as unknown as { input: typeof top.session.input }).input = ((
+      id: number,
+    ) => ({
+      ...originalInput(id),
+      focusedNode: async () => {
+        const target = await bank.session.observe(bankPage).resolveRef('m')
+        return {
+          session: target.session,
+          backendNodeId: target.backendNodeId,
+        }
+      },
+    })) as unknown as typeof top.session.input
+    const ledger = new MemoryActionLedger()
+    const type = async () => {
+      const before = top.inputCalls.length
+      await executeTool(
+        act,
+        { page, diff: 'none', kind: 'type', text: 'Great post\n' },
+        { session: top.session, actionLedger: ledger },
+      )
+      return top.inputCalls.length > before ? 'ran' : 'refused'
+    }
+    expect(await type()).toBe('ran')
+    expect(await type()).toBe('refused')
   })
 
   it('guards type_at and fill with a line end', async () => {
