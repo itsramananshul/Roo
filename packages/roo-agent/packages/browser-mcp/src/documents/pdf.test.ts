@@ -5,6 +5,37 @@ import { layoutPdfItems, readPdfTextLayer } from './pdf'
 
 const OPTIONS = { maxStampedScans: 0 }
 
+/** A PDF with one Helvetica line and one line in a standard Japanese encoding. */
+function pdfWithJapaneseLine(): Uint8Array {
+  const content = [
+    'BT /F1 12 Tf 72 720 Td (INVOICE 2026-118 Tanaka Trading) Tj ET',
+    'BT /F2 12 Tf 72 700 Td <93FA967B8CEA> Tj ET',
+  ].join('\n')
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Font /Subtype /Type0 /BaseFont /HeiseiKakuGo-W5 /Encoding /90ms-RKSJ-H /DescendantFonts [7 0 R] >>',
+    '<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HeiseiKakuGo-W5 /CIDSystemInfo << /Registry (Adobe) /Ordering (Japan1) /Supplement 2 >> /FontDescriptor 8 0 R /DW 1000 >>',
+    '<< /Type /FontDescriptor /FontName /HeiseiKakuGo-W5 /Flags 4 /FontBBox [0 -200 1000 900] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>',
+  ]
+  let body = '%PDF-1.4\n'
+  const offsets: number[] = []
+  objects.forEach((object, index) => {
+    offsets.push(body.length)
+    body += `${index + 1} 0 obj\n${object}\nendobj\n`
+  })
+  const xref = body.length
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  for (const offset of offsets) {
+    body += `${String(offset).padStart(10, '0')} 00000 n \n`
+  }
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+  return new TextEncoder().encode(body)
+}
+
 describe('PDF text layer', () => {
   it('keeps the columns of a drawn invoice table as tabs', async () => {
     const doc = await PDFDocument.create()
@@ -93,5 +124,12 @@ describe('PDF text layer', () => {
       item('שלום', 170, 'rtl'),
     ])
     expect(text).toBe('שלום עולם')
+  })
+
+  it('reads Japanese text in a standard Asian encoding beside Latin text', async () => {
+    const layer = await readPdfTextLayer(pdfWithJapaneseLine(), OPTIONS)
+    const text = layer.pages[0] ?? ''
+    expect(text).toContain('INVOICE 2026-118 Tanaka Trading')
+    expect(text).toContain('日本語')
   })
 })
