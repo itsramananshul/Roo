@@ -109,6 +109,15 @@ export class FrameRegistry {
     })
   }
 
+  /** The page session and every cross-origin frame session inside it, at any depth. */
+  sessionIdsForPage(pageId: number): SessionId[] {
+    const found: SessionId[] = []
+    for (const [sessionId, id] of this.pageOfSession) {
+      if (id === pageId) found.push(sessionId)
+    }
+    return found
+  }
+
   /**
    * main frame → page session, no frameId. cross-origin OOPIF → its dedicated session, no frameId.
    * same-origin iframe → page session WITH a frameId param.
