@@ -1295,6 +1295,33 @@ describe('opening a chat from history that cannot be loaded', () => {
   })
 })
 
+describe('a chat deleted in another view', () => {
+  const id = '00000000-0000-4000-8000-0000000000c1'
+
+  it('leaves the panel that still shows it', async () => {
+    savedConversation({ id, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(id)
+    const { useDeleteServerConversation } = await import(
+      '@/modules/conversations/conversations.hooks'
+    )
+    let remove: ((conversationId: string) => void) | undefined
+    function Deleter() {
+      remove = useDeleteServerConversation().mutate
+      return null
+    }
+    const other = await mountTree(createElement(Deleter))
+    await other.run(() => remove?.(id))
+    await panel.settle()
+    expect(server.saved.has(id)).toBe(false)
+    expect(panel.session().conversationId).not.toBe(id)
+    expect(panel.session().messages).toEqual([])
+    await other.unmount()
+    await panel.unmount()
+  })
+})
+
 describe('an incognito chat', () => {
   it('sends what was said before along, without the message itself', async () => {
     browserState.incognito = true
