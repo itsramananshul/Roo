@@ -88,6 +88,8 @@ export interface DownloadRecord {
   restored?: boolean
   /** Set by release(): nothing else may take it past the browser's warning. */
   mayKeep?: boolean
+  /** Roo asked for it to be canceled; Chromium reports that as `canceled` too. */
+  canceledByRoo?: boolean
   finishedAt?: number
   /**
    * The agent this file belongs to: it surely started the download, and the
@@ -411,6 +413,8 @@ export class DownloadTracker {
   }
 
   async cancel(guid: string): Promise<void> {
+    const record = this.records.get(guid)
+    if (record) record.canceledByRoo = true
     await this.browser.cancelDownload({ guid })
   }
 
@@ -533,6 +537,7 @@ export class DownloadTracker {
         return 'kept'
       }
       record.state = 'canceled'
+      record.canceledByRoo = true
       record.filePath = undefined
     }
     return record.state === 'canceled' ? 'removed' : 'kept'
@@ -963,7 +968,11 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
     ? `${formatBytes(record.receivedBytes)} of ${formatBytes(record.totalBytes)}`
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${record.state} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+  const state =
+    record.state === 'canceled' && !record.canceledByRoo
+      ? 'failed'
+      : record.state
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${state} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }
 
 /**
