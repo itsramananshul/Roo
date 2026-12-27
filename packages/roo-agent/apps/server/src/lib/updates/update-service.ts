@@ -61,6 +61,10 @@ import { compareVersions, normalizeVersionTag } from './version-compare'
 export const STATUS_CACHE_TTL_MS = 60 * 60 * 1000
 /** Failed checks are retried sooner than successful ones are refreshed. */
 export const ERROR_CACHE_TTL_MS = 5 * 60 * 1000
+/** A GitHub request that has not answered by then is given up. */
+export const REQUEST_TIMEOUT_MS = 15 * 1000
+/** A download that receives no bytes for this long fails. */
+export const DOWNLOAD_STALL_TIMEOUT_MS = 15 * 1000
 
 export interface UpdateAssetStatus {
   name: string
@@ -134,6 +138,10 @@ export interface UpdateServiceOptions {
   spawner?: DetachedSpawner
   /** Free bytes on the drive of a path; null when unknown. */
   freeBytes?: (path: string) => Promise<number | null>
+  /** How long a GitHub request may take before it is given up. */
+  requestTimeoutMs?: number
+  /** How long a download may go without receiving bytes before it fails. */
+  downloadStallTimeoutMs?: number
   now?: () => number
   env?: NodeJS.ProcessEnv
 }
@@ -180,7 +188,10 @@ export class UpdateService {
   private readonly installDir: string | null
   private readonly now: () => number
   private cache: CheckResult | null = null
-  private inflight: Promise<CheckResult> | null = null
+  private inflight: {
+    promise: Promise<CheckResult>
+    controller: AbortController
+  } | null = null
   private download: DownloadStatus = {
     phase: 'idle',
     version: null,
@@ -243,36 +254,67 @@ export class UpdateService {
 
   private async check(refresh: boolean): Promise<CheckResult> {
     if (!refresh && this.cache && this.isFresh(this.cache)) return this.cache
-    if (this.inflight) return this.inflight
-    this.inflight = (async () => {
-      try {
-        const release = await fetchLatestRelease({
-          repo: this.repo,
-          apiBase: this.options.apiBase,
-          fetchImpl: this.options.fetchImpl,
-        })
-        this.lastRelease = release
-        return { at: this.now(), release, error: null }
-      } catch (error) {
-        const classified =
-          error instanceof ReleaseCheckError
-            ? error
-            : new ReleaseCheckError(
-                'http_error',
-                error instanceof Error ? error.message : String(error),
-              )
-        logger.warn('Update check failed', {
-          kind: classified.kind,
-          error: classified.message,
-        })
-        return { at: this.now(), release: null, error: classified }
-      }
-    })()
+    if (this.inflight) {
+      if (!refresh) return this.inflight.promise
+      this.inflight.controller.abort()
+    }
+    const controller = new AbortController()
+    const timeoutMs = this.options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    const entry = {
+      controller,
+      promise: (async (): Promise<CheckResult> => {
+        try {
+          const release = await fetchLatestRelease({
+            repo: this.repo,
+            apiBase: this.options.apiBase,
+            fetchImpl: this.options.fetchImpl,
+            signal: controller.signal,
+          })
+          this.lastRelease = release
+          return { at: this.now(), release, error: null }
+        } catch (error) {
+          const classified =
+            error instanceof ReleaseCheckError
+              ? error
+              : new ReleaseCheckError(
+                  'offline',
+                  `Could not reach GitHub: ${error instanceof Error ? error.message : String(error)}`,
+                )
+          const message = timedOut
+            ? `Could not reach GitHub: timed out after ${timeoutMs} ms.`
+            : classified.message
+          logger.warn('Update check failed', {
+            kind: classified.kind,
+            error: message,
+          })
+          return {
+            at: this.now(),
+            release: null,
+            error: new ReleaseCheckError(
+              classified.kind,
+              message,
+              classified.retryAfter,
+            ),
+          }
+        }
+      })(),
+    }
+    this.inflight = entry
     try {
-      this.cache = await this.inflight
-      return this.cache
+      const result = await entry.promise
+      if (this.inflight === entry) {
+        this.inflight = null
+        if (!controller.signal.aborted) this.cache = result
+      }
+      return result
     } finally {
-      this.inflight = null
+      clearTimeout(timer)
+      if (this.inflight === entry) this.inflight = null
     }
   }
 
@@ -516,11 +558,26 @@ export class UpdateService {
       received: 0,
       total: asset.size,
     }
+    const controller = new AbortController()
+    const stallTimeoutMs =
+      this.options.downloadStallTimeoutMs ?? DOWNLOAD_STALL_TIMEOUT_MS
+    let stalled = false
+    let stallTimer: ReturnType<typeof setTimeout> | undefined
+    const armStall = () => {
+      if (stallTimer) clearTimeout(stallTimer)
+      stallTimer = setTimeout(() => {
+        stalled = true
+        controller.abort()
+      }, stallTimeoutMs)
+    }
+    armStall()
     this.downloading = downloadReleaseAsset({
       asset,
       directory: this.updatesDir,
       fetchImpl: this.options.fetchImpl,
+      signal: controller.signal,
       onProgress: ({ received, total }) => {
+        armStall()
         this.download = { ...this.download, received, total }
       },
     })
@@ -537,11 +594,20 @@ export class UpdateService {
         logger.info('Update downloaded', { version, asset: asset.name })
       })
       .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
+        const timeout =
+          stallTimeoutMs >= 1000
+            ? `${Math.round(stallTimeoutMs / 1000)} seconds`
+            : `${stallTimeoutMs} ms`
+        const message = stalled
+          ? `Download timed out: no data arrived for ${timeout}.`
+          : error instanceof Error
+            ? error.message
+            : String(error)
         this.download = { ...this.download, phase: 'failed', error: message }
         logger.warn('Update download failed', { version, error: message })
       })
       .finally(() => {
+        if (stallTimer) clearTimeout(stallTimer)
         this.downloading = null
       })
     return this.buildStatus(check)
