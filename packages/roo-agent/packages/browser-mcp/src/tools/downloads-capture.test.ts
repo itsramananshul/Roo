@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -95,15 +96,6 @@ function setup(onClick: () => void = () => {}) {
     const filePath = join(folder, savedName)
     return Object.assign(
       () => {
-        if (behavior === 'allow' && Buffer.byteLength(name) > 240) {
-          handlers.get('downloadProgress')?.({
-            guid,
-            state: 'canceled',
-            receivedBytes: 0,
-            totalBytes: 1,
-          })
-          return
-        }
         writeFileSync(filePath, name)
         handlers.get('downloadProgress')?.({
           guid,
@@ -113,7 +105,16 @@ function setup(onClick: () => void = () => {}) {
           filePath,
         })
       },
-      { filePath },
+      {
+        filePath,
+        fail: () =>
+          handlers.get('downloadProgress')?.({
+            guid,
+            state: 'canceled',
+            receivedBytes: 0,
+            totalBytes: 1,
+          }),
+      },
     )
   }
   return { session, tracker, begin, folder: () => folder }
@@ -192,10 +193,7 @@ describe('while `download` waits for its file', () => {
     }
     const [name] = notes()
     const file = join(dir, 'tool-output', name)
-    const note = JSON.parse(readFileSync(file, 'utf8')) as {
-      path: string
-      name?: string
-    }
+    const note = JSON.parse(readFileSync(file, 'utf8')) as { path: string }
     expect(note.path).toBe(savedPath)
     stop.abort()
     await waiting
@@ -219,31 +217,59 @@ describe('while `download` waits for its file', () => {
   })
 })
 
-describe('a suggested name too long for the filesystem', () => {
-  it('saves the download under a shortened name', async () => {
-    const longName = `${'a'.repeat(249)}.pdf`
+describe('what the browser lists afterwards', () => {
+  it('keeps the real names, for his downloads and for the own one', async () => {
+    const listed: string[] = []
     const t = setup(() => {
-      t.begin(longName, BY_AGENT, 'guid-long')()
+      for (const [name, cause, guid] of [
+        ['holiday.pdf', { by: 'user' }, 'guid-his'],
+        ['own.pdf', BY_AGENT, 'guid-own'],
+      ] as const) {
+        const finish = t.begin(name, cause, guid)
+        listed.push(finish.filePath)
+        finish()
+      }
     })
     const result = await executeTool(
       download,
       { page: 1, ref: 'e1' },
       { session: t.session, caller },
     )
-    expect(result.isError).toBeFalsy()
-    const path = pathOf(result)
-    expect(Buffer.byteLength(basename(path))).toBeLessThanOrEqual(200)
-    expect(basename(path)).toEndWith('.pdf')
-    expect(readFileSync(path, 'utf8')).toBe(longName)
+    await t.tracker.waitForFinish('guid-his')
+    expect(listed.map((path) => basename(path))).toEqual([
+      'holiday.pdf',
+      'own.pdf',
+    ])
+    // The list opens the file where it was saved: the own one is still there,
+    // and a link leads to his.
+    expect(pathOf(result)).toBe(listed[1])
+    expect(readFileSync(listed[1], 'utf8')).toBe('own.pdf')
+    expect(realpathSync(listed[0])).toBe(
+      realpathSync(join(hisFolder, 'holiday.pdf')),
+    )
+    expect(readdirSync(hisFolder)).toEqual(['holiday.pdf'])
+    expect(notes()).toEqual([])
   })
+})
 
-  it('keeps a downloadable name on every system', async () => {
-    const { safeDownloadName } = await import('./downloaded-file')
-    expect(safeDownloadName('aux.txt')).toBe('aux-file.txt')
-    expect(safeDownloadName('CON')).toBe('CON-file')
-    expect(safeDownloadName('report:final?.pdf')).toBe('report-final-.pdf')
-    expect(safeDownloadName('.hidden ')).toBe('hidden')
-    expect(safeDownloadName('..')).toBe('download')
+describe('a suggested name too long for the filesystem', () => {
+  it('says that the name may be why nothing was saved', async () => {
+    const run = async (name: string) => {
+      const t = setup(() => {
+        t.begin(name, BY_AGENT, 'guid-long').fail()
+      })
+      const result = await executeTool(
+        download,
+        { page: 1, ref: 'e1' },
+        { session: t.session, caller },
+      )
+      expect(result.isError).toBe(true)
+      return JSON.stringify(result.content)
+    }
+    expect(await run(`${'a'.repeat(249)}.pdf`)).toContain(
+      'too long to save on this computer',
+    )
+    expect(await run('short.pdf')).not.toContain('too long')
   })
 })
 
