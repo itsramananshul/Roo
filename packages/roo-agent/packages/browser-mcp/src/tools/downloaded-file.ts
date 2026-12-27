@@ -112,31 +112,48 @@ export async function moveDownload(
 /** Room under the usual 255-byte filename limit, also for a number suffix. */
 const MAX_DOWNLOAD_NAME_BYTES = 200
 
+/** Names Windows keeps for devices; it refuses them with any extension. */
+const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[0-9¹²³])$/i
+
+const UNSAFE_NAME_CHARS = '<>:"/\\|?*'
+
+/** Replaces characters no common filesystem accepts with a dash. */
+function cleanDownloadName(name: string): string {
+  let out = ''
+  for (const character of name.normalize('NFC')) {
+    const code = character.codePointAt(0) ?? 0
+    out +=
+      code < 0x20 || UNSAFE_NAME_CHARS.includes(character) ? '-' : character
+  }
+  return out.replace(/^[. ]+|[. ]+$/g, '')
+}
+
 /** A server-suggested file name that a filesystem can hold, keeping its extension. */
 export function safeDownloadName(name: string): string {
-  const cleaned = name
-    .normalize('NFC')
-    .replace(/[\\/\0]+/g, '-')
-    .replace(/^[. ]+|[. ]+$/g, '')
+  const cleaned = cleanDownloadName(name)
   if (!cleaned) return 'download'
-  if (Buffer.byteLength(cleaned) <= MAX_DOWNLOAD_NAME_BYTES) return cleaned
-  const dot = cleaned.lastIndexOf('.')
-  const extension =
-    dot > 0 && Buffer.byteLength(cleaned.slice(dot)) <= 32
-      ? cleaned.slice(dot)
-      : ''
-  const stem = extension ? cleaned.slice(0, dot) : cleaned
-  let kept = ''
-  let bytes = 0
-  const room = MAX_DOWNLOAD_NAME_BYTES - Buffer.byteLength(extension)
-  for (const character of stem) {
-    const size = Buffer.byteLength(character)
-    if (bytes + size > room) break
-    kept += character
-    bytes += size
+  let kept = cleaned
+  if (Buffer.byteLength(kept) > MAX_DOWNLOAD_NAME_BYTES) {
+    const dot = kept.lastIndexOf('.')
+    const extension =
+      dot > 0 && Buffer.byteLength(kept.slice(dot)) <= 32 ? kept.slice(dot) : ''
+    const stem = extension ? kept.slice(0, dot) : kept
+    let head = ''
+    let bytes = 0
+    const room = MAX_DOWNLOAD_NAME_BYTES - Buffer.byteLength(extension)
+    for (const character of stem) {
+      const size = Buffer.byteLength(character)
+      if (bytes + size > room) break
+      head += character
+      bytes += size
+    }
+    head = head.replace(/[. ]+$/g, '')
+    kept = `${head || 'download'}${extension}`
   }
-  kept = kept.replace(/[. ]+$/g, '')
-  return `${kept || 'download'}${extension}`
+  const dot = kept.indexOf('.')
+  const stem = dot === -1 ? kept : kept.slice(0, dot)
+  if (!WINDOWS_DEVICE.test(stem)) return kept
+  return `${stem}-file${kept.slice(stem.length)}`
 }
 
 /** Puts the file at `target` too; false when something is there already. */

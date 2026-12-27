@@ -93,25 +93,28 @@ function setup(onClick: () => void = () => {}) {
     })
     const savedName = behavior === 'allowAndName' ? guid : name
     const filePath = join(folder, savedName)
-    return () => {
-      if (behavior === 'allow' && Buffer.byteLength(name) > 240) {
+    return Object.assign(
+      () => {
+        if (behavior === 'allow' && Buffer.byteLength(name) > 240) {
+          handlers.get('downloadProgress')?.({
+            guid,
+            state: 'canceled',
+            receivedBytes: 0,
+            totalBytes: 1,
+          })
+          return
+        }
+        writeFileSync(filePath, name)
         handlers.get('downloadProgress')?.({
           guid,
-          state: 'canceled',
-          receivedBytes: 0,
+          state: 'completed',
+          receivedBytes: 1,
           totalBytes: 1,
+          filePath,
         })
-        return
-      }
-      writeFileSync(filePath, name)
-      handlers.get('downloadProgress')?.({
-        guid,
-        state: 'completed',
-        receivedBytes: 1,
-        totalBytes: 1,
-        filePath,
-      })
-    }
+      },
+      { filePath },
+    )
   }
   return { session, tracker, begin, folder: () => folder }
 }
@@ -172,8 +175,11 @@ describe('while `download` waits for its file', () => {
 
   it('gives his file back after the server has died meanwhile', async () => {
     let finish = () => {}
+    let savedPath = ''
     const t = setup(() => {
-      finish = t.begin('his.pdf', { by: 'user' })
+      const begun = t.begin('his.pdf', { by: 'user' }, 'guid-his')
+      savedPath = begun.filePath
+      finish = begun
     })
     const stop = new AbortController()
     const waiting = executeTool(
@@ -186,7 +192,11 @@ describe('while `download` waits for its file', () => {
     }
     const [name] = notes()
     const file = join(dir, 'tool-output', name)
-    const note = JSON.parse(readFileSync(file, 'utf8')) as { path: string }
+    const note = JSON.parse(readFileSync(file, 'utf8')) as {
+      path: string
+      name?: string
+    }
+    expect(note.path).toBe(savedPath)
     stop.abort()
     await waiting
     // The same server looks after it itself.
@@ -195,13 +205,13 @@ describe('while `download` waits for its file', () => {
     // Another one finds the note of a process that is gone.
     const gone = Bun.spawnSync(['true']).pid
     writeFileSync(file, JSON.stringify({ ...note, pid: gone }))
-    const partial = `${note.path}.crdownload`
+    const partial = `${savedPath}.crdownload`
     writeFileSync(partial, '')
     const returned = setup().tracker.returnLeftDownloads()
     await Bun.sleep(30)
     expect(notes()).toEqual([name])
     rmSync(partial)
-    writeFileSync(note.path, 'his')
+    writeFileSync(savedPath, 'his')
     await returned
     expect(readFileSync(join(hisFolder, 'his.pdf'), 'utf8')).toBe('his')
     expect(notes()).toEqual([])
@@ -225,6 +235,15 @@ describe('a suggested name too long for the filesystem', () => {
     expect(Buffer.byteLength(basename(path))).toBeLessThanOrEqual(200)
     expect(basename(path)).toEndWith('.pdf')
     expect(readFileSync(path, 'utf8')).toBe(longName)
+  })
+
+  it('keeps a downloadable name on every system', async () => {
+    const { safeDownloadName } = await import('./downloaded-file')
+    expect(safeDownloadName('aux.txt')).toBe('aux-file.txt')
+    expect(safeDownloadName('CON')).toBe('CON-file')
+    expect(safeDownloadName('report:final?.pdf')).toBe('report-final-.pdf')
+    expect(safeDownloadName('.hidden ')).toBe('hidden')
+    expect(safeDownloadName('..')).toBe('download')
   })
 })
 

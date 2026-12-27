@@ -287,7 +287,7 @@ export const download = defineTool({
     const path = finished.filePath ?? join(dir, suggestedFilename)
     if (isAgentsOwn(finished, ctx)) recordBrowserOutputFile(path)
     return textResult(
-      `Downloaded "${suggestedFilename}" to: ${path}${otherNote}`,
+      `Downloaded "${suggestedFilename}" to: ${path}${renameNote(finished)}${otherNote}`,
       {
         page: args.page,
         ref: args.ref,
@@ -298,6 +298,12 @@ export const download = defineTool({
     )
   },
 })
+
+function renameNote(record: DownloadRecord): string {
+  return record.renameFailed
+    ? " (it could not be renamed to its suggested name, so it keeps the browser's temporary name for now)"
+    : ''
+}
 
 /** When to look again for the tab of a download that has just begun. */
 const ORIGIN_RETRY_MS = [0, 200, 600]
