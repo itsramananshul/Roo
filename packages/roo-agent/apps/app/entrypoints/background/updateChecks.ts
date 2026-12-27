@@ -19,16 +19,28 @@ const PERIODIC_ALARM = 'roo-update-check'
 const STARTUP_ALARM = 'roo-update-check-startup'
 const CHECK_PERIOD_MINUTES = 6 * 60
 const STARTUP_DELAY_MINUTES = 1
+const STARTUP_RETRY_MINUTES = 5
 
-async function runCheck(refresh: boolean): Promise<void> {
+/** Whether a check did not answer clearly and is worth trying again soon. */
+function needsRetry(status: Awaited<ReturnType<typeof fetchUpdateStatus>>) {
+  return (
+    status.available === null ||
+    Boolean(status.error && status.errorKind !== 'unsupported_platform')
+  )
+}
+
+async function runCheck(refresh: boolean): Promise<boolean> {
   try {
     const baseUrl = await getAgentServerUrl()
     const status = await fetchUpdateStatus(baseUrl, { refresh })
-    const notice = noticeFromStatus(status)
+    const previous = await updateNoticeStorage.getValue().catch(() => null)
+    const notice = noticeFromStatus(status, previous)
     if (notice !== undefined) await updateNoticeStorage.setValue(notice)
+    return !needsRetry(status)
   } catch {
     // Server not reachable yet or the check failed: keep what was known.
     // The next alarm retries; the settings page shows the error explicitly.
+    return false
   }
 }
 
@@ -60,7 +72,15 @@ export const updateChecks = () => {
   chrome.alarms.onAlarm.addListener((alarm) => {
     // The server caches a check for an hour, so the startup pass reuses a
     // fresh result; the six-hourly pass asks it to go back to GitHub.
-    if (alarm.name === STARTUP_ALARM) void runCheck(false)
+    if (alarm.name === STARTUP_ALARM) {
+      void runCheck(false).then((done) => {
+        if (!done) {
+          return chrome.alarms.create(STARTUP_ALARM, {
+            delayInMinutes: STARTUP_RETRY_MINUTES,
+          })
+        }
+      })
+    }
     if (alarm.name === PERIODIC_ALARM) void runCheck(true)
   })
 }
