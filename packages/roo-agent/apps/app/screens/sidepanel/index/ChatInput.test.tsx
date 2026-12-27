@@ -171,6 +171,15 @@ describe('typing @ in the composer', () => {
     expect(sent).toEqual(['compare @zebra with the others'])
   })
 
+  it('points the message box at the highlighted tab option', async () => {
+    await open()
+    await type('ask @')
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    expect(field.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => picker.onActiveOptionChange?.('tab-option-2'))
+    expect(field.getAttribute('aria-activedescendant')).toBe('tab-option-2')
+  })
+
   it('offers the tabs again for a second @ after a pick', async () => {
     await open()
     await type('compare @zebra')
