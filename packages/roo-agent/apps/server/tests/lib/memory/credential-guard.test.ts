@@ -34,6 +34,11 @@ const SECRETS: Array<[string, string]> = [
   ['SSN 123-45-6789', 'ssn'],
   ['social security number 123456789', 'ssn'],
   ['my PIN is 4821', 'password'],
+  ['My password is: hunter2zz', 'password'],
+  ['My password for Netflix is hunter2zz', 'password'],
+  ['The API key is: abcd1234efgh', 'password'],
+  ['My PIN is: 4821', 'password'],
+  ['my password was changed to hunter2zz', 'password'],
 ]
 
 const SAFE = [
@@ -48,6 +53,8 @@ const SAFE = [
   'Uses a token-based auth flow at work',
   'Maya Chen is the design lead',
   'Prefers 2FA via authenticator apps',
+  'My password for work is stored in the team vault',
+  'My password for the bank is complicated',
 ]
 
 describe('credential guard', () => {
@@ -74,6 +81,12 @@ describe('credential guard', () => {
       'pay with [redacted]',
     )
     expect(redactSecrets('Prefers short answers')).toBe('Prefers short answers')
+    expect(redactSecrets('My password is: hunter2zz')).toBe(
+      'My password is: [redacted]',
+    )
+    expect(redactSecrets('My password for Netflix is hunter2zz')).toBe(
+      'My password for Netflix is [redacted]',
+    )
   })
 
   test('assertNoSecrets throws a typed error', () => {
