@@ -15,6 +15,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { localPathFromLinkId } from '@/lib/markdown-local-links'
 import {
   CHAT_PLATFORM_QUERY_KEYS,
   useAgentBaseUrl,
@@ -29,6 +30,7 @@ import {
   parseDelimited,
   pdfBlobFromDataUrl,
   previewUrl,
+  rawFileUrl,
   resolveLocalHref,
 } from '@/modules/chat/message-previews'
 
@@ -526,9 +528,10 @@ const FileLinks: FC<{ src: string; download?: string }> = ({
 /**
  * Markdown image override so an image the agent writes as a local path
  * (`![chart](/Users/me/chart.png)`) loads through the agent server instead of
- * resolving against the extension's own origin. Links keep Streamdown's own
- * renderer (and its link-safety handling); local files mentioned in text get
- * Open/Download cards from `MessagePreviews` instead.
+ * resolving against the extension's own origin. Web links keep Streamdown's
+ * own renderer (and its link-safety handling); local file links become an
+ * address in the agent server or, when it refuses the file, plainly show the
+ * path instead of a broken tab.
  */
 const LocalAwareImage: FC<ComponentProps<'img'> & { node?: unknown }> = ({
   src,
@@ -551,5 +554,64 @@ const LocalAwareImage: FC<ComponentProps<'img'> & { node?: unknown }> = ({
   )
 }
 
+const LocalFileAnchor: FC<ComponentProps<'span'> & { path: string }> = ({
+  path,
+  children,
+  ...props
+}) => {
+  const baseUrl = useAgentBaseUrl()
+  const href = baseUrl ? rawFileUrl(baseUrl, path) : undefined
+  const availability = useFileAvailability(href, !!href)
+  if (href && availability.state === 'available') {
+    return (
+      <a
+        {...props}
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        data-streamdown="link"
+        className="wrap-anywhere font-medium text-primary underline"
+        title={path}
+      >
+        {children}
+      </a>
+    )
+  }
+  return (
+    <span
+      {...props}
+      className="wrap-anywhere"
+      title={availability.state === 'unavailable' ? availability.reason : path}
+    >
+      {children}
+    </span>
+  )
+}
+
+const LocalFileLink: FC<ComponentProps<'span'> & { node?: unknown }> = ({
+  // react-markdown passes its AST node; it is not a DOM attribute.
+  node: _node,
+  id,
+  children,
+  ...props
+}) => {
+  const path = localPathFromLinkId(id)
+  if (!path) {
+    return (
+      <span {...props} id={id}>
+        {children}
+      </span>
+    )
+  }
+  return (
+    <LocalFileAnchor path={path} {...props}>
+      {children}
+    </LocalFileAnchor>
+  )
+}
+
 /** Stable components map for `MessageResponse` (it memoizes on children). */
-export const LOCAL_FILE_MARKDOWN_COMPONENTS = { img: LocalAwareImage }
+export const LOCAL_FILE_MARKDOWN_COMPONENTS = {
+  img: LocalAwareImage,
+  span: LocalFileLink,
+}

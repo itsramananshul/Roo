@@ -1,5 +1,6 @@
 import { defaultRehypePlugins } from 'streamdown'
 import { rehypeLiteralTags } from './markdown-html'
+import { rehypeLocalFileLinks } from './markdown-local-links'
 
 interface MarkdownNode {
   type: string
@@ -58,11 +59,13 @@ export function rehypeRemotePicturesAsLinks() {
 }
 
 /**
- * Our edit on the source runs before Streamdown's plugins: harmless raw HTML
- * stays HTML while other tags become text. Then Streamdown's plugins, then
- * the picture rule after raw HTML is parsed.
+ * Our two edits on the source run before Streamdown's plugins: harmless raw
+ * HTML stays HTML while other tags become text, and local file links keep
+ * their path through the sanitizer. Then Streamdown's plugins, then the
+ * picture rule after raw HTML is parsed.
  */
 export const SAFE_REHYPE_PLUGINS = [
+  rehypeLocalFileLinks,
   rehypeLiteralTags,
   ...Object.values(defaultRehypePlugins),
   rehypeRemotePicturesAsLinks,
