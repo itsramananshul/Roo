@@ -7,6 +7,9 @@ describe('parseAmount', () => {
     expect(parseAmount('1.234,56')).toBe(1234.56)
     expect(parseAmount('1 234,56')).toBe(1234.56)
     expect(parseAmount('$99')).toBe(99)
+    expect(parseAmount('-£120.00')).toBe(-120)
+    expect(parseAmount('£-120.00')).toBe(-120)
+    expect(parseAmount('-$50.00')).toBe(-50)
     expect(parseAmount('(12.00)')).toBe(-12)
     expect(parseAmount('EUR 1.000')).toBe(1000)
     expect(parseAmount('abc')).toBeUndefined()
@@ -204,6 +207,28 @@ describe('parseInvoiceText', () => {
     )
     expect(deposit.total).toBe(1080)
     expect(deposit.checks.subtotalPlusTaxMatchesTotal).toBe(true)
+  })
+
+  it('keeps the minus sign before a currency symbol', () => {
+    const credit = parseInvoiceText(
+      [
+        'Description\tQty\tUnit Price\tAmount',
+        'Refund\t1\t-$50.00\t-$50.00',
+        'Subtotal\t-$50.00',
+        'Tax\t-$5.00',
+        'Total\t-$55.00',
+      ].join('\n'),
+    )
+    expect(credit.subtotal).toBe(-50)
+    expect(credit.tax).toBe(-5)
+    expect(credit.total).toBe(-55)
+    expect(credit.lineItems).toEqual([
+      { description: 'Refund', quantity: 1, unitPrice: -50, amount: -50 },
+    ])
+    expect(credit.checks.lineItemsSumMatchesSubtotal).toBe(true)
+    expect(credit.checks.subtotalPlusTaxMatchesTotal).toBe(true)
+    const discount = parseInvoiceText('Discount\t1\t-$100.00\t-$100.00')
+    expect(discount.lineItems[0]?.amount).toBe(-100)
   })
 
   it('leaves unknown fields absent instead of guessing', () => {
