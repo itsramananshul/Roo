@@ -43,12 +43,16 @@ let caret = 0
 let sent: string[] = []
 let addedFiles: File[] = []
 let setInputFromCode: ((value: string) => void) | undefined
+let composer: import('./ChatInput').ChatInputHandle | null = null
 
 function Composer({ draft }: { draft: string }) {
   const [input, setInput] = useState(draft)
   text = input
   setInputFromCode = setInput
   return createElement(ChatInput, {
+    ref: (handle) => {
+      composer = handle
+    },
     chatId: 'chat',
     input,
     status: 'ready',
@@ -125,6 +129,59 @@ describe('undo in the composer', () => {
     await act(async () => setInputFromCode?.('from code'))
     const field = document.querySelector('textarea') as HTMLTextAreaElement
     expect(field.value).toBe('from code')
+  })
+})
+
+describe('text put in front of what is typed', () => {
+  const field = () => {
+    const box = document.querySelector('textarea') as HTMLTextAreaElement
+    return Object.assign(box, {
+      setSelectionRange: (start: number, end: number) => {
+        Object.defineProperties(box, {
+          selectionStart: { value: start, configurable: true },
+          selectionEnd: { value: end, configurable: true },
+        })
+      },
+    })
+  }
+
+  it('leaves the caret where the typing goes on', async () => {
+    await open()
+    field().setSelectionRange(0, 0)
+    await act(async () => composer?.prepend('old text '))
+    expect(text).toBe('old text ')
+    expect(field().value).toBe('old text ')
+    expect(field().selectionStart).toBe('old text '.length)
+  })
+
+  it('keeps a key that is pressed before it is drawn', async () => {
+    await open()
+    await type('n')
+    const box = field()
+    box.value = 'n'
+    box.setSelectionRange(1, 1)
+    await act(async () => {
+      composer?.prepend('old text ')
+      const next = `${box.value}e`
+      box.value = next
+      box.setSelectionRange(next.length, next.length)
+      handlers('textarea').onChange({ target: { value: next } })
+    })
+    expect(text).toBe('old text ne')
+    expect(box.value).toBe('old text ne')
+  })
+
+  it('moves an open @ along', async () => {
+    await open()
+    await type('@do')
+    const box = field()
+    box.value = '@do'
+    box.setSelectionRange(3, 3)
+    await act(async () => composer?.prepend('compare '))
+    caret = text.length
+    await type('c')
+    expect(picker.isOpen).toBe(true)
+    expect(picker.filterText).toBe('doc')
   })
 })
 
