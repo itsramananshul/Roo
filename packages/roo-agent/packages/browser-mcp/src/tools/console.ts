@@ -102,7 +102,8 @@ export function entryFromConsoleCall(
 
 export function entryFromException(event: ExceptionThrownEvent): ConsoleEntry {
   const details = event.exceptionDetails
-  const description = details.exception?.description ?? details.text
+  const description =
+    (details.exception ? describeRemote(details.exception) : '') || details.text
   return {
     time: event.timestamp,
     level: 'error',
