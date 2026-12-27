@@ -10,7 +10,7 @@ export const scheduledTaskFormSchema = z
     query: z.string().trim().min(1, 'Prompt is required'),
     scheduleType: z.enum(['daily', 'hourly', 'minutes']),
     scheduleTime: z.string().optional(),
-    scheduleInterval: z.number().int().min(1).max(60).optional(),
+    scheduleInterval: z.number().optional(),
     providerId: z.string().optional(),
     enabled: z.boolean(),
     // Matches the server bound in routes/scheduled-jobs.ts.
@@ -29,15 +29,23 @@ export const scheduledTaskFormSchema = z
         path: ['scheduleTime'],
       })
     }
-    if (
-      (data.scheduleType === 'hourly' || data.scheduleType === 'minutes') &&
-      (!data.scheduleInterval || data.scheduleInterval < 1)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: 'Interval must be at least 1',
-        path: ['scheduleInterval'],
-      })
+    if (data.scheduleType === 'hourly' || data.scheduleType === 'minutes') {
+      const interval = data.scheduleInterval
+      let message: string | undefined
+      if (interval === undefined || interval < 1) {
+        message = 'Interval must be at least 1'
+      } else if (!Number.isInteger(interval)) {
+        message = 'Interval must be a whole number'
+      } else if (interval > 60) {
+        message = 'Interval must be 60 or less'
+      }
+      if (message) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message,
+          path: ['scheduleInterval'],
+        })
+      }
     }
   })
 
