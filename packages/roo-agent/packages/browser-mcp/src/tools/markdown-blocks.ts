@@ -168,10 +168,28 @@ const readQuote: BlockReader = (lines, index) => {
   const quote: string[] = []
   let next = index
   while (next < lines.length && lines[next].trimStart().startsWith('>')) {
-    quote.push(lines[next].trimStart().replace(/^>\s?/, ''))
+    quote.push(lines[next].trimStart().replace(/^>\s?/, '').trim())
     next++
   }
-  return { block: { type: 'quote', text: quote.join(' ') }, next }
+  // An empty ">" line or a list item starts a new line; wrapped text joins.
+  const paragraphs: string[] = []
+  let current: string[] = []
+  const flush = () => {
+    if (current.length) {
+      paragraphs.push(current.join(' '))
+      current = []
+    }
+  }
+  for (const line of quote) {
+    if (!line || itemAt(line)) {
+      flush()
+      if (line) paragraphs.push(line)
+    } else {
+      current.push(line)
+    }
+  }
+  flush()
+  return { block: { type: 'quote', text: paragraphs.join('\n') }, next }
 }
 
 /** Blocks that stand on their own even when they are indented under an item. */

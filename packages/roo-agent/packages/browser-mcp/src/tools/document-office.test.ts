@@ -104,6 +104,15 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('keeps quoted paragraphs and list items on their own lines', () => {
+    expect(parseMarkdownBlocks('> one\n>\n> two\n> - a\n> - b')).toEqual([
+      { type: 'quote', text: 'one\ntwo\n- a\n- b' },
+    ])
+    expect(parseMarkdownBlocks('> one\n> two')).toEqual([
+      { type: 'quote', text: 'one two' },
+    ])
+  })
+
   it('keeps a one-line fenced code span as a paragraph and code run', async () => {
     const markdown = '```npm install```\n\nNext paragraph\n\n# Heading'
     expect(parseMarkdownBlocks(markdown)).toEqual([
