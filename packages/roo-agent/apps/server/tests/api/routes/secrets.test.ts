@@ -132,7 +132,7 @@ describe('/secrets', () => {
     const { routes, states } = app()
     const saved = await states.save('demo', {
       version: 1,
-      url: 'https://example.com/',
+      url: 'https://example.com/cb#access_token=FAKE-TOKEN',
       origin: 'https://example.com',
       cookies: [],
       localStorage: [['k', 'very-private']],
@@ -141,6 +141,7 @@ describe('/secrets', () => {
     const listed = await (await routes.request('/storage-states')).text()
     expect(listed).toContain(saved.id)
     expect(listed).not.toContain('very-private')
+    expect(listed).not.toContain('FAKE-TOKEN')
     const removed = await routes.request(`/storage-states/${saved.id}`, {
       method: 'DELETE',
     })
