@@ -1261,9 +1261,10 @@ export class ChatService {
   /** The request's message as the chat shows it, with its files. */
   private async sentMessage(request: HydratedChatRequest): Promise<UIMessage> {
     const attachments = request.attachments ?? []
+    const imagesSupported = request.supportsImages !== false
     const { images } = await prepareAttachments(
-      attachments.filter(isVisionImage),
-      { imagesSupported: request.supportsImages !== false },
+      imagesSupported ? attachments.filter(isVisionImage) : [],
+      { imagesSupported },
     )
     const files = [
       ...images.map((image) => ({
@@ -1272,7 +1273,9 @@ export class ChatService {
         url: image.dataUrl,
         filename: image.name,
       })),
-      ...documentFileParts(attachments),
+      ...documentFileParts(attachments, {
+        includeVisionImages: !imagesSupported,
+      }),
     ]
     return {
       id: request.messageId ?? crypto.randomUUID(),

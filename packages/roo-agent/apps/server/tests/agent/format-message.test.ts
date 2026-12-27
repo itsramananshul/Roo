@@ -149,6 +149,24 @@ describe('formatUserMessage page content', () => {
     )
   })
 
+  it('does not call text at the limit truncated', () => {
+    const max = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
+    const message = formatUserMessage(
+      'Read this',
+      {
+        activeTab: {
+          id: 10,
+          url: 'https://example.com/exact',
+          title: 'Exact',
+          page: page({ text: 'x'.repeat(max) }),
+        },
+      },
+      'y'.repeat(TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS),
+    )
+    expect(message).not.toContain('[Page text was truncated')
+    expect(message).not.toContain('[Selected text was truncated')
+  })
+
   it('puts remembered notes and summaries before the page and query', () => {
     const message = formatUserMessage(
       'What should I work on?',
