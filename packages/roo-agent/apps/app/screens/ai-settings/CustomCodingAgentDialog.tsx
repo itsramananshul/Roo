@@ -223,7 +223,7 @@ export const CustomCodingAgentDialog: FC<CustomCodingAgentDialogProps> = ({
                 className="font-mono text-sm"
                 value={workingDirectory}
                 onChange={(event) => setWorkingDirectory(event.target.value)}
-                placeholder="Defaults to your home directory"
+                placeholder="Defaults to the shared working folder in Roo's data folder"
               />
             </div>
 
