@@ -10,7 +10,7 @@ import {
 import type { ComponentProps, HTMLAttributes, ReactElement } from 'react'
 import { createContext, memo, useContext, useEffect, useState } from 'react'
 import type { BundledTheme } from 'shiki'
-import { Streamdown } from 'streamdown'
+import { defaultRemarkPlugins, Streamdown } from 'streamdown'
 import { Button } from '@/components/ui/button'
 import { ButtonGroup, ButtonGroupText } from '@/components/ui/button-group'
 import {
@@ -19,6 +19,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { remarkSoftLineBreaks } from '@/lib/markdown-line-breaks'
 import { SAFE_REHYPE_PLUGINS } from '@/lib/markdown-remote-pictures'
 import { cn } from '@/lib/utils'
 
@@ -348,13 +349,26 @@ export const MessageBranchPage = ({
 export type MessageResponseProps = ComponentProps<typeof Streamdown> & {
   /** The reply is still arriving, so a half-written tag or marker may finish later. */
   isStreaming?: boolean
+  /** Keep each line break the user typed. */
+  preserveLineBreaks?: boolean
 }
+
+const LINE_BREAK_REMARK_PLUGINS = [
+  ...Object.values(defaultRemarkPlugins),
+  remarkSoftLineBreaks,
+]
 
 /**
  * @public
  */
 export const MessageResponse = memo(
-  ({ className, isStreaming = false, ...props }: MessageResponseProps) => (
+  ({
+    className,
+    isStreaming = false,
+    preserveLineBreaks = false,
+    remarkPlugins,
+    ...props
+  }: MessageResponseProps) => (
     <Streamdown
       className={cn(
         'size-full [&>*:first-child]:mt-0 [&>*:last-child]:mb-0 [&_[data-streamdown="code-block"]]:w-[calc(100vw-64px)]! [&_[data-streamdown="table-wrapper"]]:w-[calc(100vw-64px)]!',
@@ -377,12 +391,20 @@ export const MessageResponse = memo(
       // off mangles ranges like `[0, 10)`, URLs with brackets and `_ids`.
       mode={isStreaming ? 'streaming' : 'static'}
       parseIncompleteMarkdown={isStreaming}
+      remarkPlugins={
+        preserveLineBreaks
+          ? remarkPlugins
+            ? [...remarkPlugins, remarkSoftLineBreaks]
+            : LINE_BREAK_REMARK_PLUGINS
+          : remarkPlugins
+      }
       {...props}
     />
   ),
   (prevProps, nextProps) =>
     prevProps.children === nextProps.children &&
     prevProps.isStreaming === nextProps.isStreaming &&
+    prevProps.preserveLineBreaks === nextProps.preserveLineBreaks &&
     prevProps.className === nextProps.className &&
     prevProps.components === nextProps.components,
 )

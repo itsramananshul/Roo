@@ -86,6 +86,18 @@ describe('finished text', () => {
   })
 })
 
+describe('line breaks in the user message', () => {
+  it('keeps every line when the message asks for it', () => {
+    const html = reply('Shopping list:\nmilk\neggs\nbread', {
+      preserveLineBreaks: true,
+    })
+    expect(html).toContain('Shopping list:<br')
+    expect(textOf(html.replace(/\n*<br[^>]*>\n*/g, '\n'))).toBe(
+      'Shopping list:\nmilk\neggs\nbread',
+    )
+  })
+})
+
 describe("the user's own message", () => {
   it('uses the normal text colour on parts with their own background', () => {
     ownRule('code-block', 'text-foreground')
