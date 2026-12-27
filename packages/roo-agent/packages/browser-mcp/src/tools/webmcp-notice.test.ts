@@ -65,6 +65,49 @@ function fakeBrowser(
   return { session, fire, invokeCalls, cancelCalls }
 }
 
+const textOf = (result: { content?: unknown }) =>
+  (result.content as Array<{ text?: string }>)
+    .map((item) => item.text ?? '')
+    .join('\n')
+
+describe('WebMCP tools when the page changes', () => {
+  it('forgets a frame tools on navigation and when the frame detaches', async () => {
+    const { session, fire } = fakeBrowser(() => [
+      { name: 'order', frameId: 'f', description: 'Order' },
+      { name: 'search', frameId: 'sub', description: 'Search' },
+    ])
+    Object.assign(session.pages, {
+      getInfo: () => ({ url: 'https://shop.test/' }),
+    })
+    const initial = await executeTool(
+      webmcp,
+      { page: 1, action: 'list' },
+      { session },
+    )
+    expect(textOf(initial)).toContain('order')
+    expect(textOf(initial)).toContain('search')
+
+    fire('Page.frameDetached', { frameId: 'sub' })
+    const afterDetach = await executeTool(
+      webmcp,
+      { page: 1, action: 'list' },
+      { session },
+    )
+    expect(textOf(afterDetach)).toContain('order')
+    expect(textOf(afterDetach)).not.toContain('search')
+
+    fire('Page.frameNavigated', {
+      frame: { id: 'f', url: 'https://shop.test/next' },
+    })
+    const afterNav = await executeTool(
+      webmcp,
+      { page: 1, action: 'list' },
+      { session },
+    )
+    expect(textOf(afterNav)).toContain('no WebMCP tools')
+  })
+})
+
 describe('WebMCP catalog announcement', () => {
   it('announces once, again on change, and stays quiet otherwise', async () => {
     const { session, fire } = fakeBrowser(() => [
@@ -107,17 +150,25 @@ describe('WebMCP catalog announcement', () => {
 describe('a WebMCP call stopped by the user', () => {
   it('does not invoke the tool when Stop came while Page.enable was pending', async () => {
     let release = () => {}
+    let markStarted = () => {}
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve
+    })
     const pageEnable = new Promise<void>((resolve) => {
       release = resolve
     })
     const { session, invokeCalls } = fakeBrowser(
       () => [{ name: 'search_items', frameId: 'f' }],
-      { pageEnable: () => pageEnable },
+      {
+        pageEnable: () => {
+          markStarted()
+          return pageEnable
+        },
+      },
     )
     Object.assign(session.pages, {
       getInfo: () => ({ url: 'https://shop.test/' }),
     })
-    await executeTool(webmcp, { page: 1, action: 'list' }, { session })
     const controller = new AbortController()
     const call = Promise.resolve(
       webmcp.handler(
@@ -126,7 +177,7 @@ describe('a WebMCP call stopped by the user', () => {
         undefined as never,
       ),
     ).catch((error: Error) => error)
-    await Bun.sleep(20)
+    await started
     controller.abort()
     release()
     const result = await Promise.race([
