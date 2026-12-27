@@ -202,4 +202,20 @@ describe('pasting and dropping in the composer', () => {
     expect(prevented).toBe(1)
     expect(addedFiles).toHaveLength(1)
   })
+
+  it('lets dropped text reach the box and still attaches dropped files', async () => {
+    await open()
+    let prevented = 0
+    const event = (files: File[]) => ({
+      dataTransfer: { files, types: ['Files'] },
+      preventDefault: () => {
+        prevented += 1
+      },
+    })
+    await act(async () => handlers('section').onDrop(event([])))
+    expect(prevented).toBe(0)
+    await act(async () => handlers('section').onDrop(event([picture()])))
+    expect(prevented).toBe(1)
+    expect(addedFiles).toHaveLength(1)
+  })
 })

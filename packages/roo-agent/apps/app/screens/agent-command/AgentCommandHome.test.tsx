@@ -194,3 +194,24 @@ it('pastes text from a clipboard that also holds a picture', async () => {
   expect(prevented).toBe(0)
   expect(document.body.textContent).not.toContain('Attachments are not')
 })
+
+it('lets dropped text reach the box', async () => {
+  let prevented = 0
+  const element = document.querySelector('textarea') as HTMLTextAreaElement
+  const section = element.closest('section') as HTMLElement
+  const sectionKey = Object.keys(section).find((each) =>
+    each.startsWith('__reactProps$'),
+  )
+  const props = (
+    section as unknown as Record<string, { onDrop: (event: unknown) => void }>
+  )[sectionKey ?? '']
+  await page.run(() =>
+    props?.onDrop({
+      dataTransfer: { files: [], types: ['text/plain'] },
+      preventDefault: () => {
+        prevented += 1
+      },
+    }),
+  )
+  expect(prevented).toBe(0)
+})
