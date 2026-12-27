@@ -6,11 +6,13 @@ import {
   useContext,
   useEffect,
   useRef,
+  useState,
 } from 'react'
 import { chatDictations } from '@/lib/voice/dictations'
 import { useSyncRemoteIntegrations } from '@/modules/mcp/sync-remote-integrations.hooks'
 import type { ChatSessionOptions } from './chat-session.hooks'
 import { useOwnSends } from './own-sends.hooks'
+import { PanelDraftKeeper } from './panel-draft'
 
 type ChatSessionContextValue = ReturnType<typeof useOwnSends>
 
@@ -18,6 +20,7 @@ const ChatSessionContext = createContext<ChatSessionContextValue | null>(null)
 const LatestChatSessionContext =
   createContext<RefObject<ChatSessionContextValue> | null>(null)
 const ChatIsWorkingContext = createContext(false)
+const PanelDraftContext = createContext<PanelDraftKeeper | null>(null)
 
 export const ChatSessionProvider: FC<
   { children: ReactNode } & ChatSessionOptions
@@ -31,7 +34,10 @@ export const ChatSessionProvider: FC<
   useEffect(() => {
     latest.current = session
   }, [session])
-  // This stays while the side panel shows the history, unlike the composer.
+  // These stay while the side panel shows the history, unlike the composer.
+  const [draftKeeper] = useState(
+    () => new PanelDraftKeeper(session.conversationId),
+  )
   const openChat = session.isRestoringConversation
     ? null
     : session.conversationId
@@ -45,7 +51,9 @@ export const ChatSessionProvider: FC<
             session.status === 'streaming' || session.status === 'submitted'
           }
         >
-          {children}
+          <PanelDraftContext.Provider value={draftKeeper}>
+            {children}
+          </PanelDraftContext.Provider>
         </ChatIsWorkingContext.Provider>
       </LatestChatSessionContext.Provider>
     </ChatSessionContext.Provider>
@@ -75,6 +83,17 @@ export const useLatestChatSession = () => {
     )
   }
   return latest
+}
+
+/** What keeps the side panel's unsent message across a reload of its page. */
+export const usePanelDraftKeeper = () => {
+  const keeper = useContext(PanelDraftContext)
+  if (!keeper) {
+    throw new Error(
+      'usePanelDraftKeeper must be used within a ChatSessionProvider',
+    )
+  }
+  return keeper
 }
 
 /** Whether the agent is working. Renders again only when that changes. */

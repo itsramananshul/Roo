@@ -15,6 +15,16 @@ describe('background tab replacement handling', () => {
     )
     expect(backgroundSource).toContain('replaceTab(addedTabId, removedTabId)')
   })
+
+  it('moves the unsent message, and forgets it when the tab closes', () => {
+    expect(backgroundSource).toContain(
+      'movePanelDraft(removedTabId, addedTabId)',
+    )
+    const onRemoved = backgroundSource.slice(
+      backgroundSource.indexOf('chrome.tabs.onRemoved.addListener'),
+    )
+    expect(onRemoved.slice(0, 200)).toContain('removePanelDraft(tabId)')
+  })
 })
 
 describe('background panel close handling', () => {

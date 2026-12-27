@@ -13,6 +13,10 @@ import {
   getMcpServerUrl,
 } from '@/lib/browser/helpers'
 import {
+  movePanelDraft,
+  removePanelDraft,
+} from '@/lib/browser/panelDraftStorage'
+import {
   initializeSidePanelOptions,
   openSidePanel,
   prepareTabSidePanel,
@@ -132,6 +136,7 @@ export default defineBackground(() => {
       if (changed) await conversationActiveTabsStorage.setValue(next)
     }).catch(() => undefined)
     void moveConversationForTab(removedTabId, addedTabId).catch(() => undefined)
+    void movePanelDraft(removedTabId, addedTabId).catch(() => undefined)
     void conversationPanelBroker
       .replaceTab(addedTabId, removedTabId)
       .catch(() => undefined)
@@ -257,6 +262,7 @@ export default defineBackground(() => {
   })
 
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
+    void removePanelDraft(tabId).catch(() => undefined)
     void withActiveTabs(async () => {
       const active = await conversationActiveTabsStorage.getValue()
       const key =
