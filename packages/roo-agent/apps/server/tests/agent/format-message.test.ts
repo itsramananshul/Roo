@@ -149,6 +149,59 @@ describe('formatUserMessage page content', () => {
     )
   })
 
+  it('keeps a cut from splitting an emoji in page or selected text', () => {
+    const loneSurrogate =
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+    const maxPage = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
+    const maxSelected = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
+    const emoji = '😀'
+
+    const message = formatUserMessage(
+      'Read this',
+      {
+        activeTab: {
+          id: 10,
+          url: 'https://example.com/emoji',
+          title: 'Emoji',
+          page: page({ text: `${'x'.repeat(maxPage - 1)}${emoji}tail` }),
+        },
+      },
+      `${'y'.repeat(maxSelected - 1)}${emoji}tail`,
+      { url: 'https://example.com/emoji', title: 'Emoji' },
+    )
+
+    expect(message).not.toMatch(loneSurrogate)
+    expect(message).toContain(
+      `${'x'.repeat(maxPage - 1)}\n[Page text was truncated`,
+    )
+    expect(message).toContain(
+      `${'y'.repeat(maxSelected - 1)}\n[Selected text was truncated`,
+    )
+
+    const alreadyCut = formatUserMessage(
+      'Read this',
+      {
+        activeTab: {
+          id: 10,
+          url: 'https://example.com/emoji',
+          title: 'Emoji',
+          page: page({
+            text: `${'x'.repeat(maxPage - 1)}\uD83D`,
+            textTruncated: true,
+            textTotalLength: maxPage + 1,
+          }),
+        },
+      },
+      `${'y'.repeat(maxSelected - 1)}\uD83D`,
+      { url: 'https://example.com/emoji', title: 'Emoji' },
+      undefined,
+      true,
+      maxSelected + 1,
+    )
+
+    expect(alreadyCut).not.toMatch(loneSurrogate)
+  })
+
   it('does not call text at the limit truncated', () => {
     const max = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
     const message = formatUserMessage(

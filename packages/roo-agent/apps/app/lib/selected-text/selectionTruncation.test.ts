@@ -62,3 +62,34 @@ it('records that a long selection and page text were cut', async () => {
     textTotalLength: 10009,
   })
 })
+
+it('cuts page and selection text without splitting an emoji', async () => {
+  const emoji = '😀'
+  const pageText = `${'x'.repeat(4999)}${emoji}tail`
+  const selected = `${'y'.repeat(4999)}${emoji}tail`
+  const doc = scope.document as {
+    body: { innerText: string }
+  }
+  doc.body.innerText = pageText
+  const script = (await import('@/entrypoints/selection.content'))
+    .default as unknown as { main: () => void }
+  script.main()
+  sent.length = 0
+  marked = selected
+  listeners.get('mouseup')?.({ isTrusted: true })
+
+  expect(sent[0]).toMatchObject({
+    text: 'y'.repeat(4999),
+    truncated: true,
+    totalLength: selected.length,
+  })
+
+  const page = (await handlers.get('runtime.getPageContext')?.(undefined)) as {
+    text: string
+  }
+  expect(page).toMatchObject({
+    text: 'x'.repeat(4999),
+    textTruncated: true,
+    textTotalLength: pageText.length,
+  })
+})

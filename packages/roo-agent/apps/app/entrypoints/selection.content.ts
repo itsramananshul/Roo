@@ -11,6 +11,12 @@ const MAX_HEADINGS = 40
 
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim()
 
+/** Cuts text at maxChars without leaving half of an emoji behind. */
+const fitText = (text: string, maxChars: number) => {
+  const cut = text.length > maxChars ? text.slice(0, maxChars) : text
+  return cut.replace(/[\uD800-\uDBFF]$/, '')
+}
+
 const metaContent = (selector: string): string | undefined => {
   const value = document
     .querySelector<HTMLMetaElement>(selector)
@@ -39,7 +45,7 @@ function readPageSnapshot(): PageSnapshot {
     .trim()
   const maxChars = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
   const textTruncated = fullText.length > maxChars
-  const text = textTruncated ? fullText.slice(0, maxChars) : fullText
+  const text = fitText(fullText, maxChars)
 
   return {
     url: window.location.href,
@@ -88,7 +94,7 @@ export default defineContentScript({
         RuntimeMessageType.selectedText,
         text
           ? {
-              text: truncated ? text.slice(0, maxChars) : text,
+              text: fitText(text, maxChars),
               pageUrl: window.location.href,
               pageTitle: document.title,
               ...(truncated
