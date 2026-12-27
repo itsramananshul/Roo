@@ -356,7 +356,7 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
       'box-shadow:0 0 0 3px '+color+'40,0 0 16px '+color+'aa;pointer-events:none;display:none;';
     var l=document.createElement('div');l.textContent=s.label||'';
     l.style.cssText='position:absolute;left:-3px;background:'+color+';color:#fff;font:600 12px/18px system-ui,-apple-system,sans-serif;'+
-      'padding:1px 7px;border-radius:5px;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;';
+      'padding:1px 7px;border-radius:5px;white-space:nowrap;max-width:min(320px,calc(100vw - 8px));overflow:hidden;text-overflow:ellipsis;';
     if(!s.label)l.style.display='none';
     b.appendChild(l);root.appendChild(b);
     return {b:b,l:l,s:s,el:s.arg===null?null:els[s.arg],dx:s.x||0,dy:s.y||0};
@@ -376,8 +376,20 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
       var pad=4;x.b.style.display='block';
       x.b.style.left=(r.left-pad)+'px';x.b.style.top=(r.top-pad)+'px';
       x.b.style.width=(r.width+2*pad)+'px';x.b.style.height=(r.height+2*pad)+'px';
-      x.l.style.top=r.top-pad<22?'calc(100% + 3px)':'-22px';
+      if(x.l.style.display==='none')continue;
+      var boxLeft=r.left-pad,labelH=x.l.offsetHeight||20;
+      var labelTop=labelTopFor(r,pad,labelH,window.innerHeight);
+      x.l.style.top=labelTop;
+      var labelWidth=x.l.offsetWidth||0,labelLeft=-3;
+      if(boxLeft+labelLeft+labelWidth>window.innerWidth-4)labelLeft=window.innerWidth-4-labelWidth-boxLeft;
+      if(boxLeft+labelLeft<4)labelLeft=4-boxLeft;
+      x.l.style.left=labelLeft+'px';
     }
+  }
+  function labelTopFor(r,pad,labelH,winH){
+    if(r.top-pad>=labelH+2)return '-22px';
+    if(winH-(r.top+r.height+pad)>=labelH+2)return 'calc(100% + 3px)';
+    return '3px';
   }
   function loop(){if(stopped)return;update();requestAnimationFrame(loop);}
   // rAF pauses in hidden tabs, so URL changes (pushState) are also caught by a timer.
