@@ -60,6 +60,11 @@ export default defineContentScript({
   matches: ['*://*/*'],
   runAt: 'document_idle',
   main() {
+    // Text marked on the page before belongs to that page, not this one.
+    sendRuntimeMessage(RuntimeMessageType.selectedText, null).catch(
+      () => undefined,
+    )
+
     onRuntimeMessage(RuntimeMessageType.getPageContext, () =>
       readPageSnapshot(),
     )
