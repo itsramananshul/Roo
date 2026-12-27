@@ -271,6 +271,8 @@ export function buildGoalToolSet(
  * ("I will write GOAL_COMPLETE: when done") is not an outcome.
  */
 const MAX_LINES_AFTER_GOAL_MARKER = 3
+/** A bullet, numbered item or indented line of the marker's own list block. */
+const GOAL_BLOCK_LINE = /^(?:[-*+•·]|\d+[.)])\s+\S|^\s+\S/
 
 const GOAL_MARKER_LINE =
   /^[\s>*_`#-]*GOAL_(COMPLETE|BLOCKED)[*_`]*\s*:[*_`]*\s*(.*)$/i
@@ -290,8 +292,10 @@ export function goalOutcomeFromText(
     const match = GOAL_MARKER_LINE.exec(lines[index] ?? '')
     if (!match) continue
     const rest = lines.slice(index + 1)
+    const nonEmpty = rest.filter((line) => line.trim())
     if (
-      rest.filter((line) => line.trim()).length > MAX_LINES_AFTER_GOAL_MARKER
+      nonEmpty.length > MAX_LINES_AFTER_GOAL_MARKER &&
+      !nonEmpty.every((line) => GOAL_BLOCK_LINE.test(line))
     ) {
       return undefined
     }
