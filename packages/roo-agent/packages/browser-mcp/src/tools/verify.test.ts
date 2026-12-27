@@ -117,14 +117,34 @@ describe('verify helpers', () => {
   })
 })
 
-function fakeBrowser(): BrowserSession {
+function fakeBrowser(
+  options: { extraButtons?: number; selectorMatches?: number } = {},
+): BrowserSession {
   const elements: Record<number, unknown> = {
     20: { visible: true, box: { x: 1, y: 2, width: 30, height: 10 } },
     30: { visible: true },
     40: { visible: true, value: 'a@b.c' },
   }
+  const extraButtons = Array.from(
+    { length: options.extraButtons ?? 0 },
+    (_, index) => index,
+  )
+  for (const index of extraButtons) elements[1000 + index] = { visible: true }
+  const selectorMatches = Array.from(
+    { length: options.selectorMatches ?? 2 },
+    () => ({ label: '<li>', visible: true }),
+  )
+  const axNodes = [
+    ...AX,
+    ...extraButtons.map((index) => ({
+      nodeId: `extra-${index}`,
+      role: { type: 'role', value: 'button' },
+      name: { type: 'computedString', value: `Extra ${index}` },
+      backendDOMNodeId: 1000 + index,
+    })),
+  ]
   const session = {
-    Accessibility: { getFullAXTree: async () => ({ nodes: AX }) },
+    Accessibility: { getFullAXTree: async () => ({ nodes: axNodes }) },
     DOM: {
       getDocument: async () => ({ root: { backendNodeId: 1 } }),
       resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
@@ -137,15 +157,15 @@ function fakeBrowser(): BrowserSession {
           return { result: { value: 'https://shop.test/done' } }
         if (expression === 'document.title')
           return { result: { value: 'Thanks - Shop' } }
-        if (expression.includes('querySelectorAll'))
+        if (expression.includes('querySelectorAll')) {
+          const limit = Number(/,\s*(-?\d+)\)\s*$/.exec(expression)?.[1] ?? 0)
           return {
             result: {
-              value: [
-                { label: '<li>', visible: true },
-                { label: '<li>', visible: true },
-              ],
+              value:
+                limit > 0 ? selectorMatches.slice(0, limit) : selectorMatches,
             },
           }
+        }
         if (expression.includes('innerText'))
           return { result: { value: 'Order confirmed\nTotal $10' } }
         return { result: {} }
@@ -180,6 +200,24 @@ describe('verifyPage', () => {
     expect(report.passed).toBe(true)
     expect(report.url).toBe('https://shop.test/done')
     expect(report.results[4]?.evidence).toContain('(1,2 30x10)')
+  })
+
+  it('counts every match, not only the first 50', async () => {
+    const browser = fakeBrowser({ selectorMatches: 120, extraButtons: 119 })
+    const report = await verifyPage(browser, 1, [
+      { type: 'count', selector: 'li.item', count: 120 },
+      { type: 'count', role: 'button', count: 120 },
+      { type: 'count', selector: 'li.item', max: 60 },
+      { type: 'count', role: 'button', max: 60 },
+    ])
+    expect(report.results.map((result) => result.passed)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ])
+    expect(report.results[2]?.evidence).toContain('count 120')
+    expect(report.results[3]?.evidence).toContain('count 120')
   })
 
   it('fails with reasons', async () => {
