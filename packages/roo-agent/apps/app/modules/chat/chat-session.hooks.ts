@@ -2302,11 +2302,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    * opened another conversation, so this looks at what is shown now.
    */
   const leaveDeletedConversation = (id: string) => {
-    if (conversationIdRef.current !== id) return
     if (openingConversationRef.current !== undefined) {
-      deletedWhileOpeningRef.current = id
+      if (
+        openingConversationRef.current === id ||
+        conversationIdRef.current === id
+      ) {
+        deletedWhileOpeningRef.current = id
+      }
       return
     }
+    if (conversationIdRef.current !== id) return
     resetConversationRef.current()
   }
 

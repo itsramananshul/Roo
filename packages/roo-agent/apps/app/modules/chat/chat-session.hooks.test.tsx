@@ -1302,6 +1302,27 @@ describe('an open chat deleted while another one is loading', () => {
   })
 })
 
+describe('a chat deleted while it is still opening', () => {
+  const open = '00000000-0000-4000-8000-0000000000d1'
+  const target = '00000000-0000-4000-8000-0000000000d2'
+
+  it('is not shown after it was deleted while loading', async () => {
+    savedConversation({ id: open, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(undefined, `/?conversationId=${open}`)
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(open)
+    savedConversation({ id: target, targetType: 'browseros' }, 'new', 'one')
+    server.delay = (request) =>
+      request === `GET /conversations/${target}` ? 150 : 0
+    await panel.run((s) => s.openConversation(target))
+    await panel.run((s) => s.leaveDeletedConversation(target))
+    await panel.settle(250)
+    expect(panel.session().conversationId).not.toBe(target)
+    expect(panel.session().messages).toEqual([])
+    await panel.unmount()
+  })
+})
+
 describe('a message sent while a run is streaming', () => {
   it('hands the connect-card text to the live run instead of showing an error', async () => {
     server.answer = holdReply
