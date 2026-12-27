@@ -82,16 +82,19 @@ describe('createMcpRoutes', () => {
         leaseToken: undefined,
         requestedReadOnly: false,
         includeStructuredContent: false,
+        listChanged: false,
       },
       {
         leaseToken: undefined,
         requestedReadOnly: true,
         includeStructuredContent: true,
+        listChanged: false,
       },
       {
         leaseToken: undefined,
         requestedReadOnly: false,
         includeStructuredContent: false,
+        listChanged: false,
       },
     ])
   })

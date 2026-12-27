@@ -104,6 +104,27 @@ describe('KlavisService', () => {
     expect(client.createStrataCalls).toEqual([])
   })
 
+  it('tells listeners when the MCP tool catalogue changes', async () => {
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      createClient: () => asClient(new StubKlavisClient()),
+      connectedAppsStore: new MemoryConnectedAppsStore(),
+      connect: async () => createHandle(),
+    })
+    const changes = mock(() => {})
+    service.onToolsChanged(changes)
+    service.activate()
+    await nextTick()
+    // Once when built-in apps become active, once when the session is ready.
+    expect(changes.mock.calls.length).toBeGreaterThanOrEqual(2)
+    changes.mockClear()
+    await service.stop()
+    expect(changes).toHaveBeenCalledTimes(1)
+    changes.mockClear()
+    await service.stop()
+    expect(changes).not.toHaveBeenCalled()
+  })
+
   it('connects at launch when the user has connected apps', async () => {
     const service = new KlavisService({
       rooId: 'roo-1',
