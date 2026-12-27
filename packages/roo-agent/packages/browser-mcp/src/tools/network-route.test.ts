@@ -393,4 +393,32 @@ describe('replaying a request with a large body', () => {
     expect(result.isError).toBe(true)
     expect(page.calls.some((c) => c.method === 'Runtime.evaluate')).toBe(false)
   })
+
+  function sentHeaders(page: ReturnType<typeof fakePage>) {
+    const sent = page.calls.find((c) => c.method === 'Runtime.evaluate')
+    const expression = String(sent?.params.expression ?? '')
+    const match = /"headers":(\{[^}]*\})/.exec(expression)
+    return JSON.parse(match?.[1] ?? '{}') as Record<string, string>
+  }
+
+  it.each([
+    [{ 'content-type': 'text/plain' }, { 'content-type': 'text/plain' }],
+    [{ 'content-type': '' }, {}],
+  ])(
+    'overrides a captured header regardless of case: %j',
+    async (requestHeaders, expected) => {
+      const page = fakePage(undefined, answered)
+      await page.capture({
+        headers: { 'Content-Type': 'application/json' },
+        postData: 'a=1',
+      })
+      const result = await page.run({
+        action: 'replay',
+        requestId: '7',
+        requestHeaders,
+      })
+      expect(result.isError).toBeFalsy()
+      expect(sentHeaders(page)).toEqual(expected)
+    },
+  )
 })
