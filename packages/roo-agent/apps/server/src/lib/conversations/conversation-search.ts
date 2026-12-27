@@ -44,12 +44,78 @@ const SNIPPET_CHARS = 180
 const SNIPPET_LEAD_CHARS = 60
 const MAX_TITLE_CHARS = 120
 
+/** Filler words a question is made of, not what it is about. */
+const FILLER_WORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'you',
+  'your',
+  'is',
+  'it',
+  'to',
+  'of',
+  'in',
+  'on',
+  'at',
+  'be',
+  'do',
+  'we',
+  'my',
+  'me',
+  'or',
+  'an',
+  'as',
+  'so',
+  'if',
+  'by',
+  'up',
+  'no',
+  'with',
+  'that',
+  'this',
+  'what',
+  'how',
+  'can',
+  'please',
+  'about',
+  'from',
+  'have',
+  'are',
+  'was',
+  'were',
+  'will',
+  'would',
+  'should',
+  'could',
+  'does',
+  'did',
+  'not',
+  'but',
+  'our',
+  'its',
+  'into',
+  'than',
+  'then',
+  'them',
+  'they',
+  'there',
+  'here',
+  'when',
+  'where',
+])
+
 /** Lowercased, de-duplicated word terms; one-letter words only if alone. */
 export function tokenizeSearchQuery(query: string): string[] {
   const tokens = query.toLowerCase().match(/[\p{L}\p{N}\p{M}]+/gu) ?? []
   const meaningful =
     tokens.length > 1 ? tokens.filter((token) => token.length > 1) : tokens
-  return [...new Set(meaningful)].slice(0, MAX_TERMS)
+  const useful = meaningful.filter((token) => !FILLER_WORDS.has(token))
+  // A query of only filler words still searches for what was typed.
+  return [...new Set(useful.length > 0 ? useful : meaningful)].slice(
+    0,
+    MAX_TERMS,
+  )
 }
 
 /** Escapes LIKE wildcards for a pattern used with `ESCAPE '\'`. */
