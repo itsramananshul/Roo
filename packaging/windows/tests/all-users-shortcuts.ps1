@@ -89,11 +89,12 @@ class P { static void Main() {
     # For one user first, then in Program Files: a pin that already has the
     # other id must get the right one.
     foreach ($case in @(@('one user', "$root\elsewhere", "$perUser.profile.Default"), @('all users', $root, 'Roo-Browser.profile.Default'))) {
-        $before = $env:ProgramFiles
+        # Windows gives every new process its own ProgramFiles, but not this one.
+        $before = $env:ProgramW6432
         try {
-            $env:ProgramFiles = $case[1]
+            $env:ProgramW6432 = $case[1]
             $p = Start-Process -FilePath "$app\Roo.exe" -PassThru
-        } finally { $env:ProgramFiles = $before }
+        } finally { $env:ProgramW6432 = $before }
         if (-not $p.WaitForExit(20000)) { Stop-Process -Id $p.Id; throw 'the launcher did not exit' }
         $exists = Test-Path -LiteralPath $own
         $target = if ($exists) { $wsh.CreateShortcut($own).TargetPath } else { '' }
