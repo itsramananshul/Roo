@@ -7,7 +7,7 @@
  * its ports and its data/profile folder.
  */
 
-import { lstatSync, readlinkSync } from 'node:fs'
+import { lstatSync, readlinkSync, realpathSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { readEnv } from '@roo/shared/env/roo-env'
 
@@ -53,6 +53,11 @@ function looksLikeInstalledRooBrowserPath(binaryPath: string): boolean {
 }
 
 function symlinkPointsToInstalledRoo(binaryPath: string): boolean {
+  try {
+    if (looksLikeInstalledRooBrowserPath(realpathSync(binaryPath))) return true
+  } catch {
+    // A path that does not exist can still be a link whose text names Roo.
+  }
   let current = resolve(binaryPath)
   for (let depth = 0; depth < 10; depth++) {
     let target: string
@@ -76,10 +81,12 @@ export function isInstalledRooBrowserPath(binaryPath: string): boolean {
   )
 }
 
-/** Whether a folder is the installed Roo's data or profile folder. */
-export function isInstalledRooDataPath(value: string): boolean {
+function looksLikeInstalledRooDataPath(value: string): boolean {
   const normalized = normalize(value)
   if (!normalized) return false
+  if (/(^|\/)(?:\.roo(?:-dev)?|\.browseros(?:-dev)?)(\/|$)/.test(normalized)) {
+    return true
+  }
   if (/(^|\/)library\/application support\/roo(\/|$)/.test(normalized)) {
     return true
   }
@@ -102,6 +109,23 @@ export function isInstalledRooDataPath(value: string): boolean {
     }
   }
   return false
+}
+
+/** Whether a folder is the installed Roo's data or profile folder. */
+export function isInstalledRooDataPath(value: string): boolean {
+  if (looksLikeInstalledRooDataPath(value)) return true
+  try {
+    return looksLikeInstalledRooDataPath(realpathSync(value))
+  } catch {
+    return false
+  }
+}
+
+/** Whether a process command line belongs to a test-started Roo process. */
+export function isTestProcessCommand(command: string): boolean {
+  return /--user-data-dir=\S*(?:roo-test-|roo-concurrency-it-)|\broo-server-config-/.test(
+    command,
+  )
 }
 
 export function allowInstalledBrowserForTests(): boolean {

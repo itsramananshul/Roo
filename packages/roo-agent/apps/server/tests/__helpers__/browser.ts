@@ -80,7 +80,11 @@ function killOrphanedTestBrowsers(
   // Matches only Roo processes launched with a test user-data-dir
   // (e.g., /var/folders/.../roo-test-XXXX). Never matches a dev
   // Roo run from ~/Library/Application Support/Roo.
-  const result = spawnSync('pkill', ['-9', '-f', TEST_USER_DATA_PREFIX])
+  const result = spawnSync('pkill', [
+    '-9',
+    '-f',
+    `[-]-user-data-dir=.*${TEST_USER_DATA_PREFIX}`,
+  ])
   if (result.status === 0) {
     console.log(message)
   }
