@@ -7,8 +7,8 @@ import {
   type FileTaker,
   fileReceiver,
 } from './file-receiver'
-import type { ToolContext, ToolDefinition } from './framework'
 import { framedAddresses, framedInSession, isWebPage } from './framed-addresses'
+import type { ToolContext, ToolDefinition } from './framework'
 import { noteOutputSource } from './output-file'
 import { followParts, shownFiles } from './page-parts'
 import { pageUiOf } from './page-ui-notes'
