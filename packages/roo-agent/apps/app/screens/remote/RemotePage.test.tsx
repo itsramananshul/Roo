@@ -30,3 +30,18 @@ it('says so when a phone or the whole feature could not be cut off', () => {
   expect(page).toContain('Could not change remote access: Failed to fetch')
   expect(page).toContain('Could not revoke the device: Unknown device')
 })
+
+it('names the phone switch for screen readers', () => {
+  remote = {
+    status: { enabled: false, lanUrls: [], devices: [], pairing: null },
+    pairing: null,
+    qrUrl: null,
+    isLoading: false,
+    error: null,
+    setEnabled: mutation(),
+    createPairing: mutation(),
+    revoke: mutation(),
+  }
+  const page = renderToStaticMarkup(createElement(RemotePage))
+  expect(page).toContain('aria-label="Allow paired phones"')
+})

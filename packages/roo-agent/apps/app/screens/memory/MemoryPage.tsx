@@ -146,6 +146,7 @@ export const MemoryPage: FC = () => {
               </p>
             </div>
             <Switch
+              aria-label="Learn notes from chats"
               checked={settings?.notesEnabled ?? false}
               disabled={!settings || updateSettings.isPending}
               onCheckedChange={(notesEnabled) =>
@@ -162,6 +163,7 @@ export const MemoryPage: FC = () => {
               </p>
             </div>
             <Switch
+              aria-label="Recall past conversations"
               checked={settings?.historyEnabled ?? false}
               disabled={!settings || updateSettings.isPending}
               onCheckedChange={(historyEnabled) =>
@@ -220,7 +222,7 @@ export const MemoryPage: FC = () => {
               value={draftKind}
               onValueChange={(value) => setDraftKind(value as MemoryNoteKind)}
             >
-              <SelectTrigger className="w-36">
+              <SelectTrigger className="w-36" aria-label="Kind of new note">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

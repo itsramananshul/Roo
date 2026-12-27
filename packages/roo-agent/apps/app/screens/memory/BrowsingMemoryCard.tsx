@@ -132,7 +132,7 @@ export const BrowsingMemoryCard: FC = () => {
               update.mutate({ retentionDays: Number(value) })
             }
           >
-            <SelectTrigger className="w-32">
+            <SelectTrigger className="w-32" aria-label="Keep pages for">
               <SelectValue placeholder="…" />
             </SelectTrigger>
             <SelectContent>

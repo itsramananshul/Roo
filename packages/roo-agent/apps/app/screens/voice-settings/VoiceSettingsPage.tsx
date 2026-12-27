@@ -243,7 +243,10 @@ const EngineCard: FC<{
               update({ engine: next as ConcreteVoiceEngine })
             }
           >
-            <SelectTrigger className="w-full sm:w-96">
+            <SelectTrigger
+              className="w-full sm:w-96"
+              aria-label="Speech engine"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -644,7 +647,10 @@ const ProviderEngineSettings: FC<{
             update({ providerId: value === AUTO_PROVIDER ? null : value })
           }
         >
-          <SelectTrigger className="w-full sm:w-96">
+          <SelectTrigger
+            className="w-full sm:w-96"
+            aria-label="Transcription provider"
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
