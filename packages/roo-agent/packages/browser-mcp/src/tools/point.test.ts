@@ -548,6 +548,19 @@ describe('pickElement', () => {
     })
   })
 
+  it('falls back to the page listener when frame sessions are unavailable', async () => {
+    const tab = fakeTab()
+    Object.assign(tab.session, { onPageSessionEvent: () => null })
+    const picking = pickElement(tab.session, 1)
+    await tab.until(() => methods(tab.calls).includes('Overlay.setInspectMode'))
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 41 })
+    expect(await picking).toMatchObject({
+      status: 'picked',
+      ref: 'e7',
+      name: 'Sign in',
+    })
+  })
+
   it('reports cancelled when the user presses Esc', async () => {
     const tab = fakeTab()
     const picking = pickElement(tab.session, 1)
@@ -613,6 +626,15 @@ describe('pickElement', () => {
       height: 84,
       scale: 1,
     })
+    // The node is resolved in the top frame's world, so its rect can walk
+    // through the frame's position instead of stopping at the frame's window.
+    expect(
+      tab.calls.some(
+        (call) =>
+          call.method === 'DOM.resolveNode' &&
+          call.params.executionContextId === 9,
+      ),
+    ).toBe(true)
   })
 
   it('stops when the signal aborts', async () => {
