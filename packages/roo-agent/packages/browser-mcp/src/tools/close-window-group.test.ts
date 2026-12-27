@@ -98,4 +98,24 @@ describe('closing a window or group that asks "Leave site?"', () => {
     expect(textOf(result)).toContain('group g1 is still open')
     expect(textOf(result)).toContain('dialog')
   })
+
+  it('does not report a close when the open pages cannot be listed', async () => {
+    const b = formBrowser()
+    b.session.windows.close = async () => {}
+    const list = b.session.pages.list
+    let calls = 0
+    ;(b.session.pages as { list: () => Promise<PageInfo[]> }).list =
+      async () => {
+        calls += 1
+        if (calls === 1) return list()
+        throw new Error('CDP busy')
+      }
+    const result = await executeTool(
+      windows,
+      { action: 'close', windowId: 1 },
+      { session: b.session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('window 1 is still open')
+  })
 })
