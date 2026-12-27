@@ -105,7 +105,7 @@ const MAX_CONCURRENCY = 3
 const MAX_CELL_CHARS = 1000
 const SAMPLE_ITEMS = 20
 const SAMPLE_ROWS = 5
-const MAX_SITEMAP_FILES = 10
+const MAX_SITEMAP_FILES = 50
 const MAX_TEXT_BYTES = 5 * 1024 * 1024
 /** Longest robots.txt Crawl-delay honoured; longer values are clamped and reported. */
 const MAX_CRAWL_DELAY_SECONDS = 30
@@ -995,6 +995,10 @@ class CrawlRunner {
     if (!worker) return
     worker.busy = true
     const found: string[] = []
+    const fetched = new Set<string>()
+    const skippedGzip = new Set<string>()
+    let remainingQueue: string[] = []
+    const isGzip = (url: string) => /\.gz(?:$|[?#])/i.test(url)
     try {
       // fetch() needs a same-origin document; robots.txt loading may have left one.
       let site = this.config.startUrl
@@ -1020,11 +1024,14 @@ class CrawlRunner {
           ? [...listed]
           : [`${origin}/sitemap.xml`, `${origin}/sitemap_index.xml`]
       ).filter((url) => sameOrigin(url, site))
-      const fetched = new Set<string>()
       while (queue.length && fetched.size < MAX_SITEMAP_FILES) {
         throwIfAborted(this.signal)
         const url = queue.shift() as string
-        if (fetched.has(url) || url.endsWith('.gz')) continue
+        if (fetched.has(url)) continue
+        if (isGzip(url)) {
+          skippedGzip.add(url)
+          continue
+        }
         fetched.add(url)
         const response = await this.evaluate<{ status: number; text: string }>(
           worker.page,
@@ -1035,6 +1042,7 @@ class CrawlRunner {
         queue.push(...parsed.sitemaps.filter((item) => sameOrigin(item, site)))
         found.push(...parsed.urls)
       }
+      remainingQueue = queue
     } finally {
       worker.busy = false
     }
@@ -1042,14 +1050,26 @@ class CrawlRunner {
       .map((url) => normalizeUrl(url))
       .filter((url): url is string => Boolean(url))
       .filter((url) => this.inCrawledSection(url))
+    const limited = remainingQueue.some(
+      (url) => !fetched.has(url) && !skippedGzip.has(url) && !isGzip(url),
+    )
+    const notes = [
+      ...(limited
+        ? [`stopped after ${MAX_SITEMAP_FILES} sitemap files; more not read`]
+        : []),
+      ...(skippedGzip.size
+        ? [`${skippedGzip.size} gzip sitemap file(s) skipped`]
+        : []),
+    ]
+    const note = notes.length ? `; ${notes.join('; ')}` : ''
     if (section.length === 0) {
       this.state.pagination.push(
-        'section links (no sitemap entries in this section)',
+        `section links (no sitemap entries in this section${note})`,
       )
       return
     }
     this.state.pagination.push(
-      `sitemap (${section.length} URLs in ${this.state.landed?.section ?? this.config.section})`,
+      `sitemap (${section.length} URLs in ${this.state.landed?.section ?? this.config.section}${note})`,
     )
     // The start page itself is just one more entry; keep sitemap order.
     this.state.frontier = []
