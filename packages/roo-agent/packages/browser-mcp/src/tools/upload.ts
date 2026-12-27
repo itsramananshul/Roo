@@ -64,8 +64,9 @@ export async function missingUploadFiles(
 }
 
 /**
- * The complaint for a folder given to an input that takes files, or undefined.
- * The browser accepts it there too and hands the page an unreadable file.
+ * The complaint for a folder given to a file input or a file or several
+ * folders given to a folder input, or undefined. Chromium silently drops
+ * what does not match, so the upload would look complete with nothing sent.
  */
 export async function misplacedFolder(
   files: string[],
@@ -75,14 +76,23 @@ export async function misplacedFolder(
     files.map(async (file) => (await stat(file)).isDirectory()),
   )
   const folder = files.find((_file, index) => isFolder[index])
-  if (folder === undefined) return undefined
+  const file = files.find((_file, index) => !isFolder[index])
   const { session, backendNodeId } = await resolveInput()
   const { node } = await session.DOM.describeNode({ backendNodeId })
   // Attributes come as a flat list: name, value, name, value.
   const takesFolders = node.attributes?.some(
     (name, index) => index % 2 === 0 && name === 'webkitdirectory',
   )
-  return takesFolders
+  if (takesFolders) {
+    if (files.length > 1) {
+      return `this folder input takes one folder at a time, but ${files.length} were given, so none was sent. Upload one folder.`
+    }
+    if (file !== undefined) {
+      return `${file} is a file, and this file input takes a folder. Give it a folder, or use a file input for files.`
+    }
+    return undefined
+  }
+  return folder === undefined
     ? undefined
     : `${folder} is a folder, and this file input takes only files. Name the files in it instead.`
 }

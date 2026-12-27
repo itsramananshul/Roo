@@ -536,6 +536,62 @@ describe('file_chooser', () => {
     expect(text(acted)).not.toContain('A file chooser is waiting')
   })
 
+  it('refuses files or a second folder for a folder input', async () => {
+    const directory = import.meta.dir
+    const withFolderInput = () =>
+      fakeBrowser({
+        inputAttributes: [
+          'type',
+          'file',
+          'multiple',
+          '',
+          'webkitdirectory',
+          '',
+        ],
+      })
+    const oneFile = withFolderInput()
+    const fileResult = await run(
+      upload,
+      { page: 1, ref: 'e1', file: FILE_A },
+      oneFile.session,
+    )
+    expect(fileResult.isError).toBe(true)
+    expect(text(fileResult)).toContain('takes a folder')
+    expect(
+      oneFile.calls.filter((call) => call.method === 'DOM.setFileInputFiles'),
+    ).toEqual([])
+
+    const twoFolders = withFolderInput()
+    const folderResult = await run(
+      upload,
+      { page: 1, ref: 'e1', files: [directory, directory] },
+      twoFolders.session,
+    )
+    expect(folderResult.isError).toBe(true)
+    expect(text(folderResult)).toContain('one folder')
+    expect(
+      twoFolders.calls.filter(
+        (call) => call.method === 'DOM.setFileInputFiles',
+      ),
+    ).toEqual([])
+
+    const chooser = withFolderInput()
+    chooser.emitSession('Page.fileChooserOpened', {
+      frameId: 'F1',
+      mode: 'selectMultiple',
+      backendNodeId: 7,
+    })
+    const chosen = await run(
+      file_chooser,
+      { action: 'choose', page: 1, file: FILE_A },
+      chooser.session,
+    )
+    expect(chosen.isError).toBe(true)
+    expect(
+      chooser.calls.filter((call) => call.method === 'DOM.setFileInputFiles'),
+    ).toEqual([])
+  })
+
   it('refuses a file that does not exist instead of choosing it', async () => {
     const b = fakeBrowser()
     b.emitSession('Page.fileChooserOpened', {
