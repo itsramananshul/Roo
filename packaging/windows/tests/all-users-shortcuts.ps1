@@ -77,6 +77,15 @@ class P { static void Main() {
     $pins = "$root\appdata\Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"
     New-Item -ItemType Directory -Force $pins | Out-Null
     Copy-Item -LiteralPath "$root\common-programs\Roo.lnk" "$pins\Roo.lnk"
+    # A pin of the bare browser must start Roo.exe; a web app's pin and a pin of
+    # another program must stay as they are.
+    foreach ($pin in @(@('Bare', "$app\browser\RooNav.exe", ''), @('App', "$app\browser\RooNav.exe", '--app-id=test'), @('Other', "$env:WINDIR\System32\cmd.exe", ''))) {
+        $link = $wsh.CreateShortcut("$pins\$($pin[0]).lnk")
+        $link.TargetPath = $pin[1]
+        $link.Arguments = $pin[2]
+        $link.Save()
+    }
+    $others = @('App.lnk', 'Other.lnk') | ForEach-Object { (Get-FileHash -LiteralPath "$pins\$_").Hash }
     # For one user first, then in Program Files: a pin that already has the
     # other id must get the right one.
     foreach ($case in @(@('one user', "$root\elsewhere", "$perUser.profile.Default"), @('all users', $root, 'Roo-Browser.profile.Default'))) {
@@ -94,6 +103,12 @@ class P { static void Main() {
         Check "$($case[0]): it starts Roo.exe" ($target -ieq "$app\Roo.exe") $target
         Check "$($case[0]): it carries the browser taskbar id" ($menuId -ceq $case[2]) "shortcut '$menuId', browser '$($case[2])'"
         Check "$($case[0]): the taskbar pin carries it too" ($pinId -ceq $case[2]) "pin '$pinId', browser '$($case[2])'"
+        $bare = $wsh.CreateShortcut("$pins\Bare.lnk")
+        $bareId = Read-Id $pins 'Bare.lnk'
+        Check "$($case[0]): a pin of the bare browser starts Roo.exe" ($bare.TargetPath -ieq "$app\Roo.exe" -and $bare.WorkingDirectory -ieq $app) "$($bare.TargetPath) in $($bare.WorkingDirectory)"
+        Check "$($case[0]): and carries the browser taskbar id" ($bareId -ceq $case[2]) "pin '$bareId', browser '$($case[2])'"
+        $now = @('App.lnk', 'Other.lnk') | ForEach-Object { (Get-FileHash -LiteralPath "$pins\$_").Hash }
+        Check "$($case[0]): other pins stay as they are" (($now -join ' ') -eq ($others -join ' ')) 'a web app or another program was changed'
     }
 } finally {
     Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue

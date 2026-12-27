@@ -330,6 +330,7 @@ windowless program, so no console window ever flashes. It:
   (`System.AppUserModel.ID`), so Roo has one taskbar button. That id depends
   on the Windows account (not for an install in Program Files), so it is set
   at the first launch, not by the installer.
+- makes a taskbar pin that starts the bare `browser\RooNav.exe` start `Roo.exe`.
 
 Overrides, for testing:
 - `ROO_DATA_ROOT`: the data folder.
