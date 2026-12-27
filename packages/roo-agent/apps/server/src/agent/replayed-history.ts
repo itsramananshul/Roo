@@ -6,7 +6,7 @@
 
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { isToolUIPart, type UIMessage } from 'ai'
-import { partsOf } from './message-validation'
+import { partsOf, withoutPictures } from './message-validation'
 
 type Part = UIMessage['parts'][number]
 
@@ -14,7 +14,6 @@ type Part = UIMessage['parts'][number]
 const EARLIER_COMPUTER_TOOL = 'earlier_computer_step'
 const SCREENSHOT_LEFT_OUT =
   'The screenshot from this step is no longer available. Take a new one to see the page.'
-const PICTURE_LEFT_OUT = 'A picture from this step is no longer available.'
 
 /**
  * Whether the model rejects a prompt with a tool call id that has characters
@@ -110,23 +109,6 @@ function plainComputerStep(part: Part): Part {
         .filter(Boolean)
         .join('\n'),
     }),
-  } as Part
-}
-
-function withoutPictures(part: Part): Part {
-  const step = part as Part & Record<string, unknown>
-  const { content } = (step.output ?? {}) as { content?: unknown }
-  if (!Array.isArray(content)) return part
-  return {
-    ...step,
-    output: {
-      ...(step.output as object),
-      content: content.map((item: { type?: unknown } | null) =>
-        item?.type === 'image'
-          ? { type: 'text', text: PICTURE_LEFT_OUT }
-          : item,
-      ),
-    },
   } as Part
 }
 

@@ -181,6 +181,32 @@ function withoutStoredItemId<T extends object>(part: T): T {
   return result as T
 }
 
+/** Names a picture that will not be sent to the model. */
+export const PICTURE_LEFT_OUT =
+  'A picture from this step is no longer available.'
+
+/**
+ * Replaces pictures in an MCP-style tool output with a note. Without the
+ * tool's own formatter the SDK sends the output as JSON text, so an inline
+ * base64 picture would become hundreds of thousands of characters.
+ */
+export function withoutPictures<T extends { type: string }>(part: T): T {
+  const step = part as T & Record<string, unknown>
+  const { content } = (step.output ?? {}) as { content?: unknown }
+  if (!Array.isArray(content)) return part
+  let changed = false
+  const replaced = content.map((item: { type?: unknown } | null) => {
+    if (item?.type !== 'image') return item
+    changed = true
+    return { type: 'text', text: PICTURE_LEFT_OUT }
+  })
+  if (!changed) return part
+  return {
+    ...part,
+    output: { ...(step.output as object), content: replaced },
+  } as T
+}
+
 /**
  * Remove tool parts that reference tools not present in the given toolset.
  *
@@ -192,7 +218,8 @@ function withoutStoredItemId<T extends object>(part: T): T {
  *
  * Tool parts use the type format `tool-${toolName}` (static tools) or
  * `dynamic-tool` (dynamic tools). This function filters out static tool
- * parts whose tool name is not in the provided set.
+ * parts whose tool name is not in the provided set, and replaces pictures in
+ * the output of a removed dynamic tool with a short note.
  */
 export function sanitizeMessagesForToolset(
   messages: UIMessage[],
@@ -201,16 +228,29 @@ export function sanitizeMessagesForToolset(
   return messages
     .map((msg) => {
       const parts = partsOf(msg)
-      const filteredParts = parts.filter((part) => {
+      let changed = false
+      const filteredParts: UIMessage['parts'] = []
+      for (const part of parts) {
         // Static tool parts have type `tool-${toolName}`
         if (part.type.startsWith('tool-')) {
           const toolName = part.type.slice(5)
-          if (!toolNames.has(toolName)) return false
+          if (!toolNames.has(toolName)) {
+            changed = true
+            continue
+          }
         }
-        return true
-      })
+        if (part.type === 'dynamic-tool' && !toolNames.has(part.toolName)) {
+          const pictureless = withoutPictures(part)
+          if (pictureless !== part) {
+            changed = true
+            filteredParts.push(pictureless)
+            continue
+          }
+        }
+        filteredParts.push(part)
+      }
 
-      if (filteredParts.length === parts.length) return msg
+      if (!changed) return msg
       return { ...msg, parts: filteredParts }
     })
     .filter(hasMessageContent)
