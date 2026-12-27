@@ -11,6 +11,7 @@ let jobs: ScheduledJob[] = []
 const runs = new Map<string, ScheduledJobRun>()
 let chats = 0
 let serverUp = true
+let chatFails = false
 const failures: string[] = []
 let failSaving: (run: ScheduledJobRun) => boolean = () => false
 const createdAlarms: string[] = []
@@ -58,6 +59,7 @@ mock.module('@/modules/schedules/schedules.api', () => ({
 mock.module('@/lib/schedules/getChatServerResponse', () => ({
   getChatServerResponse: async () => {
     chats++
+    if (chatFails) throw new Error('The model provider is down')
     return { text: 'ok', finalResult: 'ok', executionLog: '', toolCalls: [] }
   },
 }))
@@ -118,6 +120,8 @@ describe('a scheduled alarm', () => {
     runs.clear()
     clearedAlarms.length = 0
     chats = 0
+    chatFails = false
+    failures.length = 0
   })
 
   it('runs its task', async () => {
@@ -177,6 +181,45 @@ describe('a scheduled alarm', () => {
     // Trying again cannot help until another one is chosen.
     expect(createdAlarms.filter((name) => name.includes('retry'))).toEqual([])
     expect(failures).toEqual([reason])
+  })
+
+  it('notifies when a new firing replaces a pending retry', async () => {
+    jobs = [
+      job('m', {
+        scheduleType: 'minutes',
+        scheduleTime: undefined,
+        scheduleInterval: 1,
+        maxRetries: 2,
+        notifyOnFailure: true,
+      }),
+    ]
+    chatFails = true
+    createdAlarms.length = 0
+    await fire('m')
+    expect(
+      createdAlarms.some((name) => name.includes('scheduled-retry:')),
+    ).toBe(true)
+    expect(failures).toEqual([])
+
+    await fire('m')
+    expect(failures).toEqual(['The model provider is down'])
+  })
+
+  it('does not notify when failure notifications are off', async () => {
+    jobs = [
+      job('n', {
+        scheduleType: 'minutes',
+        scheduleTime: undefined,
+        scheduleInterval: 1,
+        maxRetries: 2,
+        notifyOnFailure: false,
+      }),
+    ]
+    chatFails = true
+    createdAlarms.length = 0
+    await fire('n')
+    await fire('n')
+    expect(failures).toEqual([])
   })
 
   it('does not run a task paused or deleted from another profile', async () => {
