@@ -11,7 +11,7 @@ interface UserMCPIntegrationsList {
   count: number
 }
 
-const INTEGRATIONS_QUERY_KEY = 'klavis-user-integrations'
+export const INTEGRATIONS_QUERY_KEY = 'klavis-user-integrations'
 
 /**
  * Asks the server to refresh from Klavis only when the user has built-in apps
@@ -51,6 +51,9 @@ export const useGetUserMCPIntegrations = () => {
     queryFn: () => getUserMCPIntegrations(agentServerUrl!),
     enabled: !!agentServerUrl,
     refetchOnWindowFocus: true,
+    // Another open panel can hold an older list and write the shared cache
+    // back; this list is always asked for fresh instead.
+    meta: { persist: false },
   })
 
   return {
@@ -58,6 +61,8 @@ export const useGetUserMCPIntegrations = () => {
     isLoading: query.isLoading,
     isFetching: query.isFetching,
     isSuccess: query.isSuccess,
+    isError: query.isError,
+    isFetchedAfterMount: query.isFetchedAfterMount,
     mutate: query.refetch,
   }
 }
