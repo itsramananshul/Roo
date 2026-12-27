@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import {
   deletePasswordFiles,
   exportImportPasswords,
@@ -76,23 +76,60 @@ export interface ImportProgress {
 /**
  * Runs the selected data types for one source in order: bookmarks, history,
  * then passwords. One failing type doesn't stop the others; each reports
- * its own result.
+ * its own result. The run and its result live outside the card so leaving
+ * the page keeps them, and a second start joins or waits rather than
+ * importing the same profile twice at once.
  */
-export function useSourceImport(source: ImportSource) {
-  const [progress, setProgress] = useState<ImportProgress | null>(null)
-  const [results, setResults] = useState<ImportStepResult[]>([])
+interface SourceImportState {
+  running: boolean
+  progress: ImportProgress | null
+  results: ImportStepResult[]
+}
 
-  const run = useMutation({
-    mutationFn: async (types: ImportDataType[]) => {
+const EMPTY_IMPORT_STATE: SourceImportState = {
+  running: false,
+  progress: null,
+  results: [],
+}
+const importStates = new Map<string, SourceImportState>()
+const importRuns = new Map<string, Promise<ImportStepResult[]>>()
+const importListeners = new Set<() => void>()
+
+const importStateOf = (sourceId: string): SourceImportState =>
+  importStates.get(sourceId) ?? EMPTY_IMPORT_STATE
+
+function setImportState(sourceId: string, next: SourceImportState): void {
+  importStates.set(sourceId, next)
+  for (const listener of importListeners) listener()
+}
+
+function subscribeImport(listener: () => void): () => void {
+  importListeners.add(listener)
+  return () => {
+    importListeners.delete(listener)
+  }
+}
+
+function runSourceImport(
+  source: ImportSource,
+  types: ImportDataType[],
+): Promise<ImportStepResult[]> {
+  const existing = importRuns.get(source.id)
+  if (existing) return existing
+  setImportState(source.id, { running: true, progress: null, results: [] })
+  const update = (patch: Partial<SourceImportState>) =>
+    setImportState(source.id, { ...importStateOf(source.id), ...patch })
+  let started: Promise<ImportStepResult[]>
+  started = Promise.resolve()
+    .then(async () => {
       const collected: ImportStepResult[] = []
       const record = (result: ImportStepResult) => {
         collected.push(result)
-        setResults([...collected])
+        update({ results: [...collected] })
       }
-      setResults([])
 
       for (const type of types) {
-        setProgress({ type, done: 0 })
+        update({ progress: { type, done: 0 } })
         try {
           if (type === 'bookmarks') {
             const bookmarks = await readImportBookmarks(source.id)
@@ -100,7 +137,7 @@ export function useSourceImport(source: ImportSource) {
               chromeBookmarksApi,
               source.importFolderTitle,
               bookmarks,
-              (done) => setProgress({ type, done }),
+              (done) => update({ progress: { type, done } }),
               { sourceId: source.id, store: importFolderStore },
             )
             record({ type, status: 'done', counts })
@@ -109,7 +146,10 @@ export function useSourceImport(source: ImportSource) {
             const counts = await writeHistory(
               chromeHistoryApi,
               entries,
-              (done) => setProgress({ type, done, total: entries.length }),
+              (done) =>
+                update({
+                  progress: { type, done, total: entries.length },
+                }),
             )
             record({ type, status: 'done', counts })
           } else {
@@ -128,12 +168,27 @@ export function useSourceImport(source: ImportSource) {
           })
         }
       }
-      setProgress(null)
       return collected
-    },
-  })
+    })
+    .finally(() => {
+      update({ running: false, progress: null })
+      if (importRuns.get(source.id) === started) importRuns.delete(source.id)
+    })
+  importRuns.set(source.id, started)
+  return started
+}
 
-  return { run, progress, results }
+export function useSourceImport(source: ImportSource) {
+  const state = useSyncExternalStore(
+    subscribeImport,
+    () => importStateOf(source.id),
+    () => importStateOf(source.id),
+  )
+  const run = {
+    isPending: state.running,
+    mutate: (types: ImportDataType[]) => runSourceImport(source, types),
+  }
+  return { run, progress: state.progress, results: state.results }
 }
 
 export function useDeletePasswordFiles() {
