@@ -263,9 +263,30 @@ const RUN_STOPPABLE = `async (key, script) => {
     }
     return response;
   })));
+  const plain = (value, path) => {
+    if (value === null) return null;
+    const type = typeof value;
+    if (type === 'bigint') return value.toString();
+    if (type === 'number') return Number.isFinite(value) ? value : String(value);
+    if (type !== 'object') return type === 'function' || type === 'symbol' ? String(value) : value;
+    if (path.includes(value)) return '[Circular]';
+    if (typeof Node === 'function' && value instanceof Node) return typeof value.outerHTML === 'string' ? value.outerHTML : value.nodeName;
+    if (typeof value.toJSON === 'function') { try { const json = value.toJSON(); if (json !== value) return plain(json, [...path, value]); } catch {} }
+    if (value instanceof Date) return value.toISOString();
+    if (value instanceof Map) {
+      const entries = [...value.entries()];
+      if (entries.every(([k]) => typeof k === 'string')) { const out = {}; for (const [k, v] of entries) out[k] = plain(v, [...path, value]); return out; }
+      return entries.map(([k, v]) => [plain(k, [...path, value]), plain(v, [...path, value])]);
+    }
+    if (value instanceof Set) return [...value].map((item) => plain(item, [...path, value]));
+    if (Array.isArray(value)) return value.map((item) => plain(item, [...path, value]));
+    const out = {};
+    for (const key of Object.keys(value)) out[key] = plain(value[key], [...path, value]);
+    return out;
+  };
   try { Object.defineProperty(globalThis, key, { value: stop, configurable: true }) } catch {}
   try {
-    return await Promise.race([halted, script(callsBack(globalThis.setTimeout), callsBack(globalThis.setInterval), callsBack(globalThis.requestAnimationFrame), callsBack(globalThis.requestIdleCallback), fetches(globalThis.fetch))]);
+    return plain(await Promise.race([halted, script(callsBack(globalThis.setTimeout), callsBack(globalThis.setInterval), callsBack(globalThis.requestAnimationFrame), callsBack(globalThis.requestIdleCallback), fetches(globalThis.fetch))]), []);
   } finally { delete globalThis[key] }
 }`.replaceAll(/\n\s*/g, ' ')
 
