@@ -449,7 +449,7 @@ def main():
         if not is_macho(stub):
             build_crash_stub(stub)
             log(f"built placeholder {os.path.relpath(stub, APP)}")
-    for leftover in ["Contents/Resources/BrowserClawServer"]:
+    for leftover in ["Contents/Resources/BrowserClawServer", "Contents/Resources/RooServer"]:
         p = os.path.join(APP, leftover)
         if os.path.exists(p):
             shutil.rmtree(p)

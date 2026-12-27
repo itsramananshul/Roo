@@ -285,8 +285,16 @@ find "$BROWSER_APP/Contents/Resources" -name InfoPlist.strings -print0 |
   while IFS= read -r -d '' file; do
     LC_ALL=C sed -i '' 's/BrowserOS neo/Roo browser/g' "$file"
   done
-# The claw server is not part of the product; the launcher disables it anyway.
-rm -rf "$BROWSER_APP/Contents/Resources/BrowserClawServer"
+# The browser's bundled servers are not part of the product: the launcher turns
+# them off and starts Roo's server from Contents/Resources/server. Roo's own
+# Chromium puts a copy in RooServer and older releases in BrowserClawServer,
+# which would otherwise go stale next to the server from the artifact zip.
+rm -rf "$BROWSER_APP/Contents/Resources/BrowserClawServer" \
+  "$BROWSER_APP/Contents/Resources/RooServer"
+for bundled in BrowserClawServer RooServer; do
+  [ ! -e "$BROWSER_APP/Contents/Resources/$bundled" ] ||
+    fail "Could not remove the browser's bundled $bundled server."
+done
 
 step "Setting the icon"
 # Roo.icns was generated from the same artwork as roo.ico, so every size is
