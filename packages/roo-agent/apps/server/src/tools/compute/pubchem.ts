@@ -45,7 +45,13 @@ export interface PubChemCompound {
 }
 
 function looksLikeFormula(query: string): boolean {
-  if (!/\d/.test(query)) return false
+  if (!/\d/.test(query) && !/[+-]|\^|\{/.test(query)) return false
+  // Ring-closure labels in SMILES (C1CCCCC1) look like atom counts.
+  if (/[A-Z][a-z]?1(?!\d)/.test(query)) return false
+  if (!/[()[\]{}·•*.]/.test(query)) {
+    const elements = query.match(/[A-Z][a-z]?/g) ?? []
+    if (new Set(elements).size !== elements.length) return false
+  }
   try {
     return parseFormula(query).counts.size > 0
   } catch {
@@ -75,7 +81,7 @@ export function guessNamespace(query: string): PubChemNamespace {
 /** Hill-order formula for PubChem's formula endpoint: Ca(OH)2 → CaH2O2. */
 function formulaQuery(query: string): string {
   try {
-    const { counts } = parseFormula(query)
+    const { counts, charge } = parseFormula(query)
     const elements = [...counts.keys()]
     const ordered = counts.has('C')
       ? [
@@ -84,12 +90,15 @@ function formulaQuery(query: string): string {
           ...elements.filter((e) => e !== 'C' && e !== 'H').sort(),
         ]
       : [...elements].sort()
-    return ordered
+    const formula = ordered
       .map(
         (element) =>
           `${element}${counts.get(element) === 1 ? '' : counts.get(element)}`,
       )
       .join('')
+    if (!charge) return formula
+    const magnitude = Math.abs(charge)
+    return `${formula}${charge > 0 ? '+' : '-'}${magnitude === 1 ? '' : magnitude}`
   } catch {
     return query
   }

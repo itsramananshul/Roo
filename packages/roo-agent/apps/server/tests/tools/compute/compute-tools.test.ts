@@ -399,7 +399,9 @@ describe('pubchem queries', () => {
       guessNamespace('1,1,1-trichloro-2,2-bis(4-chlorophenyl)ethane'),
     ).toBe('name')
     expect(guessNamespace('Ca(OH)2')).toBe('formula')
+    expect(guessNamespace('Fe^3+')).toBe('formula')
     expect(guessNamespace('CCO')).toBe('smiles')
+    expect(guessNamespace('C1CCCCC1')).toBe('smiles')
   })
 
   it('tries other kinds when a guessed kind finds nothing', async () => {
@@ -412,12 +414,11 @@ describe('pubchem queries', () => {
         return new Response('Unable to parse input', { status: 400 })
       }
       if (url.includes('/compound/fastformula/')) {
+        const properties = url.includes('Fe%2B3')
+          ? [{ CID: 23925, Title: 'Iron(3+)' }]
+          : [{ CID: 6096, Title: 'Calcium hydroxide' }]
         return new Response(
-          JSON.stringify({
-            PropertyTable: {
-              Properties: [{ CID: 6096, Title: 'Calcium hydroxide' }],
-            },
-          }),
+          JSON.stringify({ PropertyTable: { Properties: properties } }),
           { status: 200, headers: { 'content-type': 'application/json' } },
         )
       }
@@ -440,6 +441,10 @@ describe('pubchem queries', () => {
       const formula = await lookupCompound('Ca(OH)2')
       expect(formula.namespace).toBe('formula')
       expect(urls.at(-1)).toContain('/compound/fastformula/CaH2O2/')
+      const iron = await lookupCompound('Fe^3+')
+      expect(iron.namespace).toBe('formula')
+      expect(iron.compounds[0]?.CID).toBe(23925)
+      expect(urls.at(-1)).toContain('/compound/fastformula/Fe%2B3/')
       await expect(lookupCompound('CCO', 'smiles')).rejects.toThrow('400')
     } finally {
       globalThis.fetch = originalFetch

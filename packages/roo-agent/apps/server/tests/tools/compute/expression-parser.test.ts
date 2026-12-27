@@ -295,6 +295,17 @@ describe.skipIf(!available)('expressions', () => {
       expect(fit.text).toContain('intercept = 5 ± 0')
       expect(fit.text).toContain('R² = not defined')
       expect(fit.text).toContain('Pearson r = not defined')
+      const withError = await compute({
+        op: 'fit',
+        x: [1, 2, 3, 4],
+        y: [5, 5, 5, 5],
+        yErr: [1, 1, 1, 1],
+        plot: false,
+      })
+      expect(withError.error).toBeUndefined()
+      const params = withError.params as { stderr: number }[]
+      expect(params).toHaveLength(2)
+      for (const param of params) expect(param.stderr).toBeGreaterThan(0)
     },
     TIMEOUT_MS,
   )

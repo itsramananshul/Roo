@@ -1611,7 +1611,9 @@ def _least_squares(model, x, y, sigma, degree):
     if np.all(y == y[0]) and model in ('linear', 'polynomial'):
         params = np.zeros(columns.shape[1])
         params[-1] = y[0]
-        return params, np.zeros((len(params), len(params)))
+        if sigma is None:
+            return params, np.zeros((len(params), len(params)))
+        return params, (vt.T / s ** 2) @ vt / np.outer(scale, scale)
     params = vt.T @ ((u.T @ (y * weights)) / s) / scale
     cov = (vt.T / s ** 2) @ vt / np.outer(scale, scale)
     if sigma is None:
