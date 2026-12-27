@@ -34,7 +34,7 @@ interface Calls {
  * One fake tab: records input calls. Changing `state` navigates; the tab's own
  * address (getInfo) stays the old one, as after a click on a link.
  */
-function fakeBrowser(targetId = 'target-1') {
+function fakeBrowser(targetId = 'target-1', framed = false) {
   const calls: Calls = {}
   const record =
     (method: string) =>
@@ -49,6 +49,24 @@ function fakeBrowser(targetId = 'target-1') {
     scrollY: 0,
   }
   let lastDocument: typeof state | undefined
+  const frameSession = {
+    DOM: {
+      getContentQuads: async () => ({
+        quads: [[10, 20, 30, 20, 30, 40, 10, 40]],
+      }),
+    },
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: {
+          clientWidth: 1280,
+          clientHeight: 900,
+          pageX: 0,
+          pageY: 0,
+        },
+      }),
+    },
+    Runtime: { callFunctionOn: async () => ({ result: {} }) },
+  }
   const pageSession = {
     DOM: {
       getContentQuads: async (params: { backendNodeId: number }) => {
@@ -64,6 +82,8 @@ function fakeBrowser(targetId = 'target-1') {
           quads: [[left, top, right, top, right, bottom, left, bottom]],
         }
       },
+      getFrameOwner: async () => ({ backendNodeId: 99 }),
+      resolveNode: async () => ({ object: { objectId: 'owner-99' } }),
     },
     Page: {
       getLayoutMetrics: async () => ({
@@ -76,7 +96,10 @@ function fakeBrowser(targetId = 'target-1') {
       }),
     },
     Runtime: {
-      callFunctionOn: async () => ({ result: {} }),
+      callFunctionOn: async (params: { functionDeclaration?: string }) =>
+        framed && params.functionDeclaration?.includes('clientLeft')
+          ? { result: { value: { x: 300, y: 200 } } }
+          : { result: {} },
       evaluate: async ({ expression }: { expression: string }) => {
         if (expression.includes('scrollX')) {
           return { result: { value: { x: state.scrollX, y: state.scrollY } } }
@@ -107,9 +130,15 @@ function fakeBrowser(targetId = 'target-1') {
     }),
     observe: () => ({
       lastDocument,
+      lastRefs: framed
+        ? new Map([
+            ['e7', { frameId: 'F1', frameSession: 'S2' }],
+            ['e3', { frameId: 'F1', frameSession: 'S2' }],
+          ])
+        : undefined,
       currentDocument: async () => ({ ...state }),
       resolveRef: async (ref: string) => ({
-        session: pageSession,
+        session: framed ? frameSession : pageSession,
         backendNodeId: Number(ref.slice(1)),
       }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
@@ -253,6 +282,16 @@ describe('act with marks', () => {
     expect(calls.drag?.[0]).toEqual(['e3', 'e7'])
   })
 
+  it('projects a mark inside a frame into page coordinates', async () => {
+    const { session, calls } = fakeBrowser('target-1', true)
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    await executeTool(
+      act,
+      { page: 1, kind: 'click_at', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([320, 230])
+  })
   it('fails clearly without marks, for unknown marks, conflicts and stale pages', async () => {
     const { session, state } = fakeBrowser()
     const none = await executeTool(

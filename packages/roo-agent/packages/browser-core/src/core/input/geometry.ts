@@ -121,7 +121,17 @@ const CLIPPED_CENTER_FN = `function(){
     if(oy!=='visible'){top=Math.max(top,pr.top);bottom=Math.min(bottom,pr.bottom);}
   }
   if(right-left<1||bottom-top<1)return null;
-  return {x:(left+right)/2,y:(top+bottom)/2};
+  var x=(left+right)/2, y=(top+bottom)/2;
+  var w=this.ownerDocument&&this.ownerDocument.defaultView;
+  while(w&&w!==window){
+    var f=w.frameElement;if(!f)return null;
+    var o=f.getBoundingClientRect(), fs=getComputedStyle(f);
+    var sx=f.offsetWidth?o.width/f.offsetWidth:1,sy=f.offsetHeight?o.height/f.offsetHeight:1;
+    x=o.left+(f.clientLeft+(parseFloat(fs.paddingLeft)||0)+x)*sx;
+    y=o.top+(f.clientTop+(parseFloat(fs.paddingTop)||0)+y)*sy;
+    w=f.ownerDocument&&f.ownerDocument.defaultView;
+  }
+  return {x:x,y:y};
 }`
 
 /** Centre of the part of the element inside the viewport, or null when none is. */

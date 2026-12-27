@@ -423,7 +423,40 @@ async function marksLookup(
     pointOf: async (ref) => {
       try {
         const target = await observer.resolveRef(ref)
-        return await getClickPoint(target.session, target.backendNodeId)
+        const point = await getClickPoint(target.session, target.backendNodeId)
+        const entry = observer.lastRefs?.get(ref)
+        if (!entry?.frameId || !entry.frameSession) return point
+        // A frame with its own process reports viewport coordinates in that
+        // frame; click_at and hover_at dispatch them on the page session.
+        const { session: pageSession } = await session.pages.getSession(page)
+        const owner = await pageSession.DOM.getFrameOwner({
+          frameId: entry.frameId,
+        })
+        const objectId = (
+          await pageSession.DOM.resolveNode({
+            backendNodeId: owner.backendNodeId,
+          })
+        ).object?.objectId
+        if (!objectId) return null
+        const offset = await pageSession.Runtime.callFunctionOn({
+          objectId,
+          functionDeclaration: `function(){
+            var r=this.getBoundingClientRect(), s=getComputedStyle(this);
+            var sx=this.offsetWidth?r.width/this.offsetWidth:1;
+            var sy=this.offsetHeight?r.height/this.offsetHeight:1;
+            return {
+              x:r.left+(this.clientLeft+(parseFloat(s.paddingLeft)||0))*sx,
+              y:r.top+(this.clientTop+(parseFloat(s.paddingTop)||0))*sy
+            };
+          }`,
+          returnByValue: true,
+        })
+        const value = offset.result?.value as
+          | { x?: unknown; y?: unknown }
+          | undefined
+        if (typeof value?.x !== 'number' || typeof value?.y !== 'number')
+          return null
+        return { x: point.x + value.x, y: point.y + value.y }
       } catch {
         return null
       }

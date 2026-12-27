@@ -1,4 +1,4 @@
-import type { PendingDialog } from '@roo/browser-core/core/page-ui'
+import type { PendingDialog, PopupRecord } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { downloadsFromPage, downloadsOf } from './downloads-tracker'
 import { setIntercept } from './file-chooser'
@@ -135,12 +135,26 @@ export async function runWithBrowserUi<T>(
       .popupsSince(popupCursor)
       .filter((popup) => popup.openerPageId === pageId)
   }
-  const blocked = opened.filter((popup) => popup.targetId === undefined)
+  const reachable = opened.filter((popup) => popup.targetId !== undefined)
+  const explained = new Set<PopupRecord>()
+  const blocked = opened.filter((popup) => {
+    if (popup.targetId !== undefined) return false
+    const match = reachable.find(
+      (other) =>
+        !explained.has(other) &&
+        other.openerPageId === popup.openerPageId &&
+        samePopupUrl(popup.url, other.url),
+    )
+    if (match) {
+      explained.add(match)
+      return false
+    }
+    return true
+  })
   for (const popup of blocked) notes.push(formatBlockedPopupNote(popup))
   if (blocked.length > 0) {
     data.blockedPopups = blocked.map((popup) => popup.url)
   }
-  const reachable = opened.filter((popup) => popup.targetId !== undefined)
   if (reachable.length > 0) {
     const resolved = await resolvePopups(session, reachable)
     for (const entry of resolved) {
@@ -182,4 +196,21 @@ export async function runWithBrowserUi<T>(
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+/** Whether a target that paired with another record names the same popup. */
+function samePopupUrl(requested: string, created: string): boolean {
+  if (
+    !requested ||
+    !created ||
+    requested === 'about:blank' ||
+    created === 'about:blank'
+  )
+    return true
+  if (requested === created) return true
+  try {
+    return new URL(requested).href === new URL(created).href
+  } catch {
+    return false
+  }
 }
