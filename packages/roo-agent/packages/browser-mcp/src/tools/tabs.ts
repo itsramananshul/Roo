@@ -5,11 +5,13 @@ import {
   tabOwnershipOf,
 } from '@roo/browser-core/core/tab-ownership'
 import { z } from 'zod/v4'
+import { type DownloadRecord, downloadsOf } from './downloads-tracker'
 import { clearPageEmulation } from './emulate'
 import {
   defineTool,
   errorResult,
   type ToolContext,
+  type ToolResult,
   textResult,
 } from './framework'
 import {
@@ -121,17 +123,12 @@ export const tabs = defineTool({
         })
       }
       case 'new': {
-        const page = await ctx.session.pages.newPage(
+        return await openNewPage(
+          ctx,
           args.url ?? 'about:blank',
-          {
-            // The user's view never changes on its own; `show` is the
-            // explicit way to take them to a page.
-            background: true,
-            windowId: ctx.defaultWindowId,
-            tabGroupId: ctx.defaultTabGroupId,
-          },
+          ctx.defaultWindowId,
+          ctx.defaultTabGroupId,
         )
-        return textResult(`opened page ${page}`, { page })
       }
       case 'show':
       case 'focus': {
@@ -164,6 +161,89 @@ export const tabs = defineTool({
     }
   },
 })
+
+const NEW_PAGE_SETTLE_MS = 80
+const NEW_PAGE_POLL_MS = 20
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Opens a tab and says when it became a download instead of a page. */
+async function openNewPage(
+  ctx: ToolContext,
+  url: string,
+  windowId: number | undefined,
+  tabGroupId: string | undefined,
+): Promise<ToolResult> {
+  const downloads = downloadsOf(ctx.session)
+  await downloads?.ensureEvents().catch(() => {})
+  const cursor = downloads?.cursor()
+  let page: number | undefined
+  let failure: unknown
+  try {
+    page = await ctx.session.pages.newPage(url, {
+      // The user's view never changes on its own; `show` is the
+      // explicit way to take them to a page.
+      background: true,
+      windowId,
+      tabGroupId,
+    })
+  } catch (error) {
+    failure = error
+  }
+  const pagesApi = ctx.session.pages
+  const tabId =
+    page !== undefined && typeof pagesApi.getInfo === 'function'
+      ? pagesApi.getInfo(page)?.tabId
+      : undefined
+  const accept = (record: DownloadRecord) => {
+    if (!downloads) return false
+    if (tabId === undefined) return true
+    const origin = downloads.originTab(record)
+    return origin === undefined || origin === tabId
+  }
+  let download = downloads?.since(cursor ?? 0, accept)[0]
+  if (!download && cursor !== undefined) {
+    const deadline = Date.now() + NEW_PAGE_SETTLE_MS
+    while (Date.now() < deadline) {
+      await sleep(NEW_PAGE_POLL_MS)
+      download = downloads?.since(cursor, accept)[0]
+      if (download) break
+    }
+  }
+  if (download) {
+    // A download tab closes at once: drop the stale registration and claim.
+    if (page !== undefined) {
+      await ctx.session.pages.list().catch(() => undefined)
+    }
+    return textResult(
+      `tabs new: no page opened; the file downloads instead. Download started: ${JSON.stringify(download.suggestedFilename)} (guid ${download.guid}, ${download.state}). Use \`downloads\` action="wait" to get the saved file.`,
+      {
+        downloads: [
+          {
+            guid: download.guid,
+            filename: download.suggestedFilename,
+            state: download.state,
+          },
+        ],
+      },
+    )
+  }
+  if (failure) throw failure
+  if (page === undefined) {
+    return errorResult('tabs new: no page was opened.')
+  }
+  const open =
+    typeof pagesApi.refresh === 'function'
+      ? await pagesApi.refresh(page).catch(() => undefined)
+      : typeof pagesApi.getInfo === 'function'
+        ? pagesApi.getInfo(page)
+        : true
+  if (!open) {
+    return errorResult(
+      `tabs new: the tab for ${JSON.stringify(url)} closed before it could be used. It may have started a download.`,
+    )
+  }
+  return textResult(`opened page ${page}`, { page })
+}
 
 const USER_ANSWERS_LEAVE =
   "It is the user's own tab: tell them, so they can choose there whether to leave or stay."

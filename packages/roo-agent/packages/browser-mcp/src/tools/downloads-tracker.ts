@@ -835,7 +835,9 @@ export function downloadsOf(
   session: BrowserSession,
 ): DownloadTracker | undefined {
   const protocol = (session as { protocol?: ProtocolApi }).protocol
-  if (!protocol?.Browser) return undefined
+  if (!protocol?.Browser || typeof protocol.Browser.on !== 'function') {
+    return undefined
+  }
   const existing = trackers.get(protocol)
   if (existing) return existing
   const tracker = new DownloadTracker(

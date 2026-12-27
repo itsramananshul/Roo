@@ -139,6 +139,12 @@ const OPENABLE_ADDRESS_SCHEMES = new Set([
   'view-source:',
 ])
 
+function tabNotFound(tabId: number): Error {
+  return new Error(
+    `Tab ${tabId} not found after creation (it may have closed at once, for example after starting a download).`,
+  )
+}
+
 /** Refuses what the browser would open as a new tab page instead of the address. */
 function assertOpenableAddress(url: string): void {
   let parsed: URL
@@ -365,13 +371,32 @@ export class PageManager {
     let tab: ProtocolTabInfo | undefined
     for (let attempt = 0; attempt < 30; attempt++) {
       try {
-        tab = (await this.cdp.Browser.getTabInfo({ tabId }))
-          .tab as ProtocolTabInfo
+        tab = (await this.cdp.Browser.getTabInfo({ tabId })).tab as
+          | ProtocolTabInfo
+          | undefined
+        if (!tab) break
         if (!tab.isLoading || tab.loadProgress >= 1) break
-      } catch {}
+      } catch (error) {
+        tab = undefined
+        if (
+          error instanceof Error &&
+          /no tab|not found|closed|detached|unknown tab/i.test(error.message)
+        ) {
+          break
+        }
+      }
       await delay(100)
     }
-    if (!tab) throw new Error(`Tab ${tabId} not found after creation`)
+    if (!tab) throw tabNotFound(tabId)
+    // A download closes its tab as soon as it starts, right after it loaded.
+    try {
+      tab = (await this.cdp.Browser.getTabInfo({ tabId })).tab as
+        | ProtocolTabInfo
+        | undefined
+    } catch {
+      tab = undefined
+    }
+    if (!tab) throw tabNotFound(tabId)
 
     if (opts?.tabGroupId) {
       try {
