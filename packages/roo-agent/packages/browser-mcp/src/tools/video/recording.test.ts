@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { Jimp } from 'jimp'
 import { startCallBudget } from '../call-budget'
 import type { ToolContext } from '../framework'
+import { gifResult } from './actions'
+import type { VideoCall } from './call'
 import { recordClip } from './export'
 import type { MediaItem } from './media'
 import { captureMediaAudio, SPEECH_PCM } from './transcript'
@@ -247,6 +250,102 @@ describe.each([
     })
     expect(clip.reached).toBe(LENGTH)
     expect(video.loop).toBe(!startsOverByItself)
+  })
+
+  it('refuses a clip that starts past the end', async () => {
+    await expect(
+      recordClip({ ...setup(), from: 2, to: 3, audioOnly: true }),
+    ).rejects.toThrow('past its end')
+  })
+
+  it('does not call the end of the media the five minute clip limit', async () => {
+    const clip = await recordClip({
+      ...setup(),
+      from: 0.5,
+      to: 5,
+      audioOnly: true,
+    })
+    expect(clip.reached).toBeCloseTo(LENGTH, 1)
+    expect(clip.notes.join(' ')).not.toContain('5 minutes')
+    expect(clip.notes.join(' ')).toContain('ends at')
+  })
+})
+
+describe('a GIF range past the end of the video', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gif-range-test-'))
+  const rooDir = process.env.ROO_DIR
+  afterEach(() => {
+    process.env.ROO_DIR = rooDir
+    if (rooDir === undefined) delete process.env.ROO_DIR
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('reports the range it could take', async () => {
+    process.env.ROO_DIR = dir
+    const jpeg = await new Jimp({ width: 4, height: 4 }).getBuffer('image/jpeg')
+    const encoded = Buffer.from(jpeg).toString('base64')
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => {
+          if (expression.includes('out.signature')) {
+            return {
+              result: {
+                value: {
+                  time: 11.5,
+                  seeked: true,
+                  signature: new Array(144).fill(128),
+                  jpeg: encoded,
+                  width: 4,
+                  height: 4,
+                },
+              },
+            }
+          }
+          if (expression.includes('state.playbackRate')) {
+            return { result: { value: { resumed: true } } }
+          }
+          if (expression.includes('playbackRate')) {
+            return {
+              result: {
+                value: {
+                  currentTime: 11,
+                  paused: true,
+                  muted: false,
+                  playbackRate: 1,
+                },
+              },
+            }
+          }
+          return { result: { value: true } }
+        },
+      },
+    } as unknown as ProtocolApi
+    const item: MediaItem = { ...ITEM, duration: 12 }
+    const ctx: ToolContext = { session: {} as BrowserSession }
+    const call = {
+      ctx,
+      session,
+      page: { url: 'https://example.com/watch', title: 'Demo' },
+      target: { kind: 'media', index: 0, item },
+      args: {
+        action: 'gif',
+        page: 1,
+        from: 11,
+        to: 30,
+        source: 'auto',
+        speed: 1,
+        maxChars: 1000,
+      },
+      notes: [],
+      budget: startCallBudget(ctx),
+    } as unknown as VideoCall
+    const result = await gifResult(call)
+    const text = result.content
+      .map((block) => (block.type === 'text' ? block.text : ''))
+      .join('\n')
+    expect(text).toContain('Saved a GIF of 00:11–00:12')
+    expect(text).not.toContain('00:11–00:30')
+    expect(result.structuredContent).toMatchObject({ from: 11, to: 12 })
   })
 })
 
