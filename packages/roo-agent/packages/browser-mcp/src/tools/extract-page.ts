@@ -386,7 +386,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         headerCount += 1
       }
     }
-    const caption = table.querySelector('caption')
+    const caption = Array.from(table.children).find(
+      (child) => child.tagName === 'CAPTION',
+    )
     const name =
       squash(caption?.textContent) ||
       squash(table.getAttribute('aria-label')) ||

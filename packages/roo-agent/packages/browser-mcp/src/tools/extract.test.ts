@@ -234,6 +234,19 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('gives an outer table its own name, not a nested caption', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><td>Order</td><td><table><caption>Items of order 1</caption><tr><td>Widget</td></tr></table></td></tr>
+      </table></body></html>`,
+    )
+    expect(result.datasets.map((dataset) => dataset.name)).toEqual([
+      'Table 1',
+      'Items of order 1',
+    ])
+  })
+
   it('keeps a merged cell in its column after a row with fewer cells', () => {
     const result = runExtract(
       { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
