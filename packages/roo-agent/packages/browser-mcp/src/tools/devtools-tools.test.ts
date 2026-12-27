@@ -378,6 +378,33 @@ describe('console tool', () => {
     expect(textOf(third)).toContain('0 new entries')
   })
 
+  it('leaves entries beyond the limit unread in an all-mode read', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    for (let i = 1; i <= 150; i++) {
+      fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+        type: 'log',
+        args: [{ type: 'string', value: `line-${i}` }],
+        timestamp: 1_700_000_002_000 + i,
+        executionContextId: 1,
+      })
+    }
+    const first = await executeTool(
+      consoleTool,
+      { page: 1, all: true },
+      { session: fake.session },
+    )
+    expect(textOf(first)).toContain('showing last 100')
+    const second = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect((second.structuredContent as { count: number }).count).toBe(50)
+    expect(textOf(second)).toContain('line-50')
+    expect(textOf(second)).not.toContain('line-51')
+  })
+
   it('bounds the ring buffer and counts drops', () => {
     const buffer = new RingBuffer<number>(3)
     for (let i = 0; i < 5; i++) buffer.push(i)
