@@ -173,7 +173,9 @@ async function listShelfFiles(outputRoot: string): Promise<ShelfFile[]> {
     }
     for (const entry of entries) {
       const name = String(entry.name)
-      if (name.startsWith('.')) continue
+      // Hidden files and Chromium's unfinished download parts are not files yet.
+      if (name.startsWith('.') || name.toLowerCase().endsWith('.crdownload'))
+        continue
       const full = join(dir, name)
       // Symlinks are skipped outright: the shelf lists what tools wrote.
       if (entry.isDirectory() && depth < MAX_DEPTH) {
