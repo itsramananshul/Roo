@@ -98,11 +98,30 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     queryClient.invalidateQueries({ queryKey: useScheduledJobsQuery.getKey() })
 
   const saveMutation = useMutation({
-    mutationFn: async (job: ScheduledJob) => {
+    mutationFn: async ({
+      job,
+      previous,
+    }: {
+      job: ScheduledJob
+      previous?: ScheduledJob
+    }) => {
       await putScheduledJob(job)
       // The alarm is the thing that actually makes a schedule fire, so it is
       // rebuilt from the saved job rather than the requested one.
       if (job.enabled) {
+        const cadenceUnchanged =
+          previous?.enabled === true &&
+          previous.scheduleType === job.scheduleType &&
+          previous.scheduleTime === job.scheduleTime &&
+          previous.scheduleInterval === job.scheduleInterval
+        // An edit of only the name or prompt leaves this profile's alarm
+        // where it is, but a profile without one still needs it set.
+        if (
+          cadenceUnchanged &&
+          (await chrome.alarms.get(`scheduled-job-${job.id}`))
+        ) {
+          return
+        }
         // Takes the place of the alarm it had.
         await createAlarmFromJob(job)
         return
@@ -130,8 +149,8 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     },
   })
 
-  const save = async (job: ScheduledJob) => {
-    await saveMutation.mutateAsync(job)
+  const save = async (job: ScheduledJob, previous?: ScheduledJob) => {
+    await saveMutation.mutateAsync({ job, previous })
   }
 
   return {
@@ -153,25 +172,31 @@ export function useScheduledJobs(): UseScheduledJobsReturn {
     editJob: async (id, updates) => {
       const existing = jobs.find((job) => job.id === id)
       if (!existing) return
-      await save({
-        ...updates,
-        ...(await homeHere()),
-        id,
-        createdAt: existing.createdAt,
-        updatedAt: new Date().toISOString(),
-      })
+      await save(
+        {
+          ...updates,
+          ...(await homeHere()),
+          id,
+          createdAt: existing.createdAt,
+          updatedAt: new Date().toISOString(),
+        },
+        existing,
+      )
     },
     toggleJob: async (id, enabled) => {
       const existing = jobs.find((job) => job.id === id)
       if (!existing) return
-      await save({
-        ...existing,
-        // Only this profile is sure to have an alarm for it now: pausing
-        // cleared the one of the profile it was paused in.
-        ...(enabled && (await homeHere())),
-        enabled,
-        updatedAt: new Date().toISOString(),
-      })
+      await save(
+        {
+          ...existing,
+          // Only this profile is sure to have an alarm for it now: pausing
+          // cleared the one of the profile it was paused in.
+          ...(enabled && (await homeHere())),
+          enabled,
+          updatedAt: new Date().toISOString(),
+        },
+        existing,
+      )
     },
     runJob: (id) =>
       orThrow(sendScheduleMessage('runScheduledJob', { jobId: id })),

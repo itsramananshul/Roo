@@ -9,6 +9,7 @@ let saved: ScheduledJob | undefined
 let serverUp = true
 let runResult: { success: boolean; error?: string } = { success: true }
 const alarms = new Set<string>()
+const createdAlarms: string[] = []
 
 mock.module('./schedules.api', () => ({
   listScheduledJobs: async () => [],
@@ -30,7 +31,10 @@ mock.module('@/lib/schedules/retry', () => ({
   clearRetryAlarms: async () => {},
 }))
 mock.module('@/lib/schedules/createAlarmFromJob', () => ({
-  createAlarmFromJob: async () => {},
+  createAlarmFromJob: async (job: ScheduledJob) => {
+    createdAlarms.push(job.id)
+    alarms.add(`scheduled-job-${job.id}`)
+  },
   clearJobAlarm: async (jobId: string) => {
     alarms.delete(`scheduled-job-${jobId}`)
   },
@@ -39,7 +43,11 @@ mock.module('@/lib/schedules/thisWorker', () => ({
   browserProfileId: async () => 'this-profile',
 }))
 globalThis.chrome = {
-  alarms: { clear: async (name: string) => alarms.delete(name) },
+  alarms: {
+    get: async (name: string) =>
+      alarms.has(name) ? ({ name } as chrome.alarms.Alarm) : undefined,
+    clear: async (name: string) => alarms.delete(name),
+  },
 } as unknown as typeof chrome
 
 const { useScheduledJobs, useScheduledJobRuns } = await import(
@@ -81,6 +89,7 @@ beforeEach(() => {
   runResult = { success: true }
   alarms.clear()
   alarms.add('scheduled-job-1')
+  createdAlarms.length = 0
 })
 
 // The task stays listed as enabled, so it has to keep running too.
@@ -126,6 +135,26 @@ it('makes the profile a task is switched on in its home', async () => {
   await read(useScheduledJobs).toggleJob('1', true)
   expect(saved).toMatchObject({ enabled: true, homeProfileId: 'this-profile' })
   expectSetUpNow()
+})
+
+it('leaves the alarm of an interval task alone when only its name changes', async () => {
+  await read(useScheduledJobs).editJob('1', { ...report, name: 'Renamed' })
+  expect(createdAlarms).toEqual([])
+  expect([...alarms]).toEqual(['scheduled-job-1'])
+})
+
+it('sets the alarm when a task is edited in a profile that has none', async () => {
+  alarms.clear()
+  await read(useScheduledJobs).editJob('1', { ...report, name: 'Renamed' })
+  expect(createdAlarms).toEqual(['1'])
+})
+
+it('rebuilds the alarm when the schedule changes', async () => {
+  await read(useScheduledJobs).editJob('1', {
+    ...report,
+    scheduleInterval: 12,
+  })
+  expect(createdAlarms).toEqual(['1'])
 })
 
 it('leaves the home of a task alone when it is paused', async () => {
