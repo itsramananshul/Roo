@@ -54,6 +54,10 @@ export function formatPopupNote(
   return `Opened ${where}: ${quotePageText(popup.url || 'about:blank')}${pageId === undefined ? ' (call `tabs` list to get its page id)' : ' (use that page id with other tools, or `tabs` focus to show it)'}.`
 }
 
+export function formatBlockedPopupNote(popup: PopupRecord): string {
+  return `The browser blocked a popup to ${quotePageText(popup.url || 'about:blank')}, so no new tab was opened.`
+}
+
 export type DialogRace<T> =
   | { kind: 'done'; value: T }
   | { kind: 'dialog'; dialog: PendingDialog }
