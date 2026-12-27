@@ -24,8 +24,10 @@ function getChannel(): BroadcastChannel | null {
 export async function invalidateEverywhere(
   queryClient: QueryClient,
   keys: QueryKey[],
+  options: { local?: boolean } = {},
 ): Promise<void> {
   getChannel()?.postMessage({ keys })
+  if (options.local === false) return
   await Promise.all(
     keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
   )
