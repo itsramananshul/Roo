@@ -40,6 +40,7 @@
  * at launch, as CLIs that run a server beside themselves do. Its pid is
  * appended to `<FAKE_ACP_LOG>.children`.
  * `FAKE_ACP_IMAGES=1` accepts pictures in prompts; without it, it does not.
+ * `FAKE_ACP_NO_SSE=1` refuses a session with an SSE app, as Codex's adapter does.
  * `FAKE_ACP_OPTIONS=1` offers a model and an effort to pick; the log says with
  * each message which ones it runs on. As the real CLIs do, a loaded session
  * goes on with the model it last used (kept in `<FAKE_ACP_LOG>.models`).
@@ -301,6 +302,12 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
 }
 
 function handle(method: string, params: Record<string, unknown>): unknown {
+  const apps = (params.mcpServers ?? []) as { type?: string }[]
+  if (process.env.FAKE_ACP_NO_SSE && apps.some(({ type }) => type === 'sse')) {
+    throw Object.assign(new Error('MCP SSE transport is not supported'), {
+      code: -32602,
+    })
+  }
   switch (method) {
     case 'initialize':
       return {

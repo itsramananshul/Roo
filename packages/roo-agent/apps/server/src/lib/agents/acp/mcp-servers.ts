@@ -12,7 +12,6 @@ import {
   LEGACY_MCP_SERVER_NAME,
   ROO_MCP_SERVER_NAME,
 } from '../../mcp-manager/manager'
-import { detectMcpTransport } from '../../mcp-transport-detect'
 
 const ROO_MCP_NAME = ROO_MCP_SERVER_NAME
 /** A user-added server under Roo's own name, current or pre-rename, is skipped. */
@@ -30,9 +29,9 @@ export interface BuildAcpMcpServersInput {
   toolCallBudgetMs?: number
 }
 
-export async function buildAcpMcpServers(
+export function buildAcpMcpServers(
   input: BuildAcpMcpServersInput,
-): Promise<AcpxMcpServerConfig[]> {
+): AcpxMcpServerConfig[] {
   const headers: Record<string, string> = {
     [ROO_TOOL_LEASE_HEADER]: input.browserToolLeaseToken,
   }
@@ -54,15 +53,10 @@ export async function buildAcpMcpServers(
   ]
 
   const usedNames = new Set([nameAsAgentsReadIt(ROO_MCP_NAME)])
-  const custom = (browserContext?.customMcpServers ?? []).filter(
-    (server) => !RESERVED_NAMES.has(server.name.trim().toLowerCase()),
-  )
-  const transports = await Promise.all(
-    custom.map((server) => detectMcpTransport(server.url)),
-  )
-  for (const [index, server] of custom.entries()) {
+  for (const server of browserContext?.customMcpServers ?? []) {
+    if (RESERVED_NAMES.has(server.name.trim().toLowerCase())) continue
     servers.push({
-      type: transports[index] === 'sse' ? 'sse' : 'http',
+      type: 'http',
       name: takeUniqueName(nameCodexAccepts(server.name), usedNames),
       url: server.url,
       headers: {},
