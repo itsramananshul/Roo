@@ -40,8 +40,8 @@ export type AuthDecision =
 
 /**
  * Pure policy for one challenge. Credentials go only to the server origin the
- * user named, at most once per origin (a second challenge means they were
- * rejected), and never to a proxy.
+ * user named, at most once per request, origin and realm (a second challenge
+ * means they were rejected), and never to a proxy.
  */
 export function decideAuth(
   challenge: AuthChallenge,
@@ -136,7 +136,7 @@ export const http_auth = defineTool({
       },
     )
 
-    const challenge = outcome.challenges.at(-1)
+    const challenge = outcome.acceptedChallenge ?? outcome.challenges.at(-1)
     const structured = {
       page: args.page,
       url: targetUrl,
@@ -173,6 +173,7 @@ interface ArmedOutcome {
   challenges: ChallengeInfo[]
   provided: boolean
   rejected: boolean
+  acceptedChallenge?: ChallengeInfo
 }
 
 /** Arms Fetch auth handling on one page for the duration of `run`. */
@@ -189,6 +190,8 @@ async function withAuthArmed(
     rejected: false,
   }
   const attempts = new Map<string, number>()
+  const provided = new Map<string, ChallengeInfo>()
+  const rejected = new Set<string>()
   const unsubscribers: Array<() => void> = []
   const subscribe = (method: string, handler: (params: unknown) => void) => {
     const off = tracker.onPageEvent(pageId, method, handler)
@@ -207,18 +210,28 @@ async function withAuthArmed(
   subscribe('Fetch.authRequired', (raw) => {
     const event = raw as AuthRequiredEvent
     const challenge = event.authChallenge
-    const key = originOf(challenge.origin) ?? challenge.origin
+    const origin = originOf(challenge.origin) ?? challenge.origin
+    // A page can challenge several requests at once and use several realms on
+    // the same origin: each request and realm has its own one try.
+    const key = [
+      event.requestId,
+      origin,
+      challenge.scheme,
+      challenge.realm,
+    ].join('\u0000')
     const decision = decideAuth(challenge, credentials, attempts.get(key) ?? 0)
     attempts.set(key, (attempts.get(key) ?? 0) + 1)
-    outcome.challenges.push({
+    const info: ChallengeInfo = {
       origin: challenge.origin,
       realm: challenge.realm,
       scheme: challenge.scheme,
       source: challenge.source ?? 'Server',
-    })
-    if (decision.response === 'ProvideCredentials') outcome.provided = true
-    if (decision.response === 'CancelAuth' && decision.reason === 'rejected') {
-      outcome.rejected = true
+    }
+    outcome.challenges.push(info)
+    if (decision.response === 'ProvideCredentials') {
+      provided.set(key, info)
+    } else if (decision.reason === 'rejected') {
+      rejected.add(key)
     }
     session.Fetch.continueWithAuth({
       requestId: event.requestId,
@@ -240,5 +253,9 @@ async function withAuthArmed(
     await session.Fetch.disable().catch(() => {})
     for (const off of unsubscribers) off()
   }
+  const accepted = [...provided].find(([key]) => !rejected.has(key))?.[1]
+  outcome.provided = provided.size > 0
+  outcome.rejected = provided.size > 0 && accepted === undefined
+  if (accepted) outcome.acceptedChallenge = accepted
   return outcome
 }
