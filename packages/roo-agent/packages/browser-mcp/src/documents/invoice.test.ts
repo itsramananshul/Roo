@@ -250,3 +250,34 @@ describe('line items that begin like summary labels', () => {
     ])
   })
 })
+
+describe('invoice details in column headings', () => {
+  it('reads the date under its own heading with tabs', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Invoice Number\tInvoice Date\tDue Date',
+        'INV-7\t2026-11-03\t2026-12-03',
+        'Total\t$100.00',
+      ].join('\n'),
+    )
+    expect(invoice.invoiceNumber).toBe('INV-7')
+    expect(invoice.issueDate).toEqual({
+      raw: '2026-11-03',
+      iso: '2026-11-03',
+    })
+    expect(invoice.dueDate).toEqual({ raw: '2026-12-03', iso: '2026-12-03' })
+  })
+
+  it('reads the date under its own heading with single spaces', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Invoice Number Invoice Date Due Date',
+        'INV-7 2026-11-03 2026-12-03',
+        'Total $100.00',
+      ].join('\n'),
+    )
+    expect(invoice.invoiceNumber).toBe('INV-7')
+    expect(invoice.issueDate?.iso).toBe('2026-11-03')
+    expect(invoice.dueDate?.iso).toBe('2026-12-03')
+  })
+})
