@@ -1,5 +1,5 @@
 import { ChevronDown, Loader2, Plus } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { type FC, useRef, useState } from 'react'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
 import { Button } from '@/components/ui/button'
 import {
@@ -10,7 +10,10 @@ import {
 
 export interface AvailableManagedServersProps {
   availableServers?: { name: string; description: string }[]
-  onAddServer: (args: { name: string; description: string }) => void
+  onAddServer: (args: {
+    name: string
+    description: string
+  }) => void | Promise<void>
   isLoading?: boolean
 }
 
@@ -20,6 +23,21 @@ export const AvailableManagedServers: FC<AvailableManagedServersProps> = ({
   isLoading,
 }) => {
   const [isOpen, setIsOpen] = useState(true)
+  const [adding, setAdding] = useState<string | null>(null)
+  const addingRef = useRef(false)
+  const add = async (args: { name: string; description: string }) => {
+    if (addingRef.current) return
+    addingRef.current = true
+    setAdding(args.name)
+    try {
+      await onAddServer(args)
+    } catch {
+      // The caller reports a failed add.
+    } finally {
+      addingRef.current = false
+      setAdding(null)
+    }
+  }
 
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
@@ -51,7 +69,10 @@ export const AvailableManagedServers: FC<AvailableManagedServersProps> = ({
                   <Button
                     key={serverName}
                     variant="outline"
-                    onClick={() => onAddServer(args)}
+                    disabled={adding !== null}
+                    onClick={() => {
+                      void add(args)
+                    }}
                     className="group h-auto flex-col items-start gap-2 p-4 hover:border-[var(--accent-orange)]"
                   >
                     <div className="flex w-full items-center justify-between">
