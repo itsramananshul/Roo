@@ -79,19 +79,40 @@ async function ensureFolder(
   return (await api.create({ parentId, title: storedTitle(title) })).id
 }
 
+/** Remembers the import folder of a source while the folder still exists. */
+export interface BookmarkFolderStore {
+  get(sourceId: string): Promise<string | undefined>
+  set(sourceId: string, folderId: string): Promise<void>
+}
+
 export async function writeBookmarks(
   api: BookmarksWriterApi,
   folderTitle: string,
   bookmarks: ImportedBookmark[],
   onProgress?: (done: number) => void,
+  folderFor?: { sourceId: string; store: BookmarkFolderStore },
 ): Promise<WriteCounts> {
   const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
   if (bookmarks.length === 0) return counts
-  const rootId = await ensureFolder(
-    api,
-    await bookmarksBarId(api),
-    storedTitle(folderTitle),
-  )
+  const barId = await bookmarksBarId(api)
+  let rootId: string | undefined
+  if (folderFor) {
+    const remembered = await folderFor.store.get(folderFor.sourceId)
+    if (remembered) {
+      const children = await api.getChildren(barId)
+      if (
+        children.some(
+          (node) => node.id === remembered && node.url === undefined,
+        )
+      ) {
+        rootId = remembered
+      }
+    }
+  }
+  if (!rootId) {
+    rootId = await ensureFolder(api, barId, storedTitle(folderTitle))
+    if (folderFor) await folderFor.store.set(folderFor.sourceId, rootId)
+  }
 
   const merge = async (parentId: string, nodes: ImportedBookmark[]) => {
     const children = await api.getChildren(parentId)
