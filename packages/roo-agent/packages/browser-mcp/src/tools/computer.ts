@@ -95,6 +95,8 @@ const KEY_TOKENS: Record<string, string> = {
   del: 'Delete',
   tab: 'Tab',
   space: 'Space',
+  plus: '+',
+  minus: '-',
   page_up: 'PageUp',
   pageup: 'PageUp',
   prior: 'PageUp',
@@ -114,12 +116,28 @@ const KEY_TOKENS: Record<string, string> = {
   insert: 'Insert',
 }
 
+/** Splits "ctrl++" into ["ctrl", "+"], keeping a literal plus as its own key. */
+function splitKeyTokens(text: string): string[] {
+  const tokens: string[] = []
+  let current = ''
+  for (const char of text) {
+    if (char === '+' && current) {
+      tokens.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  if (current) tokens.push(current)
+  return tokens
+}
+
 /**
  * xdotool-style ("ctrl+shift+t", "Return", "Page_Down") or OpenAI-style
  * (["CTRL", "A"]) keys -> the "Control+Shift+t" combo pressCombo takes.
  */
 export function toKeyCombo(keys: string | readonly string[]): string {
-  const tokens = (typeof keys === 'string' ? keys.split('+') : keys)
+  const tokens = (typeof keys === 'string' ? splitKeyTokens(keys) : keys)
     .map((token) => token.trim())
     .filter(Boolean)
   return tokens
