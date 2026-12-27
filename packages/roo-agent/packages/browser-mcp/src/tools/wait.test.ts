@@ -312,6 +312,29 @@ describe('waitExpression', () => {
     expect(run('selector', '#missing')).toBe(false)
   })
 
+  it('matches capitals, non-breaking spaces and line breaks', () => {
+    const doc = {
+      body: {
+        innerText:
+          'ORDER CONFIRMED\nTotal:\u00a0$20\nPrice\u00a0now 30\ntwo lines\nheading',
+      },
+      createDocumentFragment: () => ({ querySelector: () => null }),
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    }
+    const run = (value: string) =>
+      new Function('document', `return ${waitExpression('text', value)}`)(doc)
+    for (const text of [
+      'Order confirmed',
+      'Total: $20',
+      'Price now 30',
+      'two lines heading',
+    ]) {
+      expect(run(text), text).toBe(true)
+    }
+    expect(run('missing words')).toBe(false)
+  })
+
   it('does not match hidden text in or behind a shadow root', () => {
     const hidden = {
       nodeType: 1,

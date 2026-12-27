@@ -174,7 +174,7 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
   const needle = JSON.stringify(value)
   const check =
     kind === 'text'
-      ? `(d) => (d.body?.innerText ?? '').includes(${needle}) || shadowText(d).includes(${needle})`
+      ? `(d) => norm(d.body?.innerText ?? '').includes(norm(${needle})) || norm(shadowText(d)).includes(norm(${needle}))`
       : `(d) => !!d.querySelector(${needle}) || inShadow(d, (root) => !!root.querySelector(${needle}))`
   const valid =
     kind === 'text'
@@ -182,6 +182,7 @@ export function waitExpression(kind: 'text' | 'selector', value: string) {
       : `try { document.createDocumentFragment().querySelector(${needle}); } catch { return '${INVALID_SELECTOR}'; }`
   return `(() => {
   ${valid}
+  const norm = (s) => String(s || '').replace(/\\s+/g, ' ').trim().toLowerCase();
   const skipped = new Set(['script', 'style', 'noscript', 'template']);
   const block = new Set(['address', 'article', 'aside', 'blockquote', 'dd', 'div', 'dl', 'dt', 'fieldset', 'figcaption', 'figure', 'footer', 'form', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'header', 'hr', 'li', 'main', 'nav', 'ol', 'p', 'pre', 'section', 'table', 'tbody', 'td', 'tfoot', 'th', 'thead', 'tr', 'ul']);
   const visible = (el) => {
