@@ -17,6 +17,10 @@ import { zValidator } from '@hono/zod-validator'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import {
+  WatchNotificationClaims,
+  type WatchNotificationRef,
+} from '../../lib/watches/notification-claims'
 import { checkWatch } from '../../lib/watches/watch-checker'
 import {
   defaultWatchName,
@@ -88,17 +92,33 @@ const ChangesQuerySchema = z.union([
   z.object({ since: z.number().int().min(0) }),
 ])
 
+const NotificationClaimSchema = z.object({
+  workerId: z.string().min(1),
+  changes: z
+    .array(
+      z.object({
+        watchId: z.string().min(1),
+        checkId: z.string().min(1),
+      }),
+    )
+    .min(1)
+    .max(20),
+})
+
 export interface WatchRoutesOptions {
   store?: PageWatchStore
   /** The browser used by check-now; a server without one uses fetch. */
   browserSession?: BrowserSession | null
   /** Injectable check for tests. Defaults to checkWatch with the store above. */
   check?: typeof checkWatch
+  /** Injectable notification claims for tests. */
+  claims?: WatchNotificationClaims
 }
 
 export function createWatchRoutes(options: WatchRoutesOptions = {}) {
   const store = options.store ?? dbPageWatchStore
   const check = options.check ?? checkWatch
+  const claims = options.claims ?? new WatchNotificationClaims()
 
   return (
     new Hono<Env>()
@@ -126,6 +146,28 @@ export function createWatchRoutes(options: WatchRoutesOptions = {}) {
             : await store.listChangesSince(query.since)
         return c.json({ changes, newestRows })
       })
+      .post(
+        '/notifications/claim',
+        zValidator('json', NotificationClaimSchema),
+        (c) => {
+          const { workerId, changes } = c.req.valid('json')
+          return c.json({
+            statuses: claims.claim(
+              workerId,
+              changes as readonly WatchNotificationRef[],
+            ),
+          })
+        },
+      )
+      .post(
+        '/notifications/ack',
+        zValidator('json', NotificationClaimSchema),
+        (c) => {
+          const { workerId, changes } = c.req.valid('json')
+          claims.ack(workerId, changes as readonly WatchNotificationRef[])
+          return c.json({ success: true })
+        },
+      )
       .get('/:watchId', zValidator('param', IdParamSchema), async (c) => {
         const watch = await store.get(c.req.valid('param').watchId)
         if (!watch) return c.json({ error: 'Unknown watch' }, 404)

@@ -6,7 +6,11 @@ import {
   type WatchPollState,
   watchChangesQuery,
 } from '@/modules/schedules/watch-notifications'
-import { listPageWatchChanges } from '@/modules/schedules/watches.api'
+import {
+  acknowledgeWatchNotifications,
+  claimWatchNotifications,
+  listPageWatchChanges,
+} from '@/modules/schedules/watches.api'
 import { summarizeDiff } from '@/modules/schedules/watches.helpers'
 import {
   notifyWatchChanged,
@@ -50,6 +54,9 @@ const pollStateStorage = storage.defineItem<WatchPollState | null>(
   { fallback: null },
 )
 
+/** New for every start of this profile's background worker. */
+const workerId = crypto.randomUUID()
+
 async function loadPollState(): Promise<WatchPollState> {
   const saved = await pollStateStorage.getValue()
   if (saved) return saved
@@ -74,22 +81,44 @@ async function pollChanges(): Promise<void> {
       localNow: now,
       pageSize: CHANGES_PAGE_SIZE,
     })
-    // Saved first: a notification that fails to show is not worth a repeat.
-    await pollStateStorage.setValue(next)
-    if (notification?.kind === 'single') {
-      const { change } = notification
-      await notifyWatchChanged({
-        watchId: change.watchId,
-        checkId: change.checkId,
-        name: change.name,
-        summary: summarizeDiff(change.diff),
-      })
-    } else if (notification?.kind === 'group') {
+    if (!notification) {
+      await pollStateStorage.setValue(next)
+      return
+    }
+    const changes =
+      notification.kind === 'single'
+        ? [notification.change]
+        : notification.changes
+    const refs = changes.map(({ watchId, checkId }) => ({ watchId, checkId }))
+    const statuses = await claimWatchNotifications(workerId, refs)
+    const statusOf = (checkId: string) => statuses[checkId] ?? 'granted'
+    const granted = changes.filter(
+      ({ checkId }) => statusOf(checkId) === 'granted',
+    )
+    const waiting = changes.some(({ checkId }) => statusOf(checkId) === 'wait')
+    if (granted.length === 1) {
+      const change = granted[0]
+      if (change) {
+        await notifyWatchChanged({
+          watchId: change.watchId,
+          checkId: change.checkId,
+          name: change.name,
+          summary: summarizeDiff(change.diff),
+        })
+      }
+    } else if (granted.length > 1) {
       await notifyWatchesChanged({
         groupId: String(now),
-        names: notification.changes.map((each) => each.name),
+        names: granted.map((each) => each.name),
       })
     }
+    if (granted.length > 0) {
+      await acknowledgeWatchNotifications(
+        workerId,
+        granted.map(({ watchId, checkId }) => ({ watchId, checkId })),
+      )
+    }
+    if (!waiting) await pollStateStorage.setValue(next)
   } catch (error) {
     // The server is often not up yet right after browser start; the next
     // minute's poll asks for the same changes again.
