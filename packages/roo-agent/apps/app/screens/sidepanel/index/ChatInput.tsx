@@ -378,7 +378,10 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
             </button>
             <button
               type="button"
-              onClick={onStop}
+              onClick={() => {
+                onStop()
+                textareaRef.current?.focus()
+              }}
               className="cursor-pointer rounded-full bg-red-600 p-2 text-white shadow-sm transition-all duration-200 hover:bg-red-900"
             >
               <SquareStop className="h-3.5 w-3.5" />
