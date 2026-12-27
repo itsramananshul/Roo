@@ -239,6 +239,19 @@ function fromApiCallError(
     }
   }
 
+  // A network failure before any HTTP response has no status: the SDK still
+  // wraps it as an APICallError, with a message that names the cause.
+  if (error.statusCode === undefined) {
+    const matched = fromMessage(error.message, ctx)
+    if (matched) {
+      return {
+        ...matched,
+        provider: ctx.provider,
+        ...(base.details !== undefined && { details: base.details }),
+      }
+    }
+  }
+
   return {
     ...base,
     code: 'unknown',
@@ -248,11 +261,14 @@ function fromApiCallError(
   }
 }
 
+const CONNECTION_FAILED_TEXT =
+  /failed to fetch|fetch failed|cannot connect to api|unable to connect|is the computer able to access the url|econnrefused|econnreset|enotfound|eai_again|getaddrinfo|etimedout|epipe|socket hang up|socket connection was closed|other side closed|network error|ehostunreach|enetunreach/i
+
 /** Last-resort rungs for errors that carry no structured evidence at all. */
 function fromMessage(message: string, ctx: ChatErrorContext): ChatError | null {
   const lower = message.toLowerCase()
 
-  if (lower.includes('failed to fetch') || lower.includes('fetch failed')) {
+  if (CONNECTION_FAILED_TEXT.test(lower)) {
     return connectionFailed(ctx, toDetails(message))
   }
 

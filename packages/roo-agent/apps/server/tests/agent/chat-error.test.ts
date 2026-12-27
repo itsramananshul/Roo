@@ -96,6 +96,37 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(true)
   })
 
+  it('classifies connection failures the way Bun reports them', () => {
+    const refused = toChatError(
+      apiCallError({
+        message:
+          'Cannot connect to API: ECONNREFUSED: Unable to connect. Is the computer able to access the url?',
+        isRetryable: true,
+      }),
+      { provider: 'ollama' },
+    )
+    expect(refused.code).toBe('connection_failed')
+    expect(refused.title).toBe('Connection failed')
+    expect(refused.retryable).toBe(true)
+    expect(refused.docsUrl).toContain('troubleshooting')
+
+    const closed = toChatError(
+      apiCallError({
+        message:
+          'Cannot connect to API: ECONNRESET: The socket connection was closed unexpectedly.',
+        isRetryable: true,
+      }),
+    )
+    expect(closed.code).toBe('connection_failed')
+
+    const dns = toChatError(
+      new TypeError('getaddrinfo ENOTFOUND no-such-host.invalid'),
+    )
+    expect(dns.code).toBe('connection_failed')
+    expect(dns.title).toBe('Connection failed')
+    expect(dns.retryable).toBe(true)
+  })
+
   it('falls back to unknown while still carrying the real message', () => {
     const error = toChatError(new Error('something exotic broke'))
 
