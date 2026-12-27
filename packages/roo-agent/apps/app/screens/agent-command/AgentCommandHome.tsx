@@ -131,16 +131,14 @@ export const AgentCommandHome: FC = () => {
       })
       return
     }
-    const search = new URLSearchParams({ q: input.text })
-    if (input.attachments.length > 0) {
-      search.set(
-        'handoff',
-        stagePendingHomeMessage({
-          text: input.text,
-          attachments: input.attachments,
-        }),
-      )
-    }
+    const search = new URLSearchParams()
+    search.set(
+      'handoff',
+      stagePendingHomeMessage({
+        text: input.text,
+        attachments: input.attachments,
+      }),
+    )
     const tabIds = input.selectedTabs
       .map((tab) => tab.id)
       .filter((id): id is number => id !== undefined)
