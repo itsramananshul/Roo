@@ -8,6 +8,7 @@ import { removeConversationExecutionHistory } from '@/lib/execution-history/stor
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { CHAT_PLATFORM_QUERY_KEYS } from '@/modules/chat/chat-platform-queries'
+import { type ChatAccessMode, parseAccessMode } from '@/modules/chat/chat-types'
 
 export const SERVER_CONVERSATIONS_QUERY_KEY = 'server-conversations'
 
@@ -30,6 +31,7 @@ export interface ServerConversation {
   agentId?: string
   providerId?: string
   modelId?: string
+  accessMode?: ChatAccessMode
 }
 
 async function conversationsClient() {
@@ -90,6 +92,7 @@ export async function fetchServerConversation(
     agentId: data.conversation.agentId,
     providerId: data.conversation.providerId,
     modelId: data.conversation.modelId,
+    accessMode: parseAccessMode(data.conversation.accessMode),
   }
 }
 

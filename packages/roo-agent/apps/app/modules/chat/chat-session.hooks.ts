@@ -326,6 +326,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   >(null)
   const isRestoringConversation =
     !!conversationIdParam && restoredConversationId !== conversationIdParam
+  /**
+   * The conversation this view is reopening, read synchronously so a send can
+   * be held for it, or for the new chat chosen meanwhile, before the next
+   * render updates the state above.
+   */
+  const restoringConversationIdRef = useRef<string | undefined>(undefined)
+  restoringConversationIdRef.current =
+    isRestoringConversation && !restoreError
+      ? (conversationIdParam ?? undefined)
+      : undefined
 
   // Read via a ref because the transport closure below is created only once.
   const persistRef = useRef(persistHistory)
@@ -518,6 +528,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     setAccessMode,
     askAccessMode,
     accessModeForSend,
+    rememberServerMode,
     onSendSettled,
   } = useChatAccessMode({
     conversationId,
@@ -1351,6 +1362,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           ownedBy && { conversationId: conversation.id, target: ownedBy },
         )
         if (cancelled) return
+        if (conversation.accessMode)
+          rememberServerMode(conversation.id, conversation.accessMode)
         // ACP conversations resume on the model they were last pinned to, so a
         // reopened chat does not silently switch models. Only apply it when the
         // agent that will actually run is the one the conversation belongs to,
@@ -1508,6 +1521,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       text: string
       action?: ChatAction
       files?: FileUIPart[]
+      /** Set when held for a conversation still loading, not the shown one. */
+      conversationId?: string
     }>
   >([])
 
@@ -1563,6 +1578,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // would name no provider and come back as a server-side rejection.
   useEffect(() => {
     if (!isSettled || pendingMessagesRef.current.length === 0) return
+    if (isRestoringConversation) return
 
     if (!hasAnyTarget) {
       // The wait resolved to nothing connected. Say so, and keep the messages:
@@ -1574,18 +1590,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
     if (!isIntegrationsSynced || !agentServerUrl) return
 
-    // Taken before the first await so a re-run cannot dispatch them twice.
-    const queued = pendingMessagesRef.current
-    pendingMessagesRef.current = []
+    // A message held for a conversation still loading is sent once that chat
+    // is the one shown; the others wait for their own chat.
+    const queued = pendingMessagesRef.current.filter(
+      (pending) =>
+        pending.conversationId === undefined ||
+        pending.conversationId === conversationId,
+    )
+    if (queued.length === 0) return
+    pendingMessagesRef.current = pendingMessagesRef.current.filter(
+      (pending) => !queued.includes(pending),
+    )
 
     void drainPendingSends(queued, (pending) =>
       dispatchMessage(pending.text, pending.files, pending.action),
     )
   }, [
     agentServerUrl,
+    conversationId,
     dispatchMessage,
     hasAnyTarget,
     isIntegrationsSynced,
+    isRestoringConversation,
     isSettled,
   ])
 
@@ -1602,8 +1628,18 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     action?: ChatAction
     files?: FileUIPart[]
   }): boolean => {
+    // A message typed while the remembered or opened chat is still loading
+    // stays for that chat; it is sent once that chat has loaded.
+    const restoringId = restoringConversationIdRef.current
+    if (restoringId) {
+      pendingMessagesRef.current.push({
+        ...params,
+        conversationId: restoringId,
+      })
+      return true
+    }
     const decision = decideChatSend({
-      isRestoring: isRestoringConversation,
+      isRestoring: false,
       hasRestoreError: Boolean(restoreError),
       isSettled: isSettledRef.current,
       hasAnyTarget: hasAnyTargetRef.current,
@@ -1669,6 +1705,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
 
   const resetConversationState = () => {
     const previousConversationId = conversationIdRef.current
+    restoringConversationIdRef.current = undefined
     pendingMessagesRef.current = []
     localStreamConversationRef.current = undefined
     // Another tab may show this conversation too, and its agent may be working

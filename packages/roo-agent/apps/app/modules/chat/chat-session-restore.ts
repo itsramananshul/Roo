@@ -12,6 +12,7 @@ export interface RestoredServerConversation {
   agentId?: string
   providerId?: string
   modelId?: string
+  accessMode?: ServerConversation['accessMode']
 }
 
 interface RestoreServerConversationOptions {

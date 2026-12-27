@@ -369,12 +369,25 @@ export function useChatAccessMode({
     void refresh()
   }, [refresh])
 
+  /**
+   * The mode saved with a restored conversation, known before the separate
+   * mode read answers. It never widens a mode already held for that chat.
+   */
+  const rememberServerMode = useCallback((id: string, mode: ChatAccessMode) => {
+    const existing = ownModesRef.current.get(id)
+    if (existing && stricterMode(existing.mode, mode) !== mode) return
+    if (existing?.mode === mode) return
+    ownModesRef.current = new Map(ownModesRef.current).set(id, { mode })
+    setOwnModes(ownModesRef.current)
+  }, [])
+
   return {
     accessMode:
       ownModes.get(conversationId)?.mode ?? assumed(conversationId, preference),
     setAccessMode,
     askAccessMode,
     accessModeForSend,
+    rememberServerMode,
     onSendSettled,
   }
 }
