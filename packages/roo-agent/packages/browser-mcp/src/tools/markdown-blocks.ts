@@ -411,6 +411,8 @@ const WINDOWS_PATH = [
   String.raw`(?:(?:[A-Za-z]:|%\w+%)\\(?!\\)|\\\\(?=${PATH_CHAR}+\\${PATH_CHAR}))`,
   String.raw`(?:${PATH_CHAR}+(?:[ ][\p{Lu}\p{N}(&-]${PATH_CHAR}*)*\\(?!\\))*`,
   `${PATH_CHAR}*`,
+  // All files of a folder: C:\logs\*.txt
+  String.raw`(?:(?<=\\)\*(?:\.[\w*]+)?(?![\w*]))?`,
 ].join('')
 
 /** "D:\Exports\" at the end of a line, which is no line break. */
