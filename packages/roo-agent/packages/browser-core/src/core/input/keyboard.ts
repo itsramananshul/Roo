@@ -271,10 +271,54 @@ function parseKeyCombo(input: string): { key: string; modifiers: string[] } {
   return { key: parts[parts.length - 1], modifiers: parts.slice(0, -1) }
 }
 
+const { Alt, Control, Meta, Shift } = MODIFIER_BIT
+
+/**
+ * Editing commands for keys that Blink leaves to the menus and the text system
+ * of macOS (editing_behavior.cc). Neither sees keys sent over CDP, so without
+ * the command these do nothing there. Word movements work without one.
+ */
+const MAC_COMMANDS: ReadonlyMap<string, string> = new Map(
+  (
+    [
+      [Meta, 'a', 'selectAll'],
+      [Meta, 'c', 'copy'],
+      [Meta, 'v', 'paste'],
+      [Meta | Shift, 'v', 'pasteAndMatchStyle'],
+      [Meta, 'x', 'cut'],
+      [Meta, 'z', 'undo'],
+      [Meta | Shift, 'z', 'redo'],
+      [Meta, 'Backspace', 'deleteToBeginningOfLine'],
+      [Meta, 'ArrowLeft', 'moveToLeftEndOfLine'],
+      [Meta | Shift, 'ArrowLeft', 'moveToLeftEndOfLineAndModifySelection'],
+      [Meta, 'ArrowRight', 'moveToRightEndOfLine'],
+      [Meta | Shift, 'ArrowRight', 'moveToRightEndOfLineAndModifySelection'],
+      [Meta, 'ArrowUp', 'moveToBeginningOfDocument'],
+      [Meta | Shift, 'ArrowUp', 'moveToBeginningOfDocumentAndModifySelection'],
+      [Meta, 'ArrowDown', 'moveToEndOfDocument'],
+      [Meta | Shift, 'ArrowDown', 'moveToEndOfDocumentAndModifySelection'],
+      [Alt | Shift, 'ArrowUp', 'moveParagraphBackwardAndModifySelection'],
+      [Alt | Shift, 'ArrowDown', 'moveParagraphForwardAndModifySelection'],
+    ] as const
+  ).map(([modifiers, key, command]) => [`${modifiers} ${key}`, command]),
+)
+
+/** The command a combo needs spelled out; elsewhere only select-all has one. */
+function editingCommand(
+  modifiers: number,
+  key: string,
+  os: NodeJS.Platform,
+): string | undefined {
+  const name = key.length === 1 ? key.toLowerCase() : key
+  if (os === 'darwin') return MAC_COMMANDS.get(`${modifiers} ${name}`)
+  return modifiers === Control && name === 'a' ? 'selectAll' : undefined
+}
+
 /** Presses a key or combo like "Enter" / "Control+a" / "Meta+Shift+z". */
 export async function pressCombo(
   session: ProtocolApi,
   key: string,
+  os: NodeJS.Platform = platform(),
 ): Promise<void> {
   const parsed = parseKeyCombo(key)
   const mainKey = normalizeKey(parsed.key)
@@ -295,9 +339,7 @@ export async function pressCombo(
   }
 
   const mainInfo = getKeyInfo(mainKey)
-  // The platform select-all needs the explicit command on macOS (see clearField).
-  const selectAll =
-    modBitmask === PLATFORM_MODIFIER && mainKey.toLowerCase() === 'a'
+  const command = editingCommand(modBitmask, mainKey, os)
   // Control/Alt/Meta suppress character generation; Shift does not.
   const suppressChar = modifiers.some(
     (m) => m === 'Control' || m === 'Alt' || m === 'Meta',
@@ -314,7 +356,7 @@ export async function pressCombo(
     modifiers: mainModifiers,
     windowsVirtualKeyCode: mainInfo.keyCode,
     ...(text && { text }),
-    ...(selectAll && { commands: ['selectAll'] }),
+    ...(command && { commands: [command] }),
   })
   await session.Input.dispatchKeyEvent({
     type: 'keyUp',

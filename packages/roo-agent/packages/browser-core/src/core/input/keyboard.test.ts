@@ -46,6 +46,46 @@ describe('select-all over CDP', () => {
     expect(main?.commands).toEqual(['selectAll'])
   })
 
+  it('sends the command with the keys macOS leaves to its menus', async () => {
+    const pressed = async (combo: string, os: NodeJS.Platform) => {
+      const events: KeyEvent[] = []
+      await pressCombo(fakeSession(events), combo, os)
+      return events.flatMap((e) => e.commands ?? [])
+    }
+    const expected = {
+      'Meta+z': 'undo',
+      'Meta+Shift+z': 'redo',
+      'Shift+Cmd+Z': 'redo',
+      'Meta+x': 'cut',
+      'Meta+c': 'copy',
+      'Meta+v': 'paste',
+      'Meta+Shift+v': 'pasteAndMatchStyle',
+      'Meta+a': 'selectAll',
+      'Meta+Left': 'moveToLeftEndOfLine',
+      'Meta+ArrowRight': 'moveToRightEndOfLine',
+      'Meta+Shift+ArrowLeft': 'moveToLeftEndOfLineAndModifySelection',
+      'Meta+ArrowUp': 'moveToBeginningOfDocument',
+      'Meta+Shift+ArrowDown': 'moveToEndOfDocumentAndModifySelection',
+      'Meta+Backspace': 'deleteToBeginningOfLine',
+      'Alt+Shift+ArrowUp': 'moveParagraphBackwardAndModifySelection',
+    }
+    for (const [combo, command] of Object.entries(expected)) {
+      expect([combo, ...(await pressed(combo, 'darwin'))]).toEqual([
+        combo,
+        command,
+      ])
+      expect([combo, ...(await pressed(combo, 'win32'))]).toEqual([combo])
+    }
+    // The page's engine knows these itself, on every system.
+    for (const combo of ['Alt+ArrowLeft', 'Alt+Backspace', 'Meta+b', 'z']) {
+      expect(await pressed(combo, 'darwin')).toEqual([])
+    }
+    for (const combo of ['Control+z', 'Control+c', 'Control+ArrowLeft']) {
+      expect(await pressed(combo, 'win32')).toEqual([])
+    }
+    expect(await pressed('Control+a', 'win32')).toEqual(['selectAll'])
+  })
+
   it('other combos carry no editing command', async () => {
     const events: KeyEvent[] = []
     await pressCombo(fakeSession(events), 'Shift+a')
