@@ -126,6 +126,23 @@ describe('memory routes', () => {
     })
   })
 
+  it('accepts a site rule for a host name with non-English letters', async () => {
+    const { store } = createStore()
+    const routes = createMemoryRoutes({ store })
+
+    const response = await routes.request('/notes', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        text: 'Open the branch overview first',
+        kind: 'site_rule',
+        scope: 'münchen.de',
+      }),
+    })
+
+    expect(response.status).toBe(201)
+  })
+
   it('rejects an empty note and an unknown id', async () => {
     const { store } = createStore()
     const routes = createMemoryRoutes({ store })
