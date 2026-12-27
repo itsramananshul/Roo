@@ -42,7 +42,9 @@ export const tabs = defineTool({
       url: z
         .string()
         .optional()
-        .describe('URL for action="new" (defaults to about:blank).'),
+        .describe(
+          'Full URL for action="new", including its scheme such as https:// (defaults to about:blank).',
+        ),
       background: z
         .boolean()
         .default(true)
@@ -121,17 +123,17 @@ export const tabs = defineTool({
         })
       }
       case 'new': {
-        const page = await ctx.session.pages.newPage(
-          args.url ?? 'about:blank',
-          {
-            // The user's view never changes on its own; `show` is the
-            // explicit way to take them to a page.
-            background: true,
-            windowId: ctx.defaultWindowId,
-            tabGroupId: ctx.defaultTabGroupId,
-          },
-        )
-        return textResult(`opened page ${page}`, { page })
+        const url = args.url ?? 'about:blank'
+        const invalid = newTabUrlError(url)
+        if (invalid) return errorResult(`tabs new: ${invalid}`)
+        const page = await ctx.session.pages.newPage(url, {
+          // The user's view never changes on its own; `show` is the
+          // explicit way to take them to a page.
+          background: true,
+          windowId: ctx.defaultWindowId,
+          tabGroupId: ctx.defaultTabGroupId,
+        })
+        return textResult(`opened page ${page}: ${url}`, { page })
       }
       case 'show':
       case 'focus': {
@@ -164,6 +166,31 @@ export const tabs = defineTool({
     }
   },
 })
+
+const NEW_TAB_PROTOCOLS = new Set([
+  'http:',
+  'https:',
+  'file:',
+  'about:',
+  'chrome:',
+  'chrome-extension:',
+  'data:',
+  'blob:',
+  'view-source:',
+])
+
+function newTabUrlError(url: string): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return `${JSON.stringify(url)} is not a full URL. Give an address with its scheme, such as https://example.com.`
+  }
+  if (!NEW_TAB_PROTOCOLS.has(parsed.protocol)) {
+    return `${JSON.stringify(url)} is not a valid web address; give a full URL with its scheme, such as https://example.com.`
+  }
+  return undefined
+}
 
 const USER_ANSWERS_LEAVE =
   "It is the user's own tab: tell them, so they can choose there whether to leave or stay."
