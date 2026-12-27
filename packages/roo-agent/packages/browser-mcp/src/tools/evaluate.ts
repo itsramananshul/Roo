@@ -78,8 +78,10 @@ export const evaluate = defineTool({
     // user's tab frozen. terminateExecution ends the current (or next) script
     // in this page's isolate; it is best effort, since the page may be gone.
     let stopped = false
+    let watchdog: { stop: () => void } | undefined
     const onStop = () => {
       stopped = true
+      watchdog?.stop()
       // Answers only once some script has ended, so it is not waited for.
       void Promise.try(() => session.Runtime.terminateExecution()).catch(
         () => undefined,
@@ -89,6 +91,8 @@ export const evaluate = defineTool({
     }
     ctx.signal?.addEventListener('abort', onStop, { once: true })
     let result: Awaited<ReturnType<typeof session.Runtime.evaluate>>
+    if (timeout !== undefined)
+      watchdog = watchSyncBlock(session.Runtime, timeout)
     try {
       // A script that opens an alert/confirm (often a click on Submit or
       // Delete) freezes until the dialog is answered. Return as soon as one
@@ -122,6 +126,7 @@ export const evaluate = defineTool({
       }
       throw error
     } finally {
+      watchdog?.stop()
       ctx.signal?.removeEventListener('abort', onStop)
     }
 
@@ -197,6 +202,62 @@ export const evaluate = defineTool({
  * about why, so it is only read as the timeout once that much time has passed;
  * an early internal error is a different failure and is passed through.
  */
+/**
+ * Chromium's own `timeout` only covers the first stretch before an await.
+ * This watches the page with cheap probes and ends a main thread that has
+ * stayed blocked for the whole timeout anywhere in the script; work that is
+ * only waiting (timers, requests) leaves the thread free and is not cut off.
+ */
+function watchSyncBlock(
+  runtime: {
+    evaluate: (params: {
+      expression: string
+      returnByValue: boolean
+    }) => Promise<unknown>
+    terminateExecution?: () => Promise<unknown>
+  },
+  timeoutMs: number,
+): { stop: () => void } {
+  let done = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let probing = false
+  let sentAt = 0
+  const every = Math.max(10, Math.min(100, Math.floor(timeoutMs / 4)))
+  const tick = () => {
+    if (done) return
+    const now = Date.now()
+    if (probing && now - sentAt >= timeoutMs) {
+      done = true
+      void Promise.try(() => runtime.terminateExecution?.()).catch(
+        () => undefined,
+      )
+      return
+    }
+    if (!probing) {
+      probing = true
+      sentAt = now
+      Promise.try(() =>
+        runtime.evaluate({ expression: '0', returnByValue: true }),
+      ).then(
+        () => {
+          probing = false
+        },
+        () => {
+          probing = false
+        },
+      )
+    }
+    timer = setTimeout(tick, every)
+  }
+  timer = setTimeout(tick, every)
+  return {
+    stop() {
+      done = true
+      if (timer !== undefined) clearTimeout(timer)
+    },
+  }
+}
+
 /** A failed script's reason, kept inline and spilled to a file when it is huge. */
 async function scriptFailed(
   detail: string,

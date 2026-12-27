@@ -434,6 +434,102 @@ describe('resolveInlineLimit', () => {
   })
 })
 
+describe('evaluate stops synchronous work after an await at the timeout', () => {
+  it('stops a busy loop that starts after a wait', async () => {
+    let busy = false
+    let terminated = 0
+    let rejectMain: (error: Error) => void = () => {}
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: (params: { expression: string }) =>
+                params.expression === '0'
+                  ? busy
+                    ? new Promise(() => {})
+                    : Promise.resolve({ result: { value: 0 } })
+                  : new Promise((_, reject) => {
+                      rejectMain = reject
+                    }),
+              terminateExecution: async () => {
+                terminated++
+                rejectMain(new Error('CDP error: Execution was terminated'))
+              },
+            },
+          },
+        }),
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    setTimeout(() => {
+      busy = true
+    }, 40)
+    const result = await Promise.race([
+      executeTool(
+        evaluate,
+        {
+          page: 3,
+          code: 'await new Promise((r) => setTimeout(r, 40)); while (true) {}',
+          timeout: 80,
+        },
+        { session },
+      ),
+      Bun.sleep(1_500).then(() => undefined),
+    ])
+    expect(result).toBeDefined()
+    if (!result) return
+    expect(terminated).toBe(1)
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('script stopped after 0.08 s')
+  })
+
+  it('does not cut off a script that is only waiting', async () => {
+    let terminated = 0
+    let resolveMain: (value: unknown) => void = () => {}
+    const session = {
+      pages: {
+        getSession: async () => ({
+          session: {
+            Runtime: {
+              evaluate: (params: { expression: string }) =>
+                params.expression === '0'
+                  ? Promise.resolve({ result: { value: 0 } })
+                  : new Promise((resolve) => {
+                      resolveMain = resolve
+                    }),
+              terminateExecution: async () => {
+                terminated++
+                resolveMain({ result: {} })
+              },
+            },
+          },
+        }),
+        getInfo: () => ({ url: 'https://example.com/evaluate' }),
+      },
+    } as unknown as BrowserSession
+    const call = executeTool(
+      evaluate,
+      {
+        page: 3,
+        code: 'await new Promise((r) => setTimeout(r, 180)); return 7',
+        timeout: 60,
+      },
+      { session },
+    )
+    setTimeout(() => resolveMain({ result: { value: 7 } }), 180)
+    const result = await Promise.race([
+      call,
+      Bun.sleep(1_500).then(() => undefined),
+    ])
+    expect(result).toBeDefined()
+    if (!result) return
+    expect(terminated).toBe(0)
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('7')
+  })
+})
+
 describe('evaluate returns when the script opens a dialog', () => {
   it('says the script was not run when a dialog was already open', async () => {
     let calls = 0
