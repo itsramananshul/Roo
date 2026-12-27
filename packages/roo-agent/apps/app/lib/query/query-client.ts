@@ -69,12 +69,23 @@ export function recheckWhileUnavailable(query: {
  * Roo server on this computer has the live answer, so they are never saved to
  * disk. Keyed by family so answers an older version saved are dropped too.
  */
-const OFF_DISK_FAMILIES: readonly unknown[] = [
+export const OFF_DISK_FAMILIES: readonly unknown[] = [
   'chat-platform',
   'ask-user',
   'demo-recording',
   'local-file-availability',
 ]
+
+/** Whether a query stays only in memory, never in the saved cache. */
+export function keepsQueryOffDisk(query: {
+  queryKey: readonly unknown[]
+  meta?: { persist?: unknown }
+}): boolean {
+  return (
+    query.meta?.persist === false ||
+    OFF_DISK_FAMILIES.includes(query.queryKey[0])
+  )
+}
 
 /** How many times a query is tried for an answer that is not a connection failure. */
 const RETRIES = 3
@@ -107,9 +118,7 @@ export const createQueryClient = () =>
       dehydrate: {
         // `meta: { persist: false }` keeps an answer out of the cache on disk.
         shouldDehydrateQuery: (query) =>
-          defaultShouldDehydrateQuery(query) &&
-          query.meta?.persist !== false &&
-          !OFF_DISK_FAMILIES.includes(query.queryKey[0]),
+          defaultShouldDehydrateQuery(query) && !keepsQueryOffDisk(query),
       },
     },
   })

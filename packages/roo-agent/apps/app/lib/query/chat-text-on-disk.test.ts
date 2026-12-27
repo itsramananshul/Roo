@@ -3,6 +3,7 @@ import { dehydrate, hydrate, QueryClient } from '@tanstack/react-query'
 import { ASK_USER_QUERY_KEYS } from '@/modules/ask-user/ask-user.hooks'
 import { CHAT_PLATFORM_QUERY_KEYS } from '@/modules/chat/chat-platform-queries'
 import { createQueryClient } from './query-client'
+import { createQueryPersister } from './query-persister'
 
 const CHAT_KEYS = [
   CHAT_PLATFORM_QUERY_KEYS.steers('chat-1'),
@@ -56,4 +57,39 @@ it('drops saved recording steps and local file checks an older version kept', ()
   hydrate(client, JSON.parse(saved(older)))
   expect(saved(client)).not.toContain('private note')
   expect(saved(client)).not.toContain('private.pdf')
+})
+
+it('drops saved recording and file checks when restoring the cache', async () => {
+  const older = new QueryClient()
+  older.setQueryData(['demo-recording', 'http://127.0.0.1:9', 'active'], {
+    recordingId: 'rec-1',
+    steps: [{ label: 'private note' }],
+  })
+  older.setQueryData(
+    [
+      'local-file-availability',
+      'http://127.0.0.1:9/files/raw?path=private.pdf',
+    ],
+    { available: true },
+  )
+  older.setQueryData(['memory'], 'kept')
+  let value: string | null = JSON.stringify({
+    timestamp: Date.now(),
+    buster: 'test',
+    clientState: dehydrate(older),
+  })
+
+  const persister = createQueryPersister({
+    getItem: async () => value,
+    setItem: async (_key, next) => {
+      value = next
+    },
+    removeItem: async () => {
+      value = null
+    },
+  })
+  const restored = await persister.restoreClient()
+  expect(JSON.stringify(restored)).toContain('kept')
+  expect(JSON.stringify(restored)).not.toContain('private note')
+  expect(JSON.stringify(restored)).not.toContain('private.pdf')
 })
