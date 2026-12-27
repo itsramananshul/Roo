@@ -48,6 +48,11 @@ import { displayHost, normalizeDomain } from './site-domain'
 export interface PlaybookToolScope {
   conversationId?: string
   getBrowserContext: () => BrowserContext | undefined
+  /**
+   * Whether this chat may read memory notes and site rules: false when the
+   * chat's memory switch is off or the chat is incognito. Unset means allowed.
+   */
+  memoryAllowed?: boolean
 }
 
 export interface PlaybookToolDeps {
@@ -302,7 +307,7 @@ export function createSiteNotesTool(
       }
       const [playbooks, rules] = await Promise.all([
         store.siteEntriesForUrl(url),
-        memory.listSiteRules(url),
+        scope.memoryAllowed === false ? [] : memory.listSiteRules(url),
       ])
       if (!playbooks.length && !rules.length) {
         return textResult(`Nothing saved for ${domain}.`, {

@@ -407,4 +407,54 @@ describe('playbook agent tools', () => {
     expect(replayed.isError).toBe(true)
     expect(pressed).toEqual([])
   })
+
+  test('site_notes gives no rules when the chat or settings turn memory off', async () => {
+    useTempDb()
+    const scope = {
+      conversationId: 'conv-1',
+      getBrowserContext: () => ({
+        activeTab: { id: 1, url: 'https://github.com/org/repo' },
+      }),
+    }
+    await createPlaybookSaveTool(scope).handler(
+      { name: 'GitHub', steps: '1. Open the PR', kind: 'site' },
+      ctx,
+      response,
+    )
+    await dbMemoryStore.addNote({
+      text: 'Open pull requests as drafts',
+      kind: 'site_rule',
+      scope: 'github.com',
+    })
+    await dbMemoryStore.addNote({
+      text: 'When a click fails, stop and tell me',
+      kind: 'site_rule',
+      scope: 'github.com',
+    })
+
+    const off = await createSiteNotesTool({
+      ...scope,
+      memoryAllowed: false,
+    }).handler({}, ctx, response)
+    expect(JSON.stringify(off)).toContain('Open the PR')
+    expect(JSON.stringify(off)).not.toContain('Open pull requests as drafts')
+    expect(JSON.stringify(off)).not.toContain('stop and tell me')
+
+    const on = await createSiteNotesTool({
+      ...scope,
+      memoryAllowed: true,
+    }).handler({}, ctx, response)
+    expect(JSON.stringify(on)).toContain('Open pull requests as drafts')
+    expect(JSON.stringify(on)).not.toContain('stop and tell me')
+
+    await dbMemoryStore.updateSettings({ notesEnabled: false })
+    const settingsOff = await createSiteNotesTool({
+      ...scope,
+      memoryAllowed: true,
+    }).handler({}, ctx, response)
+    expect(JSON.stringify(settingsOff)).toContain('Open the PR')
+    expect(JSON.stringify(settingsOff)).not.toContain(
+      'Open pull requests as drafts',
+    )
+  })
 })

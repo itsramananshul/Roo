@@ -29,13 +29,16 @@ import { dbProviderStore } from '../providers/provider-store'
 import { detectSecret, redactSecrets } from './credential-guard'
 import {
   dbMemoryStore,
+  isStopOnFailureRule,
   MEMORY_NOTE_KINDS,
-  type MemoryNote,
   type MemoryNoteKind,
   type MemoryRetrieval,
   type MemoryStore,
   type SitePlaybookContext,
+  shownToAgent,
 } from './memory-store'
+
+export { isStopOnFailureRule }
 
 /** Most site playbooks one turn carries; the prompt block is char-bounded too. */
 const MAX_TURN_SITE_PLAYBOOKS = 3
@@ -303,39 +306,6 @@ async function extractWithProvider(
 type AcceptedNote = {
   note: MemoryExtraction['notes'][number]
   scope: string | null
-}
-
-const GIVING_UP =
-  /\b(fail|fails|failed|failing|can'?t|cannot|unable|not able|blocked|stuck|doesn'?t work|does not work)\b/i
-const STOPPING =
-  /\b(stop|stops|pause|wait|give up|ask|report|tell|check with|don'?t retry|do not retry|without retrying|rather than retrying)\b/i
-
-/** Kinds that tell the agent how to behave; facts about people stay. */
-const BEHAVIOUR_KINDS: ReadonlySet<MemoryNoteKind> = new Set([
-  'instruction',
-  'preference',
-  'site_rule',
-])
-
-/**
- * A rule telling the agent to stop, wait or ask when something fails. The
- * access mode decides that (agent/access-mode-rules.ts); a learned note like
- * this once made Full access stop at every failed click, in every chat.
- */
-export function isStopOnFailureRule(note: {
-  kind: MemoryNoteKind
-  text: string
-}): boolean {
-  return (
-    BEHAVIOUR_KINDS.has(note.kind) &&
-    GIVING_UP.test(note.text) &&
-    STOPPING.test(note.text)
-  )
-}
-
-/** Learned stop-on-failure rules never reach a prompt; the user's own do. */
-function shownToAgent(note: MemoryNote): boolean {
-  return note.source !== 'auto' || !isStopOnFailureRule(note)
 }
 
 /**
