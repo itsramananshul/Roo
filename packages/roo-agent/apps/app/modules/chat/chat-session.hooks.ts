@@ -1248,10 +1248,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           setRestoreError(
             'This conversation is no longer available. Choose another conversation or start a new one.',
           )
+        else toast.error('This conversation is no longer available.')
       },
       onError: (error) => {
         if (options?.origin === 'newtab')
           setRestoreError('Couldn’t open this conversation. Please try again.')
+        else toast.error('Couldn’t open this conversation. Please try again.')
         logError(error, { conversationId: conversationIdParam })
       },
       onSettled: () => {

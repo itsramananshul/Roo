@@ -1167,6 +1167,50 @@ describe('an open chat deleted while another one is loading', () => {
   })
 })
 
+describe('opening a chat from history that cannot be loaded', () => {
+  const open = '00000000-0000-4000-8000-0000000000b1'
+  const other = '00000000-0000-4000-8000-0000000000b2'
+
+  async function openFromHistory() {
+    savedConversation({ id: open, targetType: 'browseros' }, 'old', 'answer')
+    const panel = await mountSession(
+      { origin: 'sidepanel' },
+      `/?conversationId=${open}`,
+    )
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(open)
+    for (const each of toast.getToasts()) toast.dismiss(each.id)
+    return panel
+  }
+
+  const shownToasts = () =>
+    toast
+      .getToasts()
+      .map((each) =>
+        'title' in each && typeof each.title === 'string' ? each.title : '',
+      )
+
+  it('says so when it was deleted elsewhere', async () => {
+    const panel = await openFromHistory()
+    await panel.run((s) => s.openConversation(other))
+    await panel.settle()
+    expect(shownToasts()).toContain('This conversation is no longer available.')
+    await panel.unmount()
+  })
+
+  it('says so when the server fails to load it', async () => {
+    savedConversation({ id: other, targetType: 'browseros' }, 'new', 'one')
+    server.conversationErrors.set(other, 500)
+    const panel = await openFromHistory()
+    await panel.run((s) => s.openConversation(other))
+    await panel.settle()
+    expect(shownToasts()).toContain(
+      'Couldn’t open this conversation. Please try again.',
+    )
+    await panel.unmount()
+  })
+})
+
 describe('an incognito chat', () => {
   it('sends what was said before along, without the message itself', async () => {
     browserState.incognito = true
