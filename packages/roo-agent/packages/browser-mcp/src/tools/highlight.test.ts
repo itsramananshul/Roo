@@ -101,6 +101,10 @@ describe('highlight tool', () => {
     }
     expect(draw.executionContextId).toBe(42)
     expect(draw.functionDeclaration).toBe(OVERLAY_FN)
+    expect(draw.functionDeclaration).toContain(
+      "host.setAttribute('popover','manual')",
+    )
+    expect(draw.functionDeclaration).toContain('host.showPopover()')
     expect(draw.arguments[0]?.value).toEqual([
       { arg: 0, label: 'Checkout' },
       { arg: 1, label: 'Get help here' },
