@@ -163,10 +163,13 @@ export function noticeForRunningVersion(
 /**
  * Turns a status into the stored notice: a notice when an update is known
  * to exist, null when the check knows there is none, and undefined (leave
- * the stored value alone) when the answer is unknown.
+ * the stored value alone) when the answer is unknown. When the status tells
+ * the running version, a notice for that very version is cleared even if the
+ * check itself failed.
  */
 export function noticeFromStatus(
   status: UpdateStatus,
+  previous?: UpdateNotice | null,
 ): UpdateNotice | null | undefined {
   if (status.available === true && status.latest) {
     return {
@@ -176,6 +179,13 @@ export function noticeFromStatus(
     }
   }
   if (status.available === false) return null
+  if (
+    previous &&
+    versionOf(previous.latest) &&
+    versionOf(previous.latest) === versionOf(status.current)
+  ) {
+    return null
+  }
   return undefined
 }
 

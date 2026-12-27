@@ -45,6 +45,25 @@ describe('noticeFromStatus', () => {
       ),
     ).toBeUndefined()
   })
+
+  it('clears a notice when a failed check says that version is running', () => {
+    const notice = {
+      latest: '0.0.170',
+      current: '0.0.169',
+      checkedAt: '2026-12-09T00:00:00.000Z',
+    }
+    expect(
+      noticeFromStatus(
+        status({
+          available: null,
+          latest: null,
+          current: '0.0.170',
+          error: 'offline',
+        }),
+        notice,
+      ),
+    ).toBeNull()
+  })
 })
 
 describe('noticeForRunningVersion', () => {

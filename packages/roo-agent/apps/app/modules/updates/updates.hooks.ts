@@ -25,7 +25,8 @@ const INSTALL_POLL_MS = 2000
 
 async function loadStatus(baseUrl: string, refresh: boolean) {
   const status = await fetchUpdateStatus(baseUrl, { refresh })
-  const notice = noticeFromStatus(status)
+  const previous = await updateNoticeStorage.getValue().catch(() => null)
+  const notice = noticeFromStatus(status, previous)
   if (notice !== undefined) await updateNoticeStorage.setValue(notice)
   return status
 }
