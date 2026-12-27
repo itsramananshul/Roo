@@ -5,22 +5,7 @@ const WORLD = 'rooCursorScan'
 
 // Finds elements that behave as interactive but carry no ARIA role (cursor:pointer divs, onclick
 // handlers, tabindex, contenteditable) — the SPA pattern the accessibility tree misses. Tags each
-// match with a temporary attribute so its backendNodeId can be recovered, then cleans up.
-function findMarkerJs(marker: string): string {
-  return `(function(){
-    function find(root){
-      var all=root.querySelectorAll('*');
-      for(var i=0;i<all.length;i++){
-        var el=all[i];
-        if(el.getAttribute('data-__bcid')===${JSON.stringify(marker)})return el;
-        if(el.shadowRoot){var hit=find(el.shadowRoot);if(hit)return hit;}
-      }
-      return null;
-    }
-    return document.body?find(document.body):null;
-  })()`
-}
-
+// match with a temporary attribute, reads their backend ids from one DOM tree snapshot, then cleans up.
 const CLEAN_MARKERS_JS = `(function(){
   function clean(root){
     var all=root.querySelectorAll('*');
@@ -82,6 +67,36 @@ interface ScanHit {
   reasons: string[]
 }
 
+interface DomTreeNode {
+  backendNodeId?: number
+  attributes?: string[]
+  children?: DomTreeNode[]
+  shadowRoots?: DomTreeNode[]
+  contentDocument?: DomTreeNode
+}
+
+/** marker → backendNodeId for every element carrying a scan marker. */
+function markerBackendIds(root: DomTreeNode | undefined): Map<string, number> {
+  const ids = new Map<string, number>()
+  const stack: DomTreeNode[] = root ? [root] : []
+  while (stack.length > 0) {
+    const node = stack.pop() as DomTreeNode
+    const attrs = node.attributes
+    if (attrs && node.backendNodeId !== undefined) {
+      for (let i = 0; i + 1 < attrs.length; i += 2) {
+        if (attrs[i] === 'data-__bcid') {
+          ids.set(attrs[i + 1] as string, node.backendNodeId)
+          break
+        }
+      }
+    }
+    if (node.children) stack.push(...node.children)
+    if (node.shadowRoots) stack.push(...node.shadowRoots)
+    if (node.contentDocument) stack.push(node.contentDocument)
+  }
+  return ids
+}
+
 /** backendNodeId → reasons for cursor-interactive elements in this frame. Best-effort. */
 export async function findCursorHits(
   session: ProtocolApi,
@@ -118,21 +133,15 @@ export async function findCursorHits(
   }
   if (!found?.length) return hits
 
-  for (const hit of found) {
-    try {
-      const query = await session.Runtime.evaluate({
-        expression: findMarkerJs(hit.marker),
-        ...inContext,
-        returnByValue: false,
-      })
-      const objectId = query.result?.objectId
-      if (!objectId) continue
-      const described = await session.DOM.describeNode({ objectId })
-      const backendNodeId = described.node?.backendNodeId
+  try {
+    const tree = await session.DOM.getDocument({ depth: -1, pierce: true })
+    const markers = markerBackendIds(tree.root as unknown as DomTreeNode)
+    for (const hit of found) {
+      const backendNodeId = markers.get(hit.marker)
       if (backendNodeId !== undefined) hits.set(backendNodeId, hit.reasons)
-    } catch {
-      // element vanished between scan and resolve
     }
+  } catch {
+    // Best-effort: without the DOM tree no hits are reported.
   }
 
   await session.Runtime.evaluate({
