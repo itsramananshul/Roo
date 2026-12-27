@@ -13,6 +13,7 @@ import {
   type ToolContext,
   textResult,
 } from './framework'
+import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
 import {
@@ -358,6 +359,8 @@ async function giveBack(
   const logpoints = monitor
     ? (await removeLogpoint(monitor, undefined)).length
     : 0
+  const capturing = monitor ? networkCaptureFor(monitor).active : false
+  if (monitor) await stopNetworkCapture(monitor)
   await releaseTabLive(ctx.session, pageId)
   const notes = [
     ...(emulation.cleared ? [' Its emulation was reset.'] : []),
@@ -366,6 +369,7 @@ async function giveBack(
       : []),
     ...(routes > 0 ? [' Its routes were removed.'] : []),
     ...(logpoints > 0 ? [' Its logpoints were removed.'] : []),
+    ...(capturing ? [' Its network capture was stopped.'] : []),
   ].join('')
   return textResult(
     mark === 'release'
