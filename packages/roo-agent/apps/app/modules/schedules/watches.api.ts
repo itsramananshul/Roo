@@ -142,3 +142,50 @@ export async function listPageWatchChanges(
 ): Promise<PageWatchChangesAnswer> {
   return request('/changes', { method: 'POST', body: JSON.stringify(query) })
 }
+
+export type WatchNotificationStatus = 'granted' | 'done' | 'wait'
+
+export interface WatchNotificationRef {
+  watchId: string
+  checkId: string
+}
+
+/** Asks the server whether this profile may show a notification now. */
+export async function claimWatchNotifications(
+  workerId: string,
+  changes: WatchNotificationRef[],
+): Promise<Record<string, WatchNotificationStatus>> {
+  try {
+    const { statuses } = await request<{
+      statuses: Record<string, WatchNotificationStatus>
+    }>('/notifications/claim', {
+      method: 'POST',
+      body: JSON.stringify({ workerId, changes }),
+    })
+    return statuses
+  } catch (error) {
+    // A server from before notification claims: let this profile announce it.
+    if (error instanceof Error && error.message.includes('(404)')) {
+      return Object.fromEntries(
+        changes.map((change) => [change.checkId, 'granted' as const]),
+      )
+    }
+    throw error
+  }
+}
+
+/** Confirms that this profile showed the granted notification. */
+export async function acknowledgeWatchNotifications(
+  workerId: string,
+  changes: WatchNotificationRef[],
+): Promise<void> {
+  try {
+    await request('/notifications/ack', {
+      method: 'POST',
+      body: JSON.stringify({ workerId, changes }),
+    })
+  } catch (error) {
+    if (!(error instanceof Error && error.message.includes('(404)')))
+      throw error
+  }
+}

@@ -51,6 +51,9 @@ let polls = 0
 let serverUp = true
 const shown: string[] = []
 const stored = new Map<string, unknown>()
+const claimAnswers = new Map<string, 'granted' | 'done' | 'wait'>()
+let claimCalls: string[][] = []
+let acknowledged: string[][] = []
 
 mock.module('@/modules/schedules/watches.api', () => ({
   listPageWatchChanges: async (query: PageWatchChangesQuery) => {
@@ -67,6 +70,24 @@ mock.module('@/modules/schedules/watches.api', () => ({
       saved.map(({ watchId, row }) => [watchId, row]),
     )
     return { changes, newestRows }
+  },
+  claimWatchNotifications: async (
+    _workerId: string,
+    changes: Array<{ watchId: string; checkId: string }>,
+  ) => {
+    claimCalls.push(changes.map((change) => change.checkId))
+    return Object.fromEntries(
+      changes.map((change) => [
+        change.checkId,
+        claimAnswers.get(change.checkId) ?? 'granted',
+      ]),
+    )
+  },
+  acknowledgeWatchNotifications: async (
+    _workerId: string,
+    changes: Array<{ watchId: string; checkId: string }>,
+  ) => {
+    acknowledged.push(changes.map((change) => change.checkId))
   },
 }))
 mock.module('./scheduleNotifications', () => ({
@@ -177,6 +198,9 @@ describe('page watch polling', () => {
     saved = []
     serverUp = true
     shown.length = 0
+    claimAnswers.clear()
+    claimCalls = []
+    acknowledged = []
     startWorker()
     await pass(5 * MINUTE)
     polls = 0
@@ -187,6 +211,32 @@ describe('page watch polling', () => {
     await pass(10 * MINUTE)
     expect(shown).toEqual(['Price'])
     expect(polls).toBe(10)
+    expect(acknowledged).toEqual([['check-Price']])
+  })
+
+  it('does not announce a change another profile already announced', async () => {
+    claimAnswers.set('check-Price', 'done')
+    pageChanges('Price')
+    await pass(10 * MINUTE)
+    expect(claimCalls.length).toBeGreaterThan(0)
+    expect(shown).toEqual([])
+    expect(acknowledged).toEqual([])
+  })
+
+  it('waits while another profile holds the claim, then announces once granted', async () => {
+    claimAnswers.set('check-Price', 'wait')
+    pageChanges('Price')
+    await pass(2 * MINUTE)
+    expect(claimCalls.length).toBeGreaterThan(0)
+    expect(shown).toEqual([])
+
+    claimAnswers.set('check-Price', 'granted')
+    await pass(2 * MINUTE)
+    expect(shown).toEqual(['Price'])
+    expect(acknowledged).toEqual([['check-Price']])
+
+    await pass(20 * MINUTE)
+    expect(shown).toEqual(['Price'])
   })
 
   for (const [label, back] of [
