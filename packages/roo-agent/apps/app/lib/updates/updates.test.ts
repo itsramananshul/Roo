@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   installFailedSince,
+  noticeForRunningVersion,
   noticeFromStatus,
   type UpdateStatus,
 } from './updates'
@@ -43,6 +44,27 @@ describe('noticeFromStatus', () => {
         status({ available: null, latest: null, error: 'offline' }),
       ),
     ).toBeUndefined()
+  })
+})
+
+describe('noticeForRunningVersion', () => {
+  const notice = {
+    latest: '0.0.200',
+    current: '0.0.199',
+    checkedAt: '2026-12-09T00:00:00.000Z',
+  }
+
+  it('drops a notice for the version that is now running', () => {
+    expect(noticeForRunningVersion(notice, '0.0.200')).toBeNull()
+    expect(
+      noticeForRunningVersion({ ...notice, latest: 'v0.0.200' }, '0.0.200'),
+    ).toBeNull()
+  })
+
+  it('keeps a notice for a newer version', () => {
+    expect(noticeForRunningVersion(notice, '0.0.199')).toBe(notice)
+    expect(noticeForRunningVersion(notice, null)).toBe(notice)
+    expect(noticeForRunningVersion(null, '0.0.200')).toBeNull()
   })
 })
 
