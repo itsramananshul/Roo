@@ -130,6 +130,35 @@ describe('renderSnapshot', () => {
     expect(out.text).toBe('- generic "Fake button" [ref=e1] [cursor=pointer]')
   })
 
+  test('refs ignored cursor-hit nodes such as images and presentation boxes', () => {
+    const nodes: AXNode[] = [
+      ax('1', 'RootWebArea', { children: ['2', '4'] }),
+      ax('2', 'image', {
+        ignored: true,
+        backendDOMNodeId: 42,
+      }),
+      ax('4', 'none', {
+        ignored: true,
+        backendDOMNodeId: 43,
+        children: ['5'],
+      }),
+      ax('5', 'StaticText', { name: name('Open photo') }),
+    ]
+    const out = renderSnapshot(nodes, {
+      refs: new RefMap(),
+      cursorHits: new Map([
+        [42, ['cursor:pointer']],
+        [43, ['cursor:pointer']],
+      ]),
+    })
+    expect(out.text).toBe(
+      [
+        '- generic [ref=e1] [cursor=pointer]',
+        '- generic "Open photo" [ref=e2] [cursor=pointer]',
+      ].join('\n'),
+    )
+  })
+
   test('shows checked radios and checkboxes (CDP sends a tristate string)', () => {
     const nodes: AXNode[] = [
       ax('1', 'RootWebArea', { children: ['2', '3', '4'] }),
