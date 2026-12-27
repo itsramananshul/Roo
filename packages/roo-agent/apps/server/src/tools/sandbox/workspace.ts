@@ -163,16 +163,29 @@ async function readUnlessFolder(
     const info = await file.stat()
     if (info.isDirectory()) return { kind: 'folder' }
     const head = Buffer.alloc(Math.min(8192, info.size))
-    if (head.length > 0) await file.read(head, 0, head.length, 0)
+    let headLength = 0
+    while (headLength < head.length) {
+      const { bytesRead } = await file.read(
+        head,
+        headLength,
+        head.length - headLength,
+        headLength,
+      )
+      if (bytesRead === 0) break
+      headLength += bytesRead
+    }
+    const prefix = head.subarray(0, headLength)
     // A NUL byte in the first 8 KB is the usual binary-file heuristic, but
     // UTF-16 text (which has a byte order mark) is full of them.
     const utf16 =
-      (head[0] === 0xff && head[1] === 0xfe) ||
-      (head[0] === 0xfe && head[1] === 0xff)
-    if (!utf16 && head.includes(0)) return { kind: 'binary', size: info.size }
+      (prefix[0] === 0xff && prefix[1] === 0xfe) ||
+      (prefix[0] === 0xfe && prefix[1] === 0xff)
+    if (!utf16 && prefix.includes(0)) {
+      return { kind: 'binary', size: info.size }
+    }
     const bytes = Buffer.allocUnsafe(info.size)
-    head.copy(bytes, 0)
-    let filled = head.length
+    prefix.copy(bytes, 0)
+    let filled = headLength
     while (filled < info.size) {
       const { bytesRead } = await file.read(
         bytes,
