@@ -250,6 +250,45 @@ describe('value normalization', () => {
       ambiguous: false,
     })
     expect(parseDate('31/02/2020')).toBeUndefined()
+    expect(parseDate('12-Mar-1990')).toMatchObject({
+      year: 1990,
+      month: 3,
+      day: 12,
+      ambiguous: false,
+    })
+    expect(parseDate('Monday, 12 March 1990')).toMatchObject({
+      year: 1990,
+      month: 3,
+      day: 12,
+      ambiguous: false,
+    })
+  })
+
+  it('reads a month-name date with dashes or a weekday before it', () => {
+    const date = {
+      kind: 'text' as const,
+      label: 'Date of birth',
+      placeholder: '',
+      inputType: 'date',
+    }
+    expect(adaptTextValue('12-Mar-1990', 'bday', date)).toEqual({
+      value: '1990-03-12',
+      confidence: 1,
+    })
+    const text = {
+      kind: 'text' as const,
+      label: 'Date of birth',
+      placeholder: 'DD/MM/YYYY',
+      inputType: 'text',
+    }
+    expect(adaptTextValue('12-Mar-1990', 'bday', text)).toEqual({
+      value: '12/03/1990',
+      confidence: 1,
+    })
+    expect(adaptTextValue('Monday, 12 March 1990', undefined, text)).toEqual({
+      value: '12/03/1990',
+      confidence: 1,
+    })
   })
 
   it('reads a list of date options in the order dateOrder says', () => {
