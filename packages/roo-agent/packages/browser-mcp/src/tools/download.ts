@@ -11,6 +11,7 @@ import {
   claimerOf,
   type DownloadRecord,
   type DownloadTracker,
+  downloadsFromPage,
   downloadsOf,
   downloadTiming,
   formatDownload,
@@ -210,9 +211,26 @@ export const download = defineTool({
       budgetMs: budget.remainingMs(),
     })
     if (refusal) return errorResult(`download: ${refusal}`)
+    const claimer = claimerOf(ctx.caller)
+    // Other files the same click started (a "Download all" button): report
+    // them too, so the job does not look finished with only the first one.
+    const others = tracker
+      .since(cursor, downloadsFromPage(ctx.session, tracker, args.page))
+      .filter((record) => record.guid !== finished.guid)
+      .sort((a, b) => a.seq - b.seq)
+    for (const record of others) tracker.claim(record.guid, claimer)
+    const otherNote = others.length
+      ? ` Other downloads started by this click: ${others.map((record) => formatDownload(record, claimer)).join('; ')}. Use \`downloads\` action="wait" with a guid to collect one.`
+      : ''
+    const otherData = others.map((record) => ({
+      guid: record.guid,
+      filename: record.suggestedFilename,
+      state: record.state,
+      ...(record.filePath && { path: record.filePath }),
+    }))
     if (finished.state === 'inProgress') {
       return textResult(
-        `download: still downloading ${formatDownload(finished, claimerOf(ctx.caller))}.${stallNote(finished)} Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.`,
+        `download: still downloading ${formatDownload(finished, claimer)}.${stallNote(finished)} Nothing was cancelled; call \`downloads\` with action "wait" and guid "${finished.guid}" to keep waiting for it.${otherNote}`,
         {
           page: args.page,
           ref: args.ref,
@@ -222,11 +240,12 @@ export const download = defineTool({
           guid: finished.guid,
           receivedBytes: finished.receivedBytes,
           totalBytes: finished.totalBytes,
+          ...(otherData.length > 0 && { downloads: otherData }),
         },
       )
     }
     // This call collected it: a later plain `downloads wait` moves on.
-    tracker.claim(finished.guid, claimerOf(ctx.caller))
+    tracker.claim(finished.guid, claimer)
     if (finished.state === 'canceled') {
       return errorResult(
         finished.canceledByRoo
@@ -238,12 +257,16 @@ export const download = defineTool({
     const suggestedFilename = finished.suggestedFilename
     const path = finished.filePath ?? join(dir, suggestedFilename)
     if (isAgentsOwn(finished, ctx)) recordBrowserOutputFile(path)
-    return textResult(`Downloaded "${suggestedFilename}" to: ${path}`, {
-      page: args.page,
-      ref: args.ref,
-      path,
-      filename: suggestedFilename,
-    })
+    return textResult(
+      `Downloaded "${suggestedFilename}" to: ${path}${otherNote}`,
+      {
+        page: args.page,
+        ref: args.ref,
+        path,
+        filename: suggestedFilename,
+        ...(otherData.length > 0 && { downloads: otherData }),
+      },
+    )
   },
 })
 

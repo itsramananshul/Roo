@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { PendingDialog } from '@roo/browser-core/core/page-ui'
@@ -473,6 +473,62 @@ describe('a download that stops receiving data', () => {
     expect(result.structuredContent).toMatchObject({
       stillDownloading: true,
       stalled: true,
+    })
+  })
+})
+
+describe('a click that downloads several files', () => {
+  it('reports the other files with their guid and state', async () => {
+    const browser = fakeBrowser()
+    const files: Array<[string, string, 'completed' | 'inProgress']> = [
+      ['jan', 'jan.bin', 'completed'],
+      ['feb', 'feb.bin', 'completed'],
+      ['mar', 'mar.bin', 'inProgress'],
+    ]
+    const session = sessionWith(browser, () => {
+      for (const [guid, name, state] of files) {
+        browser.fire('downloadWillBegin', {
+          guid,
+          url: `https://files.test/${name}`,
+          suggestedFilename: name,
+        })
+        browser.fire('downloadProgress', {
+          guid,
+          state,
+          receivedBytes: 1,
+          totalBytes: state === 'completed' ? 1 : 10,
+          ...(state === 'completed' && { filePath: join(rooDir, name) }),
+        })
+      }
+    })
+    const tracker = downloadsOf(session)
+    if (tracker) tracker.folderOfUser = async () => rooDir
+    writeFileSync(join(rooDir, 'jan.bin'), 'jan')
+    writeFileSync(join(rooDir, 'feb.bin'), 'feb')
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session, callBudgetMs: 5_000 },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('jan.bin')
+    expect(textOf(result)).toContain('feb.bin')
+    expect(textOf(result)).toContain('mar: "mar.bin"')
+    expect(textOf(result)).toContain('inProgress')
+    expect(result.structuredContent).toMatchObject({
+      filename: 'jan.bin',
+      downloads: expect.arrayContaining([
+        expect.objectContaining({
+          guid: 'feb',
+          filename: 'feb.bin',
+          state: 'completed',
+        }),
+        expect.objectContaining({
+          guid: 'mar',
+          filename: 'mar.bin',
+          state: 'inProgress',
+        }),
+      ]),
     })
   })
 })
