@@ -261,6 +261,16 @@ describe('PAGE_PROBE_EXPRESSION', () => {
     expect(runProbe(top).hasPayment).toBe(true)
   })
 
+  it('reads every article instead of only the first when a page has several', () => {
+    const article = (text: string) =>
+      fakeElement('article', { innerText: `${text} `.repeat(120) })
+    const top = fakeRoot([article('one'), article('two'), article('three')])
+    expect(runProbe(top).mainSelector).toBeNull()
+
+    const single = fakeRoot([article('only')])
+    expect(runProbe(single).mainSelector).toBe('article')
+  })
+
   it('finds password and payment fields in open shadow roots', () => {
     const login = fakeRoot([fakeElement('input', { type: 'password' })])
     const pay = fakeRoot([fakeElement('input', { autocomplete: 'cc-number' })])
