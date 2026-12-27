@@ -86,6 +86,8 @@ function useFileAvailability(
     enabled: enabled && !!src,
     staleTime: 60_000,
     retry: false,
+    // The path comes from chat text and the server address can change.
+    meta: { persist: false },
   })
   if (!enabled) return { state: 'available' }
   if (!data) return { state: 'checking' }
