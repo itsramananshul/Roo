@@ -87,16 +87,22 @@ export const VIDEO_LIMITS = {
 
 const MEDIA_STATES = ['nothing', 'metadata', 'current frame', 'some', 'enough']
 
+/** A source address shortened for display only; media use keeps it whole. */
+function displaySrc(src: string): string {
+  if (src.startsWith('data:')) return `${src.slice(0, 40)}…`
+  return src.length > 500 ? src.slice(0, 500) : src
+}
+
 function sourceLabel(item: MediaItem): string {
   switch (item.source) {
     case 'url':
-      return `file ${item.src}`
+      return `file ${displaySrc(item.src)}`
     case 'blob':
       return 'in-page file (blob)'
     case 'mse':
       return 'stream (MediaSource)'
     case 'hls':
-      return `HLS stream ${item.src}`
+      return `HLS stream ${displaySrc(item.src)}`
     case 'stream':
       return 'live MediaStream (camera, call or capture)'
     default:
@@ -191,6 +197,7 @@ function infoResult(
       visibility: page.visibility,
       media: page.media.map(({ tracks, ...item }) => ({
         ...item,
+        src: displaySrc(item.src),
         tracks: tracks.map(({ mode, ...track }) => track),
       })),
       embeds: page.embeds,
