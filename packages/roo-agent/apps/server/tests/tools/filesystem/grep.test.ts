@@ -406,6 +406,13 @@ describe('filesystem_grep', () => {
     }
   })
 
+  it('matches globs that start with ./', async () => {
+    await createTestFiles()
+    const file = join('src', 'main.ts')
+    const result = await exec({ pattern: 'const bar', glob: './src/*.ts' })
+    expect(result.text).toBe(`${file}:2:const bar = foo()`)
+  })
+
   it('finds matches in very long lines and shows them', async () => {
     await writeFile(join(tmpDir, 'app.js'), `short\r\n${MINIFIED}end\r\nend`)
     const result = await exec({ pattern: 'end$' })

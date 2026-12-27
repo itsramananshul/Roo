@@ -76,6 +76,15 @@ describe('filesystem_find', () => {
     expect(slashes(result.text)).not.toContain('tests/')
   })
 
+  it('matches patterns that start with ./', async () => {
+    await createFileTree()
+    const result = await exec({ pattern: './src/*.ts' })
+    expect(slashes(result.text)).toContain('src/index.ts')
+    expect(slashes(result.text)).not.toContain('No files')
+    const simple = await exec({ pattern: './*.json' })
+    expect(simple.text).toBe('package.json')
+  })
+
   it('limits results', async () => {
     await createFileTree()
     const result = await exec({ pattern: '*', limit: 2 })
