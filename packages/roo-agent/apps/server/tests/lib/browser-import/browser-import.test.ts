@@ -310,6 +310,73 @@ describe('BrowserImportService', () => {
     expect(readdirSync(passwordDir)).toEqual([])
   })
 
+  it('ignores blank password rows when checking the Keychain key', async () => {
+    const { home, service, asked } = setup({
+      'Microsoft Edge Safe Storage': 'wrong-secret',
+    })
+    writeChromiumProfile(join(home, EDGE, 'Default'), {
+      logins: [
+        {
+          url: 'https://a.example/',
+          username: 'a',
+          password: encryptChromiumValue('b'),
+        },
+        {
+          url: 'https://blank.example/',
+          username: '',
+          password: null,
+        },
+      ],
+    })
+    await expect(service.exportPasswords('edge:Default')).rejects.toMatchObject(
+      { code: 'keychain-denied' },
+    )
+    expect(asked).toEqual(['Microsoft Edge Safe Storage'])
+  })
+
+  it('tries the next Keychain key after a blank row', async () => {
+    const { home, service, asked } = setup({
+      'Comet Safe Storage': 'wrong-secret',
+      'Perplexity Safe Storage': FAKE_SAFE_STORAGE_SECRET,
+    })
+    writeChromiumProfile(
+      join(home, 'Library/Application Support/Comet/Default'),
+      {
+        logins: [
+          {
+            url: 'https://a.example/',
+            username: 'a',
+            password: encryptChromiumValue('b'),
+          },
+          {
+            url: 'https://blank.example/',
+            username: '',
+            password: null,
+          },
+        ],
+      },
+    )
+    const result = await service.exportPasswords('comet:Default')
+    expect(result.count).toBe(1)
+    expect(asked).toEqual(['Comet Safe Storage', 'Perplexity Safe Storage'])
+  })
+
+  it('still says there are no passwords when every row is blank', async () => {
+    const { home, service, asked } = setup({
+      'Microsoft Edge Safe Storage': FAKE_SAFE_STORAGE_SECRET,
+    })
+    writeChromiumProfile(join(home, EDGE, 'Default'), {
+      logins: [
+        { url: 'https://a.example/', username: 'a', password: null },
+        { url: 'https://b.example/', username: 'b', password: Buffer.alloc(0) },
+      ],
+    })
+    await expect(service.exportPasswords('edge:Default')).rejects.toMatchObject(
+      { code: 'no-passwords' },
+    )
+    expect(asked).toEqual([])
+  })
+
   it('refuses sources it did not detect and data types it does not import', async () => {
     const { home, service } = setup()
     writeChromiumProfile(

@@ -301,7 +301,11 @@ export function decryptLoginRows(
       skipped++
       continue
     }
-    const password = row.password_value ? decrypt(row.password_value) : ''
+    if (!row.password_value || row.password_value.length === 0) {
+      skipped++
+      continue
+    }
+    const password = decrypt(row.password_value)
     if (password === null) {
       skipped++
       continue
