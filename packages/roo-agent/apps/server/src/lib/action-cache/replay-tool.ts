@@ -447,10 +447,14 @@ function recipeResult(
   }
   if (submitAction) {
     const step = submitAt + 1
+    const next =
+      step < actions.length
+        ? `After that step you may call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}, or carry on with the normal browser tools.`
+        : 'That was the last step of the recipe; check the page shows the result, then continue with the normal browser tools.'
     lines.push(
       `Stopped before step ${step} (${describeRecipeStep(submitAction)}): it would submit or change something, so replay does not do it. Snapshot the page and check it; do this step yourself only if this request clearly asks for it, otherwise ask the user first. Steps left from the earlier visit:`,
       ...remainingSteps(actions, submitAt),
-      `After that step you may call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}, or carry on with the normal browser tools.`,
+      next,
     )
   } else if (outcome.completed) {
     lines.push(
@@ -463,9 +467,13 @@ function recipeResult(
     const step = stopped.index + 1
     const what = describeStopped(stopped)
     const detail = typedValueDetail(stopped) ?? stopped.detail
+    const valueNext =
+      stopped.index + 1 < actions.length
+        ? `; you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}.`
+        : '. That was the last step.'
     lines.push(
       stopped.reason === 'needs_value'
-        ? `Stopped at step ${step} (${what}): ${detail}. Do this step yourself (use the value this request gives, or ask the user for it, or let them type it); you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}. Steps left from the earlier visit:`
+        ? `Stopped at step ${step} (${what}): ${detail}. Do this step yourself (use the value this request gives, or ask the user for it, or let them type it)${valueNext} Steps left from the earlier visit:`
         : `Stopped at step ${step} (${what}): ${detail}. The page differs from the earlier visit from here, so nothing more was done. Take a snapshot and continue the task with the normal browser tools. Steps left from the earlier visit:`,
       ...remainingSteps(actions, stopped.index),
     )
@@ -517,13 +525,19 @@ function replayResult(
   if (stopped.reason === 'dialog' || stopped.reason === 'refused') {
     lines.push(goOnLine(stopped, total))
   } else if (stopped.reason === 'needs_model' && !options.healAttempted) {
+    const stale =
+      step < total
+        ? `If the step no longer applies, do it your own way and call playbook_replay with resumeFrom=${step + 1}.`
+        : 'If the step no longer applies, do it your own way; that was the last step.'
     lines.push(
       `Stopped at step ${step} (${what}): ${stopped.detail}.`,
-      `Take a snapshot, find that element, then call playbook_replay again with resumeFrom=${step} and healRef=<its ref>. If the step no longer applies, do it your own way and call playbook_replay with resumeFrom=${step + 1}.`,
+      `Take a snapshot, find that element, then call playbook_replay again with resumeFrom=${step} and healRef=<its ref>. ${stale}`,
     )
   } else if (stopped.reason === 'needs_value') {
     lines.push(
-      `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it), then call playbook_replay with resumeFrom=${step + 1}.`,
+      step < total
+        ? `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it), then call playbook_replay with resumeFrom=${step + 1}.`
+        : `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it); that was the last step.`,
     )
   } else {
     lines.push(

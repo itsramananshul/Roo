@@ -77,6 +77,62 @@ describe('a replay step that opens a dialog', () => {
     expect(done).toEqual(['report', 'report'])
   })
 
+  it('does not advise resuming past the last step of a playbook', async () => {
+    const list = await replayPage({ next: 'Next' }, [], async () => {}, {
+      actions: [
+        {
+          kind: 'click',
+          locator: {
+            role: 'button',
+            name: 'Next',
+            css: '#next',
+            urlPattern: 'https://shop.example/list',
+          },
+        },
+        {
+          kind: 'fill',
+          locator: {
+            role: 'textbox',
+            name: 'Password',
+            css: '#pw',
+            urlPattern: 'https://shop.example/list',
+            sensitive: true,
+          },
+          value: null,
+          secret: true,
+        },
+      ],
+    })
+    const result = await list.replay()
+    expect(result.structured).toMatchObject({
+      replay: { stoppedAt: { step: 2, reason: 'needs_value' } },
+    })
+    expect(result.text).not.toContain('resumeFrom=3')
+    expect(result.text).toContain('last step')
+  })
+
+  it('does not advise resuming past the last step of a recipe', async () => {
+    const list = await replayPage({}, [], async () => {}, {
+      actions: [
+        {
+          kind: 'click',
+          locator: {
+            role: 'button',
+            name: 'Send',
+            css: '#send',
+            urlPattern: 'https://shop.example/list',
+          },
+        },
+      ],
+    })
+    const result = await list.replay({ recipe: 'r1' })
+    expect(result.structured).toMatchObject({
+      replay: { stoppedAt: { step: 1, reason: 'needs_confirmation' } },
+    })
+    expect(result.text).not.toContain('resumeFrom=2')
+    expect(result.text).toContain('last step')
+  })
+
   it('does the same for a site recipe', async () => {
     const steps = ['delete', 'refresh']
     const list = await replayPage(BUTTONS, steps, async (id, confirm) => {
