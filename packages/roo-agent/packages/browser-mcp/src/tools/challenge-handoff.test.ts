@@ -115,6 +115,42 @@ describe('captcha hand-off solver state', () => {
     ).toBeNull()
   })
 
+  it('refuses a group or window close when the pages cannot be checked', async () => {
+    const broken = {
+      pages: {
+        list: async () => {
+          throw new Error('CDP busy')
+        },
+        resolveTabIds: async () => {
+          throw new Error('CDP busy')
+        },
+      },
+      cdp: async () => {
+        throw new Error('CDP busy')
+      },
+    }
+    beginChallengeHandoff(broken, 2, detection)
+    expect(
+      await handoffBlocksCallAsync(broken, 'tab_groups', {
+        action: 'close',
+        groupId: 'g1',
+      }),
+    ).toContain('could not check')
+    expect(
+      await handoffBlocksCallAsync(broken, 'windows', {
+        action: 'close',
+        windowId: 7,
+      }),
+    ).toContain('could not check')
+    abandonChallengeHandoff(broken, 2)
+    expect(
+      await handoffBlocksCallAsync(broken, 'tab_groups', {
+        action: 'close',
+        groupId: 'g1',
+      }),
+    ).toBeNull()
+  })
+
   it('stops navigate before it touches the page', async () => {
     let navigated = false
     const session = {
