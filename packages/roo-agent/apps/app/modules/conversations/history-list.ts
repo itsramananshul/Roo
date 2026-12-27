@@ -48,12 +48,12 @@ export function historyList(
   limit: number,
   now: Date,
 ) {
-  const query = search.trim().toLocaleLowerCase()
+  const collapse = (text: string) =>
+    text.replace(/\s+/g, ' ').trim().toLocaleLowerCase()
+  const query = collapse(search)
   const matching = conversations
     .filter((item) =>
-      conversationTitle(item.lastUserMessage)
-        .toLocaleLowerCase()
-        .includes(query),
+      collapse(conversationTitle(item.lastUserMessage)).includes(query),
     )
     .sort(
       (a, b) => b.lastMessagedAt - a.lastMessagedAt || a.id.localeCompare(b.id),
