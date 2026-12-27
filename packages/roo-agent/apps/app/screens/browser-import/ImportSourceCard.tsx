@@ -16,10 +16,15 @@ import type {
 } from '@/modules/browser-import/browser-import.api'
 import {
   type ImportStepResult,
+  useDeletePasswordFiles,
   useOpenFullDiskAccess,
   useSourceImport,
 } from '@/modules/browser-import/browser-import.hooks'
-import { openPasswordManager, PasswordFilePanel } from './PasswordFilePanel'
+import {
+  openPasswordManager,
+  PasswordFileDeleted,
+  PasswordFilePanel,
+} from './PasswordFilePanel'
 
 const TYPE_LABELS: Record<ImportDataType, string> = {
   bookmarks: 'Bookmarks',
@@ -136,6 +141,7 @@ export const ImportSourceCard: FC<{
     () => new Set(types.filter((type) => type !== 'history')),
   )
   const { run, progress, results } = useSourceImport(source)
+  const deleteFiles = useDeletePasswordFiles()
   const passwordResult = results.find(
     (result) => result.type === 'passwords' && result.status === 'ready',
   )
@@ -209,9 +215,10 @@ export const ImportSourceCard: FC<{
             )}
             {types.length > 0 && (
               <Button
-                onClick={() =>
+                onClick={() => {
+                  deleteFiles.reset()
                   run.mutate(ORDER.filter((type) => selected.has(type)))
-                }
+                }}
                 disabled={run.isPending || selected.size === 0}
               >
                 {run.isPending && <Loader2 className="size-4 animate-spin" />}
@@ -240,11 +247,14 @@ export const ImportSourceCard: FC<{
                 ))}
               </ul>
             )}
-            {passwordResult?.status === 'ready' && (
+            {passwordResult?.status === 'ready' ? (
               <PasswordFilePanel
                 browserName={source.browserName}
                 result={passwordResult.export}
+                deleteFiles={deleteFiles}
               />
+            ) : (
+              deleteFiles.isSuccess && <PasswordFileDeleted />
             )}
           </>
         )}

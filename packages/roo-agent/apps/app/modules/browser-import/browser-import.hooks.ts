@@ -110,6 +110,21 @@ function subscribeImport(listener: () => void): () => void {
   }
 }
 
+/** Drops a deleted password file from the kept results, so no card offers it. */
+function forgetPasswordExport(directory: string): void {
+  for (const [sourceId, state] of importStates) {
+    const results = state.results.filter(
+      (result) =>
+        result.type !== 'passwords' ||
+        result.status !== 'ready' ||
+        result.export.directory !== directory,
+    )
+    if (results.length !== state.results.length) {
+      setImportState(sourceId, { ...state, results })
+    }
+  }
+}
+
 function runSourceImport(
   source: ImportSource,
   types: ImportDataType[],
@@ -193,7 +208,11 @@ export function useSourceImport(source: ImportSource) {
 
 export function useDeletePasswordFiles() {
   return useMutation({
-    mutationFn: (directory: string) => deletePasswordFiles(directory),
+    mutationFn: async (directory: string) => {
+      const deleted = await deletePasswordFiles(directory)
+      forgetPasswordExport(directory)
+      return deleted
+    },
   })
 }
 

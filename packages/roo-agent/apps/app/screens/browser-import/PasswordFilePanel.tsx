@@ -6,13 +6,20 @@ import { Kbd, KbdGroup } from '@/components/ui/kbd'
 import { logError } from '@/lib/log-error'
 import { isMacPlatform } from '@/lib/platform'
 import type { PasswordExport } from '@/modules/browser-import/browser-import.api'
-import { useDeletePasswordFiles } from '@/modules/browser-import/browser-import.hooks'
+import type { useDeletePasswordFiles } from '@/modules/browser-import/browser-import.hooks'
 
 export const PASSWORD_MANAGER_SETTINGS_URL =
   'chrome://password-manager/settings'
 
 export const openPasswordManager = () =>
   chrome.tabs.create({ url: PASSWORD_MANAGER_SETTINGS_URL })
+
+export const PasswordFileDeleted: FC = () => (
+  <p className="flex items-center gap-2 text-muted-foreground text-sm">
+    <Check className="size-4" />
+    The password file was deleted.
+  </p>
+)
 
 /**
  * Walks the user through importing the CSV file the server wrote: open the
@@ -22,10 +29,10 @@ export const openPasswordManager = () =>
 export const PasswordFilePanel: FC<{
   browserName: string
   result: PasswordExport
-}> = ({ browserName, result }) => {
+  /** Held by the card: this panel is gone once the file is deleted. */
+  deleteFiles: ReturnType<typeof useDeletePasswordFiles>
+}> = ({ browserName, result, deleteFiles }) => {
   const [copied, setCopied] = useState<string | null>(null)
-  const [deleted, setDeleted] = useState(false)
-  const deleteFiles = useDeletePasswordFiles()
 
   const copy = async (path: string) => {
     try {
@@ -34,20 +41,6 @@ export const PasswordFilePanel: FC<{
     } catch (error) {
       logError(error, { message: 'Failed to copy the password file path' })
     }
-  }
-
-  const finish = () =>
-    deleteFiles.mutate(result.directory, {
-      onSuccess: () => setDeleted(true),
-    })
-
-  if (deleted) {
-    return (
-      <p className="flex items-center gap-2 text-muted-foreground text-sm">
-        <Check className="size-4" />
-        The password file was deleted.
-      </p>
-    )
   }
 
   return (
@@ -108,7 +101,7 @@ export const PasswordFilePanel: FC<{
         <Button
           size="sm"
           variant="outline"
-          onClick={finish}
+          onClick={() => deleteFiles.mutate(result.directory)}
           disabled={deleteFiles.isPending}
         >
           Done, delete the file
