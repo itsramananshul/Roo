@@ -113,7 +113,12 @@ export function parseDate(
   raw: string,
   order?: DateOrder,
 ): ParsedDate | undefined {
-  const text = raw.trim()
+  const text = raw
+    .trim()
+    .replace(
+      /^(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)\b\.?,?\s+/i,
+      '',
+    )
   const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T ,]+(.*))?$/.exec(text)
   if (iso) {
     const date = validDate(Number(iso[1]), Number(iso[2]), Number(iso[3]))
@@ -144,7 +149,7 @@ export function parseDate(
   }
 
   const dayFirst =
-    /^(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?([a-z]{3,9})\.?,?\s+(\d{4})(?:[T ,]+(.*))?$/i.exec(
+    /^(\d{1,2})(?:st|nd|rd|th)?(?:\s+of\s+|[\s-]+)([a-z]{3,9})\.?[\s,-]+(\d{4})(?:[T ,]+(.*))?$/i.exec(
       text,
     )
   if (dayFirst) {
@@ -156,7 +161,7 @@ export function parseDate(
   }
 
   const monthFirst =
-    /^([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})(?:[T ,]+(.*))?$/i.exec(
+    /^([a-z]{3,9})\.?[\s,-]+(\d{1,2})(?:st|nd|rd|th)?,?[\s,-]+(\d{4})(?:[T ,]+(.*))?$/i.exec(
       text,
     )
   if (monthFirst) {
