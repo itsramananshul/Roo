@@ -101,7 +101,10 @@ export const dialog = defineTool({
     }
 
     const accept = args.action === 'accept'
-    await ctx.session.input(args.page).handleDialog(accept, args.promptText)
+    const promptText =
+      args.promptText ??
+      (accept && pending?.type === 'prompt' ? pending.defaultPrompt : undefined)
+    await ctx.session.input(args.page).handleDialog(accept, promptText)
     tracker?.clearDialog(args.page)
     const what = pending ? `${pending.type} dialog` : 'dialog'
     return textResult(
