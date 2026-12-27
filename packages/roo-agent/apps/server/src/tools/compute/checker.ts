@@ -174,10 +174,13 @@ export const CODE_CHECK_DESCRIPTION = codeCheckDescription(
 
 /** Runs the user's module, calls the target, prints the JSON result after the marker. */
 const PYTHON_HARNESS = String.raw`
-import json, math, sys, time
+import json, math, sys, time, types
 spec = json.loads(sys.stdin.read())
 sys.setrecursionlimit(max(sys.getrecursionlimit(), 100000))
-ns = {'__name__': '__solution__'}
+module = types.ModuleType('__solution__')
+module.__file__ = spec['file']
+sys.modules['__solution__'] = module
+ns = module.__dict__
 with open(spec['file'], encoding='utf-8') as handle:
     exec(compile(handle.read(), spec['file'], 'exec'), ns)
 target = spec['function']
