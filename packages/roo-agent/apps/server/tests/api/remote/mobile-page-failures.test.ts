@@ -215,6 +215,32 @@ describe('a run that failed', () => {
     )
   })
 
+  it('shows a provider error envelope as a readable sentence', async () => {
+    const phone = await openPhone()
+    const envelope = JSON.stringify({
+      error: {
+        code: 'auth_failed',
+        title: 'Authentication failed',
+        message: 'Incorrect API key provided',
+        retryable: false,
+      },
+    })
+    phone.server.post = (text) => {
+      phone.server.messages.push(message('u2', 'user', text))
+      return new Response(
+        chunks(
+          { type: 'start', messageId: 'a2' },
+          { type: 'error', errorText: envelope },
+        ),
+      )
+    }
+    await phone.send('book the table')
+    expect(phone.thread()).toContain(
+      'Authentication failed: Incorrect API key provided',
+    )
+    expect(phone.thread()).not.toContain('"error"')
+  })
+
   it('keeps its error under the part of the reply that was stored', async () => {
     const phone = await openPhone()
     phone.server.post = (text) => {
