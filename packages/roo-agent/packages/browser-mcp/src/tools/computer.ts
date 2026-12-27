@@ -16,7 +16,10 @@ import {
   type MouseButton,
 } from '@roo/browser-core/core/input/mouse'
 import { chromeClip, pageZoom } from '@roo/browser-core/core/page-clip'
-import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
+import {
+  captureInTime,
+  runExclusiveScreenshotCapture,
+} from '@roo/browser-core/core/screenshot-queue'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -235,7 +238,7 @@ async function capture(
   { ratio, zoom }: { ratio: number; zoom: number },
 ): Promise<string> {
   const { data } = await runExclusiveScreenshotCapture(session, () =>
-    session.Page.captureScreenshot({
+    captureInTime(session, {
       format: 'png',
       clip: chromeClip({ ...clip, zoom, scale: scale / ratio }),
       captureBeyondViewport: false,

@@ -1,5 +1,8 @@
 import { chromeClip } from '@roo/browser-core/core/page-clip'
-import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
+import {
+  captureInTime,
+  runExclusiveScreenshotCapture,
+} from '@roo/browser-core/core/screenshot-queue'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { axIdentity } from '../action-cache/locator'
@@ -257,7 +260,7 @@ async function describePick(
     })
     if (typeof clip !== 'string') {
       const shot = await runExclusiveScreenshotCapture(session, () =>
-        session.Page.captureScreenshot({
+        captureInTime(session, {
           format: 'png',
           clip: chromeClip(clip),
         }),
