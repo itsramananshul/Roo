@@ -122,11 +122,30 @@ export async function readBody(
   return bytes
 }
 
+const CHARSET_PARAM = /\bcharset\s*=\s*["']?([^\s;"']+)/i
+const XML_ENCODING = /<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']/i
+const META_CHARSET = /<meta[^>]*\bcharset\s*=\s*["']?([^\s"'>;]+)/i
+
+function bodyDecoder(response: Response, bytes: Uint8Array): TextDecoder {
+  const header = response.headers.get('content-type') ?? ''
+  let label = CHARSET_PARAM.exec(header)?.[1]
+  if (!label) {
+    const head = new TextDecoder('latin1').decode(bytes.subarray(0, 1024))
+    label = XML_ENCODING.exec(head)?.[1] ?? META_CHARSET.exec(head)?.[1]
+  }
+  if (label) {
+    try {
+      return new TextDecoder(label)
+    } catch {}
+  }
+  return new TextDecoder()
+}
+
 /** The whole body as text, with the idle guard. */
 export async function readText(
   response: Response,
   watch: StallWatch,
 ): Promise<string> {
   const bytes = await readBody(response, watch)
-  return new TextDecoder().decode(bytes)
+  return bodyDecoder(response, bytes).decode(bytes)
 }

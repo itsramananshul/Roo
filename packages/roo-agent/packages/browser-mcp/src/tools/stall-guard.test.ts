@@ -5,6 +5,7 @@ import {
   guardedFetch,
   readBody,
   readText,
+  stallWatch,
 } from './stall-guard'
 
 /** A server that goes silent: no headers, or a body that stops mid-way. */
@@ -95,6 +96,44 @@ describe('server-side fetches that go silent', () => {
     expect(outcome).toHaveProperty('error')
     expect((outcome as { error: unknown }).error).not.toBeInstanceOf(
       FetchStalledError,
+    )
+  })
+})
+
+describe('readText encodings', () => {
+  const decode = async (response: Response) => {
+    const watch = stallWatch('http://127.0.0.1/feed')
+    try {
+      return await readText(response, watch)
+    } finally {
+      watch.dispose()
+    }
+  }
+
+  it('uses the charset from the content-type header', async () => {
+    const response = new Response(
+      new Uint8Array(Buffer.from('Café Zürich', 'latin1')),
+      {
+        headers: {
+          'content-type': 'application/rss+xml; charset=ISO-8859-1',
+        },
+      },
+    )
+    expect(await decode(response)).toBe('Café Zürich')
+  })
+
+  it('uses the encoding declared in an XML declaration', async () => {
+    const response = new Response(
+      new Uint8Array(
+        Buffer.from(
+          '<?xml version="1.0" encoding="ISO-8859-1"?><rss><title>Café Zürich</title></rss>',
+          'latin1',
+        ),
+      ),
+      { headers: { 'content-type': 'application/rss+xml' } },
+    )
+    expect(await decode(response)).toBe(
+      '<?xml version="1.0" encoding="ISO-8859-1"?><rss><title>Café Zürich</title></rss>',
     )
   })
 })
