@@ -53,6 +53,12 @@ type LegacyTransport = InstanceType<
   typeof WebStandardStreamableHTTPServerTransport
 >
 
+interface LegacyCall {
+  transport: LegacyTransport
+  dispatched: boolean
+  pendingCancel?: LegacyMessage
+}
+
 function requestIdKey(id: unknown): string {
   return typeof id === 'string' ? `s:${id}` : `n:${String(id)}`
 }
@@ -98,7 +104,7 @@ export function createMcpRoutes(deps: McpRouteDeps) {
    * indexed by the client's session id (or lease) and JSON-RPC request id so
    * only that client's call is stopped.
    */
-  const legacyCalls = new Map<string, Map<string, LegacyTransport>>()
+  const legacyCalls = new Map<string, Map<string, LegacyCall>>()
 
   function legacyClientKey(
     request: Request,
@@ -118,7 +124,7 @@ export function createMcpRoutes(deps: McpRouteDeps) {
     const calls = legacyCalls.get(clientKey)
     if (!calls) return
     for (const id of ids) {
-      if (calls.get(id) === transport) calls.delete(id)
+      if (calls.get(id)?.transport === transport) calls.delete(id)
     }
     if (calls.size === 0) legacyCalls.delete(clientKey)
   }
@@ -223,11 +229,18 @@ export function createMcpRoutes(deps: McpRouteDeps) {
             continue
           }
           const calls = legacyCalls.get(clientKey)
-          const owner = calls?.get(requestIdKey(requestId))
-          if (!owner) continue
-          calls?.delete(requestIdKey(requestId))
-          if (calls?.size === 0) legacyCalls.delete(clientKey)
-          owner.onmessage?.(message as never, { request: raw } as never)
+          const call = calls?.get(requestIdKey(requestId))
+          if (!call) continue
+          if (call.dispatched) {
+            call.transport.onmessage?.(
+              message as never,
+              { request: raw } as never,
+            )
+          } else {
+            // The owning request may not have read its body and dispatched
+            // this call yet; hold it until the call reaches the protocol.
+            call.pendingCancel = message
+          }
         }
 
         const mcpServer = buildServer({ era: 'legacy', requestInfo: raw })
@@ -257,12 +270,35 @@ export function createMcpRoutes(deps: McpRouteDeps) {
           void Promise.resolve(mcpServer.close?.()).catch(() => {})
         }
         raw.signal?.addEventListener('abort', teardown, { once: true })
+        const calls =
+          clientKey && cancellableIds.length > 0
+            ? (legacyCalls.get(clientKey) ?? new Map<string, LegacyCall>())
+            : undefined
+        if (calls && clientKey) {
+          legacyCalls.set(clientKey, calls)
+          for (const id of cancellableIds) {
+            calls.set(id, { transport, dispatched: false })
+          }
+        }
         try {
           await mcpServer.connect(transport)
-          if (clientKey && cancellableIds.length > 0) {
-            const calls = legacyCalls.get(clientKey) ?? new Map()
-            legacyCalls.set(clientKey, calls)
-            for (const id of cancellableIds) calls.set(id, transport)
+          if (calls && !closed) {
+            const deliver = transport.onmessage
+            transport.onmessage = (message, extra) => {
+              deliver?.(message, extra)
+              if (!isLegacyRequestMessage(message as LegacyMessage)) return
+              const call = calls.get(
+                requestIdKey((message as LegacyMessage).id),
+              )
+              if (!call || call.transport !== transport || call.dispatched) {
+                return
+              }
+              call.dispatched = true
+              const cancel = call.pendingCancel
+              if (!cancel) return
+              call.pendingCancel = undefined
+              deliver?.(cancel as never, extra as never)
+            }
           }
           logger.debug('MCP request transport connected', logContext)
           let response = await transport.handleRequest(raw)
