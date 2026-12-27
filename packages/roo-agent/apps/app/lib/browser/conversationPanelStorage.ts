@@ -55,6 +55,64 @@ export const deletedConversationStorage = storage.defineItem<string[]>(
   { fallback: [] },
 )
 
+/** Which conversation each tab's panel last showed, remembered across panel closes. */
+export type ConversationPanelSelections = Record<string, string>
+
+export const conversationPanelSelectionsStorage =
+  storage.defineItem<ConversationPanelSelections>(
+    'session:roo.side_panel.conversation_selections',
+    { fallback: {} },
+  )
+
+async function updateConversationSelections(
+  change: (
+    selections: ConversationPanelSelections,
+  ) => ConversationPanelSelections | undefined,
+): Promise<void> {
+  const run = async () => {
+    const current = await conversationPanelSelectionsStorage.getValue()
+    const next = change(current)
+    if (next) await conversationPanelSelectionsStorage.setValue(next)
+  }
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks
+  if (locks) {
+    await (locks.request(
+      'roo-panel-conversation-selections',
+      run,
+    ) as Promise<void>)
+    return
+  }
+  await run()
+}
+
+export function rememberConversationForTab(
+  tabId: number | undefined,
+  conversationId: string,
+): Promise<void> {
+  if (tabId === undefined) return Promise.resolve()
+  return updateConversationSelections((selections) => {
+    const key = String(tabId)
+    if (selections[key] === conversationId) return undefined
+    return { ...selections, [key]: conversationId }
+  })
+}
+
+export function forgetConversationForTab(
+  tabId: number | undefined,
+  conversationId?: string,
+): Promise<void> {
+  if (tabId === undefined) return Promise.resolve()
+  return updateConversationSelections((selections) => {
+    const key = String(tabId)
+    if (!(key in selections)) return undefined
+    if (conversationId !== undefined && selections[key] !== conversationId)
+      return undefined
+    const next = { ...selections }
+    delete next[key]
+    return next
+  })
+}
+
 /** A conversation the user asked to see in a tab's panel. */
 export interface RequestedConversation {
   tabId: number
