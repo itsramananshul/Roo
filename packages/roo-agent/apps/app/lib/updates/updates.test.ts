@@ -66,6 +66,14 @@ describe('noticeForRunningVersion', () => {
     expect(noticeForRunningVersion(notice, null)).toBe(notice)
     expect(noticeForRunningVersion(null, '0.0.200')).toBeNull()
   })
+
+  it('drops a notice when the running version is newer than the notice', () => {
+    expect(noticeForRunningVersion(notice, '0.0.201')).toBeNull()
+    expect(
+      noticeForRunningVersion({ ...notice, latest: 'v0.0.200' }, '0.0.201'),
+    ).toBeNull()
+    expect(noticeForRunningVersion(notice, '0.0.200-rc.1')).toBe(notice)
+  })
 })
 
 describe('installFailedSince', () => {
