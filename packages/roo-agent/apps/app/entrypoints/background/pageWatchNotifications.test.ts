@@ -239,6 +239,21 @@ describe('page watch polling', () => {
     expect(shown).toEqual(['Price'])
   })
 
+  it('stores the granted change while another one is still waiting', async () => {
+    claimAnswers.set('check-Price', 'granted')
+    claimAnswers.set('check-News', 'wait')
+    pageChanges('Price')
+    pageChanges('News')
+    await pass(2 * MINUTE)
+    expect(shown).toEqual(['Price'])
+    expect(acknowledged).toEqual([['check-Price']])
+
+    claimAnswers.set('check-News', 'granted')
+    await pass(2 * MINUTE)
+    expect(shown).toEqual(['Price', 'News'])
+    expect(acknowledged).toEqual([['check-Price'], ['check-News']])
+  })
+
   for (const [label, back] of [
     ['an hour', 60 * MINUTE],
     ['three days', 3 * DAY],
