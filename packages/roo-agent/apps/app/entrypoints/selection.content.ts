@@ -66,8 +66,10 @@ export default defineContentScript({
   matches: ['*://*/*'],
   runAt: 'document_idle',
   main() {
+    let lastReported = ''
     // Text marked on the page before belongs to that page, not this one.
     const clearPreviousSelection = () => {
+      lastReported = ''
       sendRuntimeMessage(RuntimeMessageType.selectedText, null).catch(
         () => undefined,
       )
@@ -89,6 +91,10 @@ export default defineContentScript({
       // A click that unmarks text clears the selection only after this event.
       setTimeout(() => {
         const text = window.getSelection()?.toString().trim() ?? ''
+        // A click elsewhere while the same text stays marked (or after the
+        // panel dismissed it) must not attach it again.
+        if (text === lastReported) return
+        lastReported = text
         const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
         const truncated = text ? text.length > maxChars : false
 
