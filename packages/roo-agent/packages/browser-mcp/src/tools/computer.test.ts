@@ -199,6 +199,33 @@ describe('computer held keys and modifiers', () => {
     return { run, events }
   }
 
+  it('presses the plus key with and without a modifier', async () => {
+    const target = page()
+    const combo = await target.run({ action: 'key', keys: 'ctrl++' })
+    expect(combo.content[0]).toMatchObject({ text: 'Pressed Control++.' })
+    expect(target.events).toContainEqual(
+      expect.objectContaining({
+        type: 'keyDown',
+        key: '+',
+        code: 'Equal',
+        windowsVirtualKeyCode: 187,
+        modifiers: 2,
+      }),
+    )
+    const alone = page()
+    await alone.run({ action: 'key', keys: '+' })
+    expect(alone.events).toContainEqual(
+      expect.objectContaining({
+        type: 'keyDown',
+        key: '+',
+        code: 'Equal',
+        windowsVirtualKeyCode: 187,
+        modifiers: 8,
+        text: '+',
+      }),
+    )
+  })
+
   it('presses and releases a non-modifier key in hold_key', async () => {
     const target = page()
     await target.run({ action: 'hold_key', keys: 'w', duration: 0 })
@@ -332,6 +359,9 @@ describe('toKeyCombo', () => {
     expect(toKeyCombo(['ENTER'])).toBe('Enter')
     expect(toKeyCombo('super+Left')).toBe('Meta+ArrowLeft')
     expect(toKeyCombo('f5')).toBe('F5')
+    expect(toKeyCombo('ctrl++')).toBe('Control++')
+    expect(toKeyCombo('+')).toBe('+')
+    expect(toKeyCombo(['ctrl', '+'])).toBe('Control++')
   })
 })
 
