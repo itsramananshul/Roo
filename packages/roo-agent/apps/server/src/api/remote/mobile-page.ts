@@ -2352,12 +2352,12 @@ ${REMOTE_STREAM_SCRIPT}
     });
     var params = new URLSearchParams(location.search);
     var code = params.get('code');
-    if (!token) {
+    if (!token || code) {
+      if (token) { storeDel(TOKEN_KEY); token = null; }
       showPair();
       if (code) { $('pairCode').value = code; $('pairName').focus(); }
       return;
     }
-    if (code) { try { history.replaceState(null, '', location.pathname); } catch (e) {} }
     enterApp();
   })();
 })();
