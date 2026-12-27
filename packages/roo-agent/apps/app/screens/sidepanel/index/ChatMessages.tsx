@@ -251,7 +251,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
                     <MessageResponse
                       key={segment.key}
                       components={LOCAL_FILE_MARKDOWN_COMPONENTS}
-                      isStreaming={isStreaming}
+                      isStreaming={isStreaming && message.role === 'assistant'}
                       preserveLineBreaks={message.role === 'user'}
                     >
                       {segment.text}
