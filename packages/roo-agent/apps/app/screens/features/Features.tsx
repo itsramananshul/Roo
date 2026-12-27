@@ -176,7 +176,7 @@ export const features: Feature[] = [
     description:
       'Hold Right Option/Alt and speak. Roo can read answers aloud too.',
     detailedDescription:
-      "Hold the hotkey (Right Option/Alt by default) on a web page or in the panel to dictate a message; if the panel is closed, the hotkey opens it. Transcription uses the speech-to-text provider you configure, and Read aloud speaks any answer with the browser's built-in speech synthesis.",
+      "Hold the hotkey (Right Option/Alt by default) on a web page or in the panel to dictate a message; if the panel is closed, the hotkey opens it. Roo transcribes on your computer by default when it can; if you choose a speech-to-text provider instead, the recording goes to that provider. Read aloud speaks any answer with the browser's built-in speech synthesis.",
     highlights: [
       'Hold-to-talk from any page',
       'Configurable hotkey',
