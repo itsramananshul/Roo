@@ -198,6 +198,14 @@ on run
 end run
 APPLESCRIPT_END
 osacompile -o "$OUTER_APP" "$APPLESCRIPT"
+# osacompile writes a universal applet; the browser and server inside are
+# arm64 only. Keep the outer app arm64 as well so an Intel Mac gets macOS's
+# own "not supported on this Mac" message instead of a broken start.
+APPLET_EXE="$OUTER_APP/Contents/MacOS/applet"
+if lipo -archs "$APPLET_EXE" 2>/dev/null | grep -qw x86_64; then
+  lipo -thin arm64 "$APPLET_EXE" -output "$APPLET_EXE.arm64"
+  mv "$APPLET_EXE.arm64" "$APPLET_EXE"
+fi
 mkdir -p "$OUTER_APP/Contents/Resources"
 ditto "$SOURCE_APP" "$BROWSER_APP"
 
