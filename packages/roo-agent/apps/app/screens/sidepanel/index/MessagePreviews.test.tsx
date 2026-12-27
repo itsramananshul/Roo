@@ -252,7 +252,11 @@ it('keeps the path of local file links visible and opens them through the server
   const links = [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
   expect(links).toContain(rawFileUrl(BASE, '/Users/me/out/page.html'))
   expect(links).toContain(rawFileUrl(BASE, 'C:\\out\\run.log'))
-  expect(el.querySelectorAll('button[data-streamdown="link"]')).toHaveLength(1)
+  expect(
+    el.querySelectorAll(
+      'a[href^="https://example.com"][data-streamdown="link"]',
+    ),
+  ).toHaveLength(1)
 })
 
 it('does not offer a broken link for a local file the server refuses', async () => {
