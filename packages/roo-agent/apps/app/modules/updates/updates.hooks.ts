@@ -51,6 +51,11 @@ export function useUpdates() {
       startedResult.current =
         queryClient.getQueryData<UpdateStatus>(key)?.install.lastResult ?? null
     },
+    onError: () => {
+      // The server may have marked the download failed on disk; show that
+      // state instead of the stale "ready" one that keeps calling install.
+      void queryClient.invalidateQueries({ queryKey: key })
+    },
   })
 
   const installing = (status: UpdateStatus | undefined) =>
