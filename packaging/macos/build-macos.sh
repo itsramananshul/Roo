@@ -751,9 +751,11 @@ fi
   ${OPEN_URLS[@]+"${OPEN_URLS[@]}"} &
 BROWSER_PID=$!
 
+# A busy Mac can take over a minute to start the browser. Keep waiting for its
+# port for as long as the browser process is alive; if it stops answering later,
+# the wait below is the same. Only a browser that ended gets reported.
 cdp_ready=0
-for ((i = 0; i < 240; i++)); do
-  if ! kill -0 "$BROWSER_PID" 2>/dev/null; then break; fi
+while kill -0 "$BROWSER_PID" 2>/dev/null; do
   if /usr/bin/curl -sf --max-time 1 "http://127.0.0.1:$CDP_PORT/json/version" >/dev/null 2>&1; then
     cdp_ready=1
     break

@@ -53,11 +53,7 @@ process.on('SIGTERM', () => {
   if (role === 'server' && process.env.SERVER_IGNORES_STOP) return
   setTimeout(() => process.exit(0), role === 'server' ? Number(process.env.SERVER_STOP_MS ?? 300) : 0)
 })
-if (role === 'server' && process.env.SERVER_SILENT_UNTIL && !existsSync(process.env.SERVER_SILENT_UNTIL)) {
-  note('silent')
-  setInterval(() => {}, 1000)
-} else
-createServer((request, response) => {
+const listen = () => createServer((request, response) => {
   if (request.method === 'PUT') note("opened " + request.url)
   // The update helper has the server quit the browser, over the browser's port.
   if (request.url === '/updates/quit') {
@@ -68,6 +64,13 @@ createServer((request, response) => {
   response.end(process.env.NO_EXTENSION ? '[{"id":"1"}]' : '[{"id":"1","url":"chrome-extension://${EXTENSION_ID}/"}]')
 }).on('error', () => { note('port busy ' + port); process.exit(1) })
   .listen(port, '127.0.0.1', () => note('up ' + port))
+if (role === 'server' && process.env.SERVER_SILENT_UNTIL && !existsSync(process.env.SERVER_SILENT_UNTIL)) {
+  note('silent')
+  setInterval(() => {}, 1000)
+} else if (role === 'browser' && process.env.BROWSER_PORT_DELAY_MS) {
+  note('delayed')
+  setTimeout(listen, Number(process.env.BROWSER_PORT_DELAY_MS))
+} else listen()
 if (role === 'browser' && args.includes('--no-startup-window')) note('no window')
 if (role === 'browser' && !args.includes('--disable-roo-server')) note('own server')
 for (const url of args.filter(arg => role === 'browser' && /^https?:/.test(arg))) note('given ' + url)
@@ -553,6 +556,18 @@ const cases = {
     await roo.started()
     assert.deepEqual(roo.dialogs(), [])
     assert.equal(roo.alive('server').length, 1)
+  },
+  async 'a browser that needs more than a minute to start still gets its server'(roo) {
+    const launcher = roo.open({ BROWSER_PORT_DELAY_MS: '75000' })
+    await delay(62000)
+    assert.deepEqual(roo.dialogs(), [])
+    assert.ok(isAlive(launcher.pid), 'the launcher ended before the browser was up')
+    assert.equal(roo.alive('server').length, 0)
+    await until('the server after the slow browser', () => roo.healthy(), 30000)
+    assert.deepEqual(roo.dialogs(), [])
+    assert.equal(roo.alive('browser').length, 1)
+    await roo.quitBrowser()
+    await until('the launcher to finish', () => !isAlive(launcher.pid))
   },
   async 'a server that fails once at start is started again'(roo) {
     const ready = path.join(roo.root, 'ready')
