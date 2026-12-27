@@ -181,6 +181,18 @@ export function buildAgentReasoningConfig(
     }
 
     case LLM_PROVIDERS.ANTHROPIC:
+      // The top-level reasoning setting has no 'max'. The provider accepts it
+      // directly, with the adaptive thinking the setting would turn on.
+      if (effort === 'max') {
+        return {
+          providerOptions: {
+            anthropic: {
+              effort: 'max',
+              thinking: { type: 'adaptive', display: 'summarized' },
+            },
+          },
+        }
+      }
       // The Anthropic provider maps the top-level reasoning setting to adaptive
       // display:'summarized' (or an enabled thinking budget) per model.
       return { reasoning: toReasoningLevel(effort) }

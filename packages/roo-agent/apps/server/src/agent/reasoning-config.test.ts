@@ -153,18 +153,37 @@ describe('buildAgentReasoningConfig', () => {
     ).toEqual({})
   })
 
-  test('ANTHROPIC uses the top-level reasoning setting with max mapped to xhigh', () => {
+  test('ANTHROPIC uses the top-level reasoning setting and sends max as max', () => {
     expect(
       buildAgentReasoningConfig(
         cfg({ provider: LLM_PROVIDERS.ANTHROPIC, model: 'claude-opus-4-8' }),
       ),
     ).toEqual({ reasoning: 'medium' })
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.ANTHROPIC,
+          reasoningEffort: 'xhigh',
+        }),
+      ),
+    ).toEqual({ reasoning: 'xhigh' })
 
     expect(
       buildAgentReasoningConfig(
-        cfg({ provider: LLM_PROVIDERS.ANTHROPIC, reasoningEffort: 'max' }),
+        cfg({
+          provider: LLM_PROVIDERS.ANTHROPIC,
+          model: 'claude-opus-5-5',
+          reasoningEffort: 'max',
+        }),
       ),
-    ).toEqual({ reasoning: 'xhigh' })
+    ).toEqual({
+      providerOptions: {
+        anthropic: {
+          effort: 'max',
+          thinking: { type: 'adaptive', display: 'summarized' },
+        },
+      },
+    })
   })
 
   test('BEDROCK enables thinking only for anthropic models', () => {
