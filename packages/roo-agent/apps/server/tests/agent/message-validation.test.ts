@@ -572,6 +572,49 @@ describe('closeUnfinishedToolParts', () => {
     expect(repaired[0]).toBe(untouched)
   })
 
+  it('replaces a non-object input of a finished error part so strict providers accept it', async () => {
+    const history: UIMessage[] = [
+      makeUserMessage('open it'),
+      makeAssistantMessage([
+        {
+          type: 'tool-navigate_page',
+          toolCallId: 'call_text',
+          state: 'output-error',
+          input: '{"url":"https://a.b/very/long',
+          errorText: 'invalid tool call arguments',
+        },
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_search',
+          toolCallId: 'call_raw',
+          state: 'output-error',
+          rawInput: '{"q":"x',
+          errorText: 'invalid tool call arguments',
+        },
+      ] as UIMessage['parts']),
+      makeUserMessage('try again'),
+    ]
+
+    const repaired = closeUnfinishedToolParts(history)
+    expect(repaired).not.toBe(history)
+    const parts = partsOf(repaired[1])
+    expect(parts[0]?.state).toBe('output-error')
+    expect(parts[0]?.input).toEqual({})
+    expect(parts[0]?.errorText).toBe('invalid tool call arguments')
+    expect(parts[1]?.input).toEqual({})
+
+    const model = await convertToModelMessages(repaired)
+    const calls = model.flatMap((message) =>
+      message.role === 'assistant' && Array.isArray(message.content)
+        ? message.content.filter((part) => part.type === 'tool-call')
+        : [],
+    )
+    expect(calls).toHaveLength(2)
+    for (const call of calls) {
+      expect(call.type === 'tool-call' && typeof call.input).toBe('object')
+    }
+  })
+
   it('turns a history the provider would reject into a valid prompt', async () => {
     const history: UIMessage[] = [
       makeUserMessage('open it'),
