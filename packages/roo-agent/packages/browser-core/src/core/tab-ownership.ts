@@ -399,9 +399,7 @@ export class TabOwnership {
     currentUrl: string | undefined,
   ): boolean {
     if (entry.callerId !== callerId) return false
-    if (entry.url !== undefined && currentUrl !== undefined) {
-      if (entry.url !== currentUrl) return false
-    }
+    if (entry.url !== undefined && entry.url !== currentUrl) return false
     if (entry.runStartedAt !== undefined && this.liveness) {
       let live: OwnerRun | boolean | undefined
       try {

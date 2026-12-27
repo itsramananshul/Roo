@@ -244,6 +244,13 @@ describe('TabOwnership', () => {
     expect(ownership.takeCloseGrant(5, alice, 'https://shop.test/cart')).toBe(
       false,
     )
+
+    ownership.grantClose(
+      [{ tabId: 8, url: 'https://shop.test/cart' }],
+      alice.id,
+    )
+    expect(ownership.mayClose(8, alice, undefined)).toBe(false)
+    expect(ownership.takeCloseGrant(8, alice)).toBe(false)
   })
 
   it('ends a close approval with the run that asked for it', () => {
