@@ -262,6 +262,46 @@ describe('model stream watchdog', () => {
     },
   )
 
+  it('ends a reply whose synthetic finish has no raw reason with a transient error', async () => {
+    const parts: Part[] = [
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'half' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'other', raw: undefined },
+        usage,
+      },
+    ]
+    const { agent } = agentOn([parts])
+    const chunks = await runTurn(agent)
+    expect(chunks).not.toBe('hung')
+    if (chunks === 'hung') return
+    expect(textOf(chunks)).toBe('half')
+    const error = chunks.find((c) => c.type === 'error') as
+      | { errorText: string }
+      | undefined
+    expect(error?.errorText).toContain('without a finish reason')
+    expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+  })
+
+  it('accepts a finish part whose provider gave a raw other reason', async () => {
+    const parts: Part[] = [
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'done' },
+      {
+        type: 'finish',
+        finishReason: { unified: 'other', raw: 'OTHER' },
+        usage,
+      },
+    ]
+    const { agent } = agentOn([parts])
+    const chunks = await runTurn(agent)
+    expect(chunks).not.toBe('hung')
+    if (chunks === 'hung') return
+    expect(textOf(chunks)).toBe('done')
+    expect(chunks.some((c) => c.type === 'error')).toBe(false)
+  })
+
   it('treats an openai-compatible stream without a finish reason as transient', () => {
     const errorText = toChatErrorText(
       new Error('Response stream ended without a finish reason.'),

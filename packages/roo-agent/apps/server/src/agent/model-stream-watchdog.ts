@@ -211,7 +211,7 @@ async function watchStream(
           return
         }
         const part = next.value
-        if (part.type === 'finish') finished = true
+        if (part.type === 'finish') finished = isRealFinish(part)
         if (part.type === 'error') errored = true
         if (part.type === 'stream-start') {
           // A re-sent request starts again; the consumer saw one start.
@@ -229,6 +229,16 @@ async function watchStream(
     },
   })
   return { ...current.result, stream }
+}
+
+/**
+ * Whether a finish part came from the provider's own closing event. OpenAI
+ * Responses and Google synthesize one with no raw reason and "other" when the
+ * stream ends early.
+ */
+function isRealFinish(part: Extract<StreamPart, { type: 'finish' }>): boolean {
+  const reason = part.finishReason
+  return !(reason?.unified === 'other' && reason?.raw == null)
 }
 
 /**
