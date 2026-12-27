@@ -230,6 +230,15 @@ export const extract = defineTool({
         `Some cells were cut to ${MAX_CELL_CHARS} characters; they end with "…".`,
       )
     }
+    if (
+      args.mode === 'tables' &&
+      result.tablesFound !== undefined &&
+      result.tablesFound > result.datasets.length
+    ) {
+      lines.push(
+        `Showing ${result.datasets.length} of ${result.tablesFound} tables and grids (capped at ${MAX_TABLES}).`,
+      )
+    }
     if (scrolled) {
       lines.push(`Scrolled ${scrolled.passes} pass(es) first.`)
       if (scrolled.collected) {

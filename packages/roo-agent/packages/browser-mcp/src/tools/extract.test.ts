@@ -946,6 +946,26 @@ describe('extract tool', () => {
     expect(text).toContain('only the rendered rows were read')
   })
 
+  it('says when more tables and grids were found than it returns', async () => {
+    const tables = Array.from(
+      { length: 60 },
+      (_, index) => `<table><tr><td>Row ${index}</td></tr></table>`,
+    ).join('')
+    const grid =
+      '<div role="grid" aria-label="More"><div role="row"><div role="gridcell">Grid row</div></div></div>'
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables' },
+      { session: fixtureSession(`<html><body>${tables}${grid}</body></html>`) },
+    )
+    const data = result.structuredContent as { datasets: unknown[] }
+    expect(data.datasets).toHaveLength(50)
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('Showing 50 of 61')
+  })
+
   it('keeps names the page chose inside the untrusted markers', async () => {
     const outsideMarkers = async (html: string, pageName: string) => {
       const result = await executeTool(

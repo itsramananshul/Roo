@@ -60,6 +60,8 @@ export interface ExtractPageResult {
   error?: string
   /** Some text was cut to `maxCellChars` and ends with an ellipsis. */
   truncated?: boolean
+  /** How many tables and grids were found before `maxTables` was applied. */
+  tablesFound?: number
 }
 
 export function extractInPage(spec: ExtractSpec): ExtractPageResult {
@@ -562,7 +564,10 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       const dataset = extractAriaGrid(grid, index)
       if (dataset) datasets.push(dataset)
     })
-    return { datasets: datasets.slice(0, maxTables) }
+    return {
+      datasets: datasets.slice(0, maxTables),
+      tablesFound: datasets.length,
+    }
   }
 
   const records = (
