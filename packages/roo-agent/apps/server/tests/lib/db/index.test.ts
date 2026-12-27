@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeDb, initializeDb } from '../../../src/lib/db'
 import { providers } from '../../../src/lib/db/schema'
+import { trackStatements } from '../../../src/lib/db/statements'
 
 describe('database initialization', () => {
   const tempDirs: string[] = []
@@ -137,7 +138,7 @@ describe('database initialization', () => {
   it('deletes legacy agent records instead of migrating them', () => {
     const dir = mkTempDir()
     const dbPath = join(dir, 'roo.sqlite')
-    const sqlite = new BunDatabase(dbPath)
+    const sqlite = trackStatements(new BunDatabase(dbPath))
     sqlite.exec(`
       CREATE TABLE agent_definitions (
         id text PRIMARY KEY NOT NULL,
@@ -334,7 +335,8 @@ const expectedMigrationHistory = JSON.parse(
           import.meta.dir,
           `../../../src/lib/db/migrations/${entry.tag}.sql`,
         ),
-      ),
+        'utf8',
+      ).replaceAll('\r\n', '\n'),
     )
     .digest('hex'),
   createdAt: entry.when,

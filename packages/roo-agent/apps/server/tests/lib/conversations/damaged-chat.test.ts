@@ -57,7 +57,10 @@ describe('a chat whose stored text is damaged', () => {
     expect(more).toEqual([])
     expect(name).toMatch(/^roo-damaged-chat-\d{4}-\d\d-\d\d-\d{6}\.txt$/)
     expect(readFileSync(join(folder, name))).toEqual(before)
-    expect(statSync(join(folder, name)).mode & 0o777).toBe(0o600)
+    // Windows has no Unix file modes to keep.
+    if (process.platform !== 'win32') {
+      expect(statSync(join(folder, name)).mode & 0o777).toBe(0o600)
+    }
     expect(readNotice(folder)).toMatchObject({
       kind: 'chat',
       keptFile: join(folder, name),
@@ -106,27 +109,31 @@ describe('a chat whose stored text is damaged', () => {
     expect(readNotice(folder)).toBeNull()
   })
 
-  it('is not saved over when its old text can not be kept', async () => {
-    const before = punchHole('chat')
-    chmodSync(folder, 0o500)
-    // Opening it still works; nothing is lost by that.
-    expect(ids(await store.get('chat'))).toEqual(['chat-0', 'chat-2'])
-    const save = store.save({
-      id: 'chat',
-      messages: [message('new', 'go on')],
-      targetType: 'browseros',
-    })
-    await expect(save).rejects.toThrow()
-    expect(storedText('chat')).toEqual(before)
+  // Windows folder permissions do not stop a file being made in it.
+  it.skipIf(process.platform === 'win32')(
+    'is not saved over when its old text can not be kept',
+    async () => {
+      const before = punchHole('chat')
+      chmodSync(folder, 0o500)
+      // Opening it still works; nothing is lost by that.
+      expect(ids(await store.get('chat'))).toEqual(['chat-0', 'chat-2'])
+      const save = store.save({
+        id: 'chat',
+        messages: [message('new', 'go on')],
+        targetType: 'browseros',
+      })
+      await expect(save).rejects.toThrow()
+      expect(storedText('chat')).toEqual(before)
 
-    chmodSync(folder, 0o700)
-    await store.save({
-      id: 'chat',
-      messages: [message('new', 'go on')],
-      targetType: 'browseros',
-    })
-    expect(kept()).toHaveLength(1)
-  })
+      chmodSync(folder, 0o700)
+      await store.save({
+        id: 'chat',
+        messages: [message('new', 'go on')],
+        targetType: 'browseros',
+      })
+      expect(kept()).toHaveLength(1)
+    },
+  )
 
   it('leaves no empty file behind when the disk is full', async () => {
     const before = punchHole('chat')

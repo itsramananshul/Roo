@@ -29,13 +29,14 @@ import { DbConversationStore } from '../../../src/lib/conversations/conversation
 import { type DbHandle, openRooDatabase } from '../../../src/lib/db/client'
 import { readNotice } from '../../../src/lib/db/damaged/notice'
 import { conversations } from '../../../src/lib/db/schema'
+import { trackStatements } from '../../../src/lib/db/statements'
 
 const PAGE = 4096
 const CHATS = 40
 
-const cleanups: Array<() => void> = []
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+const cleanups: Array<() => void | Promise<void>> = []
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
 describe('a damaged database', () => {
@@ -573,16 +574,20 @@ describe('a damaged database', () => {
     expect(searchNotes(db, 'note')).toBe(5)
   })
 
-  it('leaves the new file to the same people as the old one', () => {
-    for (const mode of [0o600, 0o640]) {
-      const { dbPath } = makeDatabase()
-      damage(dbPath, (file) => file.fill(0x5a, 0, 100))
-      chmodSync(dbPath, mode)
-      open({ dbPath })
-      expect(lstatSync(dbPath).mode & 0o777).toBe(mode)
-      expect(lstatSync(`${dbPath}-wal`).mode & 0o777).toBe(mode)
-    }
-  })
+  // Windows has no Unix file modes to keep.
+  it.skipIf(process.platform === 'win32')(
+    'leaves the new file to the same people as the old one',
+    () => {
+      for (const mode of [0o600, 0o640]) {
+        const { dbPath } = makeDatabase()
+        damage(dbPath, (file) => file.fill(0x5a, 0, 100))
+        chmodSync(dbPath, mode)
+        open({ dbPath })
+        expect(lstatSync(dbPath).mode & 0o777).toBe(mode)
+        expect(lstatSync(`${dbPath}-wal`).mode & 0o777).toBe(mode)
+      }
+    },
+  )
 
   it('does not start an interrupted run again', () => {
     const { dbPath } = makeDatabase({
@@ -612,19 +617,23 @@ describe('a damaged database', () => {
     ).toEqual([first, second].sort())
   })
 
-  it('a link stays a link, and the damaged file stays next to the real one', () => {
-    const { dbPath, dir } = makeDatabase()
-    damage(dbPath, (file) => file.fill(1, 0, 100))
-    const before = hashes(dbPath)
-    const link = join(tempDir(), 'roo.sqlite')
-    symlinkSync(dbPath, link)
+  // On Windows SQLite looks for the log next to the link, not the real file.
+  it.skipIf(process.platform === 'win32')(
+    'a link stays a link, and the damaged file stays next to the real one',
+    () => {
+      const { dbPath, dir } = makeDatabase()
+      damage(dbPath, (file) => file.fill(1, 0, 100))
+      const before = hashes(dbPath)
+      const link = join(tempDir(), 'roo.sqlite')
+      symlinkSync(dbPath, link)
 
-    expect(chatIds(open({ dbPath: link }))).toEqual(allChats())
-    expect(lstatSync(link).isSymbolicLink()).toBe(true)
-    expect(hashes(join(dir, keptFiles(dir)[0]))).toEqual(before)
-    expect(readNotice(join(link, '..'))).toMatchObject({ chats: CHATS })
-    expect(leftovers(dir)).toEqual([])
-  })
+      expect(chatIds(open({ dbPath: link }))).toEqual(allChats())
+      expect(lstatSync(link).isSymbolicLink()).toBe(true)
+      expect(hashes(join(dir, keptFiles(dir)[0]))).toEqual(before)
+      expect(readNotice(join(link, '..'))).toMatchObject({ chats: CHATS })
+      expect(leftovers(dir)).toEqual([])
+    },
+  )
 
   it('keeps the rescued chats when the last move fails', () => {
     const { dbPath, dir } = makeDatabase()
@@ -664,7 +673,7 @@ describe('a damaged database', () => {
     expect(() => void open({ dbPath })).toThrow(/tries again/)
     allow()
     // An older Roo starts in between and makes a database of its own.
-    const other = new Database(makeDatabase().dbPath)
+    const other = trackStatements(new Database(makeDatabase().dbPath))
     other.exec("DELETE FROM conversations WHERE id <> 'chat-3'")
     other.exec("UPDATE conversations SET id = 'made-later'")
     other.exec(`VACUUM INTO '${dbPath}'`)
@@ -780,7 +789,7 @@ describe('a database that is not damaged stays where it is', () => {
     const frames = Math.floor((log.length - 32) / (PAGE + 24))
     randomise(log, frameAt(frames - 20) + 24, PAGE)
     writeFileSync(`${dbPath}-wal`, log)
-    const other = new Database(dbPath)
+    const other = trackStatements(new Database(dbPath))
     cleanups.push(() => other.close())
     other.exec("UPDATE conversations SET updated_at = 9000 WHERE id = 'chat-1'")
     // The end of a process that did not close its database.
@@ -800,28 +809,32 @@ describe('a database that is not damaged stays where it is', () => {
     expectUntouched(dir)
   })
 
-  it('reached through a link while its log is half written back', () => {
-    const { dbPath, dir } = makeDatabase({ keepLog: true })
-    const log = readFileSync(`${dbPath}-wal`)
-    const file = readFileSync(dbPath)
-    const frames = Math.floor((log.length - 32) / (PAGE + 24))
-    const pages = new Map<number, Buffer>()
-    for (let frame = 0; frame < frames; frame += 1) {
-      const at = frameAt(frame)
-      pages.set(log.readUInt32BE(at), log.subarray(at + 24, at + 24 + PAGE))
-    }
-    const done = [...pages.keys()].sort((a, b) => a - b).slice(0, 30)
-    const written = Buffer.alloc(Math.max(file.length, 30 * PAGE))
-    file.copy(written)
-    for (const page of done) pages.get(page)?.copy(written, (page - 1) * PAGE)
-    writeFileSync(dbPath, written)
-    const link = join(tempDir(), 'roo.sqlite')
-    symlinkSync(dbPath, link)
+  // On Windows SQLite looks for the log next to the link, not the real file.
+  it.skipIf(process.platform === 'win32')(
+    'reached through a link while its log is half written back',
+    () => {
+      const { dbPath, dir } = makeDatabase({ keepLog: true })
+      const log = readFileSync(`${dbPath}-wal`)
+      const file = readFileSync(dbPath)
+      const frames = Math.floor((log.length - 32) / (PAGE + 24))
+      const pages = new Map<number, Buffer>()
+      for (let frame = 0; frame < frames; frame += 1) {
+        const at = frameAt(frame)
+        pages.set(log.readUInt32BE(at), log.subarray(at + 24, at + 24 + PAGE))
+      }
+      const done = [...pages.keys()].sort((a, b) => a - b).slice(0, 30)
+      const written = Buffer.alloc(Math.max(file.length, 30 * PAGE))
+      file.copy(written)
+      for (const page of done) pages.get(page)?.copy(written, (page - 1) * PAGE)
+      writeFileSync(dbPath, written)
+      const link = join(tempDir(), 'roo.sqlite')
+      symlinkSync(dbPath, link)
 
-    expect(chatIds(open({ dbPath: link }))).toEqual(allChats())
-    expect(lstatSync(link).isSymbolicLink()).toBe(true)
-    expectUntouched(dir)
-  })
+      expect(chatIds(open({ dbPath: link }))).toEqual(allChats())
+      expect(lstatSync(link).isSymbolicLink()).toBe(true)
+      expectUntouched(dir)
+    },
+  )
 
   it('has a chat whose text is damaged: it opens with its other messages', async () => {
     const { dbPath, dir } = makeDatabase({ longChat: true })
@@ -864,7 +877,8 @@ describe('a database that is not damaged stays where it is', () => {
     expect(keptFiles(dir)).toEqual([])
   })
 
-  it('no permission to read it', () => {
+  // Windows file permissions do not deny reading the way Unix modes do.
+  it.skipIf(process.platform === 'win32')('no permission to read it', () => {
     const { dbPath, dir } = makeDatabase()
     chmodSync(dbPath, 0o000)
     expect(() => void open({ dbPath })).toThrow()
@@ -872,14 +886,17 @@ describe('a database that is not damaged stays where it is', () => {
     expectUntouched(dir)
   })
 
-  it('no permission to read its log', () => {
-    const { dbPath, dir } = makeDatabase({ keepLog: true })
-    chmodSync(`${dbPath}-wal`, 0o000)
-    expect(() => void open({ dbPath })).toThrow(/unable to open/)
-    chmodSync(`${dbPath}-wal`, 0o600)
-    expect(chatIds(open({ dbPath }))).toEqual(allChats())
-    expectUntouched(dir)
-  })
+  it.skipIf(process.platform === 'win32')(
+    'no permission to read its log',
+    () => {
+      const { dbPath, dir } = makeDatabase({ keepLog: true })
+      chmodSync(`${dbPath}-wal`, 0o000)
+      expect(() => void open({ dbPath })).toThrow(/unable to open/)
+      chmodSync(`${dbPath}-wal`, 0o600)
+      expect(chatIds(open({ dbPath }))).toEqual(allChats())
+      expectUntouched(dir)
+    },
+  )
 
   it('damaged in a folder Roo may not write to', () => {
     const { dbPath, dir } = makeDatabase()
@@ -1157,7 +1174,7 @@ function fillEveryTable(sqlite: Database): void {
 }
 
 function everyRow(dbPath: string): Record<string, unknown[]> {
-  const sqlite = new Database(dbPath)
+  const sqlite = trackStatements(new Database(dbPath))
   try {
     return Object.fromEntries(
       tablesOf(sqlite).map(({ name }) => [
@@ -1217,7 +1234,7 @@ function chatsSqliteSees(dbPath: string): string[] {
   const copy = join(tempDir(), 'plain.sqlite')
   copyFileSync(dbPath, copy)
   copyFileSync(`${dbPath}-wal`, `${copy}-wal`)
-  const sqlite = new Database(copy)
+  const sqlite = trackStatements(new Database(copy))
   try {
     return sqlite
       .query<{ id: string }, []>('SELECT id FROM conversations ORDER BY id')
@@ -1232,7 +1249,7 @@ function chatsSqliteSees(dbPath: string): string[] {
 }
 
 function pageOf(dbPath: string, table: string): number {
-  const sqlite = new Database(dbPath)
+  const sqlite = trackStatements(new Database(dbPath))
   const root = sqlite
     .query<{ rootpage: number }, [string]>(
       'SELECT rootpage FROM sqlite_master WHERE name = ?',
@@ -1329,7 +1346,10 @@ async function holdOpen(dbPath: string, sql: string): Promise<void> {
     ],
     { stdout: 'pipe' },
   )
-  cleanups.push(() => other.kill())
+  cleanups.push(async () => {
+    other.kill()
+    await other.exited
+  })
   await other.stdout.getReader().read()
 }
 
