@@ -192,6 +192,34 @@ describe('PageWatchRunner', () => {
     expect(recorded.some((entry) => entry.id === 'second')).toBe(false)
   })
 
+  it.each([
+    [1, 6, [0, 1, 2, 3, 4, 5]],
+    [5, 12, [0, 5, 10]],
+  ])(
+    'keeps an interval of %i minutes when each check takes a couple of seconds',
+    async (intervalMinutes, rounds, expected) => {
+      const rows = [watch('timed')]
+      rows[0].intervalMinutes = intervalMinutes
+      let clock = 0
+      const { store } = memoryStore(rows)
+      const runner = new PageWatchRunner({
+        store,
+        now: () => clock,
+        readText: async () => {
+          clock += 2_000
+          return 'same text'
+        },
+      })
+      const checkedAtMinutes: number[] = []
+      for (let minute = 0; minute < rounds; minute += 1) {
+        clock = minute * 60_000
+        const tick = await runner.tick()
+        if (tick.checked.includes('timed')) checkedAtMinutes.push(minute)
+      }
+      expect(checkedAtMinutes).toEqual(expected)
+    },
+  )
+
   it('does not record an error for a load ended by stopping the runner', async () => {
     const { store, recorded } = memoryStore([watch('hung')])
     const runner = new PageWatchRunner({
