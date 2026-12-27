@@ -50,6 +50,32 @@ function kids(el, ctx) {
 // many blocks meet there (resolveLines), and a space inside a table cell.
 var LINE = /^(block|flow-root|flex|grid|list-item|-webkit-box|table|table-caption|table-row|table-(row|header|footer)-group)$/;
 
+// Preformatted text with its <br> and block lines kept as line breaks.
+function preText(el) {
+  var out = '';
+  function newline() {
+    if (out && out.charAt(out.length - 1) !== '\\n') out += '\\n';
+  }
+  function add(node, root) {
+    if (node.nodeType === 3) {
+      out += node.textContent || '';
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    if (node.tagName === 'BR') {
+      out += '\\n';
+      return;
+    }
+    var block = !root && LINE.test(getComputedStyle(node).display);
+    if (block) newline();
+    for (var i = 0; i < node.childNodes.length; i++)
+      add(node.childNodes[i], false);
+    if (block) newline();
+  }
+  add(el, true);
+  return out;
+}
+
 // Text of an element without markdown of its own, kept apart from its
 // neighbours the way the page shows it.
 function box(el, t) {
@@ -207,7 +233,7 @@ function walk(node, ctx) {
         var m = (codeEl.className || '').match(/(?:language|lang)-(\\w+)/);
         if (m) lang = m[1];
       }
-      t = el.textContent || '';
+      t = preText(el);
       if (t.endsWith('\\n')) t = t.slice(0, -1);
       return '\\n\\n\\u0060\\u0060\\u0060' + lang + '\\n' + t + '\\n\\u0060\\u0060\\u0060\\n\\n';
 
