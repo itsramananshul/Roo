@@ -37,6 +37,11 @@ function createContractSession(): BrowserSession {
     | undefined
 
   const pageSession = {
+    DOM: {
+      describeNode: async () => ({
+        node: { backendNodeId: 7, attributes: ['type', 'file'] },
+      }),
+    },
     Runtime: {
       evaluate: async (params: { expression: string }) => ({
         result: {
@@ -113,6 +118,7 @@ function createContractSession(): BrowserSession {
       reload: async () => {},
     }),
     observe: () => ({
+      resolveRef: async () => ({ session: pageSession, backendNodeId: 7 }),
       snapshot: async () => ({ text: 'button "Save" [ref=e1]' }),
       diff: async () => ({
         changed: true,
