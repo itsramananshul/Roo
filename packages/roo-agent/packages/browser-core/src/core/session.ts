@@ -86,8 +86,11 @@ export class BrowserSession {
 
   /** Navigation (url/back/forward/reload) for a page; load waits stop at a dialog. */
   nav(pageId: number): Navigation {
-    return new Navigation(this.pages, pageId, (listener) =>
-      this.watchDialog(pageId, listener),
+    return new Navigation(
+      this.pages,
+      pageId,
+      (listener) => this.watchDialog(pageId, listener),
+      () => this.pageUi.pendingNavigation(pageId),
     )
   }
 

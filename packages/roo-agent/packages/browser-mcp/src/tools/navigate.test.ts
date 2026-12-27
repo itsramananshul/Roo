@@ -14,7 +14,12 @@ async function textOf(load: Partial<LoadState>, args: Record<string, string>) {
   })
   const session = {
     pages: { getInfo: () => ({ url }), refresh: async () => ({ url }) },
-    nav: () => ({ goto: done, forward: done }),
+    nav: () => ({
+      goto: done,
+      back: done,
+      forward: done,
+      reload: done,
+    }),
     observe: () => ({ snapshot: async () => ({ text: '- main' }) }),
   } as unknown as BrowserSession
   const result = await executeTool(navigate, { page: 1, ...args }, { session })
@@ -66,6 +71,17 @@ describe('navigate tells where the page really is', () => {
       { url: 'https://a.test/' },
     )
     expect(text).toContain('page still loading')
+    expect(text).not.toContain('- main')
+  })
+
+  it('says back is waiting on the server instead of naming the old page', async () => {
+    const text = await textOf(
+      { complete: false, awaitingResponse: true, url: 'https://slow.test/' },
+      { action: 'back' },
+    )
+    expect(text).toContain('the server has not answered yet')
+    expect(text).toContain('https://slow.test/')
+    expect(text).not.toContain('navigated (back)')
     expect(text).not.toContain('- main')
   })
 })

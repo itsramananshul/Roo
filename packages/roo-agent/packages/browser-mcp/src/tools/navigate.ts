@@ -55,11 +55,11 @@ export const navigate = defineTool({
       // The browser holds every read of the page until the server answers,
       // so a snapshot now would only wait with it.
       response.text(
-        `${where}; the server has not answered yet (${load.url}). The browser keeps waiting for it and the page cannot be read until it answers: check back with snapshot in a while, or navigate elsewhere if the site is down.`,
+        `${where}. The browser keeps waiting for it and the page cannot be read until it answers: check back with snapshot in a while, or navigate elsewhere if the site is down.`,
       )
       response.data({
         page: args.page,
-        url: load.url,
+        url: load.url || origin,
         loading: true,
         awaitingServer: true,
       })
@@ -97,6 +97,14 @@ function arrival(
   origin: string,
   load: LoadState | undefined,
 ): string {
+  if (load?.awaitingResponse) {
+    const target = load.url || origin
+    if (action === 'url')
+      return `navigate to ${target}: the server has not answered yet`
+    if (action === 'reload')
+      return `reload ${target}: the server has not answered yet`
+    return `navigate ${action} to ${target}: the server has not answered yet`
+  }
   if (load?.noHistory) {
     return `navigate ${action}: there is no page to go ${action} to; still on ${origin}`
   }
