@@ -1,7 +1,26 @@
-import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { isDailyAlarmMisaligned } from './createAlarmFromJob'
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  mock,
+  setSystemTime,
+} from 'bun:test'
+import {
+  createAlarmFromJob,
+  isDailyAlarmMisaligned,
+} from './createAlarmFromJob'
 import { getNextScheduledTime } from './localDay'
 import type { ScheduledJob } from './scheduleTypes'
+
+mock.module('@wxt-dev/storage', () => ({
+  storage: {
+    getItem: async () => null,
+    setItem: async () => {},
+    removeItem: async () => {},
+  },
+}))
 
 // New York moves its clocks forward on 2026-03-08 and back on 2026-11-01.
 // Bun applies a TZ change at runtime, which is the only way to pin the zone.
@@ -72,5 +91,90 @@ describe('daily alarm time', () => {
     const due = new Date(2026, 2, 8, 10, 0).getTime()
 
     expect(isDailyAlarmMisaligned(daily('09:00'), due, now)).toBe(false)
+  })
+})
+
+describe('interval alarm delay', () => {
+  const intervalJob = (
+    overrides: Partial<ScheduledJob> = {},
+  ): ScheduledJob => ({
+    id: 'job-interval',
+    name: 'Check prices',
+    query: 'check',
+    scheduleType: 'hourly',
+    scheduleTime: undefined,
+    scheduleInterval: 24,
+    enabled: true,
+    createdAt: new Date(2026, 5, 8, 12, 0).toISOString(),
+    updatedAt: new Date(2026, 5, 8, 12, 0).toISOString(),
+    ...overrides,
+  })
+
+  const alarmsAt = async (job: ScheduledJob, now: Date) => {
+    const created: Array<{ name: string; info: unknown }> = []
+    const previous = Reflect.get(globalThis, 'chrome')
+    Reflect.set(globalThis, 'chrome', {
+      alarms: {
+        create: async (name: string, info: unknown) => {
+          created.push({ name, info })
+        },
+      },
+    })
+    setSystemTime(now)
+    try {
+      await createAlarmFromJob(job, now)
+    } finally {
+      setSystemTime()
+      if (previous === undefined) Reflect.deleteProperty(globalThis, 'chrome')
+      else Reflect.set(globalThis, 'chrome', previous)
+    }
+    return created
+  }
+
+  it('waits only for the rest of the interval after the last run', async () => {
+    const now = new Date(2026, 5, 10, 12, 0)
+    const created = await alarmsAt(
+      intervalJob({
+        homeSince: new Date(2026, 5, 8, 12, 0).toISOString(),
+        lastRunAt: new Date(2026, 5, 9, 12, 20).toISOString(),
+      }),
+      now,
+    )
+    expect(created[0]?.info).toEqual({
+      delayInMinutes: 20,
+      periodInMinutes: 24 * 60,
+    })
+  })
+
+  it('starts the wait again from an edit after the last run', async () => {
+    const now = new Date(2026, 5, 10, 12, 0)
+    const created = await alarmsAt(
+      intervalJob({
+        scheduleInterval: 1,
+        homeSince: new Date(2026, 5, 10, 11, 30).toISOString(),
+        lastRunAt: new Date(2026, 5, 10, 10, 0).toISOString(),
+      }),
+      now,
+    )
+    expect(created[0]?.info).toEqual({
+      delayInMinutes: 30,
+      periodInMinutes: 60,
+    })
+  })
+
+  it('schedules the next occurrence when the last one is overdue', async () => {
+    const now = new Date(2026, 5, 10, 12, 0)
+    const created = await alarmsAt(
+      intervalJob({
+        scheduleInterval: 1,
+        homeSince: new Date(2026, 5, 10, 8, 0).toISOString(),
+        lastRunAt: new Date(2026, 5, 10, 9, 30).toISOString(),
+      }),
+      now,
+    )
+    expect(created[0]?.info).toEqual({
+      delayInMinutes: 30,
+      periodInMinutes: 60,
+    })
   })
 })

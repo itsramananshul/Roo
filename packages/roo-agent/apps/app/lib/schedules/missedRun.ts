@@ -35,11 +35,11 @@ export function missedRunDue(
       )
       return !byHand && !job.daysRun.some((run) => run.day === today)
     }
-  }
-
-  const cutoff = now.getTime() - TWENTY_FOUR_HOURS_MS
-  if (own.some((run) => new Date(run.startedAt).getTime() > cutoff)) {
-    return false
+    // Older jobs keep no per-day history: today's time counts as run only
+    // when a run began at or after it.
+    return !own.some(
+      (run) => new Date(run.startedAt).getTime() >= scheduledToday,
+    )
   }
 
   if (
@@ -49,7 +49,17 @@ export function missedRunDue(
     const intervalMs =
       job.scheduleInterval *
       (job.scheduleType === 'hourly' ? 3_600_000 : 60_000)
-    if (now.getTime() - setUpAt < intervalMs) return false
+    const homeAt = job.homeSince ? Date.parse(job.homeSince) : Number.NaN
+    const anchor = Math.min(
+      Number.isFinite(homeAt) ? homeAt : setUpAt,
+      now.getTime(),
+    )
+    const elapsed = now.getTime() - anchor
+    if (elapsed < intervalMs) return false
+    const latestDue = anchor + Math.floor(elapsed / intervalMs) * intervalMs
+    return !own.some((run) => new Date(run.startedAt).getTime() >= latestDue)
   }
-  return true
+
+  const cutoff = now.getTime() - TWENTY_FOUR_HOURS_MS
+  return !own.some((run) => new Date(run.startedAt).getTime() > cutoff)
 }

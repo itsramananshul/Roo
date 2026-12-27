@@ -56,10 +56,52 @@ describe('missedRunDue', () => {
     expect(missedRunDue(every2h, [], at(10, 17))).toBe(true)
   })
 
-  it('leaves tasks that ran in the last 24 hours or are running', () => {
-    expect(missedRunDue(job(), [run(at(9, 12))], at(10, 10))).toBe(false)
+  it('catches up a daily run due since the last run, even within 24 hours', () => {
+    // Ran late yesterday: today's 09:00 was not run.
+    expect(missedRunDue(job(), [run(at(9, 12))], at(10, 10))).toBe(true)
+    expect(missedRunDue(job(), [run(at(10, 9))], at(10, 10))).toBe(false)
+  })
+
+  it('leaves a daily task alone while it is running', () => {
     expect(missedRunDue(job(), [run(at(5, 9), 'running')], at(10, 10))).toBe(
       false,
     )
+  })
+
+  it('catches up an interval run whose next time passed', () => {
+    const everyHour = job({
+      scheduleType: 'hourly',
+      scheduleTime: undefined,
+      scheduleInterval: 1,
+      homeSince: at(5, 8).toISOString(),
+      createdAt: at(5, 8).toISOString(),
+      updatedAt: at(5, 8).toISOString(),
+    })
+    expect(missedRunDue(everyHour, [run(at(5, 8))], at(5, 9, 30))).toBe(true)
+    expect(missedRunDue(everyHour, [run(at(5, 9))], at(5, 9, 30))).toBe(false)
+
+    const everyDay = job({
+      scheduleType: 'hourly',
+      scheduleTime: undefined,
+      scheduleInterval: 24,
+      homeSince: at(5, 8).toISOString(),
+      createdAt: at(5, 8).toISOString(),
+      updatedAt: at(5, 8).toISOString(),
+    })
+    expect(missedRunDue(everyDay, [run(at(5, 8))], at(6, 7))).toBe(false)
+    expect(missedRunDue(everyDay, [run(at(5, 8))], at(6, 9))).toBe(true)
+  })
+
+  it('waits a full interval after a task is edited', () => {
+    const edited = job({
+      scheduleType: 'minutes',
+      scheduleTime: undefined,
+      scheduleInterval: 60,
+      homeSince: at(5, 9, 15).toISOString(),
+      createdAt: at(1, 8).toISOString(),
+      updatedAt: at(5, 9, 15).toISOString(),
+    })
+    expect(missedRunDue(edited, [run(at(5, 8))], at(5, 9, 30))).toBe(false)
+    expect(missedRunDue(edited, [run(at(5, 8))], at(5, 10, 20))).toBe(true)
   })
 })

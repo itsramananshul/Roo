@@ -22,7 +22,10 @@ export const isDailyAlarmMisaligned = (
 export const isTooFarAhead = ({ time, at }: ArmedRun, now: Date): boolean =>
   at > now.getTime() && at !== getNextScheduledTime(time, now)
 
-export const createAlarmFromJob = async (job: ScheduledJob) => {
+export const createAlarmFromJob = async (
+  job: ScheduledJob,
+  now: Date = new Date(),
+) => {
   const alarmName = `scheduled-job-${job.id}`
 
   let time: chrome.alarms.AlarmCreateInfo | undefined
@@ -39,16 +42,35 @@ export const createAlarmFromJob = async (job: ScheduledJob) => {
       time: job.scheduleTime,
       at: when,
     })
-  } else if (job.scheduleType === 'hourly' && job.scheduleInterval) {
-    const intervalInMinutes = job.scheduleInterval * 60
-    time = {
-      delayInMinutes: intervalInMinutes,
-      periodInMinutes: intervalInMinutes,
+  } else if (
+    (job.scheduleType === 'hourly' || job.scheduleType === 'minutes') &&
+    job.scheduleInterval
+  ) {
+    const intervalInMinutes =
+      job.scheduleInterval * (job.scheduleType === 'hourly' ? 60 : 1)
+    const intervalMs = intervalInMinutes * 60_000
+    const nowMs = now.getTime()
+    // Wait again from an edit or resume, otherwise count from the last run.
+    const starts = [
+      job.lastRunAt ? Date.parse(job.lastRunAt) : Number.NaN,
+      job.homeSince ? Date.parse(job.homeSince) : Number.NaN,
+    ].filter(Number.isFinite)
+    const createdAt = Date.parse(job.createdAt)
+    if (starts.length === 0 && Number.isFinite(createdAt)) {
+      starts.push(createdAt)
     }
-  } else if (job.scheduleType === 'minutes' && job.scheduleInterval) {
+    const base = starts.length > 0 ? Math.max(...starts) : nowMs
+    let due = base + intervalMs
+    if (due <= nowMs) {
+      due += (Math.floor((nowMs - due) / intervalMs) + 1) * intervalMs
+    }
+    const delayInMinutes = Math.max(
+      1 / 60_000,
+      Math.min(intervalInMinutes, (due - nowMs) / 60_000),
+    )
     time = {
-      delayInMinutes: job.scheduleInterval,
-      periodInMinutes: job.scheduleInterval,
+      delayInMinutes,
+      periodInMinutes: intervalInMinutes,
     }
   }
   if (time) {
