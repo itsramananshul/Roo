@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { readFile, rm } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { z } from 'zod/v4'
 import {
@@ -74,6 +74,8 @@ const MAX_MEMORY_MB = 4096
 const COMPILE_TIME_MS = 120_000
 /** JVM heap is capped at the limit; the process also needs room for the VM. */
 const JVM_OVERHEAD_MB = 256
+/** Largest function-test result file the host will read back. */
+const MAX_RESULT_FILE_BYTES = 16 * 1024 * 1024
 
 export const codeCheckInput = z
   .object({
@@ -339,7 +341,19 @@ function javaClasses(clean: string): JavaClass[] {
       clean.lastIndexOf('{', match.index),
       clean.lastIndexOf('}', match.index),
     )
-    const body = clean.slice(open + 1, matchingBrace(clean, open))
+    const end = matchingBrace(clean, open)
+    let body = ''
+    for (let i = open + 1, depth = 0; i < end; i++) {
+      const ch = clean[i]
+      if (ch === '{') {
+        if (depth === 0) body += ';'
+        depth++
+      } else if (ch === '}') {
+        depth--
+      } else if (depth === 0) {
+        body += ch
+      }
+    }
     classes.push({
       name: match[2],
       isPublic: /\bpublic\b/.test(clean.slice(start + 1, match.index)),
@@ -555,8 +569,12 @@ function mb(bytes: number | undefined): string {
 async function parseFunctionResult(
   resultFile: string,
   stdout: string,
-): Promise<{ value: unknown; ms: number; printed: string } | undefined> {
+): Promise<
+  { value: unknown; ms: number; printed: string } | 'too-large' | undefined
+> {
   try {
+    const info = await stat(resultFile)
+    if (info.size > MAX_RESULT_FILE_BYTES) return 'too-large'
     const parsed = JSON.parse(
       (await readWithoutLinks(resultFile)).toString('utf-8'),
     ) as {
@@ -584,6 +602,15 @@ async function judgeFunction(
 ): Promise<TestOutcome> {
   const parsed = await parseFunctionResult(resultFile, result.stdout)
   await rm(resultFile, { force: true }).catch(() => {})
+  if (parsed === 'too-large') {
+    return {
+      ...base,
+      status: 'RE',
+      lines: [
+        `Return value is larger than ${MAX_RESULT_FILE_BYTES / (1024 * 1024)} MB.`,
+      ],
+    }
+  }
   if (result.exitCode !== 0 || !parsed) {
     return {
       ...base,
