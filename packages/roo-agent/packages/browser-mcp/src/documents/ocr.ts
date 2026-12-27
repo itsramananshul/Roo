@@ -270,19 +270,66 @@ function summarizeStderr(stderr: string): string {
  * about three characters becomes a tab, so tables (invoice line items) keep
  * their columns.
  */
+const PROSE_SPAN_MAX_WIDTH = 0.6
+
+function isSpanningLine(line: OcrLine): boolean {
+  return line.width <= 0 || line.width > PROSE_SPAN_MAX_WIDTH
+}
+
 export function layoutOcrLines(lines: readonly OcrLine[]): string {
   const sorted = [...lines].sort((a, b) => a.y - b.y || a.x - b.x)
   const rows = groupOcrRows(sorted)
   const latinDominant = isLatinDominant(
     lines.map((line) => line.text).join(' '),
   )
-  const columns = proseColumns(sorted, rows)
-  if (columns) {
-    return columns
-      .map((column) => layoutOcrRows(groupOcrRows(column), latinDominant))
-      .join('\n')
-  }
+  const boundaries = proseBoundaries(sorted, rows)
+  if (boundaries) return layoutProseColumns(sorted, boundaries, latinDominant)
   return layoutOcrRows(rows, latinDominant)
+}
+
+function assignColumns(
+  lines: readonly OcrLine[],
+  boundaries: readonly number[],
+): OcrLine[][] {
+  const columns: OcrLine[][] = Array.from(
+    { length: boundaries.length + 1 },
+    () => [],
+  )
+  for (const line of lines) {
+    const column = boundaries.findIndex((boundary) => line.x < boundary)
+    columns[column === -1 ? boundaries.length : column]?.push(line)
+  }
+  return columns
+}
+
+function layoutProseColumns(
+  sorted: readonly OcrLine[],
+  boundaries: readonly number[],
+  latinDominant: boolean,
+): string {
+  const parts: string[] = []
+  let segment: OcrLine[] = []
+  const flush = () => {
+    if (segment.length === 0) return
+    const columns = assignColumns(segment, boundaries)
+    parts.push(
+      columns
+        .filter((column) => column.length > 0)
+        .map((column) => layoutOcrRows(groupOcrRows(column), latinDominant))
+        .join('\n'),
+    )
+    segment = []
+  }
+  for (const line of sorted) {
+    if (isSpanningLine(line)) {
+      flush()
+      parts.push(layoutOcrRows(groupOcrRows([line]), latinDominant))
+    } else {
+      segment.push(line)
+    }
+  }
+  flush()
+  return parts.filter(Boolean).join('\n')
 }
 
 function groupOcrRows(sorted: readonly OcrLine[]): OcrLine[][] {
@@ -339,26 +386,31 @@ function isProseLine(line: OcrLine): boolean {
  * so when most boxes in multi-box rows are prose, read each column top to
  * bottom instead.
  */
-function proseColumns(
+function proseBoundaries(
   sorted: readonly OcrLine[],
   rows: readonly OcrLine[][],
-): OcrLine[][] | undefined {
+): number[] | undefined {
   let multiRows = 0
   let boxes = 0
   let prose = 0
   for (const row of rows) {
     if (row.length < 2) continue
     multiRows++
+    let rowProse = 0
     for (const line of row) {
       boxes++
-      if (isProseLine(line)) prose++
+      if (isProseLine(line)) {
+        prose++
+        rowProse++
+      }
     }
+    if (rowProse === 0) return undefined
   }
   if (multiRows < 2 || boxes === 0 || prose / boxes < 0.75) return undefined
 
-  // Find vertical gutters between columns, ignoring full-width headings.
-  const intervals = sorted
-    .filter((line) => line.width > 0 && line.width <= 0.6)
+  // Find vertical gutters between columns, ignoring full-width lines.
+  const columnLines = sorted.filter((line) => !isSpanningLine(line))
+  const intervals = columnLines
     .map((line) => [line.x, line.x + line.width] as [number, number])
     .sort((a, b) => a[0] - b[0])
   const merged: Array<[number, number]> = []
@@ -376,16 +428,13 @@ function proseColumns(
     }
   }
   if (boundaries.length === 0) return undefined
-  const columns: OcrLine[][] = Array.from(
-    { length: boundaries.length + 1 },
-    () => [],
-  )
-  for (const line of sorted) {
-    const column = boundaries.findIndex((boundary) => line.x < boundary)
-    columns[column === -1 ? boundaries.length : column]?.push(line)
-  }
+  const columns = assignColumns(columnLines, boundaries)
   if (columns.some((column) => column.length === 0)) return undefined
-  return columns
+  for (const column of columns) {
+    const starts = column.map((line) => line.x)
+    if (Math.max(...starts) - Math.min(...starts) > 0.08) return undefined
+  }
+  return boundaries
 }
 
 const CYRILLIC_TO_LATIN: Record<string, string> = {

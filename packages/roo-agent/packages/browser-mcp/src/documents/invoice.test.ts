@@ -329,5 +329,75 @@ describe('currency codes in item descriptions', () => {
     expect(parseInvoiceText('Currency: CAD\nTotal 50.00').currency).toEqual({
       code: 'CAD',
     })
+    expect(parseInvoiceText('Total (USD)\nAmount 50.00').currency).toEqual({
+      code: 'USD',
+    })
+  })
+
+  it('ignores version numbers and the next cell beside a code', () => {
+    const invoice = parseInvoiceText('PHP 8 development\t10\t$50.00\t$500.00')
+    expect(invoice.currency).toEqual({ symbol: '$' })
+  })
+})
+
+describe('details in heading rows, tax labels and summary rows', () => {
+  it('reads an Invoice # label with the number on the next line', () => {
+    expect(
+      parseInvoiceText('Invoice #\nINV-7\nTotal $100.00').invoiceNumber,
+    ).toBe('INV-7')
+  })
+
+  it('does not take the date of the first column as the invoice number', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Invoice Date Invoice Number Due Date',
+        '2026-11-03 INV-7 2026-12-03',
+        'Total $100.00',
+      ].join('\n'),
+    )
+    expect(invoice.invoiceNumber).toBeUndefined()
+  })
+
+  it('reads dates by heading column when another column holds a date', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Period\tInvoice Date\tDue Date',
+        '2026-10-01\t2026-11-03\t2026-12-03',
+        'Total\t$100.00',
+      ].join('\n'),
+    )
+    expect(invoice.issueDate?.iso).toBe('2026-11-03')
+    expect(invoice.dueDate?.iso).toBe('2026-12-03')
+  })
+
+  it('rejects a tax number at the start of a line or with a country prefix', () => {
+    const start = parseInvoiceText(
+      ['VAT 20%\t£20.00', 'Total\t£120.00', 'VAT: 123 4567 89'].join('\n'),
+    )
+    expect(start.tax).toBe(20)
+    const prefixed = parseInvoiceText(
+      ['VAT 20%\t£20.00', 'Total\t£120.00', 'Company VAT: GB 123 4567 89'].join(
+        '\n',
+      ),
+    )
+    expect(prefixed.tax).toBe(20)
+  })
+
+  it('keeps a tax amount that is a plain number', () => {
+    const invoice = parseInvoiceText(
+      ['Subtotal\t$100.00', 'Plus VAT: 12345'].join('\n'),
+    )
+    expect(invoice.tax).toBe(12345)
+  })
+
+  it('stops line items at plural summary rows', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Description\tQty\tUnit Price\tAmount',
+        'Pens\t1\t$10.00\t$10.00',
+        'Totals\t$10.00',
+      ].join('\n'),
+    )
+    expect(invoice.lineItems.map((item) => item.description)).toEqual(['Pens'])
   })
 })
