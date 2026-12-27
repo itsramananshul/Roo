@@ -541,9 +541,20 @@ function toolResultText(event: ToolCallEvent): string | undefined {
     event.content && !describesInput
       ? toolContentText(event.content)
       : undefined
+  const contentHasResult =
+    event.content?.some((entry) => {
+      if (entry.type !== 'content') return false
+      const block = entry.content
+      if (block.type === 'text') return block.text.trim() !== ''
+      if (block.type !== 'resource') return false
+      const text =
+        'text' in block.resource ? block.resource.text : block.resource.uri
+      return text.trim() !== ''
+    }) ?? false
   // Some agents (OpenCode 2) put the real output in content and only
-  // metadata in rawOutput; read the content first when it has text.
-  if (contentResult) return contentResult
+  // metadata in rawOutput; prefer content only when it carries result text,
+  // so placeholders like a diff path or link title do not hide rawOutput.
+  if (contentResult && contentHasResult) return contentResult
   if (!isEmptyValue(event.rawOutput)) return stringifyValue(event.rawOutput)
   if (contentResult !== undefined) return contentResult
   if (event.rawOutput !== undefined && event.rawOutput !== null) return ''
