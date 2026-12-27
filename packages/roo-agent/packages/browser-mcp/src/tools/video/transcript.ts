@@ -722,16 +722,24 @@ export async function recognizeCaptured(input: {
       break
     }
     if (segment.rms < SILENCE_RMS) continue
-    const result = await transcriber({
-      audio: encodeWav(
-        pcm.subarray(segment.start, segment.end),
-        PCM_SAMPLE_RATE,
-      ),
-      mediaType: 'audio/wav',
-      language: input.language,
-      ...(input.words && { words: true }),
-      signal: ctx.signal,
-    })
+    let result: Awaited<ReturnType<typeof transcriber>>
+    try {
+      result = await transcriber({
+        audio: encodeWav(
+          pcm.subarray(segment.start, segment.end),
+          PCM_SAMPLE_RATE,
+        ),
+        mediaType: 'audio/wav',
+        language: input.language,
+        ...(input.words && { words: true }),
+        signal: ctx.signal,
+      })
+    } catch (error) {
+      // A stretch of music or noise with no words is an empty result, not a
+      // failure of the whole recording.
+      if (/No speech detected/i.test(String(error))) continue
+      throw error
+    }
     engine = result.engine ?? engine
     const timed: TimedWord[] = (result.words ?? []).map((word) => ({
       text: word.text,

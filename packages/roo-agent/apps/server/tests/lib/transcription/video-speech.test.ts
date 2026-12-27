@@ -15,6 +15,7 @@ import {
   setTranscriptTranslator,
   transcriptTranslator,
 } from '@roo/browser-mcp/tools/video/native'
+import { recognizeCaptured } from '@roo/browser-mcp/tools/video/transcript'
 import {
   type LocalEngine,
   LocalTranscriptionError,
@@ -96,6 +97,35 @@ describe('installVideoSpeechTranscriber', () => {
       videoSpeechTranscriber()?.({ audio: wav, mediaType: 'audio/wav' }),
     ).rejects.toThrow('downloading')
     expect(engines).toEqual(['apple'])
+  })
+
+  it('skips a segment the recognizer reports as having no speech', async () => {
+    let calls = 0
+    const service = {
+      transcribe: async () => {
+        calls++
+        if (calls === 1) {
+          throw new LocalTranscriptionError(
+            'transcription_failed',
+            'On-device recognition failed: No speech detected',
+          )
+        }
+        return { text: 'after the noise', engine: 'sf-speech', locale: null }
+      },
+    } as unknown as LocalTranscriptionService
+    installVideoSpeechTranscriber(service)
+    const pcm = new Int16Array(60 * 16_000).fill(1500)
+    const result = await recognizeCaptured({
+      ctx: { signal: undefined } as never,
+      captured: {
+        pcm,
+        timeline: (sample) => sample / 16_000,
+        speed: 1,
+      },
+      budget: { remainingMs: () => undefined, expired: () => false },
+    })
+    expect(calls).toBeGreaterThanOrEqual(2)
+    expect(result.lines.map((line) => line.text)).toEqual(['after the noise'])
   })
 
   it('passes word requests through and installs translation and conversion', async () => {
