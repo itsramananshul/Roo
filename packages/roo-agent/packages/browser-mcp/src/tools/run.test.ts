@@ -64,6 +64,50 @@ describe('run', () => {
   })
 })
 
+describe('run shows errors and thrown objects', () => {
+  it('shows a logged or returned error reason', async () => {
+    const clickSession = {
+      input: () => ({
+        click: async () => {
+          throw new Error('no such element')
+        },
+      }),
+    } as unknown as BrowserSession
+    const logged = await executeTool(
+      run,
+      {
+        code: "try { await browser.input(1).click('e999') } catch (e) { console.log('click failed:', e) } return 1",
+      },
+      { session: clickSession },
+    )
+    expect(textOf(logged)).toContain('click failed:')
+    expect(textOf(logged)).toContain('no such element')
+    expect(textOf(logged)).not.toContain('{}')
+    const returned = await executeTool(
+      run,
+      { code: "return new Error('Not signed in')" },
+      { session },
+    )
+    expect(textOf(returned)).toContain('Not signed in')
+    expect(textOf(returned)).not.toContain('return: {}')
+    expect(
+      String((returned.structuredContent as { value?: string }).value),
+    ).toContain('Not signed in')
+  })
+
+  it('shows a thrown plain object with its fields', async () => {
+    const result = await executeTool(
+      run,
+      { code: "throw { code: 401, message: 'Not signed in' }" },
+      { session },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('401')
+    expect(textOf(result)).toContain('Not signed in')
+    expect(textOf(result)).not.toContain('[object Object]')
+  })
+})
+
 describe('run limits the size of its result', () => {
   it('cuts a huge return value and saves it to a file', async () => {
     await withRooDir(async () => {
