@@ -35,7 +35,8 @@ const NUMERIC = /^-?\d+(?:[.,]\d+)*(?:[eE][-+]?\d+)?%?$/
  * a cell or a program. "+1-555-0100" and "+(1) - 5" are left out, because a
  * spreadsheet would work them out as sums.
  */
-const SIGNED_NUMBER = /^[-+](?![\s(-]*[\d.,]+[\s%)]*-)[\d\s.,()\p{Sc}%-]*$/u
+const SIGNED_NUMBER =
+  /^[-+](?![\s(-]*[\d.,]+[\s%)]*-)[\d\s.,()\p{Sc}%-]*(?:°\s?[CF])?$/u
 /** "@name" without brackets calls nothing. */
 const HANDLE = /^@[\w.]+$/
 
