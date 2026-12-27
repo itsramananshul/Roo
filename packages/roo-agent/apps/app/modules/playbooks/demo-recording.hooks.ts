@@ -78,9 +78,8 @@ export function useActiveDemoRecording() {
     queryKey: DEMO_RECORDING_QUERY_KEYS.active(baseUrl as string),
     queryFn: async () => {
       const response = await client(baseUrl as string).active.$get()
-      if (response.status === 404) return null
       if (!response.ok) throw await serverError(response)
-      return (await response.json()) as ActiveDemoRecording
+      return (await response.json()) as ActiveDemoRecording | null
     },
     enabled: Boolean(baseUrl),
     // Recorded page and typed text stays in the server's memory, not on disk.
