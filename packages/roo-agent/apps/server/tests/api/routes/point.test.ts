@@ -92,6 +92,25 @@ describe('point routes', () => {
     expect(await done.json()).toMatchObject({ status: 'cancelled' })
   })
 
+  it('reports a pick replaced by another as cancelled, not missing', async () => {
+    const browser = fakeBrowser()
+    const app = createPointRoutes({ browserSession: browser.browserSession })
+    const first = (await (
+      await app.request('/start', json({ tabId: 7 }))
+    ).json()) as { pickId: string }
+    await browser.until(browser.inspecting)
+
+    const second = await app.request('/start', json({ tabId: 7 }))
+    expect(second.status).toBe(201)
+
+    const old = await app.request(`/${first.pickId}`)
+    expect(old.status).toBe(200)
+    expect(await old.json()).toMatchObject({
+      status: 'cancelled',
+      reason: 'Replaced by another pick.',
+    })
+  })
+
   it('ends a pick nobody polls for a while', async () => {
     const browser = fakeBrowser()
     const app = createPointRoutes({

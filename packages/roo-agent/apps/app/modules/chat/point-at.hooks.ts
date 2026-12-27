@@ -12,6 +12,12 @@ type PickState =
   | { status: 'cancelled' }
   | { status: 'error'; error: string }
 
+type CurrentPick = {
+  pickId: string | null
+  stopped: boolean
+  keepalive?: boolean
+}
+
 function client(baseUrl: string) {
   return hc<PointRoutes>(`${baseUrl}/point`)
 }
@@ -32,24 +38,27 @@ async function errorOf(response: {
 export function usePointAt() {
   const { baseUrl } = useAgentServerUrl()
   const [pointing, setPointing] = useState(false)
-  const current = useRef<{ pickId: string; stopped: boolean } | null>(null)
+  const current = useRef<CurrentPick | null>(null)
 
   const cancel = useCallback(
     async (keepalive = false) => {
       const pick = current.current
       if (!pick || !baseUrl) return
       pick.stopped = true
+      if (keepalive) pick.keepalive = true
       current.current = null
       setPointing(false)
-      if (keepalive) {
-        void fetch(
-          `${baseUrl}/point/${encodeURIComponent(pick.pickId)}/cancel`,
-          { method: 'POST', keepalive: true },
-        ).catch(() => undefined)
+      const pickId = pick.pickId
+      if (!pickId) return
+      if (pick.keepalive) {
+        void fetch(`${baseUrl}/point/${encodeURIComponent(pickId)}/cancel`, {
+          method: 'POST',
+          keepalive: true,
+        }).catch(() => undefined)
         return
       }
       await client(baseUrl)
-        [':pickId'].cancel.$post({ param: { pickId: pick.pickId } })
+        [':pickId'].cancel.$post({ param: { pickId } })
         .catch(() => undefined)
     },
     [baseUrl],
@@ -74,17 +83,34 @@ export function usePointAt() {
           error: 'The agent server is not available yet.',
         }
       }
-      await cancel()
-      const api = client(baseUrl)
-      const started = await api.start.$post({ json: { tabId, prompt } })
-      if (!started.ok) {
-        return { status: 'error', error: await errorOf(started) }
+      if (current.current) {
+        await cancel()
+        return { status: 'cancelled' }
       }
-      const { pickId } = (await started.json()) as { pickId: string }
-      const pick = { pickId, stopped: false }
+      const api = client(baseUrl)
+      const pick: CurrentPick = { pickId: null, stopped: false }
       current.current = pick
       setPointing(true)
       try {
+        const started = await api.start.$post({ json: { tabId, prompt } })
+        if (!started.ok) {
+          return { status: 'error', error: await errorOf(started) }
+        }
+        const { pickId } = (await started.json()) as { pickId: string }
+        pick.pickId = pickId
+        if (pick.stopped) {
+          if (pick.keepalive) {
+            void fetch(
+              `${baseUrl}/point/${encodeURIComponent(pickId)}/cancel`,
+              { method: 'POST', keepalive: true },
+            ).catch(() => undefined)
+          } else {
+            await api[':pickId'].cancel
+              .$post({ param: { pickId } })
+              .catch(() => undefined)
+          }
+          return { status: 'cancelled' }
+        }
         for (;;) {
           await new Promise((resolve) => setTimeout(resolve, POLL_MS))
           if (pick.stopped) return { status: 'cancelled' }
