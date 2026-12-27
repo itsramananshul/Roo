@@ -54,7 +54,11 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     })
   }
   if (refuseMode) return new Response(null, { status: 500 })
-  if (!modes.has(id)) return new Response(null, { status: 404 })
+  if (!modes.has(id)) {
+    return request.method === 'GET'
+      ? Response.json({ accessMode: null, known: false })
+      : new Response(null, { status: 404 })
+  }
   if (request.method === 'PUT') {
     modes.set(id, (await request.json()).accessMode)
     await Bun.sleep(savingMs)
