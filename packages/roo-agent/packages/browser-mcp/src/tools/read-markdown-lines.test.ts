@@ -44,8 +44,24 @@ function readInViewport(body: string): string {
     Object.assign(el, {
       getBoundingClientRect: () =>
         el.hasAttribute('data-far')
-          ? { top: 5100, bottom: 5120, left: 0, right: 100 }
-          : { top: 10, bottom: 30, left: 0, right: 100 },
+          ? {
+              top: 5100,
+              bottom: 5120,
+              left: 0,
+              right: 100,
+              width: 100,
+              height: 20,
+            }
+          : el.hasAttribute('data-zero')
+            ? { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }
+            : {
+                top: 10,
+                bottom: 30,
+                left: 0,
+                right: 100,
+                width: 100,
+                height: 20,
+              },
     })
   }
   return new Function(
@@ -82,6 +98,14 @@ describe('page markdown keeps separate things apart', () => {
         '<div>Top line on screen</div><div style="height:5000px"></div><div data-far>Far below text</div><p data-far>Far below paragraph</p><a data-far href="https://a.test/">Far below link</a>',
       ),
     ).toBe('Top line on screen')
+  })
+
+  it('keeps visible text inside a zero-size wrapper in viewportOnly reads', () => {
+    expect(
+      readInViewport(
+        '<div data-zero><span>Visible text</span></div><div data-far>Far below</div>',
+      ),
+    ).toBe('Visible text')
   })
 
   it('keeps a table caption', () => {

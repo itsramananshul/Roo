@@ -36,6 +36,7 @@ function outOfView(el) {
   if (!o.viewport) return false;
   if (getComputedStyle(el).display === 'contents') return false;
   var r = el.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return false;
   return r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw;
 }
 

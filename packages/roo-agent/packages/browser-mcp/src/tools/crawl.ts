@@ -558,8 +558,13 @@ class CrawlRunner {
   private landedRobots: RobotsPolicy | undefined
   /** Loaded robots.txt by origin; other origins are read before their first visit. */
   private readonly originRobots = new Map<string, RobotsPolicy>()
-  private nextStartAt = 0
-  private delayMs = 0
+  private readonly pendingOriginRobots = new Map<
+    string,
+    Promise<RobotsPolicy>
+  >()
+  /** Crawl-delay in ms per origin, so one site does not throttle another. */
+  private readonly originDelayMs = new Map<string, number>()
+  private readonly nextStartAtByOrigin = new Map<string, number>()
   /** A budget (maxPages/maxItems) ended the list phase; detail pages still run. */
   private limit: StopInfo | undefined
   private closed = false
@@ -767,17 +772,19 @@ class CrawlRunner {
     return result.result?.value as T
   }
 
-  /** Politeness: Crawl-delay spaces out page loads across all tabs. */
-  private async politeGate(): Promise<void> {
-    if (this.delayMs <= 0) return
+  /** Politeness: Crawl-delay spaces out page loads per site across all tabs. */
+  private async politeGate(url: string): Promise<void> {
+    const origin = new URL(url).origin
+    const delayMs = this.originDelayMs.get(origin) ?? 0
+    if (delayMs <= 0) return
     const now = Date.now()
-    const start = Math.max(now, this.nextStartAt)
-    this.nextStartAt = start + this.delayMs
+    const start = Math.max(now, this.nextStartAtByOrigin.get(origin) ?? 0)
+    this.nextStartAtByOrigin.set(origin, start + delayMs)
     if (start > now) await abortableDelay(start - now, this.signal)
   }
 
   private async visit(worker: Worker, url: string): Promise<VisitedPage> {
-    await this.politeGate()
+    await this.politeGate(url)
     throwIfAborted(this.signal)
     worker.requests?.forget()
     // A slow page keeps loading, but the crawl reads it once the load wait
@@ -910,18 +917,47 @@ class CrawlRunner {
     }
   }
 
-  private applyCrawlDelay(robots: RobotsPolicy): void {
+  private applyCrawlDelay(robots: RobotsPolicy, site: string): void {
     const seconds = Math.min(
       robots.crawlDelaySeconds ?? 0,
       MAX_CRAWL_DELAY_SECONDS,
     )
-    this.delayMs = Math.max(this.delayMs, seconds * 1000)
+    const origin = new URL(site).origin
+    this.originDelayMs.set(
+      origin,
+      Math.max(this.originDelayMs.get(origin) ?? 0, seconds * 1000),
+    )
+  }
+
+  private async loadOriginRobots(
+    worker: Worker,
+    url: string,
+  ): Promise<RobotsPolicy> {
+    const origin = new URL(url).origin
+    const stored = this.originRobots.get(origin)
+    if (stored) return stored
+    let pending = this.pendingOriginRobots.get(origin)
+    if (!pending) {
+      pending = this.readRobots(worker, url)
+      this.pendingOriginRobots.set(origin, pending)
+    }
+    try {
+      const policy = await pending
+      const known = this.originRobots.get(origin)
+      if (known) return known
+      this.originRobots.set(origin, policy)
+      this.applyCrawlDelay(policy, url)
+      return policy
+    } finally {
+      if (this.pendingOriginRobots.get(origin) === pending)
+        this.pendingOriginRobots.delete(origin)
+    }
   }
 
   private async loadLandedRobots(worker: Worker, url: string): Promise<void> {
     this.landedRobots = await this.readRobots(worker, url)
     this.originRobots.set(new URL(url).origin, this.landedRobots)
-    this.applyCrawlDelay(this.landedRobots)
+    this.applyCrawlDelay(this.landedRobots, url)
   }
 
   private async loadRobots(): Promise<void> {
@@ -929,7 +965,7 @@ class CrawlRunner {
     if (!worker) return
     this.robots = await this.readRobots(worker, this.config.startUrl)
     this.originRobots.set(new URL(this.config.startUrl).origin, this.robots)
-    this.applyCrawlDelay(this.robots)
+    this.applyCrawlDelay(this.robots, this.config.startUrl)
     if (this.robots.disallowAll) {
       throw new StopCrawl({
         reason: 'robots',
@@ -1085,8 +1121,8 @@ class CrawlRunner {
 
   /** The start URL, or where it redirects to. */
   private async findSite(worker: Worker): Promise<string> {
-    await this.politeGate()
     const url = this.config.startUrl
+    await this.politeGate(url)
     await this.ctx.session.nav(worker.page).goto(url, {
       signal: this.signal,
       returnAfterMs: CRAWL_LOAD_WAIT_MS,
@@ -1204,11 +1240,8 @@ class CrawlRunner {
   }
 
   private async process(worker: Worker, entry: FrontierEntry): Promise<void> {
-    if (this.config.respectRobots && !this.robotsFor(entry.url)) {
-      const policy = await this.readRobots(worker, entry.url)
-      this.originRobots.set(new URL(entry.url).origin, policy)
-      this.applyCrawlDelay(policy)
-    }
+    if (this.config.respectRobots)
+      await this.loadOriginRobots(worker, entry.url)
     const robots = this.robotsFor(entry.url)
     if (robots && !robotsAllows(robots, entry.url)) {
       this.state.robotsBlocked.push(entry.url)
