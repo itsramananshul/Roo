@@ -399,6 +399,30 @@ describe('DbConversationStore search beyond ASCII', () => {
       expect(hits.map((hit) => hit.messageId)).toEqual([messageId as string])
     }
   })
+
+  test('finds words written with separate vowel signs', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [
+        user('u1', 'मुझे दिल्ली की टिकट चाहिए'),
+        user('u2', 'हिन्दी सीखना'),
+        user('u3', 'நான் சென்னை போகிறேன்'),
+        user('u4', 'ค้นหาที่พักในกรุงเทพ'),
+      ],
+      targetType: 'browseros',
+    })
+
+    for (const [query, messageId] of [
+      ['दिल्ली', 'u1'],
+      ['हिन्दी', 'u2'],
+      ['சென்னை', 'u3'],
+      ['ที่พัก', 'u4'],
+    ]) {
+      const hits = await store.search(query as string, 10)
+      expect(hits.map((hit) => hit.messageId)).toEqual([messageId as string])
+    }
+  })
 })
 
 describe('messages of an older version', () => {
