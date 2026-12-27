@@ -148,12 +148,16 @@ describe('downloads wait collects the oldest uncollected download', () => {
   it('skips a download it just canceled on the next plain wait', async () => {
     const { session, fire } = setup({
       onCancel: (guid, emit) =>
-        emit('downloadProgress', {
-          guid,
-          state: 'canceled',
-          receivedBytes: 0,
-          totalBytes: 1,
-        }),
+        setTimeout(
+          () =>
+            emit('downloadProgress', {
+              guid,
+              state: 'canceled',
+              receivedBytes: 0,
+              totalBytes: 1,
+            }),
+          5,
+        ),
     })
     await executeTool(downloads, { action: 'list' }, { session })
     fire('downloadWillBegin', {
@@ -172,6 +176,7 @@ describe('downloads wait collects the oldest uncollected download', () => {
       { session },
     )
     expect(text(canceled)).toContain('Canceled download')
+    await Bun.sleep(15)
     fire('downloadProgress', {
       guid: 'after.bin',
       state: 'completed',

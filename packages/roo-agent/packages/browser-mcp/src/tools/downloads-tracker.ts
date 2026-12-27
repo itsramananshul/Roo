@@ -698,9 +698,11 @@ export class DownloadTracker {
   }
 
   /** Marks a finished download as collected; in-progress ones stay open. */
-  claim(guid: string, claimerId = ''): void {
+  claim(guid: string, claimerId = '', includeInProgress = false): void {
     const record = this.records.get(guid)
-    if (record && record.state !== 'inProgress') record.claimedBy.add(claimerId)
+    if (record && (includeInProgress || record.state !== 'inProgress')) {
+      record.claimedBy.add(claimerId)
+    }
   }
 
   /**
