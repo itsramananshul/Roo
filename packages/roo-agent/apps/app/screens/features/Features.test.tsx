@@ -14,3 +14,8 @@ it('says Auto and Manual both ask before risky steps, and only Full access does 
   expect(text).not.toContain('Manual asks first')
   expect(handoff?.highlights.join(' ')).not.toContain('Manual approval')
 })
+
+it('says voice transcription runs on this computer by default', () => {
+  const voice = features.find((feature) => feature.id === 'voice')
+  expect(voice?.detailedDescription).toContain('on your computer by default')
+})
