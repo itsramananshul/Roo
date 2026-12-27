@@ -3,6 +3,7 @@ import type {
   AsyncStorage,
   PersistedClient,
 } from '@tanstack/react-query-persist-client'
+import { keepsQueryOffDisk } from './query-client'
 
 function snapshotOf(client: PersistedClient): string {
   const { queries, ...rest } = client.clientState
@@ -46,8 +47,19 @@ export function createQueryPersister(
   return {
     restoreClient: async () => {
       const restored = await inner.restoreClient()
-      lastSaved = restored ? snapshotOf(restored) : undefined
-      return restored
+      const kept = restored
+        ? {
+            ...restored,
+            clientState: {
+              ...restored.clientState,
+              queries: restored.clientState.queries.filter(
+                (query) => !keepsQueryOffDisk(query),
+              ),
+            },
+          }
+        : undefined
+      lastSaved = kept ? snapshotOf(kept) : undefined
+      return kept
     },
     removeClient: inner.removeClient,
     persistClient: inner.persistClient,
