@@ -106,17 +106,38 @@ export function durationOf(item: MediaItem): number | null {
 
 /**
  * The element a call is about when no index is given: the biggest visible
- * video that has (or is loading) a source, else the first element.
+ * video that has (or is loading) a source (a playing one among those in
+ * view), else the first element.
  */
-export function defaultMediaIndex(media: MediaItem[]): number | undefined {
+export function defaultMediaIndex(
+  media: MediaItem[],
+  viewport?: { width: number; height: number },
+): number | undefined {
   if (media.length === 0) return undefined
   const area = (item: MediaItem) => item.rect.width * item.rect.height
+  const visibleArea = (item: MediaItem) => {
+    const { x, y, width, height } = item.rect
+    if (width <= 0 || height <= 0) return 0
+    if (!viewport) return width * height
+    const right = Math.min(viewport.width, x + width)
+    const bottom = Math.min(viewport.height, y + height)
+    return (
+      Math.max(0, right - Math.max(0, x)) * Math.max(0, bottom - Math.max(0, y))
+    )
+  }
+  const playing = (item: MediaItem) => !item.paused && !item.ended
   const withSource = media.filter((item) => item.source !== 'none')
   const pool = withSource.length > 0 ? withSource : media
   const videos = pool.filter((item) => item.tag === 'video')
-  const ranked = (videos.length > 0 ? videos : pool)
-    .slice()
-    .sort((a, b) => area(b) - area(a) || a.index - b.index)
+  const ranked = (videos.length > 0 ? videos : pool).slice().sort((a, b) => {
+    const visibleA = visibleArea(a)
+    const visibleB = visibleArea(b)
+    const inView = Number(visibleB > 0) - Number(visibleA > 0)
+    if (inView !== 0) return inView
+    const isPlaying = Number(playing(b)) - Number(playing(a))
+    if (isPlaying !== 0) return isPlaying
+    return visibleB - visibleA || area(b) - area(a) || a.index - b.index
+  })
   return ranked[0]?.index
 }
 
@@ -133,7 +154,7 @@ export function resolveTarget(
   index: number | undefined,
 ): Target | string {
   if (index === undefined) {
-    const chosen = defaultMediaIndex(page.media)
+    const chosen = defaultMediaIndex(page.media, page.viewport)
     if (chosen !== undefined) {
       return { kind: 'media', item: page.media[chosen] as MediaItem }
     }
