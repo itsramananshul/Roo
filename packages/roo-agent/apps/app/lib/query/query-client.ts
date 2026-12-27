@@ -14,9 +14,11 @@ const SERVER_START_RETRIES = 6
 
 // With the library's backoff six retries keep asking for about a minute, which
 // covers a launcher's server start on a busy computer. Browsers open pages
-// before that server listens, and fetch reports it as a TypeError.
+// before that server listens, and fetch reports it as TypeError('Failed to fetch').
 function shouldRetryQuery(failureCount: number, error: unknown): boolean {
-  const limit = error instanceof TypeError ? SERVER_START_RETRIES : RETRIES
+  const connectionFailure =
+    error instanceof TypeError && error.message === 'Failed to fetch'
+  const limit = connectionFailure ? SERVER_START_RETRIES : RETRIES
   return failureCount < limit
 }
 
