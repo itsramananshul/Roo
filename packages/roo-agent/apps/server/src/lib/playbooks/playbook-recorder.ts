@@ -303,6 +303,15 @@ function describeCall(
   if (call.state === 'output-error' || call.state === 'output-denied') {
     return null
   }
+  const output = parsedOutput(call.output)
+  if (
+    output &&
+    typeof output === 'object' &&
+    !Array.isArray(output) &&
+    (output as Record<string, unknown>).isError === true
+  ) {
+    return null
+  }
 
   const observation = OBSERVATION_LABELS[name]
   if (observation) return { text: observation, observation, count: 1 }
