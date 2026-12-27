@@ -534,7 +534,7 @@ const SUBTOTAL_LABELS = [
   /\btotal\s+(?:before|excl(?:\.|uding)?|ex\.?)\s*(?:tax|vat|gst)\b/i,
 ]
 const TAX_LABELS = [
-  /\b(?:total\s+)?(?:vat|gst|hst|pst|sales\s+tax|tax|iva|mwst|tva)\b(?!\s*(?:id|no|number|reg))/i,
+  /\b(?:total\s+)?(?:vat|gst|hst|pst|sales\s+tax|tax|iva|mwst|tva)\b(?!\s*(?:id|no|number|reg|invoice))/i,
 ]
 const STRONG_TOTAL_LABELS = [
   /\b(?:total|amount|balance)\s+due\b/i,
@@ -543,6 +543,15 @@ const STRONG_TOTAL_LABELS = [
   /\bamount\s+payable\b/i,
 ]
 const TOTAL_LABELS = [/(?<!sub[\s-]?)\btotal\b/i]
+
+function isTaxIdentifier(line: string, match: RegExpExecArray): boolean {
+  if (!line.slice(0, match.index).trim()) return false
+  const tail = line.slice(match.index + match[0].length).trim()
+  if (!tail.startsWith(':') && !tail.startsWith('#')) return false
+  const value = tail.slice(1).trim()
+  if (/[$€£₹¥]|\.\d|,\d{1,2}(?:\s|$)/.test(value)) return false
+  return /^[\d\s-]+$/.test(value) && value.replace(/\D/g, '').length >= 5
+}
 
 function findLabeledAmount(
   lines: readonly string[],
@@ -563,7 +572,8 @@ function findLabeledAmount(
       }
       if (
         labels === TAX_LABELS &&
-        /\b(?:total|amount)\s+(?:due|payable)\b|\bincl/i.test(line)
+        (/\b(?:total|amount)\s+(?:due|payable)\b|\bincl/i.test(line) ||
+          isTaxIdentifier(line, match))
       ) {
         continue
       }
