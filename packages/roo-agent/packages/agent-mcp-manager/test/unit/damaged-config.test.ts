@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { bind } from '../../src/api'
-import { ConfigDamagedError, ConfigNotReadableError } from '../../src/errors'
+import { ConfigDamagedError } from '../../src/errors'
 import type { AgentId } from '../../src/types'
 
 const SERVER = {
@@ -66,20 +66,22 @@ describe('a damaged config', () => {
   })
 
   test.each([
-    ['numbers and text', 'a = 1\nb = [1, "FAKEKEY"]\n', 2],
-    ['tables and text', 'a = [{ k = "FAKEKEY" }, "b"]\n', 1],
-  ])('TOML with a list of %s is not called damaged', async (_, text, line) => {
-    const { configPath, failures } = await failuresOn(
-      'codex',
-      'config.toml',
-      text,
-    )
-    for (const failure of failures) {
-      expect(failure).toBeInstanceOf(ConfigNotReadableError)
-      expect((failure as Error).message).toBe(
-        `Roo can't change ${configPath}: line ${line} has a list that mixes different kinds of values, and Roo can't read those. Nothing was changed.`,
-      )
-    }
+    ['numbers and text', 'a = 1\nb = [1, "FAKEKEY"]\n'],
+    ['tables and text', 'a = [{ k = "FAKEKEY" }, "b"]\n'],
+    [
+      'Codex manual env_vars',
+      '[mcp_servers.other]\ncommand = "node"\nenv_vars = ["LOCAL_TOKEN", { name = "REMOTE_TOKEN", source = "remote" }]\n',
+    ],
+  ])('TOML with a list of %s can still be edited', async (_, text) => {
+    const configPath = join(root, 'config.toml')
+    const api = bind(join(root, 'workspace'))
+    await writeFile(configPath, text)
+    await api.link({ server: SERVER, agent: 'codex', configPath })
+    const added = await readFile(configPath, 'utf8')
+    expect(added).toContain(text.trim())
+    expect(added).toContain(SERVER.spec.url)
+    await api.unlink({ serverName: 'roo', agent: 'codex', configPath })
+    expect(await readFile(configPath, 'utf8')).toBe(text)
   })
 
   test.each([

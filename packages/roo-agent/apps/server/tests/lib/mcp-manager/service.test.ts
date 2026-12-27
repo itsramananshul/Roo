@@ -297,6 +297,24 @@ describe('installInto', () => {
     expect(linkCalls[0].agent).toBe('codex')
   })
 
+  it('connects and disconnects codex with a mixed-type inline list', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      const home = join(dirname(dirname(claudeConfigPath)), 'home')
+      const codexDir = join(home, '.codex')
+      await mkdir(codexDir, { recursive: true })
+      const file = join(codexDir, 'config.toml')
+      const original =
+        '[mcp_servers.other]\ncommand = "node"\nenv_vars = ["LOCAL_TOKEN", { name = "REMOTE_TOKEN", source = "remote" }]\n'
+      await writeFile(file, original)
+      await installInto('codex', 'http://127.0.0.1:9100/mcp')
+      const connected = await readFile(file, 'utf8')
+      expect(connected).toContain(original.trim())
+      expect(connected).toContain('url = "http://127.0.0.1:9100/mcp"')
+      expect((await uninstallFrom('codex')).success).toBe(true)
+      expect(await readFile(file, 'utf8')).toBe(original)
+    })
+  })
+
   it('uses a stdio mcp-remote spec under the stdio server name for claude-desktop', async () => {
     // Claude Desktop only accepts stdio MCP entries; the catalog flags
     // it stdio-only and planFor honours that even though it is not a
