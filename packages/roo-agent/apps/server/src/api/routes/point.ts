@@ -43,6 +43,7 @@ export function createPointRoutes(options: {
 }) {
   const idleMs = options.idleMs ?? PICK_IDLE_MS
   let active: ActivePick | null = null
+  const replaced = new Set<string>()
 
   const clearIdle = (pick: ActivePick) => {
     if (pick.idleTimer) clearTimeout(pick.idleTimer)
@@ -56,16 +57,25 @@ export function createPointRoutes(options: {
     }, idleMs)
     ;(pick.idleTimer as { unref?: () => void }).unref?.()
   }
-  const cancelActive = () => {
+  const cancelActive = (rememberReplaced = false) => {
     if (!active) return
     clearIdle(active)
-    if (!active.outcome && !active.error) active.abort.abort()
+    if (!active.outcome && !active.error) {
+      if (rememberReplaced) {
+        replaced.add(active.id)
+        if (replaced.size > 50) {
+          const oldest = replaced.values().next().value
+          if (oldest) replaced.delete(oldest)
+        }
+      }
+      active.abort.abort()
+    }
   }
 
   return new Hono<Env>()
     .post('/start', zValidator('json', StartSchema), async (c) => {
       const { tabId, prompt } = c.req.valid('json')
-      cancelActive()
+      cancelActive(true)
       const pageId = (
         await options.browserSession.pages.resolveTabIds([tabId])
       ).get(tabId)
@@ -96,6 +106,13 @@ export function createPointRoutes(options: {
     })
     .get('/:pickId', zValidator('param', IdParamSchema), (c) => {
       const { pickId } = c.req.valid('param')
+      if (replaced.has(pickId)) {
+        return c.json({
+          pickId,
+          status: 'cancelled',
+          reason: 'Replaced by another pick.',
+        })
+      }
       if (!active || active.id !== pickId) {
         return c.json({ error: 'That pick is not running.' }, 404)
       }
