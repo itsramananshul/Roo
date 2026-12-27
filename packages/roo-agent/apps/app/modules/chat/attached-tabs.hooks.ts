@@ -40,11 +40,13 @@ export function useFollowAttachedTabs(
         return
       }
       setTabs((tabs) =>
-        tabs.map((current) =>
-          current.id === tabId
-            ? withTabUpdate(current, changeInfo, tab)
-            : current,
-        ),
+        tabs.some((current) => current.id === tabId)
+          ? tabs.map((current) =>
+              current.id === tabId
+                ? withTabUpdate(current, changeInfo, tab)
+                : current,
+            )
+          : tabs,
       )
     }
     chrome.tabs.onUpdated.addListener(listener)

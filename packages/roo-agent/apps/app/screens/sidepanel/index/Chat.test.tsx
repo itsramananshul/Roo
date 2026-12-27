@@ -275,4 +275,16 @@ describe('the attached tab when it moves to another page', () => {
       ['Page beta', 'https://b.test/beta'],
     ])
   })
+
+  it('ignores updates of tabs that are not attached', async () => {
+    const before = footer.attachedTabs
+    await panel.run(() =>
+      updateTab(99, { title: 'Unrelated' }, {
+        id: 99,
+        windowId: 1,
+        title: 'Unrelated',
+      } as chrome.tabs.Tab),
+    )
+    expect(footer.attachedTabs).toBe(before)
+  })
 })
