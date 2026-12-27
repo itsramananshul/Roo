@@ -20,10 +20,15 @@ import {
   type AskUserBroker,
   askUserBroker,
 } from '../../lib/ask-user/ask-user-broker'
+import { type RunAnswer, runAnswer } from '../../lib/schedules/run-answer'
 
 export type { ConversationRunStatus } from '@roo/shared/schemas/conversation-panels'
 
 const DEFAULT_PANEL_ASSIGNMENTS_HEARTBEAT_MS = 5_000
+/** How long a finished run keeps its chunks and transcript for a late view. */
+const DEFAULT_COMPLETED_PAYLOAD_RETENTION_MS = 30_000
+/** How long a finished run stays addressable before an idle one is dropped. */
+const DEFAULT_FINISHED_RUN_RETENTION_MS = 5 * 60_000
 
 export interface ConversationRunSnapshot {
   conversationId: string
@@ -276,6 +281,9 @@ interface ConversationRunRecord {
   interruptPending: boolean
   onQueueChange?: () => void
   onSettled?: StartConversationRunInput['onSettled']
+  /** The answer a scheduled task reads, kept after the chunks are dropped. */
+  answer?: RunAnswer
+  retentionTimers: ReturnType<typeof setTimeout>[]
 }
 
 interface PanelAssignmentsSubscriber {
@@ -298,6 +306,10 @@ interface ConversationRunsDeps {
   askUser?: Pick<AskUserBroker, 'withdrawConversation'>
   /** Lower values heal clients faster at the cost of more loopback traffic. */
   panelAssignmentsHeartbeatMs?: number
+  /** How long a finished run keeps its buffered chunks and transcript. */
+  completedPayloadRetentionMs?: number
+  /** How long a finished run stays addressable before being dropped. */
+  finishedRunRetentionMs?: number
 }
 
 export class ConversationRunAlreadyActiveError extends Error {
@@ -340,6 +352,7 @@ export class ConversationRuns {
     if (existing?.status === 'running' || existing?.deleting) {
       throw new ConversationRunAlreadyActiveError()
     }
+    if (existing) this.clearRetention(existing)
 
     let resolveFinished!: () => void
     let resolvePrepared!: () => void
@@ -383,6 +396,7 @@ export class ConversationRuns {
       interruptPending: false,
       onQueueChange: input.onQueueChange,
       onSettled: input.onSettled,
+      retentionTimers: [],
     }
 
     // Install before any provider/MCP preparation awaits. This both rejects a
@@ -857,6 +871,7 @@ export class ConversationRuns {
     if (panelsChanged) this.publishPanelAssignments()
     if (record.status === 'running') await this.stop(conversationId)
     await record.finished
+    this.clearRetention(record)
     if (this.runs.get(conversationId) !== record) return false
 
     this.runs.delete(conversationId)
@@ -875,6 +890,13 @@ export class ConversationRuns {
   ): readonly UIMessageChunk[] | undefined {
     const record = this.runs.get(conversationId)
     return record?.status === 'completed' ? record.chunks : undefined
+  }
+
+  /** The answer of a completed run, kept after its chunks are dropped. */
+  completedAnswer(conversationId: string): RunAnswer | undefined {
+    const record = this.runs.get(conversationId)
+    if (record?.status !== 'completed') return undefined
+    return record.answer ?? runAnswer(record.chunks)
   }
 
   /** Conversations with a turn in flight, for list badges and remote views. */
@@ -1184,9 +1206,11 @@ export class ConversationRuns {
     // Always: the run leaves `runningConversations` as well as its tabs.
     this.publishPanelAssignments()
     this.announceRunEnded(record)
+    if (status === 'completed') record.answer = runAnswer(record.chunks)
     try {
       if (record.activityStarted) this.deps.activity?.endChatStream()
     } finally {
+      this.scheduleRetention(record)
       record.resolveFinished()
     }
     // Chained work belongs to a new run, so it is started after this record is
@@ -1232,6 +1256,38 @@ export class ConversationRuns {
         // Like the cards above: it must not block the run's teardown.
       }
     }
+  }
+
+  private scheduleRetention(record: ConversationRunRecord): void {
+    const payload = setTimeout(() => {
+      if (this.runs.get(record.conversationId) !== record) return
+      record.chunks = []
+      record.messages = []
+      record.turn = undefined
+      record.workingTabIds.clear()
+      record.steers.length = 0
+    }, this.deps.completedPayloadRetentionMs ??
+      DEFAULT_COMPLETED_PAYLOAD_RETENTION_MS)
+    payload.unref?.()
+    const evict = setTimeout(() => {
+      if (this.runs.get(record.conversationId) !== record) return
+      this.runs.delete(record.conversationId)
+      let changed = false
+      for (const [tabId, owner] of this.panelByTab) {
+        if (owner !== record) continue
+        this.panelByTab.delete(tabId)
+        changed = true
+      }
+      record.retentionTimers = []
+      if (changed) this.publishPanelAssignments()
+    }, this.deps.finishedRunRetentionMs ?? DEFAULT_FINISHED_RUN_RETENTION_MS)
+    evict.unref?.()
+    record.retentionTimers = [payload, evict]
+  }
+
+  private clearRetention(record: ConversationRunRecord): void {
+    for (const timer of record.retentionTimers) clearTimeout(timer)
+    record.retentionTimers = []
   }
 
   private markPrepared(record: ConversationRunRecord): void {
