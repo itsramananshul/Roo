@@ -3509,7 +3509,7 @@ describe('a message whose agent never answers', () => {
     }
   })
 
-  it('makes no empty chat of a document that nobody read', async () => {
+  it('keeps a document that nobody read yet with its file, not as an empty message', async () => {
     const document = [{ mediaType: 'text/plain', data: 'aGVsbG8=' }]
     for (const kind of ['native', 'acp'] as const) {
       const f = fixture()
@@ -3520,7 +3520,10 @@ describe('a message whose agent never answers', () => {
       await Bun.sleep(20)
       await f.service.stop(id)
       await Bun.sleep(20)
-      expect(f.rows.size).toBe(0)
+      const user = f.rows
+        .get(id)
+        ?.messages.find((each: UIMessage) => each.role === 'user')
+      expect(user?.parts.some((part) => part.type === 'file')).toBe(true)
       works()
     }
   })
@@ -3627,6 +3630,70 @@ describe('a message whose agent never answers', () => {
       expect(transcript(f.rows.get(id))).toEqual(both)
       expect(transcript(await f.service.getRunSnapshot(id))).toEqual(both)
       works()
+    }
+  })
+})
+
+describe('documents attached to a message', () => {
+  const csv = {
+    name: 'sales.csv',
+    mediaType: 'text/csv',
+    data: 'data:text/csv;base64,YSxiCg==',
+  }
+  const fileParts = (message: UIMessage | undefined) =>
+    (message?.parts ?? []).filter((part) => part.type === 'file')
+
+  it('shows and saves a document on the user message', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, kind, id, 'summarise', { attachments: [csv] })
+      const user = f.rows
+        .get(id)
+        .messages.find((message: UIMessage) => message.role === 'user')
+      const files = fileParts(user)
+      expect(files).toHaveLength(1)
+      expect(files[0]).toMatchObject({
+        type: 'file',
+        mediaType: 'text/csv',
+        filename: 'sales.csv',
+        url: 'data:text/csv;base64,YSxiCg==',
+      })
+    }
+  })
+
+  it('keeps a document sent without text as a message with its file', async () => {
+    for (const kind of ['native', 'acp'] as const) {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      await sendTo(f, kind, id, '', { attachments: [csv] })
+      const user = f.rows
+        .get(id)
+        .messages.find((message: UIMessage) => message.role === 'user')
+      expect(user?.parts.length).toBeGreaterThan(0)
+      expect(fileParts(user)).toHaveLength(1)
+    }
+  })
+
+  it('replays the document text to a CLI agent after a restart without sending its bytes', async () => {
+    const first = fixture()
+    const id = crypto.randomUUID()
+    await sendTo(first, 'acp', id, 'summarise', { attachments: [csv] })
+    const after = fixture(
+      structuredClone(first.rows),
+      structuredClone(first.records),
+    )
+    await sendTo(after, 'acp', id, 'and now?')
+    const sent = acpPrompts.at(-1) ?? []
+    const earlier = sent.find((message) => message.role === 'user')
+    expect(JSON.stringify(earlier)).toContain('summarise')
+    expect(JSON.stringify(earlier)).toContain('a,b')
+    for (const message of sent) {
+      for (const part of message.parts) {
+        if (part.type === 'file') {
+          expect(part.mediaType.startsWith('image/')).toBe(true)
+        }
+      }
     }
   })
 })
