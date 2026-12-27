@@ -3,6 +3,70 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
+## 0.0.203 · Dec 27, 2026
+
+The chat panel stays open while an agent works, pasting keeps text and pictures together, and
+the pinned Windows taskbar icon works again after an update.
+
+**Side panel**
+- When an agent moves on to a tab of its own, the chat panel opens there too. A panel you closed yourself stays closed.
+- A chat can use its tab again after another chat gives it back.
+- Chat names and the History page refresh on their own.
+
+**Pasting and typing**
+- Text and pictures copied together are pasted together. Copying only text still pastes only text.
+- Undo works in the message box, and the box fits again when the window gets narrower.
+- Enter and Escape while typing Japanese, Chinese or Korean no longer pick a tab or close a dialog.
+
+**Windows**
+- Roo's window belongs to its pinned taskbar icon again after an update or a new installation. A pin that opened a bare browser window is repaired.
+- Uninstalling works when the folder name has a curly quote.
+- Other browsers are shown with their real names.
+
+**Updates**
+- Old update messages disappear once Roo is updated, and Roo offers the newest release when a newer one appears.
+- A failed update can be downloaded again.
+- On a Mac, opening a link right after closing Roo starts it again, and macOS permission questions say why Roo asks.
+
+**Chats and AI**
+- A rejected API key is reported as such, and errors no longer appear as raw code.
+- An interrupted message is saved, and switching the thinking level back to default works in a running chat.
+- The highest thinking level works with Claude models, and Gemini's latest models get the thinking setting.
+- Search finds accents, symbols, emoji and parts of words, and jumps to the right message.
+- Links inside a reply, footnotes and copied tables keep their targets.
+
+**Web pages**
+- Roo clicks wrapped links in the right place, does not hover or drop on something covered, and reports a tab opened by a middle click.
+- Screenshots are tried again when a page changes underneath them.
+- More tables, lists, form values and captions are read, in the page's own character set.
+- Names, dates and address lines are filled in more accurately.
+
+**Files and downloads**
+- Downloads with very long names are saved under a shorter name, and lost downloads are reported.
+- Word files keep line breaks, quoted text and headings from Markdown.
+- Linked folders are searched, and text files in other character sets are read correctly.
+
+**Scheduled tasks, playbooks and memory**
+- Watched pages are checked on time, and one change is reported once.
+- Long goals and long recorded text are kept whole.
+- Memory finds partial words and names, stores a note only once and hides secrets in topics.
+
+**Connected apps**
+- Roo notices when a custom app changes its tools.
+- An app that lost its sign-in or its address is connected again.
+
+**Voice, video and Mac apps**
+- Voice typing keeps a multilingual model and says when the microphone failed.
+- Clips past the end of a video are refused with the real length, and quiet sentences are kept.
+- In Mac apps, Roo checks the field again before it types on after a tab or a new line.
+
+**Accessibility and phone**
+- More buttons have names for screen readers and show when reached with the keyboard.
+- Unpairing on the phone also removes it on the computer.
+
+**Privacy**
+- Logs no longer contain account email addresses or full addresses of connected apps, and saved sessions keep page addresses encrypted only.
+
 ## 0.0.202 · Dec 27, 2026
 
 Fixes across chats, the side panel, scheduled tasks and page reading, and a download that
