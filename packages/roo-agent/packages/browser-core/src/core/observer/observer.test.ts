@@ -202,6 +202,29 @@ describe('Observer stable refs', () => {
     expect(snapshot.text).toBe('- button "Navigated" [ref=e1]')
   })
 
+  test('captures when the address changes during capture in the same document', async () => {
+    const state: StubState = {
+      loaderId: 'loader-1',
+      url: 'https://example.com/?t=0',
+      nodes: [
+        ax('1', 'RootWebArea', { children: ['2'] }),
+        ax('2', 'button', { name: name('A'), backendDOMNodeId: 1 }),
+      ],
+      onFrameTreeRead: undefined,
+    }
+    let reads = 0
+    state.onFrameTreeRead = () => {
+      reads += 1
+      state.url = `https://example.com/?t=${reads}`
+    }
+    const observer = stubObserverHarness(state)
+
+    const snapshot = await observer.snapshot()
+
+    expect(snapshot.text).toBe('- button "A" [ref=e1]')
+    expect(reads).toBeLessThanOrEqual(3)
+  })
+
   test('failed captures do not replace the last committed refs', async () => {
     const state = {
       loaderId: 'loader-1',

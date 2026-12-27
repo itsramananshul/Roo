@@ -309,12 +309,12 @@ function knownMainFrameChanged(
   before: MainFrameState,
   after: MainFrameState,
 ): boolean {
-  if (knownUrlsDiffer(before.url, after.url)) return true
-  return (
-    before.documentId !== undefined &&
-    after.documentId !== undefined &&
-    before.documentId !== after.documentId
-  )
+  // In a single document the address can change (history.replaceState), so
+  // compare document ids when both are known and fall back to the address.
+  if (before.documentId !== undefined && after.documentId !== undefined) {
+    return before.documentId !== after.documentId
+  }
+  return knownUrlsDiffer(before.url, after.url)
 }
 
 function shouldResetRefs(
