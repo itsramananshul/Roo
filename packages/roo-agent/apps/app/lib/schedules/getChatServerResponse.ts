@@ -3,6 +3,10 @@ import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
+import {
+  filterSignedInManagedServers,
+  type UserMCPIntegrationsList,
+} from '@/lib/mcp/user-integrations'
 import { buildChatRequestBody } from '@/lib/messaging/server/buildChatRequestBody'
 import { personalizationStorage } from '../personalization/personalizationStorage'
 import { RunStoppedError } from './runStopped'
@@ -144,10 +148,29 @@ async function requestChat(
   const declinedApps = await declinedAppsStorage.getValue()
 
   const mcpServers = (await mcpServerStorage.getValue()) ?? []
-  const enabledMcpServers = mcpServers
+  const managedServerNames = mcpServers
     .filter((s) => s.type === 'managed')
     .map((s) => s.managedServerName)
     .filter((name): name is string => !!name)
+  let userIntegrations: UserMCPIntegrationsList | undefined
+  if (managedServerNames.length > 0) {
+    try {
+      const integrationsResponse = await fetch(
+        `${agentServerUrl}/klavis/user-integrations?refresh=1`,
+        { signal: request.signal },
+      )
+      if (integrationsResponse.ok) {
+        userIntegrations =
+          (await integrationsResponse.json()) as UserMCPIntegrationsList
+      }
+    } catch {
+      // Sign-in state unknown: keep the stored apps as before.
+    }
+  }
+  const enabledMcpServers = filterSignedInManagedServers(
+    managedServerNames,
+    userIntegrations,
+  )
   const customMcpServers = mcpServers
     .filter((s) => s.type === 'custom' && !!s.config?.url)
     // biome-ignore lint/style/noNonNullAssertion: filter guarantees url exists

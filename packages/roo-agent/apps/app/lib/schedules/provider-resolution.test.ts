@@ -5,6 +5,7 @@ import { buildChatRequestBody } from '../messaging/server/buildChatRequestBody'
 const storageValues = new Map<string, unknown>()
 const fetchBodies: Array<Record<string, unknown>> = []
 let declinedApps: string[] = []
+let mcpServers: Array<Record<string, unknown>> = []
 const originalFetch = globalThis.fetch
 
 const createRooProvider = () => ({
@@ -65,7 +66,7 @@ mock.module('@/lib/browser/helpers', () => ({
 
 mock.module('@/lib/mcp/mcpServerStorage', () => ({
   mcpServerStorage: {
-    getValue: async () => [],
+    getValue: async () => mcpServers,
   },
 }))
 
@@ -105,6 +106,7 @@ beforeEach(() => {
   storageValues.clear()
   fetchBodies.length = 0
   declinedApps = []
+  mcpServers = []
   storageValues.set('providers', providers)
   storageValues.set('defaultProviderId', 'anthropic-sonnet')
   globalThis.fetch = mock(async (_url, init) => {
@@ -159,6 +161,71 @@ describe('scheduled provider resolution', () => {
     await getChatServerResponse({ message: 'Check mail' })
 
     expect(fetchBodies[0]?.declinedApps).toEqual(['Gmail'])
+  })
+
+  it('drops managed apps that are not signed in but keeps them when unknown', async () => {
+    const { getChatServerResponse } = await import('./getChatServerResponse')
+    mcpServers = [
+      { type: 'managed', managedServerName: 'Slack', displayName: 'Slack' },
+    ]
+    let integrationsAnswer = () =>
+      Response.json({
+        integrations: [{ name: 'Slack', is_authenticated: false }],
+        count: 1,
+      })
+    const bodies: Record<string, unknown>[] = []
+    globalThis.fetch = mock(async (url, init) => {
+      if (String(url).includes('/klavis/user-integrations')) {
+        return await integrationsAnswer()
+      }
+      bodies.push(JSON.parse(String(init?.body ?? '{}')))
+      return new Response(
+        [
+          'data: {"type":"text-delta","id":"message","delta":"done"}',
+          '',
+          'data: {"type":"finish","finishReason":"stop"}',
+          '',
+          '',
+        ].join('\n'),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        },
+      )
+    }) as unknown as typeof fetch
+
+    await getChatServerResponse({ message: 'Check Slack' })
+    expect(
+      (
+        bodies[0]?.browserContext as
+          | { enabledMcpServers?: string[] }
+          | undefined
+      )?.enabledMcpServers,
+    ).toBeUndefined()
+
+    integrationsAnswer = () =>
+      Response.json({
+        integrations: [{ name: 'Slack', is_authenticated: true }],
+        count: 1,
+      })
+    await getChatServerResponse({ message: 'Check Slack again' })
+    expect(
+      (
+        bodies[1]?.browserContext as
+          | { enabledMcpServers?: string[] }
+          | undefined
+      )?.enabledMcpServers,
+    ).toEqual(['Slack'])
+
+    integrationsAnswer = () => new Response('down', { status: 500 })
+    await getChatServerResponse({ message: 'Check Slack later' })
+    expect(
+      (
+        bodies[2]?.browserContext as
+          | { enabledMcpServers?: string[] }
+          | undefined
+      )?.enabledMcpServers,
+    ).toEqual(['Slack'])
   })
 
   // A job created without picking a provider names none, and the server uses
