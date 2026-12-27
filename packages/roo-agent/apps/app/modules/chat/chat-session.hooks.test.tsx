@@ -1250,10 +1250,30 @@ describe('opening a chat from history that cannot be loaded', () => {
       )
 
   it('says so when it was deleted elsewhere', async () => {
+    savedConversation({ id: other, targetType: 'browseros' }, 'one', 'two')
+    const seen = await mountSession(
+      { origin: 'sidepanel' },
+      `/?conversationId=${other}`,
+    )
+    await seen.settle()
+    await seen.unmount()
+    server.saved.delete(other)
     const panel = await openFromHistory()
     await panel.run((s) => s.openConversation(other))
     await panel.settle()
     expect(shownToasts()).toContain('This conversation is no longer available.')
+    await panel.unmount()
+  })
+
+  it('stays silent for a chat that was never saved', async () => {
+    const never = '00000000-0000-4000-8000-0000000000b3'
+    const panel = await openFromHistory()
+    await panel.run((s) => s.openConversation(never))
+    await panel.settle()
+    expect(shownToasts()).not.toContain(
+      'This conversation is no longer available.',
+    )
+    expect(panel.session().restoreError).toBeNull()
     await panel.unmount()
   })
 

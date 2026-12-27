@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
 import { hc } from 'hono/client'
 import { announceDeletedConversation } from '@/lib/conversations/deleted-conversation-storage'
+import { rememberKnownConversation } from '@/lib/conversations/known-conversation'
 import { removeConversationExecutionHistory } from '@/lib/execution-history/storage'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
@@ -45,6 +46,9 @@ export async function fetchServerConversations(): Promise<
     throw new Error(`Failed to load conversations (${response.status})`)
   }
   const { conversations } = await response.json()
+  for (const conversation of conversations) {
+    rememberKnownConversation(conversation.id)
+  }
   return conversations.map((conversation) => ({
     id: conversation.id,
     lastMessagedAt: conversation.lastMessagedAt,
@@ -78,6 +82,7 @@ export async function fetchServerConversation(
   // conversations route). The runtime shape is UIMessage[] exactly as the
   // server stored it, so assert it here at the JSON boundary.
   const messages = data.conversation.messages as unknown as UIMessage[]
+  rememberKnownConversation(data.conversation.id)
   return {
     id: data.conversation.id,
     messages,
@@ -129,8 +134,8 @@ export async function deleteServerConversation(
   conversationId: string,
 ): Promise<void> {
   await deleteServerConversationRow(conversationId)
-  await removeConversationExecutionHistory(conversationId)
   await announceDeletedConversation(conversationId).catch(() => undefined)
+  await removeConversationExecutionHistory(conversationId)
 }
 
 export function useServerConversations(

@@ -16,6 +16,7 @@ import { resolvePanelTabId } from '@/lib/browser/panelTab'
 import { type ChatAction, createRooAction } from '@/lib/chat-actions/types'
 import { deletedConversationStorage } from '@/lib/conversations/deleted-conversation-storage'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
+import { isKnownConversation } from '@/lib/conversations/known-conversation'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { resolveChatProvider } from '@/lib/llm-providers/provider-runtime'
 import { logError } from '@/lib/log-error'
@@ -1290,6 +1291,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         void attachLiveRun(id, () => conversationIdRef.current !== id)
       },
       onMissing: () => {
+        // A chat that was never saved (incognito, or one not written yet) is
+        // not a chat that went missing.
+        if (!isKnownConversation(conversationIdParam)) return
         if (options?.origin === 'newtab')
           setRestoreError(
             'This conversation is no longer available. Choose another conversation or start a new one.',
