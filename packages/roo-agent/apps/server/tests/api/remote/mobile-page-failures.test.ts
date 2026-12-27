@@ -356,6 +356,34 @@ describe('a running chat reopened on the phone', () => {
   })
 })
 
+describe('a reply picked up again after the connection returns', () => {
+  const chunks = (...events: object[]) =>
+    events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('')
+
+  it('clears the network error once the stream is followed again', async () => {
+    const phone = await openPhone()
+    phone.server.messages.push(message('u2', 'user', 'book the table'))
+    phone.server.runId = 'r1'
+    phone.server.stream = new ReadableStream({
+      start(controller) {
+        controller.error(new Error('network dropped'))
+      },
+    })
+    await phone.tick()
+    expect(phone.error()).not.toBe('')
+
+    phone.server.runId = 'r2'
+    phone.server.stream = chunks(
+      { type: 'start', messageId: 'a2' },
+      { type: 'text-start', id: 't' },
+      { type: 'text-delta', id: 't', delta: 'Done' },
+      { type: 'text-end', id: 't' },
+    )
+    await phone.tick()
+    expect(phone.error()).toBe('')
+  })
+})
+
 describe('a chat opened without a connection', () => {
   it('shows an error instead of an empty new chat and reloads when online', async () => {
     const phone = await openPhone()
