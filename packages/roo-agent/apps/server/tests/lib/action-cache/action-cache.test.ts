@@ -415,6 +415,27 @@ describe('ActionCacheRecorder', () => {
     expect(recorder.isRecording('c3')).toBe(false)
   })
 
+  it('abandons when the run opens a second tab', () => {
+    const store = createMemoryActionCacheStore()
+    const recorder = new ActionCacheRecorder(store)
+    const recording = recorder.start('c-tabs')
+    recording.begin(playbookScope('pb-tabs', 's'))
+    const openTab = (page: number, url: string) => ({
+      toolName: 'mcp__roo__tabs',
+      args: { action: 'new', url },
+      structured: { page },
+      isError: false,
+    })
+    expect(recording.observe(openTab(4, 'https://app.example/a'))).toEqual([0])
+    expect(recorder.isRecording('c-tabs')).toBe(true)
+    // The first tab's page is the run's page, not a second one.
+    expect(recording.observe(actCall({ kind: 'press', key: 'Tab' }))).toEqual([
+      1,
+    ])
+    expect(recording.observe(openTab(9, 'https://app.example/b'))).toBeNull()
+    expect(recorder.isRecording('c-tabs')).toBe(false)
+  })
+
   it('records nothing for failed calls', () => {
     const recorder = new ActionCacheRecorder(createMemoryActionCacheStore())
     const recording = recorder.start('c4')
