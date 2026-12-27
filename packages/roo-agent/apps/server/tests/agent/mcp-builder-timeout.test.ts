@@ -45,4 +45,28 @@ describe('connectMcpClient connect timeout', () => {
     expect(performance.now() - started).toBeLessThan(300)
     expect(close).toHaveBeenCalledTimes(1)
   })
+
+  it('uses one deadline for connect and listing tools', async () => {
+    const create = (() =>
+      new Promise((resolve) =>
+        setTimeout(
+          () =>
+            resolve({
+              close: async () => undefined,
+              tools: () => new Promise<Record<string, unknown>>(() => {}),
+            }),
+          60,
+        ),
+      )) as unknown as NonNullable<
+      Parameters<typeof connectMcpClient>[1]
+    >['create']
+    const started = performance.now()
+    const result = await connectMcpClient(
+      { name: 'slow', url: 'http://127.0.0.1:1/mcp', transport: 'http' },
+      { create, timeoutMs: 100 },
+    )
+    expect(result).toBeNull()
+    // A fresh 100ms timer for tools() would take about 160ms.
+    expect(performance.now() - started).toBeLessThan(140)
+  })
 })
