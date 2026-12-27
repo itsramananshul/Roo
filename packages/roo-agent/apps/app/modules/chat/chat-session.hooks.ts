@@ -1385,16 +1385,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // switch of conversation cancels it instead.
         void attachLiveRun(id, () => conversationIdRef.current !== id)
       },
-      onMissing: () => {
+      onMissing: async () => {
         // A chat that was never saved (incognito, or one not written yet) is
         // not a chat that went missing.
         if (options?.origin === 'newtab') {
-          if (!isKnownConversation(conversationIdParam)) return
+          if (!(await isKnownConversation(conversationIdParam))) return
           setRestoreError(
             'This conversation is no longer available. Choose another conversation or start a new one.',
           )
         } else {
-          if (isKnownConversation(conversationIdParam))
+          if (await isKnownConversation(conversationIdParam))
             toast.error('This conversation is no longer available.')
           forgetConversation(conversationIdParam)
         }
