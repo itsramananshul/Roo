@@ -87,6 +87,7 @@ export class BrowsingMemoryCapturer {
    */
   async submit(request: CaptureRequest): Promise<CaptureDecision> {
     const settings = await this.deps.store.getSettings()
+    await this.maybePurge()
     if (!settings.enabled) return { status: 'skipped', reason: 'disabled' }
     const eligibility = checkUrlEligibility(request.url, settings)
     if (!eligibility.ok) {
@@ -95,7 +96,6 @@ export class BrowsingMemoryCapturer {
     if (!this.deps.reader) {
       return { status: 'skipped', reason: 'tab-unavailable' }
     }
-    void this.maybePurge()
 
     const now = this.now()
     const capturedAt = this.recentlyCaptured.get(eligibility.url)

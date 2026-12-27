@@ -14,7 +14,10 @@ import { readEnv } from '@roo/shared/env/roo-env'
 import { createHttpServer } from './api/server'
 import type { ServerConfig } from './config'
 import { endAllAgentProcesses } from './lib/agents/acp/acp-agent-runtime'
-import { forgetExcludedPages } from './lib/browsing-memory/browsing-store'
+import {
+  forgetExcludedPages,
+  purgeExpired,
+} from './lib/browsing-memory/browsing-store'
 import {
   cleanOldSessions,
   ensureDataDir,
@@ -41,6 +44,8 @@ import {
 import { endAllRunningCommands } from './lib/process-tree/running-commands'
 import { VERSION } from './version'
 
+const BROWSING_MEMORY_PURGE_INTERVAL_MS = 60 * 60_000
+
 export class Application {
   private config: ServerConfig
 
@@ -49,6 +54,7 @@ export class Application {
   }
 
   private browserSession: BrowserSession | undefined
+  private purgeTimer: ReturnType<typeof setInterval> | undefined
 
   async start(): Promise<void> {
     logger.info(`Starting Roo Server v${VERSION}`)
@@ -143,6 +149,7 @@ export class Application {
 
   stop(reason?: string): void {
     logger.info('Shutting down server...', { reason })
+    clearInterval(this.purgeTimer)
     removeServerConfigSync()
 
     endAllRunningCommands()
@@ -177,11 +184,20 @@ export class Application {
 
     try {
       await forgetExcludedPages()
+      await purgeExpired()
     } catch (error) {
       logger.warn('Could not clear pages of never-remember sites', {
         error: error instanceof Error ? error.message : String(error),
       })
     }
+    this.purgeTimer = setInterval(() => {
+      void purgeExpired().catch((error) => {
+        logger.warn('Browsing memory purge failed', {
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }, BROWSING_MEMORY_PURGE_INTERVAL_MS)
+    this.purgeTimer.unref?.()
 
     let installationId: string | undefined
     try {
