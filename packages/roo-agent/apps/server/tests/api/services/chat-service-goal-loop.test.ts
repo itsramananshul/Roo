@@ -200,6 +200,68 @@ describe('goal run loop', () => {
     expect(activeGoal(CONVERSATION)?.text).toBe('empty my inbox')
   })
 
+  it('waits for the user after suggest_app_connection instead of looping', async () => {
+    setGoal(CONVERSATION, 'summarise my unread Gmail')
+    const service = new ChatService({
+      sessionStore: new SessionStore(),
+    } as never)
+    const seen: string[] = []
+    ;(service as unknown as { runTurn: unknown }).runTurn = async (
+      turnRequest: HydratedChatRequest,
+    ) => {
+      seen.push(turnRequest.message)
+      if (seen.length > 1) {
+        finishGoal(CONVERSATION, 'complete', 'should not run')
+        return turnStream('should not run')
+      }
+      const id = crypto.randomUUID()
+      return new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: 'start', messageId: id })
+          controller.enqueue({
+            type: 'tool-input-start',
+            toolCallId: 'call-1',
+            toolName: 'suggest_app_connection',
+          })
+          controller.enqueue({
+            type: 'tool-input-available',
+            toolCallId: 'call-1',
+            toolName: 'suggest_app_connection',
+            input: { appName: 'Gmail', reason: 'to read mail' },
+          })
+          controller.enqueue({
+            type: 'tool-output-available',
+            toolCallId: 'call-1',
+            output: { content: [{ type: 'text', text: 'shown' }] },
+          })
+          controller.enqueue({ type: 'finish' })
+          controller.close()
+        },
+      })
+    }
+
+    await collect(
+      await (
+        service as unknown as {
+          createTurnStream: (
+            request: HydratedChatRequest,
+            isAcp: boolean,
+            signal: AbortSignal,
+            update: (messages: UIMessage[]) => boolean,
+          ) => Promise<ReadableStream<UIMessageChunk>>
+        }
+      ).createTurnStream(
+        request('summarise my unread Gmail'),
+        false,
+        new AbortController().signal,
+        noUpdate,
+      ),
+    )
+
+    expect(seen).toHaveLength(1)
+    expect(activeGoal(CONVERSATION)?.text).toBe('summarise my unread Gmail')
+  })
+
   it('stops instead of spinning when a turn produces nothing', async () => {
     setGoal(CONVERSATION, 'impossible')
     const service = new ChatService({

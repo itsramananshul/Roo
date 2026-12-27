@@ -782,10 +782,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   } = useChat({
     transport: chatTransport,
     onError: (error) => {
-      if (
-        localStreamConversationRef.current &&
-        isRunAlreadyActiveError(error)
-      ) {
+      if (isRunAlreadyActiveError(error)) {
         // The run is still going though this panel showed it idle. Hand the
         // message to that run as a steer and follow the run again, instead
         // of leaving it as a failed send the agent never sees.

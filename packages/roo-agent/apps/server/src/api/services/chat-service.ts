@@ -2247,7 +2247,7 @@ export class ChatService {
       return {
         message: [
           accessModeChangedMessage(changedMode),
-          ...(goal ? [GOAL_CONTINUE_MESSAGE] : []),
+          ...(goal && !outcome.waitingForUser ? [GOAL_CONTINUE_MESSAGE] : []),
         ].join('\n\n'),
         // Still the same task.
         fromUser: false,
@@ -2256,6 +2256,8 @@ export class ChatService {
     }
     if (steers.length === 0) {
       if (!goal) return undefined
+      // The agent presented a card and must wait for the user's answer.
+      if (outcome.waitingForUser) return undefined
       // Nothing was produced and no tools ran: re-entering would repeat an
       // empty message forever. Stop and say so rather than spin.
       if (!outcome.produced) {
