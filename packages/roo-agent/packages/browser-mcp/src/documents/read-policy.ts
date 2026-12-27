@@ -111,6 +111,10 @@ export function isOtherShare(path: string, outputRoot: string): boolean {
   )
 }
 
+/** For a file in the tool output folder that another conversation made. */
+export const OTHER_CONVERSATION =
+  'This output file was not produced in this conversation. Only files returned to you by a tool in this session can be read.'
+
 async function canonical(path: string): Promise<string> {
   return await realpath(path).catch(() => resolve(path))
 }
@@ -166,9 +170,7 @@ export async function resolveReadableDocumentPath(
     if (!access || access.paths.has(path) || access.paths.has(candidate)) {
       return found('tool-output')
     }
-    throw new Error(
-      'This output file was not produced in this conversation. Only files returned to you by a tool in this session can be read.',
-    )
+    throw new Error(OTHER_CONVERSATION)
   }
   for (const stateDir of stateDirs()) {
     if (isPathInside(await canonical(stateDir), path)) {

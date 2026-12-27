@@ -8,9 +8,14 @@ import { getToolOutputDir } from '../tool-output-dir'
 import { audio } from './audio'
 import { startCallBudget } from './call-budget'
 import { executeTool } from './framework'
-import { ownFile, setOwnServerPort } from './own-file'
+import {
+  createBrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+} from './output-file'
+import { giveTabs, ownFile, setOwnServerPort } from './own-file'
 import { setVideoSpeechTranscriber } from './video/audio'
 import type { MediaItem } from './video/media'
+import { setAudioConverter } from './video/native'
 import {
   captureMediaAudio,
   SPEECH_PCM,
@@ -69,6 +74,25 @@ describe('ownFile', () => {
     setOwnServerPort(undefined)
     expect(await ownFile(raw(made))).toBeUndefined()
     setOwnServerPort(9105)
+  })
+
+  it('gives a conversation its own files and those in tabs of the user', async () => {
+    const [mine, others] = ['mine.pdf', 'others.pdf'].map((name) => {
+      writeFileSync(join(outputDir, name), name)
+      return join(outputDir, name)
+    })
+    const access = createBrowserOutputFileAccess()
+    access.record(mine)
+    const read = (path: string) =>
+      withBrowserOutputFileAccess(access, () => ownFile(raw(path)))
+
+    expect(await read(mine)).toMatchObject({ path: mine })
+    await expect(read(others)).rejects.toThrow(
+      'not produced in this conversation',
+    )
+
+    giveTabs(access, ['https://example.test/', raw(others)])
+    expect(await read(others)).toMatchObject({ path: others })
   })
 
   it('never looks up a file on another computer on Windows', async () => {
@@ -213,5 +237,43 @@ describe('decoding the audio of one of Roo’s own files', () => {
     }
     expect(log).toEqual(ONLY_A_BLANK_TAB)
     expect(Buffer.from(decoded() ?? []).toString()).toBe('memo')
+  })
+
+  it('neither opens nor downloads a file of another conversation', async () => {
+    // Roo's server hands its files to a plain download.
+    let served = 0
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: () => {
+        served += 1
+        return new Response('memo')
+      },
+    })
+    const path = join(outputDir, 'private.wav')
+    writeFileSync(path, 'private')
+    const { session, log } = browser()
+    setOwnServerPort(server.port)
+    setVideoSpeechTranscriber(async () => ({ text: 'x' }))
+    setAudioConverter(async () => {
+      throw new Error('not reached')
+    })
+    try {
+      const url = raw(path, `http://127.0.0.1:${server.port}/files/raw`)
+      const result = await withBrowserOutputFileAccess(
+        createBrowserOutputFileAccess(),
+        () => executeTool(audio, { action: 'transcribe', url }, { session }),
+      )
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain(
+        'not produced in this conversation',
+      )
+    } finally {
+      setAudioConverter(undefined)
+      setVideoSpeechTranscriber(undefined)
+      setOwnServerPort(9105)
+      await server.stop(true)
+    }
+    expect({ log, served }).toEqual({ log: [], served: 0 })
   })
 })

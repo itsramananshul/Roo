@@ -274,9 +274,10 @@ async function decodeUrl(
   const notes: string[] = []
   const limit = from + TRANSCRIPT_LIMITS.MAX_DECODE_SECONDS
   const end = to === undefined ? limit : Math.min(to, limit)
+  // Outside the try: a refused file must not be downloaded instead.
+  const own = await ownFile(url)
   let failure: string
   try {
-    const own = await ownFile(url)
     const decoded = own
       ? await decodeOwnFile(ctx, own, from, end)
       : await inBackgroundTab(ctx, url, 'load', (session) =>

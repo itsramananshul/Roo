@@ -6,6 +6,10 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { PDFDocument, StandardFonts } from 'pdf-lib'
 import { getToolOutputDir } from '../tool-output-dir'
 import { executeTool } from './framework'
+import {
+  createBrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+} from './output-file'
 import { setOwnServerPort } from './own-file'
 import { looksLikePdf, PDF_READ_LIMITS, pdf_read } from './pdf-read'
 
@@ -163,6 +167,27 @@ describe('pdf_read', () => {
     expect(textOf(result)).toContain('Made by Roo')
     expect(result.structuredContent).toMatchObject({ url })
     expect(browser.fetched).toEqual([])
+  })
+
+  it('does not read a PDF that another conversation made', async () => {
+    setOwnServerPort(9105)
+    const path = join(await getToolOutputDir(), 'made elsewhere.pdf')
+    writeFileSync(path, await samplePdf(['Private']))
+    const browser = fakeBrowser(() => ({
+      ok: false,
+      status: 403,
+      contentType: '',
+      size: 0,
+    }))
+    const url = `http://127.0.0.1:9105/files/raw?${new URLSearchParams({ path })}`
+    for (const args of [{ page: 4, url }, { url }]) {
+      const result = await withBrowserOutputFileAccess(
+        createBrowserOutputFileAccess(),
+        () => executeTool(pdf_read, args, { session: browser.session }),
+      )
+      expect(result.isError).toBe(true)
+      expect(textOf(result)).toContain('not produced in this conversation')
+    }
   })
 
   it('refuses a response that is not a PDF', async () => {

@@ -11,7 +11,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { currentActor } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { createBrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
+import {
+  createBrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+} from '@roo/browser-mcp/output-file'
+import { ownFile, setOwnServerPort } from '@roo/browser-mcp/tools/own-file'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import type { ActiveConversationRun } from '../../../../src/api/services/conversation-runs'
 import { KlavisService } from '../../../../src/api/services/klavis/service'
@@ -21,6 +25,7 @@ import {
 } from '../../../../src/api/services/mcp/browser-mcp-module'
 import { conversationOwnerId } from '../../../../src/api/services/mcp/tab-caller'
 import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
+import { getToolOutputDir } from '../../../../src/lib/data-dir'
 import { createReadTool } from '../../../../src/tools/filesystem/read'
 
 type RegisteredTool = {
@@ -767,6 +772,44 @@ describe('BrowserMcpModule', () => {
         expect(await call.question()).toBeUndefined()
         expect((await call.result).isError).toBeUndefined()
         expect(await call.opened()).toBe(true)
+      }
+    })
+
+    it('reads a file of another chat only in a tab the user gave it', async () => {
+      const dir = realpathSync(mkdtempSync(join(tmpdir(), 'given-tabs-')))
+      const previous = process.env.ROO_DIR
+      process.env.ROO_DIR = dir
+      setOwnServerPort(9105)
+      try {
+        const folder = await getToolOutputDir()
+        const [active, attached, other] = ['a', 'b', 'c'].map((name) => {
+          const path = join(folder, `${name}.pdf`)
+          writeFileSync(path, name)
+          return `http://127.0.0.1:9105/files/raw?${new URLSearchParams({ path })}`
+        })
+        const outputFileAccess = createBrowserOutputFileAccess()
+        const call = openTab(
+          {
+            accessMode: 'full',
+            outputFileAccess,
+            browserContext: {
+              activeTab: { id: 5, url: active },
+              selectedTabs: [{ id: 6, url: attached }],
+            },
+          },
+          'https://example.com/',
+        )
+        await call.result
+        const read = (url: string) =>
+          withBrowserOutputFileAccess(outputFileAccess, () => ownFile(url))
+        expect(await read(active)).toBeDefined()
+        expect(await read(attached)).toBeDefined()
+        await expect(read(other)).rejects.toThrow('in this conversation')
+      } finally {
+        setOwnServerPort(undefined)
+        if (previous === undefined) delete process.env.ROO_DIR
+        else process.env.ROO_DIR = previous
+        rmSync(dir, { recursive: true, force: true })
       }
     })
 
