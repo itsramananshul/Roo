@@ -66,9 +66,12 @@ function splitTableRow(line: string): string[] {
   if (trimmed.endsWith('|') && !trimmed.endsWith('\\|')) {
     trimmed = trimmed.slice(0, -1)
   }
-  return trimmed
-    .split(/(?<!\\)\|/)
-    .map((cell) => cell.trim().replace(/\\\|/g, '|'))
+  return trimmed.split(/(?<!\\)\|/).map((cell) =>
+    cell
+      .trim()
+      .replace(/\\\|/g, '|')
+      .replace(/<br\s*\/?>/gi, '\n'),
+  )
 }
 
 interface ListState {
