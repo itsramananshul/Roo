@@ -62,6 +62,9 @@ const MAX_DEPTH = 2
 /** Names from writeTempToolOutputFile: `<tool>-<epoch ms>-<uuid>.<ext>`. */
 const CAPTURE_NAME =
   /-\d{13}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[a-z0-9]+$/i
+/** Scratch files written by the crawl and Mac apps tools. */
+const CRAWL_STATE_NAME = /^crawl-[0-9a-f]{16}\.state\.json$/
+const MAC_APP_SHOT_NAME = /^screenshot-\d{13}\.(?:jpg|png)$/
 
 /** Types a browser could execute as a document on this server's origin. */
 const ACTIVE_CONTENT_TYPES = new Set([
@@ -152,15 +155,20 @@ async function listShelfFiles(outputRoot: string): Promise<ShelfFile[]> {
       } else if (entry.isFile()) {
         const info = await stat(full).catch(() => null)
         if (!info) continue
+        const folder = basename(dirname(full))
+        const isCapture =
+          CAPTURE_NAME.test(name) ||
+          CRAWL_STATE_NAME.test(name) ||
+          (folder === 'mac-apps' && MAC_APP_SHOT_NAME.test(name))
         files.push({
           name,
           path: full,
           size: info.size,
           mtime: new Date(info.mtimeMs).toISOString(),
           mediaType: mediaTypeForName(name),
-          kind: basename(dirname(full)).startsWith('download-')
+          kind: folder.startsWith('download-')
             ? 'download'
-            : CAPTURE_NAME.test(name)
+            : isCapture
               ? 'capture'
               : 'document',
         })
