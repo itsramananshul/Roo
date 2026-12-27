@@ -619,9 +619,10 @@ export class DownloadTracker {
     claimerId = '',
     accept?: DownloadFilter,
   ): DownloadRecord | undefined {
-    return this.list(accept)
+    const open = this.list(accept)
       .filter((record) => !record.claimedBy.has(claimerId))
-      .sort((a, b) => a.seq - b.seq)[0]
+      .sort((a, b) => a.seq - b.seq)
+    return open.find((record) => stalledForMs(record) === undefined) ?? open[0]
   }
 
   /** Marks a finished download as collected; in-progress ones stay open. */
@@ -749,6 +750,11 @@ export class DownloadTracker {
     if (current && (current.state !== 'inProgress' || current.held)) {
       return Promise.resolve(current)
     }
+    // Waiting again on a download that is already stalled waits for new data:
+    // its silence is counted from now, not from the data that never came.
+    const startedStalled =
+      current !== undefined && stalledForMs(current) !== undefined
+    const waitedFrom = Date.now()
     return new Promise((resolve, reject) => {
       let stallTimer: ReturnType<typeof setTimeout> | undefined
       const done = (value: DownloadRecord | null, error?: unknown) => {
@@ -763,7 +769,9 @@ export class DownloadTracker {
         clearTimeout(stallTimer)
         const record = this.records.get(guid)
         if (!record) return
-        const idle = Date.now() - record.progressAt
+        const idle =
+          Date.now() -
+          Math.max(record.progressAt, startedStalled ? waitedFrom : 0)
         stallTimer = setTimeout(
           () => {
             const latest = this.records.get(guid)

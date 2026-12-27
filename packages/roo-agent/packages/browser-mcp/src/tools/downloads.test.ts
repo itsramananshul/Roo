@@ -413,6 +413,45 @@ describe('a download that stops receiving data', () => {
     expect(finished.state).toBe('completed')
   })
 
+  it('waits again for new data when an already stalled download is waited for', async () => {
+    downloadTiming.stallCheckInMs = 120
+    const browser = fakeBrowser()
+    const tracker = new DownloadTracker(browser.domain as never)
+    browser.fire('downloadWillBegin', {
+      guid: 'g-again',
+      url: 'https://files.test/again.bin',
+      suggestedFilename: 'again.bin',
+    })
+    const first = await tracker.waitForFinish('g-again')
+    expect(first.state).toBe('inProgress')
+    const startedAt = Date.now()
+    const second = tracker.waitForFinish('g-again')
+    setTimeout(
+      () =>
+        browser.fire('downloadProgress', {
+          guid: 'g-again',
+          state: 'inProgress',
+          receivedBytes: 5,
+          totalBytes: 10,
+        }),
+      60,
+    )
+    setTimeout(
+      () =>
+        browser.fire('downloadProgress', {
+          guid: 'g-again',
+          state: 'completed',
+          receivedBytes: 10,
+          totalBytes: 10,
+          filePath: '/tmp/again.bin',
+        }),
+      180,
+    )
+    const outcome = await second
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(150)
+    expect(outcome.state).toBe('completed')
+  })
+
   it('downloads wait says the download stalled', async () => {
     downloadTiming.stallCheckInMs = 100
     const browser = fakeBrowser()
