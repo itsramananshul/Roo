@@ -296,6 +296,42 @@ describe('probeAcpAgent — cancellation', () => {
     }
   }, 10_000)
 
+  it('waits for a probe pid file that is not written yet', async () => {
+    const { spawn } = await import('node:child_process')
+    let exit: { code: number | null; signal: string | null } | undefined
+    runChild = (argv) => {
+      const pidFile = argv[3] as string
+      const wrapped = withPidFile(
+        [process.execPath, '--eval', 'setInterval(() => {}, 1000)'],
+        pidFile,
+        process.platform,
+      )
+      const child = spawn(wrapped[0] as string, wrapped.slice(1), {
+        stdio: 'ignore',
+      })
+      const ended = new Promise<void>((resolve) => {
+        child.once('exit', (code, signal) => {
+          exit = { code, signal }
+          resolve()
+        })
+      })
+      // Shut down before the wrapper has had a chance to write its pid.
+      endAllProbeAgents()
+      return ended
+    }
+    nextResult = baseProbeResult()
+    try {
+      await probeAcpAgent({
+        type: 'custom',
+        command: 'my-agent',
+        signal: new AbortController().signal,
+      })
+      expect(exit).toBeDefined()
+    } finally {
+      endAllProbeAgents()
+    }
+  }, 10_000)
+
   it('kills the whole Windows process tree, forcefully', () => {
     expect(windowsTreeKillArgs(4242)).toEqual(['/T', '/F', '/PID', '4242'])
   })

@@ -166,21 +166,32 @@ export async function probeAcpAgent(
  * agent runtimes, so a server stop has to stop their process trees too.
  */
 export function endAllProbeAgents(): void {
+  const pending = new Set(activeProbePidFiles)
   const pids: number[] = []
-  for (const path of activeProbePidFiles) {
-    let pid: number
-    try {
-      pid = Number(readFileSync(path, 'utf8').trim())
-    } catch {
-      continue
+  const deadline = Date.now() + 2_000
+  while (pending.size > 0) {
+    for (const path of pending) {
+      let pid: number
+      try {
+        const text = readFileSync(path, 'utf8').trim()
+        if (!text) continue
+        pid = Number(text)
+      } catch {
+        continue
+      }
+      if (!Number.isSafeInteger(pid)) continue
+      pending.delete(path)
+      if (pid <= 1) continue
+      try {
+        process.kill(pid, 0)
+        pids.push(pid)
+      } catch {
+        // Already gone.
+      }
     }
-    if (!Number.isSafeInteger(pid) || pid <= 1) continue
-    try {
-      process.kill(pid, 0)
-      pids.push(pid)
-    } catch {
-      // Already gone.
-    }
+    if (pending.size === 0 || Date.now() >= deadline) break
+    // The wrapper writes its pid right after spawn; give it a moment.
+    Bun.sleepSync(PID_POLL_MS)
   }
   endAllAgentProcesses(pids)
 }
