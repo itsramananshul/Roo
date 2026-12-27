@@ -14,6 +14,7 @@ import type {
   ToolContext,
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
+import { giveTabs } from '@roo/browser-mcp/tools/own-file'
 import { releaseTabsLive } from '@roo/browser-mcp/tools/tab-guard'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
@@ -355,6 +356,14 @@ export class BrowserMcpModule {
           ...(run && { pageGate: this.pageGate(lease, run) }),
         }
       : context
+    if (lease) {
+      const { activeTab, selectedTabs = [] } = lease.browserContext ?? {}
+      const tabs = activeTab ? [activeTab, ...selectedTabs] : selectedTabs
+      giveTabs(
+        lease.outputFileAccess,
+        tabs.flatMap((tab) => tab.url ?? []),
+      )
+    }
     const done = lease && this.countCall(lease.conversationId)
     try {
       return await dispatchBrowserTool({
