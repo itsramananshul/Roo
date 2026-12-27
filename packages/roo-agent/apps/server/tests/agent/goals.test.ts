@@ -18,8 +18,21 @@ import {
   resumeGoal,
   setGoal,
 } from '../../src/agent/goals'
+import { ChatRequestSchema, GoalRequestSchema } from '../../src/api/types'
 
 describe('conversation goals', () => {
+  it('accepts a goal longer than 4000 characters', () => {
+    const goal = 'x'.repeat(4001)
+    expect(GoalRequestSchema.safeParse({ goal }).success).toBe(true)
+    expect(
+      ChatRequestSchema.safeParse({
+        conversationId: '00000000-0000-4000-8000-000000000001',
+        message: 'go',
+        goal,
+      }).success,
+    ).toBe(true)
+  })
+
   it('becomes active when set and is no longer active once finished', () => {
     const id = 'goal-conversation-1'
     setGoal(id, 'export every invoice as PDF')
