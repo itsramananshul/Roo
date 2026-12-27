@@ -26,6 +26,8 @@ export interface ChallengeHandoff {
   provider: HandoffProvider
   state: SolverState
   since: number
+  /** The user answered; the page is theirs to use while the answer is collected. */
+  answered?: boolean
 }
 
 const registries = new WeakMap<object, Map<number, ChallengeHandoff>>()
@@ -56,6 +58,15 @@ export function beginChallengeHandoff(
   }
   registryFor(session).set(pageId, handoff)
   return handoff
+}
+
+/** The user answered: no one is waiting on the page any more. */
+export function markChallengeHandoffAnswered(
+  session: object,
+  pageId: number,
+): void {
+  const handoff = registryFor(session).get(pageId)
+  if (handoff?.state === 'solving') handoff.answered = true
 }
 
 /** Records how a finished hand-off ended, from a fresh probe of the page. */
@@ -98,7 +109,7 @@ interface HandoffLookupSession {
 
 function refusalFor(session: object, pageId: number): string | null {
   const handoff = challengeHandoffOf(session, pageId)
-  if (handoff?.state !== 'solving') return null
+  if (handoff?.state !== 'solving' || handoff.answered) return null
   const doing =
     handoff.provider === 'takeover'
       ? `working on page ${pageId}`
@@ -191,6 +202,12 @@ function targetPageIds(
       return solvingPageIds(session)
     case 'tabs':
       return args.action === 'close' ? [...new Set([...page, ...ids])] : []
+    case 'web_read':
+      // Dismissing a consent banner clicks on the page; a plain read does not.
+      return args.dismissConsent === false ? [] : page
+    case 'point':
+      // Asking the user to point puts a picker over the page and takes its clicks.
+      return args.action === 'cancel' ? [] : page
     case 'tab_groups': {
       if (args.action === 'list') return []
       const inGroup =
@@ -292,6 +309,7 @@ export function describeSolverState(
     return 'Solver state: unavailable. This run is unattended, so nobody can complete the check: stop and report that the site asks for human verification.'
   }
   if (!handoff) return null
+  if (handoff.state === 'solving' && handoff.answered) return null
   const seconds = Math.max(0, Math.round((now - handoff.since) / 1000))
   switch (handoff.state) {
     case 'solving':

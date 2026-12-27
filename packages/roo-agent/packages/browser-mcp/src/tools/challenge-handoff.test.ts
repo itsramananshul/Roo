@@ -183,6 +183,10 @@ describe('captcha hand-off solver state', () => {
       ['clipboard', { page: 2, action: 'paste' }],
       ['computer', { page: 2, action: 'click', x: 1, y: 1 }],
       ['webmcp', { page: 2, action: 'call', tool: 'save' }],
+      ['web_read', { page: 2 }],
+      ['web_read', { page: 2, dismissConsent: true }],
+      ['point', { page: 2, action: 'ask', prompt: 'this one' }],
+      ['point', { page: 2, action: 'wait' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect(
         handoffBlocksCall(session, tool, args),
@@ -211,6 +215,9 @@ describe('captcha hand-off solver state', () => {
       ['computer', { page: 2, action: 'screenshot' }],
       ['webmcp', { page: 2, action: 'list' }],
       ['crawl', { page: 2, url: 'https://c.example/' }],
+      ['web_read', { page: 2, dismissConsent: false }],
+      ['web_read', { url: 'https://example.com/' }],
+      ['point', { page: 2, action: 'cancel' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect(
         handoffBlocksCall(session, tool, args),

@@ -160,6 +160,24 @@ describe('takeover solver lock', () => {
 
     expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
   })
+  it('unlocks the page as soon as the user answers, before the answer is collected', async () => {
+    const broker = new AskUserBroker()
+    const session = loginSession()
+    const handedBack = await executeTool(
+      takeoverTool(broker, 20),
+      { question: 'Please sign in', kind: 'takeover', page: PAGE },
+      { session },
+    )
+    expect(textOf(handedBack)).toContain('has not answered yet')
+    const question = broker.list('conv-1')[0]
+    if (!question) throw new Error('question was not registered')
+    expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
+
+    expect(broker.answer(question.id, { done: true })).toEqual({ ok: true })
+
+    expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
+  })
+
   it('is released when Stop withdraws a waiting takeover', async () => {
     const broker = new AskUserBroker()
     const session = captchaSession()
