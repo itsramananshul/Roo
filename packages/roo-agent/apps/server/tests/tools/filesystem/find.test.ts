@@ -190,6 +190,26 @@ describe('filesystem_find', () => {
     }
   })
 
+  it('searches inside a linked folder within the workspace', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
+    const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n').sort()).toEqual([
+      'link/a.txt',
+      'real/a.txt',
+    ])
+  })
+
+  it('does not walk a linked folder that leads back up', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(tmpDir, join(tmpDir, 'real', 'loop'))
+    const result = await exec({ pattern: '*' })
+    expect(slashes(result.text).split('\n')).toContain('real/a.txt')
+    expect(slashes(result.text)).not.toContain('loop/loop')
+  })
+
   it('skips symlinks that point outside the workspace', async () => {
     const outsideDir = join(
       tmpdir(),
