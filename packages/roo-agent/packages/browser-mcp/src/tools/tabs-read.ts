@@ -1,5 +1,5 @@
 import { z } from 'zod/v4'
-import { startCallBudget } from './call-budget'
+import { MAX_TIMER_DELAY_MS, startCallBudget } from './call-budget'
 import {
   defineTool,
   racePageHold,
@@ -223,7 +223,10 @@ export const tabs_read = defineTool({
       else ctx.signal?.addEventListener('abort', followParent, { once: true })
       let timer: ReturnType<typeof setTimeout> | undefined
       const outOfTime = new Promise<'outOfTime'>((resolve) => {
-        timer = setTimeout(() => resolve('outOfTime'), remaining)
+        timer = setTimeout(
+          () => resolve('outOfTime'),
+          Math.min(remaining, MAX_TIMER_DELAY_MS),
+        )
       })
       try {
         const outcome = await Promise.race([

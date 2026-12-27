@@ -16,6 +16,8 @@ interface FakeTab {
   broken?: boolean
   /** The tab's main thread never answers. */
   stuck?: boolean
+  /** Each read of the tab takes this long. */
+  delayMs?: number
 }
 
 function fakeBrowser(tabs: Record<number, FakeTab>) {
@@ -30,8 +32,9 @@ function fakeBrowser(tabs: Record<number, FakeTab>) {
       },
     },
     Runtime: {
-      evaluate: ({ expression }: { expression: string }) => {
+      evaluate: async ({ expression }: { expression: string }) => {
         if (tab.stuck) return new Promise(() => {})
+        if (tab.delayMs) await Bun.sleep(tab.delayMs)
         const signals: PageSignals = {
           url: tab.url,
           title: tab.title,
@@ -273,6 +276,32 @@ describe('tabs_read with a tab that cannot answer', () => {
     expect(text).toContain('Readable content.')
     expect(text).toContain('## Page 2: Slow')
     expect(text).toContain('server has not answered')
+  })
+
+  it('reads tabs with a budget above the timer limit', async () => {
+    const browser = fakeBrowser({
+      1: {
+        url: 'https://good.test/',
+        title: 'Good',
+        body: `Readable content. ${'More text. '.repeat(20)}`,
+        delayMs: 20,
+      },
+    })
+    withPageUi(browser.session)
+    const result = await Promise.race([
+      executeTool(
+        tabs_read,
+        { pages: [1] },
+        { session: browser.session, callBudgetMs: Number.MAX_SAFE_INTEGER },
+      ),
+      Bun.sleep(2_000).then(() => 'still waiting' as const),
+    ])
+    expect(result).not.toBe('still waiting')
+    if (result === 'still waiting') return
+    const text = textOf(result)
+    expect(text).toContain('Read 1 of 1 tab.')
+    expect(text).toContain('Readable content.')
+    expect(text).not.toContain('time budget')
   })
 
   it('hands back the tabs it read when the call budget runs out', async () => {
