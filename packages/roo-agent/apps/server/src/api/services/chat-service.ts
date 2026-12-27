@@ -196,6 +196,7 @@ import {
   type AccessModeChangedMetadata,
   browserContextForResume,
   checkpointSteps,
+  type GoalContinuedMetadata,
   type InternalNoteMetadata,
   matchSavedTab,
   planRunRecovery,
@@ -388,6 +389,8 @@ export class ChatService {
   private readonly newRequests = new WeakSet<HydratedChatRequest>()
   /** Turns that go on with a goal: nobody typed their message. */
   private readonly goalTurns = new WeakSet<HydratedChatRequest>()
+  /** Goal-loop turns with a queued user message: tell the agent to go on too. */
+  private readonly goalContinuations = new WeakSet<HydratedChatRequest>()
   /** What an agent that took over from another one was told, for a restart. */
   private readonly handOvers = new WeakMap<HydratedChatRequest, string>()
   /** Chats the user deleted; a late save must not bring them back. */
@@ -1743,6 +1746,7 @@ export class ChatService {
           (next) => {
             current = next
             next.messageId = following.messageId
+            if (following.goalContinue) this.goalContinuations.add(next)
             if (!following.fromUser) this.goalTurns.add(next)
             if (following.metadata) {
               this.internalNotes.set(next, {
@@ -1824,6 +1828,9 @@ export class ChatService {
         RESUME_AFTER_ERROR_MESSAGE,
         await refreshBrowserContext(this.deps.browser, failed.browserContext),
       )
+      if (this.goalContinuations.has(failed)) {
+        this.goalContinuations.add(request)
+      }
       this.internalNotes.set(request, {
         metadata: TURN_CONTINUED_METADATA,
         userText: this.userTextOf(failed),
@@ -2216,6 +2223,7 @@ export class ChatService {
         fromUser: boolean
         messageId?: string
         metadata?: InternalNoteMetadata
+        goalContinue?: true
       }
     | undefined {
     if (abortSignal.aborted) return undefined
@@ -2267,12 +2275,15 @@ export class ChatService {
         return undefined
       }
     }
+    const hasSteers = steers.length > 0
     return {
-      message: [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join(
-        '\n\n',
-      ),
-      fromUser: steers.length > 0,
-      messageId: steers.length > 0 ? first?.id : undefined,
+      message: hasSteers
+        ? steers.join('\n\n')
+        : [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join('\n\n'),
+      fromUser: hasSteers,
+      messageId: hasSteers ? first?.id : undefined,
+      ...(hasSteers && goal && { goalContinue: true as const }),
+      ...(!hasSteers && goal && { metadata: GOAL_CONTINUED_METADATA }),
     }
   }
 
@@ -2950,7 +2961,12 @@ export class ChatService {
         filename: image.name,
       })),
     )
-    const promptUserText = contextPrefix + userContent
+    const promptUserText =
+      contextPrefix +
+      userContent +
+      (this.goalContinuations.has(request)
+        ? `\n\n${GOAL_CONTINUE_MESSAGE}`
+        : '')
     const wrappedUserMessageId = this.newMessageId(request, messagesBeforeTurn)
     // A note the server wrote is marked, so it is shown as a notice, kept
     // out of the conversation preview, and never taken for the user's words.
@@ -3382,8 +3398,11 @@ export class ChatService {
     // ACP agents have no goal tools, so the standing goal travels in the prompt
     // and the agent reports the terminal state in its final text.
     const goal = activeGoal(request.conversationId)
+    const goalContinuation = this.goalContinuations.has(request)
+      ? `${GOAL_CONTINUE_MESSAGE}\n\n`
+      : ''
     const promptText = goal
-      ? `${promptBase}\n\n<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${request.accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''}\n</goal>`
+      ? `${promptBase}\n\n${goalContinuation}<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${request.accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''}\n</goal>`
       : promptBase
     const goneOwners = await this.goneOwners(request.conversationId, agent.id)
     // Stopped while it was prepared: the chat may already hold later messages.
@@ -4761,6 +4780,7 @@ const TURN_CONTINUED_METADATA: TurnContinuedMetadata = { turnContinued: true }
 const ACCESS_MODE_CHANGED_METADATA: AccessModeChangedMetadata = {
   accessModeChanged: true,
 }
+const GOAL_CONTINUED_METADATA: GoalContinuedMetadata = { goalContinued: true }
 
 /** What an interrupted run was asked that the chat's messages do not hold. */
 function missingRunMessages(

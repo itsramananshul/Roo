@@ -1562,8 +1562,8 @@ ${REMOTE_STREAM_SCRIPT}
 
   function messageEl(message, live){
     if (message.role === 'user') {
-      // The server's own note that a run went on in another access mode.
-      if (message.metadata && message.metadata.accessModeChanged) return null;
+      // The server's own note that a run went on in another access mode or goal.
+      if (message.metadata && (message.metadata.accessModeChanged || message.metadata.goalContinued)) return null;
       var text = messageText(message);
       var images = (message.parts || []).filter(isImageFile);
       if (!text && !images.length) return null;

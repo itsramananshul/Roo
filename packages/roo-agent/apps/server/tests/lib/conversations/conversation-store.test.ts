@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { UIMessage } from 'ai'
+import { GOAL_CONTINUE_MESSAGE } from '../../../src/agent/goals'
 import { savedBy } from '../../../src/api/services/conversation-owners'
 import { DbConversationStore } from '../../../src/lib/conversations/conversation-store'
 import { closeDb, getDb, initializeDb } from '../../../src/lib/db'
@@ -220,6 +221,33 @@ describe('DbConversationStore', () => {
 
     const summaries = await store.list()
     expect(summaries[0].lastUserMessage).toBe('book a table')
+  })
+
+  test('lastUserMessage leaves out a goal continuation', async () => {
+    const store = createStore()
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [
+        userMessage('u1', 'use the EU account'),
+        assistantMessage('a1', 'Working on it.'),
+        userMessage('g1', GOAL_CONTINUE_MESSAGE),
+        assistantMessage('a2', 'Done.'),
+      ],
+      targetType: 'browseros',
+    })
+    const list = await store.list()
+    expect(list[0]?.lastUserMessage).toBe('use the EU account')
+
+    await store.save({
+      id: CONVERSATION_ID,
+      messages: [
+        userMessage('u2', `near the beach\n\n${GOAL_CONTINUE_MESSAGE}`),
+        assistantMessage('a3', 'Found one.'),
+      ],
+      targetType: 'browseros',
+    })
+    const updated = await store.list()
+    expect(updated[0]?.lastUserMessage).toBe('near the beach')
   })
 
   test('lastUserMessage reads the request a resume note carries', async () => {

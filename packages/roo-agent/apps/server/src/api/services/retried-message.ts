@@ -37,7 +37,12 @@ export interface TakesOverMetadata {
   takesOver?: string
 }
 
-const NOTE_FLAGS = ['runResumed', 'turnContinued', 'accessModeChanged']
+const NOTE_FLAGS = [
+  'runResumed',
+  'turnContinued',
+  'accessModeChanged',
+  'goalContinued',
+]
 
 /** A user message the server wrote itself (InternalNoteMetadata). */
 export function isServerNote(message: UIMessage): boolean {

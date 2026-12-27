@@ -83,11 +83,17 @@ export interface AccessModeChangedMetadata {
   accessModeChanged: true
 }
 
+/** Message metadata on the note that continues a goal loop by itself. */
+export interface GoalContinuedMetadata {
+  goalContinued: true
+}
+
 /** Metadata of a user message the server wrote, not the user. */
 export type InternalNoteMetadata =
   | RunResumedMetadata
   | TurnContinuedMetadata
   | AccessModeChangedMetadata
+  | GoalContinuedMetadata
 
 /** Message metadata on the note left in a conversation whose run was abandoned. */
 export interface RunAbandonedMetadata {
