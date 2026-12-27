@@ -30,6 +30,9 @@ export interface PageMarks {
   url?: string
   /** The document the marks were drawn on; a reload makes a new one. */
   documentId?: string
+  /** Where the page was scrolled when the marks were drawn. */
+  scrollX?: number
+  scrollY?: number
   capturedAt: number
   marks: PageMark[]
 }
@@ -63,4 +66,26 @@ export function latestMarks(key: string): PageMarks | undefined {
 /** Test seam: forget everything. */
 export function clearMarks(): void {
   store.clear()
+}
+
+/** The page's current scroll offset, when the session can report it. */
+export async function pageScroll(
+  session: BrowserSession,
+  pageId: number,
+): Promise<{ x: number; y: number } | undefined> {
+  try {
+    const { session: pageSession } = await session.pages.getSession(pageId)
+    const { result } = await pageSession.Runtime.evaluate({
+      expression: '({x: window.scrollX || 0, y: window.scrollY || 0})',
+      returnByValue: true,
+      awaitPromise: false,
+    })
+    const value = result?.value as { x?: unknown; y?: unknown } | undefined
+    const x = Number(value?.x)
+    const y = Number(value?.y)
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined
+    return { x, y }
+  } catch {
+    return undefined
+  }
 }

@@ -24,6 +24,7 @@ import {
   type PageMark,
   type PageMarks,
   pageMarksKey,
+  pageScroll,
 } from './marks-store'
 import { pageUiOf } from './page-ui-notes'
 import { type SelectOutcome, selectInControl } from './select-widget'
@@ -396,6 +397,7 @@ interface MarksLookup {
   marks: PageMarks | undefined
   currentUrl?: string
   currentDocumentId?: string
+  currentScroll?: { x: number; y: number }
 }
 
 /** The page's latest marks and the document it shows now, to tell stale ones. */
@@ -406,8 +408,16 @@ async function marksLookup(
   const marks = latestMarks(pageMarksKey(session, page))
   // A dialog freezes the page, and act refuses to run behind it anyway.
   if (!marks || pageUiOf(session)?.pendingDialog(page)) return { marks }
-  const now = await session.observe(page).currentDocument()
-  return { marks, currentUrl: now.url, currentDocumentId: now.documentId }
+  const [now, currentScroll] = await Promise.all([
+    session.observe(page).currentDocument(),
+    pageScroll(session, page),
+  ])
+  return {
+    marks,
+    currentUrl: now.url,
+    currentDocumentId: now.documentId,
+    ...(currentScroll && { currentScroll }),
+  }
 }
 
 /**
@@ -436,6 +446,11 @@ export function resolveMarks(
       'act: the page navigated since the last screenshot_marks, so its marks are stale. Call screenshot_marks again.',
     )
   }
+  if (usesStoredPoint(args) && didScroll(marks, lookup.currentScroll)) {
+    return errorResult(
+      'act: the page scrolled since the last screenshot_marks, so its marks are stale. Call screenshot_marks again.',
+    )
+  }
   const find = (number: number): PageMark | ToolResult =>
     marks.marks.find((mark) => mark.mark === number) ??
     missingMark(number, marks.marks)
@@ -458,6 +473,27 @@ export function resolveMarks(
 /** Whether both are known and not the same. */
 function differ(before: string | undefined, now: string | undefined): boolean {
   return before !== undefined && now !== undefined && before !== now
+}
+
+/** Whether the act would use a mark's stored center point rather than its ref. */
+function usesStoredPoint(args: ActArgs): boolean {
+  if (POINT_KINDS.has(args.kind)) return args.mark !== undefined
+  return (
+    args.kind === 'drag_at' &&
+    (args.mark !== undefined || args.targetMark !== undefined)
+  )
+}
+
+function didScroll(
+  marks: PageMarks,
+  now: { x: number; y: number } | undefined,
+): boolean {
+  if (!now || marks.scrollX === undefined || marks.scrollY === undefined) {
+    return false
+  }
+  return (
+    Math.abs(marks.scrollX - now.x) >= 1 || Math.abs(marks.scrollY - now.y) >= 1
+  )
 }
 
 function missingMark(number: number, marks: PageMark[]): ToolResult {
