@@ -942,15 +942,20 @@ ${REMOTE_STREAM_SCRIPT}
   }
 
   async function loadTargets(){
-    var targets = [];
+    var previous = S.targets || [];
+    var agentTargets = [];
+    var providerTargets = [];
+    var agentsOk = false;
+    var providersOk = false;
     try {
       var agents = await api('/remote/api/agents');
       var list = (agents && agents.agents) || [];
+      agentsOk = true;
       for (var i = 0; i < list.length; i++) {
         var agent = list[i];
         S.names.agents[agent.id] = agent.name;
         if (agent.modelId) S.agentDefaults[agent.id] = agent.modelId;
-        targets.push({
+        agentTargets.push({
           target: { type: agent.type, agentId: agent.id },
           name: agent.name,
           detail: typeLabel(agent.type) === agent.name ? 'Coding agent' : typeLabel(agent.type)
@@ -960,19 +965,23 @@ ${REMOTE_STREAM_SCRIPT}
     try {
       var providers = await api('/remote/api/providers');
       var rows = (providers && providers.providers) || [];
+      providersOk = true;
       for (var j = 0; j < rows.length; j++) {
         var provider = rows[j];
         if (provider.kind !== 'llm') continue;
         S.names.providers[provider.id] = provider.name;
         if (provider.modelId) S.providerModels[provider.id] = provider.modelId;
-        targets.push({
+        providerTargets.push({
           target: { type: 'browseros', providerId: provider.id },
           name: provider.name,
           detail: provider.modelId || 'Roo agent'
         });
       }
     } catch (error) { if (error.status === 401) return; }
-    S.targets = targets;
+    if (!agentsOk && !providersOk) return;
+    if (!agentsOk) agentTargets = previous.filter(function(t){ return t.target.agentId; });
+    if (!providersOk) providerTargets = previous.filter(function(t){ return !t.target.agentId; });
+    S.targets = agentTargets.concat(providerTargets);
     if (S.isNew && !S.target) {
       S.target = defaultTarget();
       S.modelId = S.target && S.target.agentId ? modelPreference(S.target.agentId) : undefined;
@@ -1234,6 +1243,7 @@ ${REMOTE_STREAM_SCRIPT}
   $('sheetDone').onclick = function(){ closeOverlay(); };
 
   function openTargetSheet(section){
+    loadTargets();
     if (S.target && S.target.agentId) loadAgentModels(S.target.agentId);
     renderTargets();
     openOverlay('sheet');
@@ -1935,6 +1945,7 @@ ${REMOTE_STREAM_SCRIPT}
     if (!text) return;
     if (S.running) return steer(text);
     if (!S.current) newChat();
+    if (!S.target && !S.targets.length) await loadTargets();
     if (!S.target) {
       if (S.targets.length) { showErr('Choose who should run this chat first.'); openTargetSheet(); }
       else showErr('No agents or models are connected on the computer yet. Add one in Roo, then try again.');
@@ -2285,10 +2296,10 @@ ${REMOTE_STREAM_SCRIPT}
     // Runs from the start (it no-ops while unpaired) so pairing later in
     // this page load still shows questions without a reload.
     setInterval(loadAsks, 3000);
-    setInterval(function(){ if (token && !document.hidden) loadSessions(); }, 15000);
+    setInterval(function(){ if (token && !document.hidden) { loadSessions(); loadTargets(); } }, 15000);
     setInterval(function(){ if (!document.hidden) { checkCurrentRun(); refreshAccess(); } }, 5000);
     document.addEventListener('visibilitychange', function(){
-      if (!document.hidden && token) { loadAsks(); loadSessions(); checkCurrentRun(); refreshAccess(); }
+      if (!document.hidden && token) { loadAsks(); loadSessions(); loadTargets(); checkCurrentRun(); refreshAccess(); }
     });
     var params = new URLSearchParams(location.search);
     var code = params.get('code');
