@@ -50,6 +50,23 @@ describe('commitLabel', () => {
     '  SEND  ',
     '→ Send ›',
     'Ｓｅｎｄ',
+    'Complete booking',
+    'Complete your purchase',
+    'Complete reservation',
+    'Order',
+    'Order and pay',
+    'Review and pay',
+    'Finish and pay',
+    'Checkout and pay',
+    'Continue to pay',
+    'Place bid',
+    'Request to book',
+    'Remove',
+    'Permanently delete',
+    'Yes, delete it',
+    'Unsubscribe',
+    'shopping_cart Buy now',
+    'Place your order: $1,204.99, Visa ending in 4242, arriving Tuesday',
   ]
   for (const label of commits) {
     it(`commits: ${JSON.stringify(label)}`, () => {
