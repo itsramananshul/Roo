@@ -101,11 +101,42 @@ export async function moveFile(path: string, wanted: string): Promise<string> {
 export async function moveDownload(
   path: string,
   folder: string,
+  name = basename(path),
 ): Promise<string> {
   await mkdir(folder, { recursive: true })
-  const target = await moveFile(path, join(folder, basename(path)))
+  const target = await moveFile(path, join(folder, name))
   await symlink(target, path).catch(() => undefined)
   return target
+}
+
+/** Room under the usual 255-byte filename limit, also for a number suffix. */
+const MAX_DOWNLOAD_NAME_BYTES = 200
+
+/** A server-suggested file name that a filesystem can hold, keeping its extension. */
+export function safeDownloadName(name: string): string {
+  const cleaned = name
+    .normalize('NFC')
+    .replace(/[\\/\0]+/g, '-')
+    .replace(/^[. ]+|[. ]+$/g, '')
+  if (!cleaned) return 'download'
+  if (Buffer.byteLength(cleaned) <= MAX_DOWNLOAD_NAME_BYTES) return cleaned
+  const dot = cleaned.lastIndexOf('.')
+  const extension =
+    dot > 0 && Buffer.byteLength(cleaned.slice(dot)) <= 32
+      ? cleaned.slice(dot)
+      : ''
+  const stem = extension ? cleaned.slice(0, dot) : cleaned
+  let kept = ''
+  let bytes = 0
+  const room = MAX_DOWNLOAD_NAME_BYTES - Buffer.byteLength(extension)
+  for (const character of stem) {
+    const size = Buffer.byteLength(character)
+    if (bytes + size > room) break
+    kept += character
+    bytes += size
+  }
+  kept = kept.replace(/[. ]+$/g, '')
+  return `${kept || 'download'}${extension}`
 }
 
 /** Puts the file at `target` too; false when something is there already. */
