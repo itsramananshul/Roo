@@ -109,14 +109,16 @@ function sameChoice(a: SelectChoice, b: SelectChoice): boolean {
 export function resolveChoice(
   options: readonly SelectChoice[],
   value: string,
+  context: { partial?: boolean } = {},
 ): { index: number } | SelectOutcome {
   const match = matchOption(options, value)
   if (match.kind === 'none') {
-    return refusal(
-      'option_not_found',
-      `act select: no option matches "${value}".`,
-      { options: listLabels(options) },
-    )
+    const message = context.partial
+      ? `act select: no option matches "${value}". This list shows only some of its options; scroll the list or type to narrow it to bring more into view.`
+      : `act select: no option matches "${value}".`
+    return refusal('option_not_found', message, {
+      options: listLabels(options),
+    })
   }
   if (match.kind === 'ambiguous') {
     const counts = new Map<string, number>()
