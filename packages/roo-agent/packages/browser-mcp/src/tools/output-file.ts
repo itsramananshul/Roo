@@ -96,12 +96,51 @@ const MAX_NAME_BYTES = 200
 /** Names Windows keeps for devices; it refuses them with any extension. */
 const WINDOWS_DEVICE = /^(?:con|prn|aux|nul|(?:com|lpt)[0-9¹²³])$/i
 
+/** Endings a name may carry for its type; the tool's own extension replaces them. */
+const TYPED_EXTENSIONS = new Set([
+  'csv',
+  'doc',
+  'docx',
+  'htm',
+  'html',
+  'jpeg',
+  'jpg',
+  'json',
+  'md',
+  'odp',
+  'ods',
+  'odt',
+  'pdf',
+  'png',
+  'ppt',
+  'pptx',
+  'rtf',
+  'tsv',
+  'txt',
+  'webp',
+  'xls',
+  'xlsx',
+  'xml',
+  'zip',
+])
+
+/** Drops the name's extension when it is the file's own or a known document type. */
+function withoutExtension(filename: string, extension: string): string {
+  const match = /\.[a-z0-9]{1,5}$/i.exec(filename)
+  if (!match) return filename
+  const ending = match[0].slice(1).toLowerCase()
+  if (ending === extension.toLowerCase() || TYPED_EXTENSIONS.has(ending)) {
+    return filename.slice(0, match.index)
+  }
+  return filename
+}
+
 /** The file name for a title in any script, without characters a system refuses. */
 function documentName(title: string): string {
   const name = title
     .normalize('NFC')
-    .replace(/[^\p{L}\p{M}\p{N}_-]+/gu, '-')
-    .replace(/^-+|-+$/g, '')
+    .replace(/[^\p{L}\p{M}\p{N}_.-]+/gu, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
   let kept = ''
   let bytes = 0
   for (const character of name) {
@@ -109,8 +148,12 @@ function documentName(title: string): string {
     if (bytes > MAX_NAME_BYTES) break
     kept += character
   }
+  kept = kept.replace(/[-.]+$/g, '')
   if (!kept) return 'document'
-  return WINDOWS_DEVICE.test(kept) ? `${kept}-file` : kept
+  const dot = kept.indexOf('.')
+  const stem = dot === -1 ? kept : kept.slice(0, dot)
+  if (!WINDOWS_DEVICE.test(stem)) return kept
+  return `${stem}-file${kept.slice(stem.length)}`
 }
 
 function uniqueOutputPath(
@@ -166,7 +209,7 @@ export async function writeNamedToolOutputFile(args: {
 }): Promise<string> {
   const outputDir = await getToolOutputDir()
   const extension = sanitizeSegment(args.extension) || 'bin'
-  const base = documentName(args.filename.replace(/\.[a-z0-9]{1,5}$/i, ''))
+  const base = documentName(withoutExtension(args.filename, extension))
   for (let attempt = 1; ; attempt++) {
     // Nothing clears this folder, so a name used every day runs out of
     // numbers one day; the document is still saved then.
