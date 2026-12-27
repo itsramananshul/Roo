@@ -6,6 +6,7 @@ import type {
   MemoryNote,
   SiteKnowledge,
 } from '../lib/memory/memory-store'
+import { sanitizeForPrompt } from './sanitize-for-prompt'
 
 /**
  * The memory a turn was given. Left undefined when memory is off, when the
@@ -188,23 +189,6 @@ function formatSiteKnowledge(site?: MemoryPromptContext['site']): string {
     text = `${text.slice(0, MAX_SITE_KNOWLEDGE_CHARS).trimEnd()}\n… (truncated; call site_notes for the full text)`
   }
   return `<site_knowledge domain="${domain}">\n${text}\n</site_knowledge>\n\n`
-}
-
-const PROMPT_TAGS =
-  /<\/?(?:selected_text|USER_QUERY|page_context|memory|site_knowledge|AGENT_PROMPT|soul|security|workspace)[^>]*>/gi
-
-/**
- * Strip XML-like tags that match our prompt delimiters to prevent injection.
- * Repeated until nothing changes: removing one tag can join the text around
- * it into another.
- */
-function sanitizeForPrompt(s: string): string {
-  let text = s
-  for (;;) {
-    const stripped = text.replace(PROMPT_TAGS, '')
-    if (stripped === text) return text
-    text = stripped
-  }
 }
 
 export function formatUserMessage(
