@@ -141,12 +141,16 @@ export const grep = defineTool({
 
     haystack = haystack.replace(/[\u00A0\u202F]/g, ' ')
     const limit = clampLimit(args.limit)
+    const lines = haystack.split('\n')
+    const alternate =
+      args.over === 'ax' ? lines.map(unescapeSnapshotLine) : undefined
     const {
       matches,
       complete,
       total: matchedTotal,
-    } = await searchPageLines(regex, haystack.split('\n'), limit, {
+    } = await searchPageLines(regex, lines, limit, {
       signal: ctx.signal,
+      ...(alternate && { alternate }),
     })
     const incomplete = complete ? {} : { incomplete: true }
     const total = complete ? matchedTotal : undefined
@@ -261,6 +265,18 @@ export const grep = defineTool({
     )
   },
 })
+
+/** Snapshot names and values are JSON-quoted; search their unescaped text too. */
+function unescapeSnapshotLine(line: string): string {
+  return line.replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => {
+    try {
+      const value = JSON.parse(quoted)
+      return typeof value === 'string' ? value : quoted
+    } catch {
+      return quoted
+    }
+  })
+}
 
 function clampLimit(limit: number | undefined): number {
   if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT
