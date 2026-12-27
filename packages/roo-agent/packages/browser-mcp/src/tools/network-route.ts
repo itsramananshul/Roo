@@ -234,6 +234,16 @@ async function syncInterception(
   state.fetchEnabled = true
 }
 
+/** Removes every route on a page, for when its tab goes back to the user. */
+export async function clearRoutes(monitor: PageMonitor): Promise<number> {
+  const state = routeState(monitor)
+  const count = state.routes.length
+  if (count === 0) return 0
+  state.routes = []
+  await syncInterception(monitor, state)
+  return count
+}
+
 async function handlePaused(
   monitor: PageMonitor,
   state: RouteState,
