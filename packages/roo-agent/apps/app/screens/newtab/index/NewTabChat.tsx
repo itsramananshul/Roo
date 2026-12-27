@@ -4,6 +4,7 @@ import { useSearchParams } from 'react-router'
 import { LostTargetNotice } from '@/components/chat/LostTargetNotice'
 import { NoProviderNotice } from '@/components/chat/NoProviderNotice'
 import { createAITabAction, createRooAction } from '@/lib/chat-actions/types'
+import { parseGoalCommand } from '@/modules/chat/goal-command'
 import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
 import { isAccessModeChangedMessage } from '@/modules/chat/run-resume'
 import { useChatActions } from '@/modules/chat-actions/chat-actions.hooks'
@@ -61,6 +62,7 @@ export const NewTabChat: FC = () => {
     hasAnyTarget,
     isSettled,
     sendBlocked,
+    setConversationGoal,
   } = useChatActions()
 
   useEffect(() => {
@@ -88,31 +90,49 @@ export const NewTabChat: FC = () => {
     const tabName = searchParams.get('tabName')
     const tabDescription = searchParams.get('tabDescription')
 
-    if (tabIdsParam) {
-      const tabIds = tabIdsParam.split(',').map(Number).filter(Boolean)
-      chrome.tabs.query({}).then((allTabs) => {
-        const matchedTabs = allTabs.filter(
-          (t) => t.id !== undefined && tabIds.includes(t.id),
-        )
-        if (matchedTabs.length > 0) {
-          const action =
-            actionType === 'ai-tab' && tabName
-              ? createAITabAction({
-                  name: tabName,
-                  description: tabDescription ?? '',
-                  tabs: matchedTabs,
-                })
-              : createRooAction({
-                  message: query,
-                  tabs: matchedTabs,
-                })
-          sendMessage({ text: query, action, files: pending?.files })
-        } else {
-          sendMessage({ text: query, files: pending?.files })
-        }
-      })
+    const goalCommand = parseGoalCommand(query)
+    if (goalCommand?.kind === 'status') return
+    if (goalCommand?.kind === 'clear') {
+      void setConversationGoal(null)
+      return
+    }
+    const goal = goalCommand?.kind === 'set' ? goalCommand.goal : undefined
+    const sendText = goal ?? query
+    const send = () => {
+      if (tabIdsParam) {
+        const tabIds = tabIdsParam.split(',').map(Number).filter(Boolean)
+        chrome.tabs.query({}).then((allTabs) => {
+          const matchedTabs = allTabs.filter(
+            (t) => t.id !== undefined && tabIds.includes(t.id),
+          )
+          if (matchedTabs.length > 0) {
+            const action =
+              actionType === 'ai-tab' && tabName
+                ? createAITabAction({
+                    name: tabName,
+                    description: tabDescription ?? '',
+                    tabs: matchedTabs,
+                  })
+                : createRooAction({
+                    message: sendText,
+                    tabs: matchedTabs,
+                  })
+            sendMessage({ text: sendText, action, files: pending?.files })
+          } else {
+            sendMessage({ text: sendText, files: pending?.files })
+          }
+        })
+      } else {
+        sendMessage({ text: sendText, files: pending?.files })
+      }
+    }
+    if (goal) {
+      void (async () => {
+        await setConversationGoal(goal)
+        send()
+      })()
     } else {
-      sendMessage({ text: query, files: pending?.files })
+      send()
     }
   }, [])
 
