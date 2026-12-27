@@ -928,6 +928,55 @@ describe('fill_from_document tool', () => {
     expect(skippedText).toContain('Delivery city')
   })
 
+  it('waits for a state list that loads after its country is chosen', async () => {
+    for (const delay of [50, 300]) {
+      const form = `<form>
+        <label>Country <select name="country">
+          <option value="">Select</option><option value="US">United States</option>
+        </select></label>
+        <label>State <select name="state">
+          <option value="">Select country first</option>
+        </select></label>
+      </form>`
+      const browser = createFakeBrowser(
+        { 'https://forms.test/state': form },
+        {
+          'https://forms.test/state': (page: { document: Document }) => {
+            const country = page.document.querySelector(
+              'select[name="country"]',
+            ) as HTMLSelectElement
+            const state = page.document.querySelector(
+              'select[name="state"]',
+            ) as HTMLSelectElement
+            country.addEventListener('change', () => {
+              if (country.value !== 'US') return
+              setTimeout(() => {
+                state.innerHTML =
+                  '<option value="">Select state</option><option value="CA">California</option>'
+              }, delay)
+            })
+          },
+        },
+      )
+      const page = browser.open('https://forms.test/state')
+      const result = await executeTool(
+        fill_from_document,
+        {
+          page,
+          data: { country: 'United States', state: 'California' },
+          dryRun: false,
+        },
+        { session: browser.session },
+      )
+      expect(result.isError).toBeFalsy()
+      const state = browser.pages
+        .get(page)
+        ?.document.querySelector('select[name="state"]') as HTMLSelectElement
+      const chosen = Array.from(state.options).find((option) => option.selected)
+      expect(chosen?.value).toBe('CA')
+    }
+  })
+
   it('never fills in a formula that has no result yet', async () => {
     const browser = createFakeBrowser(
       {
