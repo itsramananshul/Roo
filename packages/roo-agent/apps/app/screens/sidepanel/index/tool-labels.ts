@@ -159,6 +159,34 @@ function describeAct(input: Record<string, unknown>): ToolLabel {
   }
 }
 
+function describeTabs(args: Record<string, unknown>): ToolLabel {
+  if (args.action === 'new') {
+    const host = hostOf(args.url)
+    return {
+      icon: 'tabs',
+      verb: 'Opened a new tab',
+      ...(host ? { detail: `on ${host}` } : {}),
+    }
+  }
+  if (args.action === 'show' || args.action === 'focus') {
+    return { icon: 'tabs', verb: 'Showed you a tab' }
+  }
+  if (args.action === 'close') {
+    const count = Array.isArray(args.pages) ? args.pages.length : 0
+    return {
+      icon: 'tabs',
+      verb: count > 1 ? `Closed ${count} tabs` : 'Closed a tab',
+    }
+  }
+  if (args.action === 'release') {
+    return { icon: 'tabs', verb: 'Gave back a tab' }
+  }
+  if (args.action === 'handoff') {
+    return { icon: 'tabs', verb: 'Handed over a tab' }
+  }
+  return { icon: 'tabs', verb: 'Checked your tabs' }
+}
+
 export function describeTool(
   name: string,
   input: Record<string, unknown> | undefined,
@@ -207,6 +235,7 @@ export function describeTool(
         detail: quoted(args.query),
       }
     case 'tabs':
+      return describeTabs(args)
     case 'tabs_read':
       return { icon: 'tabs', verb: 'Checked your tabs' }
     case 'extract':
@@ -260,6 +289,10 @@ export function workingHost(
 
 const PRESENT: Record<string, string> = {
   Opened: 'Opening',
+  Showed: 'Showing',
+  Closed: 'Closing',
+  Gave: 'Giving',
+  Handed: 'Handing',
   Went: 'Going',
   Reloaded: 'Reloading',
   Clicked: 'Clicking',
