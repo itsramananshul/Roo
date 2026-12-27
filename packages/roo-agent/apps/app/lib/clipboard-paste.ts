@@ -64,6 +64,8 @@ export interface ClipboardPasteOptions {
 export interface ClipboardPasteResult {
   /** True only when the browser must not insert the clipboard text. */
   preventDefault: boolean
+  /** True while pictures are still being loaded or attached (see done). */
+  pending: boolean
   /** Resolves once every selected picture has been loaded and attached. */
   done: Promise<void>
 }
@@ -170,13 +172,28 @@ function isBlockedIpv6(host: string): boolean {
   const groups = expandIpv6(host)
   if (!groups) return true
   const [first] = groups as [number, ...number[]]
-  const zeroPrefix = groups.slice(0, 5).every((value) => value === 0)
-  if (zeroPrefix && groups[5] === 0xffff) {
-    const a = (groups[6] as number) >> 8
-    const b = (groups[6] as number) & 0xff
-    return isBlockedIpv4(a, b)
+  const embeddedPrivateIpv4 = () =>
+    isBlockedIpv4((groups[6] as number) >> 8, (groups[6] as number) & 0xff)
+  if (
+    groups.slice(0, 5).every((value) => value === 0) &&
+    groups[5] === 0xffff
+  ) {
+    return embeddedPrivateIpv4()
+  }
+  if (
+    groups.slice(0, 4).every((value) => value === 0) &&
+    groups[4] === 0xffff &&
+    groups[5] === 0
+  ) {
+    return embeddedPrivateIpv4()
   }
   if (groups.slice(0, 6).every((value) => value === 0)) return true
+  if (first === 0x64 && groups[1] === 0xff9b) {
+    if (groups[2] === 0x1) return true
+    if (groups.slice(2, 6).every((value) => value === 0)) {
+      return embeddedPrivateIpv4()
+    }
+  }
   if ((first & 0xfe00) === 0xfc00) return true
   if ((first & 0xffc0) === 0xfe80) return true
   if ((first & 0xff00) === 0xff00) return true
@@ -674,6 +691,68 @@ async function isTinyLoadedPicture(file: File): Promise<boolean> {
   }
 }
 
+function attachLoadedInOrder(
+  entries: Array<{ src: string }>,
+  deferredErrors: string[],
+  context: {
+    canAttach: boolean
+    loader: PictureLoader
+    options: ClipboardPasteOptions
+    pending: Promise<unknown>[]
+    notifyDisabled: () => void
+  },
+): void {
+  const { canAttach, loader, options, pending, notifyDisabled } = context
+  if (!canAttach) {
+    notifyDisabled()
+    pending.push(Promise.resolve())
+    return
+  }
+  const slots = Math.max(
+    0,
+    MAX_ATTACHMENTS_PER_MESSAGE - (options.existingAttachmentCount ?? 0),
+  )
+  const chosen = entries.slice(0, slots)
+  if (entries.length > slots) {
+    options.onError?.(
+      slots === 0
+        ? `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments per message.`
+        : `Only the first ${slots} of ${entries.length} files were attached (max ${MAX_ATTACHMENTS_PER_MESSAGE}).`,
+    )
+  }
+  if (chosen.length === 0) {
+    for (const error of deferredErrors) options.onError?.(error)
+    pending.push(Promise.resolve())
+    return
+  }
+  pending.push(
+    (async () => {
+      const errors = [...deferredErrors]
+      // One at a time, in page order: a selection of large pictures must not
+      // buffer all of them in memory before the size cap can refuse them.
+      for (const entry of chosen) {
+        let file: File | null = null
+        try {
+          const loaded = await loader(entry.src)
+          if (!(await isTinyLoadedPicture(loaded))) file = loaded
+        } catch (error) {
+          errors.push(
+            error instanceof Error
+              ? error.message
+              : 'The picture could not be loaded.',
+          )
+        }
+        if (!file) continue
+        try {
+          await options.attach([file])
+        } catch {}
+      }
+      // Reported last, so a successful attach cannot clear them.
+      for (const error of errors) options.onError?.(error)
+    })(),
+  )
+}
+
 export function handleClipboardPaste(
   clipboard: ClipboardLike | null | undefined,
   options: ClipboardPasteOptions,
@@ -715,84 +794,57 @@ export function handleClipboardPaste(
     }
   }
 
-  const attachLoadedInOrder = (entries: Array<{ src: string }>) => {
-    if (!canAttach) {
-      notifyDisabled()
-      return pending.push(Promise.resolve())
-    }
-    const slots = Math.max(
-      0,
-      MAX_ATTACHMENTS_PER_MESSAGE - (options.existingAttachmentCount ?? 0),
-    )
-    const chosen = entries.slice(0, slots)
-    if (entries.length > slots) {
-      options.onError?.(
-        slots === 0
-          ? `At most ${MAX_ATTACHMENTS_PER_MESSAGE} attachments per message.`
-          : `Only the first ${slots} of ${entries.length} files were attached (max ${MAX_ATTACHMENTS_PER_MESSAGE}).`,
-      )
-    }
-    if (chosen.length === 0) return pending.push(Promise.resolve())
-    const loads = chosen.map(async (entry) => {
-      try {
-        const file = await loader(entry.src)
-        if (await isTinyLoadedPicture(file)) return { file: null }
-        return { file }
-      } catch (error) {
-        return {
-          file: null,
-          error:
-            error instanceof Error
-              ? error.message
-              : 'The picture could not be loaded.',
-        }
-      }
+  const loadPictures = (
+    entries: Array<{ src: string }>,
+    deferredErrors: string[] = [],
+  ) =>
+    attachLoadedInOrder(entries, deferredErrors, {
+      canAttach,
+      loader,
+      options,
+      pending,
+      notifyDisabled,
     })
-    pending.push(
-      (async () => {
-        for (const load of loads) {
-          const outcome = await load
-          if (outcome.error) options.onError?.(outcome.error)
-          if (!outcome.file) continue
-          await options.attach([outcome.file])
-        }
-      })(),
-    )
-  }
+
+  const result = (preventDefault: boolean): ClipboardPasteResult => ({
+    preventDefault,
+    pending: pending.length > 0,
+    done: Promise.all(pending).then(() => {}),
+  })
 
   if (!hasText) {
     if (files.length > 0) {
       const prevent = canAttach || Boolean(options.onAttachDisabled)
       attachAll(files)
-      return {
-        preventDefault: prevent,
-        done: Promise.all(pending).then(() => {}),
-      }
+      return result(prevent)
     }
     const classified = htmlPictures.map((picture) => ({
       picture,
       source: classifyPictureSource(picture.src),
     }))
-    const loadable = classified.filter(
-      (entry) => entry.source.kind === 'remote' || entry.source.kind === 'data',
-    )
+    const loadable: typeof classified = []
+    const blockedErrors: string[] = []
     for (const entry of classified) {
       if (entry.source.kind === 'blocked')
-        options.onError?.(entry.source.reason)
+        blockedErrors.push(entry.source.reason)
+      else if (entry.source.kind === 'remote' || entry.source.kind === 'data') {
+        loadable.push(entry)
+      }
     }
     if (loadable.length > 0) {
       const prevent = canAttach || Boolean(options.onAttachDisabled)
-      attachLoadedInOrder(loadable.map((entry) => ({ src: entry.picture.src })))
-      return {
-        preventDefault: prevent,
-        done: Promise.all(pending).then(() => {}),
-      }
+      loadPictures(
+        loadable.map((entry) => ({ src: entry.picture.src })),
+        blockedErrors,
+      )
+      return result(prevent)
     }
-    return { preventDefault: false, done: Promise.resolve() }
+    for (const error of blockedErrors) options.onError?.(error)
+    return result(false)
   }
 
   if (htmlPictures.length === 0) {
-    return { preventDefault: false, done: Promise.resolve() }
+    return result(false)
   }
 
   const classified = htmlPictures.map((picture) => ({
@@ -812,7 +864,7 @@ export function handleClipboardPaste(
     onlyPicturesInHtml
   ) {
     attachAll(pictureFiles)
-    return { preventDefault: false, done: Promise.all(pending).then(() => {}) }
+    return result(false)
   }
 
   if (!canAttach) {
@@ -823,22 +875,21 @@ export function handleClipboardPaste(
         entry.source.kind === 'blocked',
     )
     if (hasLoadable) notifyDisabled()
-    return { preventDefault: false, done: Promise.resolve() }
+    return result(false)
   }
 
   const loadable: Array<{ src: string }> = []
+  const blockedErrors: string[] = []
   for (const entry of classified) {
     if (entry.source.kind === 'blocked') {
-      options.onError?.(entry.source.reason)
+      blockedErrors.push(entry.source.reason)
       continue
     }
     if (entry.source.kind === 'remote' || entry.source.kind === 'data') {
       loadable.push({ src: entry.picture.src })
     }
   }
-  if (loadable.length > 0) attachLoadedInOrder(loadable)
-  return {
-    preventDefault: false,
-    done: Promise.all(pending).then(() => {}),
-  }
+  if (loadable.length > 0) loadPictures(loadable, blockedErrors)
+  else for (const error of blockedErrors) options.onError?.(error)
+  return result(false)
 }

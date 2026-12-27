@@ -121,6 +121,7 @@ describe('pictures in the clipboard', () => {
       onError: (message) => errors.push(message),
     })
     expect(result.preventDefault).toBe(false)
+    expect(result.pending).toBe(false)
     await result.done
     expect(attached).toEqual([])
     expect(errors).toEqual([])
@@ -196,50 +197,138 @@ describe('pictures in the clipboard', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('keeps the text at the caret and loads two web pictures in order', async () => {
+  it('keeps the text at the caret and loads two web pictures one at a time in order', async () => {
     const attached: File[][] = []
     const errors: string[] = []
-    const pending: Array<() => void> = []
-    const { fetchImpl, calls } = fakeFetch(
-      () =>
-        new Promise<Response>((resolve) => {
-          pending.push(() =>
-            resolve(
-              new Response(pngBytes(), {
-                headers: { 'content-type': 'image/png' },
-              }),
-            ),
-          )
-        }),
-    )
+    const loaded: string[] = []
+    let active = 0
+    let mostAtOnce = 0
     const result = handleClipboardPaste(
       clipboard({
         text: 'Compare these',
         html: '<p>Compare these</p><img src="https://example.com/first.png"><img src="https://example.com/second.png">',
       }),
       {
-        loadPicture: createPictureLoader({
-          fetchImpl,
-          serverUrl: async () => SERVER,
-        }),
+        loadPicture: async (src) => {
+          loaded.push(src)
+          active += 1
+          mostAtOnce = Math.max(mostAtOnce, active)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+          active -= 1
+          return new File(
+            ['png'],
+            new URL(src).pathname.split('/').pop() ?? '',
+            {
+              type: 'image/png',
+            },
+          )
+        },
         attach: (files) => attached.push(files),
         onError: (message) => errors.push(message),
       },
     )
     expect(result.preventDefault).toBe(false)
-    while (calls.length < 2)
-      await new Promise((resolve) => setTimeout(resolve, 0))
-    // The second picture answers first; the attachments still keep page order.
-    pending[1]?.()
-    await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(attached).toEqual([])
-    pending[0]?.()
+    expect(result.pending).toBe(true)
     await result.done
+    expect(mostAtOnce).toBe(1)
+    expect(loaded).toEqual([
+      'https://example.com/first.png',
+      'https://example.com/second.png',
+    ])
     expect(attached.flat().map((file) => file.name)).toEqual([
       'first.png',
       'second.png',
     ])
     expect(errors).toEqual([])
+  })
+
+  it('keeps reporting a blocked picture after attaching a good one', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="http://127.0.0.1/a.png"><img src="https://example.com/good.png">',
+      }),
+      {
+        loadPicture: async (src) =>
+          new File(['png'], new URL(src).pathname.split('/').pop() ?? '', {
+            type: 'image/png',
+          }),
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['good.png'])
+    expect(errors).toEqual([
+      'Pictures on this computer or your home network are not loaded.',
+    ])
+  })
+
+  it('keeps attaching the remaining pictures when one attach fails', async () => {
+    const attached: File[][] = []
+    let attempts = 0
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/one.png"><img src="https://example.com/two.png">',
+      }),
+      {
+        loadPicture: async (src) =>
+          new File(['png'], new URL(src).pathname.split('/').pop() ?? '', {
+            type: 'image/png',
+          }),
+        attach: (files) => {
+          attempts += 1
+          if (attempts === 1) return Promise.reject(new Error('busy'))
+          attached.push(files)
+        },
+      },
+    )
+    await result.done
+    expect(attempts).toBe(2)
+    expect(attached.flat().map((file) => file.name)).toEqual(['two.png'])
+  })
+
+  it('says when a picture is still pending and waits for attaching it', async () => {
+    let releaseAttach: () => void = () => {}
+    const attached: File[][] = []
+    const { loadPicture } = loaderFor(() =>
+      Promise.resolve(
+        new Response(pngBytes(), {
+          headers: { 'content-type': 'image/png' },
+        }),
+      ),
+    )
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'Look',
+        html: '<p>Look</p><img src="https://example.com/remote.png">',
+      }),
+      {
+        loadPicture,
+        attach: (files) => {
+          attached.push(files)
+          return new Promise<void>((resolve) => {
+            releaseAttach = resolve
+          })
+        },
+      },
+    )
+    expect(result.pending).toBe(true)
+    expect(attached).toEqual([])
+    while (attached.length === 0)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    let finished = false
+    void result.done.then(() => {
+      finished = true
+    })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(finished).toBe(false)
+    releaseAttach()
+    await result.done
+    expect(finished).toBe(true)
   })
 
   it('reads a data picture without loading anything from the network', async () => {
@@ -391,9 +480,19 @@ describe('pictures that cannot be loaded', () => {
       'http://172.31.255.255/a.png',
       'http://169.254.1.1/a.png',
       'http://[::1]/a.png',
+      'http://[::ffff:127.0.0.1]/a.png',
+      'http://[::ffff:7f00:1]/a.png',
+      'http://[::ffff:0:7f00:1]/a.png',
+      'http://[::7f00:1]/a.png',
+      'http://[64:ff9b::7f00:1]/a.png',
+      'http://[64:ff9b:1::7f00:1]/a.png',
       'http://[fc00::1]/a.png',
       'http://[fd12:3456::1]/a.png',
       'http://[fe80::1]/a.png',
+      'http://2130706433/a.png',
+      'http://0x7f000001/a.png',
+      'http://0177.0.0.1/a.png',
+      'http://127.1/a.png',
       'http://printer.local/a.png',
       'file:///C:/Users/me/a.png',
     ]

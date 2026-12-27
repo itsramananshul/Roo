@@ -578,9 +578,7 @@ export const ConversationInput: FC<ConversationInputProps> = ({
     const result = handleClipboardPaste(event.clipboardData, {
       canAttach: attachmentsEnabled,
       existingAttachmentCount: attachments.length,
-      attach: (files) => {
-        void stageFiles(files)
-      },
+      attach: (files) => stageFiles(files),
       onError: (message) => {
         setAttachmentError((previous) =>
           previous ? `${previous} \u2022 ${message}` : message,
@@ -591,6 +589,14 @@ export const ConversationInput: FC<ConversationInputProps> = ({
       },
     })
     if (result.preventDefault) event.preventDefault()
+    if (result.pending) {
+      stagingCountRef.current += 1
+      setIsStaging(true)
+      void result.done.finally(() => {
+        stagingCountRef.current -= 1
+        if (stagingCountRef.current === 0) setIsStaging(false)
+      })
+    }
   }
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {

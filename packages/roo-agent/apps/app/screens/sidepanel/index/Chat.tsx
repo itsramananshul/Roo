@@ -109,7 +109,15 @@ export const Chat = () => {
   }
   stagerRef.current ??= createStager()
 
+  const conversationIdRef = useRef(conversationId)
+  conversationIdRef.current = conversationId
+
   const addFiles = async (files: File[]) => {
+    const targetConversation = conversationId
+    if (conversationIdRef.current !== targetConversation) {
+      toast.error('The picture was not attached because the chat changed.')
+      return
+    }
     const stager = stagerRef.current ?? createStager()
     const { errors } = await stager.add(files)
     for (const error of errors) toast.error(error.message)

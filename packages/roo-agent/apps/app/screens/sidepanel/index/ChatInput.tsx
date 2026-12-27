@@ -58,7 +58,7 @@ interface ChatInputProps {
   onToggleTab: (tab: chrome.tabs.Tab) => void
   onTabMentionOpenChange?: (isOpen: boolean) => void
   attachments?: PendingAttachment[]
-  onAddFiles?: (files: File[]) => void
+  onAddFiles?: (files: File[]) => unknown
   onRemoveAttachment?: (id: string) => void
   /** Existing attachment error display (toast in the side panel). */
   onAttachmentError?: (message: string) => void
@@ -101,6 +101,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const fileInputRef = useRef<HTMLInputElement>(null)
     const [isDragging, setIsDragging] = useState(false)
+    const [pastingCount, setPastingCount] = useState(0)
+    const pasteCountRef = useRef(0)
     const [mentionState, setMentionState] = useState<MentionState>({
       isOpen: false,
       filterText: '',
@@ -191,10 +193,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     )
 
     const isBusy = status !== 'ready' && status !== 'error'
+    const isPastingPictures = pastingCount > 0
     // While a turn is running the composer stays live: text is sent to the run
     // as a steering instruction, not held back until the user stops it.
-    const canSteer = isBusy && input.trim().length > 0
-    const isSubmitDisabled = sendDisabled || (isBusy && !canSteer)
+    const canSteer = isBusy && input.trim().length > 0 && !isPastingPictures
+    const isSubmitDisabled =
+      sendDisabled || isPastingPictures || (isBusy && !canSteer)
 
     const handleSubmit = (e: FormEvent) => {
       if (mentionStateRef.current.isOpen) closeMention()
@@ -317,14 +321,15 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }, [mentionState.isOpen, closeMention])
 
-    const canAttach = !isBusy && !sendDisabled && Boolean(onAddFiles)
+    const canAttach =
+      !isBusy && !sendDisabled && !isPastingPictures && Boolean(onAddFiles)
 
     // Size, type and count limits are enforced by the owner's staging step,
     // which can tell the user why a file was refused.
     const addFiles = (files: FileList | File[] | null) => {
       if (!files || !onAddFiles) return
       const list = Array.from(files)
-      if (list.length > 0) onAddFiles(list)
+      if (list.length > 0) return onAddFiles(list)
     }
 
     const renderSendButton = () => {
@@ -477,6 +482,14 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                   onError: onAttachmentError,
                 })
                 if (result.preventDefault) event.preventDefault()
+                if (result.pending) {
+                  pasteCountRef.current += 1
+                  setPastingCount(pasteCountRef.current)
+                  void result.done.finally(() => {
+                    pasteCountRef.current -= 1
+                    setPastingCount(pasteCountRef.current)
+                  })
+                }
               }}
               placeholder="Ask Roo anything…"
               rows={1}

@@ -225,6 +225,9 @@ describe('GET /files/picture', () => {
       'http://10.0.0.1/cat.png',
       'http://192.168.1.1/cat.png',
       'http://[::1]/cat.png',
+      'http://[::ffff:127.0.0.1]/cat.png',
+      'http://[::ffff:7f00:1]/cat.png',
+      'http://2130706433/cat.png',
       'http://printer.local/cat.png',
     ]) {
       const response = await app.request(
