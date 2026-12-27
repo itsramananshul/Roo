@@ -137,3 +137,27 @@ export function planWatchNotifications(input: {
     },
   }
 }
+
+/**
+ * Keeps the previous state of watches whose notification another profile is
+ * showing, so their changes stay unhandled here until the claim settles while
+ * the granted watches advance.
+ */
+export function keepWaitingWatches(
+  previous: WatchPollState,
+  next: WatchPollState,
+  watchIds: ReadonlySet<string>,
+): WatchPollState {
+  if (watchIds.size === 0) return next
+  const handled = { ...next.handled }
+  const lastNotifiedAt = { ...next.lastNotifiedAt }
+  for (const watchId of watchIds) {
+    const row = previous.handled?.[watchId]
+    if (row === undefined) delete handled[watchId]
+    else handled[watchId] = row
+    const at = previous.lastNotifiedAt[watchId]
+    if (at === undefined) delete lastNotifiedAt[watchId]
+    else lastNotifiedAt[watchId] = at
+  }
+  return { ...next, handled, lastNotifiedAt }
+}

@@ -2,6 +2,7 @@ import { storage } from '@wxt-dev/storage'
 import { logError } from '@/lib/log-error'
 import {
   INITIAL_WATCH_POLL_STATE,
+  keepWaitingWatches,
   planWatchNotifications,
   type WatchPollState,
   watchChangesQuery,
@@ -95,7 +96,11 @@ async function pollChanges(): Promise<void> {
     const granted = changes.filter(
       ({ checkId }) => statusOf(checkId) === 'granted',
     )
-    const waiting = changes.some(({ checkId }) => statusOf(checkId) === 'wait')
+    const waitingWatches = new Set(
+      changes
+        .filter(({ checkId }) => statusOf(checkId) === 'wait')
+        .map(({ watchId }) => watchId),
+    )
     if (granted.length === 1) {
       const change = granted[0]
       if (change) {
@@ -113,12 +118,18 @@ async function pollChanges(): Promise<void> {
       })
     }
     if (granted.length > 0) {
-      await acknowledgeWatchNotifications(
-        workerId,
-        granted.map(({ watchId, checkId }) => ({ watchId, checkId })),
-      )
+      try {
+        await acknowledgeWatchNotifications(
+          workerId,
+          granted.map(({ watchId, checkId }) => ({ watchId, checkId })),
+        )
+      } catch (error) {
+        if (!(error instanceof TypeError)) logError(error)
+      }
     }
-    if (!waiting) await pollStateStorage.setValue(next)
+    await pollStateStorage.setValue(
+      keepWaitingWatches(state, next, waitingWatches),
+    )
   } catch (error) {
     // The server is often not up yet right after browser start; the next
     // minute's poll asks for the same changes again.
