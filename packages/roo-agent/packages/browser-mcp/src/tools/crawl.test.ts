@@ -286,6 +286,12 @@ describe('crawl planning helpers', () => {
     expect(allows('*/print$', '/a/print')).toBe(false)
   })
 
+  it('matches robots.txt rules whose path has accents', () => {
+    const policy = parseRobots('User-agent: *\nDisallow: /privé/')
+    expect(robotsAllows(policy, 'https://x.test/privé/a')).toBe(false)
+    expect(robotsAllows(policy, 'https://x.test/public/a')).toBe(true)
+  })
+
   it('parses sitemaps and sitemap indexes', () => {
     expect(
       parseSitemap(
@@ -1276,6 +1282,42 @@ describe('crawl tool', () => {
     )
     expect((all.structuredContent as Structured).items).toBe(4)
     expect(ignoring.visits).not.toContain('https://blocked.test/robots.txt')
+  })
+
+  it("obeys each off-origin site's robots.txt when sameOrigin is false", async () => {
+    const site: FakeSite = {
+      'https://a1.test/robots.txt': {
+        body: 'User-agent: *\nAllow: /\n',
+        contentType: 'text/plain',
+      },
+      'https://a1.test/list': `<html><body><article class="product"><a href="https://b1.test/private/2">Item one</a></article></body></html>`,
+      'https://b1.test/robots.txt': {
+        body: 'User-agent: *\nDisallow: /\n',
+        contentType: 'text/plain',
+      },
+      'https://b1.test/private/2':
+        '<html><head><meta name="description" content="Secret."></head><body><h1>Private</h1></body></html>',
+    }
+    const browser = createFakeBrowser(site)
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://a1.test/list',
+        mode: 'list+detail',
+        sameOrigin: false,
+        itemSelector: 'article.product',
+        selectors: {
+          name: { selector: 'a' },
+          url: { selector: 'a', attr: 'href' },
+        },
+        detailFields: ['description'],
+      },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(browser.visits).toContain('https://b1.test/robots.txt')
+    expect(browser.visits).not.toContain('https://b1.test/private/2')
+    expect(data.robotsBlocked).toBeGreaterThanOrEqual(1)
   })
 
   it('keeps crawling readable pages that only have a captcha widget in a form', async () => {

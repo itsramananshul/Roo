@@ -551,8 +551,11 @@ export function parseRobots(text: string, agent = '*'): RobotsPolicy {
  * take minutes and hold up the whole server.
  */
 function robotsPatternMatches(pattern: string, path: string): boolean {
-  const anchored = pattern.endsWith('$')
-  const parts = (anchored ? pattern.slice(0, -1) : pattern).split('*')
+  const encoded = pattern.replace(/[^\x21-\x7e]/g, (char) =>
+    encodeURIComponent(char),
+  )
+  const anchored = encoded.endsWith('$')
+  const parts = (anchored ? encoded.slice(0, -1) : encoded).split('*')
   const first = parts[0]
   if (!path.startsWith(first)) return false
   if (parts.length === 1) return !anchored || path === first
