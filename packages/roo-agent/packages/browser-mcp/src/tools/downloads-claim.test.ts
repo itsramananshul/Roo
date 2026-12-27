@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { downloads } from './downloads'
+import { downloadTiming } from './downloads-tracker'
 import { executeTool } from './framework'
 
 type Handler = (event: Record<string, unknown>) => void
@@ -30,6 +31,11 @@ const text = (result: { content?: unknown }) =>
   (result.content as Array<{ text?: string }>).map((c) => c.text).join('\n')
 
 describe('downloads wait collects the oldest uncollected download', () => {
+  const stallMs = downloadTiming.stallCheckInMs
+  afterEach(() => {
+    downloadTiming.stallCheckInMs = stallMs
+  })
+
   it('returns downloads that finished before the wait, oldest first, once each', async () => {
     const { session, fire } = setup()
     // First call enables events on the tracker.
@@ -52,6 +58,30 @@ describe('downloads wait collects the oldest uncollected download', () => {
     expect(text(second)).toContain('b.csv')
     const listed = await executeTool(downloads, { action: 'list' }, { session })
     expect(text(listed)).toContain('[collected]')
+  })
+
+  it('returns a finished download before an older stalled one', async () => {
+    downloadTiming.stallCheckInMs = 100
+    const { session, fire } = setup()
+    await executeTool(downloads, { action: 'list' }, { session })
+    fire('downloadWillBegin', {
+      guid: 'stuck',
+      url: 'u',
+      suggestedFilename: 'stuck.iso',
+    })
+    await Bun.sleep(150)
+    fire('downloadWillBegin', {
+      guid: 'late',
+      url: 'u',
+      suggestedFilename: 'late.bin',
+    })
+    fire('downloadProgress', {
+      guid: 'late',
+      state: 'completed',
+      filePath: '/tmp/late.bin',
+    })
+    const result = await executeTool(downloads, { action: 'wait' }, { session })
+    expect(text(result)).toContain('late.bin')
   })
 
   it('waits for the next download when every earlier one was collected', async () => {
