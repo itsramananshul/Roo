@@ -77,10 +77,19 @@ const SearchBody: FC<{ onPicked: () => void }> = ({ onPicked }) => {
       hit.conversationId === conversationId &&
       !messages.some((message) => message.id === focusId)
     ) {
-      const core = hit.snippet.replace(/^…|…$/g, '').trim().slice(0, 80)
-      const live = messages.find((message) =>
-        messagePlainText(message).includes(core),
-      )
+      const partial = hit.snippet.startsWith('…') || hit.snippet.endsWith('…')
+      const core = hit.snippet.replace(/^…|…$/g, '').trim()
+      const sameRole = messages.filter((message) => message.role === hit.role)
+      const exact = partial
+        ? undefined
+        : sameRole.find(
+            (message) => messagePlainText(message) === hit.snippet.trim(),
+          )
+      const live =
+        exact ??
+        sameRole.find((message) =>
+          messagePlainText(message).includes(core.slice(0, 80)),
+        )
       if (live) focusId = live.id
     }
     openConversation(hit.conversationId, { focusMessageId: focusId })
