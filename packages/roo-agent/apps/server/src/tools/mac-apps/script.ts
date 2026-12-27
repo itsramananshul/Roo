@@ -588,9 +588,9 @@ function handle(req) {
         return null;
       };
       var flush = function () {
-        if (!buf) return null;
         var bad = checkReady();
         if (bad) return bad;
+        if (!buf) return null;
         se.keystroke(buf);
         buf = '';
         return null;
