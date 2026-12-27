@@ -126,6 +126,7 @@ export const VoiceSettingsPage: FC = () => {
                   <button
                     key={preset.keys.join('+')}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => update({ shortcut: preset.keys })}
                     className={`flex w-full items-start gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors hover:bg-muted/60 ${selected ? 'border-[var(--accent-orange)] bg-muted/40' : ''}`}
                   >
