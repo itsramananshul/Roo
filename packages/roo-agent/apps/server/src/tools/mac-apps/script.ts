@@ -31,6 +31,7 @@ export interface ElementAddress {
   path: number[]
   role: string
   title?: string
+  frame?: { x: number; y: number; w: number; h: number }
 }
 
 export type ScriptRequest =
@@ -240,6 +241,10 @@ function walkPath(el, path) {
   }
   return el;
 }
+function frameMatches(i, f) {
+  return typeof i.x === 'number' && typeof i.y === 'number' && typeof i.w === 'number' && typeof i.h === 'number' &&
+    Math.abs(i.x - f.x) <= 1 && Math.abs(i.y - f.y) <= 1 && Math.abs(i.w - f.w) <= 1 && Math.abs(i.h - f.h) <= 1;
+}
 function resolveTarget(t) {
   var app = $.AXUIElementCreateApplication(t.pid);
   var root = resolveRoot(app, t.root);
@@ -248,6 +253,7 @@ function resolveTarget(t) {
   if (!el) return { stale: 'path' };
   var i = info(el);
   if (i.role !== t.role || (t.title !== undefined && t.title !== null && label(i) !== t.title)) return { stale: 'changed', now: i };
+  if (t.frame && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
   return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
 }
 function activate(pid) {
