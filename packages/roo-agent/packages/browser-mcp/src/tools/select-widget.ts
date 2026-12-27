@@ -519,7 +519,12 @@ async function selectWidget(
     if (info.untypable) {
       return refusal('not_editable', 'act select: the control is read-only.')
     }
-    await closePopup()
+    if (opened) {
+      const now = (await callOn(session, backendNodeId, INSPECT_FN).catch(
+        () => undefined,
+      )) as ControlInfo | undefined
+      if (now?.expanded === 'true') await input.press('Escape').catch(() => {})
+    }
     return refusal(
       'option_not_found',
       `act select: the control showed no options (role ${role || 'unknown'}). Snapshot the page to see how it opens.`,

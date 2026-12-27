@@ -321,6 +321,20 @@ describe('what the control shows after a choice', () => {
   })
 })
 
+describe('a control with no options yet', () => {
+  it('does not press Escape when no list opened around it', async () => {
+    const page = fakePage(
+      '<button id="c" role="combobox" aria-expanded="false">Pick</button>',
+      () => {},
+      false,
+      [],
+    )
+    const outcome = await page.outcome('Anna')
+    expect(outcome).toMatchObject({ ok: false, code: 'option_not_found' })
+    expect(page.pressed).not.toContain('Escape')
+  })
+})
+
 describe('a read-only input that opens a list', () => {
   const input = (attributes: string) =>
     `<div><input id="c" ${attributes}></div>`
