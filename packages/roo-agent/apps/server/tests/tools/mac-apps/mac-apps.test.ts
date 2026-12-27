@@ -1088,6 +1088,18 @@ describe('runMacApps refusals', () => {
     expect(result.text).not.toContain('has no open window')
   })
 
+  it('does not verify a value-derived label as a title', async () => {
+    const { ctx, refOf, fake } = await withTree()
+    const ref = refOf('"Hello"')
+    const result = await runMacApps(
+      input({ action: 'set_value', ref, text: 'Bye' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    const act = fake.calls.find((c) => c.mode === 'act')
+    expect(act && act.mode === 'act' && 'title' in act.target).toBe(false)
+  })
+
   it('reports a stale ref instead of acting on something else', async () => {
     const fake = fakeRunner((req) => {
       if (req.mode === 'apps') return APPS
