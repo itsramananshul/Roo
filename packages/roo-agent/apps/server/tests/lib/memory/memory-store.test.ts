@@ -111,6 +111,22 @@ describe('memory store', () => {
     ).toEqual(['مُحَمَّد يكتب'])
   })
 
+  test('finds Chinese and Thai words inside a note', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: '今天天气很好' })
+    await store.addNote({ text: '我喜欢靠过道的座位' })
+    await store.addNote({ text: 'สวัสดี ช่วยหาโรงแรมในกรุงเทพ' })
+    expect(
+      (await store.listNotes({ query: '天气' })).map((n) => n.text),
+    ).toEqual(['今天天气很好'])
+    expect(
+      (await store.retrieve('c', '帮我选座位')).notes.map((n) => n.text),
+    ).toEqual(['我喜欢靠过道的座位'])
+    expect(
+      (await store.listNotes({ query: 'โรงแรม' })).map((n) => n.text),
+    ).toEqual(['สวัสดี ช่วยหาโรงแรมในกรุงเทพ'])
+  })
+
   test('retrieve always includes pinned notes and respects both switches', async () => {
     const store = useTempDb()
     await store.addNote({ text: 'Lives in Pune', pinned: true })

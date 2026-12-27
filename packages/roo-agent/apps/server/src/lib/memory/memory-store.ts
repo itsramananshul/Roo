@@ -270,15 +270,22 @@ export function buildFtsQuery(text: string): string | null {
 }
 
 /**
- * CJK text has no spaces between words, so unicode61 stores a whole run as
- * one token and only an identical run matches. Without changing the index,
- * bigrams of the query's CJK runs are also matched as substrings.
+ * Scripts that write whole phrases without spaces between words. Without
+ * changing the index, bigrams of such runs in the query are also matched as
+ * substrings; unicode61 stores a whole run as one token.
  */
-const CJK_RUN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu
+const UNSPACED_SCRIPT =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u
+const UNSPACED_RUN =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]+/gu
+
+export function usesUnspacedScript(text: string): boolean {
+  return UNSPACED_SCRIPT.test(text)
+}
 
 export function cjkSubstrings(text: string): string[] {
   const pieces = new Set<string>()
-  for (const [run] of text.matchAll(CJK_RUN)) {
+  for (const [run] of text.matchAll(UNSPACED_RUN)) {
     const chars = [...run]
     if (chars.length === 1) {
       pieces.add(chars[0])
@@ -289,6 +296,23 @@ export function cjkSubstrings(text: string): string[] {
     }
   }
   return [...pieces].slice(0, MAX_FTS_TERMS)
+}
+
+/**
+ * Words for a substring search: ordinary words whole, unspaced-script runs
+ * as overlapping pairs so a word inside a longer phrase is found.
+ */
+export function buildSubstringTerms(text: string): string[] {
+  const tokens = text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  const terms: string[] = []
+  for (const token of tokens) {
+    if (usesUnspacedScript(token)) {
+      terms.push(...cjkSubstrings(token))
+    } else if (token.length > 1 && !STOP_WORDS.has(token)) {
+      terms.push(token)
+    }
+  }
+  return [...new Set(terms)].slice(0, MAX_FTS_TERMS)
 }
 
 function likePattern(piece: string): string {

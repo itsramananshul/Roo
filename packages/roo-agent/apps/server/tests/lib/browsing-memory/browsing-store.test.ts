@@ -111,6 +111,24 @@ describe('browsing memory search', () => {
     expect(body.snippet.slice(start, end).toLowerCase()).toBe('sourdough')
   })
 
+  it('finds Chinese and Thai words inside a page', async () => {
+    useTempDb()
+    await page(
+      'https://travel.example/beijing',
+      '北京旅游攻略大全',
+      '故宫门票需要提前预约，建议上午前往。',
+    )
+    await page(
+      'https://thai.example/bangkok',
+      'Bangkok',
+      'สวัสดี ช่วยหาโรงแรมในกรุงเทพ',
+    )
+    for (const query of ['门票', '北京', '旅游攻略', 'โรงแรม']) {
+      const hits = await store.search({ query, now: NOW })
+      expect(hits).toHaveLength(1)
+    }
+  })
+
   it('prefers pages matching more of the query', async () => {
     useTempDb()
     await page('https://a.example/1', 'One', 'quantum computing basics')
