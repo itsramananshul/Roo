@@ -158,6 +158,9 @@ export const file_chooser = defineTool({
             await closeChooser(ctx.session, tracker, args.page)
             throw error
           }
+        } catch (error) {
+          await disarmIfArmed(ctx.session, tracker, args.page).catch(() => {})
+          throw error
         } finally {
           unsubscribe()
         }
@@ -173,8 +176,13 @@ async function answer(
   files: string[],
 ) {
   if (request.mode === 'selectSingle' && files.length > 1) {
-    return errorResult(
-      'file_chooser: this chooser accepts one file; pass a single file.',
+    return await closeIfArmed(
+      session,
+      tracker,
+      request.pageId,
+      errorResult(
+        'file_chooser: this chooser accepts one file; pass a single file.',
+      ),
     )
   }
   if (request.backendNodeId === undefined) {
@@ -192,7 +200,14 @@ async function answer(
     session: pageSession,
     backendNodeId,
   }))
-  if (misplaced) return errorResult(`file_chooser: ${misplaced}`)
+  if (misplaced) {
+    return await closeIfArmed(
+      session,
+      tracker,
+      request.pageId,
+      errorResult(`file_chooser: ${misplaced}`),
+    )
+  }
   // The browser takes files for a field whose page is gone and drops them.
   const field = await pageSession.DOM.resolveNode({ backendNodeId }).catch(
     () => undefined,
@@ -203,13 +218,39 @@ async function answer(
       'file_chooser: nothing was sent, because the page or frame that opened this chooser has moved on. Take a new snapshot, then open it again.',
     )
   }
-  await pageSession.DOM.setFileInputFiles({ files, backendNodeId })
+  try {
+    await pageSession.DOM.setFileInputFiles({ files, backendNodeId })
+  } catch (error) {
+    await disarmIfArmed(session, tracker, request.pageId)
+    throw error
+  }
   tracker.takeFileChooser(request.pageId)
   await setIntercept(session, tracker, request.pageId, false)
   return textResult(
     `Chose ${files.length} file(s) in the file chooser on page ${request.pageId}.`,
     { page: request.pageId, files, chosen: files.length },
   )
+}
+
+/** Closes a waiting chooser and turns interception off when this tool armed it. */
+async function disarmIfArmed(
+  session: BrowserSession,
+  tracker: PageUiTracker,
+  pageId: number,
+): Promise<void> {
+  if (tracker.isChooserArmed(pageId)) {
+    await closeChooser(session, tracker, pageId)
+  }
+}
+
+async function closeIfArmed(
+  session: BrowserSession,
+  tracker: PageUiTracker,
+  pageId: number,
+  result: ReturnType<typeof errorResult>,
+) {
+  await disarmIfArmed(session, tracker, pageId)
+  return result
 }
 
 /** Closes the chooser that waits on a page, if any, and stops intercepting. */

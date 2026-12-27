@@ -427,6 +427,67 @@ describe('file_chooser', () => {
     expect(b.calls).toEqual([])
   })
 
+  it('turns interception off when open fails', async () => {
+    const unknown = fakeBrowser()
+    unknown.setClick(async () => {
+      throw new Error('Unknown ref e999')
+    })
+    const failed = await run(
+      file_chooser,
+      { action: 'open', page: 1, ref: 'e999', file: FILE_A },
+      unknown.session,
+    )
+    expect(failed.isError).toBe(true)
+    expect(text(failed)).toContain('Unknown ref e999')
+    expect(unknown.tracker.isChooserArmed(1)).toBe(false)
+    expect(
+      unknown.calls
+        .filter((c) => c.method === 'Page.setInterceptFileChooserDialog')
+        .map((c) => c.params),
+    ).toEqual([{ enabled: true }, { enabled: false }])
+
+    const single = fakeBrowser()
+    single.setClick(async () => {
+      single.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectSingle',
+        backendNodeId: 42,
+      })
+    })
+    const tooMany = await run(
+      file_chooser,
+      {
+        action: 'open',
+        page: 1,
+        ref: 'e1',
+        files: [FILE_A, FILE_B],
+      },
+      single.session,
+    )
+    expect(tooMany.isError).toBe(true)
+    expect(text(tooMany)).toContain('accepts one file')
+    expect(single.tracker.isChooserArmed(1)).toBe(false)
+    expect(single.tracker.pendingFileChooser(1)).toBeUndefined()
+
+    const misplaced = fakeBrowser({ inputAttributes: ['type', 'file'] })
+    misplaced.setClick(async () => {
+      misplaced.emitSession('Page.fileChooserOpened', {
+        frameId: 'F1',
+        mode: 'selectSingle',
+        backendNodeId: 7,
+      })
+    })
+    const folder = await run(
+      file_chooser,
+      { action: 'open', page: 1, ref: 'e1', file: import.meta.dir },
+      misplaced.session,
+    )
+    expect(folder.isError).toBe(true)
+    expect(text(folder)).toContain('is a folder')
+    expect(misplaced.tracker.isChooserArmed(1)).toBe(false)
+    expect(misplaced.tracker.pendingFileChooser(1)).toBeUndefined()
+  })
+
   it('cancel fires the input cancel event and disarms', async () => {
     const b = fakeBrowser()
     b.emitSession('Page.fileChooserOpened', {
