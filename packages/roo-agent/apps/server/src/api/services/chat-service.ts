@@ -28,13 +28,16 @@ import {
 } from 'ai'
 import { AiSdkAgent, type AiSdkAgentConfig } from '../../agent/ai-sdk-agent'
 import {
-  type AttachedDocumentsMetadata,
   attachedDocumentsOf,
+  documentFilePart,
+  documentFileParts,
   formatAttachmentsForPrompt,
   isVisionImage,
   prepareAttachments,
   scopeDocumentReads,
   withAttachedDocuments,
+  withAttachedDocumentsMetadata,
+  withoutDocumentFileParts,
 } from '../../agent/attachments'
 import { toChatErrorText } from '../../agent/chat-error'
 import { computerUseFlavor } from '../../agent/computer-use'
@@ -1255,24 +1258,31 @@ export class ChatService {
     return !this.internalNotes.has(request) && !this.goalTurns.has(request)
   }
 
-  /** The request's message as the chat shows it, with its pictures. */
+  /** The request's message as the chat shows it, with its files. */
   private async sentMessage(request: HydratedChatRequest): Promise<UIMessage> {
+    const attachments = request.attachments ?? []
     const { images } = await prepareAttachments(
-      (request.attachments ?? []).filter(isVisionImage),
+      attachments.filter(isVisionImage),
       { imagesSupported: request.supportsImages !== false },
     )
+    const files = [
+      ...images.map((image) => ({
+        type: 'file' as const,
+        mediaType: image.mediaType,
+        url: image.dataUrl,
+        filename: image.name,
+      })),
+      ...documentFileParts(attachments),
+    ]
     return {
       id: request.messageId ?? crypto.randomUUID(),
       role: 'user',
       ...this.messageMetadata(request),
       parts: [
-        { type: 'text', text: request.message },
-        ...images.map((image) => ({
-          type: 'file' as const,
-          mediaType: image.mediaType,
-          url: image.dataUrl,
-          filename: image.name,
-        })),
+        ...(request.message
+          ? [{ type: 'text' as const, text: request.message }]
+          : []),
+        ...files,
       ],
     }
   }
@@ -2949,36 +2959,29 @@ export class ChatService {
     // A turn owns its steers. Clearing here means a steer delivered in an
     // earlier turn is never replayed into this one on a reused session.
     session.steered = []
-    session.agent.appendUserMessage(
-      request.message,
-      preparedAttachments.images.map((image) => ({
-        type: 'file' as const,
-        mediaType: image.mediaType,
-        url: image.dataUrl,
-        filename: image.name,
-      })),
-    )
+    const imageFiles = preparedAttachments.images.map((image) => ({
+      type: 'file' as const,
+      mediaType: image.mediaType,
+      url: image.dataUrl,
+      filename: image.name,
+    }))
+    const documentFiles = preparedAttachments.documents.map(documentFilePart)
+    session.agent.appendUserMessage(request.message, [
+      ...imageFiles,
+      ...documentFiles,
+    ])
     const promptUserText = contextPrefix + userContent
     const wrappedUserMessageId = this.newMessageId(request, messagesBeforeTurn)
     // A note the server wrote is marked, so it is shown as a notice, kept
     // out of the conversation preview, and never taken for the user's words.
     const noted = this.messageMetadata(request)
-    const metadata = attachedDocuments
-      ? {
-          metadata: {
-            ...noted?.metadata,
-            attachedDocuments,
-          } satisfies AttachedDocumentsMetadata,
-        }
-      : noted
     session.agent.messages = session.agent.messages.map(
       (message, index, all) =>
         index === all.length - 1
-          ? {
-              ...message,
-              id: wrappedUserMessageId,
-              ...metadata,
-            }
+          ? withAttachedDocumentsMetadata(
+              { ...message, id: wrappedUserMessageId, ...noted },
+              attachedDocuments,
+            )
           : message,
     )
 
@@ -3011,14 +3014,16 @@ export class ChatService {
       goneOwners,
       session.agent.messages,
       withUndeliveredPromptText(
-        withAttachedDocuments(stripReasoningParts(replayable)),
+        withoutDocumentFileParts(
+          withAttachedDocuments(stripReasoningParts(replayable)),
+        ),
       ).map((message) =>
         message.id === wrappedUserMessageId && message.role === 'user'
           ? {
               ...message,
               parts: [
                 { type: 'text' as const, text: promptUserText },
-                ...message.parts.filter((part) => part.type !== 'text'),
+                ...imageFiles,
               ],
             }
           : message,
@@ -3099,15 +3104,16 @@ export class ChatService {
             // A turn that failed before any reply still reports one.
             (message) => message.role === 'user' || !isBlankReply(message),
           )
+          // The SDK only saw the prompt copy, without the document file parts
+          // or the attached-document metadata the chat keeps.
+          const shownTurn = session.agent.messages.find(
+            (message) => message.id === wrappedUserMessageId,
+          )
           const restored = settled.map((message) =>
-            message.id === wrappedUserMessageId && message.role === 'user'
-              ? {
-                  ...message,
-                  parts: [
-                    { type: 'text' as const, text: request.message },
-                    ...message.parts.filter((part) => part.type !== 'text'),
-                  ],
-                }
+            message.id === wrappedUserMessageId &&
+            message.role === 'user' &&
+            shownTurn
+              ? shownTurn
               : message,
           )
           // Mid-run instructions were folded into the model prompt, not into the
@@ -3314,6 +3320,55 @@ export class ChatService {
     return agentIds
   }
 
+  private acpVisibleUserMessage(
+    request: AcpChatRequest,
+    messageId: string,
+    attachedDocuments: string,
+    files: UIMessage['parts'],
+    documentFiles: UIMessage['parts'],
+  ): UIMessage {
+    return withAttachedDocumentsMetadata(
+      {
+        id: messageId,
+        role: 'user',
+        ...this.messageMetadata(request),
+        parts: [
+          ...(request.message
+            ? [{ type: 'text' as const, text: request.message }]
+            : []),
+          ...files,
+          ...documentFiles,
+        ],
+      },
+      attachedDocuments,
+    )
+  }
+
+  private acpPromptMessages(
+    conversationId: string,
+    goneOwners: ReadonlySet<string>,
+    history: UIMessage[],
+    messageId: string,
+    promptText: string,
+    files: UIMessage['parts'],
+  ): UIMessage[] {
+    return this.promptWithEarlierChat(
+      conversationId,
+      goneOwners,
+      history,
+      withoutDocumentFileParts(
+        withUndeliveredPromptText(withAttachedDocuments(history)),
+      ).map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              parts: [{ type: 'text' as const, text: promptText }, ...files],
+            }
+          : message,
+      ),
+    )
+  }
+
   private async processAcpMessage(
     request: AcpChatRequest,
     abortSignal: AbortSignal,
@@ -3373,6 +3428,7 @@ export class ChatService {
         workspaceDir: request.userWorkingDir ?? agent.workingDirectory,
       },
     )
+    const attachedDocuments = formatAttachmentsForPrompt(preparedAttachments)
     const userContent =
       formatUserMessage(
         request.message,
@@ -3380,7 +3436,7 @@ export class ChatService {
         request.selectedText,
         request.selectedTextSource,
         memory,
-      ) + formatAttachmentsForPrompt(preparedAttachments)
+      ) + attachedDocuments
     const promptBase = [
       request.userSystemPrompt?.trim(),
       scheduledPage && scheduledAgentInstructions(scheduledPage.pageId),
@@ -3391,9 +3447,7 @@ export class ChatService {
     // ACP agents have no goal tools, so the standing goal travels in the prompt
     // and the agent reports the terminal state in its final text.
     const goal = activeGoal(request.conversationId)
-    const promptText = goal
-      ? `${promptBase}\n\n<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${request.accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''}\n</goal>`
-      : promptBase
+    const promptText = acpPromptWithGoal(promptBase, goal, request.accessMode)
     const goneOwners = await this.goneOwners(request.conversationId, agent.id)
     // Stopped while it was prepared: the chat may already hold later messages.
     abortSignal.throwIfAborted()
@@ -3408,24 +3462,21 @@ export class ChatService {
     const retried = this.withoutRetriedMessage(request, historyBeforeTurn)
     history.splice(0, history.length, ...retried.history)
     const messageId = this.newMessageId(request, history)
-    // Images travel as attachments; documents were already folded into the
-    // prompt text, so sending them as binaries would only waste tokens.
+    // Images travel as attachments; documents are folded into the prompt
+    // text, so only their file parts stay on the visible message.
     const files = preparedAttachments.images.map((image) => ({
       type: 'file' as const,
       mediaType: image.mediaType,
       url: image.dataUrl,
     }))
-    const visibleUserMessage: UIMessage = {
-      id: messageId,
-      role: 'user',
-      ...this.messageMetadata(request),
-      parts: [
-        ...(request.message
-          ? [{ type: 'text' as const, text: request.message }]
-          : []),
-        ...files,
-      ],
-    }
+    const documentFiles = preparedAttachments.documents.map(documentFilePart)
+    const visibleUserMessage = this.acpVisibleUserMessage(
+      request,
+      messageId,
+      attachedDocuments,
+      files,
+      documentFiles,
+    )
     history.push(visibleUserMessage)
     this.acpMessages.set(historyKey, history)
     this.addAcpConversationAgent(request.conversationId, agent.id)
@@ -3433,18 +3484,13 @@ export class ChatService {
     this.acpTurnStarts.set(request.conversationId, messageId)
     if (goal) this.acpTurnGoals.set(request.conversationId, goal)
     else this.acpTurnGoals.delete(request.conversationId)
-    const promptMessages = this.promptWithEarlierChat(
+    const promptMessages = this.acpPromptMessages(
       request.conversationId,
       goneOwners,
       history,
-      withUndeliveredPromptText(history).map((message) =>
-        message.id === messageId
-          ? {
-              ...message,
-              parts: [{ type: 'text' as const, text: promptText }, ...files],
-            }
-          : message,
-      ),
+      messageId,
+      promptText,
+      files,
     )
     const checkpointBase = [...history]
     let turnSettled = false
@@ -4886,6 +4932,16 @@ function isRefused(message: UIMessage): boolean {
 }
 
 /** The names of the files a request brings, for a note about it. */
+function acpPromptWithGoal(
+  promptBase: string,
+  goal: GoalState | undefined,
+  accessMode: string | undefined,
+): string {
+  if (!goal) return promptBase
+  const manual = accessMode === 'manual' ? `\n\n${GOAL_MANUAL_RULE}` : ''
+  return `${promptBase}\n\n<goal>\n${goal.text}\n\nKeep working on this goal until it is achieved and verified. Do not end the turn with a plan, a progress update, or a partial result. When the outcome exists and you have checked it, end your final message with "GOAL_COMPLETE: <one line summary>". If something only the user can resolve stops you, end with "GOAL_BLOCKED: <exactly what you need>".${manual}\n</goal>`
+}
+
 function fileNames(request: HydratedChatRequest): string[] {
   return (request.attachments ?? []).map(
     ({ name, mediaType }) => name || mediaType,

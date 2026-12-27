@@ -36,7 +36,7 @@ import {
   withBrowserOutputFileAccess,
   writeTempToolOutputFile,
 } from '@roo/browser-mcp/output-file'
-import type { UIMessage } from 'ai'
+import type { FileUIPart, UIMessage } from 'ai'
 import { expandHome } from '../lib/expand-home'
 import { rememberAttachedFile } from '../lib/page-access/attached-files'
 
@@ -57,6 +57,8 @@ export interface PreparedImage {
 export interface PreparedDocument {
   name: string
   mediaType: string
+  /** The original file as a data URL, for showing and resending it. */
+  url: string
   text: string
   /** Prompt attributes describing how the text was obtained. */
   details: Record<string, string>
@@ -168,6 +170,7 @@ export async function prepareAttachments(
     documents.push({
       name,
       mediaType: extracted.mediaType,
+      url: toDataUrl(extracted.mediaType, attachment.data),
       text: body,
       details,
     })
@@ -275,6 +278,67 @@ export function formatAttachmentsForPrompt(
  */
 export interface AttachedDocumentsMetadata {
   attachedDocuments?: string
+}
+
+/** The file part a saved document message shows and resends. */
+export function documentFilePart(document: PreparedDocument): FileUIPart {
+  return {
+    type: 'file',
+    mediaType: document.mediaType,
+    url: document.url,
+    filename: document.name,
+  }
+}
+
+/** File parts for the non-image attachments of a request not yet read. */
+export function documentFileParts(
+  attachments: readonly RawAttachment[],
+): FileUIPart[] {
+  return attachments
+    .map((attachment, index) => ({ attachment, index }))
+    .filter(({ attachment }) => !isVisionImage(attachment))
+    .map(({ attachment, index }) => {
+      const mediaType = attachmentMediaType(attachment)
+      return {
+        type: 'file' as const,
+        mediaType,
+        url: toDataUrl(mediaType, attachment.data),
+        filename: attachment.name?.trim() || `attachment-${index + 1}`,
+      }
+    })
+}
+
+/** Copies for the model with document file parts left out; their text is sent instead. */
+export function withoutDocumentFileParts(messages: UIMessage[]): UIMessage[] {
+  return messages.map((message) => {
+    if (!Array.isArray(message.parts)) return message
+    const parts = message.parts.filter((entry) => {
+      const part = entry as unknown as Record<string, unknown> | null
+      if (!part || typeof part !== 'object') return true
+      if (part.type !== 'file') return true
+      return (
+        typeof part.mediaType === 'string' &&
+        part.mediaType.startsWith('image/')
+      )
+    })
+    return parts.length === message.parts.length
+      ? message
+      : { ...message, parts }
+  })
+}
+
+export function withAttachedDocumentsMetadata<T extends { metadata?: unknown }>(
+  message: T,
+  attachedDocuments: string,
+): T {
+  if (!attachedDocuments) return message
+  return {
+    ...message,
+    metadata: {
+      ...(message.metadata as object | undefined),
+      attachedDocuments,
+    },
+  } as T
 }
 
 export function attachedDocumentsOf(message: UIMessage | undefined): string {
