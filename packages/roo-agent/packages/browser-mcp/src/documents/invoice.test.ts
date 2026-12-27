@@ -178,6 +178,34 @@ describe('parseInvoiceText', () => {
     expect(parseInvoiceText('Total,10,20,300').total).toBe(300)
   })
 
+  it('reports the invoice total, not the remaining balance after payment', () => {
+    const paid = parseInvoiceText(
+      [
+        'Subtotal\t$1,000.00',
+        'Tax\t$80.00',
+        'Total\t$1,080.00',
+        'Amount paid\t$1,080.00',
+        'Balance due\t$0.00',
+      ].join('\n'),
+    )
+    expect(paid.subtotal).toBe(1000)
+    expect(paid.tax).toBe(80)
+    expect(paid.total).toBe(1080)
+    expect(paid.checks.subtotalPlusTaxMatchesTotal).toBe(true)
+
+    const deposit = parseInvoiceText(
+      [
+        'Subtotal\t$1,000.00',
+        'Tax\t$80.00',
+        'Total\t$1,080.00',
+        'Deposit received\t$400.00',
+        'Balance due\t$680.00',
+      ].join('\n'),
+    )
+    expect(deposit.total).toBe(1080)
+    expect(deposit.checks.subtotalPlusTaxMatchesTotal).toBe(true)
+  })
+
   it('leaves unknown fields absent instead of guessing', () => {
     const invoice = parseInvoiceText(
       'Thanks for your order!\nWe will ship it soon.',

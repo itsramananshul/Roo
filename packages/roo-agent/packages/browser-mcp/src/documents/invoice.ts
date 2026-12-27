@@ -160,9 +160,7 @@ export function parseInvoiceText(text: string): ParsedInvoice {
 
   const subtotal = findLabeledAmount(nonEmpty, SUBTOTAL_LABELS)
   const tax = findLabeledAmount(nonEmpty, TAX_LABELS)
-  const total =
-    findLabeledAmount(nonEmpty, STRONG_TOTAL_LABELS) ??
-    findLabeledAmount(nonEmpty, TOTAL_LABELS)
+  const total = chooseTotal(nonEmpty, subtotal, tax)
   invoice.subtotal = subtotal?.value
   invoice.tax = tax?.value
   invoice.taxRate = tax?.rate
@@ -597,6 +595,30 @@ const STRONG_TOTAL_LABELS = [
   /\bamount\s+payable\b/i,
 ]
 const TOTAL_LABELS = [/(?<!sub[\s-]?)\btotal\b/i]
+const PAYMENT_LINE =
+  /\b(?:amount\s+paid|total\s+paid|paid|deposit|payments?\s+received|less\s+deposit)\b/i
+
+/**
+ * A "balance due" or "amount due" line is what is still to pay after a
+ * payment or deposit. When the invoice also has a plain total that agrees with
+ * subtotal + tax, or names a payment or deposit, that is the invoice total.
+ */
+function chooseTotal(
+  lines: readonly string[],
+  subtotal: { value: number; rate?: number } | undefined,
+  tax: { value: number; rate?: number } | undefined,
+): { value: number; rate?: number } | undefined {
+  const strong = findLabeledAmount(lines, STRONG_TOTAL_LABELS)
+  const plain = findLabeledAmount(lines, TOTAL_LABELS)
+  if (!plain) return strong
+  if (!strong) return plain
+  const matchesSummary =
+    subtotal !== undefined &&
+    tax !== undefined &&
+    nearlyEqual(subtotal.value + tax.value, plain.value)
+  const hasPayment = lines.some((line) => PAYMENT_LINE.test(line))
+  return matchesSummary || hasPayment ? plain : strong
+}
 
 function isTaxIdentifier(line: string, match: RegExpExecArray): boolean {
   const tail = line.slice(match.index + match[0].length).trim()
