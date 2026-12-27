@@ -33,16 +33,21 @@ interface FetchReply {
   error?: string
 }
 
-function fakeBrowser(reply: (url: string) => FetchReply) {
+function fakeBrowser(
+  reply: (url: string) => FetchReply,
+  options: { locationHref?: string } = {},
+) {
   const fetched: string[] = []
   const created: string[] = []
   const closed: number[] = []
   const navigated: string[] = []
+  let locationHref = 'https://intranet.test/report.pdf'
   const pageSession = {
     Page: {
       setDownloadBehavior: async () => ({}),
       navigate: async ({ url }: { url: string }) => {
         navigated.push(url)
+        locationHref = options.locationHref ?? url
         return { frameId: 'frame' }
       },
     },
@@ -50,6 +55,9 @@ function fakeBrowser(reply: (url: string) => FetchReply) {
       evaluate: async ({ expression }: { expression: string }) => {
         if (expression === 'document.readyState') {
           return { result: { value: 'complete' } }
+        }
+        if (expression === 'location.href') {
+          return { result: { value: locationHref } }
         }
         const url = /fetch\(("[^"]*")/.exec(expression)?.[1]
         if (!url) throw new Error(`unexpected expression: ${expression}`)
@@ -148,6 +156,26 @@ describe('pdf_read', () => {
     expect(browser.created).toEqual(['about:blank'])
     expect(browser.navigated).toEqual(['https://billing.test/invoice-42.pdf'])
     expect(browser.closed).toEqual([9])
+  })
+
+  it('uses the tab final address when a signed-in link forwards to a file server', async () => {
+    const bytes = await samplePdf(['Signed invoice for Ada'])
+    const final = 'https://files.test/signed.pdf?token=abc'
+    const html = new TextEncoder().encode('<html>Sign in</html>')
+    const browser = fakeBrowser(
+      (url) => (url === final ? ok(bytes, url) : ok(html, url)),
+      { locationHref: final },
+    )
+
+    const result = await executeTool(
+      pdf_read,
+      { url: 'https://app.test/redir' },
+      { session: browser.session },
+    )
+
+    expect(result.isError).toBeFalsy()
+    expect(textOf(result)).toContain('Signed invoice for Ada')
+    expect(browser.fetched).toEqual([final])
   })
 
   it("reads a PDF of Roo's own from disk, not with a fetch in its tab", async () => {
