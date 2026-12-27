@@ -534,7 +534,7 @@ const HEADER_COLUMNS: Record<keyof InvoiceLineItem, RegExp> = {
   amount: /\b(?:amount|line\s*total|total|subtotal|net)\b/i,
 }
 const STOP_ROW =
-  /^\s*(?:sub[\s-]?total|total|tax|vat|gst|amount\s+due|balance|grand\s+total|notes?|payment|thank)/i
+  /^\s*(?:sub[\s-]?total|total|tax|vat|gst|amount\s+due|balance|grand\s+total|notes?|payment|thank)\b/i
 
 function splitColumns(line: string): string[] {
   const separator = line.includes('\t')
@@ -574,28 +574,42 @@ function findLineItems(lines: readonly string[]): InvoiceLineItem[] {
         if (items.length > 0) break
         continue
       }
-      if (STOP_ROW.test(line)) break
-      const item = rowToItem(splitColumns(line), roles)
+      const cells = splitColumns(line)
+      if (STOP_ROW.test(line) && !isFullItemRow(cells, roles)) break
+      const item = rowToItem(cells, roles)
       if (item) items.push(item)
     }
     if (items.length > 0) return items
   }
 
   for (const line of lines) {
-    if (STOP_ROW.test(line)) continue
     const cells = splitColumns(line)
+    if (STOP_ROW.test(line) && !isFullItemRow(cells, [])) continue
     if (cells.length < 3) continue
     const item = rowToItem(cells, [])
-    if (
-      item?.quantity !== undefined &&
-      item.unitPrice !== undefined &&
-      item.amount !== undefined &&
-      nearlyEqual(item.quantity * item.unitPrice, item.amount)
-    ) {
+    if (isCompleteItem(item)) {
       items.push(item)
     }
   }
   return items
+}
+
+function isFullItemRow(
+  cells: readonly string[],
+  roles: ReadonlyArray<keyof InvoiceLineItem | undefined>,
+): boolean {
+  return isCompleteItem(rowToItem(cells, roles))
+}
+
+function isCompleteItem(
+  item: InvoiceLineItem | undefined,
+): item is InvoiceLineItem {
+  return (
+    item?.quantity !== undefined &&
+    item.unitPrice !== undefined &&
+    item.amount !== undefined &&
+    nearlyEqual(item.quantity * item.unitPrice, item.amount)
+  )
 }
 
 function columnRole(cell: string): keyof InvoiceLineItem | undefined {
