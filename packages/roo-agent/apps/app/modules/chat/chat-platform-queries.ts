@@ -17,6 +17,8 @@ export const CHAT_PLATFORM_QUERY_KEYS = {
     ['chat-platform', 'stored-messages', conversationId] as const,
   executionSteps: (conversationId: string) =>
     ['chat-platform', 'execution-steps', conversationId] as const,
+  /** Matches every cached search, whatever it was for. */
+  searchPrefix: ['chat-platform', 'search'] as const,
   search: (query: string) => ['chat-platform', 'search', query] as const,
   filePreview: (url: string) => ['chat-platform', 'file-preview', url] as const,
 }

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CHAT_PLATFORM_QUERY_KEYS } from '@/modules/chat/chat-platform-queries'
 import {
   type BrowsingMemorySettings,
   type BrowsingMemorySettingsPatch,
@@ -68,16 +69,20 @@ export function useBrowsingMemoryMutations() {
   })
   const deleteAll = useMutation({
     mutationFn: deleteAllBrowsingMemory,
-    // Deleting every page forgets learned site steps too.
-    onSuccess: () =>
-      Promise.all([
+    // Deleting every page forgets learned site steps and cached searches too.
+    onSuccess: () => {
+      queryClient.removeQueries({
+        queryKey: CHAT_PLATFORM_QUERY_KEYS.searchPrefix,
+      })
+      return Promise.all([
         queryClient.invalidateQueries({
           queryKey: BROWSING_MEMORY_QUERY_KEYS.settings,
         }),
         queryClient.invalidateQueries({
           queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
         }),
-      ]),
+      ])
+    },
   })
   return { update, pause, deleteAll }
 }
