@@ -89,12 +89,25 @@ export function useAcpAgentModels(agentId: string | undefined, enabled = true) {
         ':agentId'
       ].models.$get({ param: { agentId: agentId as string } })
       if (!response.ok) throw await serverError(response)
-      return response.json()
+      const data = await response.json()
+      const failure = data as unknown as {
+        error?: { code?: string; message?: string }
+      }
+      if (failure?.error) {
+        throw new Error(
+          failure.error.message ??
+            failure.error.code ??
+            'Could not load agent models',
+        )
+      }
+      return data
     },
     enabled: Boolean(baseUrl) && !isLoading && Boolean(agentId) && enabled,
-    // The server already caches for ten minutes; this keeps a re-open from
-    // refetching at all while the list is stable.
+    // The server already caches by the agent's revision and forgets failures;
+    // a failed probe must not pass for a good answer here.
     staleTime: 5 * 60 * 1000,
+    retry: false,
+    meta: { persist: false },
   })
 }
 
@@ -152,7 +165,11 @@ export function useUpdateAcpAgent() {
       const result = await response.json()
       return result.agent
     },
-    onSuccess: () => invalidateEverywhere(queryClient, [[AGENTS_QUERY_KEY]]),
+    onSuccess: () =>
+      invalidateEverywhere(queryClient, [
+        [AGENTS_QUERY_KEY],
+        [AGENT_MODELS_QUERY_KEY],
+      ]),
   })
 }
 
