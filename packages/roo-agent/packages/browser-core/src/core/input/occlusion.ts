@@ -133,9 +133,9 @@ export async function findCoveringElement(
       return typeof value === 'string' ? value : null
     } catch {
       // The hit and target are in different documents (a same-origin frame).
-      // Compare from the hit's side: an iframe itself lets the click through;
-      // anything else in the outer document covers it.
-      return await describeOutsideHit(session, coveringId)
+      // Compare from the hit's side: an iframe that holds the target lets the
+      // click through; any other node, including another frame, covers it.
+      return await describeOutsideHit(session, targetId, coveringId)
     }
   } catch {
     // No hit-test (detached node, odd frame): click as before.
@@ -143,9 +143,10 @@ export async function findCoveringElement(
   }
 }
 
-/** Describes a covering node reached in another document; null for a frame. */
+/** Describes a covering node reached in another document; null for a frame holding the target. */
 async function describeOutsideHit(
   session: ProtocolApi,
+  targetId: string,
   objectId: string,
 ): Promise<string | null> {
   try {
@@ -153,7 +154,6 @@ async function describeOutsideHit(
       objectId,
       functionDeclaration: `function(){
         if (!this || this.nodeType !== 1) return '';
-        if (this.localName === 'iframe' || this.localName === 'frame') return '';
         var out = this.localName;
         if (this.id) out += '#' + this.id;
         var classes = typeof this.className === 'string' ? this.className.trim().split(/\\s+/).filter(Boolean).slice(0, 2) : [];
@@ -161,13 +161,57 @@ async function describeOutsideHit(
         var role = this.getAttribute('role');
         if (role) out += '[role=' + role + ']';
         var label = (this.getAttribute('aria-label') || this.innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 40);
-        return '<' + out + '>' + (label ? ' "' + label + '"' : '');
+        var parts = [], n = this;
+        while (n && n.nodeType === 1) {
+          var p = n.parentElement, i = 0;
+          if (p) for (var k = 0; k < p.children.length; k++) if (p.children[k] === n) { i = k; break; }
+          parts.unshift(i);
+          n = p;
+        }
+        return {
+          frame: this.localName === 'iframe' || this.localName === 'frame',
+          description: '<' + out + '>' + (label ? ' "' + label + '"' : ''),
+          path: parts.join('/')
+        };
       }`,
       returnByValue: true,
     })
     const value = result.result?.value
-    if (value === '') return null
-    return typeof value === 'string' ? value : null
+    if (typeof value === 'string') return value || null
+    if (!value || typeof value !== 'object') return null
+    const info = value as {
+      frame?: unknown
+      description?: unknown
+      path?: unknown
+    }
+    const description =
+      typeof info.description === 'string' ? info.description : ''
+    if (info.frame !== true) return description || null
+    const matches = await session.Runtime.callFunctionOn({
+      objectId: targetId,
+      functionDeclaration: `function (path) {
+        var nodePath = function (el) {
+          var parts = [], n = el;
+          while (n && n.nodeType === 1) {
+            var p = n.parentElement, i = 0;
+            if (p) for (var k = 0; k < p.children.length; k++) if (p.children[k] === n) { i = k; break; }
+            parts.unshift(i);
+            n = p;
+          }
+          return parts.join('/');
+        };
+        var f = this.ownerDocument && this.ownerDocument.defaultView && this.ownerDocument.defaultView.frameElement;
+        for (var d = 0; f && d < 10; d++) {
+          if (nodePath(f) === path) return true;
+          f = f.ownerDocument && f.ownerDocument.defaultView && f.ownerDocument.defaultView.frameElement;
+        }
+        return false;
+      }`,
+      arguments: [{ value: typeof info.path === 'string' ? info.path : '' }],
+      returnByValue: true,
+    }).catch(() => undefined)
+    if (matches?.result?.value === true) return null
+    return description ? `${description} (outside the target frame)` : null
   } catch {
     return null
   }

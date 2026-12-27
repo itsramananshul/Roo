@@ -817,6 +817,40 @@ describe('popups', () => {
       blockedPopups: ['https://blocked.test/'],
     })
   }, 10_000)
+
+  it('does not call a popup blocked when its target arrived before windowOpen', async () => {
+    const b = fakeBrowser()
+    b.setClick(async () => {
+      b.emitRoot('Target.targetCreated', {
+        targetInfo: {
+          targetId: 'T2',
+          type: 'page',
+          url: 'https://pay.test/',
+          openerId: 'T1',
+        },
+      })
+      b.pages.push({
+        pageId: 2,
+        targetId: 'T2',
+        url: 'https://pay.test/',
+        title: 'Pay',
+      })
+      b.emitSession('Page.windowOpen', {
+        url: 'https://pay.test/',
+        windowName: '',
+        windowFeatures: [],
+        userGesture: true,
+      })
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', diff: 'none' },
+      b.session,
+    )
+    expect(text(acted)).toContain('Opened tab 2: "https://pay.test/"')
+    expect(text(acted)).not.toContain('browser blocked a popup')
+    expect(acted.structuredContent).not.toHaveProperty('blockedPopups')
+  }, 10_000)
 })
 
 describe('downloads', () => {
