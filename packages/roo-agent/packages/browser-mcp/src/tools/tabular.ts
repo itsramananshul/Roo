@@ -82,12 +82,16 @@ export function toCsv(
 export function sanitizeSheetNames(names: string[]): string[] {
   const used = new Set<string>()
   return names.map((raw, index) => {
-    const cleaned =
-      raw
-        .replace(/[[\]:*?/\\]/g, ' ')
-        .replace(/^'+|'+$/g, '')
-        .trim()
-        .slice(0, MAX_SHEET_NAME_LENGTH) || `Sheet${index + 1}`
+    let cleaned = raw
+      .replace(/[[\]:*?/\\]/g, ' ')
+      .replace(/^'+|'+$/g, '')
+      .trim()
+      .slice(0, MAX_SHEET_NAME_LENGTH)
+      .replace(/^'+|'+$/g, '')
+      .trim()
+    if (!cleaned) cleaned = `Sheet${index + 1}`
+    // Excel protects its own History sheet name.
+    if (cleaned.toLowerCase() === 'history') cleaned = `${cleaned}_`
     let name = cleaned
     for (let n = 2; used.has(name.toLowerCase()); n++) {
       const suffix = ` (${n})`
