@@ -229,6 +229,68 @@ describe('computer held keys and modifiers', () => {
     ])
   })
 
+  it('gives held named keys their text and shifted symbols Shift', async () => {
+    const space = page()
+    await space.run({ action: 'hold_key', keys: 'space', duration: 0 })
+    expect(
+      space.events.find(
+        (event) => event.type === 'keyDown' && event.key === 'Space',
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        type: 'keyDown',
+        key: 'Space',
+        code: 'Space',
+        windowsVirtualKeyCode: 32,
+        text: ' ',
+      }),
+    )
+    const enter = page()
+    await enter.run({ action: 'hold_key', keys: 'Return', duration: 0 })
+    expect(
+      enter.events.find(
+        (event) => event.type === 'keyDown' && event.key === 'Enter',
+      ),
+    ).toEqual(
+      expect.objectContaining({
+        type: 'keyDown',
+        key: 'Enter',
+        code: 'Enter',
+        windowsVirtualKeyCode: 13,
+        text: '\r',
+      }),
+    )
+    const shifted = page()
+    await shifted.run({ action: 'hold_key', keys: '?', duration: 0 })
+    const question = shifted.events.filter(
+      (event) => event.type === 'keyDown' || event.type === 'keyUp',
+    )
+    expect(question).toEqual([
+      expect.objectContaining({
+        type: 'keyDown',
+        key: '?',
+        code: 'Slash',
+        modifiers: 8,
+        text: '?',
+      }),
+      expect.objectContaining({ type: 'keyUp', key: '?', modifiers: 8 }),
+    ])
+  })
+
+  it.skipIf(process.platform !== 'darwin')(
+    'sends macOS editing commands for held combos',
+    async () => {
+      const target = page()
+      await target.run({ action: 'hold_key', keys: 'cmd+a', duration: 0 })
+      const main = target.events.find(
+        (event) => event.type === 'keyDown' && event.key === 'a',
+      )
+      expect(main).toEqual(
+        expect.objectContaining({ modifiers: 4, commands: ['selectAll'] }),
+      )
+    },
+  )
+
   it('carries held modifiers on scroll and drag mouse events', async () => {
     const target = page()
     await target.run({

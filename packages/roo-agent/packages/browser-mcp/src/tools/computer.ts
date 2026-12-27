@@ -1,5 +1,7 @@
 import { ensureInputFocus } from '@roo/browser-core/core/input/focus'
 import {
+  editingCommand,
+  getCharText,
   getKeyInfo,
   normalizeKey,
   pressCombo,
@@ -327,23 +329,32 @@ async function holdKeys(
       const info = getKeyInfo(key)
       const modifier = key in MODIFIER_BITS
       const last = index === pressed.length - 1
+      const keyModifiers = modifier
+        ? 0
+        : info.shift && mask === 0
+          ? MODIFIER_BITS.Shift
+          : mask
+      const char = getCharText(key)
       const text =
         last &&
         !modifier &&
-        key.length === 1 &&
+        char &&
         !(
           mask &
           (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta)
         )
-          ? key
+          ? char
           : ''
+      const command =
+        last && !modifier ? editingCommand(keyModifiers, key) : undefined
       await session.Input.dispatchKeyEvent({
         type: 'keyDown',
         key,
         code: info.code,
         windowsVirtualKeyCode: info.keyCode,
-        ...(!modifier && mask ? { modifiers: mask } : {}),
+        ...(keyModifiers ? { modifiers: keyModifiers } : {}),
         ...(text ? { text } : {}),
+        ...(command ? { commands: [command] } : {}),
       })
       down.push(key)
     }
@@ -352,12 +363,17 @@ async function holdKeys(
     for (const key of down.reverse()) {
       const info = getKeyInfo(key)
       const modifier = key in MODIFIER_BITS
+      const keyModifiers = modifier
+        ? 0
+        : info.shift && mask === 0
+          ? MODIFIER_BITS.Shift
+          : mask
       await session.Input.dispatchKeyEvent({
         type: 'keyUp',
         key,
         code: info.code,
         windowsVirtualKeyCode: info.keyCode,
-        ...(!modifier && mask ? { modifiers: mask } : {}),
+        ...(keyModifiers ? { modifiers: keyModifiers } : {}),
       }).catch(() => {})
     }
   }

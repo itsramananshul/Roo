@@ -124,7 +124,7 @@ const KEY_TEXT: Record<string, string> = {
   ' ': ' ',
 }
 
-function getCharText(key: string): string {
+export function getCharText(key: string): string {
   if (KEY_TEXT[key]) return KEY_TEXT[key]
   return key.length === 1 ? key : ''
 }
@@ -304,10 +304,10 @@ const MAC_COMMANDS: ReadonlyMap<string, string> = new Map(
 )
 
 /** The command a combo needs spelled out; elsewhere only select-all has one. */
-function editingCommand(
+export function editingCommand(
   modifiers: number,
   key: string,
-  os: NodeJS.Platform,
+  os: NodeJS.Platform = platform(),
 ): string | undefined {
   const name = key.length === 1 ? key.toLowerCase() : key
   if (os === 'darwin') return MAC_COMMANDS.get(`${modifiers} ${name}`)
