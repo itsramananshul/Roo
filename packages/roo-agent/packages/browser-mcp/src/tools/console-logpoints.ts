@@ -13,8 +13,9 @@ import { pageRequest } from './page-request'
  * original source behind a source map (bundled apps), the position is
  * translated to the generated script first.
  *
- * Enabling the debugger makes `debugger;` statements pause the page, so this
- * module resumes any pause it did not ask for at once.
+ * Enabling the debugger would let `debugger;` statements pause the page, so
+ * the monitor session skips all pauses: it never interrupts on its own, and
+ * pauses from another debugger session such as DevTools are left alone.
  */
 
 const MAX_LOGPOINTS = 50
@@ -142,6 +143,7 @@ async function ensureDebugger(
     subscribeDebuggerEvents(monitor, state)
   }
   await monitor.session.Debugger.enable({})
+  await monitor.session.Debugger.setSkipAllPauses({ skip: true })
   state.enabled = true
 }
 
@@ -156,11 +158,6 @@ function subscribeDebuggerEvents(
       url: event.url,
       ...(event.sourceMapURL && { sourceMapURL: event.sourceMapURL }),
     })
-  })
-  // Only conditional logpoints are ours and they never pause, so any pause
-  // is a `debugger;` statement or similar: let the page carry on.
-  monitor.on('Debugger.paused', () => {
-    void monitor.session.Debugger.resume().catch(() => {})
   })
 }
 

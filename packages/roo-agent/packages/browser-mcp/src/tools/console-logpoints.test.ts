@@ -74,6 +74,12 @@ function fakeDebugger(options: { refuseUrl?: string } = {}) {
         disable: async () => {
           calls.push('disable')
         },
+        setSkipAllPauses: async (params: { skip: boolean }) => {
+          calls.push(`skipAllPauses:${params.skip}`)
+        },
+        resume: async () => {
+          calls.push('resume')
+        },
         setBreakpointByUrl: async (params: {
           url?: string
           lineNumber: number
@@ -166,6 +172,18 @@ describe('adding a logpoint after a page reload', () => {
       'set:https://shop.test/bundle.js:2:0',
       'set:https://shop.test/bundle.js:0:0',
     ])
+  })
+
+  it("leaves another debugger session's pause alone", async () => {
+    const fake = fakeDebugger()
+    await addLogpoint(fake.monitor, {
+      file: 'app.js',
+      line: 1,
+      expression: '"LOG"',
+    })
+    expect(fake.calls).toContain('skipAllPauses:true')
+    fake.emit('Debugger.paused', { reason: 'other', hitBreakpoints: ['x'] })
+    expect(fake.calls).not.toContain('resume')
   })
 
   it('removes breakpoints it already set when a later one fails', async () => {
