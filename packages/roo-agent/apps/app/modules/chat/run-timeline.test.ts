@@ -106,7 +106,7 @@ describe('buildRunTimeline', () => {
       },
     ] as ExecutionStepRecord[]
 
-    const turns = buildRunTimeline(messages, stored, steps)
+    const turns = buildRunTimeline(messages, stored, steps, true)
     expect(turns.map((turn) => turn.promptText)).toEqual(['open it', 'click'])
     expect(turns[0]?.entries.map((entry) => entry.toolName)).toEqual([
       'navigate_page',
@@ -245,6 +245,23 @@ describe('buildRunTimeline', () => {
     ])
     expect(turns[1]?.entries.map((entry) => entry.toolCallId)).toEqual(['t4'])
     expect(turns[1]?.userMessage?.id).toBe('r2')
+  })
+
+  it('shows an unfinished tool as stopped once the chat is not running', () => {
+    const messages = [
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'go' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [toolPart('t1', 'navigate', 'input-available')],
+      },
+    ] as unknown as UIMessage[]
+    expect(
+      buildRunTimeline(messages, [], [], true)[0]?.entries[0]?.status,
+    ).toBe('running')
+    expect(
+      buildRunTimeline(messages, [], [], false)[0]?.entries[0]?.status,
+    ).toBe('stopped')
   })
 
   it('leaves other tools with such fields and unreadable results alone', () => {
