@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { getToolOutputDir } from '../tool-output-dir'
 import { identityOf, moveDownload } from './downloaded-file'
 
@@ -32,7 +32,9 @@ function notePath(folder: string, guid: string): string {
 }
 
 export function noteCaptured(folder: string, guid: string, name: string): void {
-  const note: CaptureNote = { path: join(folder, name), pid: process.pid }
+  // A site suggests the name: it must not lead out of the folder.
+  const path = join(folder, basename(name))
+  const note: CaptureNote = { path, pid: process.pid }
   try {
     mkdirSync(dirname(folder), { recursive: true })
     writeFileSync(notePath(folder, guid), JSON.stringify(note), { mode: 0o600 })
