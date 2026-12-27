@@ -19,20 +19,31 @@ type RunnerWindow = Window & {
   __rooAutoconsent?: {
     state: RunnerState
     start(options: { detectRetries: number }): void
+    stop(): void
   }
 }
 
 const target = window as RunnerWindow
 if (!target.__rooAutoconsent) {
   const state: RunnerState = { messages: [], detectedCmps: [], clicks: 0 }
+  let active: { running: boolean } | null = null
+  const stop = () => {
+    if (active) active.running = false
+    active = null
+  }
   target.__rooAutoconsent = {
     state,
+    stop,
     start(options) {
+      stop()
       state.messages = []
       state.detectedCmps = []
       state.clicks = 0
       delete state.lifecycle
+      const run = { running: true }
+      active = run
       const instance = new AutoConsent(async (message) => {
+        if (!run.running) return
         const record = message as unknown as {
           type: string
           state?: {
@@ -51,6 +62,31 @@ if (!target.__rooAutoconsent) {
         if (record.type === 'eval') return
         if (state.messages.length < 50) state.messages.push(record)
       })
+      const actions = instance.domActions as unknown as Record<
+        string,
+        (...args: unknown[]) => unknown
+      >
+      for (const name of ['click', 'clickElement', 'waitForThenClick']) {
+        const original = actions[name]
+        if (typeof original !== 'function') continue
+        actions[name] = async (...args: unknown[]) => {
+          if (!run.running) return false
+          return original.apply(actions, args)
+        }
+      }
+      for (const name of ['doOptOut', 'doOptIn']) {
+        const original = (instance as unknown as Record<string, unknown>)[name]
+        if (typeof original !== 'function') continue
+        ;(instance as unknown as Record<string, unknown>)[name] = async (
+          ...args: unknown[]
+        ) => {
+          if (!run.running) return false
+          return (original as (...a: unknown[]) => unknown).apply(
+            instance,
+            args,
+          )
+        }
+      }
       instance.initialize(
         {
           enabled: true,
