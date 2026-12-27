@@ -37,11 +37,13 @@ mock.module('@/components/ui/dialog', () => ({
   DialogTitle: Wrap,
 }))
 
+let activeResult: Record<string, unknown> = { data: null }
+
 mock.module('@/modules/playbooks/demo-recording.hooks', () => ({
   listRecordableTabs: async () => [
     { id: 5, title: 'Example tab', url: 'https://app.example' },
   ],
-  useActiveDemoRecording: () => ({ data: null }),
+  useActiveDemoRecording: () => activeResult,
   useDemoRecordingSteps: () => ({ data: [], error: null }),
   useSaveDemonstration: () => ({
     isPending: false,
@@ -72,6 +74,7 @@ const { RecordDemonstration } = await import('./RecordDemonstration')
 afterEach(() => {
   document.body.innerHTML = ''
   contents.length = 0
+  activeResult = { data: null }
 })
 
 const click = (text: string) => {
@@ -108,5 +111,32 @@ it('keeps the review dialog open when clicked beside or escaped', async () => {
   const preventEscape = mock(() => {})
   onEscapeKeyDown({ preventDefault: preventEscape })
   expect(preventEscape).toHaveBeenCalled()
+  await act(async () => root.unmount())
+})
+
+it('does not restore a cached recording when its check failed', async () => {
+  activeResult = {
+    data: {
+      recordingId: 'rec-old',
+      tabId: 5,
+      startedAt: 1,
+      startUrl: 'https://app.example/',
+      steps: [],
+    },
+    isFetching: false,
+    isFetchedAfterMount: true,
+    isError: true,
+  }
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host as unknown as Element)
+  await act(async () => root.render(createElement(RecordDemonstration)))
+
+  expect(document.body.textContent).not.toContain('Recording in')
+  expect(
+    [...document.querySelectorAll('button')].some((button) =>
+      button.textContent?.includes('Record'),
+    ),
+  ).toBe(true)
   await act(async () => root.unmount())
 })

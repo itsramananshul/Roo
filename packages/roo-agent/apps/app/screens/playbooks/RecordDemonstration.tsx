@@ -90,6 +90,7 @@ export const RecordDemonstration: FC = () => {
       phase.kind !== 'idle' ||
       !running ||
       active.isFetching ||
+      active.isError ||
       !active.isFetchedAfterMount
     ) {
       return
@@ -124,7 +125,13 @@ export const RecordDemonstration: FC = () => {
     return () => {
       cancelled = true
     }
-  }, [active.data, active.isFetching, active.isFetchedAfterMount, phase.kind])
+  }, [
+    active.data,
+    active.isFetching,
+    active.isError,
+    active.isFetchedAfterMount,
+    phase.kind,
+  ])
 
   const openPicker = async () => {
     try {
