@@ -246,6 +246,10 @@ async function callerCurrentPage(
   const caller = ctx.caller
   if (!caller) return undefined
   const ownership = tabOwnershipOf(ctx.session)
+  const pages = await ctx.session.pages.list()
+  // Claims of tabs closed by other tools, such as a background read, must
+  // not be taken for the caller's newest page.
+  ownership.retainOnly(pages.map((page) => page.tabId))
   const candidates: Array<{ tabId: number; source: 'task' | 'recent' }> = []
   if (caller.contextTabId !== undefined) {
     candidates.push({ tabId: caller.contextTabId, source: 'task' })
@@ -253,7 +257,6 @@ async function callerCurrentPage(
   const recent = ownership.lastUsedBy(caller.id)
   if (recent !== undefined) candidates.push({ tabId: recent, source: 'recent' })
   if (candidates.length === 0) return undefined
-  const pages = await ctx.session.pages.list()
   for (const candidate of candidates) {
     const page = pages.find((p) => p.tabId === candidate.tabId)
     if (page) return { page, source: candidate.source }
