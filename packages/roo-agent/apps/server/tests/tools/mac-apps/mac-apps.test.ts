@@ -833,6 +833,38 @@ describe('runMacApps refusals', () => {
     ])
   })
 
+  it('opens an app with a two-part bundle id as a bundle id', async () => {
+    const opened: string[][] = []
+    const fake = fakeRunner((req) => {
+      if (req.mode !== 'resolve_app') return {}
+      if (req.bundleId === 'md.obsidian')
+        return {
+          app: {
+            path: '/Applications/Obsidian.app',
+            bundleId: 'md.obsidian',
+            name: 'Obsidian',
+          },
+        }
+      return { app: null }
+    })
+    const ctx = ctxWith(fake.run, {
+      exec: async (file, args) => {
+        opened.push([file, ...args])
+        return { ok: true, stdout: '', stderr: '' }
+      },
+    })
+    const result = await runMacApps(
+      input({ action: 'open', app: 'md.obsidian' }),
+      ctx,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(fake.calls[0]).toMatchObject({
+      mode: 'resolve_app',
+      bundleId: 'md.obsidian',
+    })
+    expect(opened).toEqual([['/usr/bin/open', '-b', 'md.obsidian']])
+  })
+
   it('refuses a Delete button the user did not ask for, without an approval channel', async () => {
     const { ctx, refOf, fake } = await withTree()
     const result = await runMacApps(
@@ -1400,6 +1432,8 @@ describe('helpers', () => {
     expect(pickApp(APPS.apps, undefined)).toMatchObject({ name: 'TextEdit' })
     expect('error' in pickApp(APPS.apps, 'Mail')).toBe(true)
     expect('error' in pickApp(APPS.apps, 'e')).toBe(true)
+    const element = [{ pid: 7, name: 'Element', bundleId: 'im.riot.app' }]
+    expect(pickApp(element, 'im.riot.app')).toMatchObject({ name: 'Element' })
   })
 
   it('reads PNG sizes and maps OCR boxes to screen points', () => {

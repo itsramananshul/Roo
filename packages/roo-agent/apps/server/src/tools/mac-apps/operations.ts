@@ -335,10 +335,13 @@ export function pickApp(
     const byPid = apps.find((app) => app.pid === Number(q))
     if (byPid) return byPid
   }
-  const lower = q.toLowerCase().replace(/\.app$/, '')
+  const raw = q.toLowerCase()
+  const lower = raw.replace(/\.app$/, '')
   const exact =
+    apps.find((app) => app.bundleId.toLowerCase() === raw) ??
     apps.find((app) => app.bundleId.toLowerCase() === lower) ??
-    apps.find((app) => app.name.toLowerCase() === lower)
+    apps.find((app) => app.name.toLowerCase() === lower) ??
+    apps.find((app) => app.name.toLowerCase() === raw)
   if (exact) return exact
   const partial = apps.filter((app) => app.name.toLowerCase().includes(lower))
   if (partial.length === 1) return partial[0] as AppEntry
@@ -601,8 +604,11 @@ async function actOpen(kit: Kit): Promise<MacAppsToolResult> {
       target = resolve(target)
     }
   }
+  const appParts = args.app?.split('.') ?? []
   const looksLikeBundleId =
-    !!args.app && /^[a-z0-9-]+(\.[a-z0-9-]+){2,}$/i.test(args.app)
+    !!args.app &&
+    appParts.length >= (appParts.at(-1)?.toLowerCase() === 'app' ? 3 : 2) &&
+    appParts.every((part) => /^[a-z0-9-]+$/i.test(part))
   const resolved = await call({
     mode: 'resolve_app',
     ...(args.app &&
