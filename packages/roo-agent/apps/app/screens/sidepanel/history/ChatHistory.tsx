@@ -12,8 +12,11 @@ import { ConversationList } from './components/ConversationList'
 import type { HistoryConversation } from './components/types'
 import { conversationPinnedLabel, groupConversations } from './components/utils'
 
-/** Another tab or the phone can add or finish a chat while History is open. */
-const HISTORY_REFRESH_MS = 2_000
+/**
+ * Another tab or the phone can add or finish a chat while History is open.
+ * Matches the sidebar list; React Query pauses polling while the page is hidden.
+ */
+const HISTORY_REFRESH_MS = 5_000
 
 /**
  * Conversations stored on this machine.

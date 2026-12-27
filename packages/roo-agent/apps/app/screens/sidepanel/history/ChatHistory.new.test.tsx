@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'bun:test'
+import { beforeEach, expect, it, setDefaultTimeout } from 'bun:test'
 import {
   mountTree,
   resetServer,
@@ -12,6 +12,8 @@ const { ChatHistory } = await import('./ChatHistory')
 const { ChatSessionProvider, useChatSessionContext } = await import(
   '@/modules/chat/chat-session-context'
 )
+
+setDefaultTimeout(15_000)
 
 const ID = '00000000-0000-4000-8000-00000000000c'
 let session: ReturnType<typeof useChatSessionContext>
@@ -58,7 +60,7 @@ it('refreshes while the history page stays open', async () => {
   )
   const added = server.saved.get(ID)
   if (added) added.lastUserMessage = 'Chat from the phone'
-  await panel.settle(2500)
+  await panel.settle(5500)
   expect(document.body.textContent).toContain('Chat from the phone')
   await panel.unmount()
 })
