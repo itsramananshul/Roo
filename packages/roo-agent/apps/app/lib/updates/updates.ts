@@ -148,6 +148,13 @@ function compareVersions(a: string, b: string): number {
   return left.prerelease < right.prerelease ? -1 : 1
 }
 
+/** True when a notice names a version the running build already has. */
+function noticeIsOld(latest: string, running: string | null | undefined) {
+  const now = versionOf(running)
+  if (!now || !parseVersion(latest) || !parseVersion(now)) return false
+  return compareVersions(now, latest) >= 0
+}
+
 /** Drops a notice for the running version or an older one. */
 export function noticeForRunningVersion(
   notice: UpdateNotice | null,
@@ -182,7 +189,7 @@ export function noticeFromStatus(
   if (
     previous &&
     versionOf(previous.latest) &&
-    versionOf(previous.latest) === versionOf(status.current)
+    noticeIsOld(versionOf(previous.latest) as string, status.current)
   ) {
     return null
   }

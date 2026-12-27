@@ -613,6 +613,28 @@ describe('install', () => {
     expect(existsSync(join(updatesDir, 'roo-install-helper.ps1'))).toBe(true)
   })
 
+  it('records the downloaded version on Windows when a newer release has no installer', async () => {
+    windowsRelease()
+    const dir = fakeWindowsInstall()
+    const updatesDir = mkdtempSync(join(tmpdir(), 'roo-updates-'))
+    const { service, spawned } = makeService({
+      platform: 'win32',
+      arch: 'x64',
+      installDir: dir,
+      updatesDir,
+      env: { SystemRoot: 'C:\\Windows' },
+    })
+    await service.startDownload()
+    await service.waitForDownload()
+    fake.release = release('v0.0.171', [])
+    const status = await service.getStatus({ refresh: true })
+    expect(status.latest).toBe('0.0.171')
+    expect(status.asset).toBeNull()
+    await service.install()
+    expect(spawned).toHaveLength(1)
+    expect(spawned[0]?.env.ROO_UPDATE_VERSION).toBe('0.0.170')
+  })
+
   it('refuses an update that the disk has no room for', async () => {
     windowsRelease()
     const dir = fakeWindowsInstall()
