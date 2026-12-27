@@ -28,6 +28,16 @@ describe('matchOption', () => {
     })
   })
 
+  it('prefers an exact label over another option hidden value', () => {
+    const qty = ['1', '2', '3', '4'].map((label, i) => ({
+      label,
+      value: String(i),
+    }))
+    expect(matchOption(qty, '1')).toEqual({ kind: 'match', index: 0 })
+    expect(matchOption(qty, '2')).toEqual({ kind: 'match', index: 1 })
+    expect(matchOption(qty, '3')).toEqual({ kind: 'match', index: 2 })
+  })
+
   it('then a label that differs only in case or spacing', () => {
     expect(matchOption(COUNTRIES, '  united   kingdom ')).toEqual({
       kind: 'match',
