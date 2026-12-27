@@ -11,6 +11,7 @@ import {
   OPENAI,
   resetServer,
 } from '@/modules/chat/chat-session.test-harness'
+import { consumePendingHomeMessage } from '@/modules/chat/pending-home-message'
 
 /** Saves the default provider, which every send from here does first. */
 let saveDefault: () => Promise<void>
@@ -121,7 +122,12 @@ it('keeps the message and says so when the server does not answer', async () => 
   await page.run(() =>
     box().onKeyDown({ key: 'Enter', nativeEvent: {}, preventDefault() {} }),
   )
-  expect(path).toStartWith('/home/chat?q=my+important+long+task')
+  expect(path).toStartWith('/home/chat?handoff=')
+  expect(path).not.toContain('my+important')
+  const handoff = new URLSearchParams(path.split('?')[1] ?? '').get('handoff')
+  expect(consumePendingHomeMessage(handoff)?.text).toBe(
+    'my important long task',
+  )
 })
 
 it('keeps the message in the box, once, while the server hangs', async () => {
@@ -141,5 +147,10 @@ it('keeps the message in the box, once, while the server hangs', async () => {
   expect(box().readOnly).toBe(true)
   expect(saves).toBe(1)
   await page.run(() => answer())
-  expect(path).toStartWith('/home/chat?q=my+important+long+task')
+  expect(path).toStartWith('/home/chat?handoff=')
+  expect(path).not.toContain('my+important')
+  const handoff = new URLSearchParams(path.split('?')[1] ?? '').get('handoff')
+  expect(consumePendingHomeMessage(handoff)?.text).toBe(
+    'my important long task',
+  )
 })
