@@ -144,11 +144,26 @@ export async function pageFetch(
     `(async () => {
       try {
         const response = await fetch(${JSON.stringify(url)}, ${options});
-        const text = await response.text();
+        const contentType = response.headers.get('content-type') || '';
+        const bytes = new Uint8Array(await response.arrayBuffer());
+        let label = (/charset\\s*=\\s*["']?([^;"'\\s]+)/i.exec(contentType) || [])[1];
+        if (!label) {
+          let head = '';
+          for (let i = 0; i < bytes.length && i < 256; i++) head += String.fromCharCode(bytes[i]);
+          const xml = /<\\?xml[^>]*\\bencoding\\s*=\\s*["']([^"']+)["']/i.exec(head);
+          if (xml) label = xml[1];
+        }
+        let text;
+        if (label && !/^utf-?8$/i.test(label)) {
+          try { text = new TextDecoder(label).decode(bytes); }
+          catch (error) { text = new TextDecoder().decode(bytes); }
+        } else {
+          text = new TextDecoder().decode(bytes);
+        }
         return {
           ok: response.ok,
           status: response.status,
-          contentType: response.headers.get('content-type') || '',
+          contentType,
           text: text.slice(0, ${PAGE_ACCESS_LIMITS.FETCH_MAX_CHARS}),
           truncated: text.length > ${PAGE_ACCESS_LIMITS.FETCH_MAX_CHARS},
         };

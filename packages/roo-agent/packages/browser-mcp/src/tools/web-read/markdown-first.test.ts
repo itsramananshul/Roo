@@ -9,7 +9,13 @@ import {
 
 type Site = Record<
   string,
-  { type: string; body: string; byAccept?: boolean; finalUrl?: string }
+  {
+    type: string
+    body: string
+    bytes?: Uint8Array
+    byAccept?: boolean
+    finalUrl?: string
+  }
 >
 
 function fakeFetch(site: Site, seen: string[] = []): FetchLike {
@@ -30,7 +36,14 @@ function fakeFetch(site: Site, seen: string[] = []): FetchLike {
       status: 200,
       ...(entry.finalUrl && { url: entry.finalUrl }),
       headers: { get: () => entry.type },
-      text: async () => entry.body,
+      text: async () =>
+        entry.bytes ? new TextDecoder().decode(entry.bytes) : entry.body,
+      arrayBuffer: async () => {
+        const bytes = entry.bytes ?? new TextEncoder().encode(entry.body)
+        const copy = new Uint8Array(bytes.byteLength)
+        copy.set(bytes)
+        return copy.buffer
+      },
     }
   }
 }
@@ -95,6 +108,24 @@ describe('markdown-first web_read', () => {
       }),
     })
     expect(result.extracted?.extractor).toBe('markdown:accept')
+  })
+
+  it('decodes markdown in the charset its content type names', async () => {
+    const body =
+      '# Notes\n\nCafé crème 3 €, served with fresh bread every morning.\n'
+    const bytes = Uint8Array.from(
+      Array.from(body, (char) => (char === '€' ? 0x80 : char.charCodeAt(0))),
+    )
+    const result = await tryMarkdownFirst(PAGE, {
+      fetchImpl: fakeFetch({
+        [`${PAGE}.md`]: {
+          type: 'text/markdown; charset=windows-1252',
+          body,
+          bytes,
+        },
+      }),
+    })
+    expect(result.extracted?.markdown).toContain('Café crème 3 €')
   })
 
   it('falls back to <url>.md and ignores HTML served as markdown', async () => {

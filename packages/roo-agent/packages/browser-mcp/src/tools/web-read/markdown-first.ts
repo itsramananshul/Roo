@@ -1,3 +1,4 @@
+import { decodeText } from '../stall-guard'
 import type { Extracted } from './html-extract'
 
 /**
@@ -34,6 +35,7 @@ export type FetchLike = (
   url?: string
   headers: { get(name: string): string | null }
   text(): Promise<string>
+  arrayBuffer?(): Promise<ArrayBuffer>
 }>
 
 export interface MarkdownFirstResult {
@@ -156,13 +158,14 @@ async function probe(
     })
     if (!response.ok)
       return { status: response.status, contentType: '', text: '' }
-    const text = (await response.text()).slice(
-      0,
-      MARKDOWN_FIRST_LIMITS.BODY_MAX_CHARS,
-    )
+    const contentType = response.headers.get('content-type') ?? ''
+    const full = response.arrayBuffer
+      ? decodeText(new Uint8Array(await response.arrayBuffer()), contentType)
+      : await response.text()
+    const text = full.slice(0, MARKDOWN_FIRST_LIMITS.BODY_MAX_CHARS)
     return {
       status: response.status,
-      contentType: response.headers.get('content-type') ?? '',
+      contentType,
       text,
       ...(response.url && { finalUrl: response.url }),
     }

@@ -6,7 +6,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { downloadsOf } from './downloads-tracker'
 import { executeTool } from './framework'
 import { web_read } from './web-read'
-import { PAGE_ACCESS_LIMITS } from './web-read/page-access'
+import { PAGE_ACCESS_LIMITS, pageFetch } from './web-read/page-access'
 import type { PageSignals } from './web-read/walls'
 
 const articleHtml = readFileSync(
@@ -186,6 +186,29 @@ afterEach(() => {
   if (previousDir === undefined) delete process.env.ROO_DIR
   else process.env.ROO_DIR = previousDir
   rmSync(rooDir, { recursive: true, force: true })
+})
+
+describe('pageFetch decoding', () => {
+  it('decodes a feed in the charset its content type names', async () => {
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => {
+          const fetchStub = async () =>
+            new Response(new Uint8Array([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]), {
+              headers: {
+                'content-type': 'application/rss+xml; charset=windows-1251',
+              },
+            })
+          const value = await new Function('fetch', `return ${expression}`)(
+            fetchStub,
+          )
+          return { result: { value } }
+        },
+      },
+    } as unknown as Parameters<typeof pageFetch>[0]
+    const fetched = await pageFetch(session, 'https://coastal.example/feed')
+    expect(fetched.text).toBe('Привет')
+  })
 })
 
 describe('web_read', () => {

@@ -1,10 +1,12 @@
 import { afterAll, afterEach, describe, expect, it } from 'bun:test'
 import {
+  decodeText,
   FetchStalledError,
   fetchStallTiming,
   guardedFetch,
   readBody,
   readText,
+  stallWatch,
 } from './stall-guard'
 
 /** A server that goes silent: no headers, or a body that stops mid-way. */
@@ -83,6 +85,31 @@ describe('server-side fetches that go silent', () => {
       ),
     )
     expect(outcome).toEqual({ value: 'xxxxxx' })
+  })
+
+  it('decodes a body in the charset its content type names', async () => {
+    const response = new Response(
+      new Uint8Array([0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2]),
+      {
+        headers: {
+          'content-type': 'application/rss+xml; charset=windows-1251',
+        },
+      },
+    )
+    const watch = stallWatch('https://x.test/feed')
+    try {
+      expect(await readText(response, watch)).toBe('Привет')
+    } finally {
+      watch.dispose()
+    }
+  })
+
+  it('reads the encoding from an XML declaration', () => {
+    const head = new TextEncoder().encode(
+      '<?xml version="1.0" encoding="windows-1251"?><rss>',
+    )
+    const body = new Uint8Array([...head, 0xcf, 0xf0, 0xe8, 0xe2, 0xe5, 0xf2])
+    expect(decodeText(body, 'application/rss+xml')).toContain('Привет')
   })
 
   it('reports Stop as the abort, not as a stall', async () => {
