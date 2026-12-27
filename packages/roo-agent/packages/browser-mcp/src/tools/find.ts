@@ -299,13 +299,39 @@ function isCard(node: DomNode): boolean {
   return false
 }
 
+/** Text in a hidden subtree: hidden/aria-hidden/inert or inline style display/visibility. */
+function hiddenNode(node: DomNode): boolean {
+  const name = node.nodeName
+  if (
+    name === 'SCRIPT' ||
+    name === 'STYLE' ||
+    name === 'NOSCRIPT' ||
+    name === 'TEMPLATE'
+  )
+    return true
+  const attrs = node.attributes
+  if (!attrs) return false
+  for (let i = 0; i + 1 < attrs.length; i += 2) {
+    const key = (attrs[i] as string).toLowerCase()
+    const value = (attrs[i + 1] as string).toLowerCase()
+    if (key === 'hidden' || key === 'inert') return true
+    if (key === 'aria-hidden' && value === 'true') return true
+    if (
+      key === 'style' &&
+      /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)/.test(value)
+    )
+      return true
+  }
+  return false
+}
+
 /** Visible-ish text under `node`, skipping the `exclude` subtree, scripts and styles. */
 function textOf(node: DomNode, exclude: number): string {
   const parts: string[] = []
   let length = 0
   const visit = (current: DomNode) => {
     if (length >= MAX_TEXT_CHARS || current.backendNodeId === exclude) return
-    if (current.nodeName === 'SCRIPT' || current.nodeName === 'STYLE') return
+    if (hiddenNode(current)) return
     if (current.nodeType === 3 && current.nodeValue) {
       const value = current.nodeValue.trim()
       if (value) {
