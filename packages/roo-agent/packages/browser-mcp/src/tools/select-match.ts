@@ -68,7 +68,8 @@ export function matchOption(
   | { kind: 'none' }
   | { kind: 'ambiguous'; indexes: number[] } {
   const tiers: Array<(option: SelectChoice) => boolean> = [
-    (option) => option.value === value || option.label === value,
+    (option) => option.label === value,
+    (option) => option.value === value,
     (option) => normalize(option.label) === normalize(value),
     (option) => hasWords(normalize(option.label), normalize(value)),
   ]
