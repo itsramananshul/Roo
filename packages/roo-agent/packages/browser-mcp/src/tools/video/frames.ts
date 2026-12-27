@@ -1,4 +1,5 @@
 import { chromeClip, pageZoom } from '@roo/browser-core/core/page-clip'
+import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { Jimp } from 'jimp'
 import type { CallBudget } from '../call-budget'
@@ -224,20 +225,22 @@ async function captureScreenBox(
   try {
     // Let the seek's loading spinner and the removed controls repaint away.
     await abortableDelay(SCREEN_SETTLE_MS)
-    const shot = await session.Page.captureScreenshot({
-      format: 'jpeg',
-      quality: 85,
-      fromSurface: true,
-      captureBeyondViewport: !inView,
-      clip: chromeClip({
-        x: box.x + box.scrollX,
-        y: box.y + box.scrollY,
-        width: box.width,
-        height: box.height,
-        scale,
-        zoom: pageZoom(await session.Page.getLayoutMetrics()),
+    const shot = await runExclusiveScreenshotCapture(session, async () =>
+      session.Page.captureScreenshot({
+        format: 'jpeg',
+        quality: 85,
+        fromSurface: true,
+        captureBeyondViewport: !inView,
+        clip: chromeClip({
+          x: box.x + box.scrollX,
+          y: box.y + box.scrollY,
+          width: box.width,
+          height: box.height,
+          scale,
+          zoom: pageZoom(await session.Page.getLayoutMetrics()),
+        }),
       }),
-    })
+    )
     return new Uint8Array(Buffer.from(shot.data, 'base64'))
   } finally {
     if (hadControls) {

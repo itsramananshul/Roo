@@ -18,7 +18,11 @@ import {
   injectAnnotationOverlay,
   removeAnnotationOverlay,
 } from './screenshot-overlay'
-import { runExclusiveScreenshotCapture } from './screenshot-queue'
+import {
+  captureInTime,
+  runExclusiveScreenshotCapture,
+  ScreenshotUnansweredError,
+} from './screenshot-queue'
 import { VISIBLE_RECT_WITH_POINT_FN } from './screenshot-visible-rect'
 import type { RefEntry } from './snapshot/refs'
 
@@ -77,19 +81,6 @@ export interface CaptureInput {
   options: ScreenshotCaptureOptions
 }
 
-/**
- * How long one Page.captureScreenshot waits before trying once more. A
- * capture that is waiting when the page navigates can be left unanswered by
- * Chromium until the CDP request timeout, so a short wait and one retry on
- * the new page keeps the tool responsive. The first capture is not abandoned:
- * a slow page's late answer still counts, and only a capture that never
- * answers fails after a much longer budget.
- */
-export const screenshotCaptureTiming = { attemptMs: 1_000 }
-
-/** How many attempt windows a slow capture may take before giving up. */
-const CAPTURE_GIVE_UP_FACTOR = 40
-
 interface CaptureAttempt<T> {
   params: Parameters<ProtocolApi['Page']['captureScreenshot']>[0]
   meta: T
@@ -101,106 +92,27 @@ interface CapturedScreenshot<T> {
   meta: T
 }
 
-async function captureScreenshotWithin<T>(
+/**
+ * Takes the picture, and once more when the first capture failed because its
+ * page went away. A capture without an answer is never repeated: Chromium
+ * saves and restores the tab's size, emulation and scrollbars around each one,
+ * so a second one beside it would restore the changed state for good.
+ */
+async function captureWithRetry<T>(
   pageSession: ProtocolApi,
-  firstAttempt: CaptureAttempt<T>,
-  options: {
-    allowRetry?: boolean
-    rebuild?: () => Promise<CaptureAttempt<T>>
-  } = {},
+  buildAttempt: () => Promise<CaptureAttempt<T>>,
+  allowRetry = true,
 ): Promise<CapturedScreenshot<T>> {
-  const attemptMs = screenshotCaptureTiming.attemptMs
-  const allowRetry = options.allowRetry ?? true
-  return await new Promise<CapturedScreenshot<T>>((resolve, reject) => {
-    let settled = false
-    let firstPending = true
-    let secondStarted = false
-    let firstRejected = false
-    let secondRejected = false
-    let lastError: unknown
-    let attemptTimer: ReturnType<typeof setTimeout> | undefined
-    let giveUpTimer: ReturnType<typeof setTimeout> | undefined
-    const finish = (value?: CapturedScreenshot<T>, error?: unknown) => {
-      if (settled) return
-      settled = true
-      if (attemptTimer) clearTimeout(attemptTimer)
-      if (giveUpTimer) clearTimeout(giveUpTimer)
-      if (value) {
-        resolve(value)
-        return
-      }
-      reject(
-        error ??
-          lastError ??
-          new Error(
-            'The page did not answer the screenshot because it is navigating or not responding. Try again once it has loaded.',
-          ),
-      )
-    }
-    const checkRejected = () => {
-      if (!settled && secondStarted && firstRejected && secondRejected) {
-        finish(undefined, lastError)
-      }
-    }
-    const startSecond = () => {
-      if (settled || secondStarted || !allowRetry) return
-      secondStarted = true
-      const prepared = options.rebuild
-        ? options.rebuild()
-        : Promise.resolve(firstAttempt)
-      prepared.then(
-        (attempt) => {
-          if (settled) return
-          const retry = pageSession.Page.captureScreenshot(attempt.params)
-          retry.then(
-            (result) => {
-              if (!settled && result) {
-                finish({ result, retried: true, meta: attempt.meta })
-              }
-            },
-            (error) => {
-              secondRejected = true
-              lastError = error
-              checkRejected()
-            },
-          )
-        },
-        (error) => {
-          secondRejected = true
-          lastError = error
-          checkRejected()
-        },
-      )
-    }
-    const first = pageSession.Page.captureScreenshot(firstAttempt.params)
-    first.then(
-      (result) => {
-        firstPending = false
-        if (!settled && result) {
-          finish({ result, retried: false, meta: firstAttempt.meta })
-        }
-      },
-      (error) => {
-        firstPending = false
-        firstRejected = true
-        lastError = error
-        if (allowRetry) {
-          startSecond()
-          checkRejected()
-        } else {
-          finish(undefined, error)
-        }
-      },
-    )
-    if (allowRetry) {
-      attemptTimer = setTimeout(() => {
-        if (!settled && firstPending) startSecond()
-      }, attemptMs)
-    }
-    giveUpTimer = setTimeout(() => {
-      if (!settled) finish(undefined, lastError)
-    }, attemptMs * CAPTURE_GIVE_UP_FACTOR)
-  })
+  const first = await buildAttempt()
+  try {
+    const result = await captureInTime(pageSession, first.params)
+    return { result, retried: false, meta: first.meta }
+  } catch (error) {
+    if (!allowRetry || error instanceof ScreenshotUnansweredError) throw error
+  }
+  const second = await buildAttempt()
+  const result = await captureInTime(pageSession, second.params)
+  return { result, retried: true, meta: second.meta }
 }
 
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
@@ -249,12 +161,7 @@ async function capturePlainScreenshot(
       meta: { whole },
     }
   }
-  const firstAttempt = await buildAttempt()
-  const { result, meta } = await captureScreenshotWithin(
-    pageSession,
-    firstAttempt,
-    { rebuild: buildAttempt },
-  )
+  const { result, meta } = await captureWithRetry(pageSession, buildAttempt)
   const whole = meta.whole
 
   return {
@@ -325,16 +232,12 @@ async function captureAnnotatedScreenshot({
         meta: { whole },
       }
     }
-    const firstAttempt = await buildAttempt()
-    const { result, retried, meta } = await captureScreenshotWithin(
+    const { result, retried, meta } = await captureWithRetry(
       pageSession,
-      firstAttempt,
-      {
-        // Retrying after navigation would pair the new page's picture with
-        // boxes collected from the old page.
-        allowRetry: annotations.length === 0,
-        rebuild: buildAttempt,
-      },
+      buildAttempt,
+      // Retrying after navigation would pair the new page's picture with
+      // boxes collected from the old page.
+      annotations.length === 0,
     )
     const whole = meta.whole
     return {

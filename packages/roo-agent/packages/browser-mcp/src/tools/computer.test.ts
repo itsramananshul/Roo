@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test'
+import { runExclusiveScreenshotCapture } from '@roo/browser-core/core/screenshot-queue'
 import { z } from 'zod/v4'
 import {
   computer,
@@ -92,7 +93,7 @@ describe('computer on a scaled display', () => {
     }
     const run = (args: Record<string, unknown>) =>
       computer.handler({ page: 1, ...args } as never, ctx as never, {} as never)
-    return { run, clicks, clips, events }
+    return { run, clicks, clips, events, session }
   }
   type Clip = { width: number; height: number; scale: number }
 
@@ -114,6 +115,21 @@ describe('computer on a scaled display', () => {
       expect(page.clicks.at(-1)).toEqual({ x: 600, y: 400 })
     })
   }
+
+  it('takes its picture after the one another tool is taking of the tab', async () => {
+    const page = pageAt(1, { width: 1200, height: 800 })
+    const other = Promise.withResolvers<void>()
+    const running = runExclusiveScreenshotCapture(
+      page.session as never,
+      () => other.promise,
+    )
+    const shot = page.run({ action: 'screenshot' })
+    await Bun.sleep(20)
+    expect(page.clips).toHaveLength(0)
+    other.resolve()
+    await Promise.all([running, shot])
+    expect(page.clips).toHaveLength(1)
+  })
 
   it('refuses clicks, scrolls and zooms outside the last screenshot', async () => {
     const page = pageAt(1, { width: 1200, height: 800 })
