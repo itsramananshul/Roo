@@ -747,6 +747,11 @@ async function clearOverride(
     case 'device':
       await session.Emulation.clearDeviceMetricsOverride()
       await session.Emulation.setTouchEmulationEnabled({ enabled: false })
+      if (overrides.userAgentSource === 'device') {
+        delete overrides.userAgent
+        delete overrides.userAgentSource
+        await applyUserAgent(session, overrides, realUserAgent)
+      }
       break
     case 'geolocation':
       await session.Emulation.clearGeolocationOverride()
