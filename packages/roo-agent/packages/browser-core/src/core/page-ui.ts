@@ -90,6 +90,8 @@ const MAX_POPUPS = 50
  * address later on must not be taken for it.
  */
 const POPUP_TARGET_WAIT_MS = 10_000
+/** A middle click's new tab appears right away; later tabs are not its own. */
+const MIDDLE_CLICK_TARGET_WAIT_MS = 1_000
 
 export class PageUiTracker {
   private readonly pageBySession = new Map<SessionId, number>()
@@ -257,6 +259,16 @@ export class PageUiTracker {
    * with this page in recordTargetCreated.
    */
   noteMiddleClick(pageId: number): void {
+    for (let index = this.popups.length - 1; index >= 0; index--) {
+      const popup = this.popups[index]
+      if (
+        popup?.middleClick &&
+        popup.targetId === undefined &&
+        popup.openerPageId === pageId
+      ) {
+        this.popups.splice(index, 1)
+      }
+    }
     this.pushPopup({
       openerPageId: pageId,
       ...(this.targetByPage.has(pageId) && {
@@ -419,7 +431,10 @@ export class PageUiTracker {
       .find(
         (popup) =>
           popup.targetId === undefined &&
-          Date.now() - popup.at < POPUP_TARGET_WAIT_MS &&
+          Date.now() - popup.at <
+            (popup.middleClick
+              ? MIDDLE_CLICK_TARGET_WAIT_MS
+              : POPUP_TARGET_WAIT_MS) &&
           (openerPageId === undefined || popup.openerPageId === openerPageId) &&
           sameUrlish(popup.url, url),
       )

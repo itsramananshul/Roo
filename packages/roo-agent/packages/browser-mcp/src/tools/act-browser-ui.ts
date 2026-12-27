@@ -127,7 +127,7 @@ export async function runWithBrowserUi<T>(
   for (
     let step = 0;
     step < POPUP_SETTLE_STEPS &&
-    opened.some((popup) => popup.targetId === undefined);
+    opened.some((popup) => !popup.middleClick && popup.targetId === undefined);
     step++
   ) {
     await delay(POPUP_SETTLE_STEP_MS)

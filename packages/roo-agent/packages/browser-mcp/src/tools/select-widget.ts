@@ -237,6 +237,57 @@ async function optionsAtCentre(
   return found
 }
 
+/** Whether a list element or one of its ancestors is hidden before the click. */
+const LIST_HIDDEN_FN = `function(){
+  for(var el=this;el&&el.nodeType===1;el=el.parentElement||(el.getRootNode&&el.getRootNode().host)){
+    var s=getComputedStyle(el);
+    if(s.display==='none'||s.visibility==='hidden'||Number(s.opacity)===0||s.pointerEvents==='none') return true;
+  }
+  return false;
+}`
+
+/**
+ * Options in the page before the click that could belong to this control.
+ * Native selects and lists another control names are left out, and options
+ * in a hidden list need no pre-click probe: they were not visible yet.
+ */
+async function earlierOptionsState(
+  session: ProtocolApi,
+  options: AxOption[],
+): Promise<{ candidates: AxOption[]; visible: Set<number> }> {
+  const owners = new Map<number, unknown>()
+  const hidden = new Map<number, boolean>()
+  const lists = [
+    ...new Set(
+      options
+        .map((option) => option.list)
+        .filter((list): list is number => list !== undefined),
+    ),
+  ]
+  await Promise.all(
+    lists.map(async (list) => {
+      const [owner, isHidden] = await Promise.all([
+        callOn(session, list, LIST_OWNER_FN).catch(() => undefined),
+        callOn(session, list, LIST_HIDDEN_FN).catch(() => false),
+      ])
+      owners.set(list, owner)
+      hidden.set(list, isHidden === true)
+    }),
+  )
+  const candidates = options.filter((option) => {
+    if (option.list === undefined) return true
+    const owner = owners.get(option.list)
+    return owner !== 'native' && owner !== 'named'
+  })
+  const probeBefore = candidates.filter(
+    (option) => option.list === undefined || hidden.get(option.list) !== true,
+  )
+  return {
+    candidates,
+    visible: await optionsAtCentre(session, probeBefore),
+  }
+}
+
 /** The element an `aria-controls` id points at in the control's own document. */
 async function controlledElement(
   session: ProtocolApi,
@@ -525,9 +576,10 @@ async function openWidgetOptions(
   // Options of a list already in the page but hidden (opacity 0, pointer-events
   // none) are in the tree before and after the click; remember which were
   // already at their own centre so those that became visible can be used.
-  const visibleBefore = opens
-    ? await optionsAtCentre(session, earlier)
-    : new Set<number>()
+  const earlierState =
+    opens && !info.controls && earlier.length > 0
+      ? await earlierOptionsState(session, earlier)
+      : { candidates: [], visible: new Set<number>() }
   // react-select keeps an input without a size beside the box it draws.
   const byKey =
     opens &&
@@ -555,9 +607,9 @@ async function openWidgetOptions(
       )
       if (!own) return undefined
       if (own.length > 0) return own
-      if (earlier.length > 0) {
-        const fresh = earlier.filter(
-          (option) => !visibleBefore.has(option.backendNodeId),
+      if (earlierState.candidates.length > 0) {
+        const fresh = earlierState.candidates.filter(
+          (option) => !earlierState.visible.has(option.backendNodeId),
         )
         const nowAt = await optionsAtCentre(session, fresh)
         const becameVisible = fresh.filter((option) =>

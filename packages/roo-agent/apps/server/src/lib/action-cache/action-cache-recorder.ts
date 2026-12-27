@@ -517,7 +517,7 @@ export class ActionCacheRecorder {
       )
       return
     }
-    for (const draft of drafts) {
+    for (const [index, draft] of drafts.entries()) {
       if (draft.obsolete) {
         await this.store.deleteScope(draft.scope)
         continue
@@ -528,6 +528,16 @@ export class ActionCacheRecorder {
           draft.version,
           draft.removeStep,
         )
+        // Earlier removals shift the stored steps later drafts refer to.
+        for (const later of drafts.slice(index + 1)) {
+          if (later.scope !== draft.scope || later.version !== draft.version)
+            continue
+          if (later.removeStep !== undefined) {
+            if (later.removeStep > draft.removeStep) later.removeStep -= 1
+          } else if (later.from > draft.removeStep) {
+            later.from -= 1
+          }
+        }
         continue
       }
       await this.store.writeSteps(
