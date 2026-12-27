@@ -278,6 +278,12 @@ export async function checkLocalFile(url: string): Promise<LocalFileCheck> {
   return { available: false, reason }
 }
 
+// Absolute paths on this computer start in a system folder or name a file
+// with an extension; other `/...` links are web-root addresses.
+const LOCAL_ROOT =
+  /^\/(?:Users|home|root|tmp|var|private|opt|etc|mnt|Volumes|Applications|Library|System|workspace|workspaces|usr|srv|run|bin|sbin|dev|proc|sys|data)\//i
+const HAS_EXTENSION = /\.[^/\s]+$/
+
 /**
  * The absolute local path a Markdown or HTML link points at, or null for a
  * web address or relative link. Accepts `/Users/...`, `file:///...` and
@@ -290,7 +296,10 @@ export function localPathFromHref(href: string): string | null {
     return toLocalPath(decodeTarget(href.replace(/%5c/gi, '\\')))
   }
   if (href.startsWith('/') && !/^[\\/]{2}/.test(href)) {
-    return toLocalPath(decodeTarget(href))
+    const path = decodeTarget(href)
+    if (LOCAL_ROOT.test(path) || HAS_EXTENSION.test(path)) {
+      return toLocalPath(path)
+    }
   }
   return null
 }

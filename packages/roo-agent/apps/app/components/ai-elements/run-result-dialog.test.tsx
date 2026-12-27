@@ -35,6 +35,9 @@ mock.module('@/modules/chat/chat-platform-queries', () => ({
   useAgentBaseUrl: () => BASE,
 }))
 
+const { QueryClient, QueryClientProvider } = await import(
+  '@tanstack/react-query'
+)
 const { rawFileUrl } = await import('@/modules/chat/message-previews')
 const { RunResultDialog } = await import('./run-result-dialog')
 
@@ -42,17 +45,21 @@ const NOTICE = 'Roo downloaded `setup.exe`'
 
 const show = (overrides: Partial<ScheduledJobRun>) =>
   renderToStaticMarkup(
-    createElement(RunResultDialog, {
-      run: {
-        id: 'run-1',
-        jobId: 'job-1',
-        startedAt: '2026-01-01T00:00:00.000Z',
-        completedAt: '2026-01-01T00:01:00.000Z',
-        status: 'completed',
-        ...overrides,
-      },
-      onOpenChange: () => {},
-    }),
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(RunResultDialog, {
+        run: {
+          id: 'run-1',
+          jobId: 'job-1',
+          startedAt: '2026-01-01T00:00:00.000Z',
+          completedAt: '2026-01-01T00:01:00.000Z',
+          status: 'completed',
+          ...overrides,
+        },
+        onOpenChange: () => {},
+      }),
+    ),
   )
 
 it('shows what Roo told after the end below the result', () => {

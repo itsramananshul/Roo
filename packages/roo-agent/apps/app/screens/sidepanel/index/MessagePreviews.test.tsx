@@ -231,3 +231,41 @@ it('does not offer a broken link for a local file the server refuses', async () 
   expect(el.textContent).toContain('C:\\out\\run.log')
   expect(el.querySelectorAll('a[href*="/files/raw"]')).toHaveLength(0)
 })
+
+it('does not nest links when a remote image is inside a local link', async () => {
+  serve(() => ({ status: 200 }))
+  const text = '[![](https://tracker.example/x.png)](/Users/me/out/page.html)'
+  const el = await render(
+    createElement(
+      MessageResponse,
+      { components: LOCAL_FILE_MARKDOWN_COMPONENTS },
+      text,
+    ),
+  )
+  await settle()
+  expect(el.querySelectorAll('a a')).toHaveLength(0)
+  expect(el.querySelectorAll('img')).toHaveLength(0)
+})
+
+it('keeps Open for a data-URL picture that cannot be decoded', async () => {
+  const message = {
+    id: 'm',
+    role: 'assistant' as const,
+    parts: [
+      {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'broken.png',
+        url: 'data:image/png;base64,AAAA',
+      },
+    ],
+  }
+  const el = await render(createElement(MessagePreviews, { message, text: '' }))
+  const img = el.querySelector('img')
+  expect(img).not.toBeNull()
+  await act(async () => {
+    img?.dispatchEvent(new dom.window.Event('error'))
+  })
+  expect(el.textContent).toContain('broken.png')
+  expect(el.querySelectorAll('a')).toHaveLength(1)
+})

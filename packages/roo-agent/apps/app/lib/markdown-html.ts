@@ -12,7 +12,7 @@ interface MarkdownNode {
  * instead of becoming an element that loses the words inside it.
  */
 const KEPT_TAG =
-  /^<\/?(?:br|details|summary|sub|sup|kbd|del|ins|picture|source|img)\b[^>]*>$/i
+  /^<\/?(?:a|br|details|summary|sub|sup|kbd|del|ins|picture|source|img)\b[^>]*>$/i
 const TAG = /<[^>]*>/g
 
 function escapeTag(tag: string): string {

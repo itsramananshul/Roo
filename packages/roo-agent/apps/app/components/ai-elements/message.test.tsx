@@ -72,6 +72,13 @@ describe('text in angle brackets', () => {
     expect(html).toContain('<details>')
     expect(html).toContain('<summary>')
   })
+
+  it('keeps raw HTML links as links', () => {
+    const html = reply('<a href="https://example.com">site</a>')
+    expect(textOf(html)).toBe('site')
+    expect(html).toContain('data-streamdown="link"')
+    expect(html).not.toContain('&lt;a')
+  })
 })
 
 describe('finished text', () => {
