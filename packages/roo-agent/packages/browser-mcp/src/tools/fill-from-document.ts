@@ -254,12 +254,20 @@ export const fill_from_document = defineTool({
         (item) => item.status === 'mismatch' || item.status === 'missing',
       )
       const finalPlan = buildFillPlan(after.fields, facts, planOptions)
+      const missingRequired = finalPlan.entries
+        .filter(
+          (entry) =>
+            entry.required &&
+            (entry.current === '' ||
+              (entry.kind === 'checkbox' && entry.current === 'false')),
+        )
+        .map((entry) => `${entry.field} ${entry.label}`)
       return textResult(
         formatResult({
           plan: applied.plan,
           origin,
           notes: [...notes, ...formNotes(after, finalPlan.hiddenFields)],
-          missingRequired: finalPlan.missingRequired,
+          missingRequired,
           unused: finalPlan.unusedFacts,
           dryRun: false,
           minConfidence: args.minConfidence,
@@ -277,7 +285,7 @@ export const fill_from_document = defineTool({
           readBack,
           mismatches,
           failures: applied.failures,
-          missingRequired: finalPlan.missingRequired,
+          missingRequired,
           hiddenFields: finalPlan.hiddenFields,
           ...(after.nextStep && { nextStep: after.nextStep }),
         },
@@ -535,7 +543,11 @@ async function applyPlan(
         error: error instanceof Error ? error.message : String(error),
       })
     }
-    if (entry.action === 'select' || entry.kind === 'radio') {
+    if (
+      entry.action === 'select' ||
+      entry.kind === 'radio' ||
+      entry.kind === 'checkbox'
+    ) {
       form = await readForm(session, scope)
       plan = buildFillPlan(form.fields, facts, options)
       keys = fieldKeys(form.fields)

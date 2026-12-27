@@ -859,6 +859,75 @@ describe('fill_from_document tool', () => {
     expect(selected).toEqual(['JavaScript', 'Python', 'Go'])
   })
 
+  it('fills fields that a checkbox reveals, or says they are still empty', async () => {
+    const form = `<form>
+      <label><input type="checkbox" name="other"> Ship to other address</label>
+      <div id="d" hidden><label>Delivery city <input name="dc" required></label></div>
+    </form>`
+    const site = { 'https://forms.test/reveal': form }
+    const hooks = {
+      'https://forms.test/reveal': (page: { document: Document }) => {
+        const box = page.document.querySelector(
+          'input[name="other"]',
+        ) as HTMLInputElement
+        const d = page.document.querySelector('#d') as HTMLElement
+        box.addEventListener('change', () => {
+          if (box.checked) d.removeAttribute('hidden')
+          else d.setAttribute('hidden', '')
+        })
+      },
+    }
+    const data = { 'ship to other address': 'yes', 'delivery city': 'Rome' }
+    const first = createFakeBrowser(site, hooks)
+    const firstPage = first.open('https://forms.test/reveal')
+    const result = await executeTool(
+      fill_from_document,
+      { page: firstPage, data, dryRun: false },
+      { session: first.session },
+    )
+    expect(result.isError).toBeFalsy()
+    const doc = first.pages.get(firstPage)?.document as Document
+    expect(
+      (doc.querySelector('input[name="dc"]') as HTMLInputElement).value,
+    ).toBe('Rome')
+    const selectForm = `<form>
+      <label><input type="checkbox" name="other"> Ship to other address</label>
+      <div id="d" hidden><label>Delivery city
+        <select name="dc" required><option value="">Pick</option><option>Rome</option></select>
+      </label></div>
+    </form>`
+    const second = createFakeBrowser(
+      { 'https://forms.test/reveal-select': selectForm },
+      {
+        'https://forms.test/reveal-select': (page: { document: Document }) => {
+          const box = page.document.querySelector(
+            'input[name="other"]',
+          ) as HTMLInputElement
+          const d = page.document.querySelector('#d') as HTMLElement
+          box.addEventListener('change', () => {
+            if (box.checked) d.removeAttribute('hidden')
+            else d.setAttribute('hidden', '')
+          })
+        },
+      },
+    )
+    const secondPage = second.open('https://forms.test/reveal-select')
+    const skipped = await executeTool(
+      fill_from_document,
+      {
+        page: secondPage,
+        data: { 'ship to other address': 'yes', 'delivery city': 'Rom' },
+        dryRun: false,
+        minConfidence: 0.8,
+      },
+      { session: second.session },
+    )
+    const skippedText =
+      skipped.content[0]?.type === 'text' ? skipped.content[0].text : ''
+    expect(skippedText).toContain('Required fields still empty')
+    expect(skippedText).toContain('Delivery city')
+  })
+
   it('never fills in a formula that has no result yet', async () => {
     const browser = createFakeBrowser(
       {
