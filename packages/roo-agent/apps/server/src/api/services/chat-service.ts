@@ -4030,6 +4030,37 @@ export class ChatService {
     return { live, existing }
   }
 
+  /**
+   * Whether an interrupted run is still the record of its conversation, and
+   * the conversation still exists when it did before. A message sent or the
+   * chat deleted since the records were read replaces or removes the record.
+   */
+  private async interruptedRunStillWaiting(
+    record: RunStateRecord,
+    existed: boolean,
+  ): Promise<boolean> {
+    try {
+      const current = await insist(() =>
+        this.getRunStates().get(record.conversationId),
+      )
+      if (
+        !current ||
+        current.runId !== record.runId ||
+        current.status !== 'running'
+      ) {
+        return false
+      }
+      if (existed) {
+        const exists = await this.conversationExists(record.conversationId)
+        if (exists === false) return false
+      }
+      return true
+    } catch (error) {
+      this.leaveRun(record, error)
+      return false
+    }
+  }
+
   private async recoverInterruptedRuns(
     hydrate: RunRequestHydrator,
     now: number,
@@ -4089,6 +4120,9 @@ export class ChatService {
       ) {
         continue
       }
+      const existed = existing.get(record.conversationId) === true
+      // Answered or deleted while earlier runs were resumed.
+      if (!(await this.interruptedRunStillWaiting(record, existed))) continue
       const hydrated = await hydrate(record.request).catch(() => ({
         ok: false as const,
         reason: 'invalid_request' as const,
@@ -4141,6 +4175,7 @@ export class ChatService {
       try {
         await hydrateGoal(record.conversationId)
         const mode = await this.savedAccessMode(record.conversationId)
+        if (!(await this.interruptedRunStillWaiting(record, existed))) continue
         // Nothing may wait between this check and the start of the run: a pick
         // made while runs are being resumed is newer than what was saved.
         if (!this.accessModes.has(record.conversationId)) {
