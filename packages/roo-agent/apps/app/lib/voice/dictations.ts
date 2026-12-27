@@ -20,6 +20,9 @@ export interface TranscriptInfo {
 
 type Composer = (text: string, info: TranscriptInfo) => void
 
+/** How long a finished dictation waits for an earlier one that hangs. */
+const DEFAULT_ORDER_WAIT_MS = 60_000
+
 /**
  * The dictations that have ended and are not in a composer yet: being written
  * down, or kept because that failed. In memory only.
@@ -28,6 +31,8 @@ type Composer = (text: string, info: TranscriptInfo) => void
  * away, but not the chat: the words wait here for the way back.
  */
 export class Dictations {
+  constructor(private readonly orderWaitMs = DEFAULT_ORDER_WAIT_MS) {}
+
   private composer: Composer | null = null
   /** Words that were finished while no composer was shown. */
   private waiting: { text: string; spokenIn: string | null }[] = []
@@ -127,7 +132,18 @@ export class Dictations {
     const earlier = [...this.order.entries()]
       .filter(([other]) => other < id)
       .map(([, entry]) => entry.done)
-    if (earlier.length > 0) await Promise.all(earlier)
+    if (earlier.length === 0) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        Promise.all(earlier),
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, this.orderWaitMs)
+        }),
+      ])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
   /**

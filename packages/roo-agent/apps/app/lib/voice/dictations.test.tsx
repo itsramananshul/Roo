@@ -111,7 +111,7 @@ let paused: string[] = []
 
 const { act, createElement } = await import('react')
 const { createRoot } = await import('react-dom/client')
-const { chatDictations } = await import('./dictations')
+const { chatDictations, Dictations } = await import('./dictations')
 const { usePushToTalk } = await import('./usePushToTalk')
 
 let voice: ReturnType<typeof usePushToTalk>
@@ -339,6 +339,37 @@ describe('two dictations in a row', () => {
     expect(texts()).toEqual([])
     await finish.first?.()
     expect(texts()).toEqual(['first', 'second'])
+  })
+
+  it('does not wait for ever for an earlier one that hangs', async () => {
+    const dictations = new Dictations(20)
+    const words: string[] = []
+    dictations.attach((text) => words.push(text))
+    let openFirst!: (session: VoiceSession) => void
+    const first = {
+      id: 1,
+      session: new Promise<VoiceSession>((resolve) => {
+        openFirst = resolve
+      }),
+      spokenIn: 'chat',
+    }
+    const second = {
+      id: 2,
+      session: Promise.resolve<VoiceSession>({
+        stop: async () => 'later',
+        cancel: () => {},
+      }),
+      spokenIn: 'chat',
+    }
+    const firstDone = dictations.finish(first, false)
+    await dictations.finish(second, false)
+    expect(words).toEqual(['later'])
+    openFirst({
+      stop: async () => 'earlier',
+      cancel: () => {},
+    })
+    await firstDone
+    expect(words).toEqual(['later', 'earlier'])
   })
 })
 
