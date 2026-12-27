@@ -1,4 +1,5 @@
 import { defaultRehypePlugins } from 'streamdown'
+import { rehypeLiteralTags } from './markdown-html'
 
 interface MarkdownNode {
   type: string
@@ -56,8 +57,13 @@ export function rehypeRemotePicturesAsLinks() {
   return (tree: MarkdownNode) => replaceRemotePictures(tree, false)
 }
 
-/** Streamdown's own plugins, then the one above, after raw HTML is parsed. */
+/**
+ * Our edit on the source runs before Streamdown's plugins: harmless raw HTML
+ * stays HTML while other tags become text. Then Streamdown's plugins, then
+ * the picture rule after raw HTML is parsed.
+ */
 export const SAFE_REHYPE_PLUGINS = [
+  rehypeLiteralTags,
   ...Object.values(defaultRehypePlugins),
   rehypeRemotePicturesAsLinks,
 ]

@@ -38,6 +38,42 @@ const ownRule = (part: string, utility: string) => {
   )
 }
 
+/** What a reader sees, without tags or entities. */
+const textOf = (html: string) =>
+  html
+    .replace(/<[^>]*>/g, '')
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&#x27;', "'")
+    .replaceAll('&amp;', '&')
+
+const reply = (text: string, props: Record<string, unknown> = {}) =>
+  renderToStaticMarkup(createElement(MessageResponse, props, text))
+
+describe('text in angle brackets', () => {
+  it.each([
+    'if a<b and c>d then stop',
+    'Write to <first name> about order <number>',
+    'Run git clone <repository-url> and then open Map<K> or List<String>',
+    'What does <b> do?',
+  ])('is shown as typed: %s', (text) => {
+    expect(textOf(reply(text))).toBe(text)
+  })
+
+  it('still draws <br> as a line break in a table', () => {
+    const html = reply('| a | b |\n|---|---|\n| x<br>y | z |')
+    expect(html).toContain('x<br')
+    expect(html).not.toContain('&lt;br')
+  })
+
+  it('still draws harmless raw HTML', () => {
+    const html = reply('<details><summary>More</summary>body</details>')
+    expect(html).toContain('<details>')
+    expect(html).toContain('<summary>')
+  })
+})
+
 describe("the user's own message", () => {
   it('uses the normal text colour on parts with their own background', () => {
     ownRule('code-block', 'text-foreground')
