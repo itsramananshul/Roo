@@ -457,4 +457,59 @@ describe('playbook agent tools', () => {
       'Open pull requests as drafts',
     )
   })
+
+  test('replacing a playbook without a domain keeps its site', async () => {
+    useTempDb()
+    const scope = {
+      conversationId: 'conv-1',
+      getBrowserContext: () => ({
+        activeTab: { id: 1, url: 'https://news.example.org/x' },
+      }),
+    }
+    const save = createPlaybookSaveTool(scope)
+    await save.handler(
+      {
+        name: 'GitHub reviews',
+        steps: '1. Open the PRs',
+        kind: 'site',
+        domain: 'github.com',
+      },
+      ctx,
+      response,
+    )
+    const replaced = await save.handler(
+      {
+        name: 'GitHub reviews',
+        steps: '1. Open the PRs as drafts',
+        kind: 'site',
+        replace: true,
+      },
+      ctx,
+      response,
+    )
+    expect(replaced?.isError).toBeUndefined()
+    expect(JSON.stringify(replaced)).toContain('github.com')
+    expect(JSON.stringify(replaced)).not.toContain('news.example.org')
+    const site = await dbPlaybookStore.findByName('GitHub reviews', 'site')
+    expect(site?.playbook.domain).toBe('github.com')
+
+    await dbPlaybookStore.create({
+      name: 'Skill with site',
+      kind: 'skill',
+      domain: 'github.com',
+      steps: '1. Check the PRs',
+    })
+    await save.handler(
+      {
+        name: 'Skill with site',
+        steps: '1. Check the open PRs',
+        kind: 'skill',
+        replace: true,
+      },
+      ctx,
+      response,
+    )
+    const skill = await dbPlaybookStore.findByName('Skill with site', 'skill')
+    expect(skill?.playbook.domain).toBe('github.com')
+  })
 })

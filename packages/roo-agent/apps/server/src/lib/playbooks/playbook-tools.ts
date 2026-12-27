@@ -227,11 +227,15 @@ export function createPlaybookSaveTool(
           `Not saved: the playbook contains what looks like ${describeSecret(secret)}. Replace it with [ask the user] and save again.`,
         )
       }
+      const activeDomain =
+        args.kind === 'site'
+          ? displayHost(scope.getBrowserContext()?.activeTab?.url)
+          : null
       const domain =
         args.kind === 'site'
-          ? (normalizeDomain(args.domain) ??
-            displayHost(scope.getBrowserContext()?.activeTab?.url))
+          ? (normalizeDomain(args.domain) ?? activeDomain)
           : normalizeDomain(args.domain)
+      const hasDomain = args.domain !== undefined
       try {
         const existing = args.replace
           ? await store.findByName(args.name, args.kind)
@@ -241,7 +245,7 @@ export function createPlaybookSaveTool(
             ? await store.update(existing.playbook.id, {
                 description: args.description,
                 steps: args.steps,
-                domain,
+                ...(hasDomain && { domain }),
               })
             : await store.create({
                 name: args.name,
