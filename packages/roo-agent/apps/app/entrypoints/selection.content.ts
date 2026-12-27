@@ -67,9 +67,13 @@ export default defineContentScript({
   runAt: 'document_idle',
   main() {
     let lastReported = ''
+    // A new drag or double-click can select the same text again after the
+    // panel dropped or sent the quote; a click on the page cannot.
+    let selectedAgain = false
     // Text marked on the page before belongs to that page, not this one.
     const clearPreviousSelection = () => {
       lastReported = ''
+      selectedAgain = false
       sendRuntimeMessage(RuntimeMessageType.selectedText, null).catch(
         () => undefined,
       )
@@ -82,6 +86,10 @@ export default defineContentScript({
       readPageSnapshot(),
     )
 
+    document.addEventListener('selectstart', (event) => {
+      if (event.isTrusted) selectedAgain = true
+    })
+
     // Only the user's own mouse counts. The page can dispatch made-up events,
     // and must not be able to attach its text to the user's next message.
     document.addEventListener('mouseup', (event) => {
@@ -91,9 +99,11 @@ export default defineContentScript({
       // A click that unmarks text clears the selection only after this event.
       setTimeout(() => {
         const text = window.getSelection()?.toString().trim() ?? ''
+        const reselected = selectedAgain
+        selectedAgain = false
         // A click elsewhere while the same text stays marked (or after the
         // panel dismissed it) must not attach it again.
-        if (text === lastReported) return
+        if (text === lastReported && !reselected) return
         lastReported = text
         const maxChars = TOOL_LIMITS.SELECTED_TEXT_MAX_CHARS
         const truncated = text ? text.length > maxChars : false
