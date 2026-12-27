@@ -331,6 +331,35 @@ describe('pdf_form', () => {
     expect(textOf(unclear)).toContain('use one of ["Yes","No"]')
   })
 
+  it('inspects a form that has a rich text field with no value', async () => {
+    const doc = await PDFDocument.create()
+    const page = doc.addPage([600, 400])
+    const form = doc.getForm()
+    const name = form.createTextField('Name')
+    name.setText('Ada')
+    name.addToPage(page, { x: 50, y: 330, width: 200, height: 24 })
+    const notes = form.createTextField('Notes')
+    notes.addToPage(page, { x: 50, y: 290, width: 300, height: 24 })
+    notes.enableRichFormatting()
+    const richPath = join(dir, 'rich.pdf')
+    writeFileSync(richPath, await doc.save())
+
+    const result = await executeTool(
+      pdf_form,
+      { action: 'inspect', path: richPath },
+      { session },
+    )
+    expect(result.isError).toBeFalsy()
+    const fields = (result.structuredContent as { fields: PdfFieldInfo[] })
+      .fields
+    const byName = Object.fromEntries(
+      fields.map((field) => [field.name, field]),
+    )
+    expect(byName.Name).toMatchObject({ type: 'text', value: 'Ada' })
+    expect(byName.Notes).toMatchObject({ type: 'text', value: null })
+    expect(textOf(result)).toContain('"Notes"')
+  })
+
   it('rejects relative paths and non-PDF files', async () => {
     const relative = await executeTool(
       pdf_form,
