@@ -127,8 +127,6 @@ export interface ListNotesOptions {
   query?: string
   limit?: number
   kind?: MemoryNoteKind
-  /** Match the last word as a prefix; on for the search box, off for recall. */
-  prefix?: boolean
 }
 
 export interface MemoryStore {
@@ -257,10 +255,14 @@ const STOP_WORDS = new Set([
  * lone `"` or `NEAR(` is valid MATCH syntax and would throw. Quoting each
  * token makes FTS treat them as literals, and OR (not implicit AND) keeps a
  * note that matches one important word, which is what recall wants.
+ *
+ * `searchBox` is for words the user typed to search: the last one may be
+ * unfinished, and a query of only filler words ("Will") still counts. Recall
+ * must not do that, or a message like "do it" brings in unrelated notes.
  */
 export function buildFtsQuery(
   text: string,
-  options: { prefixLast?: boolean } = {},
+  options: { searchBox?: boolean } = {},
 ): string | null {
   const raw = text
     .normalize('NFC')
@@ -270,15 +272,14 @@ export function buildFtsQuery(
   if (!raw?.length) return null
   const meaningful = raw.filter((token) => token.length > 1)
   const useful = meaningful.filter((token) => !STOP_WORDS.has(token))
-  // A query of only short or filler words still searches for what was typed.
-  const tokens = useful.length > 0 ? useful : meaningful
+  const tokens = useful.length || !options.searchBox ? useful : meaningful
   if (!tokens.length) return null
 
   const unique = [...new Set(tokens)].slice(0, MAX_FTS_TERMS)
   return unique
     .map((token, index) => {
       const quoted = `"${token.replaceAll('"', '""')}"`
-      return options.prefixLast && index === unique.length - 1
+      return options.searchBox && index === unique.length - 1
         ? `${quoted}*`
         : quoted
     })
@@ -400,9 +401,7 @@ async function listNotes(
   const limit = options.limit ?? 200
   const query = options.query?.trim()
   if (query) {
-    const match = buildFtsQuery(query, {
-      prefixLast: options.prefix !== false,
-    })
+    const match = buildFtsQuery(query, { searchBox: true })
     // A search with no indexable terms matches nothing; falling back to the
     // unfiltered list would make a nonsense query look like "show everything".
     if (!match && !cjkSubstrings(query).length) {
@@ -726,11 +725,7 @@ async function retrieve(
 
     // Over-fetch: site rules are filtered out below, and a page of them must
     // not crowd out the general notes this turn should see.
-    const matched = await listNotes({
-      query,
-      limit: MAX_TURN_NOTES * 2,
-      prefix: false,
-    })
+    const matched = await findNotes(query, MAX_TURN_NOTES * 2)
     const seen = new Set(notes.map((note) => note.id))
     for (const note of matched) {
       if (notes.length >= MAX_TURN_NOTES) break

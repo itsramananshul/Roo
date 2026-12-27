@@ -114,6 +114,34 @@ describe('memory store', () => {
     expect(await texts('')).toHaveLength(3)
   })
 
+  test('recall brings in nothing for a message of only filler words', async () => {
+    const store = useTempDb()
+    await store.addNote({ text: 'Do the weekly report on Fridays' })
+    await store.addNote({ text: 'Will Smith is my manager' })
+    await store.upsertSummary({
+      conversationId: 'conversation-old',
+      summary: 'Asked how to do it on Windows.',
+      topics: ['do it'],
+    })
+
+    for (const message of ['do it', 'Will you do that?', 'it', '   ', '']) {
+      const recalled = await store.retrieve('conversation-1', message)
+      expect({ message, ...recalled }).toEqual({
+        message,
+        notes: [],
+        summaries: [],
+      })
+    }
+    const recalled = await store.retrieve('conversation-1', 'do the report')
+    expect(recalled.notes.map((note) => note.text)).toEqual([
+      'Do the weekly report on Fridays',
+    ])
+
+    // The search box still finds what was typed.
+    const typed = await store.listNotes({ query: 'will' })
+    expect(typed.map((note) => note.text)).toEqual(['Will Smith is my manager'])
+  })
+
   test('stores a repeated learned note only once', async () => {
     const store = useTempDb()
     const first = await store.addNote({
