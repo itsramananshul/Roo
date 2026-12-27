@@ -116,22 +116,33 @@ export const grep = defineTool({
 
     haystack = haystack.replace(/[\u00A0\u202F]/g, ' ')
     const limit = clampLimit(args.limit)
-    const { matches, complete } = await searchPageLines(
-      regex,
-      haystack.split('\n'),
-      limit,
-      { signal: ctx.signal },
-    )
+    const {
+      matches,
+      complete,
+      total: matchedTotal,
+    } = await searchPageLines(regex, haystack.split('\n'), limit, {
+      signal: ctx.signal,
+    })
     const incomplete = complete ? {} : { incomplete: true }
+    const total = complete ? matchedTotal : undefined
+    const cut = total !== undefined && total > matches.length
     const frameNote =
       unreadFrames > 0
         ? `Part of the page was not searched: ${unreadFrames} iframe(s) could not be read (cross-origin).`
         : undefined
     const note = [
       ...(complete ? [] : [INCOMPLETE_NOTE]),
+      ...(cut
+        ? [
+            `Showing ${matches.length} of ${total} matching lines (limit ${limit}).`,
+          ]
+        : []),
       ...(frameNote ? [frameNote] : []),
     ]
-    const frameField = unreadFrames > 0 ? { unreadFrames } : {}
+    const frameField = {
+      ...(unreadFrames > 0 && { unreadFrames }),
+      ...(cut && { total, truncated: true }),
+    }
     if (matches.length === 0) {
       return textResult(
         [
@@ -227,9 +238,10 @@ export const grep = defineTool({
 })
 
 function clampLimit(limit: number | undefined): number {
-  if (limit === undefined) return DEFAULT_LIMIT
-  if (!Number.isFinite(limit)) return DEFAULT_LIMIT
-  return Math.min(Math.max(Math.floor(limit), 0), TOOL_LIMITS.GREP_MAX_MATCHES)
+  if (limit === undefined || !Number.isFinite(limit)) return DEFAULT_LIMIT
+  const whole = Math.floor(limit)
+  if (whole <= 0) return DEFAULT_LIMIT
+  return Math.min(whole, TOOL_LIMITS.GREP_MAX_MATCHES)
 }
 
 function clampRenderedLine(line: string): string {

@@ -57,7 +57,7 @@ describe('searchPageLines', () => {
       await searchPageLines(/(.*)(.*)(.*)(.*)x/i, ['x', endless, 'x'], 50, {
         timeoutMs: 3_000,
       }),
-    ).toEqual({ matches: ['x'], complete: false })
+    ).toEqual({ matches: ['x'], complete: false, total: 0 })
   }, 20_000)
 
   it('finds the first matches of an ordinary pattern', async () => {
@@ -65,10 +65,12 @@ describe('searchPageLines', () => {
     expect(await searchPageLines(/price \$\d+/i, lines, 2)).toEqual({
       matches: ['Price $5', 'price $20'],
       complete: true,
+      total: 3,
     })
     expect(await searchPageLines(/price/i, lines, 2)).toEqual({
       matches: ['Price $5', 'price $20'],
       complete: true,
+      total: 3,
     })
   })
 })

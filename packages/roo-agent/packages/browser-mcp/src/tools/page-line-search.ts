@@ -18,24 +18,35 @@ const HELPER_CODE = `process.on('message', async ({ source, flags, lines, limit 
     return new Promise((sent) => setImmediate(sent))
   }
   let found = 0
-  for (let index = 0; index < lines.length && found < limit; index++) {
+  let total = 0
+  for (let index = 0; index < lines.length; index++) {
     const startedAt = performance.now()
     if (regex.test(lines[index])) {
-      found++
-      await tell({ match: index })
+      total++
+      if (found < limit) {
+        found++
+        await tell({ match: index })
+      }
     } else if (performance.now() - startedAt > ${DOUBTFUL_MISS_MS}) {
       await tell({ doubtful: index })
     }
   }
-  await tell({ done: true })
+  await tell({ done: true, total })
 })`
 
-type HelperMessage = { match?: number; doubtful?: number; done?: boolean }
+type HelperMessage = {
+  match?: number
+  doubtful?: number
+  done?: boolean
+  total?: number
+}
 
 export interface PageLineMatches {
   matches: string[]
   /** False when some lines could not be checked: a miss then proves nothing. */
   complete: boolean
+  /** Every matching line, including those after `limit`. */
+  total: number
 }
 
 /**
@@ -50,16 +61,19 @@ export async function searchPageLines(
   options: { signal?: AbortSignal; timeoutMs?: number } = {},
 ): Promise<PageLineMatches> {
   if (!HAS_REPEAT.test(regex.source)) {
+    const all = lines.filter((line) => regex.test(line))
     return {
-      matches: lines.filter((line) => regex.test(line)).slice(0, limit),
+      matches: all.slice(0, limit),
       complete: true,
+      total: all.length,
     }
   }
   const { signal, timeoutMs = SEARCH_TIMEOUT_MS } = options
-  if (signal?.aborted) return { matches: [], complete: false }
+  if (signal?.aborted) return { matches: [], complete: false, total: 0 }
 
   const matches: string[] = []
   let doubtful = false
+  let total = 0
   let finish = (_done: boolean) => {}
   const finished = new Promise<boolean>((resolve) => {
     finish = resolve
@@ -76,6 +90,7 @@ export async function searchPageLines(
         matches.push(lines[message.match] as string)
       }
       if (message.doubtful !== undefined) doubtful = true
+      if (message.total !== undefined) total = message.total
       if (message.done) finish(true)
     },
   })
@@ -89,7 +104,7 @@ export async function searchPageLines(
   try {
     helper.send({ source: regex.source, flags: regex.flags, lines, limit })
     const done = await finished
-    return { matches, complete: done && !doubtful }
+    return { matches, complete: done && !doubtful, total }
   } finally {
     clearTimeout(timer)
     signal?.removeEventListener('abort', giveUp)

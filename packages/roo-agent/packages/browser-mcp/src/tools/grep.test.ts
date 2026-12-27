@@ -321,6 +321,45 @@ describe('grep tool', () => {
     expect(textOf(result)).toContain('iframe')
   })
 
+  it('says how many matching lines were shown when the limit cuts them', async () => {
+    const haystack = Array.from(
+      { length: 120 },
+      (_, index) => `Order ${index}`,
+    ).join('\n')
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Order', over: 'ax' },
+      { session: sessionWithSnapshot(haystack) },
+    )
+    const data = result.structuredContent as {
+      count: number
+      total?: number
+      truncated?: boolean
+    }
+    expect(data.count).toBe(50)
+    expect(data.total).toBe(120)
+    expect(data.truncated).toBe(true)
+    expect(textOf(result)).toContain('50 of 120')
+    expect(textOf(result)).toContain('Order 49')
+    expect(textOf(result)).not.toContain('Order 50')
+  })
+
+  it('does not turn a zero or negative limit into no matches', async () => {
+    for (const limit of [0, -1]) {
+      const result = await executeTool(
+        grep,
+        { page: 4, pattern: '^a$', over: 'ax', limit },
+        { session: sessionWithSnapshot('a\na') },
+      )
+      const data = result.structuredContent as {
+        count: number
+        matches: string[]
+      }
+      expect([limit, data.matches]).toEqual([limit, ['a', 'a']])
+      expect(textOf(result)).not.toContain('no matches')
+    }
+  })
+
   it('clamps requested limits to the shared maximum', async () => {
     const haystack = Array.from(
       { length: TOOL_LIMITS.GREP_MAX_MATCHES + 5 },
@@ -346,6 +385,8 @@ describe('grep tool', () => {
         { length: TOOL_LIMITS.GREP_MAX_MATCHES },
         (_, index) => `match ${index}`,
       ),
+      total: TOOL_LIMITS.GREP_MAX_MATCHES + 5,
+      truncated: true,
     })
     expect(textOf(result)).toContain(
       `match ${TOOL_LIMITS.GREP_MAX_MATCHES - 1}`,
