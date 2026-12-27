@@ -76,6 +76,16 @@ describe('page markdown keeps separate things apart', () => {
     ).toBe('Kettle $10\n5 left')
   })
 
+  it('keeps headings whose text is in a button', () => {
+    expect(
+      read(
+        '<h3><button aria-expanded="true">Can I return a used item?</button></h3><div><p>No.</p></div><h3><button aria-expanded="true">Do you ship abroad?</button></h3><div><p>Yes, over $50.</p></div>',
+      ),
+    ).toBe(
+      '### Can I return a used item?\n\nNo.\n\n### Do you ship abroad?\n\nYes, over $50.',
+    )
+  })
+
   it('reads text inside open shadow roots', async () => {
     const { document, window } = parseHTML(
       '<html><body><div>Outside text</div><div id="host"></div></body></html>',
