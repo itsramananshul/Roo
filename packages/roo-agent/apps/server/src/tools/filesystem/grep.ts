@@ -276,7 +276,9 @@ export function createGrepTool(cwd: string): Tool {
 
         let globMatcher: InstanceType<typeof Bun.Glob> | null = null
         if (params.glob) {
-          let effectiveGlob = params.glob.normalize('NFC')
+          let effectiveGlob = params.glob
+            .normalize('NFC')
+            .replace(/^(?:\.\/)+/, '')
           if (!effectiveGlob.includes('/') && !effectiveGlob.includes('**')) {
             effectiveGlob = `**/${effectiveGlob}`
           }
