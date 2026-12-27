@@ -369,3 +369,31 @@ describe('pressing something that opens a dialog', () => {
     ).toMatchObject({ did: 'menu', unanswered: true })
   })
 })
+
+describe('typing with tabs in the text', () => {
+  it('checks the focused field again after a tab', () => {
+    const name = element('AXTextField', '', [0, 0, 100, 20])
+    name.value = ''
+    const password = element('AXTextField', '', [0, 30, 100, 20])
+    password.subrole = 'AXSecureTextField'
+    password.value = ''
+    const app: FakeApp = {
+      pid: 1,
+      name: 'Mail',
+      windows: [
+        element('AXWindow', 'Compose', [0, 0, 500, 400], [name, password]),
+      ],
+      focused: name,
+      tabMovesFocusTo: password,
+    }
+    const mac = fakeMac([app])
+    const result = mac.run({
+      mode: 'keys',
+      blocked: [],
+      text: 'bob\tsecret\n',
+    })
+    expect(result).toMatchObject({ refused: 'secure' })
+    expect(mac.log.join(' ')).toContain('bob')
+    expect(mac.log.join(' ')).not.toContain('secret')
+  })
+})

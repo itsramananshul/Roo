@@ -17,6 +17,8 @@ export interface FakeElement {
   press: number
   parent?: FakeElement
   pid?: number
+  subrole?: string
+  value?: string
 }
 
 export function element(
@@ -39,6 +41,10 @@ export interface FakeApp {
   menubar?: FakeElement
   /** False: macOS refuses to bring it to the front. */
   canFront?: boolean
+  /** The element with keyboard focus (AXFocusedUIElement). */
+  focused?: FakeElement
+  /** Where Tab moves the focus when System Events types one. */
+  tabMovesFocusTo?: FakeElement
 }
 
 type Value = { value: unknown }
@@ -82,17 +88,22 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
   for (const app of apps) {
     for (const window of app.windows) own(window, app.pid)
     if (app.menubar) own(app.menubar, app.pid)
+    if (app.focused) own(app.focused, app.pid)
+    if (app.tabMovesFocusTo) own(app.tabMovesFocusTo, app.pid)
   }
 
   const read = (el: FakeElement | FakeApp, name: string): unknown => {
     if ('windows' in el) {
       if (name === 'AXWindows') return array([...el.windows])
+      if (name === 'AXFocusedUIElement') return el.focused
       return name === 'AXMenuBar' ? el.menubar : undefined
     }
     const [x, y, w, h] = el.frame
     const values: Record<string, unknown> = {
       AXRole: el.role,
+      AXSubrole: el.subrole,
       AXTitle: el.title,
+      AXValue: el.value,
       AXParent: el.parent,
       AXChildren: array(el.children),
       AXPosition: { value: `x:${x} y:${y}` },
@@ -144,6 +155,15 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
         for (let i = 0; i < names.count; i++)
           values.push(axValue(read(el, names.objectAtIndex(i) as string)))
         ref[0] = array(values)
+        return 0
+      },
+      AXUIElementSetAttributeValue: (
+        el: FakeElement,
+        name: string,
+        value: unknown,
+      ) => {
+        log.push(`set ${name} ${el.title}`)
+        if (name === 'AXValue') el.value = String(value)
         return 0
       },
       AXUIElementPerformAction: (el: FakeElement, action: string) => {
@@ -226,6 +246,18 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
     unwrap: (value: unknown) => value,
     deepUnwrap: (value: unknown) => value,
   }
+  const systemEvents = {
+    keystroke: (text: string) => {
+      log.push(`keystroke ${JSON.stringify(text)}`)
+      const app = order[0]
+      if (text.includes('\t') && app?.tabMovesFocusTo) {
+        app.focused = app.tabMovesFocusTo
+      }
+    },
+    keyCode: (code: number) => {
+      log.push(`key ${code}`)
+    },
+  }
   const run = new Function(
     'ObjC',
     '$',
@@ -238,7 +270,10 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
     bridge,
     () => ({}),
     () => {},
-    () => ({ processes: { whose: () => [{}] } }),
+    (name?: string) =>
+      name === 'System Events'
+        ? systemEvents
+        : { processes: { whose: () => [{}] } },
   ) as (argv: string[]) => string
   return {
     log,
