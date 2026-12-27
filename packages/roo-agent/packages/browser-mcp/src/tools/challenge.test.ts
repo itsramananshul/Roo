@@ -18,7 +18,9 @@ const page = (extra: Partial<ChallengeSignals>): ChallengeSignals => ({
 
 /** Runs the real page probe on a small document in which every frame shows. */
 function probeHtml(html: string, url = 'https://shop.test/login') {
-  const { document } = parseHTML(`<html><body>${html}</body></html>`)
+  const { document } = parseHTML(
+    html.startsWith('<html') ? html : `<html><body>${html}</body></html>`,
+  )
   for (const frame of document.querySelectorAll('iframe, .cf-turnstile')) {
     frame.getBoundingClientRect = () => ({ width: 304, height: 78 }) as DOMRect
   }
@@ -68,6 +70,25 @@ describe('Cloudflare Turnstile widgets with a closed shadow root', () => {
 
   it('ignores the widget once its response field holds a token', async () => {
     expect(await probeHtml(form('token'))).toBeNull()
+  })
+})
+
+describe('generic challenge-form elements', () => {
+  const quiz = (hidden: boolean) =>
+    `<html><head><title>Daily coding challenge</title></head><body><h1>Two sum</h1><p>Write a function that adds two numbers.</p><form id="challenge-form"${hidden ? ' hidden' : ''}><input name="answer"></form></body></html>`
+
+  it('ignores a hidden challenge-form on an ordinary page', async () => {
+    expect(await probeHtml(quiz(true))).toBeNull()
+  })
+
+  it('ignores even a visible challenge-form without Cloudflare signals', async () => {
+    expect(await probeHtml(quiz(false))).toBeNull()
+  })
+
+  it('still flags the real Cloudflare page with its challenge-form', async () => {
+    const cf =
+      '<html><head><title>Just a moment...</title></head><body><form id="challenge-form"><input name="answer"></form></body></html>'
+    expect((await probeHtml(cf))?.provider).toBe('Cloudflare challenge page')
   })
 })
 
@@ -154,8 +175,20 @@ describe('detectChallenge', () => {
       )?.provider,
     ).toBe('Cloudflare challenge page')
     expect(
-      detectChallenge(page({ markers: ['#challenge-form'] }))?.provider,
+      detectChallenge(
+        page({ title: 'Just a moment...', markers: ['#challenge-form'] }),
+      )?.provider,
     ).toBe('Cloudflare challenge page')
+    expect(detectChallenge(page({ markers: ['#challenge-form'] }))).toBeNull()
+    expect(
+      detectChallenge(
+        page({
+          title: 'Daily coding challenge',
+          text: 'Two sum: write a function that adds two numbers.',
+          markers: ['#challenge-form'],
+        }),
+      ),
+    ).toBeNull()
     expect(detectChallenge(page({ markers: ['#px-captcha'] }))?.provider).toBe(
       'PerimeterX / HUMAN',
     )
