@@ -53,6 +53,8 @@ import type { Env } from '../types'
  * a real page. This only keeps out a runaway request.
  */
 const MAX_TEXT_CHARS = 100_000
+/** A step label quotes its value and target, so it may be a little longer. */
+const MAX_LABEL_CHARS = MAX_TEXT_CHARS * 2
 
 const StartSchema = z.object({ tabId: z.number().int() })
 const IdParamSchema = z.object({ recordingId: z.string().uuid() })
@@ -101,7 +103,7 @@ const SaveSchema = z.object({
   steps: z
     .array(
       z.object({
-        label: z.string().max(MAX_TEXT_CHARS).optional(),
+        label: z.string().max(MAX_LABEL_CHARS).optional(),
         action: ActionSchema,
       }),
     )

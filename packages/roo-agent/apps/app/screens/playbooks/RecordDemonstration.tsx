@@ -366,7 +366,7 @@ export const RecordDemonstration: FC = () => {
                         <Input
                           aria-label={`Step ${index + 1}`}
                           value={step.label}
-                          maxLength={100_000}
+                          maxLength={200_000}
                           onChange={(event) =>
                             updateStep(index, {
                               ...step,
