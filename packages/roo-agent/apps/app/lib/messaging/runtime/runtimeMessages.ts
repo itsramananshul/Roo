@@ -8,6 +8,7 @@ export const RuntimeMessageType = {
   getPageContext: 'runtime.getPageContext',
   getWorkingConversation: 'runtime.getWorkingConversation',
   leaveHomeChat: 'runtime.leaveHomeChat',
+  leavePanelChat: 'runtime.leavePanelChat',
 } as const
 
 /** What is marked on the sending page now, or null when nothing is. */
@@ -30,12 +31,19 @@ export interface RuntimeLeaveHomeChatData {
   conversationId: string
 }
 
+/** The chat the side panel of this tab left without opening another one. */
+export interface RuntimeLeavePanelChatData {
+  tabId: number
+  conversationId: string
+}
+
 type RuntimeMessagesProtocol = {
   [RuntimeMessageType.selectedText](data: RuntimeSelectedTextData): void
   [RuntimeMessageType.stopAgent](data: RuntimeStopAgentData): void
   [RuntimeMessageType.getPageContext](): PageSnapshot
   [RuntimeMessageType.getWorkingConversation](): RuntimeWorkingConversationResponse
   [RuntimeMessageType.leaveHomeChat](data: RuntimeLeaveHomeChatData): void
+  [RuntimeMessageType.leavePanelChat](data: RuntimeLeavePanelChatData): void
 }
 
 const { sendMessage, onMessage } =
