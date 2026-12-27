@@ -4,7 +4,7 @@ import { decodeText } from '@roo/browser-mcp/documents/text'
 import { wrapUntrusted } from '@roo/browser-mcp/tools/trust-boundary'
 import { type Tool, tool } from 'ai'
 import { z } from 'zod/v4'
-import { readWithoutLinks } from './no-links'
+import { readWithoutLinks, statWithoutLinks } from './no-links'
 import {
   type FilesystemToolResult,
   IMAGE_EXTENSIONS,
@@ -55,8 +55,16 @@ function wrapLongLines(lines: string[]): {
       continue
     }
     wrapped = true
-    for (let start = 0; start < line.length; start += MAX_WRAPPED_LINE_CHARS) {
-      out.push(line.slice(start, start + MAX_WRAPPED_LINE_CHARS))
+    for (let start = 0; start < line.length; ) {
+      let end = Math.min(line.length, start + MAX_WRAPPED_LINE_CHARS)
+      if (end < line.length) {
+        const high = line.charCodeAt(end - 1)
+        const low = line.charCodeAt(end)
+        if (high >= 0xd800 && high <= 0xdbff && low >= 0xdc00 && low <= 0xdfff)
+          end += 1
+      }
+      out.push(line.slice(start, end))
+      start = end
     }
   }
   return { lines: out, wrapped }
@@ -222,6 +230,19 @@ export function createReadTool(
         const ext = extname(resolved).toLowerCase()
 
         if (IMAGE_EXTENSIONS.has(ext)) {
+          const info = await statWithoutLinks(resolved)
+          if (info.size === 0) {
+            return {
+              text: `Image: ${params.path} is empty (0 bytes), so there is no image to attach.`,
+              isError: true,
+            }
+          }
+          if (info.size > MAX_IMAGE_BYTES) {
+            return {
+              text: `Image: ${params.path} is ${info.size} bytes, too large to attach (the limit is ${MAX_IMAGE_BYTES} bytes).`,
+              isError: true,
+            }
+          }
           const buffer = await readWithoutLinks(resolved)
           if (buffer.byteLength === 0) {
             return {

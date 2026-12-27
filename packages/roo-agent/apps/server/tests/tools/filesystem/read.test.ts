@@ -376,6 +376,14 @@ describe('filesystem_read', () => {
     expect(result.text).toContain('Use offset=2')
   })
 
+  it('wraps long lines without splitting a character in two', async () => {
+    const line = `${'a'.repeat(1999)}😀${'b'.repeat(1000)}`
+    await writeFile(join(tmpDir, 'emoji.txt'), line)
+    const result = await exec({ path: 'emoji.txt' })
+    expect(result.isError).toBeUndefined()
+    expect(result.text).toContain('😀')
+  })
+
   it('reads a single very long line by wrapping and paginating it', async () => {
     const data = JSON.stringify(
       Array.from({ length: 2000 }, (_, index) => ({
