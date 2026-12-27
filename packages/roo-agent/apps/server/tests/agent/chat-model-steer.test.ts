@@ -176,6 +176,7 @@ function fixture(options: {
         parts: [{ type: 'text', text }, ...files],
       })
     },
+    customMcpToolsChanged: async () => false,
     dispose: async () => {},
     toolLoopAgent: new ToolLoopAgent({
       model,

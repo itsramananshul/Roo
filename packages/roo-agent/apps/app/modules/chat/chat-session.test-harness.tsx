@@ -157,6 +157,7 @@ mock.module('@/modules/agents/agents.hooks', () => ({
 }))
 mock.module('@/lib/mcp/mcpServerStorage', () => ({
   useMcpServers: () => ({ servers: [] }),
+  mcpServerStorage: { getValue: async () => [] },
 }))
 mock.module('@/modules/mcp/sync-remote-integrations.hooks', () => ({
   useSyncRemoteIntegrations: () => ({ isSyncing: false, hasSynced: true }),

@@ -206,6 +206,7 @@ function createFakeAgent() {
         parts: [{ type: 'text', text }],
       })
     },
+    customMcpToolsChanged: mock(async () => false),
     dispose: mock(async () => {}),
   }
 }

@@ -99,6 +99,7 @@ function openChat(options: {
           parts: [{ type: 'text', text }],
         })
       },
+      customMcpToolsChanged: async () => false,
       dispose: async () => {},
       toolLoopAgent: new ToolLoopAgent({
         model: new MockLanguageModelV3({
