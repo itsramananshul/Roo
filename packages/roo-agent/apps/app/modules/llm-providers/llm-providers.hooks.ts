@@ -10,6 +10,7 @@ import {
   resolveSelectedProvider,
 } from '@/lib/llm-providers/provider-selection'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
+import { recheckWhileUnavailable } from '@/lib/query/query-client'
 import { PROVIDER_MODEL_STATUS_QUERY_KEY } from '@/modules/agents/scan-refresh.helpers'
 import {
   deleteProvider as deleteProviderRow,
@@ -52,6 +53,8 @@ export interface UseLlmProvidersReturn {
 export const useProvidersQuery = createQuery<LlmProviderConfig[]>({
   queryKey: ['llm-providers'],
   fetcher: listProviders,
+  refetchInterval: recheckWhileUnavailable,
+  refetchIntervalInBackground: true,
 })
 
 /**
@@ -64,6 +67,8 @@ export const useProvidersQuery = createQuery<LlmProviderConfig[]>({
 export const useDefaultProviderIdQuery = createQuery<string | null>({
   queryKey: ['provider-default'],
   fetcher: fetchDefaultProviderId,
+  refetchInterval: recheckWhileUnavailable,
+  refetchIntervalInBackground: true,
 })
 
 let latestSelectionWrite = 0

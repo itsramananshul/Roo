@@ -1,6 +1,19 @@
 import { defaultShouldDehydrateQuery, QueryClient } from '@tanstack/react-query'
 
 /**
+ * How often a query that could not reach the local Roo server asks again. The
+ * server may simply not have started listening yet; a query that gave up on
+ * its first failures would leave the page disabled until it is reopened.
+ */
+export const UNAVAILABLE_RECHECK_MS = 2_000
+
+export function recheckWhileUnavailable(query: {
+  state: { status: string }
+}): number | false {
+  return query.state.status === 'error' ? UNAVAILABLE_RECHECK_MS : false
+}
+
+/**
  * Query families holding what was typed or said in a chat. Incognito panels
  * share this cache with the normal profile, and the Roo server on this
  * computer has the live answer, so they are never saved to disk.
