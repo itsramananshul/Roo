@@ -293,7 +293,13 @@ export const RecordDemonstration: FC = () => {
           if (!open) setPhase({ kind: 'idle' })
         }}
       >
-        <DialogContent className="sm:max-w-2xl">
+        <DialogContent
+          className="sm:max-w-2xl"
+          // A stray click beside the dialog must not discard the recorded
+          // steps; Discard is the explicit way out.
+          onInteractOutside={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => event.preventDefault()}
+        >
           <DialogHeader>
             <DialogTitle>Review the recorded steps</DialogTitle>
             <DialogDescription>
