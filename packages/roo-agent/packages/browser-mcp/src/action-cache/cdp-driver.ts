@@ -227,7 +227,12 @@ export function createCdpReplayDriver(
     async rowTargets(bundle) {
       return elementsAndRows(
         await pageSession(),
-        rowTargetsExpression(bundle.row ?? '', bundle.tag, bundle.text),
+        rowTargetsExpression(
+          bundle.row ?? '',
+          bundle.tag,
+          bundle.text,
+          rootExpression(bundle),
+        ),
       )
     },
     async capture(backendNodeId, identity) {

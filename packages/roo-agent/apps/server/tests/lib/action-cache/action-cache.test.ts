@@ -436,6 +436,25 @@ describe('ActionCacheRecorder', () => {
     expect(recorder.isRecording('c-tabs')).toBe(false)
   })
 
+  it('keeps recording across read-only tabs queries', () => {
+    const store = createMemoryActionCacheStore()
+    const recorder = new ActionCacheRecorder(store)
+    const recording = recorder.start('c-tabs-read')
+    recording.begin(playbookScope('pb-tabs-read', 's'))
+    expect(
+      recording.observe({
+        toolName: 'mcp__roo__tabs',
+        args: { action: 'active' },
+        structured: { action: 'active', page: { pageId: 9 } },
+        isError: false,
+      }),
+    ).toBeNull()
+    expect(recorder.isRecording('c-tabs-read')).toBe(true)
+    expect(recording.observe(actCall({ kind: 'press', key: 'Tab' }))).toEqual([
+      0,
+    ])
+  })
+
   it('records nothing for failed calls', () => {
     const recorder = new ActionCacheRecorder(createMemoryActionCacheStore())
     const recording = recorder.start('c4')

@@ -395,7 +395,9 @@ export class RequestRecording {
   observe(call: ObservedCall): number[] | null {
     const draft = this.active
     if (!draft || call.isError) return null
-    const page = pageOfCall(call)
+    const tabs = normalizeToolName(call.toolName) === 'tabs'
+    const page =
+      tabs && call.args.action !== 'new' ? undefined : pageOfCall(call)
     const actions = actionsFromCall(call)
     const otherPage =
       page !== undefined && draft.page !== undefined && page !== draft.page

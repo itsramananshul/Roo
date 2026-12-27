@@ -177,10 +177,12 @@ export function rowTargetsExpression(
   wanted: string,
   tag?: string,
   text?: string,
+  root = 'document',
 ): string {
   return `(function(){${ROW_LIB}
+    var root=${root};if(!root)return [];
     var wanted=${JSON.stringify(wanted)},text=${JSON.stringify(text ?? '')},seen=new Map(),out=[],rows=[],at=[];
-    var all=document.querySelectorAll(${JSON.stringify(tag || '*')});
+    var all=root.querySelectorAll(${JSON.stringify(tag || '*')});
     for(var i=0;i<all.length&&out.length<${MAX_ROW_TARGETS};i++){
       var row=rowSaying(all[i],wanted,seen);if(!row)continue;
       if(text&&rowNorm(all[i].innerText||all[i].textContent).slice(0,text.length)!==text)continue;

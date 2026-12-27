@@ -137,6 +137,32 @@ describe('demonstration steps', () => {
     if (b) appendDemoStep(steps, actionFromEvent(b))
     expect(steps).toHaveLength(2)
   })
+
+  it('keeps fills in different shadow roots as separate steps', () => {
+    const steps: DemoStep[] = []
+    const a = parseDemoEvent(
+      payload({
+        type: 'fill',
+        value: 'first',
+        css: 'input',
+        name: 'First',
+        rootPath: [{ kind: 'shadow', css: '#a' }],
+      }),
+    )
+    const b = parseDemoEvent(
+      payload({
+        type: 'fill',
+        value: 'second',
+        css: 'input',
+        name: 'Second',
+        rootPath: [{ kind: 'shadow', css: '#b' }],
+      }),
+    )
+    if (a) appendDemoStep(steps, actionFromEvent(a))
+    if (b) appendDemoStep(steps, actionFromEvent(b))
+    expect(steps).toHaveLength(2)
+    expect(steps.map((step) => step.action.value)).toEqual(['first', 'second'])
+  })
 })
 
 /** A page with just enough DOM to run the capture script on. */
