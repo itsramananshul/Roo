@@ -115,6 +115,10 @@ export interface ResumeNoteOptions {
    * stored, so a resumed turn runs without them.
    */
   droppedCustomMcpServers?: readonly string[]
+  /** Names of files attached to the request, whose contents are not stored. */
+  droppedAttachments?: readonly string[]
+  /** Whether the request had text selected on the page, which is not stored. */
+  hadSelectedText?: boolean
   /** The agent may find the request nowhere else, so it is quoted in full. */
   fullRequest?: boolean
   /** What the user sent since, which the agent may not have seen. */
@@ -133,6 +137,7 @@ export function resumeAfterRestartMessage(
   options: ResumeNoteOptions = {},
 ): string {
   const dropped = options.droppedCustomMcpServers ?? []
+  const droppedAttachments = options.droppedAttachments ?? []
   const added = options.added ?? []
   const request = options.fullRequest
     ? userRequest.trim()
@@ -154,6 +159,16 @@ export function resumeAfterRestartMessage(
     ...(dropped.length > 0
       ? [
           `The custom MCP servers this chat had connected (${dropped.join(', ')}) are not available after the restart, because their addresses are not stored. Do not try to use their tools; if the task needs them, say so, and they come back when the user sends a message.`,
+        ]
+      : []),
+    ...(droppedAttachments.length > 0
+      ? [
+          `The files attached to the request (${droppedAttachments.join(', ')}) are not available after the restart, because their contents are not stored. Do not try to open or guess them; if the task needs them, say so, and ask the user to attach them again.`,
+        ]
+      : []),
+    ...(options.hadSelectedText
+      ? [
+          'The text the user had selected on the page is not available after the restart, because it is not stored. Do not guess it; if the task needs it, say so, and ask the user to select it again.',
         ]
       : []),
     'Then continue the task from where you stopped. Do not redo steps that already succeeded. If your last reply already finished it, just say so. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.',
@@ -261,6 +276,10 @@ export function planRunRecovery(
 export const STORED_CUSTOM_MCP_NAMES_KEY = 'customMcpServerNames'
 /** Key for what the run's agent was told about another agent's work. */
 export const STORED_HAND_OVER_KEY = 'handOver'
+/** Names of files attached to the stored request, never their contents. */
+export const STORED_ATTACHMENT_NAMES_KEY = 'attachmentNames'
+/** Whether the stored request had selected text, never the text itself. */
+export const STORED_SELECTED_TEXT_KEY = 'hadSelectedText'
 
 /** Request fields that are never written to the run record. */
 const UNSTORED_REQUEST_FIELDS = [
@@ -291,6 +310,15 @@ export function sanitizeRunRequest(
 ): Record<string, unknown> {
   const stored: Record<string, unknown> = { ...request }
   for (const field of UNSTORED_REQUEST_FIELDS) delete stored[field]
+  const attachmentNames = (request.attachments ?? []).map(
+    ({ name, mediaType }) => name || mediaType,
+  )
+  if (attachmentNames.length > 0) {
+    stored[STORED_ATTACHMENT_NAMES_KEY] = attachmentNames
+  }
+  if (request.selectedText?.trim()) {
+    stored[STORED_SELECTED_TEXT_KEY] = true
+  }
   if (request.browserContext) {
     stored.browserContext = withoutPerMessageContext(request.browserContext)
     const names = (request.browserContext.customMcpServers ?? []).map(
@@ -317,6 +345,23 @@ export function storedHandOver(
 ): string | undefined {
   const handOver = stored[STORED_HAND_OVER_KEY]
   return typeof handOver === 'string' ? handOver : undefined
+}
+
+/** Names of the files a stored request had attached. */
+export function storedAttachmentNames(
+  stored: Record<string, unknown>,
+): string[] {
+  const names = stored[STORED_ATTACHMENT_NAMES_KEY]
+  return Array.isArray(names)
+    ? names.filter((name): name is string => typeof name === 'string')
+    : []
+}
+
+/** Whether a stored request had selected text. */
+export function storedHadSelectedText(
+  stored: Record<string, unknown>,
+): boolean {
+  return stored[STORED_SELECTED_TEXT_KEY] === true
 }
 
 function withoutPerMessageContext(context: BrowserContext): BrowserContext {

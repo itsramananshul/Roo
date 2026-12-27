@@ -944,6 +944,68 @@ describe('ChatService resume that fails to start', () => {
   })
 })
 
+describe('ChatService resume after lost attachments', () => {
+  it('tells the agent that attached files and selected text are gone', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const runStates = createRunStates()
+    const conversationId = crypto.randomUUID()
+    const conversationStore = createConversationStore()
+    const first = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    const response = await first.processMessage(
+      {
+        ...nativeRequest(
+          conversationId,
+          'Fill in the form from the attached file',
+        ),
+        attachments: [
+          {
+            name: 'details.txt',
+            mediaType: 'text/plain',
+            data: Buffer.from('Name: Alex').toString('base64'),
+          },
+        ],
+        selectedText: 'Selected words',
+        selectedTextSource: { url: 'https://shop.test', title: 'Shop' },
+      } as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    const original = agentStreamCalls[0]
+    if (!original) throw new Error('the first turn did not start')
+    expect(JSON.stringify(original.uiMessages)).toContain('Name: Alex')
+    expect(JSON.stringify(original.uiMessages)).toContain('Selected words')
+
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const restarted = createService({
+      runStates: runStates.store,
+      conversationStore,
+    })
+    const result = await restarted.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    expect(result.resumed).toEqual([conversationId])
+    const resumed = agentStreamCalls[0]
+    if (!resumed) throw new Error('the resumed turn did not start')
+    const note = JSON.stringify(resumed.uiMessages.at(-1))
+    expect(note).toContain('Roo restarted')
+    expect(note).toContain('details.txt')
+    expect(note).toContain('attach')
+    expect(note).toContain('selected')
+    expect(note).toContain('again')
+    await finishTurn(resumed, 'Done.')
+    await waitFor(
+      () => !runStates.rows.has(conversationId),
+      'the resumed run to settle',
+    )
+  })
+})
+
 describe('ChatService resume in parallel', () => {
   it('resumes another interrupted chat while one agent is slow to start', async () => {
     agentStreamCalls.length = 0
