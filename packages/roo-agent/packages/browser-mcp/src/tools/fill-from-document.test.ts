@@ -219,6 +219,11 @@ describe('value normalization', () => {
     })
     expect(dateFormatHint('DD/MM/YYYY')).toBe('dd/mm/yyyy')
     expect(dateFormatHint('mm-dd-yy')).toBe('mm-dd-yy')
+    expect(dateFormatHint('TT.MM.JJJJ')).toBe('dd.mm.yyyy')
+    expect(dateFormatHint('JJ/MM/AAAA')).toBe('dd/mm/yyyy')
+    expect(dateFormatHint('MM / DD / YYYY')).toBe('mm/dd/yyyy')
+    expect(dateFormatHint('DD-MMM-YYYY')).toBe('dd-mmm-yyyy')
+    expect(dateFormatHint('MMDDYYYY')).toBe('mmddyyyy')
     expect(
       adaptTextValue('1990-03-12', 'bday', {
         ...shape,
@@ -226,6 +231,29 @@ describe('value normalization', () => {
         placeholder: 'MM/DD/YYYY',
       }).value,
     ).toBe('03/12/1990')
+    const text = {
+      ...shape,
+      inputType: 'text' as const,
+      label: 'Date of birth',
+    }
+    expect(
+      adaptTextValue('12 March 1990', 'bday', {
+        ...text,
+        placeholder: 'TT.MM.JJJJ',
+      }).value,
+    ).toBe('12.03.1990')
+    expect(
+      adaptTextValue('12 March 1990', 'bday', {
+        ...text,
+        placeholder: 'DD-MMM-YYYY',
+      }).value,
+    ).toBe('12-Mar-1990')
+    expect(
+      adaptTextValue('12 March 1990', 'bday', {
+        ...text,
+        placeholder: 'MMDDYYYY',
+      }).value,
+    ).toBe('03121990')
   })
 
   it('fills time and week inputs with the forms the browser keeps', () => {
