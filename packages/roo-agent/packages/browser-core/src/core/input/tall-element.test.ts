@@ -6,7 +6,7 @@ import { Input } from './input'
 
 /** An editor 10000 px high in a window of 1000x800. Clicks outside reach nothing. */
 function tallEditor() {
-  const state = { focused: false, text: '' }
+  const state = { focused: false, text: '', hoverY: -1 }
   const session = {
     DOM: {
       scrollIntoViewIfNeeded: async () => ({}),
@@ -26,6 +26,7 @@ function tallEditor() {
     },
     Input: {
       dispatchMouseEvent: async (e: { type: string; x: number; y: number }) => {
+        if (e.type === 'mouseMoved') state.hoverY = e.y
         if (e.type === 'mousePressed') {
           state.focused = e.x < 700 && e.y >= 100 && e.y < 800
         }
@@ -51,6 +52,13 @@ describe('an editor taller than the window', () => {
     await input.click('e1')
     await input.type('abc')
     expect(state.text).toBe('abc')
+  })
+
+  it('hovers the part of the element inside the window', async () => {
+    const { state, input } = tallEditor()
+    await input.hover('e1')
+    expect(state.hoverY).toBeGreaterThanOrEqual(100)
+    expect(state.hoverY).toBeLessThan(800)
   })
 
   it('takes the text of a fill with clear:false', async () => {

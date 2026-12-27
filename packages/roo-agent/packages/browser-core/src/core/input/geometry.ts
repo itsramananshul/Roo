@@ -107,11 +107,41 @@ export async function isPointOnScreen(
   )
 }
 
+/** Centre of the element's clipped visible box, including scroll containers. */
+const CLIPPED_CENTER_FN = `function(){
+  var r=this.getBoundingClientRect();
+  var left=Math.max(r.left,0), top=Math.max(r.top,0);
+  var right=Math.min(r.right,window.innerWidth), bottom=Math.min(r.bottom,window.innerHeight);
+  for(var p=this.parentElement;p&&p!==document.documentElement;p=p.parentElement){
+    var cs=getComputedStyle(p);
+    var ox=cs.overflowX, oy=cs.overflowY;
+    if(ox==='visible'&&oy==='visible')continue;
+    var pr=p.getBoundingClientRect();
+    if(ox!=='visible'){left=Math.max(left,pr.left);right=Math.min(right,pr.right);}
+    if(oy!=='visible'){top=Math.max(top,pr.top);bottom=Math.min(bottom,pr.bottom);}
+  }
+  if(right-left<1||bottom-top<1)return null;
+  return {x:(left+right)/2,y:(top+bottom)/2};
+}`
+
 /** Centre of the part of the element inside the viewport, or null when none is. */
 async function visibleCenter(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<{ x: number; y: number } | null> {
+  const clipped = await callOnElement(
+    session,
+    backendNodeId,
+    CLIPPED_CENTER_FN,
+  ).catch(() => undefined)
+  if (
+    clipped &&
+    typeof clipped === 'object' &&
+    typeof (clipped as { x?: unknown }).x === 'number' &&
+    typeof (clipped as { y?: unknown }).y === 'number'
+  ) {
+    return clipped as { x: number; y: number }
+  }
   const view = await viewportOf(session)
   if (!view) return null
   const { quads } = await session.DOM.getContentQuads({ backendNodeId })

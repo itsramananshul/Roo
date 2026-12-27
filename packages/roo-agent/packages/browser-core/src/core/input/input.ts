@@ -213,7 +213,7 @@ export class Input {
     backendNodeId: number,
   ): Promise<{ x: number; y: number }> {
     await scrollIntoView(session, backendNodeId)
-    const { x, y } = await getElementCenter(session, backendNodeId)
+    const { x, y } = await getClickPoint(session, backendNodeId)
     await dispatchHover(session, x, y)
     return { x, y }
   }
