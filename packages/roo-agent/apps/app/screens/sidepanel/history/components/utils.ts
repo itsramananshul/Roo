@@ -71,14 +71,14 @@ export const conversationPinnedLabel = (
         (entry) => entry.kind === 'acp' && entry.id === conversation.agentId,
       )
     : undefined
-  const target =
-    agentTarget ??
-    (conversation.providerId
+  const target = conversation.agentId
+    ? agentTarget
+    : conversation.providerId
       ? targets.find(
           (entry) =>
             entry.kind === 'llm' && entry.id === conversation.providerId,
         )
-      : undefined)
+      : undefined
   if (!target) return undefined
   // A legacy row that has both names the old provider/model of a browser chat
   // that was later continued on an agent; the agent's model is not that one.

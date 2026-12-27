@@ -19,6 +19,19 @@ test('labels a legacy agent row with its agent, not the old browser provider', (
   ).toBe('Claude Code')
 })
 
+test('does not fall back to the browser provider when the agent is missing', () => {
+  expect(
+    conversationPinnedLabel(
+      {
+        agentId: 'removed-agent',
+        providerId: 'openai-1',
+        modelId: 'gpt-5.5',
+      },
+      targets,
+    ),
+  ).toBeUndefined()
+})
+
 test('keeps model labels for normal agent and browser rows', () => {
   expect(
     conversationPinnedLabel(
