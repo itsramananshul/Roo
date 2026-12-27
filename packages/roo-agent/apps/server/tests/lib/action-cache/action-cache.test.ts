@@ -441,6 +441,9 @@ describe('ActionCacheRecorder', () => {
     const recorder = new ActionCacheRecorder(store)
     const recording = recorder.start('c-tabs-read')
     recording.begin(playbookScope('pb-tabs-read', 's'))
+    expect(recording.observe(actCall({ kind: 'press', key: 'Tab' }))).toEqual([
+      0,
+    ])
     expect(
       recording.observe({
         toolName: 'mcp__roo__tabs',
@@ -450,9 +453,9 @@ describe('ActionCacheRecorder', () => {
       }),
     ).toBeNull()
     expect(recorder.isRecording('c-tabs-read')).toBe(true)
-    expect(recording.observe(actCall({ kind: 'press', key: 'Tab' }))).toEqual([
-      0,
-    ])
+    expect(recording.observe(actCall({ kind: 'press', key: 'Enter' }))).toEqual(
+      [1],
+    )
   })
 
   it('records nothing for failed calls', () => {
