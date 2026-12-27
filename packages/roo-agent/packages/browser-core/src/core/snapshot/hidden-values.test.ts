@@ -45,4 +45,56 @@ describe('hidden snapshot values', () => {
     expect(text).not.toContain('902114')
     expect(text).toContain('"Ada"')
   })
+
+  it('masks a code the page formatted with spaces', () => {
+    hideValueInSnapshots('123456')
+    const { text } = renderSnapshot(
+      [
+        {
+          nodeId: '1',
+          role: { type: 'role', value: 'RootWebArea' },
+          childIds: ['2'],
+        },
+        {
+          nodeId: '2',
+          role: { type: 'role', value: 'textbox' },
+          name: { type: 'computedString', value: 'Code' },
+          value: { type: 'string', value: '123 456' },
+          backendDOMNodeId: 7,
+        },
+      ],
+      { refs: new RefMap() },
+    )
+    expect(text).toContain(HIDDEN_VALUE_TEXT)
+    expect(text).not.toContain('123 456')
+  })
+
+  it('masks a code split across single-digit fields', () => {
+    hideValueInSnapshots('482913')
+    const digits = ['4', '8', '2', '9', '1', '3']
+    const children = digits.map((_, index) => `d${index}`)
+    const nodes = [
+      {
+        nodeId: '1',
+        role: { type: 'role', value: 'RootWebArea' },
+        childIds: children,
+      },
+      ...digits.map((digit, index) => ({
+        nodeId: `d${index}`,
+        role: { type: 'role', value: 'textbox' },
+        name: { type: 'computedString', value: `Digit ${index + 1}` },
+        value: { type: 'string', value: digit },
+        backendDOMNodeId: 10 + index,
+      })),
+    ]
+    const { text } = renderSnapshot(nodes, { refs: new RefMap() })
+    expect(text).not.toContain(': "4"')
+    expect(text).not.toContain(': "8"')
+    expect(text).not.toContain(': "2"')
+    expect(text).not.toContain(': "9"')
+    expect(text).not.toContain(': "1"')
+    expect(text).not.toContain(': "3"')
+    expect(text.match(/\[hidden one-time code\]/g)?.length).toBe(6)
+    expect(isHiddenValue('7')).toBe(false)
+  })
 })

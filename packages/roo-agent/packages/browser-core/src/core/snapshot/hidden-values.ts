@@ -29,9 +29,32 @@ export function hideValueInSnapshots(
 }
 
 export function isHiddenValue(value: string, now = Date.now()): boolean {
-  const until = hidden.get(value)
-  if (until === undefined) return false
-  if (until > now) return true
-  hidden.delete(value)
+  const compact = compactValue(value)
+  for (const [hiddenValue, until] of hidden) {
+    if (until <= now) {
+      hidden.delete(hiddenValue)
+      continue
+    }
+    if (value === hiddenValue) return true
+    const hiddenCompact = compactValue(hiddenValue)
+    if (compact && compact === hiddenCompact) return true
+    // A code split across fields shows one or a few digits in each.
+    if (
+      digitsOnly(compact) &&
+      digitsOnly(hiddenCompact) &&
+      compact.length < hiddenCompact.length &&
+      hiddenCompact.includes(compact)
+    ) {
+      return true
+    }
+  }
   return false
+}
+
+function compactValue(value: string): string {
+  return value.replace(/[^0-9a-z]/gi, '')
+}
+
+function digitsOnly(value: string): boolean {
+  return /^\d+$/.test(value)
 }
