@@ -186,7 +186,7 @@ export function createDemoRecordingRoutes(options: {
     })
     .get('/active', (c) => {
       if (!active) {
-        return c.json({ error: 'No recording is running.' }, 404)
+        return c.json(null, 200)
       }
       return c.json({
         recordingId: active.id,

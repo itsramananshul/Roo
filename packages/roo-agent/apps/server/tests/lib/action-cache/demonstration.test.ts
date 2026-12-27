@@ -204,7 +204,9 @@ describe('saving a recording', () => {
       cache: createMemoryActionCacheStore(),
     })
 
-    expect((await app.request('/active')).status).toBe(404)
+    const idle = await app.request('/active')
+    expect(idle.status).toBe(200)
+    expect(await idle.json()).toBeNull()
     const started = await app.request('/start', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -223,7 +225,9 @@ describe('saving a recording', () => {
     })
 
     await app.request(`/${recordingId}/stop`, { method: 'POST' })
-    expect((await app.request('/active')).status).toBe(404)
+    const stopped = await app.request('/active')
+    expect(stopped.status).toBe(200)
+    expect(await stopped.json()).toBeNull()
   })
 
   it('keeps a long address, typed text and element name whole', async () => {
