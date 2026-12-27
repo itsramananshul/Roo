@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { runCodeCheck } from '../../../src/tools/compute/checker'
 import { sandboxConfinementSupported } from '../../../src/tools/compute/confine'
@@ -73,6 +74,31 @@ describe.skipIf(!available)('python tool (real runtime)', () => {
     )
     expect(figure.images?.[0]?.mimeType).toBe('image/png')
   })
+
+  it('keeps earlier figures after the session is restarted', async () => {
+    const conversation = { conversationId: `fig-${randomUUID()}` }
+    const draw = (title: string, values: string) =>
+      runPython(
+        {
+          code: `import matplotlib.pyplot as plt\nplt.figure()\nplt.title(${JSON.stringify(title)})\nplt.plot([${values}])`,
+        },
+        conversation,
+      )
+    const first = await draw('FIRST', '1, 2')
+    const firstPath = /figures\/figure-\d+\.png/.exec(first.text)?.[0]
+    expect(firstPath).toBeDefined()
+    const workspace = sandboxWorkspacePath(conversation.conversationId)
+    const firstBytes = readFileSync(join(workspace, firstPath ?? ''))
+    await runPython({ action: 'restart' }, conversation)
+    const second = await draw('SECOND', '3, 4')
+    const secondPath = /figures\/figure-\d+\.png/.exec(second.text)?.[0]
+    expect(secondPath).toBeDefined()
+    expect(secondPath).not.toBe(firstPath)
+    expect(
+      readFileSync(join(workspace, firstPath ?? '')).equals(firstBytes),
+    ).toBe(true)
+    expect(existsSync(join(workspace, secondPath ?? ''))).toBe(true)
+  }, 60_000)
 
   it('does not let code read the request pipe', async () => {
     const result = await runPython({ code: 'input()' }, ctx)
