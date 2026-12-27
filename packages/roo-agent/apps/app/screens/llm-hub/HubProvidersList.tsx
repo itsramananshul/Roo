@@ -69,15 +69,26 @@ export const HubProvidersList: FC<HubProvidersListProps> = ({
         </Button>
       </div>
       <div className="space-y-3">
-        {providers.map((provider, index) => (
-          <HubProviderRow
-            key={provider.url}
-            provider={provider}
-            canDelete={providers.length > 1}
-            onEdit={() => onEditProvider(index)}
-            onDelete={() => onDeleteProvider(index)}
-          />
-        ))}
+        {providers.map((provider, index) => {
+          // The same address may be configured twice; React needs a key
+          // unique within the list, not just per address.
+          const base = `${provider.url}\u0000${provider.name}`
+          const occurrence = providers
+            .slice(0, index)
+            .filter(
+              (other) =>
+                other.url === provider.url && other.name === provider.name,
+            ).length
+          return (
+            <HubProviderRow
+              key={`${base}\u0000${occurrence}`}
+              provider={provider}
+              canDelete={providers.length > 1}
+              onEdit={() => onEditProvider(index)}
+              onDelete={() => onDeleteProvider(index)}
+            />
+          )
+        })}
       </div>
     </div>
   )
