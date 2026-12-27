@@ -11,6 +11,8 @@ export interface ConversationListProps {
   onDelete?: (id: string) => void
   /** Opens a conversation in this view; without it the link navigates. */
   onOpen?: (id: string) => void
+  /** Starts a fresh chat from the empty state instead of revisiting the open one. */
+  onStartNew?: () => void
   hasNextPage?: boolean
   isFetchingNextPage?: boolean
   onLoadMore?: () => void
@@ -27,6 +29,7 @@ export const ConversationList: FC<ConversationListProps> = ({
   activeConversationId,
   onDelete,
   onOpen,
+  onStartNew,
   hasNextPage,
   isFetchingNextPage,
   onLoadMore,
@@ -77,9 +80,19 @@ export const ConversationList: FC<ConversationListProps> = ({
         <div className="flex flex-col items-center justify-center py-12 text-center">
           <MessageSquare className="mb-3 h-10 w-10 text-muted-foreground/50" />
           <p className="text-muted-foreground text-sm">{emptyMessage}</p>
-          <Link to="/" className="mt-2 text-primary text-sm hover:underline">
-            Start a new chat
-          </Link>
+          {onStartNew ? (
+            <button
+              type="button"
+              onClick={onStartNew}
+              className="mt-2 cursor-pointer text-primary text-sm hover:underline"
+            >
+              Start a new chat
+            </button>
+          ) : (
+            <Link to="/" className="mt-2 text-primary text-sm hover:underline">
+              Start a new chat
+            </Link>
+          )}
         </div>
       ) : (
         <>
