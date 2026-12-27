@@ -233,11 +233,11 @@ class FakeElement extends FakeTarget {
   innerHTML = ''
   classList?: unknown
 
-  constructor(
-    readonly localName: string,
-    document: FakeDocument,
-  ) {
+  localName: string
+
+  constructor(localName: string, document: FakeDocument) {
     super()
+    this.localName = localName
     this.document = document
     this.window = document.window
   }
@@ -306,7 +306,7 @@ class FakeElement extends FakeTarget {
 class FakeDocument extends FakeTarget {
   readonly documentElement: FakeElement
   readonly body: FakeElement
-  constructor(readonly window: FakeWindow) {
+  constructor(override readonly window: FakeWindow) {
     super()
     this.document = this
     this.documentElement = new FakeElement('html', this)
