@@ -73,6 +73,8 @@ function describeRemote(value: RemoteObject): string {
 function needsPropertyRead(value: RemoteObject): boolean {
   return (
     value.type === 'object' &&
+    // An error's description holds its message, its own fields do not.
+    value.subtype !== 'error' &&
     !value.preview &&
     value.value === undefined &&
     !value.unserializableValue &&

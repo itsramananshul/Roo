@@ -322,6 +322,41 @@ describe('console tool', () => {
     expect(text).toContain('[error exception] {code: 7, message: declined}')
   })
 
+  it('keeps the message of an error with fields of its own', async () => {
+    const fake = fakeConnection({
+      objectProperties: {
+        'err-1': [
+          {
+            name: 'code',
+            enumerable: true,
+            value: { type: 'string', value: 'ERR_BAD_RESPONSE' },
+          },
+        ],
+      },
+    })
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+      type: 'error',
+      args: [
+        {
+          type: 'object',
+          subtype: 'error',
+          className: 'AxiosError',
+          objectId: 'err-1',
+          description: 'AxiosError: Request failed with status code 500',
+        },
+      ],
+      timestamp: 1_700_000_000_000,
+      executionContextId: 1,
+    })
+    const read = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(read)).toContain('Request failed with status code 500')
+  })
+
   it('shows the properties of objects logged before capture started', async () => {
     const fake = fakeConnection({
       objectProperties: {
