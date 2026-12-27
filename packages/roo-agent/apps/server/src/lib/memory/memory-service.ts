@@ -474,6 +474,16 @@ export class MemoryService {
         // its replacement, and the extractor's replacement is the newer fact.
         // Only when notes are on: with learning off nothing replaces it.
         for (const id of superseded) {
+          const seen = candidateById.get(id)
+          const current = await this.store.getNote(id)
+          // The user may have edited or pinned the note during extraction;
+          // leave it alone when it is no longer what the model judged.
+          if (!seen || !current) continue
+          if (
+            current.text !== seen.text ||
+            current.updatedAt !== seen.updatedAt
+          )
+            continue
           await this.store.deleteNote(id)
         }
         for (const { note, scope } of accepted.slice(0, 5)) {
