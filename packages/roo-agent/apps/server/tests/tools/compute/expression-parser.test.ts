@@ -145,6 +145,21 @@ describe.skipIf(!available)('expressions', () => {
   )
 
   it(
+    'solves an equation with an absolute value',
+    async () => {
+      const reply = await compute({
+        op: 'sympy',
+        action: 'solve',
+        expr: 'abs(x-2) = 3',
+      })
+      expect(reply.error).toBeUndefined()
+      expect(reply.text).toContain('x = -1')
+      expect(reply.text).toContain('x = 5')
+    },
+    TIMEOUT_MS,
+  )
+
+  it(
     'still read maths the way people write it',
     async () => {
       const results: [string, string][] = [
