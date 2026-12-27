@@ -16,7 +16,7 @@
  */
 
 import { count, eq, sql } from 'drizzle-orm'
-import { getDb } from '../db'
+import { getDb, getDbHandle } from '../db'
 import { browsingMemorySettings, browsingPages } from '../db/schema'
 import { buildFtsQuery } from '../memory/memory-store'
 import {
@@ -346,16 +346,34 @@ async function countPages(): Promise<number> {
   return row?.n ?? 0
 }
 
+/** Rebuilds the FTS index and flushes deleted bytes out of the WAL. */
+function scrubDeletedPages(vacuum = false): void {
+  const sqlite = getDbHandle().sqlite
+  sqlite.exec(
+    "INSERT INTO browsing_pages_fts(browsing_pages_fts) VALUES ('optimize')",
+  )
+  sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  if (vacuum) {
+    sqlite.exec('VACUUM')
+    sqlite.exec(
+      "INSERT INTO browsing_pages_fts(browsing_pages_fts) VALUES ('rebuild')",
+    )
+    sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  }
+}
+
 async function deletePage(id: string): Promise<boolean> {
   const result = await getDb()
     .delete(browsingPages)
     .where(eq(browsingPages.id, id))
     .returning({ id: browsingPages.id })
+  if (result.length > 0) scrubDeletedPages()
   return result.length > 0
 }
 
 async function deleteUrl(url: string): Promise<void> {
   await getDb().delete(browsingPages).where(eq(browsingPages.url, url))
+  scrubDeletedPages()
 }
 
 async function deleteHosts(suffixes: readonly string[]): Promise<number> {
@@ -376,6 +394,7 @@ async function deleteHosts(suffixes: readonly string[]): Promise<number> {
       .returning({ id: browsingPages.id })
     deleted += result.length
   }
+  if (deleted > 0) scrubDeletedPages()
   return deleted
 }
 
@@ -391,11 +410,7 @@ async function deleteAll(): Promise<number> {
   const result = await getDb()
     .delete(browsingPages)
     .returning({ id: browsingPages.id })
-  // Rebuild compacts the FTS segments so deleted text does not linger on disk
-  // until a later merge.
-  getDb().run(
-    sql`INSERT INTO browsing_pages_fts(browsing_pages_fts) VALUES ('optimize')`,
-  )
+  scrubDeletedPages(true)
   return result.length
 }
 
@@ -406,6 +421,7 @@ async function purgeExpired(now = Date.now()): Promise<number> {
     .delete(browsingPages)
     .where(sql`${browsingPages.visitedAt} < ${cutoff}`)
     .returning({ id: browsingPages.id })
+  if (result.length > 0) scrubDeletedPages()
   return result.length
 }
 
