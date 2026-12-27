@@ -138,20 +138,32 @@ it('makes the profile a task is switched on in its home', async () => {
 })
 
 it('leaves the alarm of an interval task alone when only its name changes', async () => {
-  await read(useScheduledJobs).editJob('1', { ...report, name: 'Renamed' })
+  const atHome = { ...report, homeProfileId: 'this-profile' }
+  jobs = [atHome]
+  await read(useScheduledJobs).editJob('1', { ...atHome, name: 'Renamed' })
   expect(createdAlarms).toEqual([])
   expect([...alarms]).toEqual(['scheduled-job-1'])
+  expect(saved?.homeSince).toBe(atHome.homeSince)
 })
 
 it('sets the alarm when a task is edited in a profile that has none', async () => {
+  const atHome = { ...report, homeProfileId: 'this-profile' }
+  jobs = [atHome]
   alarms.clear()
+  await read(useScheduledJobs).editJob('1', { ...atHome, name: 'Renamed' })
+  expect(createdAlarms).toEqual(['1'])
+})
+
+it('rebuilds the alarm when the task moves to another home profile', async () => {
   await read(useScheduledJobs).editJob('1', { ...report, name: 'Renamed' })
   expect(createdAlarms).toEqual(['1'])
 })
 
 it('rebuilds the alarm when the schedule changes', async () => {
+  const atHome = { ...report, homeProfileId: 'this-profile' }
+  jobs = [atHome]
   await read(useScheduledJobs).editJob('1', {
-    ...report,
+    ...atHome,
     scheduleInterval: 12,
   })
   expect(createdAlarms).toEqual(['1'])
