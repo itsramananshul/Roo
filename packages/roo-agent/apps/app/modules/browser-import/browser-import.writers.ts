@@ -86,6 +86,7 @@ export async function writeBookmarks(
   onProgress?: (done: number) => void,
 ): Promise<WriteCounts> {
   const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
+  if (bookmarks.length === 0) return counts
   const rootId = await ensureFolder(
     api,
     await bookmarksBarId(api),

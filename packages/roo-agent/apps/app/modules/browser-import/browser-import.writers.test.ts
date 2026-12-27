@@ -94,6 +94,16 @@ describe('writeBookmarks', () => {
     ])
   })
 
+  it('creates no folder when there are no bookmarks to import', async () => {
+    const { api, tree } = fakeBookmarks()
+    expect(await writeBookmarks(api, 'Imported from Brave', [])).toEqual({
+      added: 0,
+      skipped: 0,
+      failed: 0,
+    })
+    expect(tree('1')).toEqual([])
+  })
+
   it('imports into one folder on the bar and skips exact duplicates on re-import', async () => {
     const { api, tree } = fakeBookmarks()
     expect(await writeBookmarks(api, 'Imported from Brave', IMPORT)).toEqual({
