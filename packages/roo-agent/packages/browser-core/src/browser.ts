@@ -51,9 +51,12 @@ export class Browser {
     if (requestedWindowId !== undefined) return requestedWindowId
 
     const windows = await this.core.windows.list()
+    const regular = windows.filter(
+      (window) => window.windowType === 'normal' && window.browserProfileId,
+    )
     const visibleWindow =
-      windows.find((window) => window.isVisible && window.isActive) ??
-      windows.find((window) => window.isVisible)
+      regular.find((window) => window.isVisible && window.isActive) ??
+      regular.find((window) => window.isVisible)
     if (visibleWindow) return visibleWindow.windowId
 
     logger.warn('No visible browser window found; creating one for new page')
