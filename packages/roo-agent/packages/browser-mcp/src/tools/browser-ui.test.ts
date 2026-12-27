@@ -80,6 +80,7 @@ function fakeBrowser(
     }
 
   let onClick: (ref: string) => Promise<void> = async () => {}
+  let navResult: unknown
   let evaluateValue: unknown = 'page text'
   const pageSession = {
     Page: {
@@ -221,9 +222,11 @@ function fakeBrowser(
     nav: () => ({
       reload: async () => {
         await onClick('reload')
+        return navResult
       },
       goto: async () => {
         await onClick('goto')
+        return navResult
       },
     }),
   } as unknown as BrowserSession
@@ -242,6 +245,9 @@ function fakeBrowser(
     },
     setProbe: (value: unknown) => {
       evaluateValue = value
+    },
+    setNavigation: (value: unknown) => {
+      navResult = value
     },
     setLiveUrl: (pageId: number, url: string) => {
       liveUrls.set(pageId, url)
@@ -1285,6 +1291,68 @@ describe('http_auth', () => {
     })
     expect(text(result)).toContain('Signed in')
     expect(text(result)).not.toContain('53473')
+  })
+
+  it('reports the site it signed in to, not a later cancelled challenge', async () => {
+    const b = fakeBrowser()
+    b.pages[0] = {
+      ...b.pages[0],
+      url: 'https://a.test/',
+    } as (typeof b.pages)[0]
+    b.setClick(async () => {
+      b.emitSession('Fetch.authRequired', {
+        requestId: 'doc',
+        authChallenge: {
+          origin: 'https://a.test',
+          realm: 'Site A',
+          scheme: 'basic',
+          source: 'Server',
+        },
+      })
+      b.emitSession('Fetch.authRequired', {
+        requestId: 'pic',
+        authChallenge: {
+          origin: 'https://b.test',
+          realm: 'tracker',
+          scheme: 'basic',
+          source: 'Server',
+        },
+      })
+    })
+    const result = await run(
+      http_auth,
+      {
+        page: 1,
+        url: 'https://a.test/',
+        username: 'ana',
+        password: 'pw',
+      },
+      b.session,
+    )
+    expect(text(result)).toContain('Signed in')
+    expect(text(result)).toContain('Site A')
+    expect(text(result)).not.toContain('tracker')
+  })
+
+  it('says the page did not load when the site cannot be reached', async () => {
+    const b = fakeBrowser()
+    b.setNavigation({
+      complete: true,
+      readyState: 'complete',
+      url: 'http://127.0.0.1:9/',
+      failed: 'net::ERR_CONNECTION_REFUSED',
+    })
+    const result = await run(
+      http_auth,
+      { page: 1, url: 'http://127.0.0.1:9/' },
+      b.session,
+    )
+    expect(text(result)).toContain('could not be loaded')
+    expect(text(result)).toContain('net::ERR_CONNECTION_REFUSED')
+    expect(text(result)).not.toContain('No HTTP sign-in was requested')
+    expect(result.structuredContent).toMatchObject({
+      failed: 'net::ERR_CONNECTION_REFUSED',
+    })
   })
 
   it('signs in with credentials and never echoes the password', async () => {

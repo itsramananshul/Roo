@@ -1,3 +1,4 @@
+import type { LoadState } from '@roo/browser-core/core/navigation'
 import type { PageUiTracker } from '@roo/browser-core/core/page-ui'
 import type {
   AuthChallenge,
@@ -134,9 +135,7 @@ export const http_auth = defineTool({
           returnAfterMs: TIMEOUTS.PAGE_LOAD_WAIT,
         }
         const nav = ctx.session.nav(args.page)
-        return (args.url ? nav.goto(args.url, wait) : nav.reload(wait)).then(
-          () => undefined,
-        )
+        return args.url ? nav.goto(args.url, wait) : nav.reload(wait)
       },
     )
 
@@ -148,6 +147,12 @@ export const http_auth = defineTool({
       ...(challenge && { challenge }),
     }
     if (!challenge) {
+      if (outcome.load?.failed) {
+        return textResult(
+          `The page could not be loaded (${outcome.load.failed}), so no HTTP sign-in was requested.`,
+          { ...structured, failed: outcome.load.failed },
+        )
+      }
       return textResult(
         `No HTTP sign-in was requested while loading ${targetUrl}.`,
         structured,
@@ -178,6 +183,7 @@ interface ArmedOutcome {
   provided: boolean
   rejected: boolean
   acceptedChallenge?: ChallengeInfo
+  load?: LoadState
 }
 
 /** Arms Fetch auth handling on one page for the duration of `run`. */
@@ -186,7 +192,7 @@ async function withAuthArmed(
   pageId: number,
   session: ProtocolApi,
   credentials: { origin: string; username: string; password: string } | null,
-  run: () => Promise<void>,
+  run: () => Promise<LoadState | undefined>,
 ): Promise<ArmedOutcome> {
   const outcome: ArmedOutcome = {
     challenges: [],
@@ -251,7 +257,7 @@ async function withAuthArmed(
       handleAuthRequests: true,
       patterns: [{ urlPattern: '*' }],
     })
-    await run()
+    outcome.load = await run()
   } finally {
     // Disabling releases anything still paused and stops interception.
     await session.Fetch.disable().catch(() => {})
