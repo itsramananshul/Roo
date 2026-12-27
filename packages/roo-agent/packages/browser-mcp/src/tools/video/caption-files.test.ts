@@ -263,6 +263,30 @@ describe('captions that have loaded only part of the video', () => {
     ])
     expect(again.notes.join(' ')).not.toContain('Reused')
   })
+
+  it('does not report a full track as partial when to is past the end', async () => {
+    const track = {
+      kind: 'subtitles',
+      label: 'English',
+      language: 'en',
+      mode: 'showing',
+      cues: [{ startTime: 0, endTime: 12, text: 'all words' }],
+    }
+    const session = page('<video src=/a.webm></video>', {}, [], {
+      textTracks: [track],
+    })
+    const outcome = await mediaTranscript({
+      ctx: { session: {} as BrowserSession },
+      session,
+      pageUrl: `${HOST}/watch`,
+      item: { index: 0, src: `${HOST}/a.webm`, duration: 12 } as MediaItem,
+      options: { source: 'captions', speed: 1, to: 60 },
+    })
+    expect(outcome.lines.map((line) => line.text)).toEqual(['all words'])
+    expect(outcome.partial).toBeUndefined()
+    expect(outcome.next).toBeUndefined()
+    expect(outcome.notes.join(' ')).not.toContain('only up to')
+  })
 })
 
 describe('YouTube caption language', () => {

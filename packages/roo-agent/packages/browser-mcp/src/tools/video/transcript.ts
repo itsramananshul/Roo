@@ -322,7 +322,7 @@ function captionCoverage(
   if (duration === null || !Number.isFinite(duration) || cues.length === 0) {
     return { partial: false }
   }
-  const wantedEnd = to ?? duration
+  const wantedEnd = Math.min(to ?? duration, duration)
   const coveredEnd = cues.reduce(
     (end, cue) => Math.max(end, cue.end, cue.start),
     0,
