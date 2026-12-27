@@ -197,4 +197,16 @@ describe('Input.fill in a code editor', () => {
     expect(state.pastes).toBe(1)
     expect(state.text).toBe('a\nb')
   })
+
+  it('does not wait long for a blocked single-line paste', async () => {
+    const { state, input } = filled({
+      selector: '.CodeMirror textarea',
+      paste: 'blocked',
+    })
+    const started = performance.now()
+    await input.fill('e1', 'hello')
+    expect(performance.now() - started).toBeLessThan(600)
+    expect(state.pastes).toBe(1)
+    expect(state.text).toBe('hello')
+  })
 })

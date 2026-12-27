@@ -152,6 +152,17 @@ describe('a code editor whose drawn text lies over its hidden input', () => {
       await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
     ).toContain('<button')
   })
+
+  it('still sees an option covering a field inside a role=textbox wrapper', async () => {
+    const { document } = parseHTML(
+      '<body><div role="textbox"><input class="combo"><ul><li class="option">Option</li></ul></div></body>',
+    )
+    const target = document.querySelector('.combo')
+    const hit = document.querySelector('.option')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toContain('<li')
+  })
 })
 
 describe('a label placed in the slot of a web component', () => {

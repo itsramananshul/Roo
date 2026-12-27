@@ -59,7 +59,7 @@ const COVER_FN = `function (hit) {
   };
   // An editor keeps a hidden input beside its drawn text (Monaco, CodeMirror,
   // Ace): clicking those lines focuses the input, so they do not cover it.
-  const widget = isField(this) && this.closest ? this.closest('.monaco-editor,.cm-editor,.CodeMirror,.ace_editor,[role="textbox"]') : null;
+  const widget = isField(this) && this.closest ? this.closest('.monaco-editor,.cm-editor,.CodeMirror,.ace_editor') : null;
   if (widget && contains(widget, hit) && !interactive(hit)) return null;
   const doc = this.ownerDocument;
   let top = hit;

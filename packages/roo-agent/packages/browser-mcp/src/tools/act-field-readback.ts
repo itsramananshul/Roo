@@ -109,7 +109,7 @@ function holds(field: FieldText, value: string): boolean {
     // An editor that only shows part of its text: what is in view must still
     // be part of what was filled, but it cannot be compared whole.
     const seen = normalize(field.text)
-    return !seen || normalize(value).includes(seen)
+    return seen ? normalize(value).includes(seen) : normalize(value) === ''
   }
   if (field.picker) {
     // Written its own way: "#FF0000" as "#ff0000", "5.0" as "5".

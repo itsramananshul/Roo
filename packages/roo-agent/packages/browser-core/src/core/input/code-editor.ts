@@ -8,7 +8,7 @@ import { focusedElementHandle } from './field'
  * there is no such editor or the page did not let the paste through, which
  * leaves the editor as it was.
  */
-const PASTE_FN = `async function(text){
+const PASTE_FN = `async function(text,waitMs){
   var input='.monaco-editor .inputarea,.monaco-editor .native-edit-context,.cm-editor .cm-content,.CodeMirror textarea,.ace_editor .ace_text-input,[contenteditable="true"],[contenteditable=""]';
   if(!this.matches||!this.matches(input)) return false;
   var editor=this.closest('.monaco-editor,.cm-editor,.CodeMirror,.ace_editor,[contenteditable="true"],[contenteditable=""]');
@@ -20,9 +20,10 @@ const PASTE_FN = `async function(text){
   var paste=new win.ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true,composed:true});
   if(this.dispatchEvent(paste)) return false;
   // A hidden page does not draw, so its editor would look unchanged.
-  for(var i=0;i<20;i++){
+  var tries=Math.max(1,Math.ceil((waitMs||1000)/50));
+  for(var i=0;i<tries;i++){
     if(win.document.hidden||editor.textContent!==before) return true;
-    await new Promise(function(done){setTimeout(done,50)});
+    if(i+1<tries) await new Promise(function(done){setTimeout(done,50)});
   }
   return false;
 }`
@@ -47,7 +48,7 @@ export async function pasteIntoCodeEditor(
     session.Runtime.callFunctionOn({
       functionDeclaration: PASTE_FN,
       objectId,
-      arguments: [{ value: lines }],
+      arguments: [{ value: lines }, { value: singleLine ? 100 : 1000 }],
       awaitPromise: true,
       returnByValue: true,
     }),

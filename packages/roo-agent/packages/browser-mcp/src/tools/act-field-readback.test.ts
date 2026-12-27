@@ -189,6 +189,15 @@ describe('act text-entry readback', () => {
     expect(textOf(wrong)).toContain('does not match')
   })
 
+  it('reports a mismatch when a partial editor shows nothing', async () => {
+    const result = await executeTool(
+      act,
+      { page: 0, kind: 'fill', ref: 'e9', value: 'visible text', diff: 'none' },
+      { session: mockSession({ ...editor(''), partial: true }) },
+    )
+    expect(textOf(result)).toContain('does not match')
+  })
+
   it('reads back the focused field after type', async () => {
     const result = await executeTool(
       act,

@@ -82,6 +82,42 @@ describe('readFieldText in an editor that shows a placeholder', () => {
 describe('readFieldText in a code editor', () => {
   const LONG = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n')
 
+  it('reads an ordinary input inside an editor container as its own value', async () => {
+    const cm5 = await readNode(
+      '<div class="CodeMirror"><input class="search-field" role="textbox"><textarea></textarea></div>',
+      '.search-field',
+      (el) => {
+        Object.defineProperty(el, 'value', { value: 'find me' })
+        const wrapper = el.parentElement
+        if (wrapper)
+          Object.assign(wrapper, {
+            CodeMirror: { getValue: () => LONG },
+          })
+      },
+    )
+    expect(cm5?.text).toBe('find me')
+
+    const monaco = await readNode(
+      '<div class="monaco-editor"><div class="find-widget"><input class="find-input" role="textbox"></div><textarea class="inputarea"></textarea></div>',
+      '.find-input',
+      (el, document, window) => {
+        Object.defineProperty(el, 'value', { value: 'find me' })
+        const root = document.querySelector('.monaco-editor')
+        window.monaco = {
+          editor: {
+            getEditors: () => [
+              {
+                getDomNode: () => root,
+                getModel: () => ({ getValue: () => LONG }),
+              },
+            ],
+          },
+        }
+      },
+    )
+    expect(monaco?.text).toBe('find me')
+  })
+
   it('reads the whole CodeMirror 5 model, not only the hidden textarea', async () => {
     const read = await readNode(
       '<div class="CodeMirror"><textarea role="textbox">gamma</textarea></div>',
