@@ -36,12 +36,15 @@ mock.module('sonner', () => ({
 /** Stands for the read of the settings: slow or failing if a test says so. */
 let settingsRead: Promise<void> = Promise.resolve()
 let chosenEngine = 'provider'
+let shortcutKeys = ['AltRight']
 mock.module('./voiceSettings', () => {
   const settings = {
     get engine() {
       return chosenEngine
     },
-    shortcut: ['AltRight'],
+    get shortcut() {
+      return shortcutKeys
+    },
     shortcutEnabled: true,
   }
   return {
@@ -180,6 +183,7 @@ beforeEach(() => {
   stored = null
   settingsRead = Promise.resolve()
   chosenEngine = 'provider'
+  shortcutKeys = ['AltRight']
   usedEngine = undefined
   started = 0
   recording = 0
@@ -423,6 +427,33 @@ it('shows the microphone error even when it arrives after the user stopped', asy
   await settle()
 
   expect(errors).toEqual(['The microphone is blocked for Roo.'])
+})
+
+it('swallows repeats of a typing key after its modifier was released first', async () => {
+  shortcutKeys = ['Control', 'Space']
+  await openMessageBox()
+  const event = (
+    type: string,
+    code: string,
+    extra: Record<string, unknown> = {},
+  ) =>
+    Object.assign(new dom.window.Event(type, { cancelable: true }), {
+      code,
+      repeat: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...extra,
+    }) as unknown as KeyboardEvent
+  await send(event('keydown', 'ControlLeft', { ctrlKey: true }))
+  const pressedSpace = event('keydown', 'Space', { ctrlKey: true })
+  await send(pressedSpace)
+  expect(pressedSpace.defaultPrevented).toBe(true)
+  await send(event('keyup', 'ControlLeft'))
+  const repeat = event('keydown', 'Space', { repeat: true })
+  await send(repeat)
+  expect(repeat.defaultPrevented).toBe(true)
 })
 
 it('stays silent when the press was cancelled before the mic answered', async () => {
