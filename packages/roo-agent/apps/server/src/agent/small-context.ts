@@ -232,12 +232,79 @@ function words(text: string): string[] {
   return text.toLowerCase().match(/[a-z0-9]+/g) ?? []
 }
 
+/** Words too common to say what tool the model needs. */
+const QUERY_STOP_WORDS = new Set([
+  'a',
+  'an',
+  'and',
+  'are',
+  'as',
+  'at',
+  'be',
+  'by',
+  'can',
+  'do',
+  'does',
+  'for',
+  'from',
+  'how',
+  'i',
+  'in',
+  'is',
+  'it',
+  'its',
+  'me',
+  'my',
+  'of',
+  'on',
+  'or',
+  'our',
+  'that',
+  'the',
+  'their',
+  'this',
+  'to',
+  'use',
+  'using',
+  'we',
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'why',
+  'with',
+  'you',
+  'your',
+])
+
+/** Plain words a small model uses for a tool's own word for it. */
+const QUERY_SYNONYMS: Record<string, readonly string[]> = {
+  calculate: ['math', 'compute', 'evaluate'],
+  calculation: ['math', 'compute', 'evaluate'],
+  picture: ['screenshot', 'image'],
+  photo: ['screenshot', 'image'],
+  arithmetic: ['math', 'calculate'],
+  sum: ['math', 'calculate'],
+}
+
+/** The query words that carry meaning, with plain-word synonyms. */
+function queryTerms(query: string): string[] {
+  const terms = new Set<string>()
+  for (const word of words(query)) {
+    if (word.length < 2 || QUERY_STOP_WORDS.has(word)) continue
+    terms.add(word)
+    for (const synonym of QUERY_SYNONYMS[word] ?? []) terms.add(synonym)
+  }
+  return [...terms]
+}
+
 /** Tools ranked by how well their name and description match `query`. */
 export function rankTools(
   catalogue: Record<string, { description?: string }>,
   query: string,
 ): string[] {
-  const terms = words(query)
+  const terms = queryTerms(query)
   const scored = Object.entries(catalogue).map(([name, entry]) => {
     const nameWords = words(name.replace(/_/g, ' '))
     const descWords = new Set(words(entry.description ?? ''))
@@ -245,7 +312,10 @@ export function rankTools(
     for (const term of terms) {
       if (name.toLowerCase() === term) score += 10
       if (nameWords.some((w) => w === term)) score += 5
-      else if (nameWords.some((w) => w.startsWith(term) || term.startsWith(w)))
+      else if (
+        term.length >= 2 &&
+        nameWords.some((w) => w.startsWith(term) || term.startsWith(w))
+      )
         score += 3
       if (descWords.has(term)) score += 1
     }
