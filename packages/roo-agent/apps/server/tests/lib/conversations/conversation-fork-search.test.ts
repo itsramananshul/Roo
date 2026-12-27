@@ -447,6 +447,34 @@ describe('DbConversationStore search beyond ASCII', () => {
   })
 })
 
+describe('DbConversationStore search with combining marks', () => {
+  const tempDirs: string[] = []
+  afterEach(async () => {
+    closeDb()
+    await Promise.all(
+      tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+    )
+    tempDirs.length = 0
+  })
+
+  test('finds Hindi and Arabic words typed as written', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', 'मुझे हिन्दी में मौसम बताओ'), user('u2', 'مُحَمَّد يكتب')],
+      targetType: 'browseros',
+    })
+    const hindi = await store.search('हिन्दी', 10)
+    expect(hindi.map((hit) => hit.messageId)).toEqual(['u1'])
+    const weather = await store.search('मौसम', 10)
+    expect(weather.map((hit) => hit.messageId)).toEqual(['u1'])
+    const [start, end] = weather[0]?.highlights[0] ?? [0, 0]
+    expect(weather[0]?.snippet.slice(start, end)).toBe('मौसम')
+    const arabic = await store.search('مُحَمَّد', 10)
+    expect(arabic.map((hit) => hit.messageId)).toEqual(['u2'])
+  })
+})
+
 describe('messages of an older version', () => {
   const tempDirs: string[] = []
   afterEach(async () => {
