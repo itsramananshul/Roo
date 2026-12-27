@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { MemoCache } from './cache'
+import { earliestNext } from './call'
 import { linesFromWords, type TranscriptLine } from './captions'
 import {
   chooseBoundaries,
@@ -370,6 +371,16 @@ describe('search', () => {
     expect(around.current?.text).toBe('two')
     expect(around.lines.map((l) => l.text)).toEqual(['one', 'two'])
     expect(linesAround(lines, 10, 2, 2).current?.text).toBe('two')
+  })
+})
+
+describe('continue points', () => {
+  it('takes the earliest scan stop so neither range is skipped', () => {
+    expect(earliestNext(45, 0)).toBe(0)
+    expect(earliestNext(0, 45)).toBe(0)
+    expect(earliestNext(undefined, 12)).toBe(12)
+    expect(earliestNext(12, undefined)).toBe(12)
+    expect(earliestNext(undefined, undefined)).toBeUndefined()
   })
 })
 
