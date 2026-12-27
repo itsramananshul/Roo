@@ -68,6 +68,11 @@ describe('ChatError legacy string handling', () => {
     expect(html).toContain('Try again')
   })
 
+  it('is announced as an alert to screen readers', () => {
+    const html = renderError(new Error('Failed to fetch'))
+    expect(html).toContain('role="alert"')
+  })
+
   it('surfaces an unrecognised message as-is and still offers retry', () => {
     const html = renderError(new Error('The model request failed.'))
 
