@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { executeTool } from './framework'
-import { highlight, OVERLAY_FN, PAGE_RECT_FN } from './highlight'
+import {
+  highlight,
+  OVERLAY_FN,
+  PAGE_RECT_FN,
+  PAGE_VISIBLE_RECT_FN,
+} from './highlight'
 
 function fakeBrowser(options: { crossFrameRef?: string } = {}) {
   const calls: Array<[string, unknown]> = []
@@ -201,5 +206,90 @@ describe('where the outline of an element goes', () => {
 
   it('has no place for an element in a frame it cannot see into', () => {
     expect(pageRect(button(null))).toBeUndefined()
+  })
+})
+
+describe('the visible part of a highlighted element', () => {
+  const PLAIN = {
+    position: 'static',
+    display: 'block',
+    overflowX: 'visible',
+    overflowY: 'visible',
+    transform: 'none',
+    translate: 'none',
+    scale: 'none',
+    rotate: 'none',
+    perspective: 'none',
+    filter: 'none',
+    backdropFilter: 'none',
+    contain: 'none',
+    willChange: 'auto',
+  }
+  type Style = Partial<typeof PLAIN>
+  type Box = [left: number, top: number, width: number, height: number]
+  const SCROLLS: Style = { overflowX: 'auto', overflowY: 'auto' }
+
+  const visibleOnPage = (
+    chain: Array<{ box: Box; style?: Style; border?: number }>,
+  ) => {
+    const computed = (el: { style: typeof PLAIN }) => el.style
+    const page = { getComputedStyle: computed }
+    const documentElement = { style: PLAIN }
+    const ownerDocument: Record<string, unknown> = {
+      documentElement,
+      defaultView: page,
+    }
+    let el: Record<string, unknown> = documentElement
+    chain.forEach(({ box, style, border = 0 }, index) => {
+      const [left, top, width, height] = box
+      el = {
+        ownerDocument,
+        parentElement: el,
+        style: { ...PLAIN, ...style },
+        matches: () => false,
+        getRootNode: () => ownerDocument,
+        getBoundingClientRect: () => ({
+          left,
+          top,
+          width,
+          height,
+          right: left + width,
+          bottom: top + height,
+        }),
+        offsetWidth: width,
+        offsetHeight: height,
+        clientLeft: border,
+        clientTop: border,
+        clientWidth: width - 2 * border,
+        clientHeight: height - 2 * border,
+      }
+      if (index === 0) ownerDocument.body = el
+    })
+    const fn = new Function(
+      'window',
+      'getComputedStyle',
+      `return ${PAGE_VISIBLE_RECT_FN}`,
+    )(page, computed)
+    return fn(el)
+  }
+
+  it('is nothing for a row scrolled out of its list', () => {
+    expect(
+      visibleOnPage([
+        { box: [0, 0, 800, 3000] },
+        { box: [8, 50, 302, 132], style: SCROLLS, border: 1 },
+        { box: [9, 280, 60, 30] },
+      ]),
+    ).toBeUndefined()
+  })
+
+  it('is the visible part of a row cut off by its list', () => {
+    expect(
+      visibleOnPage([
+        { box: [0, 0, 800, 3000] },
+        { box: [8, 50, 302, 132], style: SCROLLS, border: 1 },
+        { box: [9, 170, 60, 30] },
+      ]),
+    ).toEqual({ left: 9, top: 170, width: 60, height: 11 })
   })
 })

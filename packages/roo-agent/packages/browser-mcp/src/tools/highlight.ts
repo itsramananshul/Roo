@@ -1,4 +1,5 @@
 import type { Observer } from '@roo/browser-core/core/observer/observer'
+import { VISIBLE_RECT_FN } from '@roo/browser-core/core/screenshot-visible-rect'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
 import { boxFromQuad } from './find'
@@ -296,12 +297,32 @@ export const PAGE_RECT_FN = `function(el){
 }`
 
 /**
+ * The visible part of an element on the page, also inside same-site frames,
+ * or undefined when a scrolling list or another box cuts it out of view.
+ */
+export const PAGE_VISIBLE_RECT_FN = `function(el){
+  var r=(${VISIBLE_RECT_FN}).call(el,false);
+  if(!r)return undefined;
+  var left=r.x,top=r.y,width=r.width,height=r.height;
+  for(var w=el.ownerDocument.defaultView;w!==window;){
+    var f=w&&w.frameElement;if(!f)return undefined;
+    var o=f.getBoundingClientRect(),s=getComputedStyle(f);
+    var sx=f.offsetWidth?o.width/f.offsetWidth:1,sy=f.offsetHeight?o.height/f.offsetHeight:1;
+    left=o.left+(f.clientLeft+(parseFloat(s.paddingLeft)||0)+left)*sx;
+    top=o.top+(f.clientTop+(parseFloat(s.paddingTop)||0)+top)*sy;
+    width*=sx;height*=sy;
+    w=f.ownerDocument.defaultView;
+  }
+  return {left:left,top:top,width:width,height:height};
+}`
+
+/**
  * Runs in the isolated world. Draws one box per spec in a closed shadow root;
- * element boxes track their element every frame, plain boxes stay
+ * element boxes track their visible part every frame, plain boxes stay
  * anchored to the document position they were given at.
  */
 export const OVERLAY_FN = `function(specs,color,durationMs,attr){
-  var els=Array.prototype.slice.call(arguments,4),pageRect=${PAGE_RECT_FN};
+  var els=Array.prototype.slice.call(arguments,4),pageVisibleRect=${PAGE_VISIBLE_RECT_FN};
   document.querySelectorAll('['+attr+']').forEach(function(e){e.remove()});
   var host=document.createElement('roo-highlight');host.setAttribute(attr,'');
   host.setAttribute('popover','manual');
@@ -328,8 +349,9 @@ export const OVERLAY_FN = `function(specs,color,durationMs,attr){
   function update(){
     if(stopped||!check())return;
     for(var i=0;i<boxes.length;i++){var x=boxes[i],r;
-      if(x.el){r=x.el.isConnected?pageRect(x.el):undefined;if(!r){x.b.style.display='none';continue;}}
+      if(x.el){r=x.el.isConnected?pageVisibleRect(x.el):undefined;if(!r){x.b.style.display='none';continue;}}
       else r={left:x.dx-window.scrollX,top:x.dy-window.scrollY,width:x.s.width,height:x.s.height};
+      if(r.left+r.width<=0||r.top+r.height<=0||r.left>=window.innerWidth||r.top>=window.innerHeight){x.b.style.display='none';continue;}
       var pad=4;x.b.style.display='block';
       x.b.style.left=(r.left-pad)+'px';x.b.style.top=(r.top-pad)+'px';
       x.b.style.width=(r.width+2*pad)+'px';x.b.style.height=(r.height+2*pad)+'px';
