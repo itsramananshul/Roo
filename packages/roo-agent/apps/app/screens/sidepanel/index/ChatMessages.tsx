@@ -180,7 +180,10 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
         {request && (
           <Message from="user">
             <MessageContent>
-              <MessageResponse components={LOCAL_FILE_MARKDOWN_COMPONENTS}>
+              <MessageResponse
+                components={LOCAL_FILE_MARKDOWN_COMPONENTS}
+                preserveLineBreaks
+              >
                 {request}
               </MessageResponse>
             </MessageContent>
@@ -249,6 +252,7 @@ const ChatMessage: FC<ChatMessageProps> = memo(function ChatMessage({
                       key={segment.key}
                       components={LOCAL_FILE_MARKDOWN_COMPONENTS}
                       isStreaming={isStreaming}
+                      preserveLineBreaks={message.role === 'user'}
                     >
                       {segment.text}
                     </MessageResponse>
