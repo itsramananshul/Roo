@@ -16,34 +16,58 @@ const PAGE_CONTENT_EXPRESSION = `(function() {
   var BLOCK = { ADDRESS: 1, ARTICLE: 1, ASIDE: 1, BLOCKQUOTE: 1, DD: 1, DIV: 1, DL: 1, DT: 1, FIELDSET: 1, FIGCAPTION: 1, FIGURE: 1, FOOTER: 1, FORM: 1, H1: 1, H2: 1, H3: 1, H4: 1, H5: 1, H6: 1, HEADER: 1, HR: 1, LI: 1, MAIN: 1, NAV: 1, OL: 1, P: 1, PRE: 1, SECTION: 1, TABLE: 1, TBODY: 1, TD: 1, TH: 1, THEAD: 1, TR: 1, UL: 1 };
   var parts = [];
   var unread = 0;
-  function hidden(el) {
-    if (el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true')) return true;
-    try {
-      var s = getComputedStyle(el);
-      return s && (s.display === 'none' || s.visibility === 'hidden');
-    } catch (e) {
-      return false;
+  var hiddenCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function isHidden(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (hiddenCache) {
+      var cached = hiddenCache.get(el);
+      if (cached !== undefined) return cached;
     }
+    var state = !!(el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true'));
+    if (!state) {
+      var parent = el.parentElement || (el.parentNode && el.parentNode.host) || null;
+      if (parent && parent.nodeType === 1 && isHidden(parent)) state = true;
+    }
+    if (!state) {
+      try {
+        var s = getComputedStyle(el);
+        state = !!(s && (s.display === 'none' || s.visibility === 'hidden'));
+      } catch (e) { state = false; }
+    }
+    if (hiddenCache) hiddenCache.set(el, state);
+    return state;
   }
-  function walk(node) {
+  function walk(node, pre) {
     if (!node) return;
     if (node.nodeType === 3) {
-      parts.push(node.textContent || '');
+      var owner = node.parentElement || (node.parentNode && node.parentNode.host) || null;
+      if (owner && owner.nodeType === 1 && isHidden(owner)) return;
+      var value = node.textContent || '';
+      parts.push(pre ? value : value.replace(/\\s+/g, ' '));
       return;
     }
     if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
     var tag = node.tagName ? String(node.tagName).toUpperCase() : '';
     if (tag && SKIP[tag]) return;
-    if (node.nodeType === 1 && hidden(node)) return;
+    if (node.nodeType === 1 && (node.hidden || (node.getAttribute && node.getAttribute('aria-hidden') === 'true'))) return;
     if (tag === 'BR') {
       parts.push('\\n');
+      return;
+    }
+    if (tag === 'SLOT') {
+      var assigned = node.assignedNodes ? node.assignedNodes({ flatten: true }) : null;
+      if (assigned && assigned.length) {
+        for (var a = 0; a < assigned.length; a++) walk(assigned[a], pre);
+      } else if (node.childNodes) {
+        for (var f = 0; f < node.childNodes.length; f++) walk(node.childNodes[f], pre);
+      }
       return;
     }
     if (tag === 'IFRAME' || tag === 'FRAME') {
       var idoc = null;
       try { idoc = node.contentDocument; } catch (e) { idoc = null; }
       if (idoc && idoc.body) {
-        walk(idoc.body);
+        walk(idoc.body, false);
         parts.push('\\n');
       } else if (node.getAttribute && (node.getAttribute('src') || node.getAttribute('srcdoc'))) {
         unread++;
@@ -52,14 +76,15 @@ const PAGE_CONTENT_EXPRESSION = `(function() {
     }
     var block = BLOCK[tag] === 1;
     if (block) parts.push('\\n');
-    if (node.shadowRoot) walk(node.shadowRoot);
+    var inPre = pre || tag === 'PRE';
+    if (node.shadowRoot) walk(node.shadowRoot, inPre);
     else if (node.childNodes) {
-      for (var i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i]);
+      for (var i = 0; i < node.childNodes.length; i++) walk(node.childNodes[i], inPre);
     }
     if (block) parts.push('\\n');
   }
   var root = document.body || document.documentElement;
-  walk(root);
+  walk(root, false);
   var text = parts.join('')
     .replace(/[ \\t]+\\n/g, '\\n')
     .replace(/\\n[ \\t]+/g, '\\n')

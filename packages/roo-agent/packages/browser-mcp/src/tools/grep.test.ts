@@ -291,6 +291,54 @@ describe('grep tool', () => {
     expect(textOf(result)).toContain('Shadow total: 77 euro')
   })
 
+  it('keeps inline text on one line when the source has newlines', async () => {
+    const session = sessionWithDocument(
+      '<html><body><p>\n Total:\n <strong>100</strong>\n</p></body></html>',
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Total: 100', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('Total: 100')
+  })
+
+  it('keeps line breaks in preformatted text', async () => {
+    const session = sessionWithDocument(
+      '<html><body><pre>alpha\nbeta</pre></body></html>',
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: '^beta$', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('beta')
+  })
+
+  it('searches text slotted into a shadow root', async () => {
+    const shadow = parseHTML(
+      '<html><body><div><slot></slot></div></body></html>',
+    )
+    const session = sessionWithDocument(
+      '<html><body><my-button><span>Save draft</span></my-button></body></html>',
+      (document) => {
+        const host = document.querySelector('my-button') as HTMLElement
+        const slot = shadow.document.querySelector('slot') as HTMLElement
+        const light = host.querySelector('span') as HTMLElement
+        Object.defineProperty(host, 'shadowRoot', {
+          value: shadow.document.body,
+        })
+        Object.defineProperty(slot, 'assignedNodes', { value: () => [light] })
+      },
+    )
+    const result = await executeTool(
+      grep,
+      { page: 4, pattern: 'Save draft', over: 'content' },
+      { session },
+    )
+    expect(textOf(result)).toContain('Save draft')
+  })
+
   it('treats non-breaking spaces as normal spaces', async () => {
     const session = sessionWithDocument(
       '<html><body><p>Total:&nbsp;100&nbsp;€</p><button>Pay&nbsp;now</button><p>Prix: 1\u202f000 €</p></body></html>',
