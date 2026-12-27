@@ -14,6 +14,7 @@
  * layer, so no post-write transport-tag fixup is needed here.
  */
 
+import { lstat, stat } from 'node:fs/promises'
 import {
   type AgentId,
   type AgentInfo,
@@ -29,6 +30,7 @@ import {
   type McpHttpSpec,
   type McpServerSpec,
   type McpStdioSpec,
+  readConfiguredServerNames,
   resolveAgentSurface,
   ServerNotFoundError,
   UnsupportedTransportError,
@@ -118,6 +120,21 @@ function planFor(agentId: AgentId, currentUrl: string): AgentServerPlan {
  * linked are returned, in curated order. Detection is injectable so
  * tests can avoid the real filesystem-walking implementation.
  */
+async function isDanglingLink(path: string): Promise<boolean> {
+  try {
+    const info = await lstat(path)
+    if (!info.isSymbolicLink()) return false
+  } catch {
+    return false
+  }
+  try {
+    await stat(path)
+    return false
+  } catch {
+    return true
+  }
+}
+
 export async function listAgents(
   options: { detect?: DetectInstalledAgentsFn } = {},
 ): Promise<McpAgentRow[]> {
@@ -134,8 +151,16 @@ export async function listAgents(
   for (const id of CURATED_AGENTS) {
     const detected = detectedById.get(id)
     const link = linkedByAgent.get(id)
-    const linked = link !== undefined
-    // An existing Roo link means a working install regardless of
+    const configPath = link?.configPath ?? detected?.configPath ?? null
+    const serverNames = configPath
+      ? await readConfiguredServerNames(id, configPath)
+      : []
+    let linked = ROO_SERVER_NAMES.some((name) => serverNames.includes(name))
+    if (!linked && link && configPath && (await isDanglingLink(configPath))) {
+      // The config is on a drive that is not connected right now.
+      linked = true
+    }
+    // An entry really in the config means a working install regardless of
     // what disk detection reports, so linked wins the `installed` flag.
     const installed = linked || (detected?.installed ?? false)
     // Only surface agents the user actually has, matching the cockpit
@@ -146,7 +171,7 @@ export async function listAgents(
       displayName: detected?.displayName ?? id,
       installed,
       linked,
-      configPath: link?.configPath ?? detected?.configPath ?? null,
+      configPath,
     })
   }
   return rows

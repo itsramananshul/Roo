@@ -101,27 +101,37 @@ afterEach(() => {
 
 describe('listAgents', () => {
   it('surfaces installed curated agents with their link state', async () => {
-    stubAgents = [
-      agent('claude-code', 'Claude Code', true),
-      agent('cursor', 'Cursor', true),
-    ]
-    const stub = createStubMcpManager()
-    stub.seedServer(
-      'roo',
-      { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
-      [{ agent: 'claude-code' }],
-    )
-    setMcpManagerForTesting(stub)
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-list-'))
+    try {
+      const configPath = join(dir, 'claude-code.json')
+      await writeFile(
+        configPath,
+        '{"mcpServers":{"roo":{"type":"http","url":"http://127.0.0.1:9100/mcp"}}}',
+      )
+      stubAgents = [
+        agent('claude-code', 'Claude Code', true),
+        agent('cursor', 'Cursor', true),
+      ]
+      const stub = createStubMcpManager()
+      stub.seedServer(
+        'roo',
+        { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
+        [{ agent: 'claude-code', configPath }],
+      )
+      setMcpManagerForTesting(stub)
 
-    const rows = await listAgents({ detect: stubDetect })
-    expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
-      installed: true,
-      linked: true,
-    })
-    expect(rows.find((r) => r.id === 'cursor')).toMatchObject({
-      installed: true,
-      linked: false,
-    })
+      const rows = await listAgents({ detect: stubDetect })
+      expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
+        installed: true,
+        linked: true,
+      })
+      expect(rows.find((r) => r.id === 'cursor')).toMatchObject({
+        installed: true,
+        linked: false,
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('omits curated agents that are neither installed nor linked', async () => {
@@ -153,17 +163,24 @@ describe('listAgents', () => {
   })
 
   it('counts codex as linked when wired up under the stdio server name', async () => {
-    stubAgents = [agent('codex', 'Codex', true)]
-    const stub = createStubMcpManager()
-    stub.seedServer(
-      'roo-stdio',
-      { transport: 'stdio', command: 'npx', args: ['mcp-remote', 'x'] },
-      [{ agent: 'codex' }],
-    )
-    setMcpManagerForTesting(stub)
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-list-'))
+    try {
+      const configPath = join(dir, 'config.toml')
+      await writeFile(configPath, '[mcp_servers.roo-stdio]\ncommand = "npx"\n')
+      stubAgents = [agent('codex', 'Codex', true)]
+      const stub = createStubMcpManager()
+      stub.seedServer(
+        'roo-stdio',
+        { transport: 'stdio', command: 'npx', args: ['mcp-remote', 'x'] },
+        [{ agent: 'codex', configPath }],
+      )
+      setMcpManagerForTesting(stub)
 
-    const rows = await listAgents({ detect: stubDetect })
-    expect(rows.find((r) => r.id === 'codex')?.linked).toBe(true)
+      const rows = await listAgents({ detect: stubDetect })
+      expect(rows.find((r) => r.id === 'codex')?.linked).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('ignores manifest links under server names Roo does not manage', async () => {
@@ -180,20 +197,102 @@ describe('listAgents', () => {
     expect(rows.find((r) => r.id === 'claude-code')?.linked).toBe(false)
   })
 
-  it('treats an existing link as installed even when disk detection says otherwise', async () => {
-    stubAgents = [agent('claude-code', 'Claude Code', false)]
-    const stub = createStubMcpManager()
-    stub.seedServer(
-      'roo',
-      { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
-      [{ agent: 'claude-code' }],
-    )
-    setMcpManagerForTesting(stub)
+  it('treats an existing entry in the linked config as installed even when disk detection says otherwise', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'mcp-list-'))
+    try {
+      const configPath = join(dir, 'claude-code.json')
+      await writeFile(
+        configPath,
+        JSON.stringify({
+          mcpServers: {
+            roo: { type: 'http', url: 'http://127.0.0.1:9100/mcp' },
+          },
+        }),
+      )
+      stubAgents = [agent('claude-code', 'Claude Code', false)]
+      const stub = createStubMcpManager()
+      stub.seedServer(
+        'roo',
+        { transport: 'http', url: 'http://127.0.0.1:9100/mcp' },
+        [{ agent: 'claude-code', configPath }],
+      )
+      setMcpManagerForTesting(stub)
 
-    const rows = await listAgents({ detect: stubDetect })
-    expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
-      installed: true,
-      linked: true,
+      const rows = await listAgents({ detect: stubDetect })
+      expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
+        installed: true,
+        linked: true,
+        configPath,
+      })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('reports not linked after the entry was removed from the config file', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      await writeFile(claudeConfigPath, '{}\n')
+      await installInto('claude-code', 'http://127.0.0.1:9100/mcp')
+      await writeFile(claudeConfigPath, '{"projects":{},"mcpServers":{}}\n')
+      stubAgents = [agent('claude-code', 'Claude Code', true)]
+      const rows = await listAgents({ detect: stubDetect })
+      expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
+        installed: true,
+        linked: false,
+      })
+    })
+  })
+
+  it('does not list a linked app once its config file and app are gone', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      await writeFile(claudeConfigPath, '{}\n')
+      await installInto('claude-code', 'http://127.0.0.1:9100/mcp')
+      await rm(claudeConfigPath)
+      const rows = await listAgents({ detect: async () => [] })
+      expect(rows).toEqual([])
+    })
+  })
+
+  it('shows connected for a working entry added by hand without a manifest link', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      await writeFile(
+        claudeConfigPath,
+        '{"mcpServers":{"roo":{"type":"http","url":"http://127.0.0.1:9100/mcp"}}}\n',
+      )
+      const rows = await listAgents({
+        detect: async () => [
+          {
+            id: 'claude-code',
+            displayName: 'Claude Code',
+            installed: true,
+            configPath: claudeConfigPath,
+          },
+        ],
+      })
+      expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
+        installed: true,
+        linked: true,
+      })
+    })
+  })
+
+  it('skips a config that cannot be parsed without breaking the list', async () => {
+    await withTempMcpEnv(async ({ claudeConfigPath }) => {
+      await writeFile(claudeConfigPath, '{ "mcpServers": ')
+      const rows = await listAgents({
+        detect: async () => [
+          {
+            id: 'claude-code',
+            displayName: 'Claude Code',
+            installed: true,
+            configPath: claudeConfigPath,
+          },
+        ],
+      })
+      expect(rows.find((r) => r.id === 'claude-code')).toMatchObject({
+        installed: true,
+        linked: false,
+      })
     })
   })
 })

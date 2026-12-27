@@ -37,6 +37,7 @@ export {
   link,
   list,
   listLinks,
+  readConfiguredServerNames,
   remove,
   rescan,
   unlink,

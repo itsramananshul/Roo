@@ -13,7 +13,10 @@
 
 import { dirname } from 'node:path'
 
-import { refuseMissingTarget } from './_internal/atomic-write'
+import {
+  readFileWithExistence,
+  refuseMissingTarget,
+} from './_internal/atomic-write'
 import { anyExists, pathExists } from './_internal/paths'
 import { removeStaleCopies } from './_internal/stale-copies'
 import {
@@ -327,6 +330,25 @@ export async function rescan(
 // probing misses them. installCheckPaths is the catalog's explicit
 // "the agent lives here" enumeration.
 // -------------------------------------------------------------------
+
+/**
+ * Server names currently written in an agent's config file, without
+ * consulting the manifest. Empty when the file is missing or unreadable.
+ */
+export async function readConfiguredServerNames(
+  agent: AgentId,
+  configPath: string,
+): Promise<string[]> {
+  try {
+    const file = await readFileWithExistence(configPath)
+    if (!file.exists || file.notUtf8) return []
+    const emitter = getEmitter(getCatalogEntry(agent), 'system')
+    if (emitter.damage(file.content)) return []
+    return emitter.read(file.content)
+  } catch {
+    return []
+  }
+}
 
 export interface IsInstalledInput {
   agents: AgentId[]
