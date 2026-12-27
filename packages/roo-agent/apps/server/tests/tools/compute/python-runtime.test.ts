@@ -397,6 +397,36 @@ describe.skipIf(!jdk)('code_check java (real JDK)', () => {
     expect(jdk?.javac.startsWith('/usr/bin/')).toBe(false)
   })
 
+  it('finds and runs the main class in a package or without public', async () => {
+    const simple = await runCodeCheck(
+      {
+        language: 'java',
+        code: 'class Solution { public static void main(String[] a) { System.out.println("hi"); } }',
+        tests: [{ expected_stdout: 'hi' }],
+      },
+      ctx,
+    )
+    expect(simple.text).toContain('1/1 tests passed')
+    const packaged = await runCodeCheck(
+      {
+        language: 'java',
+        code: 'package demo;\npublic class Main { public static void main(String[] a) { System.out.println("hi"); } }',
+        tests: [{ expected_stdout: 'hi' }],
+      },
+      ctx,
+    )
+    expect(packaged.text).toContain('1/1 tests passed')
+    const commented = await runCodeCheck(
+      {
+        language: 'java',
+        code: '// public class Fake\n/* public class AlsoFake */\npublic class Main { public static void main(String[] a) { System.out.println("ok"); } }',
+        tests: [{ expected_stdout: 'ok' }],
+      },
+      ctx,
+    )
+    expect(commented.text).toContain('1/1 tests passed')
+  }, 30_000)
+
   it('reports pass, fail and runtime exceptions', async () => {
     const result = await runCodeCheck(
       {

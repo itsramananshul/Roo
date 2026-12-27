@@ -294,6 +294,81 @@ export function missingToolchain(
   }
 }
 
+function blankJavaNoise(code: string): string {
+  return code.replace(
+    /\/\/[^\n]*|\/\*[\s\S]*?\*\/|"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g,
+    (match) => match.replace(/[^\n]/g, ' '),
+  )
+}
+
+function matchingBrace(code: string, open: number): number {
+  let depth = 0
+  for (let i = open; i < code.length; i++) {
+    if (code[i] === '{') depth++
+    else if (code[i] === '}' && --depth === 0) return i
+  }
+  return code.length - 1
+}
+
+interface JavaClass {
+  name: string
+  isPublic: boolean
+  hasMain: boolean
+}
+
+function javaClasses(clean: string): JavaClass[] {
+  const classes: JavaClass[] = []
+  const declaration = /\b(class|interface|enum|record)\s+([A-Za-z_$][\w$]*)/g
+  let depth = 0
+  let cursor = 0
+  for (
+    let match = declaration.exec(clean);
+    match;
+    match = declaration.exec(clean)
+  ) {
+    for (let i = cursor; i < match.index; i++) {
+      if (clean[i] === '{') depth++
+      else if (clean[i] === '}') depth--
+    }
+    cursor = match.index
+    if (depth !== 0 || clean[match.index - 1] === '.') continue
+    const open = clean.indexOf('{', declaration.lastIndex)
+    if (open < 0) continue
+    const start = Math.max(
+      clean.lastIndexOf(';', match.index),
+      clean.lastIndexOf('{', match.index),
+      clean.lastIndexOf('}', match.index),
+    )
+    const body = clean.slice(open + 1, matchingBrace(clean, open))
+    classes.push({
+      name: match[2],
+      isPublic: /\bpublic\b/.test(clean.slice(start + 1, match.index)),
+      hasMain: /\bstatic\b[^;{}]*\bvoid\s+main\s*\(/.test(body),
+    })
+  }
+  return classes
+}
+
+function javaTarget(code: string): { file: string; className: string } {
+  const clean = blankJavaNoise(code)
+  const packageName =
+    /\bpackage\s+([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*;/
+      .exec(clean)?.[1]
+      .replace(/\s+/g, '')
+      .trim() ?? ''
+  const classes = javaClasses(clean)
+  const chosen =
+    classes.find((item) => item.hasMain) ??
+    classes.find((item) => item.isPublic) ??
+    classes[0]
+  const name = chosen?.name ?? 'Main'
+  const fileBase = classes.find((item) => item.isPublic)?.name ?? name
+  return {
+    file: `${fileBase}.java`,
+    className: packageName ? `${packageName}.${name}` : name,
+  }
+}
+
 function sourceName(language: CheckLanguage, code: string): string {
   switch (language) {
     case 'python':
@@ -306,10 +381,8 @@ function sourceName(language: CheckLanguage, code: string): string {
       return 'solution.c'
     case 'cpp':
       return 'solution.cpp'
-    case 'java': {
-      const named = /public\s+(?:final\s+)?class\s+([A-Za-z_]\w*)/.exec(code)
-      return `${named?.[1] ?? 'Main'}.java`
-    }
+    case 'java':
+      return javaTarget(code).file
   }
 }
 
@@ -362,7 +435,8 @@ async function prepare(
   notes: string[],
 ): Promise<Prepared | ComputeToolResult> {
   const language = args.language
-  const source = join(dir, sourceName(language, code))
+  const target = language === 'java' ? javaTarget(code) : undefined
+  const source = join(dir, target ? target.file : sourceName(language, code))
   const memoryLimitBytes = memoryMb * 1024 * 1024
   const stdinFor = (test: TestCase, resultFile: string) =>
     args.function
@@ -458,7 +532,7 @@ async function prepare(
     ctx,
   )
   if (result.exitCode !== 0) return fail(compileFailure(result))
-  const className = sourceName('java', code).replace(/\.java$/, '')
+  const className = target?.className ?? 'Main'
   return {
     argv: () => [
       jdk.java,
