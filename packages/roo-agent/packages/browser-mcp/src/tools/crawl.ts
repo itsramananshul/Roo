@@ -1193,7 +1193,7 @@ class CrawlRunner {
       rows,
     )
     rows = expanded.rows
-    const { complete, pagination } = expanded
+    const { complete, pagination, limit } = expanded
     if (entry.url === this.config.startUrl)
       await this.followStart(worker, status.url)
 
@@ -1208,10 +1208,16 @@ class CrawlRunner {
       this.state.frontier.push(entry)
       // A budget hand-back is reported by drain, not as maxPages.
       if (!this.handingBack)
-        this.limit ??= {
-          reason: 'maxPages',
-          detail: `maxPages (${this.args.maxPages}) reached while loading more items`,
-        }
+        this.limit ??=
+          limit === 'maxItems'
+            ? {
+                reason: 'maxItems',
+                detail: `maxItems (${this.args.maxItems}) reached`,
+              }
+            : {
+                reason: 'maxPages',
+                detail: `maxPages (${this.args.maxPages}) reached while loading more items`,
+              }
     }
   }
 
@@ -1229,6 +1235,7 @@ class CrawlRunner {
     rows: CrawlRow[]
     complete: boolean
     pagination: PaginationInfo
+    limit?: 'maxItems'
   }> {
     let rows = initialRows
     let pagination = await this.pagination(worker, false, schema.itemSelector)
@@ -1241,7 +1248,12 @@ class CrawlRunner {
       throwIfAborted(this.signal)
       const replaying = replayed < replay
       if (!replaying && this.itemsWith(entry.seq, rows) >= this.args.maxItems)
-        break
+        return {
+          rows,
+          complete: false,
+          pagination,
+          limit: 'maxItems',
+        }
       const step = this.expansionStep(pagination, scrolledOnce)
       if (step === 'stop') break
       if (
