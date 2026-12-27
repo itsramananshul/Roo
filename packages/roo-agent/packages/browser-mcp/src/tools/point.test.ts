@@ -163,6 +163,173 @@ function fakeTab(zoom = 1) {
   }
 }
 
+/** A tab with a cross-site iframe in its own CDP session (S2). */
+function fakeFrameTab() {
+  const sessions = new Map<
+    string,
+    {
+      calls: Array<{ method: string; params: Record<string, unknown> }>
+      inspectMode: string
+      protocol: unknown
+    }
+  >()
+  for (const [id, box, role, name] of [
+    [
+      'S1',
+      { tag: 'button', text: 'outer', x: 20, y: 20, width: 160, height: 60 },
+      'button',
+      'outer',
+    ],
+    [
+      'S2',
+      {
+        tag: 'button',
+        text: 'inner',
+        x: 20,
+        y: 20,
+        width: 160,
+        height: 60,
+      },
+      'button',
+      'inner',
+    ],
+  ] as const) {
+    const calls: Array<{ method: string; params: Record<string, unknown> }> = []
+    let inspectMode = 'none'
+    const answers: Record<
+      string,
+      (params: Record<string, unknown>) => unknown
+    > = {
+      'Overlay.setInspectMode': ({ mode, highlightConfig }) => {
+        if (!highlightConfig) throw new Error('missing highlightConfig')
+        inspectMode = String(mode)
+      },
+      'Page.getFrameTree': () => ({
+        frameTree: { frame: { id: id === 'S1' ? 'F1' : 'F2' } },
+      }),
+      'Page.createIsolatedWorld': () => ({ executionContextId: 9 }),
+      'Accessibility.getPartialAXTree': () => ({
+        nodes: [
+          {
+            nodeId: '1',
+            backendDOMNodeId: 51,
+            ignored: false,
+            role: { value: role },
+            name: { value: name },
+          },
+        ],
+      }),
+      'DOM.resolveNode': ({ backendNodeId }) => ({
+        object: { objectId: `node-${String(backendNodeId)}` },
+      }),
+      'Runtime.callFunctionOn': ({ functionDeclaration }) =>
+        String(functionDeclaration).includes('getBoundingClientRect')
+          ? { result: { value: box } }
+          : { result: { value: true } },
+      'Runtime.getProperties': () => ({ result: [] }),
+      'DOM.describeNode': ({ objectId }) => ({
+        node: { backendNodeId: Number(String(objectId).slice(5)) },
+      }),
+      'Page.getLayoutMetrics': () => ({
+        cssLayoutViewport: {
+          pageX: 0,
+          pageY: 0,
+          clientWidth: 800,
+          clientHeight: 600,
+        },
+        cssVisualViewport: { zoom: 1 },
+      }),
+      'Page.captureScreenshot': () => ({ data: 'UE5H' }),
+      'Runtime.evaluate': () =>
+        id === 'S1'
+          ? { result: { value: 'https://app.example/settings' } }
+          : { result: {} },
+    }
+    const protocol = new Proxy(
+      {},
+      {
+        get: (_target, domain: string) =>
+          new Proxy(
+            {},
+            {
+              get:
+                (_inner, method: string) =>
+                async (params: Record<string, unknown> = {}) => {
+                  const name = `${domain}.${method}`
+                  calls.push({ method: name, params })
+                  return answers[name]?.(params) ?? {}
+                },
+            },
+          ),
+      },
+    )
+    sessions.set(id, {
+      calls,
+      get inspectMode() {
+        return inspectMode
+      },
+      protocol,
+    })
+  }
+  const mainOnly = new Map<string, Set<(params: unknown) => void>>()
+  const all = new Map<
+    string,
+    Set<(params: unknown, sessionId: string) => void>
+  >()
+  const session = {
+    pages: {
+      getSession: async () => ({
+        session: sessions.get('S1')?.protocol,
+        sessionId: 'S1',
+      }),
+    },
+    pageSessions: () => [
+      { sessionId: 'S1', session: sessions.get('S1')?.protocol },
+      { sessionId: 'S2', session: sessions.get('S2')?.protocol },
+    ],
+    onPageSessionEvent: (
+      _pageId: number,
+      method: string,
+      handler: (params: unknown, sessionId: string) => void,
+    ) => {
+      const set = all.get(method) ?? new Set()
+      set.add(handler)
+      all.set(method, set)
+      return () => set.delete(handler)
+    },
+    pageUi: {
+      onPageEvent: (
+        _pageId: number,
+        method: string,
+        handler: (params: unknown) => void,
+      ) => {
+        const set = mainOnly.get(method) ?? new Set()
+        set.add(handler)
+        mainOnly.set(method, set)
+        return () => set.delete(handler)
+      },
+    },
+    observe: () => ({
+      snapshot: async () => ({}),
+      lastRefs: { byRef: new Map() },
+    }),
+  } as unknown as BrowserSession
+  const emit = (method: string, params: unknown, sessionId = 'S1') => {
+    if (sessionId === 'S1') {
+      for (const handler of mainOnly.get(method) ?? []) handler(params)
+    }
+    for (const handler of all.get(method) ?? []) handler(params, sessionId)
+  }
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await Bun.sleep(1)
+  }
+  const called = (sessionId: string, method: string) =>
+    sessions.get(sessionId)?.calls.some((call) => call.method === method)
+  const inspectMode = (sessionId: string) =>
+    sessions.get(sessionId)?.inspectMode
+  return { session, emit, until, called, inspectMode }
+}
+
 const methods = (calls: Array<{ method: string }>) =>
   calls.map((call) => call.method)
 
@@ -235,6 +402,32 @@ describe('pickElement', () => {
     expect(methods(tab.calls)).toContain('Runtime.removeBinding')
     expect(methods(tab.calls)).toContain('Overlay.setInspectMode')
     expect(tab.inspectMode()).toBe('none')
+  })
+
+  it('picks inside a cross-site frame and keeps the click from the page', async () => {
+    const tab = fakeFrameTab()
+    const picking = pickElement(tab.session, 1, { prompt: 'the inner button' })
+    await tab.until(
+      () =>
+        tab.inspectMode('S1') === 'searchForNode' &&
+        tab.inspectMode('S2') === 'searchForNode',
+    )
+    expect(tab.called('S1', 'Overlay.setInspectMode')).toBe(true)
+    expect(tab.called('S2', 'Overlay.setInspectMode')).toBe(true)
+    tab.emit('Overlay.inspectNodeRequested', { backendNodeId: 51 }, 'S2')
+    const picked = await Promise.race([
+      picking,
+      Bun.sleep(300).then(() => 'stuck' as const),
+    ])
+    expect(picked).not.toBe('stuck')
+    if (picked === 'stuck') return
+    expect(picked).toMatchObject({
+      status: 'picked',
+      role: 'button',
+      name: 'inner',
+    })
+    expect(tab.inspectMode('S1')).toBe('none')
+    expect(tab.inspectMode('S2')).toBe('none')
   })
 
   it('stops when the signal aborts', async () => {

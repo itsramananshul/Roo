@@ -42,6 +42,7 @@ function hasFrame(tree: FrameTree, frameId: FrameId): boolean {
  */
 export class FrameRegistry {
   private readonly oopifSessions = new Map<FrameId, SessionId>()
+  private readonly parentBySession = new Map<SessionId, SessionId>()
   private readonly pageSessions = new Map<number, SessionId>()
   /** Script that frames below a session run before their own; see runFirstInFrames. */
   private readonly firstScripts = new Map<SessionId, string>()
@@ -96,6 +97,21 @@ export class FrameRegistry {
       waitForDebuggerOnStart: true,
       flatten: true,
     })
+  }
+
+  /** The page session and every cross-origin frame session inside it, at any depth. */
+  sessionIdsForPage(pageId: number): SessionId[] {
+    const root = this.pageSessions.get(pageId)
+    if (root === undefined) return []
+    const found = [root]
+    for (let index = 0; index < found.length; index++) {
+      for (const [sessionId, parent] of this.parentBySession) {
+        if (parent === found[index] && !found.includes(sessionId)) {
+          found.push(sessionId)
+        }
+      }
+    }
+    return found
   }
 
   /**
@@ -165,6 +181,7 @@ export class FrameRegistry {
       return
     }
     this.oopifSessions.set(params.targetInfo.targetId, params.sessionId)
+    if (parent) this.parentBySession.set(params.sessionId, parent)
     const source = parent && this.firstScripts.get(parent)
     if (source) {
       // Sent in this order without waiting for replies: a held frame may
@@ -182,6 +199,7 @@ export class FrameRegistry {
 
   private onDetached(params: DetachedParams): void {
     this.firstScripts.delete(params.sessionId)
+    this.parentBySession.delete(params.sessionId)
     for (const [frameId, sessionId] of this.oopifSessions) {
       if (sessionId === params.sessionId) this.oopifSessions.delete(frameId)
     }
