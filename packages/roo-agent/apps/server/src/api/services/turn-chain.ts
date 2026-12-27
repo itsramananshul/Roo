@@ -289,8 +289,13 @@ function trackOpenToolCall(open: Set<string>, chunk: UIMessageChunk): void {
       open.add(chunk.toolCallId)
       break
     case 'tool-input-error':
+      open.delete(chunk.toolCallId)
+      break
     case 'tool-output-available':
+      if (!chunk.preliminary) open.delete(chunk.toolCallId)
+      break
     case 'tool-output-error':
+    case 'tool-output-denied':
       open.delete(chunk.toolCallId)
       break
   }
