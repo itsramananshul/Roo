@@ -211,7 +211,9 @@ export const Chat = () => {
   const saveGoal = async (goal: string) => {
     savingGoalRef.current = goal
     try {
-      await setConversationGoal(goal)
+      const saved = await setConversationGoal(goal)
+      if (!saved) toast.error('Couldn’t save the goal. Please try again.')
+      return saved
     } finally {
       savingGoalRef.current = undefined
     }
@@ -244,6 +246,25 @@ export const Chat = () => {
       )
     }
 
+    const restoreDraft = () => {
+      setInput((typed) => typed || input)
+      setAttachedTabs((prev) => [
+        ...sentTabs.filter(
+          (sentTab) => !prev.some((tab) => tab.id === sentTab.id),
+        ),
+        ...prev,
+      ])
+      replacePendingAttachments([
+        ...staged.filter(
+          (sentEntry) =>
+            !pendingAttachmentsRef.current.some(
+              (entry) => entry.id === sentEntry.id,
+            ),
+        ),
+        ...pendingAttachmentsRef.current,
+      ])
+    }
+
     // The goal must exist on the server before the turn that starts it. The
     // draft goes first: whatever is typed until then is the next message, and
     // a screen left now must not bring this one back. A refused send puts the
@@ -251,7 +272,10 @@ export const Chat = () => {
     const startsGoal = goal !== undefined && (hasAnyTarget || !isSettled)
     if (startsGoal) {
       clearDraft()
-      await saveGoal(goal)
+      if (!(await saveGoal(goal))) {
+        restoreDraft()
+        return
+      }
     }
 
     const files = staged.length ? staged.map(toFilePart) : undefined
@@ -274,24 +298,7 @@ export const Chat = () => {
     // threw away what the user typed whenever sendMessage refused, which is
     // every send made with nothing connected.
     if (sent && !startsGoal) clearDraft()
-    if (!sent && startsGoal) {
-      setInput((typed) => typed || input)
-      setAttachedTabs((prev) => [
-        ...sentTabs.filter(
-          (sentTab) => !prev.some((tab) => tab.id === sentTab.id),
-        ),
-        ...prev,
-      ])
-      replacePendingAttachments([
-        ...staged.filter(
-          (sentEntry) =>
-            !pendingAttachmentsRef.current.some(
-              (entry) => entry.id === sentEntry.id,
-            ),
-        ),
-        ...pendingAttachmentsRef.current,
-      ])
-    }
+    if (!sent && startsGoal) restoreDraft()
   }
 
   /** `now` ("steer now") only applies while the agent is working. */
@@ -310,8 +317,11 @@ export const Chat = () => {
       return
     }
     if (goalCommand?.kind === 'clear') {
+      if (!(await setConversationGoal(null))) {
+        toast.error('Couldn’t save the goal. Please try again.')
+        return
+      }
       setInput('')
-      await setConversationGoal(null)
       return
     }
 
@@ -327,7 +337,10 @@ export const Chat = () => {
     if (status === 'streaming' || status === 'submitted') {
       // It joins as text only: attached tabs and files wait for the next turn.
       setInput((draft) => draftAfterSend(draft, customMessageText))
-      if (goal) await saveGoal(goal)
+      if (goal && !(await saveGoal(goal))) {
+        setInput((typed) => typed || input)
+        return
+      }
       steerMessage({ text: sendText, now: options.now })
       return
     }
