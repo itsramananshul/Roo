@@ -44,8 +44,12 @@ function isMcpSlowFailureRest(
 }
 
 function rememberMcpSlowFailure(url: string, transport: McpTransportType) {
+  const now = Date.now()
+  for (const [key, failure] of slowFailures) {
+    if (failure.until <= now) slowFailures.delete(key)
+  }
   slowFailures.set(url, {
-    until: Date.now() + MCP_SLOW_FAILURE_REST_MS,
+    until: now + MCP_SLOW_FAILURE_REST_MS,
     transport,
   })
 }
@@ -173,6 +177,24 @@ export async function connectMcpClient(
     return null
   }
   const startedAt = performance.now()
+  const deadline = startedAt + timeout
+  const withinBudget = <T>(work: Promise<T>, label: string): Promise<T> => {
+    const remaining = Math.max(0, deadline - performance.now())
+    if (remaining <= 0)
+      return Promise.reject(new Error(`${label} timed out after ${timeout}ms`))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    return Promise.race([
+      work,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`${label} timed out after ${timeout}ms`)),
+          remaining,
+        )
+      }),
+    ]).finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    })
+  }
   logger.debug('Connecting MCP client', logContext)
   let connectedClient: { close(): Promise<void> } | undefined
   let connecting: ReturnType<typeof createMCPClient> | undefined
@@ -185,31 +207,9 @@ export async function connectMcpClient(
         fetch: createMcpFetch(spec.transport),
       },
     })
-    const client = await Promise.race([
-      connecting,
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              new Error(`MCP client connect timed out after ${timeout}ms`),
-            ),
-          timeout,
-        ),
-      ),
-    ])
+    const client = await withinBudget(connecting, 'MCP client connect')
     connectedClient = client
-    const clientTools = await Promise.race([
-      client.tools(),
-      new Promise<never>((_, reject) =>
-        setTimeout(
-          () =>
-            reject(
-              new Error(`MCP client.tools() timed out after ${timeout}ms`),
-            ),
-          timeout,
-        ),
-      ),
-    ])
+    const clientTools = await withinBudget(client.tools(), 'MCP client.tools()')
     forgetMcpSlowFailure(spec.url)
     logger.debug('MCP client connected', {
       ...logContext,

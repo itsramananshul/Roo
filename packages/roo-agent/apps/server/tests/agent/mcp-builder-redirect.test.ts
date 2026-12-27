@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import { connectMcpClient } from '../../src/agent/mcp-builder'
-import { isSafeMcpRedirect } from '../../src/agent/mcp-fetch'
+import { createMcpFetch, isSafeMcpRedirect } from '../../src/agent/mcp-fetch'
 
 const cleanups: (() => unknown)[] = []
 afterEach(async () => {
@@ -74,11 +74,56 @@ describe('a custom app whose address redirects', () => {
     expect(isSafeMcpRedirect(from, new URL('http://other.test/mcp'))).toBe(
       false,
     )
+    expect(isSafeMcpRedirect(from, new URL('https://host.test:9999/mcp'))).toBe(
+      false,
+    )
     expect(
       isSafeMcpRedirect(
         new URL('https://host.test/mcp/'),
         new URL('http://host.test/mcp'),
       ),
     ).toBe(false)
+  })
+
+  it('keeps a Request body, headers and method across a redirect', async () => {
+    let received:
+      | { method: string; authorization: string | null; body: string }
+      | undefined
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      fetch: async (request) => {
+        const { pathname } = new URL(request.url)
+        if (pathname === '/a')
+          return new Response(null, {
+            status: 307,
+            headers: { location: '/b' },
+          })
+        received = {
+          method: request.method,
+          authorization: request.headers.get('authorization'),
+          body: await request.text(),
+        }
+        return new Response('ok')
+      },
+    })
+    cleanups.push(() => server.stop(true))
+    const body = '{"jsonrpc":"2.0","id":1,"method":"ping"}'
+    const response = await createMcpFetch('streamable-http')(
+      new Request(`http://127.0.0.1:${server.port}/a`, {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer fake',
+          'content-type': 'application/json',
+        },
+        body,
+      }),
+    )
+    expect(response.status).toBe(200)
+    expect(received).toEqual({
+      method: 'POST',
+      authorization: 'Bearer fake',
+      body,
+    })
   })
 })

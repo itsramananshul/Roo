@@ -17,7 +17,7 @@ export function isSafeMcpRedirect(from: URL, to: URL): boolean {
   if (to.protocol !== 'http:' && to.protocol !== 'https:') return false
   if (to.hostname.toLowerCase() !== from.hostname.toLowerCase()) return false
   if (from.protocol === 'https:' && to.protocol !== 'https:') return false
-  if (from.protocol === to.protocol && to.port !== from.port) return false
+  if (to.port !== from.port) return false
   return true
 }
 
@@ -26,13 +26,23 @@ async function fetchFollowingSafeRedirects(
   input: Parameters<typeof fetch>[0],
   init: RequestInit = {},
 ): Promise<Response> {
-  let url =
-    typeof input === 'string'
-      ? input
-      : input instanceof URL
-        ? input.href
-        : input.url
-  let current: RequestInit = { ...init, redirect: 'manual' }
+  const request =
+    typeof input === 'string' || input instanceof URL ? undefined : input
+  let url: string
+  if (typeof input === 'string') url = input
+  else if (input instanceof URL) url = input.href
+  else url = input.url
+  let current: RequestInit = request
+    ? {
+        ...init,
+        method: init.method ?? request.method,
+        headers: init.headers ?? request.headers,
+        body:
+          init.body ?? (request.body ? await request.arrayBuffer() : undefined),
+        signal: init.signal !== undefined ? init.signal : request.signal,
+        redirect: 'manual',
+      }
+    : { ...init, redirect: 'manual' }
   for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
     const response = await fetch(url, current)
     if (!REDIRECT_STATUSES.has(response.status)) return response
