@@ -193,6 +193,7 @@ function openChat(history: UIMessage[] = []) {
           parts: [{ type: 'text', text }],
         })
       },
+      customMcpToolsChanged: async () => false,
       dispose: async () => {},
       toolLoopAgent: new ToolLoopAgent({
         model: createOpenAI({

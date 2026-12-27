@@ -87,6 +87,7 @@ mock.module('../../../src/agent/ai-sdk-agent', () => ({
             parts: [{ type: 'text', text }, ...files],
           })
         },
+        customMcpToolsChanged: async () => false,
         dispose: async () => {},
         get toolLoopAgent() {
           if (cannotStart) throw new Error('cannot start')
