@@ -99,7 +99,10 @@ export async function chooseByKeys(
     return refusal(
       'option_not_found',
       `act select: "${value}" is not among the first ${options.length} options. The list is longer: type into the control to shorten it.`,
-      { options: options.slice(0, 50).map((option) => option.label) },
+      {
+        options: options.slice(0, 50).map((option) => option.label),
+        optionsTotal: options.length,
+      },
     )
   }
   const choice = resolveChoice(options, value)

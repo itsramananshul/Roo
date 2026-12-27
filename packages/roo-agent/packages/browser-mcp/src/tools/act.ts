@@ -833,9 +833,16 @@ export function selectRefusal(
     lines.push(`Matches: ${outcome.matches.map((m) => `"${m}"`).join(', ')}`)
   }
   if (outcome.options?.length) {
+    const total = outcome.optionsTotal
+    const more = total !== undefined && total > outcome.options.length
     lines.push(
-      `Available options: ${outcome.options.map((o) => `"${o}"`).join(', ')}`,
+      `Available options${more ? ` (first ${outcome.options.length} of ${total})` : ''}: ${outcome.options.map((o) => `"${o}"`).join(', ')}`,
     )
+    if (more) {
+      lines.push(
+        `Only the first ${outcome.options.length} of ${total} options are listed; pass the exact label or value to choose another.`,
+      )
+    }
   }
   return {
     content: [{ type: 'text', text: lines.join('\n') }],
@@ -843,6 +850,9 @@ export function selectRefusal(
     structuredContent: {
       code: outcome.code,
       ...(outcome.options && { options: outcome.options }),
+      ...(outcome.optionsTotal !== undefined && {
+        optionsTotal: outcome.optionsTotal,
+      }),
       ...(outcome.matches && { matches: outcome.matches }),
     },
   }

@@ -24,6 +24,8 @@ export type SelectOutcome =
       code: SelectRefusalCode
       message: string
       options?: string[]
+      /** The number of options the control offered, when more than listed. */
+      optionsTotal?: number
       matches?: string[]
     }
 
@@ -118,6 +120,7 @@ export function resolveChoice(
       : `act select: no option matches "${value}".`
     return refusal('option_not_found', message, {
       options: listLabels(options),
+      optionsTotal: shownOptions(options).length,
     })
   }
   if (match.kind === 'ambiguous') {
@@ -143,6 +146,7 @@ export function resolveChoice(
       {
         matches,
         options: listLabels(options),
+        optionsTotal: shownOptions(options).length,
       },
     )
   }
@@ -237,9 +241,12 @@ function hasWords(text: string, words: string): boolean {
   return new RegExp(`${before}${literal}${after}`, 'u').test(text)
 }
 
+function shownOptions(options: readonly SelectChoice[]): SelectChoice[] {
+  return options.filter((option) => !option.hidden)
+}
+
 function listLabels(options: readonly SelectChoice[]): string[] {
-  return options
-    .filter((option) => !option.hidden)
+  return shownOptions(options)
     .slice(0, MAX_LISTED_OPTIONS)
     .map((option) => option.label)
 }
@@ -257,7 +264,11 @@ export function alreadyChosen(label: string): SelectOutcome {
 export function refusal(
   code: SelectRefusalCode,
   message: string,
-  extra: { options?: string[]; matches?: string[] } = {},
+  extra: {
+    options?: string[]
+    optionsTotal?: number
+    matches?: string[]
+  } = {},
 ): SelectOutcome {
   return { ok: false, code, message, ...extra }
 }
