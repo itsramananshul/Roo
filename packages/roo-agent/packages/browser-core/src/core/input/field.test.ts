@@ -24,6 +24,35 @@ async function readEditor(html: string) {
   return (await readFieldText(session, 1))?.text
 }
 
+async function readNode(
+  html: string,
+  selector: string,
+  setup: (
+    el: HTMLElement,
+    document: Document,
+    window: Record<string, unknown>,
+  ) => void,
+) {
+  const parsed = parseHTML(`<main>${html}</main>`)
+  const node = parsed.document.querySelector(selector) as HTMLElement
+  setup(
+    node,
+    parsed.document as unknown as Document,
+    parsed.window as unknown as Record<string, unknown>,
+  )
+  const session = {
+    DOM: { resolveNode: async () => ({ object: { objectId: 'editor' } }) },
+    Runtime: {
+      callFunctionOn: async (a: { functionDeclaration: string }) => ({
+        result: {
+          value: new Function(`return (${a.functionDeclaration})`)().call(node),
+        },
+      }),
+    },
+  } as unknown as ProtocolApi
+  return readFieldText(session, 1)
+}
+
 describe('readFieldText in an editor that shows a placeholder', () => {
   it('reads an empty Slate editor as empty', async () => {
     expect(
@@ -47,5 +76,75 @@ describe('readFieldText in an editor that shows a placeholder', () => {
         '<div role="textbox"><p>Hi <span contenteditable="false">@Ann</span></p></div>',
       ),
     ).toBe('Hi @Ann')
+  })
+})
+
+describe('readFieldText in a code editor', () => {
+  const LONG = Array.from({ length: 200 }, (_, i) => `line ${i + 1}`).join('\n')
+
+  it('reads the whole CodeMirror 5 model, not only the hidden textarea', async () => {
+    const read = await readNode(
+      '<div class="CodeMirror"><textarea role="textbox">gamma</textarea></div>',
+      'textarea',
+      (el) => {
+        const wrapper = el.parentElement
+        if (wrapper)
+          Object.assign(wrapper, {
+            CodeMirror: { getValue: () => LONG },
+          })
+      },
+    )
+    expect(read?.text).toBe(LONG)
+    expect(read?.length).toBe(LONG.length)
+  })
+
+  it('reads the whole CodeMirror 6 document, not only the visible lines', async () => {
+    const read = await readNode(
+      '<div class="cm-editor"><div class="cm-content" role="textbox"><div class="cm-line">first line</div></div></div>',
+      '.cm-content',
+      (el) => {
+        Object.defineProperty(el, 'isContentEditable', { value: true })
+        Object.defineProperty(el, 'innerText', { value: 'first line' })
+        Object.assign(el, {
+          cmTile: {
+            root: { view: { state: { doc: { toString: () => LONG } } } },
+          },
+        })
+      },
+    )
+    expect(read?.text).toBe(LONG)
+    expect(read?.length).toBe(LONG.length)
+  })
+
+  it('reads a Monaco model when the page exposes its editor API', async () => {
+    const read = await readNode(
+      '<div class="monaco-editor"><div class="native-edit-context" role="textbox"></div><div class="view-lines">first line</div></div>',
+      '.native-edit-context',
+      (el, document, window) => {
+        const root = document.querySelector('.monaco-editor')
+        window.monaco = {
+          editor: {
+            getEditors: () => [
+              {
+                getDomNode: () => root,
+                getModel: () => ({ getValue: () => LONG }),
+              },
+            ],
+          },
+        }
+        void el
+      },
+    )
+    expect(read?.text).toBe(LONG)
+    expect(read?.length).toBe(LONG.length)
+  })
+
+  it('reads the visible lines of a Monaco editor without its API as partial', async () => {
+    const read = await readNode(
+      '<div class="monaco-editor"><div class="native-edit-context" role="textbox"></div><div class="view-lines">first line</div></div>',
+      '.native-edit-context',
+      () => {},
+    )
+    expect(read).toMatchObject({ text: 'first line', partial: true })
   })
 })
