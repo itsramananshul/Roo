@@ -7,10 +7,30 @@ import { defaultShouldDehydrateQuery, QueryClient } from '@tanstack/react-query'
  */
 export const UNAVAILABLE_RECHECK_MS = 2_000
 
+function isUnreachableError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  if (
+    /failed to fetch|fetch failed|networkerror|load failed/i.test(error.message)
+  ) {
+    return true
+  }
+  const code = (error as { code?: unknown }).code
+  if (
+    typeof code === 'string' &&
+    /^(ECONNREFUSED|ECONNRESET|ENOTFOUND|EHOSTUNREACH|ETIMEDOUT)$/.test(code)
+  ) {
+    return true
+  }
+  const cause = (error as { cause?: unknown }).cause
+  return cause !== undefined && cause !== error && isUnreachableError(cause)
+}
+
 export function recheckWhileUnavailable(query: {
-  state: { status: string }
+  state: { status: string; error?: unknown }
 }): number | false {
-  return query.state.status === 'error' ? UNAVAILABLE_RECHECK_MS : false
+  return query.state.status === 'error' && isUnreachableError(query.state.error)
+    ? UNAVAILABLE_RECHECK_MS
+    : false
 }
 
 /**
