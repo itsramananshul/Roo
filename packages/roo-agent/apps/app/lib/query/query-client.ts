@@ -64,11 +64,17 @@ export function recheckWhileUnavailable(query: {
 }
 
 /**
- * Query families holding what was typed or said in a chat. Incognito panels
- * share this cache with the normal profile, and the Roo server on this
- * computer has the live answer, so they are never saved to disk.
+ * Query families holding what was typed or said in a chat, or local file
+ * paths. Incognito panels share this cache with the normal profile, and the
+ * Roo server on this computer has the live answer, so they are never saved to
+ * disk. Keyed by family so answers an older version saved are dropped too.
  */
-const CHAT_TEXT_FAMILIES: readonly unknown[] = ['chat-platform', 'ask-user']
+const OFF_DISK_FAMILIES: readonly unknown[] = [
+  'chat-platform',
+  'ask-user',
+  'demo-recording',
+  'local-file-availability',
+]
 
 /** How many times a query is tried for an answer that is not a connection failure. */
 const RETRIES = 3
@@ -103,7 +109,7 @@ export const createQueryClient = () =>
         shouldDehydrateQuery: (query) =>
           defaultShouldDehydrateQuery(query) &&
           query.meta?.persist !== false &&
-          !CHAT_TEXT_FAMILIES.includes(query.queryKey[0]),
+          !OFF_DISK_FAMILIES.includes(query.queryKey[0]),
       },
     },
   })
