@@ -15,6 +15,7 @@ function setup(
   } = {},
 ) {
   const handlers = new Map<string, Handler[]>()
+  let epoch = 0
   const fire = (event: string, payload: Record<string, unknown>) => {
     for (const handler of handlers.get(event) ?? []) handler(payload)
   }
@@ -30,10 +31,10 @@ function setup(
         },
       },
     },
-    connectionEpoch: () => 0,
+    connectionEpoch: () => epoch,
     pages: {},
   } as unknown as BrowserSession
-  return { session, fire }
+  return { session, fire, setEpoch: (value: number) => (epoch = value) }
 }
 
 const text = (result: { content?: unknown }) =>
@@ -67,6 +68,57 @@ describe('downloads wait collects the oldest uncollected download', () => {
     expect(text(second)).toContain('b.csv')
     const listed = await executeTool(downloads, { action: 'list' }, { session })
     expect(text(listed)).toContain('[collected]')
+  })
+
+  it('stops reporting a download as still running after a connection drop', async () => {
+    const { session, fire, setEpoch } = setup()
+    await executeTool(downloads, { action: 'list' }, { session })
+    fire('downloadWillBegin', {
+      guid: 'dropped.bin',
+      url: 'u',
+      suggestedFilename: 'dropped.bin',
+    })
+    fire('downloadProgress', {
+      guid: 'dropped.bin',
+      state: 'inProgress',
+      receivedBytes: 200,
+      totalBytes: 500,
+    })
+    setEpoch(1)
+    fire('downloadWillBegin', {
+      guid: 'after.bin',
+      url: 'u',
+      suggestedFilename: 'after.bin',
+    })
+    fire('downloadProgress', {
+      guid: 'after.bin',
+      state: 'completed',
+      filePath: '/tmp/after.bin',
+    })
+    const listed = await executeTool(downloads, { action: 'list' }, { session })
+    expect(text(listed)).toContain('dropped.bin')
+    expect(text(listed)).toContain('unknown')
+    expect(text(listed)).not.toContain('inProgress')
+
+    const waited = await executeTool(
+      downloads,
+      { action: 'wait', guid: 'dropped.bin' },
+      { session },
+    )
+    expect(text(waited)).toContain('no longer tracked')
+    expect(text(waited)).not.toContain('Still downloading')
+
+    const next = await executeTool(downloads, { action: 'wait' }, { session })
+    expect(text(next)).toContain('after.bin')
+    expect(text(next)).not.toContain('dropped.bin')
+
+    const canceled = await executeTool(
+      downloads,
+      { action: 'cancel', guid: 'dropped.bin' },
+      { session },
+    )
+    expect(canceled.isError).toBe(true)
+    expect(text(canceled)).toContain('not canceled')
   })
 
   it('returns a finished download before an older stalled one', async () => {

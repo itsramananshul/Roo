@@ -147,6 +147,11 @@ export const downloads = defineTool({
     }
 
     if (args.action === 'cancel') {
+      if (target.trackingLost) {
+        return errorResult(
+          "downloads cancel: it is no longer tracked after the browser connection dropped, so it was not canceled. Check the browser's download folder for the file.",
+        )
+      }
       if (target.state !== 'inProgress') {
         return errorResult(
           `downloads cancel: it is already ${downloadState(target)}.`,
@@ -168,6 +173,14 @@ export const downloads = defineTool({
       ctx.signal,
       budget.remainingMs(),
     )
+    if (finished.trackingLost) {
+      return textResult(
+        `Download ${formatDownload(finished, claimer)}. The browser connection dropped before it finished, so it is no longer tracked and nothing was canceled. Check the browser's download folder for the file.`,
+        {
+          download: toStructured(finished),
+        },
+      )
+    }
     const refusal = await ctx.downloadRefusal?.(finished.guid, {
       signal: ctx.signal,
       budgetMs: budget.remainingMs(),

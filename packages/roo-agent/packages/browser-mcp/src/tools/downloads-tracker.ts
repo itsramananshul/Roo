@@ -108,6 +108,13 @@ export interface DownloadRecord {
    * e.g. a download started in a subframe or by the browser UI.
    */
   originTabId?: number
+  /**
+   * True once the browser connection dropped before Chromium reported this
+   * download's end: what became of it is not known any more.
+   */
+  trackingLost?: boolean
+  /** Connection epoch the download began in. */
+  epoch?: number
   /** Whether a website sent or made it, and not a page on this computer. */
   fromWebsite: boolean
   /**
@@ -157,7 +164,7 @@ export function stalledForMs(
   record: DownloadRecord,
   now = Date.now(),
 ): number | undefined {
-  if (record.state !== 'inProgress') return undefined
+  if (record.state !== 'inProgress' || record.trackingLost) return undefined
   const idle = now - record.progressAt
   return record.held || idle >= downloadTiming.stallCheckInMs ? idle : undefined
 }
@@ -215,6 +222,7 @@ export class DownloadTracker {
         seq: this.nextSeq++,
         frameId: event.frameId,
         originTabId: event.frameId ? this.originOf(event.frameId) : undefined,
+        epoch: this.epoch(),
         // A page can also make one itself (data:, blob:null); then it counts
         // who shows it.
         fromWebsite: [event.url, event.frameId && this.pageOf(event.frameId)]
@@ -363,6 +371,27 @@ export class DownloadTracker {
     }
   }
 
+  /**
+   * Chromium reports download progress only on the connection that enabled
+   * its events; one that was running when that connection dropped will never
+   * report its end.
+   */
+  private markLostOnNewEpoch(epoch: number): void {
+    if (this.enabledEpoch === -1 || this.enabledEpoch === epoch) return
+    for (const record of this.records.values()) {
+      if (
+        record.state !== 'inProgress' ||
+        record.trackingLost ||
+        record.epoch === epoch
+      ) {
+        continue
+      }
+      record.trackingLost = true
+      this.forgetHeldTimer(record.guid)
+      this.emit(record)
+    }
+  }
+
   /** Turns on download events (browser default saving) once per connection. */
   async ensureEvents(): Promise<void> {
     const epoch = this.epoch()
@@ -371,17 +400,20 @@ export class DownloadTracker {
       behavior: 'default',
       eventsEnabled: true,
     })
+    this.markLostOnNewEpoch(epoch)
     this.enabledEpoch = epoch
   }
 
   /** Saves into `downloadPath` until restoreDefault(); used by `download`. */
   async captureInto(downloadPath: string): Promise<void> {
+    const epoch = this.epoch()
     await this.browser.setDownloadBehavior({
       behavior: 'allowAndName',
       downloadPath,
       eventsEnabled: true,
     })
-    this.enabledEpoch = this.epoch()
+    this.markLostOnNewEpoch(epoch)
+    this.enabledEpoch = epoch
   }
 
   async restoreDefault(): Promise<void> {
@@ -651,7 +683,9 @@ export class DownloadTracker {
     accept?: DownloadFilter,
   ): DownloadRecord | undefined {
     const open = this.list(accept)
-      .filter((record) => !record.claimedBy.has(claimerId))
+      .filter(
+        (record) => !record.claimedBy.has(claimerId) && !record.trackingLost,
+      )
       .sort((a, b) => a.seq - b.seq)
     return open.find((record) => stalledForMs(record) === undefined) ?? open[0]
   }
@@ -784,7 +818,10 @@ export class DownloadTracker {
     checkInMs?: number,
   ): Promise<DownloadRecord> {
     const current = this.records.get(guid)
-    if (current && (current.state !== 'inProgress' || current.held)) {
+    if (
+      current &&
+      (current.state !== 'inProgress' || current.held || current.trackingLost)
+    ) {
       return Promise.resolve(current)
     }
     // Waiting again on a download that is already stalled waits for new data:
@@ -820,7 +857,8 @@ export class DownloadTracker {
       }
       const onRecord = (record: DownloadRecord) => {
         if (record.guid !== guid) return
-        if (record.state !== 'inProgress' || record.held) done(record)
+        if (record.state !== 'inProgress' || record.held || record.trackingLost)
+          done(record)
         else watchStall()
       }
       const onAbort = () => done(null, abortReason(signal))
@@ -853,7 +891,11 @@ export class DownloadTracker {
     const oldest = [...this.records.values()].sort((a, b) => a.seq - b.seq)
     for (const record of oldest) {
       if (this.records.size <= MAX_RECORDS) break
-      if (record.state === 'inProgress' || record.aside) continue
+      if (
+        (record.state === 'inProgress' && !record.trackingLost) ||
+        record.aside
+      )
+        continue
       this.records.delete(record.guid)
     }
   }
@@ -1000,7 +1042,8 @@ export function formatBytes(bytes: number): string {
 /** The state shown to the agent: `canceled` only when Roo canceled it. */
 export function downloadState(
   record: DownloadRecord,
-): DownloadRecord['state'] | 'failed' {
+): DownloadRecord['state'] | 'failed' | 'unknown' {
+  if (record.trackingLost) return 'unknown'
   return record.state === 'canceled' && !record.canceledByRoo
     ? 'failed'
     : record.state
@@ -1011,7 +1054,10 @@ export function formatDownload(record: DownloadRecord, claimerId = ''): string {
     ? `${formatBytes(record.receivedBytes)} of ${formatBytes(record.totalBytes)}`
     : formatBytes(record.receivedBytes)
   const where = record.filePath ? ` -> ${record.filePath}` : ''
-  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
+  const lost = record.trackingLost
+    ? ' [no longer tracked after the browser connection dropped]'
+    : ''
+  return `${record.guid}: ${JSON.stringify(record.suggestedFilename)} ${downloadState(record)} (${size})${where}${lost}${record.claimedBy.has(claimerId) ? ' [collected]' : ''}`
 }
 
 /**
