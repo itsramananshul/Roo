@@ -130,6 +130,13 @@ describe('tabular helpers', () => {
       '+1 (555) 123 4567',
       '-',
       '--',
+      '+1.25%',
+      '-$12.50',
+      '-0.40%',
+      '-.5',
+      '+12.5',
+      '-€3',
+      '-3 °C',
     ]) {
       expect(neutralizeFormula(plain)).toBe(plain)
     }
