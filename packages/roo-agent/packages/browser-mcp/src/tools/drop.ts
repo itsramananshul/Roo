@@ -1,6 +1,7 @@
 import { stat } from 'node:fs/promises'
 import { actingOnPage } from '@roo/browser-core/core/actor'
 import { getElementCenter } from '@roo/browser-core/core/input/geometry'
+import { findCoveringElement } from '@roo/browser-core/core/input/occlusion'
 import type { DragDataItem } from '@roo/cdp-protocol/domains/input'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -101,6 +102,12 @@ export const drop = defineTool({
       .resolveRef(args.ref)
     await session.DOM.scrollIntoViewIfNeeded({ backendNodeId }).catch(() => {})
     const point = await getElementCenter(session, backendNodeId)
+    const cover = await findCoveringElement(session, backendNodeId, point)
+    if (cover) {
+      return errorResult(
+        `drop: target ${args.ref} is covered by ${cover} at (${Math.round(point.x)}, ${Math.round(point.y)}); a drop there would hit it instead, so nothing was dropped. Dismiss or scroll the covering element away first.`,
+      )
+    }
     const target = await objectIdFor(session, backendNodeId)
 
     try {

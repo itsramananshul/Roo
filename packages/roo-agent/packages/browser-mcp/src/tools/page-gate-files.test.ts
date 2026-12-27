@@ -109,6 +109,8 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
       }
       case 'DOM.getContentQuads':
         return { quads: [[0, 0, 10, 0, 10, 10, 0, 10]] }
+      case 'DOM.getNodeForLocation':
+        return { backendNodeId: 99 }
       case 'Runtime.callFunctionOn':
         if (String(params.functionDeclaration).includes('ownerDocument===')) {
           const [element, world] = String(params.objectId).split('@')

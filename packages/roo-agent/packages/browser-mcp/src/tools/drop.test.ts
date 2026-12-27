@@ -404,6 +404,62 @@ describe('drop tool', () => {
     )
   })
 
+  it('refuses when another element covers the drop target', async () => {
+    const dragged: string[] = []
+    const session = {
+      DOM: {
+        scrollIntoViewIfNeeded: async () => ({}),
+        getContentQuads: async () => ({
+          quads: [[0, 0, 100, 0, 100, 50, 0, 50]],
+        }),
+        getNodeForLocation: async () => ({ backendNodeId: 99 }),
+        resolveNode: async ({ backendNodeId }: { backendNodeId: number }) => ({
+          object: { objectId: `obj-${backendNodeId}` },
+        }),
+      },
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: {
+            clientWidth: 1000,
+            clientHeight: 800,
+            pageX: 0,
+            pageY: 0,
+          },
+        }),
+      },
+      Runtime: {
+        callFunctionOn: async (params: { functionDeclaration: string }) =>
+          params.functionDeclaration.includes('isShadowHost')
+            ? { result: { value: '<div#y> "Cover"' } }
+            : { result: { value: true } },
+        releaseObject: async () => ({}),
+      },
+      Input: {
+        dispatchDragEvent: async (params: { type: string }) => {
+          dragged.push(params.type)
+        },
+      },
+    }
+    const browser = {
+      observe: () => ({
+        resolveRef: async () => ({ session, backendNodeId: 5 }),
+      }),
+      pages: { getInfo: () => undefined },
+    } as unknown as BrowserSession
+    const result = await executeTool(
+      drop,
+      { page: 1, ref: 'e4', file },
+      { session: browser },
+    )
+    expect(result.isError).toBe(true)
+    const text = (result.content as { text?: string }[])
+      .map((item) => item.text ?? '')
+      .join('')
+    expect(text).toContain('covered by <div#y>')
+    expect(text).toContain('nothing was dropped')
+    expect(dragged).toEqual([])
+  })
+
   it('rejects missing files and empty drops', async () => {
     const { browser } = fakeBrowser()
     const missing = await executeTool(
