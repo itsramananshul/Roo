@@ -656,6 +656,22 @@ describe('document_xlsx and document_csv', () => {
     expect(readFileSync(pathOf(result), 'utf8')).toBe('a,b\r\n"x,y",2\r\n')
   })
 
+  it('writes a CSV without a blank first row when the header list is empty', async () => {
+    const result = await executeTool(
+      document_csv,
+      {
+        header: [],
+        rows: [
+          ['a', 1],
+          ['b', 2],
+        ],
+        filename: 'hdr',
+      },
+      { session },
+    )
+    expect(readFileSync(pathOf(result), 'utf8')).toBe('a,1\r\nb,2\r\n')
+  })
+
   it('writes copied formulas into a CSV as text and leaves other cells alone', async () => {
     const plain = ['-$1,200.00', '+1 (555) 010-1234', '@ada_l', -4.5, '-']
     const result = await executeTool(
