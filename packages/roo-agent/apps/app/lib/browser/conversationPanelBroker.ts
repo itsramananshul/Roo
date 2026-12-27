@@ -290,6 +290,11 @@ export class ConversationPanelBroker {
         this.recentlyUnlit.delete(removedTabId)
         this.recentlyUnlit.set(addedTabId, unlit)
       }
+      const left = this.leftHomeChats.get(removedTabId)
+      if (left) {
+        this.leftHomeChats.delete(removedTabId)
+        this.leftHomeChats.set(addedTabId, left)
+      }
       this.failedOpens.delete(removedKey)
       this.failedOpens.delete(addedKey)
       // Assignments already in flight carry the old id and must not bring it back.
