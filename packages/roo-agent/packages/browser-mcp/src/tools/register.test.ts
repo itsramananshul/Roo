@@ -6,7 +6,12 @@ import { createMultiAgentBrowser } from './multi-agent-browser.test-support'
 
 type RegisteredHandler = (
   args: Record<string, unknown>,
-  extra?: { signal?: AbortSignal },
+  extra?: {
+    signal?: AbortSignal
+    mcpReq?: { signal?: AbortSignal }
+    sessionId?: string
+    http?: { req?: Request }
+  },
 ) => Promise<{
   content: unknown
   isError?: boolean
@@ -365,8 +370,11 @@ describe('registerBrowserTools', () => {
       {},
       { sessionIdentity: true },
     )
-    const call = async (args: Record<string, unknown>) => {
-      const result = await fake.handlers.get('tabs')?.(args)
+    const call = async (
+      args: Record<string, unknown>,
+      extra?: Parameters<RegisteredHandler>[1],
+    ) => {
+      const result = await fake.handlers.get('tabs')?.(args, extra)
       const meta = (result as { _meta?: Record<string, unknown> })._meta
       return { result, text: textOf(result), handle: meta?.['roo/session'] }
     }
@@ -392,5 +400,43 @@ describe('registerBrowserTools', () => {
       ...mine,
     })
     expect(taken.result?.isError).toBe(true)
+  })
+
+  it('ties parallel first calls of one client to its MCP session id', async () => {
+    const fake = createFakeServer()
+    const browser = createMultiAgentBrowser()
+    registerBrowserTools(
+      fake.server as never,
+      browser.session,
+      {},
+      { sessionIdentity: true },
+    )
+    const call = async (
+      args: Record<string, unknown>,
+      extra?: Parameters<RegisteredHandler>[1],
+    ) => {
+      const result = await fake.handlers.get('tabs')?.(args, extra)
+      const meta = (result as { _meta?: Record<string, unknown> })._meta
+      return { text: textOf(result), handle: meta?.['roo/session'] }
+    }
+    const extra = {
+      http: {
+        req: new Request('http://127.0.0.1/mcp', {
+          headers: { 'mcp-session-id': 'client-session-1' },
+        }),
+      },
+    }
+    const [first, second] = await Promise.all([
+      call({ action: 'new', url: 'https://a.example' }, extra),
+      call({ action: 'new', url: 'https://b.example' }, extra),
+    ])
+    expect(first.handle).toBe('client-session-1')
+    expect(second.handle).toBe('client-session-1')
+    const listed = await call(
+      { action: 'list', session: 'client-session-1' },
+      extra,
+    )
+    expect(listed.text).toContain('https://a.example) [owner: yours]')
+    expect(listed.text).toContain('https://b.example) [owner: yours]')
   })
 })
