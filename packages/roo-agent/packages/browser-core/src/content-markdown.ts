@@ -122,10 +122,13 @@ function fmtTable(tableEl, ctx) {
     }
   }
 
+  var caption = '';
   for (var i = 0; i < tableEl.children.length; i++) {
     var sec = tableEl.children[i];
     var tag = sec.tagName;
-    if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
+    if (tag === 'CAPTION') {
+      caption = oneLine(kids(sec, ctx).trim());
+    } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
       for (var j = 0; j < sec.children.length; j++)
         if (sec.children[j].tagName === 'TR') addTr(sec.children[j], tag === 'THEAD');
     } else if (tag === 'TR') {
@@ -151,7 +154,7 @@ function fmtTable(tableEl, ctx) {
   for (var i = sepAfter + 1; i < rows.length; i++)
     lines.push('| ' + rows[i].join(' | ') + ' |');
 
-  return '\\n\\n' + lines.join('\\n') + '\\n\\n';
+  return '\\n\\n' + (caption ? caption + '\\n\\n' : '') + lines.join('\\n') + '\\n\\n';
 }
 
 function walk(node, ctx) {
