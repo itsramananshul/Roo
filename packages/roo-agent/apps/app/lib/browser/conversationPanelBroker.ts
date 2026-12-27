@@ -408,7 +408,7 @@ export class ConversationPanelBroker {
     })
   }
 
-  /** The panel opened natively: remember it, and clear a close for its chat. */
+  /** The panel opened natively: remember it, and clear the close of its chats. */
   notePanelOpened(tabId: number): Promise<void> {
     return this.enqueue(async () => {
       await this.ensureLoaded()
@@ -419,13 +419,13 @@ export class ConversationPanelBroker {
       const conversationId =
         this.selections[key] ?? this.views[key]?.conversationId ?? existing
       this.localState.open[key] = conversationId ? { conversationId } : {}
-      if (conversationId)
-        delete this.localState.closed[panelClosedKey(tabId, conversationId)]
+      for (const id of this.chatsOfTab(tabId, conversationId))
+        delete this.localState.closed[panelClosedKey(tabId, id)]
       await this.deps.writeLocalState?.(this.localState)
     })
   }
 
-  /** The panel closed natively: a user's close keeps this chat closed in this tab. */
+  /** The panel closed natively: a user's close keeps this tab's chats closed in it. */
   notePanelClosed(tabId: number, windowId?: number): Promise<void> {
     return this.enqueue(async () => {
       await this.ensureLoaded()
@@ -456,10 +456,22 @@ export class ConversationPanelBroker {
         this.localState.open[key]?.conversationId
       delete this.localState.open[key]
       delete this.localState.pendingOpen[key]
-      if (conversationId)
-        this.localState.closed[panelClosedKey(tabId, conversationId)] = true
+      for (const id of this.chatsOfTab(tabId, conversationId))
+        this.localState.closed[panelClosedKey(tabId, id)] = true
       await this.deps.writeLocalState?.(this.localState)
     })
+  }
+
+  /** The chat a tab's panel shows and every chat that could open it by itself. */
+  private chatsOfTab(tabId: number, shown: string | undefined): Set<string> {
+    const key = String(tabId)
+    const chats = [
+      shown,
+      this.views[key]?.conversationId,
+      this.glow[key]?.conversationId,
+      this.localState.worked[key],
+    ]
+    return new Set(chats.filter((id) => id !== undefined))
   }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
