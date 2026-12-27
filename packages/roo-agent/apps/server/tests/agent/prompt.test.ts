@@ -109,6 +109,18 @@ describe('workspace gating (P11)', () => {
     expect(prompt).not.toContain('a working directory from the chat toolbar')
   })
 
+  it('with a read-only workspace: names the folder and promises no writing', () => {
+    const prompt = buildRegular({
+      workspaceDir: '/home/user/project',
+      workspaceReadOnly: true,
+    })
+    expect(prompt).toContain('a filesystem workspace')
+    expect(prompt).toContain('Working directory: /home/user/project')
+    expect(prompt).toContain('You cannot write, edit, or execute files here')
+    expect(prompt).not.toContain('read and write files')
+    expect(prompt).not.toContain('a working directory from the chat toolbar')
+  })
+
   it('without a workspace: no workspace section, style offers the toolbar path', () => {
     const prompt = buildRegular({ workspaceDir: undefined })
     expect(prompt).toContain('You do not have a filesystem workspace')
