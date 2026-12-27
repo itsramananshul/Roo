@@ -393,11 +393,15 @@ async function transcribeAudio(
     budget,
   })
   const wantedEnd = args.to ?? decoded.duration
+  const realEnd =
+    decoded.duration === undefined
+      ? wantedEnd
+      : Math.min(wantedEnd ?? decoded.duration, decoded.duration)
   let next = recognized.next
   if (
     next === undefined &&
-    wantedEnd !== undefined &&
-    decoded.reached < wantedEnd - 1
+    realEnd !== undefined &&
+    decoded.reached < realEnd - 1
   ) {
     next = decoded.reached
   }
