@@ -161,7 +161,7 @@ export async function prepareAttachments(
     const limit = Math.min(MAX_DOCUMENT_CHARS, remaining)
     const details = documentDetails(extracted)
     const body = await inlineDocument(
-      withLineBreaks(documentText(extracted)),
+      withLineBreaks(documentText(extracted, options.imagesSupported)),
       limit,
       details,
       options.outputFileAccess,
@@ -214,13 +214,18 @@ async function inlineDocument(
 }
 
 /** The text the model sees, with an explicit statement when there is none. */
-function documentText(extracted: ExtractedDocument): string {
+function documentText(
+  extracted: ExtractedDocument,
+  imagesSupported: boolean,
+): string {
   const notes = extracted.notes.map((note) => `[Note: ${note}]`)
   if (extracted.format === 'image') {
     const size = extracted.image
       ? `${extracted.image.width}x${extracted.image.height} px`
       : 'unknown size'
-    const header = `[Image, ${size}. The selected model cannot see images; below is the text recognized in it.]`
+    const header = imagesSupported
+      ? `[Image, ${size}. This image format (${extracted.mediaType}) could not be shown; PNG or JPEG works. Below is the text recognized in it.]`
+      : `[Image, ${size}. The selected model cannot see images; below is the text recognized in it.]`
     const body =
       extracted.ocr.status === 'used'
         ? extracted.text.trim() || '[No text was found in the image.]'
