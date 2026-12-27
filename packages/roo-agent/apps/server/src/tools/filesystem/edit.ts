@@ -96,6 +96,24 @@ function replaceSpan(original: string, span: Span, text: string): string {
   )
 }
 
+/** Anchors the first line of a loose replacement to the matched line's indentation. */
+function reindent(text: string, actualFirstLine: string): string {
+  const actualIndent = /^[ \t]*/.exec(actualFirstLine)?.[0] ?? ''
+  const lines = text.split('\n')
+  const firstLine = lines.find((line) => line.trim() !== '') ?? lines[0] ?? ''
+  const newIndent = /^[ \t]*/.exec(firstLine)?.[0] ?? ''
+  return lines
+    .map((line) => {
+      if (line.trim() === '') return ''
+      const rest =
+        newIndent && line.startsWith(newIndent)
+          ? line.slice(newIndent.length)
+          : line
+      return actualIndent + rest
+    })
+    .join('\n')
+}
+
 function generateDiff(oldStr: string, newStr: string): string {
   const oldLines = oldStr.split('\n')
   const newLines = newStr.split('\n')
@@ -150,6 +168,9 @@ export function createEditTool(cwd: string): Tool {
         }
 
         let span: Span
+        let inserted = newNorm
+        let removed = oldNorm
+        let fuzzy = false
         const exactCount = countOccurrences(content, oldNorm)
 
         if (exactCount === 1) {
@@ -169,14 +190,24 @@ export function createEditTool(cwd: string): Tool {
             }
           }
           span = fuzzyResult
+          const matched = content.slice(span.start, span.end)
+          inserted = reindent(newNorm, matched.split('\n')[0] ?? '')
+          removed = matched
+          fuzzy = true
         }
 
-        let finalContent = replaceSpan(noBom, span, newNorm)
+        let finalContent = replaceSpan(noBom, span, inserted)
         if (hasBom) finalContent = `\uFEFF${finalContent}`
         await writeWithoutLinks(resolved, finalContent)
 
-        const diff = generateDiff(params.old_string, params.new_string)
-        return { text: `Applied edit to ${params.path}\n\n${diff}` }
+        const diff = generateDiff(
+          fuzzy ? removed : params.old_string,
+          fuzzy ? inserted : params.new_string,
+        )
+        const loose = fuzzy
+          ? ' (whitespace-tolerant match; kept indentation)'
+          : ''
+        return { text: `Applied edit to ${params.path}${loose}\n\n${diff}` }
       }),
     toModelOutput,
   })
