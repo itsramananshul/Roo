@@ -49,6 +49,42 @@ function fakeBrowser(targetId = 'target-1') {
     scrollY: 0,
   }
   let lastDocument: typeof state | undefined
+  const pageSession = {
+    DOM: {
+      getContentQuads: async (params: { backendNodeId: number }) => {
+        const annotation = ANNOTATIONS.find(
+          (each) => Number(each.ref.slice(1)) === params.backendNodeId,
+        )
+        if (!annotation) return { quads: [] }
+        const left = annotation.box.x
+        const top = annotation.box.y - state.scrollY
+        const right = left + annotation.box.width
+        const bottom = top + annotation.box.height
+        return {
+          quads: [[left, top, right, top, right, bottom, left, bottom]],
+        }
+      },
+    },
+    Page: {
+      getLayoutMetrics: async () => ({
+        cssLayoutViewport: {
+          clientWidth: 1280,
+          clientHeight: 900,
+          pageX: 0,
+          pageY: state.scrollY,
+        },
+      }),
+    },
+    Runtime: {
+      callFunctionOn: async () => ({ result: {} }),
+      evaluate: async ({ expression }: { expression: string }) => {
+        if (expression.includes('scrollX')) {
+          return { result: { value: { x: state.scrollX, y: state.scrollY } } }
+        }
+        return { result: { value: undefined } }
+      },
+    },
+  }
   const session = {
     screenshot: async () => {
       lastDocument = { ...state }
@@ -72,26 +108,15 @@ function fakeBrowser(targetId = 'target-1') {
     observe: () => ({
       lastDocument,
       currentDocument: async () => ({ ...state }),
+      resolveRef: async (ref: string) => ({
+        session: pageSession,
+        backendNodeId: Number(ref.slice(1)),
+      }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
     }),
     pages: {
       getInfo: () => ({ url: 'https://app.example/login', targetId }),
-      getSession: async () => ({
-        session: {
-          Runtime: {
-            evaluate: async ({ expression }: { expression: string }) => {
-              if (expression.includes('scrollX')) {
-                return {
-                  result: {
-                    value: { x: state.scrollX, y: state.scrollY },
-                  },
-                }
-              }
-              return { result: { value: undefined } }
-            },
-          },
-        },
-      }),
+      getSession: async () => ({ session: pageSession }),
     },
   } as unknown as BrowserSession
   return { session, calls, state }
