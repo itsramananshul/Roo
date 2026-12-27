@@ -1258,7 +1258,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         if (cancelled) return
         // ACP conversations resume on the model they were last pinned to, so a
         // reopened chat does not silently switch models. Only apply it when the
-        // agent that will actually run is the one the conversation belongs to.
+        // agent that will actually run is the one the conversation belongs to,
+        // and an older row's provider pin is not mistaken for its model.
         setAcpModelId(
           target?.kind === 'acp' &&
             target.agentId === conversation.agentId &&
