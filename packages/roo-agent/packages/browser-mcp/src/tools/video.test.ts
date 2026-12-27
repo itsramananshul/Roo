@@ -153,6 +153,19 @@ describe('captions', () => {
     ])
   })
 
+  it('keeps a leading word that only repeats a one-word tail before it', () => {
+    const cues = normalizeCues([
+      { start: 0, end: 1, text: 'I think' },
+      { start: 1, end: 2, text: 'I think so' },
+      { start: 2, end: 3, text: 'so we went home' },
+    ])
+    expect(cues.map((cue) => cue.text)).toEqual([
+      'I think',
+      'so',
+      'so we went home',
+    ])
+  })
+
   it('drops roll-up repeats and merges cues into timed lines', () => {
     const cues = normalizeCues([
       { start: 2, end: 3, text: 'hello there' },

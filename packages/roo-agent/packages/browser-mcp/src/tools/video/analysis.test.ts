@@ -20,6 +20,7 @@ import {
 } from './slides'
 import {
   containsPhrase,
+  contentTerms,
   editDistance,
   keyTerms,
   normalizeText,
@@ -87,6 +88,25 @@ describe('workspace', () => {
     const lone = item({ index: 4, source: 'mse', src: 'blob:y' })
     expect(matchMediaItem(lone, [item({ index: 0 })])?.index).toBe(0)
     expect(matchMediaItem(lone, [])).toBeUndefined()
+  })
+
+  it('prefers the copy player that is in view when no slot matches', () => {
+    const wanted = item({ index: 5, src: 'https://example.com/talk.mp4' })
+    const offscreen = item({
+      index: 0,
+      source: 'mse',
+      src: 'blob:a',
+      rect: { x: 0, y: 2000, width: 640, height: 360 },
+    })
+    const inview = item({
+      index: 1,
+      source: 'mse',
+      src: 'blob:b',
+      rect: { x: 0, y: 0, width: 640, height: 360 },
+    })
+    const viewport = { width: 1280, height: 800 }
+    expect(matchMediaItem(wanted, [offscreen, inview], viewport)?.index).toBe(1)
+    expect(matchMediaItem(wanted, [offscreen, inview])?.index).toBe(0)
   })
 
   it('takes no player in the copy that shows another video', () => {
@@ -248,6 +268,23 @@ describe('text matching', () => {
     expect(terms[0]).toBe('pasta')
     expect(terms).not.toContain('the')
   })
+
+  it('keeps Chinese and Japanese terms for topics and key words', () => {
+    expect(contentTerms('机器学习')).toEqual(['机', '器', '学', '习'])
+    const terms = keyTerms('机器学习的基础', ['机器学习的基础', '烹饪食谱'], 4)
+    expect(terms.length).toBeGreaterThan(0)
+    expect(terms.every((term) => /\p{Script=Han}/u.test(term))).toBe(true)
+    const lines: TranscriptLine[] = []
+    for (let t = 0; t < 4; t++) {
+      lines.push({ start: t, end: t + 0.9, text: '机器学习算法基础' })
+    }
+    for (let t = 4; t < 8; t++) {
+      lines.push({ start: t, end: t + 0.9, text: '烹饪食谱食材调味' })
+    }
+    expect(
+      topicSignals(lines, 2).some((signal) => signal.kind === 'topic'),
+    ).toBe(true)
+  })
 })
 
 describe('search', () => {
@@ -370,6 +407,27 @@ describe('search', () => {
         heard: 'machine learning',
       },
     ])
+  })
+
+  it('does not join untimed lines across a long silence', () => {
+    expect(
+      searchSpeech(
+        [
+          { start: 1, end: 3, text: 'machine' },
+          { start: 400, end: 402, text: 'learning' },
+        ],
+        ['machine learning'],
+      ),
+    ).toEqual([])
+    expect(
+      searchSpeech(
+        [
+          { start: 1, end: 3, text: 'machine' },
+          { start: 3, end: 5, text: 'learning' },
+        ],
+        ['machine learning'],
+      ),
+    ).toHaveLength(1)
   })
 
   it('finds what is shown on every appearance', () => {
