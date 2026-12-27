@@ -65,8 +65,8 @@ export const AppSelector: FC<AppSelectorProps> = ({
 
   const unauthenticatedServers = createdServers.filter((s) => {
     if (s.type !== 'managed' || !s.managedServerName) return false
-    if (isIntegrationsLoading) return false
-    const integration = userMCPIntegrations?.integrations?.find(
+    if (isIntegrationsLoading || !userMCPIntegrations) return false
+    const integration = userMCPIntegrations.integrations?.find(
       (i) => i.name === s.managedServerName,
     )
     return !integration?.is_authenticated

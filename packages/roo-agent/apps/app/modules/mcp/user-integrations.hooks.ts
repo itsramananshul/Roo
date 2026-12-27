@@ -25,6 +25,9 @@ export const getUserMCPIntegrations = async (
   const response = await fetch(
     `${hostUrl}/klavis/user-integrations${hasManagedApps ? '?refresh=1' : ''}`,
   )
+  if (!response.ok) {
+    throw new Error(`Failed to load connected apps (${response.status})`)
+  }
   const data = (await response.json()) as UserMCPIntegrationsList
   // Also covers apps connected before, or signed in to again.
   const connected = (data.integrations ?? [])
