@@ -4,6 +4,12 @@ import type { UIMessage } from 'ai'
 import type { ExecutionStepRecord } from '@/lib/execution-history/types'
 import { messagePlainText } from './conversation-branch'
 import { partsOf } from './message-parts'
+import {
+  isAccessModeChangedMessage,
+  isRunResumedMessage,
+  isTurnContinuedMessage,
+  resumedRequestOf,
+} from './run-resume'
 import { failedOutputText } from './tool-failure'
 import { mergeDuplicateToolParts } from './tool-part-merge'
 
@@ -344,9 +350,21 @@ export function buildRunTimeline(
   let current: TimelineTurn | undefined
   for (const message of messages) {
     if (message.role === 'user') {
+      if (
+        isTurnContinuedMessage(message) ||
+        isAccessModeChangedMessage(message)
+      ) {
+        continue
+      }
+      const resumedRequest = isRunResumedMessage(message)
+        ? resumedRequestOf(message)
+        : undefined
+      if (isRunResumedMessage(message) && resumedRequest === undefined) {
+        continue
+      }
       current = {
         userMessage: message,
-        promptText: messagePlainText(message),
+        promptText: resumedRequest ?? messagePlainText(message),
         entries: [],
       }
       turns.push(current)

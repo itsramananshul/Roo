@@ -132,6 +132,34 @@ describe('an old chat reopened in the side panel', () => {
     await panel.unmount()
   })
 
+  it('replays the request a resume note stands for', async () => {
+    const note = {
+      id: `${id}-resume`,
+      role: 'user' as const,
+      metadata: { runResumed: true, request: 'check my orders' },
+      parts: [
+        {
+          type: 'text' as const,
+          text: '[Roo restarted while you were working]',
+        },
+      ],
+    }
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'plan my trip',
+    )
+    const saved = server.saved.get(id) as { messages: UIMessage[] } | undefined
+    saved?.messages.push(note as UIMessage)
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    const resumed = panel.session().messages.find((m) => m.id === note.id)
+    if (!resumed) throw new Error('the resume note did not load')
+    await panel.run((s) => s.replayTurn(resumed))
+    await panel.settle()
+    expect(server.turns.at(-1)?.message).toBe('check my orders')
+    await panel.unmount()
+  })
+
   it('gives the next new chat the selected provider again', async () => {
     savedConversation(
       { id, targetType: 'claude', agentId: CLAUDE.id },
