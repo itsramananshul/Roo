@@ -40,8 +40,9 @@ function outOfView(el) {
 
 function kids(el, ctx) {
   var r = '';
-  for (var i = 0; i < el.childNodes.length; i++)
-    r += walk(el.childNodes[i], ctx);
+  var nodes = el.shadowRoot ? el.shadowRoot.childNodes : el.childNodes;
+  for (var i = 0; i < nodes.length; i++)
+    r += walk(nodes[i], ctx);
   return r;
 }
 
@@ -245,6 +246,16 @@ function walk(node, ctx) {
     case 'FIGCAPTION':
       t = kids(el, ctx).trim();
       return t ? '\\n*' + t + '*\\n' : '';
+
+    case 'SLOT':
+      var assigned = el.assignedNodes ? el.assignedNodes({flatten: true}) : [];
+      if (assigned && assigned.length) {
+        var slotOut = '';
+        for (var k = 0; k < assigned.length; k++)
+          slotOut += walk(assigned[k], ctx);
+        return slotOut;
+      }
+      return box(el, kids(el, ctx));
 
     case 'IFRAME':
       try {
