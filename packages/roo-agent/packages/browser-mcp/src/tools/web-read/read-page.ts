@@ -1,7 +1,13 @@
 import { buildContentMarkdownExpression } from '@roo/browser-core/content-markdown'
+import type { NavigateResult } from '@roo/cdp-protocol/domains/page'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { type ConsentResult, dismissConsent } from '../consent/dismiss'
-import { abortableDelay, type ToolContext, throwIfAborted } from '../framework'
+import {
+  abortable,
+  abortableDelay,
+  type ToolContext,
+  throwIfAborted,
+} from '../framework'
 import { answerDialogsOnOwnTab } from '../page-ui-notes'
 import { guardedFetch, readText } from '../stall-guard'
 import { planRead, type ReadMode, type StrategyId } from './extractor-registry'
@@ -258,6 +264,37 @@ async function fetchFeedDirect(url: string): Promise<Extracted | null> {
     : null
 }
 
+/**
+ * Page.navigate answers only once the server replies or the browser fails the
+ * load; a server that never replies would hold the call forever. Returns
+ * undefined when the time limit passes first.
+ */
+async function navigateWithinLimit(
+  session: ProtocolApi,
+  url: string,
+  signal?: AbortSignal,
+  limitMs = PAGE_ACCESS_LIMITS.LOAD_RETURN_MS,
+): Promise<NavigateResult | undefined> {
+  throwIfAborted(signal)
+  const navigation = session.Page.navigate({ url })
+  void navigation.catch(() => {})
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const outcome = await abortable(
+      Promise.race([
+        navigation.then((result) => ({ result })),
+        new Promise<'timeout'>((resolve) => {
+          timer = setTimeout(() => resolve('timeout'), limitMs)
+        }),
+      ]),
+      signal,
+    )
+    return outcome === 'timeout' ? undefined : outcome.result
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 export async function runWebRead(
   ctx: ToolContext,
   options: WebReadOptions,
@@ -343,7 +380,24 @@ export async function runWebRead(
       await session.Page.setDownloadBehavior({ behavior: 'deny' }).catch(
         () => {},
       )
-      const navigation = await session.Page.navigate({ url: options.url })
+      const navigation = await navigateWithinLimit(
+        session,
+        options.url,
+        ctx.signal,
+      )
+      if (!navigation) {
+        const seconds = Math.round(PAGE_ACCESS_LIMITS.LOAD_RETURN_MS / 1000)
+        attempts.push(`navigation: the server did not answer in ${seconds} s`)
+        return {
+          status: 'unreachable',
+          sourceUrl: options.url,
+          attempts,
+          openedTab,
+          keptOpen: keep,
+          ...pageRef(),
+          note: `The server has not answered after ${seconds} s; it accepted the request but has not replied, so the page could not be read.`,
+        }
+      }
       if (navigation.isDownload || navigation.errorText) {
         const direct =
           navigation.isDownload ||
