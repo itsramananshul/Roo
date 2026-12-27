@@ -43,7 +43,7 @@ export interface RefTarget {
   subrole?: string
   /** title || description || help || string value, as the agent saw it. */
   label: string
-  /** False when the label came only from the field's value, which Roo may change. */
+  /** False when the label came only from the element's value, which may change. */
   titleIsName?: boolean
   frame?: { x: number; y: number; w: number; h: number }
 }
