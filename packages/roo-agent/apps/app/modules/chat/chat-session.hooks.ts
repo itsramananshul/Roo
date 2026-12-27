@@ -192,6 +192,9 @@ export interface ChatSessionOptions {
 /** How long Try again waits to hear what became of the message. */
 const RETRY_CHECK_MS = 3_000
 
+/** How long a send waits for the remembered chat lookup before using this chat. */
+const REMEMBERED_CHAT_WAIT_MS = 1_000
+
 const NEWTAB_SYSTEM_PROMPT = `IMPORTANT: The user is chatting from the New Tab page. When performing browser actions, ALWAYS open content in a NEW TAB rather than navigating the current tab. The user's new tab page should remain accessible.`
 
 const getUserSystemPrompt = (
@@ -463,6 +466,34 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   }
   /** Set once this panel acted on its chat, so a stored one no longer loads. */
   const selectionTouchedRef = useRef(false)
+  /**
+   * Whether the first lookup of the tab's remembered chat is still running.
+   * A send made before it answers waits for that answer (or a short limit), so
+   * it lands in the remembered chat instead of a new one.
+   */
+  const rememberedChatLookupRef = useRef<{
+    pending: boolean
+    closed: boolean
+    storedId?: string
+    timer?: ReturnType<typeof setTimeout>
+  }>({
+    pending: options?.origin !== 'newtab' && !conversationIdParam,
+    closed: false,
+  })
+  const [isLookingUpRememberedChat, setIsLookingUpRememberedChat] = useState(
+    rememberedChatLookupRef.current.pending,
+  )
+  const closeRememberedChatLookup = useCallback(() => {
+    const lookup = rememberedChatLookupRef.current
+    lookup.closed = true
+    if (!lookup.pending) return
+    lookup.pending = false
+    if (lookup.timer !== undefined) {
+      clearTimeout(lookup.timer)
+      lookup.timer = undefined
+    }
+    setIsLookingUpRememberedChat(false)
+  }, [])
   const rememberConversation = useCallback((id: string) => {
     if (optionsRef.current?.origin === 'newtab') return
     selectionTouchedRef.current = true
@@ -1258,13 +1289,22 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   useEffect(() => {
     if (optionsRef.current?.origin === 'newtab') return
     if (initialConversationIdParamRef.current) return
+    const lookup = rememberedChatLookupRef.current
+    if (!lookup.pending || lookup.closed) return
     let cancelled = false
     let unwatchViews: (() => void) | undefined
+    lookup.timer = setTimeout(() => {
+      if (!cancelled) closeRememberedChatLookup()
+    }, REMEMBERED_CHAT_WAIT_MS)
     void (async () => {
       const pendingTab = panelTabRef.current ?? resolvePanelTabId()
       panelTabRef.current = pendingTab
       const tabId = await pendingTab
-      if (cancelled || tabId === undefined) return
+      if (cancelled) return
+      if (tabId === undefined) {
+        closeRememberedChatLookup()
+        return
+      }
       const [views, selections] = await Promise.all([
         conversationPanelViewsStorage.getValue(),
         conversationPanelSelectionsStorage.getValue(),
@@ -1276,14 +1316,23 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           ReturnType<typeof conversationPanelViewsStorage.getValue>
         >,
       ) => {
-        if (!stored || selectionTouchedRef.current) return
-        // A routed panel is restored by its attachment, preserving its run.
-        if (currentViews[String(tabId)]) return
+        if (cancelled || lookup.closed) return
         if (
+          !stored ||
+          selectionTouchedRef.current ||
+          // A routed panel is restored by its attachment, preserving its run.
+          currentViews[String(tabId)] ||
           conversationIdRef.current !== initialPanelConversationRef.current ||
           openingConversationRef.current !== undefined
-        )
+        ) {
+          closeRememberedChatLookup()
           return
+        }
+        lookup.storedId = stored
+        if (lookup.timer !== undefined) {
+          clearTimeout(lookup.timer)
+          lookup.timer = undefined
+        }
         selectionTouchedRef.current = true
         setSearchParamsRef.current(
           { conversationId: stored },
@@ -1294,14 +1343,19 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         attempt(next),
       )
       attempt(views)
-    })().catch((error) =>
-      logError(error, { operation: 'restore-panel-conversation' }),
-    )
+    })().catch((error) => {
+      logError(error, { operation: 'restore-panel-conversation' })
+      closeRememberedChatLookup()
+    })
     return () => {
       cancelled = true
+      if (lookup.timer !== undefined) {
+        clearTimeout(lookup.timer)
+        lookup.timer = undefined
+      }
       unwatchViews?.()
     }
-  }, [])
+  }, [closeRememberedChatLookup])
 
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
@@ -1526,6 +1580,27 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }>
   >([])
 
+  // A send made before the remembered chat was known belongs to that chat
+  // once its restore starts; tag it so a failed restore drops it like any
+  // other message held for a chat that did not open.
+  useEffect(() => {
+    const lookup = rememberedChatLookupRef.current
+    if (!lookup.pending || lookup.storedId === undefined) return
+    if (!isRestoringConversation || conversationIdParam !== lookup.storedId)
+      return
+    for (const pending of pendingMessagesRef.current) {
+      if (pending.conversationId === undefined)
+        pending.conversationId = lookup.storedId
+    }
+    lookup.pending = false
+    lookup.closed = true
+    if (lookup.timer !== undefined) {
+      clearTimeout(lookup.timer)
+      lookup.timer = undefined
+    }
+    setIsLookingUpRememberedChat(false)
+  }, [conversationIdParam, isRestoringConversation])
+
   // Both Send and Retry own POST streams. Adopt their assignment once without
   // interrupting the request; later runs from another panel still hydrate.
   const runLocalRequest = useCallback((request: () => Promise<void>) => {
@@ -1578,7 +1653,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   // would name no provider and come back as a server-side rejection.
   useEffect(() => {
     if (!isSettled || pendingMessagesRef.current.length === 0) return
-    if (isRestoringConversation) return
+    if (isRestoringConversation || isLookingUpRememberedChat) return
 
     // A message held for a conversation that did not open belongs to a
     // restore that settled without showing that chat; do not send it later.
@@ -1612,6 +1687,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     dispatchMessage,
     hasAnyTarget,
     isIntegrationsSynced,
+    isLookingUpRememberedChat,
     isRestoringConversation,
     isSettled,
   ])
@@ -1636,6 +1712,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       pendingMessagesRef.current.push({
         ...params,
         conversationId: restoringId,
+      })
+      return true
+    }
+    const lookup = rememberedChatLookupRef.current
+    if (lookup.pending) {
+      pendingMessagesRef.current.push({
+        ...params,
+        conversationId: lookup.storedId,
       })
       return true
     }
@@ -1707,6 +1791,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const resetConversationState = () => {
     const previousConversationId = conversationIdRef.current
     restoringConversationIdRef.current = undefined
+    closeRememberedChatLookup()
     pendingMessagesRef.current = []
     localStreamConversationRef.current = undefined
     // Another tab may show this conversation too, and its agent may be working
@@ -2007,6 +2092,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       return
     }
     pendingMessagesRef.current = []
+    closeRememberedChatLookup()
     setRestoredConversationId(null)
     setRestoreError(null)
     if (options?.origin === 'newtab') {

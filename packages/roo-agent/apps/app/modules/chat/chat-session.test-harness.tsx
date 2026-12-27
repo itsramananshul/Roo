@@ -40,6 +40,9 @@ type StorageListener = (
   changes: Record<string, { newValue?: unknown; oldValue?: unknown }>,
 ) => void
 
+/** Milliseconds a storage read takes, for tests racing an opening panel. */
+export const storageTiming = { getMs: 0 }
+
 function storageArea() {
   const values = new Map<string, unknown>()
   const listeners = new Set<StorageListener>()
@@ -52,6 +55,8 @@ function storageArea() {
   }
   return {
     get: async (keys?: string | string[] | null) => {
+      const delay = storageTiming.getMs
+      if (delay > 0) await Bun.sleep(delay)
       const wanted =
         keys == null ? [...values.keys()] : Array.isArray(keys) ? keys : [keys]
       return Object.fromEntries(
@@ -234,6 +239,7 @@ export async function resetServer() {
   browserState.incognito = false
   connected.defaultId = OPENAI.id
   connected.loading = false
+  storageTiming.getMs = 0
   for (const area of [chromeFake.storage.local, chromeFake.storage.session]) {
     await area.remove(Object.keys(await area.get()))
   }
