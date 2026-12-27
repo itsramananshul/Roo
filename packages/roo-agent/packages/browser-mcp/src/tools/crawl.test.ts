@@ -815,6 +815,44 @@ describe('crawl tool', () => {
     ])
   })
 
+  it('reports a page whose server has not answered instead of reading it', async () => {
+    const browser = createFakeBrowser({
+      'https://slow.test/robots.txt': { status: 404, body: '' },
+      'https://slow.test/': '<html><body>not shown yet</body></html>',
+    })
+    const slow = new Proxy(browser.session, {
+      get(target, key, receiver) {
+        if (key !== 'nav') return Reflect.get(target, key, receiver)
+        return (page: number) => {
+          const nav = (target as typeof browser.session).nav(page)
+          return {
+            ...nav,
+            goto: async (url: string, options?: unknown) =>
+              url === 'https://slow.test/'
+                ? {
+                    complete: false,
+                    readyState: 'waiting for the server to respond',
+                    url,
+                    awaitingResponse: true,
+                  }
+                : nav.goto(url, options as never),
+          }
+        }
+      },
+    }) as typeof browser.session
+    const result = await executeTool(
+      crawl,
+      { url: 'https://slow.test/' },
+      { session: slow },
+    )
+    expect((result.structuredContent as Structured).failures).toEqual([
+      {
+        url: 'https://slow.test/',
+        error: expect.stringContaining('did not finish loading'),
+      },
+    ])
+  })
+
   it('ignores "See more" and "View more" controls inside each item', async () => {
     const card = (id: number, extra = '') =>
       `<div class="card product"><h3 class="title"><a href="/product/${id}">Item ${id}</a></h3><span class="price">$${id}.00</span>${extra}</div>`
