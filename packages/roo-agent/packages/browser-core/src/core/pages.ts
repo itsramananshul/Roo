@@ -127,6 +127,35 @@ interface PendingAttach {
 const delay = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms))
 
+const OPENABLE_ADDRESS_SCHEMES = new Set([
+  'http:',
+  'https:',
+  'about:',
+  'file:',
+  'chrome:',
+  'chrome-extension:',
+  'data:',
+  'blob:',
+  'view-source:',
+])
+
+/** Refuses what the browser would open as a new tab page instead of the address. */
+function assertOpenableAddress(url: string): void {
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(
+      `cannot open ${JSON.stringify(url)}: it is not a full URL. Include the scheme, for example https://example.com.`,
+    )
+  }
+  if (!OPENABLE_ADDRESS_SCHEMES.has(parsed.protocol)) {
+    throw new Error(
+      `cannot open ${JSON.stringify(url)}: use a full web address with http:// or https:// (or about: or file:).`,
+    )
+  }
+}
+
 /** Owns the stable pageId registry and its attached CDP tab sessions. */
 export class PageManager {
   private readonly pages = new Map<number, PageInfo>()
@@ -320,6 +349,7 @@ export class PageManager {
     },
   ): Promise<number> {
     await this.ensureConnected()
+    assertOpenableAddress(url)
     const created = await this.createTab({
       url,
       // Background unless a caller asks otherwise: agent work never changes
@@ -327,8 +357,9 @@ export class PageManager {
       background: opts?.background ?? true,
       ...(opts?.windowId !== undefined && { windowId: opts.windowId }),
     })
-    this.noteWindow(created.tab as ProtocolTabInfo)
-    const tabId = (created.tab as ProtocolTabInfo).tabId
+    const createdTab = created.tab as ProtocolTabInfo
+    this.noteWindow(createdTab)
+    const tabId = createdTab.tabId
     opts?.onCreated?.(tabId)
 
     let tab: ProtocolTabInfo | undefined
@@ -364,7 +395,14 @@ export class PageManager {
     // that page id instead of minting a second one for the same tab.
     const registered = this.findByTab(tabId) ?? this.findByTarget(tab.targetId)
     const pageId = registered?.pageId ?? this.nextPageId++
-    this.pages.set(pageId, pageInfoFromProtocol(pageId, tab, { url }))
+    this.pages.set(
+      pageId,
+      pageInfoFromProtocol(pageId, tab, {
+        ...(createdTab.windowId !== undefined && {
+          windowId: createdTab.windowId,
+        }),
+      }),
+    )
     return pageId
   }
 
