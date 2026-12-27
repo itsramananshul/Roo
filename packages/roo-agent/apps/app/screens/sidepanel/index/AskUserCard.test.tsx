@@ -116,3 +116,16 @@ it('leaves an ordinary question in one piece', async () => {
   await mountTree(createElement(AskUserCards))
   expect(document.querySelector('wbr')).toBeNull()
 })
+
+it('wraps long answer choices inside the card', async () => {
+  request.kind = 'question'
+  const long =
+    'Send the full itemised invoice for October to the accounts team in London'
+  request.choices = [long]
+  await mountTree(createElement(AskUserCards))
+  const choice = button(long)
+  expect(choice?.className).toContain('whitespace-normal')
+  expect(choice?.className).toContain('h-auto')
+  expect(choice?.className).toContain('max-w-full')
+  expect(choice?.className).toContain('text-left')
+})
