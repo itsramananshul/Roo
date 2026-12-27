@@ -457,4 +457,28 @@ describe('document_xlsx formula compatibility', () => {
       'Quarterly revenue by region and',
     )
   })
+
+  it('writes newer Excel functions with their _xlfn prefix', async () => {
+    const functions = [
+      ['XLOOKUP', 'XLOOKUP(1,A:A,B:B)', '_xlfn.XLOOKUP'],
+      ['IFS', 'IFS(A1>0,1,A1=0,0)', '_xlfn.IFS'],
+      ['TEXTJOIN', 'TEXTJOIN(",",TRUE,A:A)', '_xlfn.TEXTJOIN'],
+      ['MAXIFS', 'MAXIFS(B:B,A:A,"x")', '_xlfn.MAXIFS'],
+      ['FILTER', 'FILTER(A1:B9,C1:C9>0)', '_xlfn._xlws.FILTER'],
+    ]
+    for (const [name, formula, prefixed] of functions) {
+      const result = await executeTool(
+        document_xlsx,
+        {
+          filename: name,
+          sheets: [{ name: 'S', rows: [[{ formula }]] }],
+        },
+        { session },
+      )
+      const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+      const sheetXml =
+        (await zip.file('xl/worksheets/sheet1.xml')?.async('string')) ?? ''
+      expect(sheetXml).toContain(`<f>${prefixed}(`)
+    }
+  })
 })
