@@ -1393,15 +1393,35 @@ def _save(plt, fig, req, stem):
     return files
 
 
-def _looks_like_math(text):
+_WORD = r'(?!(?:sin|cos|tan|cot|sec|csc|sinh|cosh|tanh|arcsin|arccos|arctan|log|ln|lg|exp|max|min|lim|mod|det|sgn)\b)\b[^\W\d_]{2,}\b'
+
+
+# False for prices and prose that only happen to stand between two dollar signs:
+# "$5 and $10", "US$/t or A$/t", "Price ($) and cost ($)". The neighbours are the
+# characters outside the two signs.
+def _looks_like_math(text, before='', after=''):
     s = text.strip()
-    if not s:
+    # matplotlib cannot draw these in maths.
+    if not s or re.search(r'(?<!\\)[%#"]', s):
         return False
-    if re.search(r'[\\^_{}=+*/<>]', s):
+    # A bracket closes before one opens, or opens at the very end.
+    if re.match(r'[^(\[\]{|\\]*\)', s) or s.endswith(('(', '/')):
+        return False
+    marked = re.search(r'\\[A-Za-z]|[_^]\S', s)
+    plain = re.sub(r'\\[A-Za-z]+\s*\{[^{}]*\}|[_^](?:\{[^{}]*\}|\w+)|\\[A-Za-z]+', ' ', s)
+    word = re.search(_WORD, plain)
+    dangling = s[-1] in '+-*=<>,.;:&'
+    if text != s and (word or dangling or after.isalnum()):
+        return False
+    if marked:
         return True
-    if re.fullmatch(r'[A-Za-z0-9.]+-[A-Za-z0-9.]+', s):
-        return True
-    return bool(re.fullmatch(r'[A-Za-z0-9.]+', s))
+    if after.isdigit() or (after.isalpha() and dangling) or s[0] == '/':
+        return False
+    if before.isalnum() and not re.fullmatch(r'[A-Za-z][A-Za-z0-9.]*', text):
+        return False
+    if word and (s[0] == ']' or re.match(r'[\d.,]+[A-Za-z]?\s+' + _WORD, s)):
+        return False
+    return bool(re.search('[=<>]', s)) or not re.search(_WORD + r'\s+' + _WORD, s)
 
 
 def _label(value):
@@ -1416,11 +1436,11 @@ def _label(value):
     while i < len(parts):
         if parts[i] == '' and i + 2 < len(parts) and parts[i + 2] == '':
             # $$...$$ display maths.
-            if not _looks_like_math(parts[i + 1]):
+            if not _looks_like_math(parts[i + 1], parts[i - 1][-1:], parts[i + 3][:1]):
                 return escape()
             i += 4
             continue
-        if not _looks_like_math(parts[i]):
+        if not _looks_like_math(parts[i], parts[i - 1][-1:], parts[i + 1][:1]):
             return escape()
         i += 2
     return value

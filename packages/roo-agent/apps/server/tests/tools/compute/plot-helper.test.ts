@@ -301,6 +301,49 @@ describe.skipIf(!pythonWorks())('plot helper', () => {
     expect(saved.calls.map((call) => call.label)).toEqual(['$y_1$'])
   })
 
+  it('tells short maths from prices and prose', async () => {
+    const labelsOf = async (labels: string[], name: string) => {
+      const reply = await runHelper({
+        op: 'plot_data',
+        kind: 'bar',
+        series: [{ x: labels, y: labels.map((_, index) => index) }],
+        outdir: join(root, name),
+      })
+      return (await savedPlot(reply)).xticklabels
+    }
+    const maths = [
+      '$f(x)$',
+      '$v(t)$ in m/s',
+      '$P(A|B)$',
+      '$P(A and B)$',
+      '$x - 1$',
+      '$|x|$',
+      '$n!$',
+      '$(a, b)$',
+      '$[0, 1)$',
+      "$f'(x)$ and $x^2$",
+      '$2 sin x$',
+      '$n$th',
+      '10$^{-3}$ m',
+    ]
+    expect(await labelsOf(maths, 'short-maths-out')).toEqual(maths)
+    const money = [
+      '$5 and $10',
+      '$5-$10',
+      '$5 to 10$',
+      '$5 per user$',
+      '$1,000/$2,000',
+      'US$ vs A$',
+      'US$/t or A$/t',
+      'Price ($) and cost ($)',
+      '$AAPL vs $MSFT',
+      '$user_id and $order_id',
+    ]
+    expect(await labelsOf(money, 'money-out')).toEqual(
+      money.map((label) => label.replaceAll('$', '\\$')),
+    )
+  })
+
   it('draws special functions such as erf and gamma', async () => {
     const erf = await runHelper({
       op: 'plot_function',
