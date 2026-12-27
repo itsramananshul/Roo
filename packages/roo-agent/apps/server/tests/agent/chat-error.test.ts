@@ -96,6 +96,48 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(true)
   })
 
+  it('classifies HTTP 400 context-length refusals from providers', () => {
+    const openai = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'context_length_exceeded',
+        data: { error: { code: 'context_length_exceeded' } },
+      }),
+    )
+    expect(openai.code).toBe('context_length')
+    expect(openai.title).toBe('Conversation too long')
+    expect(openai.retryable).toBe(false)
+
+    const anthropic = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'prompt is too long: 210000 tokens > 200000 maximum',
+      }),
+    )
+    expect(anthropic.code).toBe('context_length')
+    expect(anthropic.title).toBe('Conversation too long')
+    expect(anthropic.retryable).toBe(false)
+  })
+
+  it('classifies HTTP 400 content-filter refusals from providers', () => {
+    const azure = toChatError(
+      apiCallError({
+        statusCode: 400,
+        message: 'Bad Request',
+        responseBody: JSON.stringify({
+          error: {
+            code: 'content_filter',
+            message: 'The response was filtered due to the prompt.',
+          },
+        }),
+        data: { error: { code: 'content_filter' } },
+      }),
+    )
+    expect(azure.code).toBe('content_filter')
+    expect(azure.title).toBe('Content was rejected')
+    expect(azure.retryable).toBe(false)
+  })
+
   it('classifies connection failures the way Bun reports them', () => {
     const refused = toChatError(
       apiCallError({

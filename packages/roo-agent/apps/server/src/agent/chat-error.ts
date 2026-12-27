@@ -239,16 +239,15 @@ function fromApiCallError(
     }
   }
 
-  // A network failure before any HTTP response has no status: the SDK still
-  // wraps it as an APICallError, with a message that names the cause.
-  if (error.statusCode === undefined) {
-    const matched = fromMessage(error.message, ctx)
-    if (matched) {
-      return {
-        ...matched,
-        provider: ctx.provider,
-        ...(base.details !== undefined && { details: base.details }),
-      }
+  // Network failures carry no status, and some providers report a context or
+  // content refusal as a plain 400: the wording and codes say what it is.
+  const matched = fromMessage(errorMatchText(error), ctx)
+  if (matched) {
+    return {
+      ...matched,
+      provider: ctx.provider,
+      ...(error.statusCode !== undefined && { statusCode: error.statusCode }),
+      ...(base.details !== undefined && { details: base.details }),
     }
   }
 
@@ -259,6 +258,20 @@ function fromApiCallError(
     message: safeMessage(error.message, 'The model request failed.'),
     retryable: error.isRetryable,
   }
+}
+
+/** The error message together with any provider body or code it carries. */
+function errorMatchText(error: APICallError | StreamProviderError): string {
+  const parts = [error.message]
+  if (APICallError.isInstance(error)) {
+    if (error.responseBody) parts.push(error.responseBody)
+    if (error.data !== undefined) {
+      try {
+        parts.push(JSON.stringify(error.data))
+      } catch {}
+    }
+  }
+  return parts.join('\n')
 }
 
 const CONNECTION_FAILED_TEXT =
@@ -276,7 +289,8 @@ function fromMessage(message: string, ctx: ChatErrorContext): ChatError | null {
     lower.includes('context length') ||
     lower.includes('context_length_exceeded') ||
     lower.includes('too many tokens') ||
-    lower.includes('maximum context')
+    lower.includes('maximum context') ||
+    lower.includes('prompt is too long')
   ) {
     return {
       code: 'context_length',
