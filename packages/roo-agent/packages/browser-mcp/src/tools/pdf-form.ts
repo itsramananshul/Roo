@@ -291,6 +291,9 @@ export async function fillPdfForm(
   // just written to the AcroForm, so the XFA layer is dropped.
   if (form.hasXFA()) form.deleteXFA()
   if (flatten) {
+    // Generate the appearances of filled and prefilled fields first, so the
+    // empty streams for widgets pdf-lib cannot draw do not hide them.
+    form.updateFieldAppearances()
     giveMissingAppearancesEmptyStream(doc, form)
     form.flatten()
   }
