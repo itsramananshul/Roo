@@ -154,21 +154,30 @@ function asProbe(value: unknown): PageProbe | null {
 /** A tab blocked by an open dialog never answers, so do not wait a minute. */
 const PAGE_EVALUATE_TIMEOUT_MS = 5_000
 
-type TimedResult = { timedOut: true } | { timedOut: false; value: unknown }
+type TimedResult =
+  | { timedOut: true }
+  | { timedOut: false; value: unknown }
+  | { timedOut: false; error: unknown }
 
 async function evaluateWithTimeout(
   evaluate: Evaluate,
   expression: string,
   timeoutMs: number,
-): Promise<TimedResult> {
+): Promise<{ timedOut: true } | { timedOut: false; value: unknown }> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
-    return await Promise.race<TimedResult>([
-      evaluate(expression).then((value) => ({ timedOut: false, value })),
+    const result = await Promise.race<TimedResult>([
+      evaluate(expression).then(
+        (value) => ({ timedOut: false as const, value }),
+        (error) => ({ timedOut: false as const, error }),
+      ),
       new Promise<TimedResult>((resolve) => {
         timer = setTimeout(() => resolve({ timedOut: true }), timeoutMs)
       }),
     ])
+    if (result.timedOut) return result
+    if ('error' in result) throw result.error
+    return result
   } finally {
     if (timer) clearTimeout(timer)
   }
