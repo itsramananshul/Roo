@@ -134,6 +134,21 @@ describe('sandbox workspace', () => {
     expect(result.text).toBe('notes is a directory; use sandbox_list.')
   })
 
+  it('reads western-encoded and UTF-16 text as text', async () => {
+    const root = await ensureSandboxWorkspace(conversationId)
+    writeFileSync(join(root, 'l1.csv'), Buffer.from('Name\nZo\xeb\n', 'latin1'))
+    const western = await runSandboxRead(conversationId, { path: 'l1.csv' })
+    expect(western.text).toBe('Name\nZoë\n')
+
+    const utf16 = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('Café ☕\n', 'utf16le'),
+    ])
+    writeFileSync(join(root, 'utf16.txt'), utf16)
+    const decoded = await runSandboxRead(conversationId, { path: 'utf16.txt' })
+    expect(decoded.text).toBe('Café ☕\n')
+  })
+
   it('rejects traversal, absolute paths and symlink escapes', async () => {
     const outside = await runSandboxWrite(conversationId, {
       path: '../escape.txt',
