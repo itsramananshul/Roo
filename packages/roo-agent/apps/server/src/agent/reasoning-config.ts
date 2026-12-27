@@ -87,6 +87,9 @@ function toThinkingBudget(effort: string | undefined): number {
 
 const GEMINI_2_5 = /(^|\/)gemini-2\.5(?:[.-]|$)/i
 const GEMINI_3_PLUS = /(^|\/)gemini-(3|[4-9])/i
+/** Claude models that use adaptive thinking and accept the max effort. */
+const ADAPTIVE_CLAUDE =
+  /claude-(?:opus|sonnet|fable)-(?:[5-9]|4-[6-9])(?:-|$|@)/i
 /** Latest aliases such as gemini-flash-latest follow the newer thinking level. */
 const GEMINI_LATEST = /(^|\/)gemini-(?:[a-z0-9]+-)*latest(?:$|[.-])/i
 
@@ -181,9 +184,9 @@ export function buildAgentReasoningConfig(
     }
 
     case LLM_PROVIDERS.ANTHROPIC:
-      // The top-level reasoning setting has no 'max'. The provider accepts it
-      // directly, with the adaptive thinking the setting would turn on.
-      if (effort === 'max') {
+      // The top-level reasoning setting has no 'max'. Models with adaptive
+      // thinking accept it directly; older ones keep the top-level setting.
+      if (effort === 'max' && ADAPTIVE_CLAUDE.test(model)) {
         return {
           providerOptions: {
             anthropic: {

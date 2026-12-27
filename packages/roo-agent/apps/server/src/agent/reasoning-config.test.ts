@@ -184,6 +184,15 @@ describe('buildAgentReasoningConfig', () => {
         },
       },
     })
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.ANTHROPIC,
+          model: 'claude-sonnet-4-5',
+          reasoningEffort: 'max',
+        }),
+      ),
+    ).toEqual({ reasoning: 'xhigh' })
   })
 
   test('BEDROCK enables thinking only for anthropic models', () => {
