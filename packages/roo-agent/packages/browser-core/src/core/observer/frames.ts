@@ -166,6 +166,13 @@ export class FrameRegistry {
     return [...(this.ownFramesByPage.get(pageId) ?? [])]
   }
 
+  /** The session with this id when it is currently attached to `pageId`. */
+  sessionOfPage(pageId: number, sessionId: SessionId): ProtocolApi | undefined {
+    return this.pageOfSession.get(sessionId) === pageId
+      ? this.cdp.session(sessionId)
+      : undefined
+  }
+
   /**
    * The target whose document `frameId` is part of, for a frame that is not a
    * target itself: the page, or the cross-origin iframe around it. Only looks
@@ -248,10 +255,13 @@ export class FrameRegistry {
     const frameId = this.frameBySession.get(params.sessionId)
     this.frameBySession.delete(params.sessionId)
     if (pageId !== undefined && frameId !== undefined) {
-      const frames = this.ownFramesByPage.get(pageId)
-      if (frames) {
-        frames.delete(frameId)
-        if (frames.size === 0) this.ownFramesByPage.delete(pageId)
+      const owner = this.oopifSessions.get(frameId)
+      if (owner === undefined || owner === params.sessionId) {
+        const frames = this.ownFramesByPage.get(pageId)
+        if (frames) {
+          frames.delete(frameId)
+          if (frames.size === 0) this.ownFramesByPage.delete(pageId)
+        }
       }
     }
     for (const [frameId, sessionId] of this.oopifSessions) {

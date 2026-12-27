@@ -29,6 +29,7 @@ function fakeBrowser(
   options: {
     inputAttributes?: string[]
     frame?: { id: string; sessionId: string }
+    frameInterceptError?: Error
   } = {},
 ) {
   const sessionHandlers = new Map<string, Handler[]>()
@@ -52,6 +53,10 @@ function fakeBrowser(
     connectionEpoch: () => 0,
     onSessionEvent: (event: string, h: Handler) =>
       add(sessionHandlers, event, h),
+    session: (sessionId: string) =>
+      options.frame && sessionId === options.frame.sessionId
+        ? frameSession
+        : pageSession,
     Target: {
       on: (event: string, h: Handler) =>
         add(rootHandlers, `Target.${event}`, h),
@@ -110,6 +115,9 @@ function fakeBrowser(
     ? {
         Page: {
           setInterceptFileChooserDialog: async (params?: unknown) => {
+            if (options.frameInterceptError) {
+              throw options.frameInterceptError
+            }
             calls.push({
               method: 'Page.setInterceptFileChooserDialog',
               params,
@@ -199,6 +207,10 @@ function fakeBrowser(
       ownFrameSession,
       frameSession: async (frameId: string) =>
         ownFrameSession(frameId) ?? pageSession,
+      frameSessionById: (sessionId: string) =>
+        options.frame && sessionId === options.frame.sessionId
+          ? frameSession
+          : undefined,
     }),
     nav: () => ({
       reload: async () => {
@@ -584,6 +596,75 @@ describe('file_chooser', () => {
     )
     expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
     expect(b.tracker.isChooserArmed(1)).toBe(false)
+  })
+
+  it('answers a chooser in a nested subframe through the frame session that opened it', async () => {
+    const b = fakeBrowser({ frame: { id: 'F2', sessionId: 'S2' } })
+    b.emitSession(
+      'Target.attachedToTarget',
+      {
+        sessionId: 'S2',
+        targetInfo: { type: 'iframe', targetId: 'F2' },
+      },
+      'S1',
+    )
+    b.setClick(async () => {
+      b.emitSession(
+        'Page.fileChooserOpened',
+        { frameId: 'F_child', mode: 'selectSingle', backendNodeId: 43 },
+        'S2',
+      )
+    })
+    const result = await run(
+      file_chooser,
+      { action: 'open', page: 1, ref: 'e9', file: FILE_A },
+      b.session,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(b.calls.filter((c) => c.method === 'DOM.setFileInputFiles')).toEqual(
+      [
+        {
+          method: 'DOM.setFileInputFiles',
+          params: { files: [FILE_A], backendNodeId: 43 },
+          frame: true,
+        },
+      ],
+    )
+    expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
+    expect(b.tracker.isChooserArmed(1)).toBe(false)
+  })
+
+  it('keeps interception tracked when a frame session is gone and disarms on other failures', async () => {
+    const gone = fakeBrowser({
+      frame: { id: 'F2', sessionId: 'S2' },
+      frameInterceptError: new Error('No session with given id'),
+    })
+    const armed = await run(
+      file_chooser,
+      { action: 'arm', page: 1 },
+      gone.session,
+    )
+    expect(armed.isError).toBeFalsy()
+    expect(gone.tracker.isChooserArmed(1)).toBe(true)
+
+    const broken = fakeBrowser({
+      frame: { id: 'F2', sessionId: 'S2' },
+      frameInterceptError: new Error('frame failed'),
+    })
+    const failed = await run(
+      file_chooser,
+      { action: 'arm', page: 1 },
+      broken.session,
+    )
+    expect(failed.isError).toBe(true)
+    expect(broken.tracker.isChooserArmed(1)).toBe(false)
+    expect(
+      broken.calls
+        .filter(
+          (c) => c.method === 'Page.setInterceptFileChooserDialog' && !c.frame,
+        )
+        .map((c) => c.params),
+    ).toEqual([{ enabled: true }, { enabled: false }])
   })
 
   it('turns interception off when open fails', async () => {

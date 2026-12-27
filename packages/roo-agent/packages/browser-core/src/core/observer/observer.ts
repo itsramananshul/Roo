@@ -142,6 +142,11 @@ export class Observer {
     return this.frames.ownFrameIds(this.pageId)
   }
 
+  /** Session with this id when it is currently attached to this page. */
+  frameSessionById(sessionId: SessionId): ProtocolApi | undefined {
+    return this.frames.sessionOfPage(this.pageId, sessionId)
+  }
+
   private async capture(): Promise<CaptureResult> {
     const pageSession = await this.pages.getSession(this.pageId)
     for (let attempt = 0; attempt < MAX_STABLE_CAPTURE_ATTEMPTS; attempt++) {
