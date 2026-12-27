@@ -62,6 +62,7 @@ export function sandboxConfinementSupported(
  */
 export function sandboxEnv(
   source: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
 ): NodeJS.ProcessEnv {
   const keep = [
     'PATH',
@@ -84,6 +85,11 @@ export function sandboxEnv(
   const env: NodeJS.ProcessEnv = {}
   for (const key of keep) {
     if (source[key] !== undefined) env[key] = source[key]
+  }
+  // A Mac app started from the Dock has no locale set; without a UTF-8 one,
+  // tools such as cut, grep and ruby treat accented text as single bytes.
+  if (platform === 'darwin' && !env.LANG && !env.LC_ALL && !env.LC_CTYPE) {
+    env.LANG = 'en_US.UTF-8'
   }
   return env
 }
