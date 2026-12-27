@@ -4,6 +4,7 @@ import { rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { closeDb, initializeDb } from '../../../src/lib/db'
+import { MemoryService } from '../../../src/lib/memory/memory-service'
 import {
   buildFtsQuery,
   dbMemoryStore,
@@ -144,6 +145,31 @@ describe('memory store', () => {
     expect(
       (await store.retrieve('conversation-2', 'installer')).summaries,
     ).toEqual([])
+  })
+
+  test("rewriting a learned note makes it the user's own", async () => {
+    const store = useTempDb()
+    const learned = await store.addNote({
+      text: 'Checkout page is slow',
+      kind: 'preference',
+      source: 'auto',
+    })
+
+    const pinnedOnly = await store.updateNote(learned.id, { pinned: true })
+    expect(pinnedOnly?.source).toBe('auto')
+
+    const rewritten = await store.updateNote(learned.id, {
+      text: 'If a checkout fails, stop and tell me',
+      pinned: true,
+    })
+    expect(rewritten?.source).toBe('explicit')
+    expect(rewritten?.pinned).toBe(true)
+
+    const service = new MemoryService({ store })
+    const retrieval = await service.retrieve('checkout', 'conversation-1')
+    expect(retrieval.notes.map((note) => note.text)).toContain(
+      'If a checkout fails, stop and tell me',
+    )
   })
 
   test('site rules follow the notes switch and hide learned stop rules', async () => {
