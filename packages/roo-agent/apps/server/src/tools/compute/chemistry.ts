@@ -230,20 +230,67 @@ export function formulaLatex(formula: string): string {
   return `\\mathrm{${subscripted}${sup}}`
 }
 
+function isPositiveFormula(text: string): boolean {
+  if (!text) return false
+  try {
+    const counts = parseGroup(text, text)
+    return counts.size > 0 && [...counts.values()].every((count) => count > 0)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Splits a formula into hydrate parts. A dot is a decimal point next to a
+ * decimal number (Fe0.95O, O6.5, 0.5H2O), but stays a hydrate dot before a
+ * whole multiplier and another formula (CuSO4.5H2O).
+ */
+function splitHydrateParts(body: string): string[] {
+  const parts: string[] = []
+  for (const chunk of body.split(/[·•*]/)) {
+    if (!chunk) {
+      parts.push('')
+      continue
+    }
+    let start = 0
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk[i] !== '.') continue
+      const before = chunk[i - 1] ?? ''
+      const after = chunk[i + 1] ?? ''
+      if (!/\d/.test(before) || !/\d/.test(after)) {
+        parts.push(chunk.slice(start, i))
+        start = i + 1
+        continue
+      }
+      const window = chunk.slice(start)
+      const left = window.slice(0, i - start)
+      const right = window.slice(i - start + 1)
+      const hydrate = /^([1-9]\d*)((?:[A-Z]|\(|\[).*)$/.exec(right)
+      if (hydrate && isPositiveFormula(left) && isPositiveFormula(hydrate[2])) {
+        parts.push(left)
+        start = i + 1
+      }
+    }
+    parts.push(chunk.slice(start))
+  }
+  return parts
+}
+
 /**
  * Parses a formula such as "Ca(OH)2", "K4[Fe(CN)6]", "CuSO4·5H2O",
- * "CuSO4*5H2O" or "SO4^2-". Hydrate parts may carry a leading multiplier.
+ * "CuSO4*5H2O", "Fe0.95O" or "SO4^2-". Hydrate parts may carry a leading
+ * multiplier, including decimals such as "CaSO4·0.5H2O".
  */
 export function parseFormula(input: string): ParsedFormula {
   const trimmed = input.trim().replace(/\s+/g, '')
   if (!trimmed) throw new Error('Empty formula.')
   const { body, charge } = splitCharge(trimmed)
   const counts = new Map<string, number>()
-  const parts = body ? body.split(/[·•*.]/) : []
+  const parts = body ? splitHydrateParts(body) : []
   for (const part of parts) {
     if (!part) throw new Error(`Malformed formula: ${input}`)
-    const lead = /^(\d+)(.*)$/.exec(part)
-    const multiplier = lead ? Number.parseInt(lead[1], 10) : 1
+    const lead = /^(\d+(?:\.\d+)?)(.*)$/.exec(part)
+    const multiplier = lead ? Number.parseFloat(lead[1]) : 1
     const group = parseGroup(lead ? lead[2] : part, input)
     for (const [element, count] of group) {
       counts.set(element, (counts.get(element) ?? 0) + count * multiplier)
@@ -258,10 +305,10 @@ function parseGroup(text: string, original: string): Map<string, number> {
   const opened: string[] = []
   let i = 0
   const readCount = (): number => {
-    const match = /^\d+/.exec(text.slice(i))
+    const match = /^\d+(?:\.\d+)?/.exec(text.slice(i))
     if (!match) return 1
     i += match[0].length
-    return Number.parseInt(match[0], 10)
+    return Number.parseFloat(match[0])
   }
   while (i < text.length) {
     const ch = text[i]
