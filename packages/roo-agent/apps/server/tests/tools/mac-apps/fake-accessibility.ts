@@ -63,8 +63,15 @@ function deepest(el: FakeElement, x: number, y: number): FakeElement | null {
   return el
 }
 
+export interface FakeWindowInfo {
+  pid: number
+  id: number
+  name?: string
+  bounds: { X: number; Y: number; Width: number; Height: number }
+}
+
 /** `apps` front app first. */
-export function fakeMac(apps: FakeApp[]) {
+export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
   const log: string[] = []
   const order = [...apps]
   const byPid = (pid: number) => apps.find((app) => app.pid === pid)
@@ -188,6 +195,16 @@ export function fakeMac(apps: FakeApp[]) {
           },
         },
       },
+      CGWindowListCopyWindowInfo: () =>
+        array(
+          windowInfo.map((window) => ({
+            kCGWindowOwnerPID: window.pid,
+            kCGWindowLayer: 0,
+            kCGWindowNumber: window.id,
+            kCGWindowName: window.name,
+            kCGWindowBounds: window.bounds,
+          })),
+        ),
       CGEventCreateMouseEvent: (
         _source: unknown,
         type: number,
@@ -207,6 +224,7 @@ export function fakeMac(apps: FakeApp[]) {
     import: () => {},
     bindFunction: () => {},
     unwrap: (value: unknown) => value,
+    deepUnwrap: (value: unknown) => value,
   }
   const run = new Function(
     'ObjC',

@@ -46,6 +46,41 @@ const withDelete = (title: string) =>
   )
 const clickArchive = act('click', 'Mail', [0], 'AXButton', 'Archive')
 
+describe('matching a window to its screenshot id', () => {
+  it('uses the window name when two windows share the same bounds', () => {
+    const budget = element('AXWindow', 'Budget', [0, 0, 500, 400])
+    const letters = element('AXWindow', 'Letters', [0, 0, 500, 400])
+    const mac = fakeMac(
+      [{ pid: 1, name: 'Mail', windows: [budget, letters] }],
+      [
+        {
+          pid: 1,
+          id: 11,
+          name: 'Budget',
+          bounds: { X: 0, Y: 0, Width: 500, Height: 400 },
+        },
+        {
+          pid: 1,
+          id: 22,
+          name: 'Letters',
+          bounds: { X: 0, Y: 0, Width: 500, Height: 400 },
+        },
+      ],
+    )
+    expect(mac.run({ mode: 'window_id', pid: 1, window: 1 })).toMatchObject({
+      id: 22,
+      window: { title: 'Letters' },
+    })
+    expect(
+      mac.run({ mode: 'window_id', pid: 1, window: 'Letters' }),
+    ).toMatchObject({ id: 22, window: { title: 'Letters' } })
+    expect(mac.run({ mode: 'window_id', pid: 1, window: 0 })).toMatchObject({
+      id: 11,
+      window: { title: 'Budget' },
+    })
+  })
+})
+
 describe('finding elements for wait_for', () => {
   it('finds a shallow dialog before a long list reaches the node limit', () => {
     const rows = Array.from({ length: 3200 }, (_, index) =>
