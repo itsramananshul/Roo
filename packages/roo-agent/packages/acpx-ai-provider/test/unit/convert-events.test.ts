@@ -668,6 +668,36 @@ describe('tool_call — which report holds the result', () => {
     })
   })
 
+  test('real content wins over rawOutput metadata, as OpenCode sends it', () => {
+    expect(
+      outcome([
+        start({
+          rawInput: { command: 'echo SECRET-RESULT-42' },
+          text: 'shell (in_progress): echo',
+        }),
+        update({
+          title: 'shell',
+          status: 'completed',
+          rawOutput: {
+            metadata: { status: 'completed', truncated: false, exit: 0 },
+          },
+          content: content('SECRET-RESULT-42\n'),
+        }),
+      ]).result,
+    ).toBe('SECRET-RESULT-42\n')
+    expect(
+      outcome([
+        start({ rawInput: { command: 'false' } }),
+        update({
+          title: 'shell',
+          status: 'failed',
+          rawOutput: { metadata: {}, error: 'exit 1' },
+          content: content('command failed'),
+        }),
+      ]).result,
+    ).toBe('command failed')
+  })
+
   test('a summary of the input is not taken for the result', () => {
     // acpx puts the input in `text` when an update has no output to summarise.
     expect(
