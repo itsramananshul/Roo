@@ -228,6 +228,36 @@ describe('computer held keys and modifiers', () => {
       expect.objectContaining({ type: 'keyUp', key: 'ArrowRight' }),
     ])
   })
+
+  it('carries held modifiers on scroll and drag mouse events', async () => {
+    const target = page()
+    await target.run({
+      action: 'scroll',
+      coordinate: [10, 20],
+      deltaX: 0,
+      deltaY: 100,
+      keys: 'ctrl',
+    })
+    const wheel = target.events.find((event) => event.type === 'mouseWheel')
+    expect(wheel?.modifiers).toBe(2)
+    const drag = page()
+    await drag.run({
+      action: 'drag',
+      path: [
+        [10, 10],
+        [60, 60],
+      ],
+      keys: 'shift',
+    })
+    const dragEvents = drag.events.filter(
+      (event) =>
+        event.type === 'mousePressed' ||
+        event.type === 'mouseMoved' ||
+        event.type === 'mouseReleased',
+    )
+    expect(dragEvents.length).toBeGreaterThan(1)
+    for (const event of dragEvents) expect(event.modifiers).toBe(8)
+  })
 })
 
 describe('toKeyCombo', () => {

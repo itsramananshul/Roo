@@ -43,6 +43,7 @@ export async function dispatchHover(
   x: number,
   y: number,
   held?: MouseButton,
+  modifiers = 0,
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({
@@ -50,6 +51,7 @@ export async function dispatchHover(
     x,
     y,
     ...(held && { button: held, buttons: BUTTON_MASK[held] }),
+    ...(modifiers && { modifiers }),
   })
 }
 
@@ -86,6 +88,7 @@ export async function dispatchScroll(
   y: number,
   deltaX: number,
   deltaY: number,
+  modifiers = 0,
 ): Promise<void> {
   await ensureInputFocus(session)
   await session.Input.dispatchMouseEvent({
@@ -94,6 +97,7 @@ export async function dispatchScroll(
     y,
     deltaX,
     deltaY,
+    ...(modifiers && { modifiers }),
   })
   await nextFrames(session)
 }
@@ -124,10 +128,12 @@ export async function dispatchDrag(
   to: Point | (() => Promise<Point>),
   /** Points to pass through on the way, in order. */
   via: readonly Point[] = [],
+  modifiers = 0,
 ): Promise<Point> {
-  await dispatchHover(session, from.x, from.y)
+  await dispatchHover(session, from.x, from.y, undefined, modifiers)
   let start = from
   let end = typeof to === 'function' ? from : to
+  const extra = modifiers ? { modifiers } : {}
   try {
     // `buttons: 1` is what makes a move a drag. Without it Blink treats every
     // move as a hover, HTML5 drag-and-drop never starts, and sortable lists
@@ -139,6 +145,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 1,
       clickCount: 1,
+      ...extra,
     })
     if (typeof to === 'function') {
       start = { x: from.x + DRAG_START_PX, y: from.y }
@@ -149,6 +156,7 @@ export async function dispatchDrag(
           y: from.y,
           button: 'left',
           buttons: 1,
+          ...extra,
         })
       }
       end = await to()
@@ -165,6 +173,7 @@ export async function dispatchDrag(
           y: last.y + (next.y - last.y) * fraction,
           button: 'left',
           buttons: 1,
+          ...extra,
         })
       }
     }
@@ -177,6 +186,7 @@ export async function dispatchDrag(
       y: end.y,
       button: 'left',
       buttons: 1,
+      ...extra,
     })
     await session.Input.dispatchMouseEvent({
       type: 'mouseReleased',
@@ -185,6 +195,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 0,
       clickCount: 1,
+      ...extra,
     })
     return end
   } catch (error) {
@@ -199,6 +210,7 @@ export async function dispatchDrag(
       button: 'left',
       buttons: 0,
       clickCount: 1,
+      ...extra,
     }).catch(() => undefined)
     throw error
   }
