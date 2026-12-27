@@ -210,6 +210,28 @@ export function planDisconnect(
   const removeIfLast = input.removeIfLast ?? true
   const server = state.manifest.servers[input.serverName]
   if (!server?.links[input.agent]) {
+    // An entry added by hand has no manifest record; still remove it from
+    // the agent's config when the user disconnects it.
+    const agentFile = state.agents.find(
+      (a) => a.agent === input.agent && a.scope === scope,
+    )
+    if (agentFile) {
+      const emitter = emitterFor(agentFile)
+      if (emitter.read(agentFile.rawContent).includes(input.serverName)) {
+        const nextRaw = emitter.remove(agentFile.rawContent, input.serverName)
+        if (nextRaw !== agentFile.rawContent) {
+          return {
+            ops: [writeOp(agentFile.configPath, nextRaw)],
+            nextManifest: state.manifest,
+            agent: input.agent,
+            serverName: input.serverName,
+            scope,
+            unlinked: true,
+            removedManifest: false,
+          }
+        }
+      }
+    }
     return {
       ops: [],
       nextManifest: state.manifest,

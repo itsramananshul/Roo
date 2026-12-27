@@ -139,7 +139,16 @@ function hideMixedArrays(text: string): string {
     if (char === '[') {
       const scan = scanArray(text, i)
       if (scan) {
-        out += scan.kinds.size > 1 ? '[]' : text.slice(i, scan.end + 1)
+        const body = text.slice(i + 1, scan.end)
+        if (scan.kinds.size > 1) {
+          // Blank the contents but keep every newline, so a parse error in
+          // the relaxed text still names the line in the file on disk.
+          out += `[${body.replace(/[^\r\n]/g, ' ')}]`
+        } else {
+          // A homogeneous array can hold a mixed array inline, as a value
+          // or inside an inline table.
+          out += `[${hideMixedArrays(body)}]`
+        }
         i = scan.end + 1
         continue
       }

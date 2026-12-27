@@ -72,6 +72,8 @@ describe('a damaged config', () => {
       'Codex manual env_vars',
       '[mcp_servers.other]\ncommand = "node"\nenv_vars = ["LOCAL_TOKEN", { name = "REMOTE_TOKEN", source = "remote" }]\n',
     ],
+    ['a nested mixed array', 'a = [[1, "FAKEKEY"]]\n'],
+    ['a mixed array in an inline table', 'a = [{ k = [1, "FAKEKEY"] }]\n'],
   ])('TOML with a list of %s can still be edited', async (_, text) => {
     const configPath = join(root, 'config.toml')
     const api = bind(join(root, 'workspace'))
@@ -82,6 +84,25 @@ describe('a damaged config', () => {
     expect(added).toContain(SERVER.spec.url)
     await api.unlink({ serverName: 'roo', agent: 'codex', configPath })
     expect(await readFile(configPath, 'utf8')).toBe(text)
+  })
+
+  test('a parse error after a collapsed mixed array keeps its line', async () => {
+    const configPath = join(root, 'config.toml')
+    const text = 'a = [\n  1,\n  "FAKEKEY",\n]\n\nb = FAKEKEY\n'
+    await writeFile(configPath, text)
+    const failure = await bind(join(root, 'workspace'))
+      .link({ server: SERVER, agent: 'codex', configPath })
+      .then(
+        () => undefined,
+        (err: unknown) => err,
+      )
+    expect(failure).toBeInstanceOf(ConfigDamagedError)
+    expect((failure as Error).message).toContain(
+      `${configPath} is damaged at line 6`,
+    )
+    expect(
+      `${(failure as Error).message}${(failure as Error).stack}`,
+    ).not.toContain('FAKEKEY')
   })
 
   test.each([
