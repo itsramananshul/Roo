@@ -296,30 +296,25 @@ export function closeUnfinishedToolParts(
 
 function repairToolPart(part: Part, errorText: string): Part {
   if (!isReadablePart(part) || !isToolUIPart(part)) return part
-  if (UNFINISHED_TOOL_STATES.has(part.state)) {
-    return {
-      ...part,
-      state: 'output-error',
-      // Input still streaming may be partial or absent; a tool call is
-      // replayed with its input, and providers expect an object there.
-      input: isObjectInput(part.input) ? part.input : {},
-      errorText,
-    } as Part
-  }
-  if (part.state !== 'output-error') return part
-  const rawPresent = 'rawInput' in part && part.rawInput !== undefined
-  const raw = rawPresent ? part.rawInput : undefined
-  if (isObjectInput(part.input) && (!rawPresent || isObjectInput(raw))) {
+  if (
+    !UNFINISHED_TOOL_STATES.has(part.state) &&
+    part.state !== 'output-error'
+  ) {
     return part
   }
-  const fallback = isObjectInput(part.input)
-    ? part.input
-    : isObjectInput(raw)
-      ? raw
-      : {}
+  const rawPresent = 'rawInput' in part && part.rawInput !== undefined
+  const raw = rawPresent ? part.rawInput : undefined
+  const inputValid = isObjectInput(part.input)
+  const rawValid = !rawPresent || isObjectInput(raw)
+  if (part.state === 'output-error' && inputValid && rawValid) return part
+  const fallback = inputValid ? part.input : isObjectInput(raw) ? raw : {}
   const repaired = { ...part } as Record<string, unknown>
-  if (!isObjectInput(part.input)) repaired.input = fallback
-  if (rawPresent && !isObjectInput(raw)) repaired.rawInput = fallback
+  if (!inputValid) repaired.input = fallback
+  if (rawPresent && !rawValid) repaired.rawInput = fallback
+  if (part.state !== 'output-error') {
+    repaired.state = 'output-error'
+    repaired.errorText = errorText
+  }
   return repaired as Part
 }
 

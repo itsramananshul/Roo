@@ -615,6 +615,38 @@ describe('closeUnfinishedToolParts', () => {
     }
   })
 
+  it('normalizes a non-object rawInput when closing an unfinished call', () => {
+    const history: UIMessage[] = [
+      makeAssistantMessage([
+        {
+          type: 'dynamic-tool',
+          toolName: 'mcp_search',
+          toolCallId: 'call_open',
+          state: 'input-streaming',
+          input: '{"q":',
+          rawInput: '{"q":',
+        },
+        {
+          type: 'tool-click',
+          toolCallId: 'call_open_raw',
+          state: 'input-available',
+          input: { selector: 'a' },
+          rawInput: '{"selector":',
+        },
+      ] as UIMessage['parts']),
+    ]
+
+    const repaired = closeUnfinishedToolParts(history)
+    const parts = partsOf(repaired[0])
+    expect(parts[0]?.state).toBe('output-error')
+    expect(parts[0]?.input).toEqual({})
+    expect(parts[0]?.rawInput).toEqual({})
+    expect(parts[1]?.state).toBe('output-error')
+    expect(parts[1]?.input).toEqual({ selector: 'a' })
+    expect(parts[1]?.rawInput).toEqual({ selector: 'a' })
+    expect(closeUnfinishedToolParts(repaired)).toBe(repaired)
+  })
+
   it('turns a history the provider would reject into a valid prompt', async () => {
     const history: UIMessage[] = [
       makeUserMessage('open it'),
