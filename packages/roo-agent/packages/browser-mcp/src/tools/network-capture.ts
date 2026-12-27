@@ -360,7 +360,7 @@ export function buildHar(
           cache: {},
           timings: { send: 0, wait: time < 0 ? -1 : time, receive: 0 },
           ...(entry.remoteAddress && {
-            serverIPAddress: entry.remoteAddress.split(':')[0],
+            serverIPAddress: serverAddress(entry.remoteAddress),
           }),
           _resourceType: entry.type,
           ...(entry.failed && { _error: entry.failed }),
@@ -368,6 +368,16 @@ export function buildHar(
       }),
     },
   }
+}
+
+/** The host of an `address:port` pair, keeping IPv6 brackets when present. */
+function serverAddress(remoteAddress: string): string {
+  if (remoteAddress.startsWith('[')) {
+    const end = remoteAddress.indexOf(']')
+    return end === -1 ? remoteAddress : remoteAddress.slice(0, end + 1)
+  }
+  const colon = remoteAddress.lastIndexOf(':')
+  return colon === -1 ? remoteAddress : remoteAddress.slice(0, colon)
 }
 
 function safeUrl(value: string): URL | null {

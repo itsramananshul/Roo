@@ -553,6 +553,24 @@ describe('network capture', () => {
     expect(serialized).not.toContain('postData')
   })
 
+  it('writes the whole IPv6 server address to HAR', () => {
+    const capture = createNetworkCapture()
+    capture.active = true
+    applyNetworkEvent(capture, 'Network.requestWillBeSent', request)
+    applyNetworkEvent(capture, 'Network.responseReceived', {
+      ...response,
+      response: {
+        ...response.response,
+        remoteIPAddress: '[2001:db8::1]',
+        remotePort: 443,
+      },
+    })
+    const har = buildHar(filterEntries(capture, {})) as {
+      log: { entries: { serverIPAddress?: string }[] }
+    }
+    expect(har.log.entries[0]?.serverIPAddress).toBe('[2001:db8::1]')
+  })
+
   it('ignores events while stopped', () => {
     const capture = createNetworkCapture()
     applyNetworkEvent(capture, 'Network.requestWillBeSent', request)
