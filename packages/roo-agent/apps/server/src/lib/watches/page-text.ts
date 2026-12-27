@@ -155,21 +155,24 @@ async function readInBrowser(
   options: ReadPageTextOptions,
 ): Promise<string> {
   const { url, selector, signal, isUnchanged, sleep = Bun.sleep } = options
+  const { session } = await browserSession.pages.getSession(pageId)
+  // A watched link may serve a file: deny the download on this throwaway
+  // tab, and read the file itself below instead of saving a copy each check.
+  try {
+    await session.Page.setDownloadBehavior({ behavior: 'deny' })
+  } catch {}
   // With the runner's signal, goto waits for document.readyState ===
   // 'complete' (or until the runner stops) instead of returning the half-read
   // page when a slow load passes the default wait.
   const load = await browserSession
     .nav(pageId)
-    .goto(url, options.signal ? { signal: options.signal } : undefined)
-  if (
-    load?.complete === false &&
-    !load.download &&
-    !load.failed &&
-    !load.dialog
-  ) {
+    .goto(url, signal ? { signal } : undefined)
+  if (load?.download) {
+    return readWithFetch(url, selector, options.fetchImpl ?? fetch, signal)
+  }
+  if (load?.complete === false && !load.failed && !load.dialog) {
     throw new Error('The page is still loading')
   }
-  const { session } = await browserSession.pages.getSession(pageId)
   let reading: PageReading | undefined
   let quietMs = 0
   let quietNeededMs = CHANGED_QUIET_MS

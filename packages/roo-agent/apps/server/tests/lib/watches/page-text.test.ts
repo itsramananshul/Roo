@@ -133,6 +133,7 @@ describe('readPageText in the browser', () => {
         },
         getSession: async () => ({
           session: {
+            ...(options.page ? { Page: options.page } : {}),
             Runtime: {
               evaluate: async ({ expression }: { expression: string }) => ({
                 result: {
@@ -202,6 +203,35 @@ describe('readPageText in the browser', () => {
       sleep,
     })
     expect(openedIn).toEqual([1])
+  })
+
+  it('reads a link that downloads as a file without saving another copy', async () => {
+    const behaviors: string[] = []
+    const { session, closed } = browserShowing(
+      'https://example.com/data.csv',
+      '',
+      200,
+      {
+        goto: async () => ({ complete: true, download: true }),
+        page: {
+          setDownloadBehavior: async ({ behavior }: { behavior: string }) => {
+            behaviors.push(behavior)
+          },
+        },
+      },
+    )
+    const result = await readPageText({
+      url: 'https://example.com/data.csv',
+      browserSession: session,
+      fetchImpl: (async () =>
+        new Response('name,price\nA,10', {
+          headers: { 'content-type': 'text/csv' },
+        })) as unknown as typeof fetch,
+      sleep,
+    })
+    expect(result).toEqual({ text: 'name,price\nA,10', source: 'browser' })
+    expect(behaviors).toEqual(['deny'])
+    expect(closed).toEqual([7])
   })
 
   it('waits while the page is still loading instead of reading it half-loaded', async () => {
