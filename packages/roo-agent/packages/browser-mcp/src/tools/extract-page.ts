@@ -345,24 +345,44 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     table: Element,
     index: number,
   ): ExtractedDataset | undefined => {
-    const trs: Array<{ tr: Element; inHead: boolean; section: number }> = []
+    type TableRow = { tr: Element; inHead: boolean; section: number }
+    const groups: Array<{ kind: 'head' | 'body' | 'foot'; rows: TableRow[] }> =
+      []
     let section = -1
-    let directSection: number | undefined
+    let direct: { id: number; rows: TableRow[] } | undefined
     for (const child of Array.from(table.children)) {
-      if (child.tagName === 'TR') {
-        if (directSection === undefined) directSection = ++section
-        trs.push({ tr: child, inHead: false, section: directSection })
-      }
-      if (['THEAD', 'TBODY', 'TFOOT'].includes(child.tagName)) {
-        directSection = undefined
+      const tag = child.tagName
+      if (tag === 'TR') {
+        if (!direct) {
+          direct = { id: ++section, rows: [] }
+          groups.push({ kind: 'body', rows: direct.rows })
+        }
+        direct.rows.push({ tr: child, inHead: false, section: direct.id })
+      } else if (tag === 'THEAD' || tag === 'TBODY' || tag === 'TFOOT') {
+        direct = undefined
         const id = ++section
+        const rows: TableRow[] = []
         for (const tr of Array.from(child.children)) {
           if (tr.tagName === 'TR') {
-            trs.push({ tr, inHead: child.tagName === 'THEAD', section: id })
+            rows.push({
+              tr,
+              inHead: tag === 'THEAD',
+              section: id,
+            })
           }
         }
+        groups.push({
+          kind: tag === 'THEAD' ? 'head' : tag === 'TFOOT' ? 'foot' : 'body',
+          rows,
+        })
       }
     }
+    // Browsers draw thead first and tfoot last, even when written elsewhere.
+    const trs = [
+      ...groups.filter((group) => group.kind === 'head'),
+      ...groups.filter((group) => group.kind === 'body'),
+      ...groups.filter((group) => group.kind === 'foot'),
+    ].flatMap((group) => group.rows)
     if (trs.length === 0) return undefined
     const lastInSection = new Map<number, number>()
     trs.forEach(({ section: id }, index) => {

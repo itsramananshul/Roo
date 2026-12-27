@@ -265,6 +265,22 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('puts a table foot after the body even when written first', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <thead><tr><th>Item</th><th>Price</th></tr></thead>
+        <tfoot><tr><td>Total</td><td>10</td></tr></tfoot>
+        <tbody><tr><td>a</td><td>4</td></tr></tbody>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.header).toEqual(['Item', 'Price'])
+    expect(result.rows).toEqual([
+      ['a', '4'],
+      ['Total', '10'],
+    ])
+  })
+
   it('ends row spans at the table section and keeps rowspan=0 inside it', () => {
     const bounds = {
       mode: 'tables' as const,
