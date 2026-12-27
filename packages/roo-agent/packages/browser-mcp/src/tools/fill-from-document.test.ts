@@ -305,6 +305,40 @@ describe('value normalization', () => {
     })
   })
 
+  it('keeps Japanese, Brazilian and Portuguese postcodes whole', () => {
+    expect(parseAddress('1-1 Chiyoda, Tokyo 100-0001, Japan')).toEqual({
+      line1: '1-1 Chiyoda',
+      city: 'Tokyo',
+      postalCode: '100-0001',
+      country: 'Japan',
+    })
+    expect(
+      parseAddress('Av. Paulista 1000, São Paulo 01310-100, Brazil'),
+    ).toMatchObject({
+      line1: 'Av. Paulista 1000',
+      city: 'São Paulo',
+      postalCode: '01310-100',
+      country: 'Brazil',
+    })
+    expect(
+      parseAddress('Rua Augusta 24, 1000-001 Lisboa, Portugal'),
+    ).toMatchObject({
+      line1: 'Rua Augusta 24',
+      city: 'Lisboa',
+      postalCode: '1000-001',
+      country: 'Portugal',
+    })
+  })
+
+  it('does not take a suite number for a postcode', () => {
+    expect(parseAddress('500 Main St, Suite 1200, Boston, MA')).toEqual({
+      line1: '500 Main St',
+      line2: 'Suite 1200',
+      city: 'Boston',
+      region: 'MA',
+    })
+  })
+
   it('does not take a US state for a foreign country', () => {
     expect(parseAddress('12 Oak St, Denver, CO')).toEqual({
       line1: '12 Oak St',

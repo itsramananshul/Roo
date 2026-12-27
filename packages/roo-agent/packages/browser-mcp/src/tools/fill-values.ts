@@ -633,6 +633,12 @@ const POSTAL_PATTERNS: readonly RegExp[] = [
   /\b([A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2})\b/i,
   // Canada: "K1A 0B1"
   /\b([A-Z]\d[A-Z]\s?\d[A-Z]\d)\b/i,
+  // Japan: "100-0001"
+  /\b(\d{3}-\d{4})\b/,
+  // Brazil: "01310-100"
+  /\b(\d{5}-\d{3})\b/,
+  // Portugal: "1000-001"
+  /\b(\d{4}-\d{3})\b/,
   // US ZIP / ZIP+4
   /\b(\d{5}(?:-\d{4})?)\b/,
   // Netherlands "1012 AB"
@@ -640,6 +646,9 @@ const POSTAL_PATTERNS: readonly RegExp[] = [
   // Generic 3-6 digit codes (DE, FR, IN, AU, ...), optionally with a dash
   /\b(\d{3}-?\d{3}|\d{4,6})\b/,
 ]
+
+const UNIT_NUMBER =
+  /(?:^|\s)(?:suite|ste|apt|apartment|unit|flat|room|rm|floor|fl|lot|box|#)\.?$/i
 
 /** Ends in a province code or a Canadian postcode: "ON", "Toronto ON M5X 1A9". */
 const CANADIAN_PART =
@@ -699,6 +708,7 @@ export function parseAddress(raw: string): ParsedAddress {
     for (const pattern of POSTAL_PATTERNS) {
       const match = pattern.exec(part)
       if (!match) continue
+      if (UNIT_NUMBER.test(part.slice(0, match.index).trim())) continue
       result.postalCode = match[1].toUpperCase()
       const rest = part.replace(match[0], ' ').replace(/\s+/g, ' ').trim()
       const regionMatch = /^(.*?)[\s,]+([A-Z]{2})$/.exec(rest)
