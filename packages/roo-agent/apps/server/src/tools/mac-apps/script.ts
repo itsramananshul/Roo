@@ -189,7 +189,7 @@ function info(el) {
   if (typeof vals[11] === 'string' && vals[11]) out.help = vals[11];
   return out;
 }
-function label(i) { return i.title || i.description || (typeof i.value === 'string' ? i.value : '') || ''; }
+function label(i) { return i.title || i.description || i.help || (typeof i.value === 'string' ? i.value : '') || ''; }
 function runningApp(pid) { return $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid); }
 function appInfo(pid) {
   var a = runningApp(pid);

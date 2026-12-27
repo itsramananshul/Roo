@@ -657,6 +657,62 @@ describe('runMacApps refusals', () => {
     ).toEqual([])
   })
 
+  it('uses tooltip help text as the name of an icon button', async () => {
+    const tree = {
+      app: { pid: 101, name: 'Mail', bundleId: 'com.apple.mail' },
+      windows: ['Inbox'],
+      root: { kind: 'window', index: 0, title: 'Inbox' },
+      truncated: false,
+      node: {
+        role: 'AXWindow',
+        title: 'Inbox',
+        x: 0,
+        y: 0,
+        w: 600,
+        h: 400,
+        path: [],
+        c: [
+          {
+            role: 'AXButton',
+            title: '',
+            help: 'Delete selected messages',
+            x: 10,
+            y: 10,
+            w: 50,
+            h: 20,
+          },
+        ],
+      },
+    }
+    const fake = fakeRunner((req) => {
+      if (req.mode === 'apps')
+        return {
+          apps: [
+            {
+              pid: 101,
+              name: 'Mail',
+              bundleId: 'com.apple.mail',
+              frontmost: true,
+              windows: [{ index: 0, title: 'Inbox' }],
+            },
+          ],
+        }
+      if (req.mode === 'tree') return tree
+      if (req.mode === 'act') return { did: 'AXPress' }
+      return {}
+    })
+    const ctx = ctxWith(fake.run)
+    const result = await runMacApps(input({ action: 'tree', app: 'Mail' }), ctx)
+    expect(result.text).toContain(
+      'Button "Delete selected messages" @10,10 50x20',
+    )
+    const ref = result.text.match(/\[(e\d+)\] Button/)?.[1] as string
+    const press = await runMacApps(input({ action: 'press', ref }), ctx)
+    expect(press.isError).toBe(true)
+    expect(press.text).toContain('would delete')
+    expect(fake.calls.some((call) => call.mode === 'act')).toBe(false)
+  })
+
   it('refuses to set a password field without calling the script', async () => {
     const { ctx, refOf, fake } = await withTree()
     const result = await runMacApps(
