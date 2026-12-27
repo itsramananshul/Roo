@@ -125,4 +125,21 @@ describe('Rewrite with AI in the task dialog', () => {
     )
     expect(undo).toBeUndefined()
   })
+
+  it('gives focus back to the field the user was typing in', async () => {
+    await show()
+    await setField('query', 'check my mail')
+    await pressRewrite()
+    const nameInput = field('name') as HTMLInputElement
+    nameInput.focus()
+    expect(document.activeElement === nameInput).toBe(true)
+    await setField('name', 'My morning ma')
+    await finishRefine('Open mail.example.com and list new messages.')
+
+    expect(field('query').value).toBe(
+      'Open mail.example.com and list new messages.',
+    )
+    expect(document.activeElement === nameInput).toBe(true)
+    expect(field('name').value).toBe('My morning ma')
+  })
 })

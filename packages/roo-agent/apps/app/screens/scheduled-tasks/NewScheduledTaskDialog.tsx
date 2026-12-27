@@ -170,14 +170,40 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
     const textarea = document.querySelector(
       'textarea[name="query"]',
     ) as HTMLTextAreaElement
-    if (textarea) {
-      isProgrammaticChange.current = true
+    if (!textarea) {
+      form.setValue('query', value)
+      return
+    }
+    const previousFocus = document.activeElement as HTMLElement | null
+    const selectable =
+      previousFocus instanceof HTMLInputElement ||
+      previousFocus instanceof HTMLTextAreaElement
+        ? previousFocus
+        : undefined
+    const selection = selectable
+      ? { start: selectable.selectionStart, end: selectable.selectionEnd }
+      : undefined
+    isProgrammaticChange.current = true
+    try {
       textarea.focus()
       textarea.select()
       document.execCommand('insertText', false, value)
+    } finally {
       isProgrammaticChange.current = false
-    } else {
-      form.setValue('query', value)
+      if (
+        previousFocus &&
+        previousFocus !== textarea &&
+        typeof previousFocus.focus === 'function'
+      ) {
+        previousFocus.focus()
+        if (selection && selectable) {
+          try {
+            selectable.setSelectionRange(selection.start, selection.end)
+          } catch {
+            // Some input types do not support selection ranges.
+          }
+        }
+      }
     }
   }
 
