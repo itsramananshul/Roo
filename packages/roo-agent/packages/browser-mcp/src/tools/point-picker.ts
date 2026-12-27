@@ -366,6 +366,10 @@ export async function pickElement(
   if (!pickedOff) {
     throw new Error('Cannot listen to this tab; reload it and try again.')
   }
+  listen('Page.frameNavigated', (params) => {
+    const frame = (params as { frame?: { parentId?: string } }).frame
+    if (frame && !frame.parentId) settle({ reason: 'The page changed.' })
+  })
   listen('Overlay.inspectModeCanceled', () =>
     settle({ reason: 'The picker was closed.' }),
   )
