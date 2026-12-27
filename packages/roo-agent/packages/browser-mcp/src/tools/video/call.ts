@@ -232,7 +232,7 @@ export async function transcriptFor(
     budget: call.budget,
     drive: () => drivePlayer(call),
   })
-  if (outcome.next === undefined) {
+  if (outcome.next === undefined && !outcome.partial) {
     const list = transcripts.get(key) ?? []
     list.push({ outcome, from, to, words: options.words })
     transcripts.set(key, list.slice(-4))

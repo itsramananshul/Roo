@@ -124,6 +124,8 @@ export interface TranscriptOutcome {
   notes: string[]
   /** Media time to continue from when the call stopped early. */
   next?: number
+  /** Captions that had loaded only part of the requested range. */
+  partial?: boolean
 }
 
 function youtubeLines(probe: YoutubeProbe): TranscriptLine[] {
@@ -251,6 +253,29 @@ async function fetchCaptionFile(
   }
 }
 
+/** Whether captions have loaded only up to part of the requested range. */
+function captionCoverage(
+  cues: TranscriptLine[],
+  duration: number | null,
+  from: number,
+  to: number | null,
+): { partial: boolean; next?: number; note?: string } {
+  if (duration === null || !Number.isFinite(duration) || cues.length === 0) {
+    return { partial: false }
+  }
+  const wantedEnd = to ?? duration
+  const coveredEnd = cues.reduce(
+    (end, cue) => Math.max(end, cue.end, cue.start),
+    0,
+  )
+  if (coveredEnd >= wantedEnd - 2) return { partial: false }
+  return {
+    partial: true,
+    ...(coveredEnd > from + 0.01 && { next: coveredEnd }),
+    note: `The captions loaded so far cover only up to ${clock(coveredEnd)} of ${clock(wantedEnd)}; more may load as the video plays.`,
+  }
+}
+
 /** Captions for a media element, or undefined when it has none. */
 async function captionsFor(
   ctx: ToolContext,
@@ -287,11 +312,15 @@ async function captionsFor(
   const cues = normalizeCues(track.cues)
   if (chosen && cues.length > 0) {
     const name = [chosen.label, chosen.language].filter(Boolean).join(', ')
+    const coverage = captionCoverage(cues, durationOf(item), from, to)
+    if (coverage.note) notes.push(coverage.note)
     return {
       lines: clipLines(cues, from, to),
       source: `the video's caption track (${name || chosen.kind || 'unnamed'})`,
       kind: 'text-track',
       notes,
+      ...(coverage.partial && { partial: true }),
+      ...(coverage.next !== undefined && { next: coverage.next }),
     }
   }
 
