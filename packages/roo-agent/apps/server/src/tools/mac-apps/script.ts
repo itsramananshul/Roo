@@ -544,12 +544,14 @@ function handle(req) {
     if (!pick) return { error: 'no-window' };
     var wf = info(pick.el);
     var list2 = $.CGWindowListCopyWindowInfo(1 | 16, 0), best = null;
+    var wantTitle = pick.title || '';
     for (var g = 0; g < Number(list2.count); g++) {
       var d = ObjC.deepUnwrap(list2.objectAtIndex(g));
       if (Number(d.kCGWindowOwnerPID) !== req.pid || Number(d.kCGWindowLayer) !== 0) continue;
       var b = d.kCGWindowBounds || {};
       var diff = Math.abs(b.X - wf.x) + Math.abs(b.Y - wf.y) + Math.abs(b.Width - wf.w) + Math.abs(b.Height - wf.h);
-      if (!best || diff < best.diff) best = { id: Number(d.kCGWindowNumber), diff: diff };
+      var sameName = wantTitle !== '' && typeof d.kCGWindowName === 'string' && d.kCGWindowName === wantTitle;
+      if (!best || (sameName && !best.sameName) || (sameName === best.sameName && diff < best.diff)) best = { id: Number(d.kCGWindowNumber), diff: diff, sameName: sameName };
     }
     if (!best || best.diff > 8) return { error: 'no-window-id', window: { index: pick.index, title: pick.title } };
     return { id: best.id, window: { index: pick.index, title: pick.title }, bounds: { x: wf.x, y: wf.y, w: wf.w, h: wf.h } };
