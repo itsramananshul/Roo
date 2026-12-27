@@ -183,6 +183,26 @@ describe('filesystem_edit', () => {
     expect(content).toContain('const y = 42')
   })
 
+  it('keeps the file indentation on a loose whitespace match and shows the real change', async () => {
+    await writeFile(
+      join(tmpDir, 'script.py'),
+      'def f():\n    if a:\n        x()\n        y()\n',
+    )
+    const result = await exec({
+      path: 'script.py',
+      old_string: 'if a:\n    x()\n    y()',
+      new_string: 'if a:\n    x()\n    z()',
+    })
+    expect(result.isError).toBeUndefined()
+    expect(await readFile(join(tmpDir, 'script.py'), 'utf-8')).toBe(
+      'def f():\n    if a:\n        x()\n        z()\n',
+    )
+    expect(result.text).toContain('-     if a:')
+    expect(result.text).toContain('-         y()')
+    expect(result.text).toContain('+         z()')
+    expect(result.text.toLowerCase()).toContain('whitespace-tolerant')
+  })
+
   it('writes dollar signs in new_string as they are', async () => {
     await writeFile(join(tmpDir, 'run.sh'), 'echo PID\nend\n')
     const text = "echo $$ $& $1 $'"
