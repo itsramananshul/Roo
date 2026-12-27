@@ -1038,8 +1038,9 @@ static class RooLauncher
     //
     // Windows groups taskbar buttons, pins and toast notifications by
     // AppUserModelID. The browser gives its windows the id Chromium derives
-    // from the install mode ("Roo-Browser"), a per-user suffix and the profile
-    // path (shell_util.cc, GetBrowserModelId and BuildAppUserModelId). When a
+    // from the install mode ("Roo-Browser"), a per-user suffix unless Roo is
+    // installed in Program Files, and the profile path (shell_util.cc,
+    // GetBrowserModelId and BuildAppUserModelId). When a
     // Start-menu shortcut carries the same id, pinning a Roo window pins that
     // shortcut, which runs this launcher; otherwise the pin would start the bare
     // browser with no flags and no profile. Toasts also take the shortcut's
@@ -1051,15 +1052,32 @@ static class RooLauncher
 
     static string BrowserAppUserModelId()
     {
-        string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
-        byte[] md5;
-        using (var h = MD5.Create()) md5 = h.ComputeHash(Encoding.ASCII.GetBytes(sid));
-        string browserId = AppIdBase + "." + Base32(md5);
+        string browserId = AppIdBase;
+        if (!InProgramFiles(here))
+        {
+            string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            byte[] md5;
+            using (var h = MD5.Create()) md5 = h.ComputeHash(Encoding.ASCII.GetBytes(sid));
+            browserId += "." + Base32(md5);
+        }
         if (browserId.Length > MaxAppModelIdLength) browserId = BuildAppUserModelId(new string[] { browserId });
         var profile = new StringBuilder();
         foreach (char c in Path.GetFileName(profileDir) + ".Default")
             if ((c < 128 && char.IsLetterOrDigit(c)) || c == '.') profile.Append(c);
         return BuildAppUserModelId(new string[] { browserId, profile.ToString() });
+    }
+
+    // The browser's own test for an all-users install (PathIsInProgramFiles in
+    // install_static/product_install_details.cc).
+    static bool InProgramFiles(string folder)
+    {
+        foreach (string name in new string[] { "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432" })
+        {
+            string parent = Env(name);
+            if (parent == null) continue;
+            if (folder.StartsWith(parent.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
     }
 
     static string BuildAppUserModelId(string[] components)
@@ -1168,12 +1186,17 @@ static class RooLauncher
                 store.SetValue(ref key, ref value);
                 store.Commit();
                 file.Save(lnk, true);
+                // Explorer keeps the old id of a pin until it is told.
+                SHChangeNotify(0x2000 /* SHCNE_UPDATEITEM */, 0x3005 /* SHCNF_PATHW | SHCNF_FLUSHNOWAIT */, lnk, IntPtr.Zero);
                 Log("set the taskbar id on " + lnk);
             }
             finally { Marshal.FreeCoTaskMem(value.p); }
         }
         finally { Marshal.ReleaseComObject(link); }
     }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    static extern void SHChangeNotify(int eventId, uint flags, string path, IntPtr unused);
 
     [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
     class CShellLink { }
