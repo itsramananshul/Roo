@@ -389,6 +389,28 @@ describe('emulate tool', () => {
     expect(locale.isError).toBeFalsy()
   })
 
+  it('drops the device user agent when only the device is reset', async () => {
+    const { browser, calls } = fakeBrowser()
+    await executeTool(
+      emulate,
+      { page: 1, device: 'iphone-15' },
+      { session: browser },
+    )
+    calls.length = 0
+    const reset = await executeTool(
+      emulate,
+      { page: 1, action: 'reset', only: ['device'] },
+      { session: browser },
+    )
+    expect(reset.isError).toBeFalsy()
+    expect(reset.structuredContent).toMatchObject({ overrides: {} })
+    expect(names(calls)).toContain('Emulation.clearDeviceMetricsOverride')
+    expect(calls).toContainEqual([
+      'Emulation.setUserAgentOverride',
+      { userAgent: '' },
+    ])
+  })
+
   it('gives a tab back clean after a set that failed halfway', async () => {
     const { browser, calls } = fakeBrowser({ localeFails: true })
     const caller = { id: 'conversation:x', label: 'x', grantedTabIds: [101] }
