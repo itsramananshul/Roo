@@ -177,7 +177,15 @@ export async function sandboxList(
       const shown = resolvePath ? full : relative(root, full)
       if (entry.isDirectory()) {
         lines.push(`${shown}/`)
-        if (recursive) await visit(full).catch(() => {})
+        if (recursive) {
+          const at = lines.length - 1
+          try {
+            await visit(full)
+          } catch (error) {
+            lines[at] =
+              `${shown}/ (could not read: ${error instanceof Error ? error.message : String(error)})`
+          }
+        }
       } else if (entry.isSymbolicLink()) {
         lines.push(`${shown} -> (symlink)`)
       } else {
@@ -189,7 +197,7 @@ export async function sandboxList(
       }
     }
   }
-  await visit(resolved).catch(() => {})
+  await visit(resolved)
   if (lines.length === 0) return '(empty)'
   return truncated
     ? `${lines.join('\n')}\n[listing stopped at ${MAX_LIST_ENTRIES} entries]`

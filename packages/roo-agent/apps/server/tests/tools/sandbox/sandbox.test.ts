@@ -1,11 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import {
+  chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -74,6 +77,54 @@ describe('sandbox workspace', () => {
     const listing = await runSandboxList(conversationId, { recursive: true })
     expect(listing.text).toContain('data/')
     expect(listing.text).toContain('data/a.txt (7 bytes)')
+  })
+
+  it('reports a missing, unreadable or non-folder path instead of empty', async () => {
+    const id = `conv-${randomUUID()}`
+    const root = await ensureSandboxWorkspace(id)
+    const missing = await runSandboxList(
+      id,
+      { path: join(root, 'missing-dir') },
+      { fullAccess: true },
+    )
+    expect(missing.isError).toBe(true)
+    expect(missing.text).not.toContain('(empty)')
+
+    const file = join(root, 'note.txt')
+    writeFileSync(file, 'x')
+    const notFolder = await runSandboxList(
+      id,
+      { path: file },
+      { fullAccess: true },
+    )
+    expect(notFolder.isError).toBe(true)
+    expect(notFolder.text).not.toContain('(empty)')
+
+    if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+      const locked = join(root, 'locked')
+      mkdirSync(locked)
+      writeFileSync(join(locked, 'inside.txt'), 'x')
+      chmodSync(locked, 0o000)
+      try {
+        const lockedResult = await runSandboxList(
+          id,
+          { path: locked },
+          { fullAccess: true },
+        )
+        expect(lockedResult.isError).toBe(true)
+        expect(lockedResult.text).not.toContain('(empty)')
+        const recursive = await runSandboxList(
+          id,
+          { recursive: true },
+          { fullAccess: true },
+        )
+        expect(recursive.isError).toBeFalsy()
+        expect(recursive.text).toContain('locked/ (could not read:')
+        expect(recursive.text).not.toContain('inside.txt')
+      } finally {
+        chmodSync(locked, 0o700)
+      }
+    }
   })
 
   it('names a folder that is read as a file', async () => {
