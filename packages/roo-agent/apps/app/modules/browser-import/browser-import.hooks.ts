@@ -12,12 +12,41 @@ import {
   readImportHistory,
 } from './browser-import.api'
 import {
+  type BookmarkFolderStore,
   chromeBookmarksApi,
   chromeHistoryApi,
   type WriteCounts,
   writeBookmarks,
   writeHistory,
 } from './browser-import.writers'
+
+const FOLDER_IDS_KEY = 'roo.browserImportFolders'
+let folderWrite = Promise.resolve()
+
+/** Keeps each source's bookmarks folder id across profile name changes. */
+const importFolderStore: BookmarkFolderStore = {
+  async get(sourceId) {
+    try {
+      const stored = await chrome.storage.local.get(FOLDER_IDS_KEY)
+      const ids = stored[FOLDER_IDS_KEY] as Record<string, string> | undefined
+      return ids?.[sourceId]
+    } catch {
+      return undefined
+    }
+  },
+  async set(sourceId, folderId) {
+    folderWrite = folderWrite
+      .then(async () => {
+        const stored = await chrome.storage.local.get(FOLDER_IDS_KEY)
+        const ids = (stored[FOLDER_IDS_KEY] as Record<string, string>) ?? {}
+        await chrome.storage.local.set({
+          [FOLDER_IDS_KEY]: { ...ids, [sourceId]: folderId },
+        })
+      })
+      .catch(() => {})
+    await folderWrite
+  },
+}
 
 /** Query keys for /browser-import; invalidate through these, never literals. */
 export const BROWSER_IMPORT_QUERY_KEYS = {
@@ -72,6 +101,7 @@ export function useSourceImport(source: ImportSource) {
               source.importFolderTitle,
               bookmarks,
               (done) => setProgress({ type, done }),
+              { sourceId: source.id, store: importFolderStore },
             )
             record({ type, status: 'done', counts })
           } else if (type === 'history') {
