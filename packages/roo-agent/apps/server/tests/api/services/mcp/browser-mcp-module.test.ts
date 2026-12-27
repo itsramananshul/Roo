@@ -26,6 +26,8 @@ import {
 import { conversationOwnerId } from '../../../../src/api/services/mcp/tab-caller'
 import { askUserBroker } from '../../../../src/lib/ask-user/ask-user-broker'
 import { getToolOutputDir } from '../../../../src/lib/data-dir'
+import { closeDb, initializeDb } from '../../../../src/lib/db'
+import { dbMemoryStore } from '../../../../src/lib/memory/memory-store'
 import { createReadTool } from '../../../../src/tools/filesystem/read'
 
 type RegisteredTool = {
@@ -209,6 +211,43 @@ describe('BrowserMcpModule', () => {
 
     expect(Object.keys(server._registeredTools)).not.toContain('navigate')
     expect(Object.keys(server._registeredTools)).toContain('tabs')
+  })
+
+  it('lets a lease change whether site_notes may read memory', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'browser-mcp-memory-'))
+    initializeDb({ dbPath: join(dir, 'roo.sqlite') })
+    try {
+      await dbMemoryStore.addNote({
+        text: 'Open pull requests as drafts',
+        kind: 'site_rule',
+        scope: 'example.com',
+      })
+      const conversationId = crypto.randomUUID()
+      const { browserMcp: runtime, runs } = moduleFixture()
+      const lease = runtime.createLease({
+        conversationId,
+        readOnly: false,
+        outputFileAccess: createBrowserOutputFileAccess(),
+        browserContext: {
+          activeTab: { id: 1, url: 'https://example.com/org' },
+        },
+      })
+      runs.start(conversationId, 'run-memory')
+      const server = inspect(
+        runtime.createMcpServer({ leaseToken: lease.token }),
+      )
+
+      lease.updateTurn?.({ memoryAllowed: false })
+      const off = await server._registeredTools.site_notes.handler({})
+      expect(JSON.stringify(off)).not.toContain('Open pull requests as drafts')
+
+      lease.updateTurn?.({ memoryAllowed: true })
+      const on = await server._registeredTools.site_notes.handler({})
+      expect(JSON.stringify(on)).toContain('Open pull requests as drafts')
+    } finally {
+      closeDb()
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('does not bind user tabs from tabs list or active', async () => {

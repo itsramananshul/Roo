@@ -281,7 +281,10 @@ export class BrowserMcpModule {
           getAccessMode: () =>
             lease?.source === 'acp' ? lease.accessMode : undefined,
           getUserRequest: () => lease?.userRequest,
-          memoryAllowed: lease?.memoryAllowed !== false,
+          // Read lazily: the lease can change its memory permission mid-session.
+          get memoryAllowed() {
+            return lease?.memoryAllowed !== false
+          },
         },
         readOnly,
       ),
