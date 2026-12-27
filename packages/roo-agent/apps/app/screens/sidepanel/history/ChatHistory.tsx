@@ -1,4 +1,5 @@
 import { type FC, useMemo } from 'react'
+import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
 import { useChatSessionContext } from '@/modules/chat/chat-session-context'
 import { useRunningConversations } from '@/modules/chat/conversation-runs.hooks'
@@ -30,7 +31,9 @@ export const ChatHistory: FC = () => {
     conversationId: activeConversationId,
     openConversation,
     leaveDeletedConversation,
+    resetConversation,
   } = useChatSessionContext()
+  const navigate = useNavigate()
 
   const deleteConversation = useDeleteServerConversation({
     onDeleted: leaveDeletedConversation,
@@ -61,6 +64,10 @@ export const ChatHistory: FC = () => {
         activeConversationId={activeConversationId}
         onDelete={(id) => deleteConversation.mutate(id)}
         onOpen={(id) => openConversation(id)}
+        onStartNew={() => {
+          resetConversation()
+          navigate('/')
+        }}
         // While loading, or when the server can't be reached, the list is
         // empty too: saying there are no conversations then is wrong.
         emptyMessage={
