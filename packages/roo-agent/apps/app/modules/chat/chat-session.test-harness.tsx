@@ -168,6 +168,17 @@ mock.module('@/lib/personalization/personalizationStorage', () => ({
 mock.module('@/lib/messaging/runtime/read-page-context', () => ({
   readPageContexts: async () => new Map(),
 }))
+/** The chats the home page said it no longer shows. */
+export const leftHomeChats: string[] = []
+mock.module('@/lib/messaging/runtime/runtimeMessages', () => ({
+  RuntimeMessageType: { leaveHomeChat: 'runtime.leaveHomeChat' },
+  sendRuntimeMessage: async (
+    _type: string,
+    data: { conversationId: string },
+  ) => {
+    leftHomeChats.push(data.conversationId)
+  },
+}))
 mock.module('@/lib/log-error', () => ({ logError: () => {} }))
 
 export interface SentTurn {
@@ -227,6 +238,7 @@ export const server = {
 /** Back to a fresh profile and an empty server, before each test. */
 export async function resetServer() {
   server.turns.length = 0
+  leftHomeChats.length = 0
   server.requests.length = 0
   server.steered.length = 0
   server.steerStatus = 200

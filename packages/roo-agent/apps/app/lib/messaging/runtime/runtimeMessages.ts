@@ -7,6 +7,7 @@ export const RuntimeMessageType = {
   stopAgent: 'runtime.stopAgent',
   getPageContext: 'runtime.getPageContext',
   getWorkingConversation: 'runtime.getWorkingConversation',
+  leaveHomeChat: 'runtime.leaveHomeChat',
 } as const
 
 /** What is marked on the sending page now, or null when nothing is. */
@@ -24,11 +25,17 @@ export interface RuntimeStopAgentData {
   conversationId: string
 }
 
+/** The chat the sending home page no longer shows. */
+export interface RuntimeLeaveHomeChatData {
+  conversationId: string
+}
+
 type RuntimeMessagesProtocol = {
   [RuntimeMessageType.selectedText](data: RuntimeSelectedTextData): void
   [RuntimeMessageType.stopAgent](data: RuntimeStopAgentData): void
   [RuntimeMessageType.getPageContext](): PageSnapshot
   [RuntimeMessageType.getWorkingConversation](): RuntimeWorkingConversationResponse
+  [RuntimeMessageType.leaveHomeChat](data: RuntimeLeaveHomeChatData): void
 }
 
 const { sendMessage, onMessage } =

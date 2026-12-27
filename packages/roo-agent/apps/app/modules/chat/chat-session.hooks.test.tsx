@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { beforeEach, describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessage } from 'ai'
 import { createElement } from 'react'
@@ -15,6 +15,7 @@ import {
   CLAUDE,
   connected,
   holdReply,
+  leftHomeChats,
   mountSession,
   mountTree,
   OPENAI,
@@ -514,6 +515,61 @@ describe('a running chat shown in two tabs', () => {
     await second.run((s) => s.resetConversation())
     expect(discarded()).toBe(true)
     await second.unmount()
+  })
+})
+
+describe('a chat on the home page', () => {
+  const id = '00000000-0000-4000-8000-0000000000d1'
+  const address = `/home/chat?conversationId=${id}`
+  const panelAddress = globalThis.location
+  const showAddress = (path: string) => {
+    globalThis.location = new URL(
+      `chrome://newtab/#${path}`,
+    ) as unknown as Location
+  }
+
+  beforeEach(() => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'question',
+      'answer',
+    )
+    showAddress(address)
+  })
+  afterEach(() => {
+    globalThis.location = panelAddress
+  })
+
+  it('says it is left when a new conversation starts', async () => {
+    const page = await mountSession({ origin: 'newtab' }, address)
+    await page.settle()
+    expect(page.session().conversationId).toBe(id)
+    expect(leftHomeChats).toEqual([])
+    await page.run((s) => s.resetConversation())
+    expect(leftHomeChats).toEqual([id])
+    await page.unmount()
+  })
+
+  it('says it is left when the page shows something else, even while loading', async () => {
+    server.delay = (request) =>
+      request === `GET /conversations/${id}` ? 5_000 : 0
+    const page = await mountSession({ origin: 'newtab' }, address)
+    showAddress('/home')
+    await page.unmount()
+    expect(leftHomeChats).toContain(id)
+  })
+
+  it('says nothing while the address still names it, nor in the side panel', async () => {
+    const page = await mountSession({ origin: 'newtab' }, address)
+    await page.settle()
+    await page.unmount()
+    expect(leftHomeChats).toEqual([])
+
+    const panel = await mountSession(undefined, `/?conversationId=${id}`)
+    await panel.settle()
+    await panel.run((s) => s.resetConversation())
+    await panel.unmount()
+    expect(leftHomeChats).toEqual([])
   })
 })
 

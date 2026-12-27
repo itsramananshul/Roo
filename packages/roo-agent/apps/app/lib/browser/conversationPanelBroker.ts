@@ -122,6 +122,11 @@ export class ConversationPanelBroker {
   private readonly closedTabs = new Set<number>()
   /** Tabs whose panel just closed, with the closes not judged yet. */
   private readonly closingPanels = new Map<number, number>()
+  /**
+   * The chats each home page has left. The tab's address and routing may still
+   * name one for a moment and must not bring it back.
+   */
+  private readonly leftHomeChats = new Map<number, Set<string>>()
   private readonly failedOpens = new Map<
     string,
     { conversationId: string; url: string }
@@ -164,6 +169,7 @@ export class ConversationPanelBroker {
   ): Promise<void> {
     this.lastTabRemoval = { at: Date.now(), windowId }
     this.closedTabs.add(tabId)
+    this.leftHomeChats.delete(tabId)
     this.failedOpens.delete(String(tabId))
     const cleaned = this.enqueue(async () => {
       // A tab-close event can wake a cold worker before the SSE connection.
@@ -380,13 +386,17 @@ export class ConversationPanelBroker {
       const key = String(tabId)
       this.failedOpens.delete(key)
       if (isHomeChatUrl(url)) {
+        const named = conversationIdFromHomeUrl(url)
+        // The user opened the chat again that this page had left.
+        if (named) this.leftHomeChats.get(tabId)?.delete(named)
         const conversationId =
-          conversationIdFromHomeUrl(url) ??
+          named ??
           this.localState.homeChats[key] ??
           this.views[key]?.conversationId
         if (
           conversationId &&
-          this.localState.homeChats[key] !== conversationId
+          this.localState.homeChats[key] !== conversationId &&
+          !this.hasLeftHomeChat(tabId, conversationId)
         ) {
           this.localState.homeChats[key] = conversationId
           await this.deps.writeLocalState?.(this.localState)
@@ -415,6 +425,26 @@ export class ConversationPanelBroker {
             },
       })
     })
+  }
+
+  /**
+   * The home page in this tab no longer shows this chat. Only the page knows:
+   * the server drops a tab's routing by itself while the chat is still shown.
+   */
+  leaveHomeChat(tabId: number, conversationId: string): Promise<void> {
+    return this.enqueue(async () => {
+      await this.ensureLoaded()
+      const left = this.leftHomeChats.get(tabId) ?? new Set()
+      this.leftHomeChats.set(tabId, left.add(conversationId))
+      const key = String(tabId)
+      if (this.localState.homeChats[key] !== conversationId) return
+      delete this.localState.homeChats[key]
+      await this.deps.writeLocalState?.(this.localState)
+    })
+  }
+
+  private hasLeftHomeChat(tabId: number, conversationId: string): boolean {
+    return this.leftHomeChats.get(tabId)?.has(conversationId) ?? false
   }
 
   /** The panel opened natively: remember it, and clear the close of its chats. */
@@ -615,11 +645,11 @@ export class ConversationPanelBroker {
     if (tab.id === undefined) return undefined
     const key = String(tab.id)
     if (this.isShowingHomeChat(tab)) {
-      return (
+      const shown =
         conversationIdFromHomeUrl(tab.url) ??
         this.localState.homeChats[key] ??
         this.views[key]?.conversationId
-      )
+      return shown && this.hasLeftHomeChat(tab.id, shown) ? undefined : shown
     }
     if (await this.isTabPanelOpen(tab.id)) {
       return (
@@ -695,6 +725,7 @@ export class ConversationPanelBroker {
         const conversationId =
           conversationIdFromHomeUrl(tab.url) ?? view.conversationId
         if (this.localState.homeChats[key] === conversationId) continue
+        if (this.hasLeftHomeChat(Number(key), conversationId)) continue
         this.localState.homeChats[key] = conversationId
         changed = true
       }
