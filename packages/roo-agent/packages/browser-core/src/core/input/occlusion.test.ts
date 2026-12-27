@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
+import { parseHTML } from 'linkedom'
 import { findCoveringElement } from './occlusion'
 
 /** A session whose hit-test returns `hitId` and whose cover check says `cover`. */
@@ -128,6 +129,30 @@ async function coverOf(target: FakeNode, hit: FakeNode) {
   })
   return findCoveringElement(api, 7, { x: 1, y: 1 })
 }
+
+describe('a code editor whose drawn text lies over its hidden input', () => {
+  it('does not count the editor lines as covering its input', async () => {
+    const { document } = parseHTML(
+      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><div class="view-lines">Plan</div></div><textarea class="inputarea"></textarea></div></body>',
+    )
+    const target = document.querySelector('textarea')
+    const hit = document.querySelector('.view-lines')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toBeNull()
+  })
+
+  it('still sees a control inside the editor over its input', async () => {
+    const { document } = parseHTML(
+      '<body><div class="monaco-editor"><div class="monaco-scrollable-element"><button class="action">Run</button></div><textarea class="inputarea"></textarea></div></body>',
+    )
+    const target = document.querySelector('textarea')
+    const hit = document.querySelector('button')
+    expect(
+      await coverOf(target as unknown as FakeNode, hit as unknown as FakeNode),
+    ).toContain('<button')
+  })
+})
 
 describe('a label placed in the slot of a web component', () => {
   for (const mode of ['open', 'closed'] as const) {

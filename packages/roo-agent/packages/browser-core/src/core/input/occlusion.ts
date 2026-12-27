@@ -38,6 +38,29 @@ const COVER_FN = `function (hit) {
   if (!hit || hit.nodeType !== 1) return null;
   if (contains(this, hit) || contains(hit, this)) return null;
   if (this.labels && Array.from(this.labels).some((label) => contains(label, hit))) return null;
+  const isField = (el) => {
+    const tag = el.localName;
+    const type = String(el.type || '').toLowerCase();
+    const role = String((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+    if (el.isContentEditable || tag === 'textarea') return true;
+    if (tag === 'input' && !/^(button|submit|reset|checkbox|radio|file|image|hidden|range|color)$/.test(type)) return true;
+    if (role === 'textbox' || role === 'searchbox') return true;
+    const cls = typeof el.className === 'string' ? el.className : '';
+    return /(^|\\s)(inputarea|native-edit-context|ace_text-input)(\\s|$)/.test(cls);
+  };
+  const interactive = (el) => {
+    for (let n = el; n && n.nodeType === 1; n = parent(n)) {
+      const tag = n.localName;
+      const role = String((n.getAttribute && n.getAttribute('role')) || '').toLowerCase();
+      if (/^(button|a|select|option|textarea|input|summary|label)$/.test(tag)) return true;
+      if (/^(button|link|menuitem|option|checkbox|radio|switch|tab)$/.test(role)) return true;
+    }
+    return false;
+  };
+  // An editor keeps a hidden input beside its drawn text (Monaco, CodeMirror,
+  // Ace): clicking those lines focuses the input, so they do not cover it.
+  const widget = isField(this) && this.closest ? this.closest('.monaco-editor,.cm-editor,.CodeMirror,.ace_editor,[role="textbox"]') : null;
+  if (widget && contains(widget, hit) && !interactive(hit)) return null;
   const doc = this.ownerDocument;
   let top = hit;
   for (let n = parent(hit); n && n.nodeType === 1 && n !== doc.body && n !== doc.documentElement && !contains(n, this); n = parent(n)) top = n;
