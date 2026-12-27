@@ -136,11 +136,11 @@ export function installFailedSince(
   const last = status?.install.lastResult
   if (last?.result !== 'failed') return false
   if (startedResult !== undefined) {
-    return !(
+    const same =
       startedResult?.result === 'failed' &&
       startedResult.at === last.at &&
       startedResult.reason === last.reason
-    )
+    if (!same) return true
   }
   return Date.parse(last.at) + 1000 > startedAt
 }

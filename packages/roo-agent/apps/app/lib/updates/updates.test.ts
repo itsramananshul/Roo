@@ -96,4 +96,14 @@ describe('installFailedSince', () => {
     }
     expect(installFailedSince(after(failed), started, ok)).toBe(true)
   })
+
+  it('notices a retried failure in the same whole second', () => {
+    const failed = {
+      result: 'failed' as const,
+      reason: 'no space',
+      at: '2026-12-26T10:00:00Z',
+    }
+    const retriedAt = Date.parse('2026-12-26T10:00:00.300Z')
+    expect(installFailedSince(after(failed), retriedAt, failed)).toBe(true)
+  })
 })
