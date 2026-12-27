@@ -248,6 +248,63 @@ describe('console tool', () => {
     expect(textOf(cleared)).toContain('Cleared 3')
   })
 
+  it('keeps the reason in thrown strings, promise rejections and plain objects', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    fake.emit('Runtime.exceptionThrown', 'monitor-1', {
+      timestamp: 1_700_000_001_000,
+      exceptionDetails: {
+        exceptionId: 1,
+        text: 'Uncaught',
+        lineNumber: 0,
+        columnNumber: 0,
+        exception: { type: 'string', value: 'coupon expired' },
+      },
+    })
+    fake.emit('Runtime.exceptionThrown', 'monitor-1', {
+      timestamp: 1_700_000_001_100,
+      exceptionDetails: {
+        exceptionId: 2,
+        text: 'Uncaught (in promise)',
+        lineNumber: 0,
+        columnNumber: 0,
+        exception: { type: 'string', value: 'no network' },
+      },
+    })
+    fake.emit('Runtime.exceptionThrown', 'monitor-1', {
+      timestamp: 1_700_000_001_200,
+      exceptionDetails: {
+        exceptionId: 3,
+        text: 'Uncaught',
+        lineNumber: 0,
+        columnNumber: 0,
+        exception: {
+          type: 'object',
+          subtype: 'object',
+          className: 'Object',
+          description: 'Object',
+          preview: {
+            type: 'object',
+            overflow: false,
+            properties: [
+              { name: 'code', type: 'number', value: '7' },
+              { name: 'message', type: 'string', value: 'declined' },
+            ],
+          },
+        },
+      },
+    })
+    const read = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    const text = textOf(read)
+    expect(text).toContain('[error exception] coupon expired')
+    expect(text).toContain('[error exception] no network')
+    expect(text).toContain('[error exception] {code: 7, message: declined}')
+  })
+
   it('bounds the ring buffer and counts drops', () => {
     const buffer = new RingBuffer<number>(3)
     for (let i = 0; i < 5; i++) buffer.push(i)
