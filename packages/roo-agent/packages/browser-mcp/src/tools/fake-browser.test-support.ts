@@ -447,6 +447,19 @@ export function createFakeBrowser(
       press: async (key: string) => {
         inputCalls.push({ method: 'press', args: [key] })
       },
+      type: async (text: string) => {
+        inputCalls.push({ method: 'type', args: [text] })
+      },
+      typeAt: async (x: number, y: number, text: string, clear = false) => {
+        inputCalls.push({ method: 'typeAt', args: [x, y, text, clear] })
+      },
+      fill: async (ref: string, value: string) => {
+        inputCalls.push({ method: 'fill', args: [ref, value] })
+        const target = refElement(pageOf(id), ref) as HTMLInputElement
+        target.value = value
+        fire(target, 'input', pageOf(id))
+        fire(target, 'change', pageOf(id))
+      },
       readFocusedField: async () => null,
     }),
   }

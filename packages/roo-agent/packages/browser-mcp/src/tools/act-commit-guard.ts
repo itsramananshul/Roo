@@ -361,7 +361,8 @@ interface ProbeResult {
  * to see, every "Delete this?" dialog and every small form in a list is alike.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
-export const COMMIT_PROBE_FN = `function(mode){
+export const COMMIT_PROBE_FN = `function(mode,typedValue){
+  var target=this;
   var MAX_FIELDS=200,MAX_VALUE=2000,MAX_DEPTH=10;
   function norm(s){return String(s==null?'':s).replace(/\\s+/g,' ').trim()}
   function attr(n,a){return (n&&n.getAttribute&&n.getAttribute(a))||''}
@@ -483,7 +484,7 @@ export const COMMIT_PROBE_FN = `function(mode){
         if(!f.checked)continue;
         v=attr(f,'value')||'on';
       }else if(t==='input'||t==='textarea'||t==='select'){
-        v=f.value;
+        v=f===target&&typedValue!=null?typedValue:f.value;
       }else{
         if(!editable(f))continue;
         var p=f.parentElement;
@@ -667,7 +668,7 @@ export const COMMIT_PROBE_FN = `function(mode){
 }`
 
 /** Deep focused element (through shadow roots and same-origin frames), probed in one evaluate. */
-const FOCUSED_PROBE_EXPR = (mode: string) => `(function(){
+const FOCUSED_PROBE_EXPR = (mode: string, typed?: string) => `(function(){
   var el=document.activeElement;
   for(;;){
     if(el&&el.shadowRoot&&el.shadowRoot.activeElement){el=el.shadowRoot.activeElement;continue}
@@ -677,7 +678,7 @@ const FOCUSED_PROBE_EXPR = (mode: string) => `(function(){
     break;
   }
   if(!el)return null;
-  return (${COMMIT_PROBE_FN}).call(el,${JSON.stringify(mode)});
+  return (${COMMIT_PROBE_FN}).call(el,${JSON.stringify(mode)}${typed === undefined ? '' : `,${JSON.stringify(typed)}`});
 })()`
 
 /** A held or very slow page must not stall the act; it then runs unguarded. */
@@ -702,6 +703,9 @@ export interface ProbeArgs {
   y?: number
   key?: string
   button?: string
+  text?: string
+  value?: string | null
+  fields?: Array<{ ref: string; value: string }>
 }
 
 /** Act kinds that can commit; every other kind is never probed. */
@@ -709,6 +713,9 @@ const PROBED_KINDS: ReadonlySet<string> = new Set([
   'click',
   'click_at',
   'press',
+  'type',
+  'type_at',
+  'fill',
 ])
 
 /**
@@ -745,40 +752,89 @@ export async function probeCommitTarget(
   }
 }
 
+function lineBreakText(args: ProbeArgs): string | undefined {
+  const typed =
+    args.kind === 'fill'
+      ? (args.fields?.find((field) => /[\r\n]/.test(field.value))?.value ??
+        args.value)
+      : args.kind === 'type' || args.kind === 'type_at'
+        ? (args.text ?? args.value)
+        : undefined
+  return typed && /[\r\n]/.test(typed) ? typed : undefined
+}
+
+async function focusedProbe(
+  session: BrowserSession,
+  page: number,
+  mode: 'press' | 'press-plain',
+  typed?: string,
+): Promise<ProbeResult | null> {
+  const { session: cdp } = await session.pages.getSession(page)
+  const evaluated = await cdp.Runtime.evaluate({
+    expression: FOCUSED_PROBE_EXPR(mode, typed),
+    returnByValue: true,
+  })
+  return asProbe(evaluated.result?.value)
+}
+
+async function fillProbe(
+  session: BrowserSession,
+  page: number,
+  args: ProbeArgs,
+  typed: string,
+): Promise<ProbeResult | null> {
+  const field = args.fields?.find((item) => /[\r\n]/.test(item.value))
+  const value = field?.value ?? typed
+  if (args.backendNodeId !== undefined) {
+    const { session: cdp } = await session.pages.getSession(page)
+    return probeNode(cdp, args.backendNodeId, 'press-plain', value)
+  }
+  const ref = field?.ref ?? args.ref
+  if (!ref) return null
+  const target = await session.observe(page).resolveRef(ref)
+  return probeNode(target.session, target.backendNodeId, 'press-plain', value)
+}
+
 async function runProbe(
   session: BrowserSession,
   page: number,
   args: ProbeArgs,
 ): Promise<ProbeResult | null> {
+  const typed = lineBreakText(args)
+  if (
+    (args.kind === 'type' || args.kind === 'type_at' || args.kind === 'fill') &&
+    typed === undefined
+  ) {
+    return null
+  }
   if (args.kind === 'press') {
     const submit = args.key ? submitKey(args.key) : undefined
     if (!submit) return null
-    const { session: cdp } = await session.pages.getSession(page)
-    const evaluated = await cdp.Runtime.evaluate({
-      expression: FOCUSED_PROBE_EXPR(
-        submit === 'plain' ? 'press-plain' : 'press',
-      ),
-      returnByValue: true,
-    })
-    return asProbe(evaluated.result?.value)
+    return focusedProbe(
+      session,
+      page,
+      submit === 'plain' ? 'press-plain' : 'press',
+    )
+  }
+  if (args.kind === 'type') {
+    return focusedProbe(session, page, 'press-plain', typed)
+  }
+  if (args.kind === 'type_at') {
+    if (args.x === undefined || args.y === undefined) return null
+    return probePoint(
+      session,
+      page,
+      { x: args.x, y: args.y },
+      'press-plain',
+      typed,
+    )
+  }
+  if (args.kind === 'fill') {
+    return typed === undefined ? null : fillProbe(session, page, args, typed)
   }
   if (args.kind === 'click_at') {
     if (args.x === undefined || args.y === undefined) return null
-    let { session: cdp } = await session.pages.getSession(page)
-    let point = { x: args.x, y: args.y }
-    for (let depth = 0; depth < 8; depth++) {
-      const hit = await cdp.DOM.getNodeForLocation({
-        ...(await documentPoint(cdp, point)),
-        includeUserAgentShadowDOM: false,
-        ignorePointerEventsNone: false,
-      })
-      if (!hit.backendNodeId) return null
-      const inner = await frameAt(session, page, cdp, hit.backendNodeId, point)
-      if (!inner) return probeNode(cdp, hit.backendNodeId)
-      cdp = inner.session
-      point = inner.point
-    }
-    return null
+    return probePoint(session, page, { x: args.x, y: args.y }, 'click')
   }
   if (args.backendNodeId !== undefined) {
     const { session: cdp } = await session.pages.getSession(page)
@@ -787,6 +843,30 @@ async function runProbe(
   if (!args.ref) return null
   const target = await session.observe(page).resolveRef(args.ref)
   return probeNode(target.session, target.backendNodeId)
+}
+
+async function probePoint(
+  session: BrowserSession,
+  page: number,
+  pointAt: { x: number; y: number },
+  mode: 'click' | 'press-plain',
+  typed?: string,
+): Promise<ProbeResult | null> {
+  let { session: cdp } = await session.pages.getSession(page)
+  let point = pointAt
+  for (let depth = 0; depth < 8; depth++) {
+    const hit = await cdp.DOM.getNodeForLocation({
+      ...(await documentPoint(cdp, point)),
+      includeUserAgentShadowDOM: false,
+      ignorePointerEventsNone: false,
+    })
+    if (!hit.backendNodeId) return null
+    const inner = await frameAt(session, page, cdp, hit.backendNodeId, point)
+    if (!inner) return probeNode(cdp, hit.backendNodeId, mode, typed)
+    cdp = inner.session
+    point = inner.point
+  }
+  return null
 }
 
 /**
@@ -830,6 +910,8 @@ async function frameAt(
 async function probeNode(
   cdp: ProtocolApi,
   backendNodeId: number,
+  mode: 'click' | 'press-plain' = 'click',
+  typed?: string,
 ): Promise<ProbeResult | null> {
   const resolved = await cdp.DOM.resolveNode({ backendNodeId })
   const objectId = resolved.object?.objectId
@@ -838,7 +920,10 @@ async function probeNode(
     const called = await cdp.Runtime.callFunctionOn({
       functionDeclaration: COMMIT_PROBE_FN,
       objectId,
-      arguments: [{ value: 'click' }],
+      arguments:
+        typed === undefined
+          ? [{ value: mode }]
+          : [{ value: mode }, { value: typed }],
       returnByValue: true,
     })
     return asProbe(called.result?.value)
