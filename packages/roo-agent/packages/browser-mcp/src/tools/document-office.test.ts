@@ -149,6 +149,16 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('reads a table whose divider has one dash per column', () => {
+    expect(parseMarkdownBlocks('| A | B |\n|-|-|\n| 1 | 2 |')).toEqual([
+      {
+        type: 'table',
+        header: ['A', 'B'],
+        rows: [['1', '2']],
+      },
+    ])
+  })
+
   it('keeps bullets nested in a numbered list, and the numbering going', () => {
     expect(
       parseMarkdownBlocks('1. one\n    - detail\n\n2. two\n   goes on'),

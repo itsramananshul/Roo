@@ -46,7 +46,7 @@ const NUMBERED = /^(\s*)(\d+)[.)]\s+(.*)$/
 const INDENTED = /^(?: ?\t|\s{2})/
 const FENCE = /^\s*(`{3,}|~{3,})(.*)$/
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/
-const TABLE_DIVIDER = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/
+const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
 
 /**
  * An item's nesting level, from the indents of the items it sits under: how
