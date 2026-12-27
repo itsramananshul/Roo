@@ -6,6 +6,7 @@
 
 import { afterEach, expect, it, mock } from 'bun:test'
 import { parseHTML } from 'linkedom'
+import type { ReactNode } from 'react'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, {
@@ -37,13 +38,13 @@ mock.module('@/components/ui/dialog', () => ({
   DialogTitle: Wrap,
 }))
 mock.module('@/components/ai-elements/message', () => ({
-  MessageActions: ({ children }: { children?: unknown }) => children,
+  MessageActions: ({ children }: { children?: ReactNode }) => children,
   MessageAction: ({
     children,
     label,
     onClick,
   }: {
-    children?: unknown
+    children?: ReactNode
     label?: string
     onClick?: () => void
   }) => createElement('button', { type: 'button', onClick }, label, children),
