@@ -233,13 +233,37 @@ describe('sandbox exposure', () => {
   })
 
   it('passes commands a minimal environment without server secrets', () => {
-    const env = sandboxEnv({
-      PATH: '/usr/bin',
-      HOME: '/Users/x',
-      OPENAI_API_KEY: 'sk-test',
-      ROO_DIR: '/secret',
-    })
+    const env = sandboxEnv(
+      {
+        PATH: '/usr/bin',
+        HOME: '/Users/x',
+        OPENAI_API_KEY: 'sk-test',
+        ROO_DIR: '/secret',
+      },
+      'win32',
+    )
     expect(env).toEqual({ PATH: '/usr/bin', HOME: '/Users/x' })
+  })
+
+  it('gives macOS commands a UTF-8 locale when the server has none', () => {
+    for (const source of [
+      { PATH: '/usr/bin', HOME: '/Users/x' },
+      { PATH: '/usr/bin', HOME: '/Users/x', LANG: '' },
+    ]) {
+      expect(sandboxEnv(source, 'darwin')).toMatchObject({
+        PATH: '/usr/bin',
+        HOME: '/Users/x',
+        LANG: 'en_US.UTF-8',
+      })
+    }
+    for (const key of ['LANG', 'LC_ALL', 'LC_CTYPE']) {
+      const env = sandboxEnv(
+        { PATH: '/usr/bin', HOME: '/Users/x', [key]: 'fr_FR.UTF-8' },
+        'darwin',
+      )
+      expect(env[key]).toBe('fr_FR.UTF-8')
+      if (key !== 'LANG') expect(env.LANG).toBeUndefined()
+    }
   })
 
   it('keeps only read/list in read-only /mcp catalogues and never serves exec', () => {
