@@ -197,6 +197,15 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         }
       }
       fillPending()
+      // A span to the right of this row's last cell still occupies its column
+      // here; leave gaps empty instead of carrying it to the next row.
+      for (let index = column + 1; index < pending.length; index++) {
+        const span = pending[index]
+        if (span && span.left > 0) {
+          row[index] = span.value
+          span.left -= 1
+        }
+      }
       for (let index = 0; index < row.length; index++) {
         if (row[index] === undefined) row[index] = empty
       }

@@ -201,6 +201,24 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('keeps a merged cell in its column after a row with fewer cells', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <tr><th>Name</th><th>City</th><th>Team</th></tr>
+        <tr><td>Ada</td><td>London</td><td rowspan="2">Red</td></tr>
+        <tr><td>Bob</td></tr>
+        <tr><td>Cy</td><td>Oslo</td><td>Blue</td></tr>
+      </table></body></html>`,
+    ).datasets[0]
+    expect(result.header).toEqual(['Name', 'City', 'Team'])
+    expect(result.rows).toEqual([
+      ['Ada', 'London', 'Red'],
+      ['Bob', '', 'Red'],
+      ['Cy', 'Oslo', 'Blue'],
+    ])
+  })
+
   describe('ARIA grids that place their rows by position', () => {
     const gridOf = (inner: string) =>
       runExtract(
