@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Cause } from '@roo/browser-core/core/tab-journal'
 import { leftDownloadsTiming } from './capture-notes'
@@ -55,11 +55,16 @@ function setup(onClick: () => void = () => {}) {
   const handlers = new Map<string, Handler>()
   const causes = new Map<string, Cause>()
   let folder = hisFolder
+  let behavior = 'default'
   const session = {
     protocol: {
       Browser: {
         on: (event: string, handler: Handler) => handlers.set(event, handler),
-        setDownloadBehavior: async (params: { downloadPath?: string }) => {
+        setDownloadBehavior: async (params: {
+          behavior?: string
+          downloadPath?: string
+        }) => {
+          behavior = params.behavior ?? 'default'
           folder = params.downloadPath ?? hisFolder
         },
       },
@@ -79,18 +84,28 @@ function setup(onClick: () => void = () => {}) {
   if (!tracker) throw new Error('no tracker')
   tracker.folderOfUser = async () => hisFolder
   /** Begins a download; the result finishes it. */
-  const begin = (name: string, cause: Cause) => {
-    causes.set(name, cause)
+  const begin = (name: string, cause: Cause, guid = name) => {
+    causes.set(guid, cause)
     handlers.get('downloadWillBegin')?.({
-      guid: name,
+      guid,
       url: `https://files.example/${name}`,
       suggestedFilename: name,
     })
-    const filePath = join(folder, name)
+    const savedName = behavior === 'allowAndName' ? guid : name
+    const filePath = join(folder, savedName)
     return () => {
+      if (behavior === 'allow' && Buffer.byteLength(name) > 240) {
+        handlers.get('downloadProgress')?.({
+          guid,
+          state: 'canceled',
+          receivedBytes: 0,
+          totalBytes: 1,
+        })
+        return
+      }
       writeFileSync(filePath, name)
       handlers.get('downloadProgress')?.({
-        guid: name,
+        guid,
         state: 'completed',
         receivedBytes: 1,
         totalBytes: 1,
@@ -191,6 +206,25 @@ describe('while `download` waits for its file', () => {
     expect(readFileSync(join(hisFolder, 'his.pdf'), 'utf8')).toBe('his')
     expect(notes()).toEqual([])
     void finish
+  })
+})
+
+describe('a suggested name too long for the filesystem', () => {
+  it('saves the download under a shortened name', async () => {
+    const longName = `${'a'.repeat(249)}.pdf`
+    const t = setup(() => {
+      t.begin(longName, BY_AGENT, 'guid-long')()
+    })
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session: t.session, caller },
+    )
+    expect(result.isError).toBeFalsy()
+    const path = pathOf(result)
+    expect(Buffer.byteLength(basename(path))).toBeLessThanOrEqual(200)
+    expect(basename(path)).toEndWith('.pdf')
+    expect(readFileSync(path, 'utf8')).toBe(longName)
   })
 })
 

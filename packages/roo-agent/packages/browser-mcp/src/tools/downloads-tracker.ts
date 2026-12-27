@@ -22,6 +22,7 @@ import {
   isSameFile,
   moveDownload,
   moveFile,
+  safeDownloadName,
   setFileAside,
 } from './downloaded-file'
 import { isWebPage } from './framed-addresses'
@@ -331,18 +332,28 @@ export class DownloadTracker {
     inCapture: boolean,
   ): Promise<string> {
     const mine = (await record.captured) ?? false
+    // allowAndName saves the file under its guid; give it back its own name.
+    const savedAsGuid = basename(filePath) === record.guid
+    const name = savedAsGuid
+      ? safeDownloadName(record.suggestedFilename)
+      : basename(filePath)
     if (mine === inCapture) {
       this.forgetCapture(record)
-      return filePath
+      if (!savedAsGuid || name === basename(filePath)) return filePath
+      try {
+        const folder = dirname(resolvePath(filePath))
+        const path = await moveFile(filePath, join(folder, name))
+        record.file = identityOf(path)
+        return path
+      } catch {
+        return filePath
+      }
     }
     try {
       const path =
         mine && record.captureFolder
-          ? await moveFile(
-              filePath,
-              join(record.captureFolder, basename(filePath)),
-            )
-          : await moveDownload(filePath, await this.userFolder())
+          ? await moveFile(filePath, join(record.captureFolder, name))
+          : await moveDownload(filePath, await this.userFolder(), name)
       record.file = identityOf(path)
       this.forgetCapture(record)
       return path
@@ -366,7 +377,7 @@ export class DownloadTracker {
   /** Saves into `downloadPath` until restoreDefault(); used by `download`. */
   async captureInto(downloadPath: string): Promise<void> {
     await this.browser.setDownloadBehavior({
-      behavior: 'allow',
+      behavior: 'allowAndName',
       downloadPath,
       eventsEnabled: true,
     })

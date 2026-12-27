@@ -235,7 +235,9 @@ export function createMultiAgentBrowser(): MultiAgentBrowser {
     // finishes later still.
     setTimeout(() => {
       const folder =
-        behavior.behavior === 'allow' && behavior.downloadPath
+        (behavior.behavior === 'allow' ||
+          behavior.behavior === 'allowAndName') &&
+        behavior.downloadPath
           ? behavior.downloadPath
           : (userFolder ?? '/Users/user/Downloads')
       const filePath = join(folder, filename)
