@@ -664,8 +664,8 @@ function toSummary(row: SummaryFields): ConversationSummary {
     modelId: target.modelId ?? undefined,
     pinnedAt:
       target.providerId || target.modelId
-        ? row.pinnedAt != null
-          ? Math.abs(row.pinnedAt)
+        ? row.pinnedAt != null && row.pinnedAt < 0
+          ? -row.pinnedAt
           : undefined
         : undefined,
     accessMode: toAccessMode(row.accessMode),
