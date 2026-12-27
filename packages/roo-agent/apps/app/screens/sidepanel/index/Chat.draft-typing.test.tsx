@@ -123,7 +123,11 @@ const say = (text: string) =>
   talk.onTranscript(text, { hold: false, spokenIn: null })
 const sent = () => server.turns.map((turn) => turn.message)
 const comeBack = async () => {
-  await panel.settle(300)
+  // As in the browser: `act` would draw everything before the next event.
+  const page = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  page.IS_REACT_ACT_ENVIRONMENT = false
+  await Bun.sleep(300)
+  page.IS_REACT_ACT_ENVIRONMENT = true
   storageTiming.getMs = 0
   await panel.settle(100)
 }
