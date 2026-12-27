@@ -34,6 +34,7 @@ function hidden(el) {
 
 function outOfView(el) {
   if (!o.viewport) return false;
+  if (getComputedStyle(el).display === 'contents') return false;
   var r = el.getBoundingClientRect();
   return r.bottom <= 0 || r.top >= vh || r.right <= 0 || r.left >= vw;
 }
@@ -177,6 +178,7 @@ function walk(node, ctx) {
   )
     return '';
   if (hidden(el)) return '';
+  if (o.viewport && outOfView(el)) return '';
 
   var t;
   switch (T) {
