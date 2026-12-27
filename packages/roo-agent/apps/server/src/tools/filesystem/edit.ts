@@ -21,7 +21,7 @@ function countOccurrences(content: string, search: string): number {
     pos = content.indexOf(search, pos)
     if (pos === -1) break
     count++
-    pos += search.length
+    pos += 1
   }
   return count
 }
