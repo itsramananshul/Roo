@@ -479,6 +479,10 @@ export class OAuthTokenManager {
       response = result.res
       body = result.text
     } catch {
+      // The user may have signed in again or disconnected meanwhile. This
+      // failure is about the old sign-in, so it must not return it.
+      const current = this.store.getTokens(this.rooId, provider)
+      if (current?.accessToken !== tokens.accessToken) return current
       // No answer says nothing about the sign-in itself. Keep it, and keep
       // using the saved token while it has not expired yet.
       if (Date.now() < tokens.expiresAt) {
@@ -488,7 +492,7 @@ export class OAuthTokenManager {
             provider,
           },
         )
-        return tokens
+        return current
       }
       const providerName = providerConfig.name
       throw new Error(

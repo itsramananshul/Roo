@@ -301,6 +301,58 @@ describe('OAuth client setup', () => {
       expect(tokens).toBeNull()
       expect(manager.getStatus('qwen-code').authenticated).toBe(false)
     })
+
+    async function timeoutDuring(
+      change: (manager: ReturnType<typeof initializeOAuth>) => void,
+    ) {
+      const manager = initializeOAuth(initializeTestDb().db, 'roo-1')
+      manager.storeTokens('qwen-code', {
+        accessToken: 'access-token',
+        refreshToken: 'refresh-token',
+        expiresIn: 200,
+      })
+      let timeout: (() => void) | undefined
+      const fetchSpy = spyOn(globalThis, 'fetch').mockReturnValue(
+        new Promise<Response>(() => {}) as never,
+      )
+      const timerSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((
+        callback: () => void,
+      ) => {
+        timeout = callback
+        return 1
+      }) as never)
+      try {
+        const renewal = manager.refreshIfExpired('qwen-code')
+        await Promise.resolve()
+        if (!timeout) throw new Error('the renewal has no time limit')
+        change(manager)
+        timeout()
+        return { manager, tokens: await renewal }
+      } finally {
+        timerSpy.mockRestore()
+        fetchSpy.mockRestore()
+      }
+    }
+
+    it('keeps a newer sign-in when the renewal times out', async () => {
+      const { manager, tokens } = await timeoutDuring((manager) =>
+        manager.storeTokens('qwen-code', {
+          accessToken: 'fresh-access',
+          refreshToken: 'fresh-refresh',
+          expiresIn: 3600,
+        }),
+      )
+      expect(tokens?.accessToken).toBe('fresh-access')
+      expect(manager.getTokens('qwen-code')?.refreshToken).toBe('fresh-refresh')
+    })
+
+    it('stays disconnected when the renewal times out', async () => {
+      const { manager, tokens } = await timeoutDuring((manager) =>
+        manager.deleteTokens('qwen-code'),
+      )
+      expect(tokens).toBeNull()
+      expect(manager.getStatus('qwen-code').authenticated).toBe(false)
+    })
   })
 
   it('stops and clears the current process token manager', () => {
