@@ -437,6 +437,7 @@ describe('safety rules', () => {
     expect(userAskedFor('empty-trash', 'empty my trash')).toBe(true)
     expect(userAskedFor('empty-trash', 'delete the file')).toBe(false)
     expect(userAskedFor('erase', 'erase the USB stick')).toBe(true)
+    expect(userAskedFor('erase', 'Export the report in PDF format')).toBe(false)
     expect(userAskedFor('uninstall', 'remove Zoom from my Mac')).toBe(true)
   })
 

@@ -122,7 +122,7 @@ const CONSENT_WORDS: Record<DestructiveKind, RegExp> = {
   'empty-trash':
     /\bempty(ing)?\b[^.?!\n]*\b(trash|bin)\b|\b(trash|bin)\b[^.?!\n]*\bempty(ing)?\b/i,
   uninstall: /\b(uninstall(s|ing)?|remov(e|es|ing|al)|delet(e|es|ing|ion))\b/i,
-  erase: /\b(eras(e|es|ing)|wip(e|es|ing)|format)\b/i,
+  erase: /\b(eras(e|es|ing)|wip(e|es|ing))\b/i,
   delete:
     /\b(delet(e|es|ing|ion)|remov(e|es|ing|al)|trash(ing)?|bin|get rid of|throw (it |them )?away|eras(e|es|ing))\b/i,
 }
