@@ -1,5 +1,5 @@
 import { Check, Clock, CornerDownLeft, Loader2, Pencil, X } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { type FC, useEffect, useRef, useState } from 'react'
 import { useQueueStyle } from '@/lib/theme/queue-style-storage'
 import { cn } from '@/lib/utils'
 import type { SteerChipView } from '@/modules/chat/steer-display'
@@ -55,6 +55,19 @@ const SteerQueueRow: FC<{
   view: SteerQueueView
 }> = ({ steer, index, view }) => {
   const [editing, setEditing] = useState(false)
+  const editButtonRef = useRef<HTMLButtonElement>(null)
+  const wasEditing = useRef(false)
+
+  useEffect(() => {
+    if (editing) {
+      wasEditing.current = true
+      return
+    }
+    if (wasEditing.current) {
+      wasEditing.current = false
+      editButtonRef.current?.focus()
+    }
+  }, [editing])
 
   return (
     <li
@@ -98,6 +111,7 @@ const SteerQueueRow: FC<{
             Now
           </button>
           <button
+            ref={editButtonRef}
             type="button"
             onClick={() => setEditing(true)}
             title="Edit before Roo reads it"
