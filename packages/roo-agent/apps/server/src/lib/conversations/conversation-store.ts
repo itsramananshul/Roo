@@ -297,6 +297,15 @@ export class DbConversationStore implements ConversationStore {
           .where(eq(conversations.id, id))
           .get() ?? null
       if (!existing) return null
+      // The panel pins only models of agents. Picked while a provider chat is
+      // open, such a model (or "Agent default") says nothing about that chat.
+      if (
+        existing.targetType === 'browseros' &&
+        !target?.providerId &&
+        (target || !isUserPin(existing))
+      ) {
+        return toSummary(existing)
+      }
       const now = Date.now()
       const pinnedAt = -now
       const next: SummaryFields = {
@@ -554,11 +563,7 @@ export class DbConversationStore implements ConversationStore {
     // A pin chosen after the turn started (even Agent default) wins over the
     // turn's own stale target when it checkpoints again. Older rows carry a
     // positive time from ordinary saves, so only the negative marker counts.
-    const preservePin =
-      keepPin &&
-      existing?.pinnedAt != null &&
-      existing.pinnedAt < 0 &&
-      !legacyInputPin
+    const preservePin = keepPin && isUserPin(existing) && !legacyInputPin
     // A turn carries the target it ran on, but not necessarily a pin; keep
     // the stored pin only when the target did not change.
     const providerId = preservePin
@@ -582,7 +587,7 @@ export class DbConversationStore implements ConversationStore {
       agentId: input.agentId ?? null,
       providerId,
       modelId,
-      pinnedAt: preservePin ? (existing?.pinnedAt ?? null) : null,
+      pinnedAt: preservePin ? existing.pinnedAt : null,
       accessMode: input.accessMode ?? existing?.accessMode ?? null,
       // Lineage is set once at fork time; ordinary saves never change it, which
       // is also why it is absent from the conflict update below.
@@ -652,6 +657,17 @@ function cleanTarget(
   }
 }
 
+/**
+ * Whether the user pinned this target: such a pin has a negative time. A
+ * provider chat runs on a provider, so a pin without one is not its own.
+ */
+function isUserPin<
+  T extends Pick<SummaryFields, 'targetType' | 'providerId' | 'pinnedAt'>,
+>(row: T): row is T & { pinnedAt: number } {
+  if (row.targetType === 'browseros' && row.providerId === null) return false
+  return row.pinnedAt !== null && row.pinnedAt < 0
+}
+
 function toSummary(row: SummaryFields): ConversationSummary {
   const target = cleanTarget(row)
   return {
@@ -664,7 +680,7 @@ function toSummary(row: SummaryFields): ConversationSummary {
     modelId: target.modelId ?? undefined,
     pinnedAt:
       target.providerId || target.modelId
-        ? row.pinnedAt != null && row.pinnedAt < 0
+        ? isUserPin(row)
           ? -row.pinnedAt
           : undefined
         : undefined,

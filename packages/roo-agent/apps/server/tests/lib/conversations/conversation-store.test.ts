@@ -473,6 +473,33 @@ describe('DbConversationStore', () => {
     expect(detail?.pinnedAt).toBeUndefined()
   })
 
+  test('a model picked for an agent does not change a provider chat', async () => {
+    const store = createStore()
+    const turn = {
+      id: CONVERSATION_ID,
+      targetType: 'browseros' as const,
+      providerId: 'openai-1',
+      modelId: 'gpt-5.5',
+      messages: [userMessage('u1', 'hello')],
+    }
+    const own = { providerId: 'openai-1', modelId: 'gpt-5.5' }
+    await store.save(turn)
+    // The user looks at an agent, picks its model or its default, goes back.
+    for (const pick of [{ modelId: 'opus' }, null]) {
+      expect(await store.pin(CONVERSATION_ID, pick)).toMatchObject(own)
+      expect(await store.get(CONVERSATION_ID)).toMatchObject(own)
+      expect(await store.save(turn)).toMatchObject(own)
+    }
+
+    // A pick with a provider is one for this chat, and still wins.
+    const other = { providerId: 'openai-2', modelId: 'gpt-6' }
+    await store.pin(CONVERSATION_ID, other)
+    expect(await store.save(turn)).toMatchObject(other)
+    // Once cleared, the chat follows the turn again.
+    await store.pin(CONVERSATION_ID, null)
+    expect(await store.save(turn)).toMatchObject(own)
+  })
+
   test('a saved target from an older version is not mistaken for a pin', async () => {
     const store = createStore()
     const chat = {
