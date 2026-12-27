@@ -83,6 +83,9 @@ function browserSession(): BrowserSession {
           },
           DOM: {
             resolveNode: async () => ({ object: { objectId: 'field' } }),
+            describeNode: async () => ({
+              node: { backendNodeId: 1, attributes: ['type', 'file'] },
+            }),
           },
           Runtime: {
             callFunctionOn: async () => ({ result: { value: true } }),
