@@ -323,6 +323,37 @@ describe.skipIf(!isolated)('model-path Stop during a tool call', () => {
     expect(await f.service.endRun(f.conversationId)).toBe(false)
   })
 
+  it('does not replay a saved reply that is only line breaks', async () => {
+    const f = fixture({
+      script: () => textParts('answered'),
+      history: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'hello' }],
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [
+            { type: 'step-start' },
+            { type: 'text', text: '\n\n', state: 'streaming' },
+          ],
+        },
+      ],
+    })
+
+    const body = await f.send('again')
+
+    expect(body).not.toContain('"type":"error"')
+    expect(body).toContain('answered')
+    expect(f.prompts).toHaveLength(1)
+    const assistantMessages = (f.prompts[0] ?? []).filter(
+      (message) => message.role === 'assistant',
+    )
+    expect(assistantMessages).toEqual([])
+  })
+
   it('repairs a history already broken by an unanswered tool call', async () => {
     const brokenCallId = `call_${crypto.randomUUID()}`
     const f = fixture({

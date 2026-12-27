@@ -17,6 +17,7 @@ import { convertToModelMessages, type ModelMessage, type UIMessage } from 'ai'
 import {
   closeUnfinishedToolParts,
   dropEmptyTextParts,
+  filterValidMessages,
   hasMessageContent,
   INTERRUPTED_TOOL_ERROR_TEXT,
   isBlankReply,
@@ -283,6 +284,18 @@ describe('hasMessageContent', () => {
       id: '1',
       role: 'assistant',
       parts: [{ type: 'text', text: '   \n  ' }],
+    }
+    expect(hasMessageContent(msg)).toBe(false)
+  })
+
+  it('rejects a reply that is only blank text after a step marker', () => {
+    const msg: UIMessage = {
+      id: '1',
+      role: 'assistant',
+      parts: [
+        { type: 'step-start' },
+        { type: 'text', text: '\n\n', state: 'streaming' },
+      ],
     }
     expect(hasMessageContent(msg)).toBe(false)
   })
@@ -727,6 +740,49 @@ describe('dropEmptyTextParts', () => {
         if (part.type === 'text') expect(part.text).not.toBe('')
       }
     }
+  })
+
+  it('drops blank text beside what the reply said', () => {
+    const messages: UIMessage[] = [
+      makeAssistantMessage([
+        stepStart,
+        { type: 'text', text: 'partial' },
+        { type: 'text', text: '\n\n', state: 'streaming' },
+      ]),
+    ]
+    expect(dropEmptyTextParts(messages)[0]?.parts).toEqual([
+      stepStart,
+      { type: 'text', text: 'partial' },
+    ])
+  })
+
+  it('leaves no whitespace-only assistant text in the prompt', async () => {
+    const messages: UIMessage[] = [
+      makeUserMessage('hello'),
+      makeAssistantMessage([
+        stepStart,
+        { type: 'text', text: '\n\n', state: 'streaming' },
+      ]),
+      makeAssistantMessage([
+        stepStart,
+        { type: 'text', text: 'answer' },
+        { type: 'text', text: ' ' },
+      ]),
+      makeUserMessage('again'),
+    ]
+    const prompt = await convertToModelMessages(
+      dropEmptyTextParts(
+        sanitizeMessagesForToolset(filterValidMessages(messages), new Set()),
+      ),
+    )
+    const texts = prompt.flatMap((message) =>
+      message.role === 'assistant' && Array.isArray(message.content)
+        ? message.content.flatMap((part) =>
+            part.type === 'text' ? [part.text] : [],
+          )
+        : [],
+    )
+    expect(texts).toEqual(['answer'])
   })
 
   it('returns the same array when nothing is empty', () => {
