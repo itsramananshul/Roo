@@ -450,6 +450,8 @@ function parseHtmlPictures(html: string): HtmlPicture[] {
     const tag = (match[1] as string).toLowerCase()
     const rawAttrs = match[2] as string
     const attrs = parseAttributes(rawAttrs)
+    // A description may contain the word "hidden" too.
+    const withoutValues = rawAttrs.replace(/"[^"]*"|'[^']*'/g, '""')
     const src = (
       tag === 'v:imagedata'
         ? (attrs.get('src') ?? attrs.get('o:href') ?? attrs.get('href') ?? '')
@@ -461,7 +463,7 @@ function parseHtmlPictures(html: string): HtmlPicture[] {
     const visibility = styleValue(style, 'visibility')?.toLowerCase()
     const opacity = styleValue(style, 'opacity')
     if (
-      /(?:^|\s)hidden(?:\s|=|$)/i.test(rawAttrs) ||
+      /(?:^|\s)hidden(?:\s|=|$)/i.test(withoutValues) ||
       attrs.has('hidden') ||
       display === 'none' ||
       visibility === 'hidden' ||
