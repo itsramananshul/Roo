@@ -148,6 +148,15 @@ function str(value: unknown): string | undefined {
   return typeof value === 'string' ? value : undefined
 }
 
+/** The page a call acted on; tabs(new) reports it in its result. */
+export function pageOfCall(call: ObservedCall): number | undefined {
+  if (typeof call.args.page === 'number') return call.args.page
+  const page = asRecord(call.structured).page
+  if (typeof page === 'number') return page
+  const pageId = asRecord(page).pageId
+  return typeof pageId === 'number' ? pageId : undefined
+}
+
 /** A bundle with any secret-shaped label or text redacted. */
 function cleanLocator(locator: LocatorBundle): LocatorBundle {
   return {
@@ -386,13 +395,10 @@ export class RequestRecording {
   observe(call: ObservedCall): number[] | null {
     const draft = this.active
     if (!draft || call.isError) return null
-    const page = typeof call.args.page === 'number' ? call.args.page : undefined
+    const page = pageOfCall(call)
     const actions = actionsFromCall(call)
     const otherPage =
-      page !== undefined &&
-      draft.page !== undefined &&
-      page !== draft.page &&
-      normalizeToolName(call.toolName) !== 'tabs'
+      page !== undefined && draft.page !== undefined && page !== draft.page
     if (actions === null || otherPage) {
       this.abandon(draft, call.toolName)
       return null

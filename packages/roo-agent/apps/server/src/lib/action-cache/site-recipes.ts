@@ -44,6 +44,7 @@ import {
 import {
   actionsFromCall,
   type ObservedCall,
+  pageOfCall,
   redactCachedAction,
 } from './action-cache-recorder'
 import {
@@ -373,15 +374,6 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {}
-}
-
-/** The page a call acted on; tabs(new) reports it in its result. */
-export function pageOfCall(call: ObservedCall): number | undefined {
-  if (typeof call.args.page === 'number') return call.args.page
-  const page = asRecord(call.structured).page
-  if (typeof page === 'number') return page
-  const pageId = asRecord(page).pageId
-  return typeof pageId === 'number' ? pageId : undefined
 }
 
 /** Segments worth saving: clean, long enough, with element-level steps. */
