@@ -58,6 +58,8 @@ export interface ExtractedDataset {
 export interface ExtractPageResult {
   datasets: ExtractedDataset[]
   error?: string
+  /** Some text was cut to `maxCellChars` and ends with an ellipsis. */
+  truncated?: boolean
 }
 
 export function extractInPage(spec: ExtractSpec): ExtractPageResult {
@@ -74,9 +76,14 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   ])
   const MAX_SCAN_ELEMENTS = 30000
   const MAX_AUTO_COLUMNS = 30
+  const limit = Math.max(1, spec.maxCellChars)
+  let truncated = false
 
-  const clip = (value: string) =>
-    value.length > spec.maxCellChars ? value.slice(0, spec.maxCellChars) : value
+  const clip = (value: string) => {
+    if (value.length <= limit) return value
+    truncated = true
+    return `${value.slice(0, limit - 1)}…`
+  }
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
   const textOf = (element: Element): string => {
@@ -995,9 +1002,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return { datasets: [recordsFromGroup(best)] }
   }
 
-  if (spec.mode === 'tables') return tables(spec.maxTables)
-  if (spec.mode === 'records') return records(spec.itemSelector, spec.fields)
-  return auto()
+  let result: ExtractPageResult
+  if (spec.mode === 'tables') result = tables(spec.maxTables)
+  else if (spec.mode === 'records')
+    result = records(spec.itemSelector, spec.fields)
+  else result = auto()
+  if (truncated) result.truncated = true
+  return result
 }
 
 /** What part of the scrolled content is on screen. */

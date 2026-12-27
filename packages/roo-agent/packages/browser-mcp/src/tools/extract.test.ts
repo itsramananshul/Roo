@@ -849,6 +849,36 @@ describe('extract tool', () => {
     expect(text).toMatch(/not in fields: td_2[.,]/)
   })
 
+  it('marks and reports cells cut at the character limit', async () => {
+    const longText = 'a'.repeat(2000)
+    const longHref = `https://example.test/${'b'.repeat(1500)}`
+    const html = `<html><body><div class="x"><p>${longText}</p><a href="${longHref}">Link</a></div></body></html>`
+    const result = await executeTool(
+      extract,
+      {
+        page: 1,
+        mode: 'records',
+        itemSelector: '.x',
+        fields: {
+          text: { selector: 'p' },
+          link: { selector: 'a', attr: 'href' },
+        },
+        filename: 'cut',
+      },
+      { session: fixtureSession(html) },
+    )
+    const { paths } = result.structuredContent as { paths: string[] }
+    const saved = JSON.parse(readFileSync(paths[0], 'utf8'))
+    expect(saved[0].text.endsWith('…')).toBe(true)
+    expect(saved[0].text.length).toBe(1000)
+    expect(saved[0].link.endsWith('…')).toBe(true)
+    expect(saved[0].link.length).toBe(1000)
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('cut to 1000 characters')
+  })
+
   it('says when a grid reports more rows than it renders', async () => {
     const result = await executeTool(
       extract,
