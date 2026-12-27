@@ -123,10 +123,15 @@ const readFence: BlockReader = (lines, index) => {
   if (fence[1]?.startsWith('`') && fence[2]?.includes('`')) return undefined
   let next = index + 1
   const body: string[] = []
-  while (
-    next < lines.length &&
-    !lines[next].trim().startsWith(fence[1] ?? '')
-  ) {
+  const marker = fence[1] ?? ''
+  const closes = (line: string) => {
+    const trimmed = line.trim()
+    return (
+      trimmed.length >= marker.length &&
+      [...trimmed].every((character) => character === marker[0])
+    )
+  }
+  while (next < lines.length && !closes(lines[next])) {
     body.push(lines[next])
     next++
   }

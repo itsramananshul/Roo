@@ -104,6 +104,23 @@ describe('markdown blocks', () => {
     ])
   })
 
+  it('ends a code block only at a fence as long as its opening one', () => {
+    expect(
+      parseMarkdownBlocks('````md\n```js\nx\n```\nafter\n````\nend'),
+    ).toEqual([
+      { type: 'code', text: '```js\nx\n```\nafter' },
+      { type: 'paragraph', text: 'end' },
+    ])
+    expect(parseMarkdownBlocks('~~~\ncode\n~~~~\nafter')).toEqual([
+      { type: 'code', text: 'code' },
+      { type: 'paragraph', text: 'after' },
+    ])
+    expect(parseMarkdownBlocks('```\n```js\nx\n```\nafter')).toEqual([
+      { type: 'code', text: '```js\nx' },
+      { type: 'paragraph', text: 'after' },
+    ])
+  })
+
   it('keeps Markdown hard line breaks in a paragraph', () => {
     expect(parseMarkdownBlocks('Line one  \nLine two\\\nLine three')).toEqual([
       { type: 'paragraph', text: 'Line one\nLine two\nLine three' },
