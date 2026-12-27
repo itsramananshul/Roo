@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { updateNoticeStorage } from '@/lib/updates/update-notice-storage'
 import {
   fetchUpdateStatus,
@@ -38,13 +38,21 @@ export function useUpdates() {
   const queryClient = useQueryClient()
   const key = UPDATE_QUERY_KEYS.status(baseUrl as string)
 
+  const startedResult = useRef<
+    UpdateStatus['install']['lastResult'] | undefined
+  >(undefined)
   const install = useMutation({
     mutationFn: (options: { force?: boolean; stopDownloads?: boolean } = {}) =>
       startUpdateInstall(baseUrl as string, options),
+    onMutate: () => {
+      startedResult.current =
+        queryClient.getQueryData<UpdateStatus>(key)?.install.lastResult ?? null
+    },
   })
 
   const installing = (status: UpdateStatus | undefined) =>
-    install.isSuccess && !installFailedSince(status, install.submittedAt)
+    install.isSuccess &&
+    !installFailedSince(status, install.submittedAt, startedResult.current)
 
   const statusQuery = useQuery({
     queryKey: key,

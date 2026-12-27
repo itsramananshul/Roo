@@ -122,13 +122,25 @@ export function noticeFromStatus(
 
 /**
  * Whether the install started at `startedAt` (ms) has failed. An install that
- * fails its checks leaves Roo open, so the page has to notice it. The result
- * carries whole seconds.
+ * fails its checks leaves Roo open, so the page has to notice it.
+ *
+ * When the page knows the result that was there before the install started,
+ * any failed result that differs from it is this attempt's failure, whatever
+ * its clock says. Without that snapshot, the result carries whole seconds.
  */
 export function installFailedSince(
   status: UpdateStatus | undefined,
   startedAt: number,
+  startedResult?: UpdateStatus['install']['lastResult'],
 ): boolean {
   const last = status?.install.lastResult
-  return last?.result === 'failed' && Date.parse(last.at) + 1000 > startedAt
+  if (last?.result !== 'failed') return false
+  if (startedResult !== undefined) {
+    return !(
+      startedResult?.result === 'failed' &&
+      startedResult.at === last.at &&
+      startedResult.reason === last.reason
+    )
+  }
+  return Date.parse(last.at) + 1000 > startedAt
 }
