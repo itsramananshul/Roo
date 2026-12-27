@@ -24,11 +24,14 @@ import { browsingMemoryEnabledHint } from '@/modules/browsing-memory/browsing-me
 const ENABLED_REFRESH_MS = 60_000
 const RETRY_START_MS = 50
 const RETRY_MAX_MS = 5_000
+/** How long a page waits for a server that is still starting. */
+const PENDING_WAIT_MS = 5 * 60_000
 
 interface PendingCapture {
   tabId: number
   url: string
   title?: string
+  expiresAt: number
 }
 
 const pending = new Map<number, PendingCapture>()
@@ -73,6 +76,14 @@ function scheduleRetry(): void {
   ;(retryTimer as unknown as { unref?: () => void }).unref?.()
 }
 
+function captureBody(capture: PendingCapture) {
+  return {
+    tabId: capture.tabId,
+    url: capture.url,
+    ...(capture.title && { title: capture.title }),
+  }
+}
+
 async function deliver(
   capture: PendingCapture,
   baseUrl: string,
@@ -82,7 +93,7 @@ async function deliver(
       '/capture',
       {
         method: 'POST',
-        body: JSON.stringify(capture),
+        body: JSON.stringify(captureBody(capture)),
       },
       baseUrl,
     )
@@ -90,7 +101,6 @@ async function deliver(
     if (pending.size === 0) retryDelay = RETRY_START_MS
   } catch (error) {
     if (error instanceof TypeError) {
-      pending.set(capture.tabId, capture)
       scheduleRetry()
       return
     }
@@ -122,6 +132,10 @@ async function retryPending(): Promise<void> {
   }
   for (const capture of [...pending.values()]) {
     if (pending.get(capture.tabId) !== capture) continue
+    if (capture.expiresAt <= Date.now()) {
+      pending.delete(capture.tabId)
+      continue
+    }
     let tab: chrome.tabs.Tab
     try {
       tab = await chrome.tabs.get(capture.tabId)
@@ -138,7 +152,7 @@ async function retryPending(): Promise<void> {
         '/capture',
         {
           method: 'POST',
-          body: JSON.stringify(capture),
+          body: JSON.stringify(captureBody(capture)),
         },
         baseUrl,
       )
@@ -174,7 +188,8 @@ async function report(tab: chrome.tabs.Tab): Promise<void> {
   if (!isCapturableTab(tab, baseUrl)) return
   const capture = captureOf(tab)
   if (!capture) return
-  pending.delete(capture.tabId)
+  // Keep the newest capture for the tab while this request is on its way.
+  pending.set(capture.tabId, capture)
   await deliver(capture, baseUrl)
 }
 
@@ -184,6 +199,7 @@ function captureOf(tab: chrome.tabs.Tab): PendingCapture | undefined {
     tabId: tab.id,
     url: tab.url,
     ...(tab.title && { title: tab.title.slice(0, 2_000) }),
+    expiresAt: Date.now() + PENDING_WAIT_MS,
   }
 }
 
