@@ -173,8 +173,12 @@ describe('captureScreenshotWithAnnotations', () => {
       'var useDocumentSpaceLabels = false;',
     )
     expect(harness.expressions[1]).toContain(
-      'var labelAnchor = useDocumentSpaceLabels ? dy : it.y;',
+      'var labelAnchor = useDocumentSpaceLabels ? dy + sy : it.y;',
     )
+    expect(harness.expressions[1]).toContain(
+      "c.setAttribute('popover', 'manual')",
+    )
+    expect(harness.expressions[1]).toContain('c.showPopover()')
     expect(harness.expressions[1]).toContain('"number":1')
     expect(result).toEqual({
       data: 'png-data',
