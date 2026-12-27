@@ -77,12 +77,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   const MAX_SCAN_ELEMENTS = 30000
   const MAX_AUTO_COLUMNS = 30
   const limit = Math.max(1, spec.maxCellChars)
-  let truncated = false
+  const cutValues = new Set<string>()
 
   const clip = (value: string) => {
     if (value.length <= limit) return value
-    truncated = true
-    return `${value.slice(0, limit - 1)}…`
+    const cut = `${value.slice(0, limit - 1)}…`
+    cutValues.add(cut)
+    return cut
   }
   const squash = (value: string | null | undefined) =>
     (value ?? '').replace(/\s+/g, ' ').trim()
@@ -143,13 +144,18 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
 
   /** An element the page does not draw, or one inside a hidden ancestor. */
   const isHidden = (element: Element): boolean => {
-    const rects = (
-      element as unknown as { getClientRects?: () => { length: number } }
-    ).getClientRects
-    if (typeof rects === 'function' && rects.call(element).length === 0)
-      return true
+    const computedStyle = (node: Element) => {
+      if (typeof getComputedStyle === 'function') {
+        try {
+          return getComputedStyle(node)
+        } catch {
+          return (node as HTMLElement).style
+        }
+      }
+      return (node as HTMLElement).style
+    }
     for (let node: Element | null = element; node; node = node.parentElement) {
-      const style = (node as HTMLElement).style
+      const style = computedStyle(node)
       if (
         style?.display === 'none' ||
         style?.visibility === 'hidden' ||
@@ -157,6 +163,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         node.hasAttribute('hidden')
       )
         return true
+    }
+    const rects = (
+      element as unknown as { getClientRects?: () => { length: number } }
+    ).getClientRects
+    if (typeof rects === 'function' && rects.call(element).length === 0) {
+      // display:contents draws its children without a box of its own.
+      if (computedStyle(element)?.display !== 'contents') return true
     }
     return false
   }
@@ -505,7 +518,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   ): ExtractPageResult => {
     let items: Element[]
     try {
-      items = Array.from(document.querySelectorAll(itemSelector))
+      items = Array.from(document.querySelectorAll(itemSelector)).filter(
+        (item) => !isHidden(item),
+      )
     } catch {
       return { datasets: [], error: `Invalid itemSelector: ${itemSelector}` }
     }
@@ -779,10 +794,11 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     parent: Element,
   ): Array<Pick<ItemGroup, 'selector' | 'items'>> => {
     const variants = new Map<string, Variant>()
-    const children = Array.from(parent.children)
+    const children = Array.from(parent.children).filter(
+      (child) =>
+        !SKIP_TAGS.has(child.tagName.toUpperCase()) && !isHidden(child),
+    )
     for (const child of children) {
-      if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
-      if (isHidden(child)) continue
       const signature = signatureOf(child)
       const variant = variants.get(signature)
       if (variant) variant.items.push(child)
@@ -1007,7 +1023,15 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   else if (spec.mode === 'records')
     result = records(spec.itemSelector, spec.fields)
   else result = auto()
-  if (truncated) result.truncated = true
+  const wasCut = (value: string) => cutValues.has(value)
+  if (
+    result.datasets.some(
+      (dataset) =>
+        dataset.header.some(wasCut) ||
+        dataset.rows.some((row) => row.some(wasCut)),
+    )
+  )
+    result.truncated = true
   return result
 }
 
@@ -1032,21 +1056,55 @@ export async function scrollPassInPage(
 ): Promise<ScrollPosition> {
   const doc = document.scrollingElement ?? document.documentElement
   let target: Element = doc
-  let bestRoom = Math.max(
-    0,
-    doc.scrollHeight - (window.innerHeight || doc.clientHeight || 0),
-  )
-  for (const element of Array.from(document.querySelectorAll('*')).slice(
-    0,
-    30000,
-  )) {
-    const room = element.scrollHeight - element.clientHeight
-    if (!(room > bestRoom)) continue
-    const overflow =
-      typeof getComputedStyle === 'function'
-        ? getComputedStyle(element).overflowY
-        : ''
-    if (overflow === 'auto' || overflow === 'scroll') {
+  const viewportHeight = window.innerHeight || doc.clientHeight || 0
+  let bestRoom = Math.max(0, doc.scrollHeight - viewportHeight)
+  // Only look for an inner scroll box when the page itself scrolls less than
+  // a screen; on long pages the page is the target and scanning every
+  // element on each poll would cost more than it can save.
+  if (bestRoom < viewportHeight) {
+    const viewportWidth = window.innerWidth || doc.clientWidth || 0
+    for (const element of Array.from(document.querySelectorAll('*')).slice(
+      0,
+      30000,
+    )) {
+      const room = element.scrollHeight - element.clientHeight
+      if (!(room > bestRoom)) continue
+      const style =
+        typeof getComputedStyle === 'function'
+          ? getComputedStyle(element)
+          : undefined
+      const overflow = style?.overflowY
+      if (overflow !== 'auto' && overflow !== 'scroll') continue
+      if (
+        style?.display === 'none' ||
+        style?.visibility === 'hidden' ||
+        style?.visibility === 'collapse'
+      )
+        continue
+      const box = (
+        element as unknown as {
+          getBoundingClientRect?: () => {
+            width: number
+            height: number
+            top: number
+            bottom: number
+            left: number
+            right: number
+          }
+        }
+      ).getBoundingClientRect
+      if (typeof box === 'function') {
+        const rect = box.call(element)
+        if (
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          rect.bottom <= 0 ||
+          rect.right <= 0 ||
+          rect.top >= viewportHeight ||
+          (viewportWidth > 0 && rect.left >= viewportWidth)
+        )
+          continue
+      }
       target = element
       bestRoom = room
     }

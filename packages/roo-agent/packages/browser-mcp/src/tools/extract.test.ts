@@ -1099,6 +1099,8 @@ async function runScrollPassInPage(
     listHeight: number
     listClientHeight: number
     markerY?: number
+    hidden?: boolean
+    offscreen?: boolean
   },
 ): Promise<{
   position: { height: number; top: number; bottom: number }
@@ -1136,6 +1138,14 @@ async function runScrollPassInPage(
     tagName: 'DIV',
     scrollHeight: options.listHeight,
     clientHeight: options.listClientHeight,
+    getBoundingClientRect: () => ({
+      width: 200,
+      height: options.listClientHeight,
+      top: options.offscreen ? -1000 : 0,
+      bottom: options.offscreen ? -800 : options.listClientHeight,
+      left: 0,
+      right: 200,
+    }),
     get scrollTop() {
       return listTop
     },
@@ -1154,9 +1164,10 @@ async function runScrollPassInPage(
     documentElement: doc,
     querySelectorAll: () => [list],
   }
-  const window = { innerHeight: options.windowHeight }
+  const window = { innerHeight: options.windowHeight, innerWidth: 1000 }
   const getComputedStyle = (element: { tagName: string }) => ({
     overflowY: element === list ? 'auto' : 'visible',
+    display: element === list && options.hidden ? 'none' : 'block',
   })
   const run = new Function(
     'document',
@@ -1184,6 +1195,20 @@ describe('scrollPassInPage', () => {
     expect(run.listTop()).toBeGreaterThan(0)
     expect(run.docTop()).toBe(0)
     expect(run.position.height).toBe(600)
+  })
+
+  it('does not pick a hidden or off-screen box over a scrolling page', async () => {
+    for (const variant of [{ hidden: true }, { offscreen: true }]) {
+      const run = await runScrollPassInPage(true, {
+        docHeight: 940,
+        windowHeight: 900,
+        listHeight: 8000,
+        listClientHeight: 200,
+        ...variant,
+      })
+      expect(run.listTop()).toBe(0)
+      expect(run.docTop()).toBe(40)
+    }
   })
 
   it('scrolls down in window steps so a marker above a tall footer is shown', async () => {
@@ -1218,6 +1243,7 @@ describe('grewAfterScroll', () => {
         dispose: () => {},
       },
       ctx,
+      0,
       // Far past the quiet window from the start: only the in-flight
       // requests keep the wait going.
       () => 1e9,
@@ -1257,6 +1283,30 @@ describe('grewAfterScroll', () => {
     )
     expect(grew).toBe(true)
   })
+
+  it('does not wait for a request that was already open before the scroll', async () => {
+    let polls = 0
+    let elapsed = 0
+    const grew = await grewAfterScroll(
+      async () => {
+        polls++
+        return { height: polls >= 2 ? 180 : 100 }
+      },
+      100,
+      0,
+      // A long-poll request that never finishes was already open.
+      { inFlight: () => 1, lastActivityAt: () => 0, dispose: () => {} },
+      ctx,
+      1,
+      () => 0,
+      () => {
+        elapsed += 20_000
+        return elapsed
+      },
+    )
+    expect(grew).toBe(true)
+    expect(polls).toBe(2)
+  })
 })
 
 describe('grewAfterScroll on a page that never goes quiet', () => {
@@ -1271,6 +1321,7 @@ describe('grewAfterScroll on a page that never goes quiet', () => {
         // A long-poll request that never finishes.
         { inFlight: () => 1, lastActivityAt: () => 0, dispose: () => {} },
         ctx,
+        0,
         () => 0,
         () => {
           elapsed += 20_000
