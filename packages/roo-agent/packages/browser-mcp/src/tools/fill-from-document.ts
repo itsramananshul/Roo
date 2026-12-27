@@ -18,6 +18,7 @@ import {
   buildFillPlan,
   compareReadBack,
   type Fact,
+  type FillPlan,
   type FillPlanOptions,
   type FormField,
   factsFromCsvRow,
@@ -551,9 +552,70 @@ async function applyPlan(
       form = await readForm(session, scope)
       plan = buildFillPlan(form.fields, facts, options)
       keys = fieldKeys(form.fields)
+      const settled = await waitForOptionLists(
+        session,
+        scope,
+        facts,
+        options,
+        attempted,
+        form,
+        plan,
+        keys,
+        ctx.signal,
+      )
+      if (settled) {
+        form = settled.form
+        plan = settled.plan
+        keys = settled.keys
+      }
     }
   }
   return result
+}
+
+const OPTION_WAIT_POLL_MS = 75
+const OPTION_WAIT_MAX_MS = 700
+
+function waitingForOptions(
+  form: LiveForm,
+  plan: FillPlan,
+  keys: readonly string[],
+  attempted: ReadonlySet<string>,
+): boolean {
+  return plan.entries.some((entry) => {
+    if (entry.action !== 'skip' || entry.kind !== 'select') return false
+    if (!entry.reason?.startsWith('no option matches')) return false
+    const index = form.fields.findIndex((field) => field.id === entry.field)
+    const key = keys[index]
+    return key !== undefined && !attempted.has(key)
+  })
+}
+
+/** Waits a short while for select options that a change handler loads asynchronously. */
+async function waitForOptionLists(
+  session: ProtocolApi,
+  scope: string | undefined,
+  facts: readonly Fact[],
+  options: FillPlanOptions,
+  attempted: ReadonlySet<string>,
+  form: LiveForm,
+  plan: FillPlan,
+  keys: string[],
+  signal: AbortSignal | undefined,
+): Promise<{ form: LiveForm; plan: FillPlan; keys: string[] } | undefined> {
+  if (!waitingForOptions(form, plan, keys, attempted)) return undefined
+  const deadline = Date.now() + OPTION_WAIT_MAX_MS
+  let current = { form, plan, keys }
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, OPTION_WAIT_POLL_MS))
+    throwIfAborted(signal)
+    const next = await readForm(session, scope)
+    const nextPlan = buildFillPlan(next.fields, facts, options)
+    const nextKeys = fieldKeys(next.fields)
+    current = { form: next, plan: nextPlan, keys: nextKeys }
+    if (!waitingForOptions(next, nextPlan, nextKeys, attempted)) return current
+  }
+  return current
 }
 
 type InputApi = ReturnType<BrowserSession['input']>
