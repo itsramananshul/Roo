@@ -319,18 +319,6 @@ async function readOnce(
       }
       return parts.join(' ');
     };
-    const documents = [document];
-    for (let i = 0; i < documents.length; i++) {
-      const doc = documents[i];
-      if (!canQuery(doc)) continue;
-      let frames = [];
-      try { frames = Array.from(doc.querySelectorAll('iframe, frame')); } catch {}
-      for (const frame of frames) {
-        let child = null;
-        try { child = frame.contentDocument; } catch {}
-        if (child && !documents.includes(child)) documents.push(child);
-      }
-    }
     const shadowRoots = [];
     const gatherRoots = (scope) => {
       if (!canQuery(scope)) return;
@@ -341,8 +329,20 @@ async function readOnce(
         }
       }
     };
-    for (const doc of documents) gatherRoots(doc);
     if (selector) {
+      const documents = [document];
+      for (let i = 0; i < documents.length; i++) {
+        const doc = documents[i];
+        if (!canQuery(doc)) continue;
+        let frames = [];
+        try { frames = Array.from(doc.querySelectorAll('iframe, frame')); } catch {}
+        for (const frame of frames) {
+          let child = null;
+          try { child = frame.contentDocument; } catch {}
+          if (child && !documents.includes(child)) documents.push(child);
+        }
+      }
+      for (const doc of documents) gatherRoots(doc);
       const found = [];
       for (const root of [...documents, ...shadowRoots]) {
         if (!canQuery(root)) continue;
@@ -363,21 +363,17 @@ async function readOnce(
       }).join('\\n\\n');
       return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}) };
     }
-    const parts = [];
-    let hasBody = false;
-    for (const doc of documents) {
-      if (doc.body) {
-        hasBody = true;
-        const base = doc.body.innerText ?? doc.body.textContent ?? '';
-        if (base) parts.push(base);
-      }
-      if (!canQuery(doc)) continue;
-      for (const el of doc.querySelectorAll('*')) {
-        if (el.shadowRoot) parts.push(shadowText(el.shadowRoot));
+    // The whole page is its own text only: frames often hold ads, and their
+    // text would also differ from what earlier versions stored for the watch.
+    if (!document.body) return { url, missing: true };
+    const base = document.body.innerText ?? document.body.textContent ?? '';
+    const extra = [];
+    if (canQuery(document)) {
+      for (const el of document.querySelectorAll('*')) {
+        if (el.shadowRoot) extra.push(shadowText(el.shadowRoot));
       }
     }
-    if (!hasBody) return { url, missing: true };
-    return { url, text: parts.filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
+    return { url, text: [base, ...extra].filter(Boolean).join('\\n\\n').slice(0, ${MAX_CONTENT_CHARS * 2}) };
   })()`
   const result = await session.Runtime.evaluate({
     expression,
