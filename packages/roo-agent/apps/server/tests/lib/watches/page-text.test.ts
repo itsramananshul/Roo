@@ -110,6 +110,7 @@ describe('readPageText in the browser', () => {
       session?: Record<string, unknown>
       beforeEvaluate?: () => void
       document?: Record<string, unknown>
+      fetch?: typeof fetch
     } = {},
   ) {
     const closed: number[] = []
@@ -142,24 +143,23 @@ describe('readPageText in the browser', () => {
             Runtime: {
               evaluate: async ({ expression }: { expression: string }) => {
                 options.beforeEvaluate?.()
-                return {
-                  result: {
-                    value: new Function(
-                      'document',
-                      'location',
-                      'performance',
-                      `return ${expression}`,
-                    )(
-                      options.document ?? {
-                        body: {
-                          innerText: typeof text === 'string' ? text : text(),
-                        },
-                      },
-                      { href },
-                      { getEntriesByType: () => [{ responseStatus: status }] },
-                    ),
+                const value = await new Function(
+                  'document',
+                  'location',
+                  'performance',
+                  'fetch',
+                  `return ${expression}`,
+                )(
+                  options.document ?? {
+                    body: {
+                      innerText: typeof text === 'string' ? text : text(),
+                    },
                   },
-                }
+                  { href },
+                  { getEntriesByType: () => [{ responseStatus: status }] },
+                  options.fetch ?? fetch,
+                )
+                return { result: { value } }
               },
             },
           },
@@ -240,6 +240,59 @@ describe('readPageText in the browser', () => {
     expect(result).toEqual({ text: 'name,price\nA,10', source: 'browser' })
     expect(behaviors).toEqual(['deny'])
     expect(closed).toEqual([7])
+  })
+
+  function pdfWithText(text: string): Uint8Array {
+    const stream = `BT /F1 18 Tf 20 100 Td (${text}) Tj ET`
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`,
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ]
+    let body = '%PDF-1.4\n'
+    const offsets: number[] = []
+    objects.forEach((object, index) => {
+      offsets.push(body.length)
+      body += `${index + 1} 0 obj\n${object}\nendobj\n`
+    })
+    const xref = body.length
+    body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+    for (const offset of offsets) {
+      body += `${String(offset).padStart(10, '0')} 00000 n \n`
+    }
+    body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`
+    return new TextEncoder().encode(body)
+  }
+
+  it('reads the text of a watched PDF instead of an empty page', async () => {
+    let pdf = pdfWithText('Price 10')
+    const { session } = browserShowing(
+      'https://example.com/file.pdf',
+      '',
+      200,
+      {
+        fetch: (async () =>
+          new Response(pdf, {
+            headers: { 'content-type': 'application/pdf' },
+          })) as unknown as typeof fetch,
+      },
+    )
+    const first = await readPageText({
+      url: 'https://example.com/file.pdf',
+      browserSession: session,
+      sleep,
+    })
+    expect(normalizeText(first.text)).toBe('Price 10')
+
+    pdf = pdfWithText('Price 99')
+    const second = await readPageText({
+      url: 'https://example.com/file.pdf',
+      browserSession: session,
+      sleep,
+    })
+    expect(normalizeText(second.text)).toBe('Price 99')
   })
 
   it('reads text inside open shadow roots, with and without a selector', async () => {

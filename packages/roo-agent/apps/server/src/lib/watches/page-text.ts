@@ -25,6 +25,7 @@
 
 import type { PageSession } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { readPdfTextLayer } from '@roo/browser-mcp/documents/pdf'
 import { MAX_CONTENT_CHARS } from './text-diff'
 import { isReservedWatchTarget } from './watch-input'
 
@@ -225,12 +226,61 @@ async function readInBrowser(
     }
     if (!reading) throw new Error('Could not read the page')
     if ('status' in reading) throw httpStatusError(reading.status)
-    if ('text' in reading) return reading.text
+    if ('text' in reading) {
+      if (!reading.text.trim()) {
+        const pdf = await readPdfText(session, url, signal).catch(
+          () => undefined,
+        )
+        if (pdf !== undefined) return pdf
+      }
+      return reading.text
+    }
     if (selector) throw new SelectorNotFoundError(selector)
     throw new Error('The page has no body to read')
   } finally {
     stopDialogs()
   }
+}
+
+const MAX_PDF_BYTES = 25 * 1024 * 1024
+
+function looksLikePdf(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, 1024))
+    .toString('latin1')
+    .includes('%PDF-')
+}
+
+/** Text of a PDF the page shows in the browser's viewer, which has no DOM text. */
+async function readPdfText(
+  session: PageSession['session'],
+  url: string,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const expression = `(async () => {
+    try {
+      const response = await fetch(${JSON.stringify(url)}, { credentials: 'include' })
+      if (!response.ok) return null
+      const declared = Number(response.headers.get('content-length') || 0)
+      if (declared > ${MAX_PDF_BYTES}) return null
+      const bytes = new Uint8Array(await response.arrayBuffer())
+      if (bytes.length > ${MAX_PDF_BYTES}) return null
+      let binary = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
+      return btoa(binary)
+    } catch { return null }
+  })()`
+  const result = await session.Runtime.evaluate({
+    expression,
+    returnByValue: true,
+    awaitPromise: true,
+  }).catch(() => undefined)
+  const base64 = result?.result?.value
+  if (typeof base64 !== 'string' || !base64) return undefined
+  const bytes = new Uint8Array(Buffer.from(base64, 'base64'))
+  if (!looksLikePdf(bytes)) return undefined
+  signal?.throwIfAborted()
+  const layer = await readPdfTextLayer(bytes, { maxStampedScans: 0, signal })
+  return layer.pages.filter(Boolean).join('\n\n')
 }
 
 /** What the tab shows now; undefined while it moves on to another document. */
