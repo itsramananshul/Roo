@@ -203,7 +203,8 @@ Paste the hashes it prints into `build-macos.sh` and `manifest.json`.
 
 - **"Roo is damaged" or Gatekeeper refuses to open it.** Remove the quarantine
   flag: `xattr -dr com.apple.quarantine /Applications/Roo.app`, or right-click
-  the app and choose Open.
+  the app and choose Open (on macOS 15 or later: System Settings → Privacy &
+  Security → Open Anyway).
 - **The panel cannot reach the server.** Check
   `~/Library/Application Support/Roo/logs/server.log`. The launcher picks the
   next free port if 9216 is taken.
