@@ -124,6 +124,24 @@ describe('grep tool', () => {
     expect(textOf(result)).toContain('button "Save" [ref=e1]')
   })
 
+  it('finds a rendered snapshot name that contains quotes or backslashes', async () => {
+    const quoted = '- button "Delete \\"Budget 2026\\"" [ref=e1]'
+    const path = '- link "C:\\\\Users\\\\ada" [ref=e2]'
+    const snapshot = sessionWithSnapshot(`${quoted}\n${path}`)
+    const byQuote = await executeTool(
+      grep,
+      { page: 4, pattern: 'Delete "Budget 2026"', over: 'ax' },
+      { session: snapshot },
+    )
+    expect(textOf(byQuote)).toContain(quoted)
+    const byPath = await executeTool(
+      grep,
+      { page: 4, pattern: 'C:\\\\Users', over: 'ax' },
+      { session: snapshot },
+    )
+    expect(textOf(byPath)).toContain(path)
+  })
+
   it('reports zero matches with an empty matches array', async () => {
     const result = await executeTool(
       grep,

@@ -10,7 +10,7 @@ const DOUBTFUL_MISS_MS = 200
 /** Without a repeat, a pattern cannot take long. */
 const HAS_REPEAT = /[*+?{]/
 
-const HELPER_CODE = `process.on('message', async ({ source, flags, lines, limit }) => {
+const HELPER_CODE = `process.on('message', async ({ source, flags, lines, alternate, limit }) => {
   const regex = new RegExp(source, flags)
   // Waiting a turn lets the message out before the next line blocks everything.
   const tell = (message) => {
@@ -21,7 +21,8 @@ const HELPER_CODE = `process.on('message', async ({ source, flags, lines, limit 
   let total = 0
   for (let index = 0; index < lines.length; index++) {
     const startedAt = performance.now()
-    if (regex.test(lines[index])) {
+    const hit = regex.test(lines[index]) || (alternate !== undefined && regex.test(alternate[index]))
+    if (hit) {
       total++
       if (found < limit) {
         found++
@@ -58,10 +59,19 @@ export async function searchPageLines(
   regex: RegExp,
   lines: string[],
   limit: number,
-  options: { signal?: AbortSignal; timeoutMs?: number } = {},
+  options: {
+    signal?: AbortSignal
+    timeoutMs?: number
+    /** Plain text of each line, tested as well as the rendered line. */
+    alternate?: string[]
+  } = {},
 ): Promise<PageLineMatches> {
+  const { alternate } = options
+  const hit = (line: string, index: number) =>
+    regex.test(line) ||
+    (alternate !== undefined && regex.test(alternate[index] as string))
   if (!HAS_REPEAT.test(regex.source)) {
-    const all = lines.filter((line) => regex.test(line))
+    const all = lines.filter(hit)
     return {
       matches: all.slice(0, limit),
       complete: true,
@@ -102,7 +112,13 @@ export async function searchPageLines(
   process.once('exit', kill)
   void helper.exited.then(giveUp)
   try {
-    helper.send({ source: regex.source, flags: regex.flags, lines, limit })
+    helper.send({
+      source: regex.source,
+      flags: regex.flags,
+      lines,
+      ...(alternate && { alternate }),
+      limit,
+    })
     const done = await finished
     return { matches, complete: done && !doubtful, total }
   } finally {
