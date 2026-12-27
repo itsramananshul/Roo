@@ -5,6 +5,7 @@ import type {
   PopupRecord,
 } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { safeSliceEnd } from './token-estimate'
 
 /**
  * Shared glue between browser-core's PageUiTracker and the tools that must
@@ -25,7 +26,7 @@ export function pageUiOf(session: BrowserSession): PageUiTracker | undefined {
 export function quotePageText(text: string): string {
   const bounded =
     text.length > MAX_QUOTED_CHARS
-      ? `${text.slice(0, MAX_QUOTED_CHARS)}…`
+      ? `${text.slice(0, safeSliceEnd(text, MAX_QUOTED_CHARS))}…`
       : text
   return JSON.stringify(bounded)
 }

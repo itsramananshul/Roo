@@ -2,6 +2,7 @@ import type { SnapshotDiff } from '@roo/browser-core/core/snapshot/diff'
 import { writeTempToolOutputFile } from './output-file'
 import {
   estimateTextTokens,
+  safeSliceEnd,
   sliceTextByEstimatedTokens,
 } from './token-estimate'
 import { wrapUntrusted } from './trust-boundary'
@@ -177,7 +178,10 @@ async function capInlineDiff(
     return { text: `${navNote}${wrappedDiff}`, structured }
   }
 
-  const excerpt = wrapUntrusted(diffText.slice(0, maxChars), origin)
+  const excerpt = wrapUntrusted(
+    diffText.slice(0, safeSliceEnd(diffText, maxChars)),
+    origin,
+  )
   try {
     const path = await writeTempToolOutputFile({
       toolName: 'diff',

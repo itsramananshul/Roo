@@ -305,4 +305,16 @@ describe('formatDiffResult detail modes (#2700)', () => {
       expect(saved).toContain(lastMarker)
     })
   })
+
+  it('does not split an emoji at the maxChars cut', async () => {
+    await withRooDir(async () => {
+      const body = `${'a'.repeat(99)}😀${'b'.repeat(100)}`
+      const result = await formatDiffResult(
+        changedDiff(body),
+        'https://example.com/emoji',
+        { maxChars: 100 },
+      )
+      expect(result.text.isWellFormed()).toBe(true)
+    })
+  })
 })

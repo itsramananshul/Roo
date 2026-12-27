@@ -175,6 +175,13 @@ describe('failure recovery', () => {
     expect(text).not.toMatch(/\[ref=e1?0?\n/)
   })
 
+  it('does not split an emoji when the snapshot has no line break', async () => {
+    const tree = `${'a'.repeat(5_999)}😀${'b'.repeat(100)}`
+    const text = await formatRecoverySnapshot(2, tree, 'https://shop.test')
+    expect(text.isWellFormed()).toBe(true)
+    expect(text).toContain(`of ${tree.length} chars`)
+  })
+
   it('recognizes the browser-core stale-target messages', () => {
     expect(isStaleTargetFailure('Unknown ref e5; take a new snapshot.')).toBe(
       true,
