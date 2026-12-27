@@ -2,6 +2,7 @@ import type { ConversationRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { UIMessage } from 'ai'
 import { hc } from 'hono/client'
+import { announceDeletedConversation } from '@/lib/conversations/deleted-conversation-storage'
 import { removeConversationExecutionHistory } from '@/lib/execution-history/storage'
 import { resolveAgentServerUrl } from '@/modules/browser/agent-server-url.helpers'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
@@ -128,6 +129,7 @@ export async function deleteServerConversation(
 ): Promise<void> {
   await deleteServerConversationRow(conversationId)
   await removeConversationExecutionHistory(conversationId)
+  await announceDeletedConversation(conversationId).catch(() => undefined)
 }
 
 export function useServerConversations(

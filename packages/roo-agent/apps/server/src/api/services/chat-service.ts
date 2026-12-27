@@ -1955,17 +1955,23 @@ export class ChatService {
     const live = this.liveHistory(request, isAcp)
     if (live) return live
     if (!shouldPersist(request)) return this.clientHistory(request)
-    return await this.savedMessagesOf(conversationId, owner)
+    const saved = await this.storedMessagesOf(conversationId, owner)
+    // The row is gone (for example deleted in another view): what the client
+    // still shows is the chat's history.
+    return saved ?? this.clientHistory(request)
   }
 
-  /** What an agent saved in a chat. Throws when that cannot be read. */
-  private async savedMessagesOf(
+  /**
+   * What an agent saved in a chat, or null when the row does not exist.
+   * Throws when it cannot be read.
+   */
+  private async storedMessagesOf(
     conversationId: string,
     owner: string,
-  ): Promise<UIMessage[]> {
+  ): Promise<UIMessage[] | null> {
     try {
       const stored = await this.getConversationStore().get(conversationId)
-      return stored ? ownMessages(stored, owner) : []
+      return stored ? ownMessages(stored, owner) : null
     } catch (error) {
       logger.warn('Failed to read the saved conversation', {
         conversationId,
@@ -1973,6 +1979,14 @@ export class ChatService {
       })
       throw unreadableChatError()
     }
+  }
+
+  /** What an agent saved in a chat. Throws when that cannot be read. */
+  private async savedMessagesOf(
+    conversationId: string,
+    owner: string,
+  ): Promise<UIMessage[]> {
+    return (await this.storedMessagesOf(conversationId, owner)) ?? []
   }
 
   /**
