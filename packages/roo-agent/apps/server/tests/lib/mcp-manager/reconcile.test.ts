@@ -3,7 +3,15 @@
  * Copyright 2025 BrowserOS
  */
 
-import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test'
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  mock,
+  spyOn,
+} from 'bun:test'
 import {
   chmod,
   mkdir,
@@ -12,7 +20,7 @@ import {
   rm,
   writeFile,
 } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { logger } from '../../../src/lib/logger'
 import {
@@ -24,6 +32,15 @@ import {
 } from '../../../src/lib/mcp-manager'
 import { callsOf, createStubMcpManager } from '../../_helpers/stub-mcp-manager'
 
+let isolatedHome: string | undefined
+mock.module('node:os', () => {
+  const actual = require('node:os') as typeof import('node:os')
+  return {
+    ...actual,
+    homedir: () => isolatedHome ?? actual.homedir(),
+  }
+})
+
 async function withTempMcpEnv<T>(
   run: (paths: { claudeConfigPath: string }) => Promise<T>,
 ): Promise<T> {
@@ -33,24 +50,37 @@ async function withTempMcpEnv<T>(
     CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
     HOME: process.env.HOME,
     USERPROFILE: process.env.USERPROFILE,
+    APPDATA: process.env.APPDATA,
+    LOCALAPPDATA: process.env.LOCALAPPDATA,
     XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME,
   }
   const rooDir = join(root, 'roo')
   const claudeConfigDir = join(root, 'claude-config')
   const homeDir = join(root, 'home')
+  const appDataDir = join(homeDir, 'AppData', 'Roaming')
+  const localAppDataDir = join(homeDir, 'AppData', 'Local')
   const claudeConfigPath = join(claudeConfigDir, '.claude.json')
   try {
     await mkdir(claudeConfigDir, { recursive: true })
     await mkdir(homeDir, { recursive: true })
+    await mkdir(appDataDir, { recursive: true })
+    await mkdir(localAppDataDir, { recursive: true })
     process.env.ROO_DIR = rooDir
     process.env.CLAUDE_CONFIG_DIR = claudeConfigDir
     process.env.HOME = homeDir
     process.env.USERPROFILE = homeDir
+    process.env.APPDATA = appDataDir
+    process.env.LOCALAPPDATA = localAppDataDir
     process.env.XDG_CONFIG_HOME = join(homeDir, '.config')
+    isolatedHome = homeDir
+    if (homedir() !== homeDir) {
+      throw new Error(`Test home is not isolated: ${homedir()}`)
+    }
     resetMcpManagerForTesting()
     return await run({ claudeConfigPath })
   } finally {
     resetMcpManagerForTesting()
+    isolatedHome = undefined
     restoreEnv(previous)
     await rm(root, { recursive: true, force: true })
   }
@@ -61,6 +91,8 @@ function restoreEnv(previous: {
   CLAUDE_CONFIG_DIR?: string
   HOME?: string
   USERPROFILE?: string
+  APPDATA?: string
+  LOCALAPPDATA?: string
   XDG_CONFIG_HOME?: string
 }): void {
   for (const [key, value] of Object.entries(previous)) {
