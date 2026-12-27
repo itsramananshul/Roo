@@ -73,7 +73,7 @@ export function toCsv(
     return quoteCsv(options.neutralizeFormulas ? neutralizeFormula(text) : text)
   }
   const lines = [
-    ...(header ? [header.map(encode).join(',')] : []),
+    ...(header?.length ? [header.map(encode).join(',')] : []),
     ...rows.map((row) => row.map(encode).join(',')),
   ]
   return lines.length ? `${lines.join('\r\n')}\r\n` : ''
