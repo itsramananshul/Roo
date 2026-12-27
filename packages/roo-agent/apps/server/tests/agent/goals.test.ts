@@ -140,6 +140,31 @@ describe('goalOutcomeFromText', () => {
     ).toEqual({ status: 'blocked', message: 'needs the SMS code' })
   })
 
+  it('reads a marker followed by a longer list block', () => {
+    const blocked = [
+      'I got as far as the last page.',
+      '',
+      'GOAL_BLOCKED: I need these from you:',
+      '- passport number',
+      '- date of issue',
+      '- home address',
+      '- travel dates',
+    ].join('\n')
+    expect(goalOutcomeFromText(blocked)).toEqual({
+      status: 'blocked',
+      message:
+        'I need these from you:\n- passport number\n- date of issue\n- home address\n- travel dates',
+    })
+    expect(
+      goalOutcomeFromText(
+        'GOAL_COMPLETE: Exported:\n- one\n- two\n- three\n- four',
+      ),
+    ).toEqual({
+      status: 'complete',
+      message: 'Exported:\n- one\n- two\n- three\n- four',
+    })
+  })
+
   it('ignores ordinary text', () => {
     expect(goalOutcomeFromText('I have started the export')).toBeUndefined()
   })
