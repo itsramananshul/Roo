@@ -1,5 +1,5 @@
 import type { Dirent } from 'node:fs'
-import { lstat, readdir, realpath } from 'node:fs/promises'
+import { lstat, readdir, realpath, stat } from 'node:fs/promises'
 import { join, relative, resolve } from 'node:path'
 import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { logger } from '../../lib/logger'
@@ -270,6 +270,7 @@ export async function* walkFiles(
   dir: string,
   baseDir: string,
   onUnreadable?: (path: string) => void,
+  active: Set<string> = new Set([dir]),
 ): AsyncGenerator<WalkFileEntry> {
   let entries: Dirent[]
   try {
@@ -289,7 +290,12 @@ export async function* walkFiles(
     const fullPath = join(dir, entry.name as string)
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(entry.name as string)) continue
-      yield* walkFiles(fullPath, baseDir, onUnreadable)
+      active.add(fullPath)
+      try {
+        yield* walkFiles(fullPath, baseDir, onUnreadable, active)
+      } finally {
+        active.delete(fullPath)
+      }
     } else if (entry.isFile() || entry.isSymbolicLink()) {
       const canonical = await realpath(fullPath).catch(() => null)
       if (!canonical) {
@@ -300,6 +306,20 @@ export async function* walkFiles(
         continue
       }
       if (!isPathInside(baseDir, canonical)) continue
+      if (entry.isSymbolicLink()) {
+        const target = await stat(canonical).catch(() => null)
+        if (target?.isDirectory()) {
+          if (IGNORED_DIRS.has(entry.name as string)) continue
+          if (active.has(canonical)) continue
+          active.add(canonical)
+          try {
+            yield* walkFiles(fullPath, baseDir, onUnreadable, active)
+          } finally {
+            active.delete(canonical)
+          }
+          continue
+        }
+      }
       yield {
         path: relative(baseDir, fullPath),
         realPath: canonical,

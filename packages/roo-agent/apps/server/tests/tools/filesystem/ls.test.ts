@@ -122,6 +122,14 @@ describe('filesystem_ls', () => {
     }
   })
 
+  it('lists a linked folder as a folder', async () => {
+    await mkdir(join(tmpDir, 'real'))
+    await writeFile(join(tmpDir, 'real', 'a.txt'), 'needle')
+    await symlink(join(tmpDir, 'real'), join(tmpDir, 'link'))
+    const result = await exec({})
+    expect(result.text.split('\n')).toEqual(['link/', 'real/'])
+  })
+
   it('rejects symlinked directories outside the workspace', async () => {
     const outsideDir = join(
       tmpdir(),
