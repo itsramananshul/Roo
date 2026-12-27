@@ -286,7 +286,7 @@ async function search(
   const typedSite = options.site ? normalizeDomainEntry(options.site) : null
   const site = typedSite ? toUrlHost(typedSite) : null
   const siteFilter = site
-    ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site}`})`
+    ? sql`AND (p.host = ${site} OR p.host LIKE ${`%.${site.replace(/[!%_]/g, '!$&')}`} ESCAPE '!')`
     : sql``
   const match = buildFtsQuery(options.query)
 
