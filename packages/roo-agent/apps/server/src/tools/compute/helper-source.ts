@@ -1406,6 +1406,11 @@ def _floats(values, name):
         raise UserError('%s must be a list of numbers' % name)
 
 
+def _set_ylim(ax, req):
+    if req.get('ylim'):
+        ax.set_ylim(*[float(v) for v in req['ylim']])
+
+
 # The places between two samples where a curve is torn, at a pole or a step, and
 # whether it grows without end anywhere. Between two points of a connected curve
 # the difference disappears as they come closer; at a tear it stays or grows.
@@ -1480,7 +1485,7 @@ def op_plot_function(req):
         label = labels[index] if index < len(labels) else '$%s$' % sympy.latex(expr)
         ax.plot(np.insert(xs, tears + 1, xs[tears]), np.insert(ys, tears + 1, np.nan), label=label)
     if req.get('ylim'):
-        ax.set_ylim(*[float(v) for v in req['ylim']])
+        _set_ylim(ax, req)
     else:
         finite_vals = [line.get_ydata() for line in ax.get_lines()]
         allv = np.concatenate([np.asarray(v, dtype=float) for v in finite_vals])
@@ -1564,6 +1569,7 @@ def op_plot_data(req):
             else:
                 ax.plot(xs, ys, marker='o' if len(xs) <= 30 else None, label=s.get('label'))
             labelled = labelled or bool(s.get('label'))
+    _set_ylim(ax, req)
     _decorate(ax, req, legend=labelled and len(series) > 1)
     files = _save(plt, fig, req, req.get('name') or kind)
     return {'text': 'Plotted a %s chart with %d series.' % (kind, len(series)), 'files': files}
@@ -1784,6 +1790,7 @@ def op_fit(req):
             lo = min(lo, 0.0)
         xs = np.linspace(lo, hi, 400)
         ax.plot(xs, f(xs, *params), color=PALETTE[1], label='$%s$' % latex.replace('\\quad', '\\ '))
+        _set_ylim(ax, req)
         _decorate(ax, req, legend=True)
         files = _save(plt, fig, req, req.get('name') or 'fit')
     reply.update({'text': '\n'.join(lines), 'latex': latex, 'files': files})
