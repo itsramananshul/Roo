@@ -381,6 +381,20 @@ describe('humaniseInstallError', () => {
       status: 409,
     })
   })
+
+  it('says another program is using a locked settings file', () => {
+    for (const code of ['EBUSY', 'EACCES', 'EPERM']) {
+      const error = Object.assign(
+        new Error(`${code}: resource busy or locked, open C:\\config.json`),
+        { code },
+      )
+      expect(humaniseInstallError(error)).toEqual({
+        message:
+          'Another program is using the settings file. Close it or wait a moment, then try again.',
+        status: 409,
+      })
+    }
+  })
 })
 
 describe('installInto', () => {
