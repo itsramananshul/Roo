@@ -132,12 +132,16 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     const rect = (element as HTMLElement).getBoundingClientRect?.()
     if (!rect) return false
     if (rect.width <= 0 || rect.height <= 0) return true
-    if (rect.right <= 0 || rect.bottom <= 0) return true
-    const width =
-      view?.innerWidth ||
-      element.ownerDocument.documentElement?.clientWidth ||
-      0
-    return width > 0 && rect.left >= width
+    const scrollX = view?.scrollX ?? 0
+    const scrollY = view?.scrollY ?? 0
+    if (rect.right + scrollX <= 0 || rect.bottom + scrollY <= 0) return true
+    const doc = element.ownerDocument
+    const width = Math.max(
+      doc.documentElement?.scrollWidth ?? 0,
+      doc.body?.scrollWidth ?? 0,
+      view?.innerWidth ?? 0,
+    )
+    return width > 0 && rect.left + scrollX >= width
   }
 
   const isVisible = (element: Element, layout: boolean): boolean => {
@@ -155,6 +159,15 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
       node = node.parentElement
     }
     return !layout || !offscreen(element, view)
+  }
+
+  // Styled checkboxes and radios hide the input and show the label instead.
+  const labelVisible = (element: Element, layout: boolean) => {
+    const doc = element.ownerDocument
+    const label =
+      element.closest('label') ??
+      (element.id ? doc.querySelector(`label[for="${element.id}"]`) : null)
+    return label !== null && isVisible(label, layout)
   }
 
   /** Text of a label minus the controls inside it (a wrapping label holds the select's options). */
@@ -431,7 +444,8 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     group.options?.push(option)
     group.optionElements?.push(elements.length - 1)
     if (option.selected) group.value = option.value
-    if (isVisible(element, layout)) group.visible = true
+    if (isVisible(element, layout) || labelVisible(element, layout))
+      group.visible = true
     if (element.hasAttribute('required')) group.required = true
   }
 
@@ -478,27 +492,14 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
   }
 
   // Styled checkboxes hide the input and show the label instead.
-  const labelVisible = (element: Element, doc: Document, layout: boolean) => {
-    const label =
-      element.closest('label') ??
-      (element.id ? doc.querySelector(`label[for="${element.id}"]`) : null)
-    return label !== null && isVisible(label, layout)
-  }
-
-  const readCheckbox = (
-    element: Element,
-    doc: Document,
-    frame: string,
-    layout: boolean,
-  ) => {
+  const readCheckbox = (element: Element, frame: string, layout: boolean) => {
     const field = base(element, frame, layout, 'checkbox', 'checkbox')
     field.value = String(Boolean((element as HTMLInputElement).checked))
     const name = element.getAttribute('name') ?? ''
     if (name && (checkboxNames.get(`${frame}|${name}`) ?? 0) > 1) {
       field.group = clip(sectionOf(element) || name)
     }
-    if (!field.visible && labelVisible(element, doc, layout))
-      field.visible = true
+    if (!field.visible && labelVisible(element, layout)) field.visible = true
     fields.push(field)
   }
 
@@ -511,7 +512,7 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     const type = (element.getAttribute('type') ?? 'text').toLowerCase()
     if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type)) return
     if (type === 'radio') return readRadio(element, frame, layout)
-    if (type === 'checkbox') return readCheckbox(element, doc, frame, layout)
+    if (type === 'checkbox') return readCheckbox(element, frame, layout)
     // An <input role=combobox> is an autocomplete text box: typed into.
     const field = base(element, frame, layout, 'text', type)
     setValue(field, (element as HTMLInputElement).value ?? '')

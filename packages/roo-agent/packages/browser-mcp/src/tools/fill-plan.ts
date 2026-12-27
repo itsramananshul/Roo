@@ -73,6 +73,7 @@ import {
   adaptTextValue,
   type ChoiceOption,
   type DateOrder,
+  dateFormatHint,
   type FieldShape,
   matchOption,
   parseAddress,
@@ -1144,6 +1145,20 @@ function checkboxEntry(
   }
 }
 
+function dateOrderFor(
+  field: FormField,
+  dateOrder: DateOrder | undefined,
+): DateOrder | undefined {
+  if (dateOrder !== undefined) return dateOrder
+  const hint = dateFormatHint(
+    `${field.placeholder} ${field.label} ${field.pattern ?? ''}`,
+  )
+  if (!hint) return undefined
+  if (hint.startsWith('d')) return 'dmy'
+  if (hint.startsWith('m')) return 'mdy'
+  return 'ymd'
+}
+
 function multipleChoiceEntry(
   field: FormField,
   value: string,
@@ -1168,15 +1183,26 @@ function multipleChoiceEntry(
     )
       parts = byAnd
   }
-  const matches = parts
-    .map((part) => matchOption(part, choices, common.concept, dateOrder))
-    .filter((match): match is NonNullable<typeof match> => match !== undefined)
+  const listed = choices
+    .slice(0, 12)
+    .map((option) => option.label || option.value)
+    .join(', ')
+  const more = choices.length > 12 ? ', …' : ''
+  const mapped = parts.map((part) =>
+    matchOption(part, choices, common.concept, dateOrder),
+  )
+  const missing = parts.filter((_, index) => mapped[index] === undefined)
+  if (missing.length > 0) {
+    return skipEntry(
+      base,
+      `no option matches "${missing.join(', ')}" (options: ${listed}${more})`,
+      common,
+    )
+  }
+  const matches = mapped.filter(
+    (match): match is NonNullable<typeof match> => match !== undefined,
+  )
   if (matches.length === 0) {
-    const listed = choices
-      .slice(0, 12)
-      .map((option) => option.label || option.value)
-      .join(', ')
-    const more = choices.length > 12 ? ', …' : ''
     return skipEntry(
       base,
       `no option matches "${value}" (options: ${listed}${more})`,
@@ -1217,19 +1243,13 @@ function choiceEntry(
   dateOrder: DateOrder | undefined,
 ): PlanEntry {
   const choices = field.options ?? []
+  const order = dateOrderFor(field, dateOrder)
   if (
     field.kind === 'select' &&
     field.inputType === 'select-multiple' &&
     choices.length > 0
   ) {
-    return multipleChoiceEntry(
-      field,
-      value,
-      base,
-      common,
-      confidence,
-      dateOrder,
-    )
+    return multipleChoiceEntry(field, value, base, common, confidence, order)
   }
   if (choices.length === 0) {
     // Custom dropdowns often render options only once opened.
@@ -1243,7 +1263,7 @@ function choiceEntry(
       reason: 'options load when the dropdown opens; matched by text on apply',
     }
   }
-  const match = matchOption(value, choices, common.concept, dateOrder)
+  const match = matchOption(value, choices, common.concept, order)
   if (!match) {
     const listed = choices
       .slice(0, 12)
