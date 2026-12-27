@@ -193,8 +193,10 @@ export function usePushToTalk({
           reportVoiceError(error)
           dispatch({ type: 'ended' })
           resetLive()
+          return null
         }
-        return null
+        // Let the stop path report it; only a cancel stays silent.
+        throw error
       })
       sessionRef.current = { id, session, spokenIn: chatIdRef.current }
       return
@@ -205,7 +207,7 @@ export function usePushToTalk({
     resetLive()
     if (!current) return
     if (effect.kind === 'cancel') {
-      void current.session.then((session) => session?.cancel())
+      void current.session.then((session) => session?.cancel()).catch(() => {})
       return
     }
     void dictations.finish(current, effect.hold)
