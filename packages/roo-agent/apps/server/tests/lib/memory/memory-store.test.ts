@@ -86,10 +86,14 @@ describe('memory store', () => {
     const store = useTempDb()
     await store.addNote({ text: 'Works on the GradIntel analytics project' })
     await store.addNote({ text: 'Prefers concise answers' })
+    await store.addNote({ text: 'हिन्दी में बात करें' })
 
     const matches = await store.listNotes({ query: 'gradintel analytics' })
     expect(matches).toHaveLength(1)
     expect(matches[0].text).toContain('GradIntel')
+    expect(
+      (await store.listNotes({ query: 'हिन्दी' })).map((note) => note.text),
+    ).toEqual(['हिन्दी में बात करें'])
 
     // These would be MATCH syntax errors if the query were not tokenized.
     expect(await store.listNotes({ query: '"NEAR(' })).toEqual([])
@@ -263,5 +267,6 @@ describe('buildFtsQuery', () => {
     expect(buildFtsQuery('re\u0301sume\u0301')).toBe('"résumé"')
     expect(buildFtsQuery('İstanbul')).not.toContain('"stanbul"')
     expect(buildFtsQuery('İstanbul')).not.toBeNull()
+    expect(buildFtsQuery('சென்னை')).toBe('"சென்னை"')
   })
 })
