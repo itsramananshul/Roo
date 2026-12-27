@@ -43,6 +43,9 @@ describe('markdown-first web_read', () => {
       'https://docs.test/guide/index.md',
     )
     expect(markdownSiblingUrl(new URL('https://docs.test/a.md'))).toBeNull()
+    expect(
+      markdownSiblingUrl(new URL('https://docs.test/api?version=1')),
+    ).toBeNull()
     expect(llmsTxtCandidates(new URL('https://docs.test/a/b/page'), 4)).toEqual(
       [
         'https://docs.test/a/b/llms.txt',
@@ -72,6 +75,40 @@ describe('markdown-first web_read', () => {
     })
     expect(result.extracted?.extractor).toBe('markdown:sibling')
     expect(result.sourceUrl).toBe(`${PAGE}.md`)
+  })
+
+  it('does not substitute a query-less sibling for a page with a query', async () => {
+    const result = await tryMarkdownFirst('https://docs.test/api?version=1', {
+      fetchImpl: fakeFetch({
+        'https://docs.test/api?version=1': {
+          type: 'text/html',
+          body: '<html><body>API version 1</body></html>',
+        },
+        'https://docs.test/api.md': {
+          type: 'text/markdown',
+          body: '# API version 3\n\nThis describes version 3 of the API with details.\n',
+        },
+      }),
+    })
+    expect(result.extracted).toBeUndefined()
+  })
+
+  it('does not match an llms.txt link that drops the query', () => {
+    const llms = '[API v3](https://docs.test/api.md)'
+    expect(
+      findLlmsLink(
+        llms,
+        'https://docs.test/llms.txt',
+        'https://docs.test/api?version=1',
+      ),
+    ).toBeNull()
+    expect(
+      findLlmsLink(
+        '[API v1](https://docs.test/api.md?version=1)',
+        'https://docs.test/llms.txt',
+        'https://docs.test/api?version=1',
+      ),
+    ).toBe('https://docs.test/api.md?version=1')
   })
 
   it('follows the nearest llms.txt link to this page', async () => {
