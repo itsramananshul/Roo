@@ -607,6 +607,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     } catch {
       return { datasets: [], error: `Invalid itemSelector: ${itemSelector}` }
     }
+    if (items.length === 0) return { datasets: [] }
     const names = Object.keys(fields)
     const rows: string[][] = []
     for (const item of items) {
