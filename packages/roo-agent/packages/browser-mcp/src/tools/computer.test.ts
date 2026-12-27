@@ -202,7 +202,7 @@ describe('computer held keys and modifiers', () => {
   it('presses the plus key with and without a modifier', async () => {
     const target = page()
     const combo = await target.run({ action: 'key', keys: 'ctrl++' })
-    expect(combo.content[0]).toMatchObject({ text: 'Pressed Control++.' })
+    expect(combo?.content[0]).toMatchObject({ text: 'Pressed Control++.' })
     expect(target.events).toContainEqual(
       expect.objectContaining({
         type: 'keyDown',

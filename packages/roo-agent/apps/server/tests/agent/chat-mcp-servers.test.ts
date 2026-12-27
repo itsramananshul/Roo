@@ -534,6 +534,28 @@ describe.skipIf(!isolated)(
   },
 )
 
+describe.skipIf(!isolated)('a custom MCP server whose tools change', () => {
+  it('uses the new tool list on the next message of the open chat', async () => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}/mcp`
+    let server = serve(mcpServer(['old_tool']), port)
+    const chat = openChat([url])
+    const first = await chat.send('hello')
+    expect(first.tools).toContain('old_tool')
+
+    await server.stop(true)
+    server = serve(mcpServer(['new_tool']), port)
+    const second = await chat.send('hello again')
+    expect(second.tools).toContain('new_tool')
+    expect(second.tools).not.toContain('old_tool')
+    expect(chat.builds()).toBe(2)
+
+    const later = await chat.send('still there')
+    expect(later.tools).toContain('new_tool')
+    expect(chat.builds()).toBe(2)
+  })
+})
+
 describe.skipIf(!isolated)('custom MCP tools with clashing names', () => {
   it('offers both apps tools under their app names and calls the right app', async () => {
     const callsA: string[] = []

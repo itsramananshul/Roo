@@ -146,6 +146,6 @@ export async function readText(
   response: Response,
   watch: StallWatch,
 ): Promise<string> {
-  const bytes = await readBody(response, watch)
+  const bytes = (await readBody(response, watch)) ?? new Uint8Array()
   return bodyDecoder(response, bytes).decode(bytes)
 }

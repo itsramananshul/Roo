@@ -292,6 +292,8 @@ export class AiSdkAgent {
     /** URLs of the custom MCP servers this agent has no tools of. */
     readonly missingMcpServers: readonly string[],
     private turn: { messages: number },
+    /** Whether a connected custom app now offers a different tool list. */
+    private _customToolsChanged?: () => Promise<boolean>,
   ) {}
 
   /** How many user messages at the end of the chat the next turn works on. */
@@ -302,6 +304,12 @@ export class AiSdkAgent {
   /** Tool names registered on this agent — used to sanitize messages during session rebuilds. */
   get toolNames(): Set<string> {
     return this._toolNames
+  }
+
+  /** Whether a connected custom app now offers a different tool list. */
+  async customMcpToolsChanged(): Promise<boolean> {
+    if (!this._customToolsChanged) return false
+    return await this._customToolsChanged().catch(() => false)
   }
 
   /** The page the agent last used, for the agent that replaces this one. */
@@ -600,6 +608,7 @@ export class AiSdkAgent {
         currentPage,
         [...(config.skipMcpServers ?? []), ...customMcp.unavailable],
         turn,
+        customMcp.customToolsChanged,
       )
       clientsTransferred = true
       return result
