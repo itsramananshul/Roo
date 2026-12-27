@@ -33,7 +33,7 @@ let busy = false
 let lastResult: { result: string; reason: string; at: string } | null = null
 let latestVersion = '0.0.201'
 let downloadPhase = 'ready'
-let downloadVersion = '0.0.201'
+let downloadVersion: string | null = '0.0.201'
 let installerGone = false
 let oldDownloadFinishes = false
 /** Every request that starts an install, as its query. */
@@ -231,7 +231,7 @@ describe('installing from the updates page', () => {
     expect(downloadsRequested).toBe(1)
     oldDownloadFinishes = true
     await until('second download', () => downloadsRequested === 2, 3000)
-    expect(downloadVersion).toBe('0.0.202')
+    expect(String(downloadVersion)).toBe('0.0.202')
   })
 
   it('offers the download again when the installer is gone', async () => {

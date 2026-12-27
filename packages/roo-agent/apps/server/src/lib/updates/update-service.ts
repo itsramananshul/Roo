@@ -747,7 +747,7 @@ export class UpdateService {
           dmgPath: this.downloadPath,
           bundlePath: this.bundlePath as string,
           updatesDir: this.updatesDir,
-          version,
+          version: version ?? undefined,
           spawner: this.options.spawner,
           env: this.options.env,
         })
