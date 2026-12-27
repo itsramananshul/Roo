@@ -104,6 +104,29 @@ describe('KlavisService', () => {
     expect(client.createStrataCalls).toEqual([])
   })
 
+  it('does not retry a refused Klavis key like an outage', async () => {
+    let connects = 0
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      createClient: () => asClient(new StubKlavisClient()),
+      connectedAppsStore: new MemoryConnectedAppsStore(),
+      retryDelaysMs: [10, 10, 10],
+      connect: async () => {
+        connects++
+        throw new Error('Klavis error: 401 Unauthorized - bad key')
+      },
+    })
+    service.activate()
+    await nextTick()
+    await nextTick()
+    expect(service.getProxyStatus()).toEqual({
+      state: 'unavailable',
+      error: 'Klavis error: 401 Unauthorized - bad key',
+    })
+    await new Promise((resolve) => setTimeout(resolve, 40))
+    expect(connects).toBe(1)
+  })
+
   it('tells listeners when the MCP tool catalogue changes', async () => {
     const service = new KlavisService({
       rooId: 'roo-1',

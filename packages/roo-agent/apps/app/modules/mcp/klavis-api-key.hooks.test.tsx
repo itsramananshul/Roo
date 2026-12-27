@@ -133,4 +133,63 @@ describe('saving a Klavis API key', () => {
       count: 1,
     })
   })
+
+  it('keeps checking while connecting so a refused key shows its error', async () => {
+    let saved = false
+    let reads = 0
+    globalThis.fetch = (async (
+      input: RequestInfo | URL,
+      init?: RequestInit,
+    ) => {
+      const url = String(input)
+      if (url === `${SERVER}/klavis/api-key`) {
+        if (init?.method === 'PUT') {
+          saved = true
+          return Response.json({
+            configured: true,
+            source: 'settings',
+            connection: 'own-key',
+            status: { state: 'connecting' },
+          })
+        }
+        reads++
+        if (!saved) {
+          return Response.json({
+            configured: false,
+            source: null,
+            status: { state: 'stopped' },
+          })
+        }
+        return Response.json({
+          configured: true,
+          source: 'settings',
+          connection: 'own-key',
+          status:
+            reads >= 2
+              ? {
+                  state: 'unavailable',
+                  error: 'Klavis error: 401 Unauthorized',
+                }
+              : { state: 'connecting' },
+        })
+      }
+      if (url.startsWith(`${SERVER}/klavis/user-integrations`)) {
+        return Response.json({ integrations: [], count: 0 })
+      }
+      return new Response('not found', { status: 404 })
+    }) as typeof fetch
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, networkMode: 'always' } },
+    })
+    await render(client)
+
+    await act(async () => {
+      await key.save.mutateAsync('badkey')
+      await Bun.sleep(1_200)
+    })
+    expect(key.status.data?.status).toEqual({
+      state: 'unavailable',
+      error: 'Klavis error: 401 Unauthorized',
+    })
+  })
 })
