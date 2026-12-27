@@ -892,8 +892,10 @@ export function fieldConcept(field: FormField): FieldConcept | undefined {
   if (field.inputType === 'tel') return telFieldConcept(field)
   if (field.inputType === 'url') {
     const named = conceptFromText(`${field.label} ${field.name}`)?.concept
-    const concept = named === 'linkedin' || named === 'github' ? named : 'url'
-    return { concept, confidence: 0.85, via: 'type=url' }
+    if (named === 'linkedin' || named === 'github' || named === 'url') {
+      return { concept: named, confidence: 0.85, via: 'type=url' }
+    }
+    return undefined
   }
 
   // A select labelled "Title" with Mr/Ms options is a salutation, not a job title.
