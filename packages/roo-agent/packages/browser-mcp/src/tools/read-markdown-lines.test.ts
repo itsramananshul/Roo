@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { buildContentMarkdownExpression } from '@roo/browser-core/content-markdown'
 import { parseHTML } from 'linkedom'
+import { getPageHtml } from './web-read/page-access'
 
 const DISPLAY: Record<string, string> = {
   BODY: 'block',
@@ -73,6 +74,54 @@ describe('page markdown keeps separate things apart', () => {
         false,
       ),
     ).toBe('Kettle $10\n5 left')
+  })
+
+  it('reads text inside open shadow roots', async () => {
+    const { document, window } = parseHTML(
+      '<html><body><div>Outside text</div><div id="host"></div></body></html>',
+    )
+    const host = document.getElementById('host') as unknown as Element & {
+      attachShadow: (init: { mode: 'open' }) => ShadowRoot
+    }
+    const shadow = host.attachShadow({ mode: 'open' })
+    shadow.innerHTML =
+      '<h2>Order 4711</h2><p>Your parcel arrives on Friday.</p>'
+    const getComputedStyle = (el: HTMLElement) => ({
+      display: el.style.display || DISPLAY[el.tagName] || 'inline',
+      visibility: 'visible',
+    })
+    const readDocument = new Function(
+      'document',
+      'window',
+      'getComputedStyle',
+      `return ${buildContentMarkdownExpression({ includeLinks: true })}`,
+    ) as (
+      document: Document,
+      window: { innerHeight: number; innerWidth: number },
+      getComputedStyle: (el: HTMLElement) => {
+        display: string
+        visibility: string
+      },
+    ) => string
+    expect(readDocument(document, window, getComputedStyle)).toBe(
+      'Outside text\n\n## Order 4711\n\nYour parcel arrives on Friday.',
+    )
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => ({
+          result: {
+            value: new Function('document', 'window', `return ${expression}`)(
+              document,
+              window,
+            ),
+          },
+        }),
+      },
+    } as unknown as Parameters<typeof getPageHtml>[0]
+    const html = await getPageHtml(session)
+    expect(html).toContain('Order 4711')
+    expect(html).toContain('Your parcel arrives on Friday.')
+    expect(html).toContain('Outside text')
   })
 
   it('keeps nested lists and quotes as they were', () => {
