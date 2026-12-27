@@ -40,6 +40,7 @@ import {
   MAX_DOMAIN_CHARS,
   MAX_EXCLUDED_DOMAINS,
   normalizeDomainEntry,
+  toUrlHost,
   unreadableDomainEntries,
 } from '../../lib/browsing-memory/exclusions'
 import { CdpTabReader } from '../../lib/browsing-memory/page-reader'
@@ -176,6 +177,12 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
         const parsed = parseSince(since, Date.now())
         if (parsed === null) return c.json({ error: 'Unreadable since' }, 400)
         sinceMs = parsed
+      }
+      if (site) {
+        const normalized = normalizeDomainEntry(site)
+        if (!normalized || !toUrlHost(normalized)) {
+          return c.json({ error: 'Not a site name' }, 400)
+        }
       }
       const pages = await store.search({
         query: q,
