@@ -46,7 +46,7 @@ export interface ClipboardLike {
   getData?: (type: string) => string
 }
 
-export type PictureLoader = (src: string) => Promise<File>
+export type PictureLoader = (src: string, signal?: AbortSignal) => Promise<File>
 
 export interface ClipboardPasteOptions {
   /** False when the composer cannot take attachments (busy, or switched off). */
@@ -55,6 +55,8 @@ export interface ClipboardPasteOptions {
   existingAttachmentCount?: number
   attach: (files: File[]) => unknown
   loadPicture?: PictureLoader
+  /** How long all pictures of one paste may take to load together. */
+  loadTimeoutMs?: number
   /** The composer's existing error reporter (toast or attachment strip). */
   onError?: (message: string) => void
   /** Called once when pictures were selected but attaching is switched off. */
@@ -66,6 +68,8 @@ export interface ClipboardPasteResult {
   preventDefault: boolean
   /** True while pictures are still being loaded or attached (see done). */
   pending: boolean
+  /** True when pending pictures come from their addresses, which can take long. */
+  loadingPictures: boolean
   /** Resolves once every selected picture has been loaded and attached. */
   done: Promise<void>
 }
@@ -588,6 +592,7 @@ function loadDataPicture(src: string): File {
 async function loadRemotePicture(
   raw: string,
   deps: PictureLoaderDeps,
+  signal?: AbortSignal,
 ): Promise<File> {
   const classified = classifyPictureSource(raw)
   if (classified.kind === 'blocked') {
@@ -609,7 +614,10 @@ async function loadRemotePicture(
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch.bind(globalThis)
   const timeoutMs = deps.timeoutMs ?? PICTURE_LOAD_TIMEOUT_MS
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  const abort = () => controller.abort()
+  const timer = setTimeout(abort, timeoutMs)
+  if (signal?.aborted) abort()
+  signal?.addEventListener('abort', abort, { once: true })
   try {
     let response: Response
     try {
@@ -661,22 +669,24 @@ async function loadRemotePicture(
     })
   } finally {
     clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
   }
 }
 
 export async function loadPictureAsFile(
   src: string,
   deps: PictureLoaderDeps = {},
+  signal?: AbortSignal,
 ): Promise<File> {
   const trimmed = src.trim()
   if (/^data:/i.test(trimmed)) return loadDataPicture(trimmed)
-  return loadRemotePicture(trimmed, deps)
+  return loadRemotePicture(trimmed, deps, signal)
 }
 
 export function createPictureLoader(
   deps: PictureLoaderDeps = {},
 ): PictureLoader {
-  return (src) => loadPictureAsFile(src, deps)
+  return (src, signal) => loadPictureAsFile(src, deps, signal)
 }
 
 const defaultPictureLoader = createPictureLoader()
@@ -688,6 +698,37 @@ async function isTinyLoadedPicture(file: File): Promise<boolean> {
     return size !== null && isTinySize(size.width, size.height)
   } catch {
     return false
+  }
+}
+
+/**
+ * Loads the pictures of one paste side by side under one time limit, so a slow
+ * site holds the message back once and not once per picture.
+ */
+async function loadTogether(
+  entries: Array<{ src: string }>,
+  loader: PictureLoader,
+  timeoutMs: number,
+): Promise<PromiseSettledResult<File>[]> {
+  const limit = new AbortController()
+  const timer = setTimeout(() => limit.abort(), timeoutMs)
+  try {
+    return await Promise.allSettled(
+      entries.map(({ src }) => {
+        const late = new Promise<never>((_resolve, reject) => {
+          limit.signal.addEventListener('abort', () =>
+            reject(
+              new PictureLoadError(
+                `"${pictureBaseName(new URL(src.trim()))}" took too long to load.`,
+              ),
+            ),
+          )
+        })
+        return Promise.race([loader(src, limit.signal), late])
+      }),
+    )
+  } finally {
+    clearTimeout(timer)
   }
 }
 
@@ -728,23 +769,24 @@ function attachLoadedInOrder(
   pending.push(
     (async () => {
       const errors = [...deferredErrors]
-      // One at a time, in page order: a selection of large pictures must not
-      // buffer all of them in memory before the size cap can refuse them.
-      for (const entry of chosen) {
-        let file: File | null = null
-        try {
-          const loaded = await loader(entry.src)
-          if (!(await isTinyLoadedPicture(loaded))) file = loaded
-        } catch (error) {
+      const loaded = await loadTogether(
+        chosen,
+        loader,
+        options.loadTimeoutMs ?? PICTURE_LOAD_TIMEOUT_MS,
+      )
+      // Attached in page order, whichever arrived first.
+      for (const picture of loaded) {
+        if (picture.status === 'rejected') {
           errors.push(
-            error instanceof Error
-              ? error.message
+            picture.reason instanceof Error
+              ? picture.reason.message
               : 'The picture could not be loaded.',
           )
+          continue
         }
-        if (!file) continue
+        if (await isTinyLoadedPicture(picture.value)) continue
         try {
-          await options.attach([file])
+          await options.attach([picture.value])
         } catch {}
       }
       // Reported last, so a successful attach cannot clear them.
@@ -774,6 +816,7 @@ export function handleClipboardPaste(
   }
 
   const pending: Promise<unknown>[] = []
+  let loadingPictures = false
 
   const attachAll = (list: File[]) => {
     if (list.length === 0) return
@@ -797,7 +840,8 @@ export function handleClipboardPaste(
   const loadPictures = (
     entries: Array<{ src: string }>,
     deferredErrors: string[] = [],
-  ) =>
+  ) => {
+    loadingPictures = canAttach
     attachLoadedInOrder(entries, deferredErrors, {
       canAttach,
       loader,
@@ -805,10 +849,12 @@ export function handleClipboardPaste(
       pending,
       notifyDisabled,
     })
+  }
 
   const result = (preventDefault: boolean): ClipboardPasteResult => ({
     preventDefault,
     pending: pending.length > 0,
+    loadingPictures,
     done: Promise.all(pending).then(() => {}),
   })
 

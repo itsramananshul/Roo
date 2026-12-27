@@ -104,6 +104,8 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
     const [isDragging, setIsDragging] = useState(false)
     const [pastingCount, setPastingCount] = useState(0)
     const pasteCountRef = useRef(0)
+    /** Pastes whose pictures are still loading from a website. */
+    const [loadingPastes, setLoadingPastes] = useState(0)
     const [activeTabOption, setActiveTabOption] = useState<string | undefined>(
       undefined,
     )
@@ -333,8 +335,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       return () => document.removeEventListener('mousedown', handleClickOutside)
     }, [mentionState.isOpen, closeMention])
 
-    const canAttach =
-      !isBusy && !sendDisabled && !isPastingPictures && Boolean(onAddFiles)
+    const canAttach = !isBusy && !sendDisabled && Boolean(onAddFiles)
 
     // Size, type and count limits are enforced by the owner's staging step,
     // which can tell the user why a file was refused.
@@ -430,7 +431,7 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
           if (files.length > 0 && canAttach) addFiles(files)
         }}
       >
-        {(attachments.length > 0 || isDragging) && (
+        {(attachments.length > 0 || isDragging || loadingPastes > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 px-1 pb-1.5">
             {attachments.map((attachment) => (
               <span
@@ -459,6 +460,11 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 </button>
               </span>
             ))}
+            {loadingPastes > 0 && (
+              <output className="text-[11px] text-muted-foreground">
+                Loading pictures…
+              </output>
+            )}
             {isDragging && (
               <span className="text-[11px] text-muted-foreground">
                 Drop to attach
@@ -501,9 +507,12 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
                 if (result.pending) {
                   pasteCountRef.current += 1
                   setPastingCount(pasteCountRef.current)
+                  const { loadingPictures } = result
+                  if (loadingPictures) setLoadingPastes((count) => count + 1)
                   void result.done.finally(() => {
                     pasteCountRef.current -= 1
                     setPastingCount(pasteCountRef.current)
+                    if (loadingPictures) setLoadingPastes((count) => count - 1)
                   })
                 }
               }}

@@ -28,6 +28,9 @@ mock.module('@/components/elements/tab-picker-popover', () => ({
     return null
   },
 }))
+mock.module('@/lib/browser/helpers', () => ({
+  getAgentServerUrl: async () => 'http://127.0.0.1:1',
+}))
 mock.module('./PointAtButton', () => ({ PointAtButton: () => null }))
 mock.module('./VoiceInputButton', () => ({ VoiceInputButton: () => null }))
 
@@ -305,6 +308,56 @@ describe('pasting and dropping in the composer', () => {
     expect(prevented).toBe(0)
     expect(addedFiles).toHaveLength(1)
     expect(addedFiles[0]?.type).toBe('image/png')
+  })
+
+  it('says that pictures load, takes a screenshot meanwhile and then sends all', async () => {
+    const realFetch = globalThis.fetch
+    const answers: Array<() => void> = []
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        const png = Buffer.from(dataPicture().split(',')[1] ?? '', 'base64')
+        answers.push(() => resolve(new Response(png)))
+      })) as unknown as typeof fetch
+    const paste = (files: File[], data: Record<string, string>) =>
+      act(async () => {
+        handlers('textarea').onPaste({
+          clipboardData: { files, getData: (type: string) => data[type] ?? '' },
+          preventDefault: () => {},
+        })
+        await Bun.sleep(5)
+      })
+    const send = () =>
+      act(async () => handlers('form').onSubmit({ preventDefault() {} }))
+    try {
+      await open('Look at these')
+      await paste([], {
+        'text/plain': 'Look',
+        'text/html':
+          '<p>Look</p><img src="https://a.test/1.png"><img src="https://a.test/2.png">',
+      })
+      expect(answers).toHaveLength(2)
+      expect(document.body.textContent).toContain('Loading pictures…')
+      await send()
+      expect(sent).toEqual([])
+
+      await paste([picture()], {})
+      expect(addedFiles.map((file) => file.name)).toEqual(['image.png'])
+
+      await act(async () => {
+        for (const answer of answers.toReversed()) answer()
+        await Bun.sleep(5)
+      })
+      expect(addedFiles.map((file) => file.name)).toEqual([
+        'image.png',
+        '1.png',
+        '2.png',
+      ])
+      expect(document.body.textContent).not.toContain('Loading pictures…')
+      await send()
+      expect(sent).toEqual(['Look at these'])
+    } finally {
+      globalThis.fetch = realFetch
+    }
   })
 
   it('attaches a Word picture when only that picture was selected', async () => {

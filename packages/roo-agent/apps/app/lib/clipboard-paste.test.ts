@@ -197,7 +197,7 @@ describe('pictures in the clipboard', () => {
     expect(calls).toHaveLength(1)
   })
 
-  it('keeps the text at the caret and loads two web pictures one at a time in order', async () => {
+  it('keeps the text at the caret and loads two web pictures together, in page order', async () => {
     const attached: File[][] = []
     const errors: string[] = []
     const loaded: string[] = []
@@ -213,7 +213,10 @@ describe('pictures in the clipboard', () => {
           loaded.push(src)
           active += 1
           mostAtOnce = Math.max(mostAtOnce, active)
-          await new Promise((resolve) => setTimeout(resolve, 5))
+          // The second one arrives first.
+          await new Promise((resolve) =>
+            setTimeout(resolve, src.endsWith('first.png') ? 10 : 1),
+          )
           active -= 1
           return new File(
             ['png'],
@@ -230,7 +233,7 @@ describe('pictures in the clipboard', () => {
     expect(result.preventDefault).toBe(false)
     expect(result.pending).toBe(true)
     await result.done
-    expect(mostAtOnce).toBe(1)
+    expect(mostAtOnce).toBe(2)
     expect(loaded).toEqual([
       'https://example.com/first.png',
       'https://example.com/second.png',
@@ -241,6 +244,67 @@ describe('pictures in the clipboard', () => {
     ])
     expect(errors).toEqual([])
   })
+
+  it('gives all pictures of a paste one time limit and keeps those in time', async () => {
+    const attached: File[][] = []
+    const errors: string[] = []
+    const aborted: string[] = []
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/slow1.png"><img src="https://example.com/good.png"><img src="https://example.com/slow2.png">',
+      }),
+      {
+        loadTimeoutMs: 60,
+        loadPicture: (src, signal) => {
+          if (src.endsWith('good.png'))
+            return Promise.resolve(picture('good.png'))
+          signal?.addEventListener('abort', () => aborted.push(src))
+          return new Promise<File>(() => {})
+        },
+        attach: (files) => attached.push(files),
+        onError: (message) => errors.push(message),
+      },
+    )
+    expect(result.loadingPictures).toBe(true)
+    await result.done
+    expect(attached.flat().map((file) => file.name)).toEqual(['good.png'])
+    expect(errors).toEqual([
+      '"slow1.png" took too long to load.',
+      '"slow2.png" took too long to load.',
+    ])
+    // One limit for both, not one after the other.
+    expect(aborted).toHaveLength(2)
+  }, 1_000)
+
+  it('stops the request itself when the paste runs out of time', async () => {
+    let stopped = false
+    const errors: string[] = []
+    const result = handleClipboardPaste(
+      clipboard({
+        text: 'hello',
+        html: '<p>hello</p><img src="https://example.com/slow.png">',
+      }),
+      {
+        loadTimeoutMs: 20,
+        loadPicture: createPictureLoader({
+          serverUrl: async () => SERVER,
+          fetchImpl: ((_input: RequestInfo | URL, init?: RequestInit) =>
+            new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => {
+                stopped = true
+                reject(new Error('aborted'))
+              })
+            })) as typeof fetch,
+        }),
+        attach: () => {},
+        onError: (message) => errors.push(message),
+      },
+    )
+    await result.done
+    expect(stopped).toBe(true)
+    expect(errors).toEqual(['"slow.png" took too long to load.'])
+  }, 1_000)
 
   it('keeps reporting a blocked picture after attaching a good one', async () => {
     const attached: File[][] = []
