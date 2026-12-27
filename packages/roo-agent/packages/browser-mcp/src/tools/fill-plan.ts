@@ -1570,13 +1570,20 @@ function readBackStatus(
         .join(', ')
       return { status: ok ? 'ok' : 'mismatch', actual: labels }
     }
-    const label =
-      field.options?.find((item) => item.value === actual)?.label ?? actual
+    const custom = field.kind === 'custom-select'
+    const label = custom
+      ? (field.options?.find((item) => item.value === actual)?.label ?? actual)
+      : (field.options?.find((item) => item.selected)?.label ??
+        field.options?.find((item) => item.value === actual)?.label ??
+        actual)
     const wanted = entry.display ?? expected
-    const ok =
-      actual === expected ||
-      sameChoice(label, wanted) ||
-      (field.kind === 'custom-select' && showsChoice(actual, wanted))
+    const ok = custom
+      ? actual === expected ||
+        sameChoice(label, wanted) ||
+        showsChoice(actual, wanted)
+      : sameChoice(label, wanted) ||
+        (label === '' && actual === expected) ||
+        (!field.options?.length && actual === expected)
     return { status: ok ? 'ok' : 'mismatch', actual: label }
   }
   const squash = (text: string) => text.replace(/\s+/g, ' ').trim()
