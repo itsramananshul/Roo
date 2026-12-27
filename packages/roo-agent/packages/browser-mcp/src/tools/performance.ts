@@ -9,7 +9,14 @@ import {
   collectAuditFacts,
   formatAudit,
 } from './page-audit'
-import { getPageMonitor, monitorState, type PageMonitor } from './page-monitor'
+import {
+  existingPageMonitor,
+  getPageMonitor,
+  livePageMonitors,
+  monitorState,
+  type PageMonitor,
+  peekMonitorState,
+} from './page-monitor'
 import { keepTabLive, releaseTabLive } from './tab-guard'
 import { analyzeTrace, formatInsights, type TraceEvent } from './trace-insights'
 import { wrapUntrusted } from './trust-boundary'
@@ -52,6 +59,7 @@ interface TraceState {
   events: TraceEvent[]
   dropped: number
   listening: boolean
+  page?: number
   complete?: () => void
 }
 
@@ -64,10 +72,11 @@ function traceState(monitor: PageMonitor): TraceState {
   }))
 }
 
-async function startTrace(monitor: PageMonitor): Promise<void> {
+async function startTrace(monitor: PageMonitor, page: number): Promise<void> {
   const state = traceState(monitor)
   if (state.recording) {
-    throw new Error('a trace is already recording on this page; stop it first')
+    const where = state.page === undefined ? 'this page' : `page ${state.page}`
+    throw new Error(`a trace is already recording on ${where}; stop it first`)
   }
   if (!state.listening) {
     monitor.on('Tracing.dataCollected', (params) => {
@@ -89,6 +98,7 @@ async function startTrace(monitor: PageMonitor): Promise<void> {
     },
   })
   state.recording = true
+  state.page = page
 }
 
 async function stopTrace(
@@ -111,7 +121,32 @@ async function stopTrace(
   state.complete = undefined
   const result = { events: state.events, dropped: state.dropped }
   state.events = []
+  state.page = undefined
   return result
+}
+
+/** Ends a recording trace on a page that goes back to the user; true if one was found. */
+export async function stopRecordingTrace(
+  browser: Parameters<typeof existingPageMonitor>[0],
+  pageId: number,
+): Promise<boolean> {
+  const monitor = await existingPageMonitor(browser, pageId)
+  if (!monitor) return false
+  const state = peekMonitorState<TraceState>(monitor, 'trace')
+  if (!state?.recording) return false
+  await stopTrace(monitor).catch(() => {})
+  return true
+}
+
+/** The page whose recording keeps the browser from starting another trace. */
+function recordingPage(
+  browser: Parameters<typeof livePageMonitors>[0],
+): number | undefined {
+  for (const monitor of livePageMonitors(browser)) {
+    const state = peekMonitorState<TraceState>(monitor, 'trace')
+    if (state?.recording && state.page !== undefined) return state.page
+  }
+  return undefined
 }
 
 async function reloadAndWait(monitor: PageMonitor): Promise<boolean> {
@@ -210,7 +245,7 @@ export const performance = defineTool({
           )
         }
         case 'start':
-          await startTrace(monitor)
+          await startTrace(monitor, args.page)
           return textResult(
             `Recording a performance trace of page ${args.page}. Act on the page, then call performance with action "stop".`,
             { page: args.page, recording: true },
@@ -218,7 +253,7 @@ export const performance = defineTool({
         case 'stop':
           return await summarize(args.page, url, await stopTrace(monitor))
         case 'trace': {
-          await startTrace(monitor)
+          await startTrace(monitor, args.page)
           let loaded = false
           try {
             loaded = await reloadAndWait(monitor)
@@ -238,9 +273,14 @@ export const performance = defineTool({
       }
     } catch (error) {
       if (borrowLive) await releaseTabLive(ctx.session, args.page)
-      return errorResult(
-        `performance ${args.action}: ${error instanceof Error ? error.message : String(error)}`,
-      )
+      let message = error instanceof Error ? error.message : String(error)
+      if (/Tracing has already been started/i.test(message)) {
+        const holder = recordingPage(ctx.session)
+        if (holder !== undefined) {
+          message = `${message} (a trace is recording on page ${holder}; stop it there first)`
+        }
+      }
+      return errorResult(`performance ${args.action}: ${message}`)
     } finally {
       if (borrowLive && args.action !== 'start') {
         await releaseTabLive(ctx.session, args.page)

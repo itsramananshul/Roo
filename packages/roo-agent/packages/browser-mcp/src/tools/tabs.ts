@@ -18,6 +18,7 @@ import {
 import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
+import { stopRecordingTrace } from './performance'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -448,6 +449,9 @@ async function giveBack(
     : 0
   const capturing = monitor ? networkCaptureFor(monitor).active : false
   if (monitor) await stopNetworkCapture(monitor)
+  const traceStopped = await stopRecordingTrace(ctx.session, pageId).catch(
+    () => false,
+  )
   await releaseTabLive(ctx.session, pageId)
   const notes = [
     ...(emulation.cleared ? [' Its emulation was reset.'] : []),
@@ -457,6 +461,7 @@ async function giveBack(
     ...(routes > 0 ? [' Its routes were removed.'] : []),
     ...(logpoints > 0 ? [' Its logpoints were removed.'] : []),
     ...(capturing ? [' Its network capture was stopped.'] : []),
+    ...(traceStopped ? [' Its performance recording was stopped.'] : []),
   ].join('')
   return textResult(
     mark === 'release'

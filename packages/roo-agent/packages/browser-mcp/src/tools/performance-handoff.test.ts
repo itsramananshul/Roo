@@ -1,0 +1,133 @@
+import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import { executeTool } from './framework'
+import { performance } from './performance'
+import { tabs } from './tabs'
+
+type Handler = (params: unknown, sessionId: string) => void
+
+function fakeBrowser() {
+  const handlers = new Map<string, Set<Handler>>()
+  const calls: Array<{ method: string; params: unknown; sessionId?: string }> =
+    []
+  let tracing = false
+  const apiFor = (sessionId: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_target, domain: string) =>
+          new Proxy(
+            {},
+            {
+              get: (_domain, name: string) => async (params: unknown) => {
+                const method = `${domain}.${name}`
+                calls.push({ method, params, sessionId })
+                if (method === 'Tracing.start') {
+                  if (tracing) {
+                    throw new Error(
+                      'Tracing has already been started (possibly in another tab)',
+                    )
+                  }
+                  tracing = true
+                }
+                if (method === 'Tracing.end') {
+                  tracing = false
+                  for (const handler of handlers.get(
+                    'Tracing.tracingComplete',
+                  ) ?? []) {
+                    handler({}, sessionId)
+                  }
+                }
+                return {}
+              },
+            },
+          ),
+      },
+    )
+  const protocol = {
+    session: (sessionId: string) => apiFor(sessionId),
+    onSessionEvent: (event: string, handler: Handler) => {
+      let set = handlers.get(event)
+      if (!set) {
+        set = new Set()
+        handlers.set(event, set)
+      }
+      set.add(handler)
+      return () => set?.delete(handler)
+    },
+    Target: {
+      attachToTarget: async ({ targetId }: { targetId: string }) => ({
+        sessionId: `monitor-${targetId}`,
+      }),
+      detachFromTarget: async () => {},
+      on: () => () => {},
+    },
+  }
+  const session = {
+    protocol,
+    connectionEpoch: () => 1,
+    pages: {
+      getSession: async (pageId: number) => ({
+        targetId: `target-${pageId}`,
+        sessionId: `page-${pageId}`,
+        session: apiFor(`page-${pageId}`),
+      }),
+      getInfo: (pageId: number) => ({
+        pageId,
+        tabId: 100 + pageId,
+        url: `https://example.test/${pageId}`,
+      }),
+      refresh: async (pageId: number) => ({
+        url: `https://example.test/${pageId}`,
+      }),
+    },
+  } as unknown as BrowserSession
+  return { session, calls }
+}
+
+const textOf = (result: { content?: unknown }) =>
+  (result.content as Array<{ text?: string }>)
+    .map((item) => item.text ?? '')
+    .join('\n')
+
+describe('a performance trace when its tab goes back to the user', () => {
+  it('is ended on handoff so another tab can record', async () => {
+    const { session, calls } = fakeBrowser()
+    const caller = { id: 'conversation:a', label: 'a', grantedTabIds: [101] }
+    const other = { id: 'conversation:b', label: 'b', grantedTabIds: [102] }
+    const started = await executeTool(
+      performance,
+      { page: 1, action: 'start' },
+      { session, caller },
+    )
+    expect(started.isError).toBeFalsy()
+    const back = await executeTool(
+      tabs,
+      { action: 'handoff', page: 1 },
+      { session, caller },
+    )
+    expect(back.isError).toBeFalsy()
+    expect(calls.some((c) => c.method === 'Tracing.end')).toBe(true)
+    expect(textOf(back)).toContain('performance recording was stopped')
+    const next = await executeTool(
+      performance,
+      { page: 2, action: 'start' },
+      { session, caller: other },
+    )
+    expect(next.isError).toBeFalsy()
+    expect(textOf(next)).toContain('Recording a performance trace of page 2')
+  })
+
+  it('names the recording page when the browser refuses another trace', async () => {
+    const { session } = fakeBrowser()
+    await executeTool(performance, { page: 1, action: 'start' }, { session })
+    const refused = await executeTool(
+      performance,
+      { page: 2, action: 'start' },
+      { session },
+    )
+    expect(refused.isError).toBe(true)
+    expect(textOf(refused)).toContain('already been started')
+    expect(textOf(refused)).toContain('page 1')
+  })
+})
