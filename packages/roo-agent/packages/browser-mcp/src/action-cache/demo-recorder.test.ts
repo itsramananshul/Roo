@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'bun:test'
+import type { BrowserSession } from '@roo/browser-core/core/session'
+import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import {
   actionFromEvent,
   appendDemoEvent,
   appendDemoStep,
   captureScript,
+  DemoRecording,
   type DemoStep,
   parseDemoEvent,
 } from './demo-recorder'
@@ -216,5 +219,75 @@ describe('keys that change fields and click', () => {
       page.fire('keyup', button, { key })
       expect(page.labels()).toEqual(['Click button "Send"'])
     }
+  })
+})
+
+describe('a demonstrated click on a button whose label changes', () => {
+  it('keeps the label the button had when it was clicked', async () => {
+    let onBinding:
+      | ((params: { name: string; payload: string }) => void)
+      | undefined
+    let binding = ''
+    const session = {
+      Runtime: {
+        enable: async () => {},
+        addBinding: async ({ name }: { name: string }) => {
+          binding = name
+        },
+        removeBinding: async () => {},
+        evaluate: async ({ expression }: { expression: string }) =>
+          expression === 'location.href'
+            ? { result: { value: PAGE } }
+            : { result: { objectId: 'button' } },
+        releaseObject: async () => ({}),
+      },
+      DOM: { describeNode: async () => ({ node: { backendNodeId: 7 } }) },
+      Accessibility: {
+        getPartialAXTree: async () => ({
+          nodes: [
+            {
+              backendNodeId: 7,
+              role: { value: 'button' },
+              name: { value: 'Following' },
+            },
+          ],
+        }),
+      },
+      Page: {
+        addScriptToEvaluateOnNewDocument: async () => ({ identifier: 's' }),
+        removeScriptToEvaluateOnNewDocument: async () => ({}),
+      },
+    } as unknown as ProtocolApi
+    const browser = {
+      pages: { getSession: async () => ({ session }) },
+      pageUi: {
+        onPageEvent: (
+          _page: number,
+          _event: string,
+          callback: (params: { name: string; payload: string }) => void,
+        ) => {
+          onBinding = callback
+          return () => {}
+        },
+      },
+    } as unknown as BrowserSession
+    const recording = await DemoRecording.start(browser, 1)
+    onBinding?.({
+      name: binding,
+      payload: JSON.stringify({
+        type: 'click',
+        url: PAGE,
+        role: 'button',
+        name: 'Follow',
+        css: '#follow',
+        xpath: '/html[1]/body[1]/button[1]',
+        tag: 'button',
+      }),
+    })
+    const steps = await recording.stop()
+    expect(steps.map((step) => step.label)).toContain('Click button "Follow"')
+    expect(steps.map((step) => step.label)).not.toContain(
+      'Click button "Following"',
+    )
   })
 })

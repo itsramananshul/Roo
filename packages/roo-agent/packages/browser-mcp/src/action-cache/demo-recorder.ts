@@ -383,16 +383,16 @@ export class DemoRecording {
   private async handle(payload: string): Promise<void> {
     const event = parseDemoEvent(payload)
     if (!event) return
-    // The accessibility tree is what replay validates against; prefer its
-    // role and name over the script's guess while the element still exists.
+    // The accessibility tree is what replay validates against, so take its
+    // role. Its name is read after the click, when a button may already say
+    // something new (Follow became Following); keep the name the script read
+    // at the click, and use the live one only when it could read none.
     if (event.css && event.type !== 'press') {
       const live = await liveIdentity(this.session, event.css).catch(
         () => undefined,
       )
-      if (live?.role) {
-        event.role = live.role
-        event.name = live.name
-      }
+      if (live?.role) event.role = live.role
+      if (!event.name?.trim() && live?.name) event.name = live.name
     }
     appendDemoEvent(this.steps, event)
   }
