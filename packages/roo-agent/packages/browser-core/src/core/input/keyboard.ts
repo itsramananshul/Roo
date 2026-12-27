@@ -99,9 +99,11 @@ for (const [alias, canonical] of Object.entries(KEY_ALIASES)) {
   KEY_NORMALIZE.set(alias.toLowerCase(), canonical)
 }
 
+// A real space key carries key ' ', which is what buttons and pages check for.
 export function normalizeKey(key: string): string {
-  if (KEY_MAP[key]) return key
-  return KEY_NORMALIZE.get(key.toLowerCase()) ?? key
+  if (KEY_MAP[key]) return key === 'Space' ? ' ' : key
+  const normalized = KEY_NORMALIZE.get(key.toLowerCase()) ?? key
+  return normalized === 'Space' ? ' ' : normalized
 }
 
 const VALID_NAMED_KEYS = Object.keys(KEY_MAP).filter((k) => k.length > 1)
