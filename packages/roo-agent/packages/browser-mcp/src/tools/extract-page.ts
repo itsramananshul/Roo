@@ -1047,16 +1047,17 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       .filter((key) => (counts.get(key) ?? 0) >= threshold)
       .sort((a, b) => tableColumn(a) - tableColumn(b))
       .slice(0, MAX_AUTO_COLUMNS)
-    const usedNames = new Map<string, number>()
+    const usedNames = new Set<string>()
     const fields: Record<string, ExtractFieldSpec> = {}
     const header = keys.map((key) => {
       const leaf = firstLeaf.get(key) as Leaf
       const base =
         leaf.label.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^_+|_+$/g, '') ||
         'field'
-      const count = (usedNames.get(base) ?? 0) + 1
-      usedNames.set(base, count)
-      const name = count === 1 ? base : `${base}_${count}`
+      let name = base
+      let suffix = 2
+      while (usedNames.has(name)) name = `${base}_${suffix++}`
+      usedNames.add(name)
       // :scope pins the path to the item's own children, so a deeper
       // element with the same tag/classes cannot be picked up instead.
       const selector = leaf.cell
