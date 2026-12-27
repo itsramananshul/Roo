@@ -440,7 +440,7 @@ export interface Species {
   side: 'reactant' | 'product'
 }
 
-const ARROW_RE = /\s*(?:<=>|<->|⇌|→|->|=>|=)\s*/
+const ARROW_RE = /\s*(?:<=>|<->|⇌|⟶|→|--+>|==+>|->|=>|=)\s*/
 
 /** Splits "2 H2 + O2 -> 2 H2O" into species, dropping any written coefficients. */
 export function parseEquation(equation: string): Species[] {

@@ -205,6 +205,17 @@ describe('chemistry', () => {
     expect(balanceEquation('2H2+O2=2H2O').text).toBe('2 H2 + O2 -> 2 H2O')
   })
 
+  it('accepts longer reaction arrows', () => {
+    for (const arrow of ['-->', '==>', '⟶', '→']) {
+      expect(balanceEquation(`H2 + O2 ${arrow} H2O`).text).toBe(
+        '2 H2 + O2 -> 2 H2O',
+      )
+    }
+    expect(balanceEquation('CaCO3 --> CaO + CO2').coefficients).toEqual([
+      1, 1, 1,
+    ])
+  })
+
   it('refuses equations without a unique balance', () => {
     expect(() => balanceEquation('H2 -> O2')).toThrow(/cannot be balanced/)
     expect(() => balanceEquation('C + O2 -> CO + CO2')).toThrow(
