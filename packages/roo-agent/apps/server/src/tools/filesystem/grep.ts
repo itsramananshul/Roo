@@ -277,7 +277,7 @@ export function createGrepTool(cwd: string): Tool {
 
         let globMatcher: InstanceType<typeof Bun.Glob> | null = null
         if (params.glob) {
-          let effectiveGlob = params.glob
+          let effectiveGlob = params.glob.normalize('NFC')
           if (!effectiveGlob.includes('/') && !effectiveGlob.includes('**')) {
             effectiveGlob = `**/${effectiveGlob}`
           }
@@ -334,8 +334,8 @@ export function createGrepTool(cwd: string): Tool {
           const isCovered = (path: string) =>
             !isBinaryPath(path) &&
             (!globMatcher ||
-              globMatcher.match(path) ||
-              globMatcher.match(join(prefix, path)))
+              globMatcher.match(path.normalize('NFC')) ||
+              globMatcher.match(join(prefix, path).normalize('NFC')))
           const files = walkFiles(searchPath, searchPath, (path) => {
             if (isCovered(path)) unopened.push(join(prefix, path))
           })

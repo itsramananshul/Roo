@@ -108,6 +108,13 @@ describe('filesystem_find', () => {
     expect(fromTop.text).toBe(expected)
   })
 
+  it('finds a file whose name has separate accent marks', async () => {
+    await writeFile(join(tmpDir, 're\u0301sume\u0301.txt'), '')
+    const result = await exec({ pattern: 'résumé*' })
+    expect(result.text).toContain('.txt')
+    expect(result.text).not.toContain('No files')
+  })
+
   it('skips node_modules', async () => {
     await mkdir(join(tmpDir, 'node_modules', 'pkg'), { recursive: true })
     await writeFile(join(tmpDir, 'node_modules', 'pkg', 'index.js'), '')
