@@ -201,6 +201,8 @@ export const NewScheduledTaskDialog: FC<NewScheduledTaskDialogProps> = ({
         }),
       })
       if (requestId !== refineRequestIdRef.current) return
+      if (form.getValues('query').trim() !== currentQuery) return
+      originalPromptRef.current = currentQuery
       setQueryWithUndo(refined)
     } catch (error) {
       if (requestId !== refineRequestIdRef.current) return
