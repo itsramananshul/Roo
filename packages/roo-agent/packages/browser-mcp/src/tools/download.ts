@@ -228,7 +228,11 @@ export const download = defineTool({
     // This call collected it: a later plain `downloads wait` moves on.
     tracker.claim(finished.guid, claimerOf(ctx.caller))
     if (finished.state === 'canceled') {
-      return errorResult('download: the download was canceled.')
+      return errorResult(
+        finished.canceledByRoo
+          ? 'download: the download was canceled.'
+          : 'download: the download did not finish: the site or the connection failed, or it was canceled.',
+      )
     }
 
     const suggestedFilename = finished.suggestedFilename

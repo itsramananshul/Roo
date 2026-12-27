@@ -477,6 +477,62 @@ describe('a download that stops receiving data', () => {
   })
 })
 
+describe('a download that does not finish', () => {
+  it('does not say it was canceled when the site or connection failed', async () => {
+    const browser = fakeBrowser()
+    const session = sessionWith(browser, () => {
+      browser.fire('downloadWillBegin', {
+        guid: 'g-fail',
+        url: 'https://files.test/report.pdf',
+        suggestedFilename: 'report.pdf',
+      })
+      browser.fire('downloadProgress', {
+        guid: 'g-fail',
+        state: 'canceled',
+        receivedBytes: 0,
+        totalBytes: 0,
+      })
+    })
+    const result = await executeTool(
+      download,
+      { page: 1, ref: 'e1' },
+      { session, callBudgetMs: 5_000 },
+    )
+    expect(result.isError).toBe(true)
+    expect(textOf(result)).toContain('the download did not finish')
+    expect(textOf(result)).not.toContain('the download was canceled')
+    const listed = await executeTool(downloads, { action: 'list' }, { session })
+    expect(textOf(listed)).toContain('failed')
+    expect(textOf(listed)).not.toContain('canceled')
+  })
+
+  it('still says canceled when Roo canceled it', async () => {
+    const browser = fakeBrowser()
+    const session = sessionWith(browser)
+    await executeTool(downloads, { action: 'list' }, { session })
+    browser.fire('downloadWillBegin', {
+      guid: 'g-stop',
+      url: 'https://files.test/a.bin',
+      suggestedFilename: 'a.bin',
+    })
+    const canceled = await executeTool(
+      downloads,
+      { action: 'cancel', guid: 'g-stop' },
+      { session },
+    )
+    expect(textOf(canceled)).toContain('Canceled download')
+    browser.fire('downloadProgress', {
+      guid: 'g-stop',
+      state: 'canceled',
+      receivedBytes: 0,
+      totalBytes: 0,
+    })
+    const listed = await executeTool(downloads, { action: 'list' }, { session })
+    expect(textOf(listed)).toContain('canceled')
+    expect(textOf(listed)).not.toContain('failed')
+  })
+})
+
 describe('a download behind a dialog', () => {
   function dialogSetup() {
     const browser = fakeBrowser()
