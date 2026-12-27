@@ -86,6 +86,19 @@ describe('rankCandidates', () => {
     )
   })
 
+  it('treats E-mail address like email address', () => {
+    expect(normalizeText('E-mail address')).toBe('email')
+    const ranked = rankCandidates(
+      'email address',
+      [
+        { ref: 'e1', role: 'link', name: 'Email support', order: 0 },
+        { ref: 'e2', role: 'textbox', name: 'E-mail address', order: 1 },
+      ],
+      2,
+    )
+    expect(ranked[0]?.ref).toBe('e2')
+  })
+
   it('returns nothing for unrelated queries and is deterministic', () => {
     expect(rankCandidates('quarterly revenue chart', candidates(), 5)).toEqual(
       [],

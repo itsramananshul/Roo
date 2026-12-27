@@ -60,7 +60,7 @@ const PHRASES: Array<[RegExp, string]> = [
   [/\bsign[\s-]?up\b|\bcreate (?:an )?account\b|\bjoin now\b/g, 'signup'],
   [/\bcheck[\s-]out\b/g, 'checkout'],
   [/\bshopping (?:cart|bag|basket)\b/g, 'cart'],
-  [/\be-mail\b|\bemail address\b/g, 'email'],
+  [/\bemail address\b|\be mail(?: address)?\b/g, 'email'],
   [/\buser[\s-]name\b/g, 'username'],
   [/\b(?:zip|postal|post) ?code\b/g, 'zip'],
   [/\b(?:phone|mobile|telephone|cell) (?:number|no)\b/g, 'phone'],
