@@ -1293,9 +1293,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     if (!lookup.pending || lookup.closed) return
     let cancelled = false
     let unwatchViews: (() => void) | undefined
-    lookup.timer = setTimeout(() => {
-      if (!cancelled) closeRememberedChatLookup()
-    }, REMEMBERED_CHAT_WAIT_MS)
+    const onTimeout = () => {
+      if (cancelled) return
+      // Only a waiting send is limited; without one the restore keeps trying.
+      if (pendingMessagesRef.current.length > 0) {
+        closeRememberedChatLookup()
+        return
+      }
+      lookup.timer = setTimeout(onTimeout, REMEMBERED_CHAT_WAIT_MS)
+    }
+    lookup.timer = setTimeout(onTimeout, REMEMBERED_CHAT_WAIT_MS)
     void (async () => {
       const pendingTab = panelTabRef.current ?? resolvePanelTabId()
       panelTabRef.current = pendingTab
@@ -1329,10 +1336,6 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           return
         }
         lookup.storedId = stored
-        if (lookup.timer !== undefined) {
-          clearTimeout(lookup.timer)
-          lookup.timer = undefined
-        }
         selectionTouchedRef.current = true
         setSearchParamsRef.current(
           { conversationId: stored },
@@ -1580,18 +1583,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }>
   >([])
 
-  // A send made before the remembered chat was known belongs to that chat
-  // once its restore starts; tag it so a failed restore drops it like any
-  // other message held for a chat that did not open.
+  // A send made before the remembered chat was known waits for that chat's
+  // restore to settle: it goes into that chat once shown, or into the new chat
+  // shown instead when it cannot be opened, so the text is not lost.
   useEffect(() => {
     const lookup = rememberedChatLookupRef.current
     if (!lookup.pending || lookup.storedId === undefined) return
     if (!isRestoringConversation || conversationIdParam !== lookup.storedId)
       return
-    for (const pending of pendingMessagesRef.current) {
-      if (pending.conversationId === undefined)
-        pending.conversationId = lookup.storedId
-    }
     lookup.pending = false
     lookup.closed = true
     if (lookup.timer !== undefined) {
@@ -1717,10 +1716,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     }
     const lookup = rememberedChatLookupRef.current
     if (lookup.pending) {
-      pendingMessagesRef.current.push({
-        ...params,
-        conversationId: lookup.storedId,
-      })
+      pendingMessagesRef.current.push(params)
       return true
     }
     const decision = decideChatSend({

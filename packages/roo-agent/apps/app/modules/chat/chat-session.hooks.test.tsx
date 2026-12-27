@@ -183,6 +183,38 @@ describe('a side panel opened again', () => {
     await panel.unmount()
   }, 10_000)
 
+  it('restores the remembered chat when its lookup is slower than the send limit', async () => {
+    savedConversation(
+      { id, targetType: 'browseros', providerId: OPENAI.id },
+      'old question',
+      'old answer',
+    )
+    await conversationPanelSelectionsStorage.setValue({ 7: id })
+    storageTiming.getMs = 1_100
+    const panel = await mountSession()
+    storageTiming.getMs = 0
+    await panel.settle(1_400)
+    expect(panel.session().conversationId).toBe(id)
+    await panel.unmount()
+  }, 10_000)
+
+  it('keeps a message held for a remembered chat that cannot be opened', async () => {
+    const gone = '00000000-0000-4000-8000-0000000000e1'
+    await conversationPanelSelectionsStorage.setValue({ 7: gone })
+    storageTiming.getMs = 150
+    const panel = await mountSession()
+    expect(panel.session().sendMessage({ text: 'kept here' })).toBe(true)
+    storageTiming.getMs = 0
+    await panel.settle(400)
+    expect(server.turns).toHaveLength(1)
+    expect(server.turns[0]).toMatchObject({
+      conversationId: panel.session().conversationId,
+      message: 'kept here',
+    })
+    expect(panel.session().conversationId).not.toBe(gone)
+    await panel.unmount()
+  }, 10_000)
+
   it('is blank again after the user starts a new chat', async () => {
     savedConversation(
       { id, targetType: 'browseros', providerId: OPENAI.id },
