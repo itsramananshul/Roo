@@ -135,11 +135,31 @@ function retryAfterSeconds(
   if (!APICallError.isInstance(error)) return undefined
   const headers = error.responseHeaders
   if (!headers) return undefined
-  const raw = headers['retry-after'] ?? headers['retry-after-ms']
-  if (!raw) return undefined
-  const value = Number(raw)
-  if (!Number.isFinite(value) || value <= 0) return undefined
-  return headers['retry-after-ms'] ? Math.ceil(value / 1000) : Math.ceil(value)
+  // Same precedence as the AI SDK: milliseconds, then seconds or an HTTP date.
+  let milliseconds: number | undefined
+  const retryAfterMs = headers['retry-after-ms']
+  if (retryAfterMs) {
+    const value = Number.parseFloat(retryAfterMs)
+    if (Number.isFinite(value)) milliseconds = value
+  }
+  const retryAfter = headers['retry-after']
+  if (retryAfter && milliseconds === undefined) {
+    const value = Number.parseFloat(retryAfter)
+    if (Number.isFinite(value)) {
+      milliseconds = value * 1000
+    } else {
+      const at = Date.parse(retryAfter)
+      if (Number.isFinite(at)) milliseconds = at - Date.now()
+    }
+  }
+  if (
+    milliseconds === undefined ||
+    !Number.isFinite(milliseconds) ||
+    milliseconds <= 0
+  ) {
+    return undefined
+  }
+  return Math.ceil(milliseconds / 1000)
 }
 
 function connectionFailed(
