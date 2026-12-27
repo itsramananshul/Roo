@@ -43,8 +43,16 @@ describe('cursor scan in frames', () => {
         },
       },
       DOM: {
-        describeNode: async ({ objectId }: { objectId: string }) => ({
-          node: { backendNodeId: objectId === 'obj-frame' ? 42 : 99 },
+        getDocument: async () => ({
+          root: {
+            backendNodeId: 1,
+            children: [
+              {
+                backendNodeId: 42,
+                attributes: ['data-__bcid', '0'],
+              },
+            ],
+          },
         }),
       },
     } as unknown as ProtocolApi
@@ -55,6 +63,64 @@ describe('cursor scan in frames', () => {
     expect(hits.get(42)).toEqual(['cursor:pointer'])
     expect(calls.length).toBeGreaterThan(0)
     expect(calls.every((call) => call.contextId === 7)).toBe(true)
+  })
+
+  test('resolves all hits with one DOM read instead of one query per hit', async () => {
+    let evaluateCalls = 0
+    let describeCalls = 0
+    let getDocumentCalls = 0
+    const session = {
+      Runtime: {
+        evaluate: async ({ expression }: { expression: string }) => {
+          evaluateCalls += 1
+          if (expression.includes('var out=[]')) {
+            return {
+              result: {
+                value: Array.from({ length: 20 }, (_, index) => ({
+                  marker: String(index),
+                  reasons: ['cursor:pointer'],
+                })),
+              },
+            }
+          }
+          if (expression.includes('removeAttribute')) {
+            return { result: { value: 0 } }
+          }
+          const marker = /==="(\d+)"/.exec(expression)?.[1]
+          return { result: { objectId: `obj-${marker ?? '0'}` } }
+        },
+      },
+      DOM: {
+        describeNode: async ({ objectId }: { objectId: string }) => {
+          describeCalls += 1
+          return {
+            node: { backendNodeId: 100 + Number(objectId.slice(4)) },
+          }
+        },
+        getDocument: async () => {
+          getDocumentCalls += 1
+          return {
+            root: {
+              backendNodeId: 1,
+              nodeName: '#document',
+              children: Array.from({ length: 20 }, (_, index) => ({
+                backendNodeId: 100 + index,
+                nodeName: 'DIV',
+                attributes: ['data-__bcid', String(index)],
+              })),
+            },
+          }
+        },
+      },
+    } as unknown as ProtocolApi
+
+    const hits = await findCursorHits(session)
+
+    expect(hits.size).toBe(20)
+    expect(hits.get(100)).toEqual(['cursor:pointer'])
+    expect(describeCalls).toBe(0)
+    expect(getDocumentCalls).toBe(1)
+    expect(evaluateCalls).toBe(2)
   })
 
   test('finds clickable boxes inside a shadow root', async () => {
@@ -85,7 +151,6 @@ describe('cursor scan in frames', () => {
         ? 'pointer'
         : 'auto',
     })
-    const objects = new Map<string, HTMLElement>()
     let nextObject = 1
     const session = {
       Runtime: {
@@ -103,19 +168,26 @@ describe('cursor scan in frames', () => {
           )(document, style)
           if (!returnByValue) {
             const objectId = value ? `obj${nextObject++}` : undefined
-            if (objectId) objects.set(objectId, value as HTMLElement)
             return { result: objectId ? { objectId } : {} }
           }
           return { result: { value } }
         },
       },
       DOM: {
-        describeNode: async ({ objectId }: { objectId: string }) => {
-          const element = objects.get(objectId)
-          return {
-            node: { backendNodeId: element && backendIds.get(element) },
-          }
-        },
+        getDocument: async () => ({
+          root: {
+            backendNodeId: 1,
+            children: elements
+              .filter((element) => element.hasAttribute('data-__bcid'))
+              .map((element) => ({
+                backendNodeId: backendIds.get(element),
+                attributes: [
+                  'data-__bcid',
+                  element.getAttribute('data-__bcid') as string,
+                ],
+              })),
+          },
+        }),
       },
     } as unknown as ProtocolApi
 
