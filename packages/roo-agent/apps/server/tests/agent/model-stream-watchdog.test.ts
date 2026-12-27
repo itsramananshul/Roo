@@ -44,7 +44,12 @@ const usage = {
 }
 
 type Part = LanguageModelV4StreamPart
-type Script = 'silent' | Part[] | { partial: Part[] } | { cutAfter: Part[] }
+type Script =
+  | 'silent'
+  | Part[]
+  | { partial: Part[] }
+  | { cutAfter: Part[] }
+  | { ended: Part[] }
 
 /** What a provider's stream fails with when the connection drops. */
 const connectionLost = () =>
@@ -90,9 +95,16 @@ function scriptedModel(scripts: Script[]) {
       let first: Part[] = []
       if (Array.isArray(script)) first = script
       else if (script !== 'silent')
-        first = 'partial' in script ? script.partial : script.cutAfter
+        first =
+          'partial' in script
+            ? script.partial
+            : 'cutAfter' in script
+              ? script.cutAfter
+              : script.ended
       const cut = typeof script === 'object' && 'cutAfter' in script
-      const ends = Array.isArray(script)
+      const ends =
+        Array.isArray(script) ||
+        (typeof script === 'object' && 'ended' in script)
       return {
         stream: new ReadableStream<Part>({
           // An error drops what is still queued, so it waits for the parts.
@@ -204,6 +216,58 @@ describe('model stream watchdog', () => {
     // The whole turn is not tried again: that would multiply the wait.
     expect(isTransientTurnError(error?.errorText ?? '')).toBe(false)
     expect(calls).toHaveLength(2)
+  })
+
+  it.each([
+    [
+      'text',
+      [
+        { type: 'text-start', id: 't' },
+        { type: 'text-delta', id: 't', delta: 'half' },
+      ] as Part[],
+      'half',
+    ],
+    [
+      'tool call',
+      [
+        {
+          type: 'tool-call',
+          toolCallId: 'call-1',
+          toolName: 'slow_tool',
+          input: '{"a":',
+        },
+      ] as Part[],
+      '',
+    ],
+  ])(
+    'ends a reply whose stream closes after %s without a finish part with a transient error',
+    async (_what, parts, shown) => {
+      const { agent } = agentOn([{ ended: parts }], {
+        slow_tool: tool({
+          description: 'answers',
+          inputSchema: z.object({}),
+          execute: async () => 'ok',
+        }),
+      })
+      const chunks = await runTurn(agent)
+      expect(chunks).not.toBe('hung')
+      if (chunks === 'hung') return
+      expect(textOf(chunks)).toBe(shown)
+      const error = chunks.find((c) => c.type === 'error') as
+        | { errorText: string }
+        | undefined
+      expect(error).toBeDefined()
+      expect(error?.errorText).toContain('without a finish reason')
+      expect(isTransientTurnError(error?.errorText ?? '')).toBe(true)
+    },
+  )
+
+  it('treats an openai-compatible stream without a finish reason as transient', () => {
+    const errorText = toChatErrorText(
+      new Error('Response stream ended without a finish reason.'),
+      { provider: 'ollama' },
+    )
+    expect(isTransientTurnError(errorText)).toBe(true)
   })
 
   it.each([

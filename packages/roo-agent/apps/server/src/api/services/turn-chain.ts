@@ -125,7 +125,7 @@ const TRANSIENT_STATUS = new Set([408, 409, 425, 429])
 
 /** Network failures that surface as unclassified errors mid-stream. */
 const TRANSIENT_TEXT =
-  /overloaded|econnreset|etimedout|econnrefused|epipe|enotfound|eai_again|socket hang up|fetch failed|network error|terminated|other side closed|timed out|temporarily unavailable/i
+  /overloaded|econnreset|etimedout|econnrefused|epipe|enotfound|eai_again|socket hang up|fetch failed|network error|terminated|other side closed|timed out|temporarily unavailable|without a finish reason/i
 
 /**
  * Whether a turn's error chunk is worth retrying. Only the classified
