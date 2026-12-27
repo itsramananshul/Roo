@@ -77,6 +77,7 @@ function Write-Result([string]$Outcome, [string]$Reason) {
     reason = $Reason
     at = [DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ')
     target = [string]$Target
+    version = [string]$Version
   } | ConvertTo-Json -Compress
   [IO.File]::WriteAllText($Result, $json, (New-Object Text.UTF8Encoding $false))
 }

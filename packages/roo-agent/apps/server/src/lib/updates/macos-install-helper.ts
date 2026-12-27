@@ -52,6 +52,7 @@
  *   ROO_UPDATE_BUNDLE_ID    CFBundleIdentifier the new bundle must carry
  *   ROO_UPDATE_LOG          log file (default: next to the DMG)
  *   ROO_UPDATE_RESULT       one-line JSON result file (optional)
+ *   ROO_UPDATE_VERSION      version being installed, for the result file (optional)
  *   ROO_UPDATE_RELAUNCH     1 to `open` the app afterwards (default 1)
  *   ROO_UPDATE_QUIT_GRACE   seconds to wait for a clean quit (default 60)
  *   ROO_UPDATE_START_GRACE  seconds the new version may take until its server
@@ -68,6 +69,7 @@ TARGET="\${ROO_UPDATE_TARGET:-}"
 BUNDLE_ID="\${ROO_UPDATE_BUNDLE_ID:-com.roo.app}"
 LOG="\${ROO_UPDATE_LOG:-\${DMG%.dmg}.install.log}"
 RESULT="\${ROO_UPDATE_RESULT:-}"
+VERSION="\${ROO_UPDATE_VERSION:-}"
 RELAUNCH="\${ROO_UPDATE_RELAUNCH:-1}"
 QUIT_GRACE="\${ROO_UPDATE_QUIT_GRACE:-60}"
 START_GRACE="\${ROO_UPDATE_START_GRACE:-120}"
@@ -78,8 +80,8 @@ log() { printf '[%s] %s\\n' "$(/bin/date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 write_result() {
   [ -n "$RESULT" ] || return 0
   local reason="$(printf '%s' "$2" | /usr/bin/tr -d '"\\\\' | /usr/bin/tr '\\n' ' ')"
-  printf '{"result":"%s","reason":"%s","at":"%s","target":"%s"}\\n' \\
-    "$1" "$reason" "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$TARGET" >"$RESULT"
+  printf '{"result":"%s","reason":"%s","at":"%s","target":"%s","version":"%s"}\\n' \\
+    "$1" "$reason" "$(/bin/date -u '+%Y-%m-%dT%H:%M:%SZ')" "$TARGET" "$VERSION" >"$RESULT"
 }
 
 MNT=""
