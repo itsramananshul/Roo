@@ -3,6 +3,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { boxFromQuad, collectDomInfo, find, pickAttributes } from './find'
 import {
   type FindCandidate,
+  normalizeText,
   parseQuery,
   parseSnapshotRefs,
   rankCandidates,
@@ -110,6 +111,26 @@ function namesFor(query: string, controls: Array<[string, string]>): string[] {
   }))
   return rankCandidates(query, listed, 5).map((found) => found.name)
 }
+
+describe('names in other scripts', () => {
+  it('finds Chinese words inside longer names', () => {
+    expect(namesFor('登录', [['button', '登录账号']])[0]).toBe('登录账号')
+    expect(namesFor('搜索', [['textbox', '搜索商品']])[0]).toBe('搜索商品')
+    expect(namesFor('登录按钮', [['button', '登录']])[0]).toBe('登录')
+    expect(namesFor('退出', [['button', '退出登录']])[0]).toBe('退出登录')
+  })
+
+  it('keeps combining marks attached to their letters', () => {
+    expect(normalizeText('खाता')).toBe('खाता')
+    expect(normalizeText('खोजें')).toBe('खोजें')
+    expect(
+      namesFor('खोजें', [
+        ['button', 'खाता'],
+        ['button', 'खोजें'],
+      ]),
+    ).toEqual(['खोजें'])
+  })
+})
 
 describe('a control that has exactly the asked name', () => {
   it.each([

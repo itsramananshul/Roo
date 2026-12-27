@@ -214,7 +214,7 @@ export function normalizeText(text: string): string {
   for (const [pattern, replacement] of PHRASES) {
     out = out.replace(pattern, replacement)
   }
-  return out.replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+  return out.replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim()
 }
 
 export function tokenize(text: string): string[] {
@@ -285,13 +285,20 @@ export function parseQuery(query: string): ParsedQuery {
   }
 }
 
+const CJK =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u
+
+function longEnough(text: string, min: number): boolean {
+  return text.length >= min || (text.length >= 2 && CJK.test(text))
+}
+
 function tokenMatch(query: string, token: string): number {
   if (query === token) return 1
   const qg = groupOf(query)
   if (qg !== undefined && qg === groupOf(token)) return 0.85
-  if (query.length >= 3 && token.length >= 3) {
+  if (longEnough(query, 3) && longEnough(token, 3)) {
     if (token.startsWith(query) || query.startsWith(token)) return 0.6
-    if (query.length >= 4 && token.includes(query)) return 0.5
+    if (longEnough(query, 4) && token.includes(query)) return 0.5
   }
   if (query.length >= 5 && token.length >= 5 && withinOneEdit(query, token)) {
     return 0.5
