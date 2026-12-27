@@ -1,6 +1,11 @@
 import { getAgentServerUrl } from '@/lib/browser/helpers'
 import { updateNoticeStorage } from '@/lib/updates/update-notice-storage'
-import { fetchUpdateStatus, noticeFromStatus } from '@/lib/updates/updates'
+import {
+  fetchUpdateStatus,
+  noticeForRunningVersion,
+  noticeFromStatus,
+  runningExtensionVersion,
+} from '@/lib/updates/updates'
 
 /**
  * Background update checks: once shortly after the browser starts and every
@@ -28,6 +33,13 @@ async function runCheck(refresh: boolean): Promise<void> {
 }
 
 export const updateChecks = () => {
+  // The notice comes from the previous build. Do not show it for the version
+  // that was just installed while the first check is still waiting or offline.
+  void updateNoticeStorage.getValue().then((notice) => {
+    const kept = noticeForRunningVersion(notice, runningExtensionVersion())
+    if (kept !== notice) return updateNoticeStorage.setValue(kept)
+  })
+
   // The worker restarts often; only create the periodic alarm when missing,
   // or every wake-up would push the next check further away.
   void chrome.alarms.get(PERIODIC_ALARM).then((existing) => {
