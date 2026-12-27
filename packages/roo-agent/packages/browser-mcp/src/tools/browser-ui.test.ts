@@ -334,6 +334,18 @@ describe('dialog', () => {
     expect(b.tracker.pendingDialog(1)).toBeUndefined()
   })
 
+  it('accepts a prompt with its suggested answer when none is given', async () => {
+    const b = fakeBrowser()
+    b.openDialog('prompt', 'File name?', 'Untitled 1')
+    const accepted = await run(dialog, { action: 'accept', page: 1 }, b.session)
+    expect(text(accepted)).toContain('Accepted the prompt dialog on page 1')
+    expect(b.calls).toContainEqual({
+      method: 'handleDialog',
+      params: { accept: true, promptText: 'Untitled 1' },
+      page: 1,
+    })
+  })
+
   it('rejects answering when no dialog is open, and promptText on non-prompts', async () => {
     const b = fakeBrowser()
     const none = await run(dialog, { action: 'dismiss', page: 1 }, b.session)
