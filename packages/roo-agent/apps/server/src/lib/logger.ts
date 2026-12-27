@@ -66,6 +66,14 @@ function guardDestination(
   })
 }
 
+/** True when a thrown write error came from the destination, not the payload. */
+export function isDestinationFailure(error: unknown): boolean {
+  if (error instanceof RangeError) return true
+  const code = (error as { code?: unknown } | null)?.code
+  if (typeof code === 'string' && code.length > 0) return true
+  return error instanceof Error && /SonicBoom destroyed/i.test(error.message)
+}
+
 /** Rotate when the log is older than the max age or larger than the max size. */
 export function shouldRotateLog(
   sizeBytes: number,
@@ -253,6 +261,7 @@ class Logger implements LoggerInterface {
     }
     try {
       const stream = failed as unknown as {
+        fd?: number
         write: (...args: unknown[]) => boolean
         end: (...args: unknown[]) => void
         flush: (...args: unknown[]) => void
@@ -260,11 +269,14 @@ class Logger implements LoggerInterface {
         destroy: () => void
         emit: (event: string) => boolean
       }
+      const fd = stream.fd
+      const destroy = stream.destroy
       stream.write = () => true
       stream.end = () => {}
       stream.flush = () => {}
       stream.flushSync = () => {}
       stream.destroy = () => {}
+      if (typeof fd === 'number' && fd >= 0) destroy.call(stream)
       stream.emit('close')
     } catch {
       // Nothing else can be done with a destination that cannot be opened.
@@ -337,8 +349,10 @@ class Logger implements LoggerInterface {
         } else {
           fileLogFn(message)
         }
-      } catch {
-        if (this.fileDestination) this.dropFileLogger(this.fileDestination)
+      } catch (error) {
+        if (this.fileDestination && isDestinationFailure(error)) {
+          this.dropFileLogger(this.fileDestination)
+        }
       }
     }
   }

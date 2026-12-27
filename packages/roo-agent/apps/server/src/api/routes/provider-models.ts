@@ -107,9 +107,11 @@ export function createProviderModelRoutes(
             selectedModelId: row.modelId ?? null,
             refreshedAt: Date.now(),
           }
+          let apiKey: string | undefined
           try {
             const full = await store.getWithCredentials(row.id)
             if (!full) throw new Error('Provider was removed')
+            apiKey = full.apiKey ?? undefined
             const result = await fetchModels(full)
             if (result.status === 'catalog') {
               return { ...base, status: 'catalog', selectedModelListed: null }
@@ -126,6 +128,7 @@ export function createProviderModelRoutes(
           } catch (error) {
             const message = redactSecrets(
               error instanceof Error ? error.message : String(error),
+              [apiKey],
             )
             logger.warn('Provider model list refresh failed', {
               providerId: row.id,

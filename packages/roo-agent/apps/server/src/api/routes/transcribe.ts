@@ -191,6 +191,7 @@ export function createTranscribeRoutes(deps: TranscribeRouteDeps = {}) {
       } catch (error) {
         const message = redactSecrets(
           error instanceof Error ? error.message : String(error),
+          [target.row.apiKey],
         )
         // Never log the request: it holds the user's voice. The provider's
         // error text is what tells them what is wrong (bad key, wrong model).

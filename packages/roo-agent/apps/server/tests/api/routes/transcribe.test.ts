@@ -372,4 +372,20 @@ describe('/transcribe with a provider that only takes or sends plain JSON', () =
       warn.mockRestore()
     }
   })
+
+  it('redacts a configured key with no fixed shape from the transcription log', async () => {
+    const secret = 'plain-provider-key-42'
+    const { routes } = app([row({ apiKey: secret })], `bad key ${secret}`)
+    const warn = spyOn(logger, 'warn').mockImplementation(() => {})
+    try {
+      const res = await routes.request('/', form())
+      expect(res.status).toBe(502)
+      expect(JSON.stringify(await res.json())).not.toContain(secret)
+      const logged = JSON.stringify(warn.mock.calls)
+      expect(logged).toContain('[REDACTED]')
+      expect(logged).not.toContain(secret)
+    } finally {
+      warn.mockRestore()
+    }
+  })
 })

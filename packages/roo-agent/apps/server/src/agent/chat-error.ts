@@ -83,9 +83,21 @@ function redact(text: string): string {
   )
 }
 
-/** Scrubs key-shaped secrets and sensitive JSON values out of provider text. */
-export function redactSecrets(text: string): string {
-  return redact(text)
+/** Scrubs key-shaped secrets, configured secrets and sensitive JSON values out of provider text. */
+export function redactSecrets(
+  text: string,
+  secrets: readonly (string | null | undefined)[] = [],
+): string {
+  let scrubbed = text
+  for (const secret of secrets) {
+    if (!secret) continue
+    scrubbed = scrubbed.split(secret).join(REDACTED)
+    const encoded = encodeURIComponent(secret)
+    if (encoded !== secret) {
+      scrubbed = scrubbed.split(encoded).join(REDACTED)
+    }
+  }
+  return redact(scrubbed)
 }
 
 function toDetails(text: string | undefined): string | undefined {
@@ -450,14 +462,17 @@ export function toChatErrorText(
  * errors can carry what the user typed, so only their kind and tool name are
  * kept; provider errors keep their own message.
  */
-export function streamErrorLog(error: unknown): Record<string, unknown> {
+export function streamErrorLog(
+  error: unknown,
+  secrets: readonly (string | null | undefined)[] = [],
+): Record<string, unknown> {
   const errorName = error instanceof Error ? error.name : typeof error
   if (
     APICallError.isInstance(error) ||
     StreamProviderError.isInstance(error) ||
     RetryError.isInstance(error)
   ) {
-    return { errorName, message: redactSecrets(error.message) }
+    return { errorName, message: redactSecrets(error.message, secrets) }
   }
   const toolName =
     error !== null &&
