@@ -107,7 +107,9 @@ export function useSourceImport(source: ImportSource) {
 }
 
 export function useDeletePasswordFiles() {
-  return useMutation({ mutationFn: deletePasswordFiles })
+  return useMutation({
+    mutationFn: (directory: string) => deletePasswordFiles(directory),
+  })
 }
 
 export function useOpenFullDiskAccess() {

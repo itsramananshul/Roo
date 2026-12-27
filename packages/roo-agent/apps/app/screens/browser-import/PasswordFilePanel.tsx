@@ -37,7 +37,9 @@ export const PasswordFilePanel: FC<{
   }
 
   const finish = () =>
-    deleteFiles.mutate(undefined, { onSuccess: () => setDeleted(true) })
+    deleteFiles.mutate(result.directory, {
+      onSuccess: () => setDeleted(true),
+    })
 
   if (deleted) {
     return (

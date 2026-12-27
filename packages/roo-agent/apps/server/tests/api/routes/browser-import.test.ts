@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBrowserImportRoutes } from '../../../src/api/routes/browser-import'
@@ -158,6 +158,64 @@ describe('/browser-import', () => {
       method: 'DELETE',
     })
     expect(await cleared.json()).toEqual({ removed: 1 })
+  })
+
+  it('deletes only the export named by Done', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'roo-import-route-home-'))
+    const files = mkdtempSync(join(tmpdir(), 'roo-import-route-pw-'))
+    dirs.push(home, files)
+    const login = {
+      url: 'https://a.example/',
+      username: 'u',
+      password: encryptChromiumValue('pw'),
+    }
+    writeChromiumProfile(
+      join(home, 'Library/Application Support/Microsoft Edge/Default'),
+      { logins: [login] },
+    )
+    writeChromiumProfile(
+      join(
+        home,
+        'Library/Application Support/BraveSoftware/Brave-Browser/Default',
+      ),
+      { logins: [login] },
+    )
+    const routes = createBrowserImportRoutes({
+      platform: 'darwin',
+      service: new BrowserImportService({
+        home,
+        platform: 'darwin',
+        env: {},
+        keychain: async (name) =>
+          name === 'Microsoft Edge Safe Storage' ||
+          name === 'Brave Safe Storage'
+            ? FAKE_SAFE_STORAGE_SECRET
+            : null,
+        passwordFiles: new PasswordExportFiles(files, 60_000),
+      }),
+      openUrl: async () => {},
+    })
+    const edge = (await (
+      await routes.request('/passwords', post({ sourceId: 'edge:Default' }))
+    ).json()) as { directory: string }
+    const brave = (await (
+      await routes.request('/passwords', post({ sourceId: 'brave:Default' }))
+    ).json()) as { directory: string }
+
+    const res = await routes.request(
+      `/passwords/files?directory=${encodeURIComponent(edge.directory)}`,
+      { ...get(), method: 'DELETE' },
+    )
+    expect(await res.json()).toEqual({ removed: 1 })
+    expect(existsSync(edge.directory)).toBe(false)
+    expect(existsSync(brave.directory)).toBe(true)
+
+    const unknown = await routes.request(
+      `/passwords/files?directory=${encodeURIComponent(join(files, 'not-ours'))}`,
+      { ...get(), method: 'DELETE' },
+    )
+    expect(await unknown.json()).toEqual({ removed: 0 })
+    expect(existsSync(brave.directory)).toBe(true)
   })
 
   it('answers unknown sources with 404', async () => {

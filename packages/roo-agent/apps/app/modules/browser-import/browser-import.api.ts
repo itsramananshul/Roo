@@ -135,8 +135,13 @@ export function exportImportPasswords(
   return importRequest('/passwords', forSource(sourceId))
 }
 
-export function deletePasswordFiles(): Promise<{ removed: number }> {
-  return importRequest('/passwords/files', { method: 'DELETE' })
+export function deletePasswordFiles(
+  directory: string,
+): Promise<{ removed: number }> {
+  return importRequest(
+    `/passwords/files?directory=${encodeURIComponent(directory)}`,
+    { method: 'DELETE' },
+  )
 }
 
 export function openFullDiskAccessSettings(): Promise<{ opened: boolean }> {
