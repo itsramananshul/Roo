@@ -1,6 +1,7 @@
 import { mkdtemp } from 'node:fs/promises'
 import { join } from 'node:path'
 import { ExclusiveLaneBusyError } from '@roo/browser-core/core/exclusive-lane'
+import type { PendingDialog } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Cause } from '@roo/browser-core/core/tab-journal'
 import { z } from 'zod/v4'
@@ -20,6 +21,7 @@ import {
 import { defineTool, errorResult, textResult } from './framework'
 import { recordBrowserOutputFile } from './output-file'
 import { isAgentsOwn } from './own-downloads'
+import { formatDialogNote, pageUiOf } from './page-ui-notes'
 
 /**
  * How long `download` waits for a click to start a download before it reports
@@ -83,6 +85,7 @@ export const download = defineTool({
     }
     let cursor = 0
     let started: DownloadRecord | null
+    let dialogOpened: PendingDialog | undefined
     let captureEnds: ReturnType<typeof setTimeout> | undefined
     try {
       started = await tracker.withCapture(
@@ -90,11 +93,27 @@ export const download = defineTool({
         isMine,
         async () => {
           cursor = tracker.cursor()
+          const pageUi = pageUiOf(ctx.session)
+          const pending = pageUi?.pendingDialog(args.page)
+          if (pending) {
+            dialogOpened = pending
+            return null
+          }
           const start = tracker.waitForCaptured(
             cursor,
             boundedByBudget(DOWNLOAD_START_CHECK_IN_MS, budget),
             ctx.signal,
           )
+          let stopWatching = () => {}
+          const dialogSeen = new Promise<{
+            kind: 'dialog'
+            dialog: PendingDialog
+          }>((resolve) => {
+            if (!pageUi?.onDialog) return
+            stopWatching = pageUi.onDialog(args.page, (dialog) =>
+              resolve({ kind: 'dialog', dialog }),
+            )
+          })
           // The click itself may only return once the server has answered, so
           // it must not hold up the check-in.
           const click = ctx.session.input(args.page).click(args.ref)
@@ -104,7 +123,25 @@ export const download = defineTool({
             () => void tracker.restoreDefault().catch(() => {}),
             downloadTiming.captureMs,
           )
-          const begun = await Promise.race([start, click.then(() => start)])
+          let raced:
+            | { kind: 'start'; record: DownloadRecord | null }
+            | { kind: 'dialog'; dialog: PendingDialog }
+          try {
+            raced = await Promise.race([
+              start.then((record) => ({ kind: 'start' as const, record })),
+              dialogSeen,
+              // A click that fails must still surface its error at once.
+              click.then(() => new Promise<never>(() => {})),
+            ])
+          } finally {
+            stopWatching()
+          }
+          if (raced.kind === 'dialog') {
+            dialogOpened = raced.dialog
+            clearTimeout(captureEnds)
+            return null
+          }
+          const begun = raced.record
           if (begun) {
             clearTimeout(captureEnds)
             await tracker.waitForFolder(
@@ -129,6 +166,21 @@ export const download = defineTool({
       throw error
     } finally {
       clearTimeout(captureEnds)
+    }
+    if (dialogOpened) {
+      return textResult(
+        `download: page ${args.page} opened a dialog, so the download has not started. ${formatDialogNote(dialogOpened)} Answer it, then call \`downloads\` with action "wait" and since ${cursor} to get the file if it downloads.`,
+        {
+          page: args.page,
+          ref: args.ref,
+          dialogOpen: true,
+          dialog: {
+            type: dialogOpened.type,
+            message: dialogOpened.message.slice(0, 300),
+          },
+          since: cursor,
+        },
+      )
     }
     const outcome = {
       started,
