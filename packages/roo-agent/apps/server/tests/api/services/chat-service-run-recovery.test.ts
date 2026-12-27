@@ -88,6 +88,7 @@ function createFakeAgent() {
       })
     },
     dispose: mock(async () => {}),
+    customMcpToolsChanged: mock(async () => false),
   }
   return agent
 }
