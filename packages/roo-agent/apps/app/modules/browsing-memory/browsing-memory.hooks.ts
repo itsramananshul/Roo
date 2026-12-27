@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { CHAT_PLATFORM_QUERY_KEYS } from '@/modules/chat/chat-platform-queries'
 import {
   type BrowsingMemorySettings,
@@ -39,9 +40,9 @@ export function useForgetSiteRecipes() {
   return useMutation({
     mutationFn: forgetSiteRecipes,
     onSuccess: () =>
-      queryClient.invalidateQueries({
-        queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
-      }),
+      invalidateEverywhere(queryClient, [
+        BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
+      ]),
   })
 }
 
@@ -54,6 +55,9 @@ export function useBrowsingMemoryMutations() {
   const queryClient = useQueryClient()
   const accept = (settings: BrowsingMemorySettings) => {
     queryClient.setQueryData(BROWSING_MEMORY_QUERY_KEYS.settings, settings)
+    void invalidateEverywhere(queryClient, [
+      BROWSING_MEMORY_QUERY_KEYS.settings,
+    ])
     void browsingMemoryEnabledHint.setValue(settings.enabled)
   }
 
@@ -74,13 +78,9 @@ export function useBrowsingMemoryMutations() {
       queryClient.removeQueries({
         queryKey: CHAT_PLATFORM_QUERY_KEYS.searchPrefix,
       })
-      return Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: BROWSING_MEMORY_QUERY_KEYS.settings,
-        }),
-        queryClient.invalidateQueries({
-          queryKey: BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
-        }),
+      return invalidateEverywhere(queryClient, [
+        BROWSING_MEMORY_QUERY_KEYS.settings,
+        BROWSING_MEMORY_QUERY_KEYS.siteRecipes,
       ])
     },
   })

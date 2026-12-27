@@ -2,6 +2,7 @@ import type { Playbook, PlaybookKind, PlaybookRoutes } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import { toast } from 'sonner'
+import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import type { ForkAnchorHint } from '@/modules/chat/conversation-branch'
@@ -50,9 +51,9 @@ export function usePlaybooks() {
   })
 
   const invalidate = () =>
-    queryClient.invalidateQueries({
-      queryKey: PLAYBOOK_QUERY_KEYS.all(baseUrl as string),
-    })
+    invalidateEverywhere(queryClient, [
+      PLAYBOOK_QUERY_KEYS.all(baseUrl as string),
+    ])
 
   const updatePlaybook = useMutation({
     mutationFn: async ({
@@ -119,9 +120,7 @@ export function useSavePlaybookFromConversation() {
     },
     onSuccess: () => {
       if (!baseUrl) return
-      void queryClient.invalidateQueries({
-        queryKey: PLAYBOOK_QUERY_KEYS.all(baseUrl),
-      })
+      void invalidateEverywhere(queryClient, [PLAYBOOK_QUERY_KEYS.all(baseUrl)])
     },
   })
 }

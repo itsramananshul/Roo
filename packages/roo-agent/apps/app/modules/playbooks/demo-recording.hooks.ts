@@ -1,6 +1,7 @@
 import type { CachedAction, DemoRecordingRoutes, Playbook } from '@roo/server'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
+import { invalidateEverywhere } from '@/lib/query/invalidate-everywhere'
 import { serverError } from '@/lib/server-error'
 import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 
@@ -149,9 +150,7 @@ export function useSaveDemonstration() {
     },
     onSuccess: () => {
       if (!baseUrl) return
-      void queryClient.invalidateQueries({
-        queryKey: PLAYBOOKS_QUERY_KEY(baseUrl),
-      })
+      void invalidateEverywhere(queryClient, [PLAYBOOKS_QUERY_KEY(baseUrl)])
     },
   })
 }
