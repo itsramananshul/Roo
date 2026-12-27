@@ -236,6 +236,18 @@ describe('extractInPage', () => {
       ])
     })
 
+    it('reports the row count on the grid element itself', () => {
+      const result = runExtract(
+        { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+        `<html><body><div role="grid" aria-label="People" aria-rowcount="201">
+          <div role="row">${cell(1, 'Name', 'columnheader')}${cell(2, 'Age', 'columnheader')}</div>
+          ${row(2, cell(1, 'Ada'), cell(2, '36'))}
+        </div></body></html>`,
+      )
+      expect(result.datasets[0].totalRows).toBe(1)
+      expect(result.datasets[0].pageRowCount).toBe(200)
+    })
+
     it('joins the parts of a row that pinned columns split', () => {
       const title = (column: number, text: string) =>
         cell(column, text, 'columnheader')
@@ -754,6 +766,26 @@ describe('extract tool', () => {
       .join('\n')
     expect(text).toContain('| North | Q1 | 10 | a |')
     expect(text).toMatch(/not in fields: td_2[.,]/)
+  })
+
+  it('says when a grid reports more rows than it renders', async () => {
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables' },
+      {
+        session: fixtureSession(
+          `<html><body><div role="grid" aria-label="People" aria-rowcount="201">
+            <div role="row"><div role="columnheader">Name</div><div role="columnheader">Age</div></div>
+            <div role="row"><div role="gridcell">Ada</div><div role="gridcell">36</div></div>
+          </div></body></html>`,
+        ),
+      },
+    )
+    const text = result.content
+      .map((item) => ('text' in item ? item.text : ''))
+      .join('\n')
+    expect(text).toContain('1 of 200')
+    expect(text).toContain('only the rendered rows were read')
   })
 
   it('keeps names the page chose inside the untrusted markers', async () => {

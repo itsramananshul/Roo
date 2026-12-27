@@ -40,6 +40,8 @@ export interface ExtractedDataset {
   rows: string[][]
   /** Rows found before the `maxRows` bound was applied. */
   totalRows: number
+  /** Rows the page says the whole grid has, when more than the rendered rows. */
+  pageRowCount?: number
   /** Where the data came from: a table description or the item selector. */
   source: string
   /** Auto mode: the element that holds the items, whatever their classes. */
@@ -189,6 +191,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     headerRows: string[][],
     bodyRows: string[][],
     bodyElements: Element[],
+    pageRowCount?: number,
   ): ExtractedDataset | undefined => {
     const width = Math.max(
       0,
@@ -215,6 +218,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       header,
       rows: rows.slice(0, spec.maxRows),
       totalRows: rows.length,
+      ...(pageRowCount !== undefined && pageRowCount > rows.length
+        ? { pageRowCount }
+        : {}),
       source,
       ...marksOf(filled),
     }
@@ -400,12 +406,18 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const name =
       squash(grid.getAttribute('aria-label')) ||
       `${grid.getAttribute('role')} ${index + 1}`
+    const rowCount = Number(grid.getAttribute('aria-rowcount'))
+    const pageRowCount =
+      Number.isInteger(rowCount) && rowCount > 0
+        ? rowCount - header.length
+        : undefined
     return finishTable(
       name,
       `[role=${grid.getAttribute('role')}] #${index + 1}`,
       header.map(read),
       body.map(read),
       body.map(({ row }) => row),
+      pageRowCount,
     )
   }
 

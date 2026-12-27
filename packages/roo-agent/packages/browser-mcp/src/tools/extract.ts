@@ -199,7 +199,9 @@ export const extract = defineTool({
       const title = `${dataset.name} (${dataset.rows.length}${
         dataset.totalRows > dataset.rows.length
           ? ` of ${dataset.totalRows}, capped by maxRows`
-          : ''
+          : dataset.pageRowCount !== undefined
+            ? ` of ${dataset.pageRowCount} the page reports; only the rendered rows were read`
+            : ''
       } rows, ${dataset.header.length} columns) from ${dataset.source}`
       return `${title}\n${previewTable(dataset.header, dataset.rows, previewRows)}`
     })
