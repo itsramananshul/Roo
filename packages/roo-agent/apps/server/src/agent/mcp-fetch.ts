@@ -9,6 +9,58 @@ import type { McpTransportType } from '../lib/mcp-transport-detect'
 
 type RequestId = string | number
 
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const MAX_REDIRECTS = 5
+
+/** Only the same host, or an upgrade from http to https on that host. */
+export function isSafeMcpRedirect(from: URL, to: URL): boolean {
+  if (to.protocol !== 'http:' && to.protocol !== 'https:') return false
+  if (to.hostname.toLowerCase() !== from.hostname.toLowerCase()) return false
+  if (from.protocol === 'https:' && to.protocol !== 'https:') return false
+  if (from.protocol === to.protocol && to.port !== from.port) return false
+  return true
+}
+
+/** fetch that follows only safe redirects, keeping headers on this host. */
+async function fetchFollowingSafeRedirects(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit = {},
+): Promise<Response> {
+  let url =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.href
+        : input.url
+  let current: RequestInit = { ...init, redirect: 'manual' }
+  for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+    const response = await fetch(url, current)
+    if (!REDIRECT_STATUSES.has(response.status)) return response
+    const location = response.headers.get('location')
+    if (!location) return response
+    const from = new URL(url)
+    const to = new URL(location, from)
+    if (!isSafeMcpRedirect(from, to)) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new TypeError(`MCP redirect to ${to.origin} is not allowed`)
+    }
+    await response.body?.cancel().catch(() => undefined)
+    url = to.href
+    const method = (current.method ?? 'GET').toUpperCase()
+    if (
+      response.status === 303 ||
+      ((response.status === 301 || response.status === 302) &&
+        method === 'POST')
+    ) {
+      const headers = new Headers(current.headers)
+      headers.delete('content-type')
+      headers.delete('content-length')
+      current = { ...current, method: 'GET', body: undefined, headers }
+    }
+  }
+  throw new TypeError('MCP redirect limit exceeded')
+}
+
 /** The id of the JSON-RPC request in a body; none for a notification. */
 function requestId(body: unknown): RequestId | undefined {
   if (typeof body !== 'string') return undefined
@@ -79,7 +131,7 @@ export function createMcpFetch(transport: McpTransportType): typeof fetch {
   ): Promise<Response> => {
     if (init?.method === 'DELETE') {
       const limit = AbortSignal.timeout(TIMEOUTS.MCP_CLIENT_CLOSE)
-      return fetch(input, {
+      return fetchFollowingSafeRedirects(input, {
         ...init,
         signal: init.signal ? AbortSignal.any([init.signal, limit]) : limit,
       })
@@ -87,12 +139,12 @@ export function createMcpFetch(transport: McpTransportType): typeof fetch {
     const id = init?.method === 'POST' ? requestId(init.body) : undefined
     if (transport === 'sse') {
       if (id !== undefined) sent.add(id)
-      const response = await fetch(input, init)
+      const response = await fetchFollowingSafeRedirects(input, init)
       return init?.method === 'POST'
         ? response
         : reportLostRequests(response, sent)
     }
-    const response = await fetch(input, init)
+    const response = await fetchFollowingSafeRedirects(input, init)
     const isStream = response.headers
       .get('content-type')
       ?.includes('text/event-stream')
