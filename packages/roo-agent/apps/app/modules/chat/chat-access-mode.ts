@@ -101,9 +101,12 @@ export async function fetchAccessMode(
   const response = await fetch(accessModeUrl(serverUrl, conversationId), {
     signal: limit,
   })
-  if (response.status === 404) return undefined
   if (!response.ok) throw new Error(`Access mode failed (${response.status})`)
-  const { accessMode } = (await response.json()) as { accessMode?: string }
+  const { accessMode, known } = (await response.json()) as {
+    accessMode?: string
+    known?: boolean
+  }
+  if (known === false) return undefined
   return parseAccessMode(accessMode) ?? null
 }
 

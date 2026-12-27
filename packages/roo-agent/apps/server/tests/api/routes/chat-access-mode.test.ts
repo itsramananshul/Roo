@@ -61,7 +61,11 @@ describe('/chat access mode routes', () => {
   it('refuses unknown chats, unknown modes and web pages', async () => {
     const { call } = await setup()
     const other = crypto.randomUUID()
-    expect((await call('GET', undefined, other)).status).toBe(404)
+    // A new chat asks before it is saved. That is no error, and the browser
+    // would show one in the console for a 404.
+    const unknown = await call('GET', undefined, other)
+    expect(unknown.status).toBe(200)
+    expect(await unknown.json()).toEqual({ accessMode: null, known: false })
     expect((await call('PUT', { accessMode: 'auto' }, other)).status).toBe(404)
     expect((await call('PUT', { accessMode: 'everything' })).status).toBe(400)
     const page = { ...appHeaders, Origin: 'https://evil.example' }

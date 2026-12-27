@@ -443,8 +443,9 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
   )
   /**
    * The access mode the conversation's next step runs in, so every view of it
-   * shows the same one. Null for a chat saved before modes were; 404 for one
-   * the server does not know (yet), 503 when it cannot be read just now.
+   * shows the same one. Null for a chat saved before modes were, and with
+   * `known: false` for one the server does not know (yet): every new chat asks
+   * once, so that is no error. 503 when it cannot be read just now.
    */
   app.get(
     '/:conversationId/access-mode',
@@ -458,7 +459,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
         return c.json({ error: 'The access mode could not be read' }, 503)
       }
       return accessMode === undefined
-        ? c.json({ error: 'Conversation not found' }, 404)
+        ? c.json({ accessMode: null, known: false })
         : c.json({ accessMode })
     },
   )
