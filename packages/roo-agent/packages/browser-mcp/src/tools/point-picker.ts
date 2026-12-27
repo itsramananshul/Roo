@@ -2,7 +2,7 @@ import { chromeClip } from '@roo/browser-core/core/page-clip'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { axIdentity } from '../action-cache/locator'
-import { OVERLAY_FN } from './highlight'
+import { OVERLAY_FN, PAGE_RECT_FN } from './highlight'
 import { buildRegionClip } from './screenshot'
 
 /**
@@ -65,7 +65,8 @@ const BANNER_FN = `function(text,attr,binding){
 /** Ancestors of `this`, nearest first (the element itself included). */
 const ANCESTORS_FN = `function(max){var out=[],el=this;while(el&&el.nodeType===1&&out.length<max){out.push(el);el=el.parentElement||(el.getRootNode&&el.getRootNode().host)||null}return out}`
 
-const DESCRIBE_FN = `function(){var r=this.getBoundingClientRect();
+const DESCRIBE_FN = `function(){var pageRect=${PAGE_RECT_FN};
+  var r=pageRect(this)||this.getBoundingClientRect();
   return {tag:this.localName,text:String(this.innerText||this.textContent||'').replace(/\\s+/g,' ').trim().slice(0,200),
     x:r.left,y:r.top,width:r.width,height:r.height}}`
 
@@ -162,13 +163,22 @@ async function nearestRef(
   pageId: number,
   session: ProtocolApi,
   picked: number,
+  pickedSessionId?: string,
+  mainSessionId?: string,
 ): Promise<RefMatch> {
   const observer = browser.observe(pageId)
   await observer.snapshot()
   const chain = await ancestorIds(session, picked).catch(() => [picked])
+  const inFrame =
+    pickedSessionId !== undefined && pickedSessionId !== mainSessionId
   for (const id of chain) {
     for (const [ref, entry] of observer.lastRefs.byRef) {
-      if (entry.backendNodeId === id && entry.frameId === undefined) {
+      if (entry.backendNodeId !== id) continue
+      if (
+        inFrame
+          ? entry.frameSession === pickedSessionId
+          : entry.frameSession === undefined
+      ) {
         return { ref, role: entry.role, name: entry.name, target: id }
       }
     }
@@ -182,11 +192,20 @@ async function describePick(
   session: ProtocolApi,
   pickSession: ProtocolApi,
   picked: number,
+  pickedSessionId?: string,
+  mainSessionId?: string,
 ): Promise<{ element: PickedElement; target: number }> {
   await pickSession.DOM.scrollIntoViewIfNeeded({ backendNodeId: picked }).catch(
     () => {},
   )
-  const match = await nearestRef(browser, pageId, pickSession, picked)
+  const match = await nearestRef(
+    browser,
+    pageId,
+    pickSession,
+    picked,
+    pickedSessionId,
+    mainSessionId,
+  )
   const backendNodeId = match.target
   const identity = match.role
     ? { role: match.role, name: match.name ?? '' }
@@ -412,6 +431,8 @@ export async function pickElement(
       session,
       pickedSession,
       outcome.picked,
+      outcome.pickedSessionId,
+      mainSessionId,
     )
     await flash(
       pickedSession,
