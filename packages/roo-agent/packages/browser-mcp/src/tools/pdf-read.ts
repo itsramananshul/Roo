@@ -181,13 +181,33 @@ async function fromUrl(ctx: ToolContext, url: string): Promise<PdfBytes> {
     }
     await waitForLoad(session, ctx.signal)
     throwIfAborted(ctx.signal)
-    const fetched = await fetchInPage(session, url)
-    const bytes = bytesOf(fetched)
-    if (bytes) {
-      return { bytes, sourceUrl: fetched.finalUrl || url, notes }
+    // After a redirect the tab is on the new site, where fetching the old
+    // link again would be cross-site and lose that site's cookies.
+    const finalUrl = await evaluateValue<string>(
+      session,
+      'location.href',
+    ).catch(() => undefined)
+    const candidates: string[] = []
+    if (finalUrl && /^https?:/i.test(finalUrl) && finalUrl !== url) {
+      candidates.push(finalUrl)
     }
-    if (fetched.error === 'too large') throw new Error(describeFailure(fetched))
-    lastFailure = describeFailure(fetched)
+    candidates.push(url)
+    let fallback: PdfBytes | undefined
+    for (const candidate of candidates) {
+      const fetched = await fetchInPage(session, candidate)
+      if (fetched.error === 'too large') {
+        throw new Error(describeFailure(fetched))
+      }
+      const bytes = bytesOf(fetched)
+      if (!bytes) {
+        lastFailure = describeFailure(fetched)
+        continue
+      }
+      const result = { bytes, sourceUrl: fetched.finalUrl || candidate, notes }
+      if (looksLikePdf(bytes)) return result
+      fallback ??= result
+    }
+    if (fallback) return fallback
   } finally {
     releaseDialogs()
     await ctx.session.pages.close(pageId).catch(() => {})
