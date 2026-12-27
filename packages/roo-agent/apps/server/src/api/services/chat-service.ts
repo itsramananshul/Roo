@@ -212,7 +212,9 @@ import {
   STORED_CUSTOM_MCP_NAMES_KEY,
   STORED_HAND_OVER_KEY,
   sanitizeRunRequest,
+  storedAttachmentNames,
   storedCustomMcpServerNames,
+  storedHadSelectedText,
   storedHandOver,
   type TurnContinuedMetadata,
 } from './run-recovery'
@@ -4255,6 +4257,8 @@ export class ChatService {
         const pages = await this.deps.browser.listPages().catch(() => undefined)
         if (!(await this.interruptedRunStillWaiting(record, existed))) return
         const customMcpServerNames = storedCustomMcpServerNames(record.request)
+        const droppedAttachments = storedAttachmentNames(record.request)
+        const hadSelectedText = storedHadSelectedText(record.request)
         const tabs = this.reclaimRunTabs(
           record,
           pages,
@@ -4287,6 +4291,8 @@ export class ChatService {
           hydrated.request,
           resumeAfterRestartMessage(current.text, {
             droppedCustomMcpServers: customMcpServerNames,
+            droppedAttachments,
+            hadSelectedText,
             // Saved with the chat, but the agent may never have been given it.
             fullRequest: current.isLater || !requestInHistory(record.progress),
             added: current.added,
