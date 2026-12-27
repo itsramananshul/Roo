@@ -78,11 +78,12 @@ describe('WindowManager', () => {
       1,
       makeWindow(2, {
         isActive: true,
-        browserContextId: 'Work',
+        browserContextId: 'Profile 1',
       }),
       makeWindow(1, {
-        browserContextId: 'Work',
+        browserContextId: 'Profile 1',
         browserProfileId: 'Work',
+        liveBrowserContextId: 'live-work-context',
       }),
     )
     const manager = new WindowManager(connection)
@@ -91,7 +92,7 @@ describe('WindowManager', () => {
 
     expect(calls.at(-1)).toEqual({
       method: 'createWindow',
-      params: { browserContextId: 'Work' },
+      params: { browserContextId: 'live-work-context' },
     })
   })
 })
