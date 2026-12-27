@@ -106,26 +106,29 @@ function refusalFor(session: object, pageId: number): string | null {
   return `the user is ${doing} right now (solver state: solving). Acting on, navigating, reloading or closing this tab would throw their progress away. Wait for their answer (ask_user_wait) and continue on this page afterwards.`
 }
 
-/** Tools whose call with a page id changes that page. */
+/** Tools whose call with a page id always changes that page. */
 const PAGE_ACTING_TOOLS = new Set([
   'act',
-  'clipboard',
-  'computer',
   'consent_dismiss',
-  'cookies',
-  'crawl',
-  'dialog',
   'download',
   'drop',
-  'emulate',
   'evaluate',
-  'file_chooser',
   'fill_from_document',
-  'http_auth',
   'upload',
   'video',
-  'webmcp',
 ])
+
+/** Actions of page tools that only read the page. */
+const READ_ONLY_ACTIONS: Record<string, ReadonlySet<string>> = {
+  clipboard: new Set(['read']),
+  computer: new Set(['screenshot', 'zoom', 'wait']),
+  console: new Set(['read', 'clear', 'logpoints']),
+  cookies: new Set(['list']),
+  dialog: new Set(['list']),
+  emulate: new Set(['status']),
+  file_chooser: new Set(['status']),
+  webmcp: new Set(['list']),
+}
 
 function pageArg(args: Record<string, unknown>): number[] {
   return typeof args.page === 'number' ? [args.page] : []
@@ -174,6 +177,15 @@ function targetPageIds(
         : page
     case 'popups':
       return args.action === 'close' ? page : []
+    case 'clipboard':
+    case 'computer':
+    case 'console':
+    case 'cookies':
+    case 'dialog':
+    case 'emulate':
+    case 'file_chooser':
+    case 'webmcp':
+      return READ_ONLY_ACTIONS[toolName]?.has(String(args.action)) ? [] : page
     case 'run':
       // A script may act on any page; it waits while someone is solving one.
       return solvingPageIds(session)

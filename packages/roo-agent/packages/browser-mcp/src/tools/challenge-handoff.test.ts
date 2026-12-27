@@ -174,7 +174,15 @@ describe('captcha hand-off solver state', () => {
       ['run', { code: '1' }],
       ['tab_groups', { action: 'ungroup', pages: [2] }],
       ['tab_groups', { action: 'update', groupId: 'g1' }],
-      ['run', { code: '1' }],
+      ['console', { page: 2, action: 'logpoint', file: 'app.js', line: 1 }],
+      ['console', { page: 2, action: 'unlogpoint' }],
+      ['cookies', { page: 2, action: 'delete', name: 'sid' }],
+      ['emulate', { page: 2, action: 'set' }],
+      ['dialog', { page: 2, action: 'accept' }],
+      ['file_chooser', { page: 2, action: 'open' }],
+      ['clipboard', { page: 2, action: 'paste' }],
+      ['computer', { page: 2, action: 'click', x: 1, y: 1 }],
+      ['webmcp', { page: 2, action: 'call', tool: 'save' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect(
         handoffBlocksCall(session, tool, args),
@@ -193,6 +201,16 @@ describe('captcha hand-off solver state', () => {
       ['network_route', { page: 2, action: 'clear' }],
       ['tab_groups', { action: 'list' }],
       ['windows', { action: 'activate', windowId: 7 }],
+      ['console', { page: 2, action: 'read' }],
+      ['console', { page: 2, action: 'logpoints' }],
+      ['cookies', { page: 2, action: 'list' }],
+      ['emulate', { page: 2, action: 'status' }],
+      ['dialog', { page: 2, action: 'list' }],
+      ['file_chooser', { page: 2, action: 'status' }],
+      ['clipboard', { page: 2, action: 'read' }],
+      ['computer', { page: 2, action: 'screenshot' }],
+      ['webmcp', { page: 2, action: 'list' }],
+      ['crawl', { page: 2, url: 'https://c.example/' }],
     ] as Array<[string, Record<string, unknown>]>) {
       expect(
         handoffBlocksCall(session, tool, args),
