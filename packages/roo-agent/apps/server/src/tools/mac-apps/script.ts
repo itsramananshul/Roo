@@ -559,16 +559,19 @@ function handle(req) {
     if (!appInfo(req.pid)) return { error: 'no-process' };
     var fws = windowsOf(fapp), matches = [], seen = { count: 0 };
     var want = req.title ? String(req.title).toLowerCase() : null;
-    var visit = function (e, wIndex, wTitle, path) {
-      if (seen.count >= req.maxNodes || matches.length >= 10) return;
-      seen.count++;
-      var ii = info(e);
-      var lab = label(ii).toLowerCase();
-      if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: wIndex, title: wTitle }; ii.path = path; matches.push(ii); }
-      var ks = children(e);
-      for (var y = 0; y < ks.length; y++) visit(ks[y], wIndex, wTitle, path.concat([y]));
-    };
-    for (var fw = 0; fw < fws.length; fw++) visit(fws[fw], fw, String(attr(fws[fw], 'AXTitle') || ''), []);
+    for (var fw = 0; fw < fws.length && seen.count < req.maxNodes && matches.length < 10; fw++) {
+      var wTitle = String(attr(fws[fw], 'AXTitle') || '');
+      var queue = [{ el: fws[fw], path: [] }];
+      for (var qi = 0; qi < queue.length && seen.count < req.maxNodes && matches.length < 10; qi++) {
+        var item = queue[qi];
+        seen.count++;
+        var ii = info(item.el);
+        var lab = label(ii).toLowerCase();
+        if ((!req.role || ii.role === req.role) && (!want || lab.indexOf(want) >= 0)) { ii.window = { index: fw, title: wTitle }; ii.path = item.path; matches.push(ii); }
+        var ks = children(item.el);
+        for (var y = 0; y < ks.length; y++) queue.push({ el: ks[y], path: item.path.concat([y]) });
+      }
+    }
     return { matches: matches, scanned: seen.count };
   }
   return { error: 'unknown-mode' };

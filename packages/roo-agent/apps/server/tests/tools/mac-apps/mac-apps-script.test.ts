@@ -46,6 +46,33 @@ const withDelete = (title: string) =>
   )
 const clickArchive = act('click', 'Mail', [0], 'AXButton', 'Archive')
 
+describe('finding elements for wait_for', () => {
+  it('finds a shallow dialog before a long list reaches the node limit', () => {
+    const rows = Array.from({ length: 3200 }, (_, index) =>
+      element('AXRow', `row ${index}`, [0, index, 10, 1]),
+    )
+    const window = element(
+      'AXWindow',
+      'Mail',
+      [0, 0, 500, 400],
+      [
+        element('AXTable', '', [0, 0, 500, 300], rows),
+        element('AXSheet', 'Save', [50, 50, 300, 150]),
+      ],
+    )
+    const mac = fakeMac([{ pid: 1, name: 'Mail', windows: [window] }])
+    const result = mac.run({
+      mode: 'find',
+      pid: 1,
+      role: 'AXSheet',
+      maxNodes: 3000,
+    })
+    expect(result.matches).toMatchObject([
+      { role: 'AXSheet', title: 'Save', path: [1] },
+    ])
+  })
+})
+
 describe('clicking a listed element', () => {
   it('clicks an element that is on top', () => {
     const mac = fakeMac([{ pid: 1, name: 'Mail', windows: [archive()] }])
