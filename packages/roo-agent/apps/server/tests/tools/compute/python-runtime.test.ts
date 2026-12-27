@@ -327,6 +327,17 @@ describe.skipIf(!available)('code_check (real toolchains)', () => {
       ctx,
     )
     expect(noisy.text).toContain('1/1 tests passed')
+    const oversized = await runCodeCheck(
+      {
+        language: 'python',
+        function: 'f',
+        code: 'def f():\n    return "x" * (17 * 1024 * 1024)',
+        tests: [{ args: [], expected: 'x' }],
+      },
+      ctx,
+    )
+    expect(oversized.text).toContain('0/1 tests passed')
+    expect(oversized.text).toContain('larger than 16 MB')
   }, 20_000)
 
   it('stops infinite loops and memory hogs at their limits', async () => {
