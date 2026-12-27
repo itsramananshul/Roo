@@ -24,6 +24,7 @@ import {
   assertSafeTestProfilePath,
   isInstalledRooBrowserPath,
   isInstalledRooDataPath,
+  isTestProcessCommand,
   resolveTestBrowserBinary,
 } from './__helpers__/test-safety'
 
@@ -111,6 +112,22 @@ describe('installed Roo guards', () => {
     expect(() => assertSafeTestBrowserBinary(linkedPath)).toThrow(
       'Refusing to start the installed Roo browser',
     )
+    const linkedDirectory = join(root, 'linked-applications')
+    symlinkSync(join(root, 'Applications'), linkedDirectory)
+    const viaDirectoryLink = join(
+      linkedDirectory,
+      'Roo.app',
+      'Contents',
+      'Resources',
+      'Browser.app',
+      'Contents',
+      'MacOS',
+      'Roo Navigator',
+    )
+    expect(isInstalledRooBrowserPath(viaDirectoryLink)).toBe(true)
+    expect(() => assertSafeTestBrowserBinary(viaDirectoryLink)).toThrow(
+      'Refusing to start the installed Roo browser',
+    )
     process.env.ROO_BINARY = binaryPath
 
     expect(isInstalledRooBrowserPath(binaryPath)).toBe(true)
@@ -144,11 +161,57 @@ describe('installed Roo guards', () => {
     expect(
       isInstalledRooDataPath('C:\\Users\\me\\AppData\\Local\\Roo\\data'),
     ).toBe(true)
+    expect(isInstalledRooDataPath('/Users/me/.roo')).toBe(true)
+    expect(isInstalledRooDataPath('C:\\Users\\me\\.roo')).toBe(true)
     expect(() =>
       assertSafeTestProfilePath(
         '/Users/me/Library/Application Support/Roo/profile',
       ),
     ).toThrow('installed Roo data/profile folder')
+    expect(() => assertSafeTestProfilePath('/Users/me/.roo')).toThrow(
+      'installed Roo data/profile folder',
+    )
     expect(() => assertSafeTestProfilePath('/tmp/roo-test-abc')).not.toThrow()
+
+    const root = mkdtempSync(join(tmpdir(), 'roo-profile-link-'))
+    dirs.push(root)
+    const installedProfile = join(
+      root,
+      'Library',
+      'Application Support',
+      'Roo',
+      'profile',
+    )
+    mkdirSync(installedProfile, { recursive: true })
+    const profileLink = join(root, 'profile-link')
+    symlinkSync(installedProfile, profileLink)
+    expect(isInstalledRooDataPath(profileLink)).toBe(true)
+    expect(() => assertSafeTestProfilePath(profileLink)).toThrow(
+      'installed Roo data/profile folder',
+    )
+  })
+
+  it('recognises only test-started process command lines', () => {
+    expect(
+      isTestProcessCommand(
+        '/Applications/Google Chrome --user-data-dir=/tmp/roo-test-abc about:blank',
+      ),
+    ).toBe(true)
+    expect(
+      isTestProcessCommand(
+        '/Applications/Google Chrome --user-data-dir=/tmp/roo-concurrency-it-123 about:blank',
+      ),
+    ).toBe(true)
+    expect(
+      isTestProcessCommand(
+        'bun /repo/src/index.ts --config /tmp/roo-server-config-xyz/sidecar.json',
+      ),
+    ).toBe(true)
+    expect(
+      isTestProcessCommand(
+        '/Applications/Roo.app/Contents/Resources/Browser.app/Contents/MacOS/Roo Navigator',
+      ),
+    ).toBe(false)
+    expect(isTestProcessCommand('bun run cleanup.sh')).toBe(false)
   })
 })
