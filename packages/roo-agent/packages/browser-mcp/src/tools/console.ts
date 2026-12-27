@@ -34,7 +34,7 @@ export interface ConsoleEntry {
 
 export interface ConsoleCapture {
   buffer: RingBuffer<ConsoleEntry>
-  readCursor: number
+  readSeqs: Set<number>
   started: Promise<void> | null
 }
 
@@ -132,7 +132,7 @@ export async function ensureConsoleCapture(
 ): Promise<ConsoleCapture> {
   const capture = monitorState<ConsoleCapture>(monitor, CONSOLE_KEY, () => ({
     buffer: new RingBuffer(MONITOR_LIMITS.CONSOLE_ENTRIES),
-    readCursor: 0,
+    readSeqs: new Set(),
     started: null,
   }))
   if (!capture.started) {
@@ -262,21 +262,34 @@ export const consoleTool = defineTool({
     if (args.action === 'clear') {
       const cleared = capture.buffer.all().length
       capture.buffer.clear()
-      capture.readCursor = capture.buffer.lastSeq
+      capture.readSeqs.clear()
       return textResult(`Cleared ${cleared} console entries.`, {
         page: args.page,
         cleared,
       })
     }
 
-    const items = args.all
-      ? capture.buffer.all()
-      : capture.buffer.since(capture.readCursor)
-    capture.readCursor = capture.buffer.lastSeq
-    const filtered = items
-      .map((item) => item.value)
-      .filter((entry) => !args.levels || args.levels.includes(entry.level))
-    const shown = filtered.slice(-args.limit)
+    const buffered = capture.buffer.all()
+    const unread = args.all
+      ? buffered
+      : buffered.filter((item) => !capture.readSeqs.has(item.seq))
+    const matching = unread.filter(
+      (item) => !args.levels || args.levels.includes(item.value.level),
+    )
+    const shownItems = matching.slice(-args.limit)
+    // Only what was shown counts as read: entries left out by levels or the
+    // limit are still returned by the next read.
+    for (const item of args.all ? buffered : shownItems) {
+      capture.readSeqs.add(item.seq)
+    }
+    if (capture.readSeqs.size > 0) {
+      const live = new Set(buffered.map((item) => item.seq))
+      for (const seq of capture.readSeqs) {
+        if (!live.has(seq)) capture.readSeqs.delete(seq)
+      }
+    }
+    const filtered = matching.map((item) => item.value)
+    const shown = shownItems.map((item) => item.value)
     const counts: Record<string, number> = {}
     for (const entry of filtered) {
       counts[entry.level] = (counts[entry.level] ?? 0) + 1

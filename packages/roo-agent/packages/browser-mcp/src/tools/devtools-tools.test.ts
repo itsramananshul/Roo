@@ -305,6 +305,79 @@ describe('console tool', () => {
     expect(text).toContain('[error exception] {code: 7, message: declined}')
   })
 
+  it('keeps entries other levels filter out unread for the next read', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    for (const [type, text] of [
+      ['warning', 'careful'],
+      ['log', 'hello'],
+      ['error', 'broke'],
+    ] as const) {
+      fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+        type,
+        args: [{ type: 'string', value: text }],
+        timestamp: 1_700_000_002_000,
+        executionContextId: 1,
+      })
+    }
+    const errors = await executeTool(
+      consoleTool,
+      { page: 1, levels: ['error'] },
+      { session: fake.session },
+    )
+    expect(textOf(errors)).toContain('1 new entry')
+    expect(textOf(errors)).toContain('broke')
+    const rest = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect((rest.structuredContent as { count: number }).count).toBe(2)
+    expect(textOf(rest)).toContain('careful')
+    expect(textOf(rest)).toContain('hello')
+    expect(textOf(rest)).not.toContain('broke')
+  })
+
+  it('keeps entries beyond the limit for the next read', async () => {
+    const fake = fakeConnection()
+    await executeTool(consoleTool, { page: 1 }, { session: fake.session })
+    for (let i = 1; i <= 150; i++) {
+      fake.emit('Runtime.consoleAPICalled', 'monitor-1', {
+        type: 'log',
+        args: [{ type: 'string', value: `line-${i}` }],
+        timestamp: 1_700_000_002_000 + i,
+        executionContextId: 1,
+      })
+    }
+    const first = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(
+      (first.structuredContent as { entries: unknown[] }).entries,
+    ).toHaveLength(100)
+    expect(textOf(first)).toContain('showing last 100')
+    expect(textOf(first)).toContain('line-150')
+    const second = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect((second.structuredContent as { count: number }).count).toBe(50)
+    expect(
+      (second.structuredContent as { entries: unknown[] }).entries,
+    ).toHaveLength(50)
+    expect(textOf(second)).toContain('line-50')
+    expect(textOf(second)).not.toContain('line-51')
+    const third = await executeTool(
+      consoleTool,
+      { page: 1 },
+      { session: fake.session },
+    )
+    expect(textOf(third)).toContain('0 new entries')
+  })
+
   it('bounds the ring buffer and counts drops', () => {
     const buffer = new RingBuffer<number>(3)
     for (let i = 0; i < 5; i++) buffer.push(i)
