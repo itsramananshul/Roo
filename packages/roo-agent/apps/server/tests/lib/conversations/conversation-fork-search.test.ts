@@ -651,6 +651,45 @@ describe('conversation search scoring', () => {
     }
   })
 
+  test('hides Roo restart notes from results and titles but finds their request', async () => {
+    const tempDirs: string[] = []
+    try {
+      const store = createStore(tempDirs)
+      const note: UIMessage = {
+        id: 'r1',
+        role: 'user',
+        parts: [
+          {
+            type: 'text',
+            text: '[Roo restarted while you were working, so your previous turn was interrupted. The request you were working on: purchase a ticket]',
+          },
+        ],
+        metadata: { runResumed: true, request: 'book a table at Noma' },
+      }
+      await store.save({
+        id: SOURCE_ID,
+        messages: [note],
+        targetType: 'browseros',
+      })
+      expect(await store.search('purchase', 5)).toEqual([])
+      expect(await store.search('interrupted', 5)).toEqual([])
+      const [hit] = await store.search('noma', 5)
+      expect(hit).toMatchObject({
+        messageId: 'r1',
+        role: 'user',
+        title: 'book a table at Noma',
+      })
+      expect((await store.list())[0]?.lastUserMessage).toBe(
+        'book a table at Noma',
+      )
+    } finally {
+      closeDb()
+      await Promise.all(
+        tempDirs.map((dir) => rm(dir, { recursive: true, force: true })),
+      )
+    }
+  })
+
   test('cuts a snippet around the match with highlight ranges', () => {
     const filler = 'lorem ipsum dolor sit amet '.repeat(20)
     const [hit] = searchConversationMessages(

@@ -139,6 +139,32 @@ export function extractMessageText(message: UIMessage): string {
     .normalize('NFC')
 }
 
+const SERVER_NOTE_FLAGS = [
+  'runResumed',
+  'turnContinued',
+  'accessModeChanged',
+  'goalContinued',
+] as const
+
+/**
+ * What the user actually said, or '' for a note the server wrote itself.
+ * A resume note can carry the user's unmatched request in its metadata.
+ */
+function searchableMessageText(message: UIMessage): string {
+  const metadata = message.metadata as Record<string, unknown> | undefined
+  if (
+    message.role === 'user' &&
+    metadata &&
+    SERVER_NOTE_FLAGS.some((flag) => metadata[flag] === true)
+  ) {
+    const request = metadata.request
+    return typeof request === 'string'
+      ? request.replace(/\s+/g, ' ').trim().normalize('NFC')
+      : ''
+  }
+  return extractMessageText(message)
+}
+
 /**
  * Scores every message of every candidate and returns the best hits.
  *
@@ -174,7 +200,7 @@ export function searchConversationMessages(
     const perConversation: ConversationSearchHit[] = []
     for (const message of conversation.messages) {
       if (message.role === 'system') continue
-      const text = extractMessageText(message)
+      const text = searchableMessageText(message)
       if (!text) continue
       const score = scoreText(
         text,
@@ -297,9 +323,12 @@ function findHighlights(
 }
 
 function conversationTitle(messages: readonly UIMessage[]): string | undefined {
-  const first = messages.find((message) => message.role === 'user')
-  const text = first ? extractMessageText(first) : ''
-  return text ? text.slice(0, MAX_TITLE_CHARS) : undefined
+  for (const message of messages) {
+    if (message.role !== 'user') continue
+    const text = searchableMessageText(message)
+    if (text) return text.slice(0, MAX_TITLE_CHARS)
+  }
+  return undefined
 }
 
 function countMatches(text: string, pattern: RegExp): number {
