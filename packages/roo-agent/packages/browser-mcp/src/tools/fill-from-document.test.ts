@@ -554,6 +554,23 @@ describe('form reader (in-page, serialized)', () => {
     expect(fields[15].visible).toBe(false)
     expect(read.elements.length).toBeGreaterThanOrEqual(fields.length)
   })
+
+  it('leaves hidden spam-trap fields out of the visible fields', () => {
+    const read = readFixture(`<html><body><form>
+      <label>Email <input name="email"></label>
+      <div style="position:absolute;left:-9999px" aria-hidden="true">
+        <label>Website <input name="website" tabindex="-1"></label>
+      </div>
+      <div style="opacity:0;height:0;overflow:hidden">
+        <label>Phone <input name="phone" tabindex="-1"></label>
+      </div>
+    </form></body></html>`)
+    expect(read.fields.map((field) => [field.name, field.visible])).toEqual([
+      ['email', true],
+      ['website', false],
+      ['phone', false],
+    ])
+  })
 })
 
 describe('fill plan', () => {

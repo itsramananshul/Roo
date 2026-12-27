@@ -95,32 +95,66 @@ export function readFormInPage(spec: FormReadSpec): FormReadResult & {
     return rect.width > 0 || rect.height > 0
   }
 
-  const isVisible = (element: Element, layout: boolean): boolean => {
-    if (element.closest('[hidden],template')) return false
-    if (!layout) {
-      // Without layout (tests, detached documents) fall back to inline styles.
-      let node: Element | null = element
-      while (node) {
-        const style = (node.getAttribute('style') ?? '').replace(/\s+/g, '')
-        if (/display:none|visibility:hidden/i.test(style)) return false
-        node = node.parentElement
-      }
+  const hiddenInline = (raw: string): boolean => {
+    const style = raw.replace(/\s+/g, '').toLowerCase()
+    if (/display:none|visibility:hidden/.test(style)) return true
+    if (/(?:^|;)opacity:0(?:\.0+)?(?:;|$)/.test(style)) return true
+    if (
+      /(?:^|;)(?:left|top|text-indent|margin-left|margin-top):-\d{3,}(?:\.\d+)?px/.test(
+        style,
+      )
+    )
       return true
-    }
+    if (/(?:^|;)(?:left|top):\d{4,}(?:\.\d+)?px/.test(style)) return true
+    if (/clip:rect\(0(?:px)?,0(?:px)?,0(?:px)?,0(?:px)?\)/.test(style))
+      return true
+    return (
+      /(?:^|;)overflow(?:-[xy])?:hidden/.test(style) &&
+      /(?:^|;)(?:height|max-height):0(?:px|em|rem|%)?(?:;|$)/.test(style)
+    )
+  }
+
+  const hiddenComputed = (style: CSSStyleDeclaration): boolean =>
+    style.display === 'none' ||
+    style.visibility === 'hidden' ||
+    Number.parseFloat(style.opacity || '1') <= 0 ||
+    (style.overflow === 'hidden' &&
+      style.height !== '' &&
+      Number.parseFloat(style.height) === 0) ||
+    /^rect\(0(?:px)?, 0(?:px)?, 0(?:px)?, 0(?:px)?\)$/.test(style.clip ?? '')
+
+  const offscreen = (
+    element: Element,
+    view: Element['ownerDocument']['defaultView'],
+  ): boolean => {
+    const rects = (element as HTMLElement).getClientRects?.()
+    if (rects && rects.length === 0) return true
+    const rect = (element as HTMLElement).getBoundingClientRect?.()
+    if (!rect) return false
+    if (rect.width <= 0 || rect.height <= 0) return true
+    if (rect.right <= 0 || rect.bottom <= 0) return true
+    const width =
+      view?.innerWidth ||
+      element.ownerDocument.documentElement?.clientWidth ||
+      0
+    return width > 0 && rect.left >= width
+  }
+
+  const isVisible = (element: Element, layout: boolean): boolean => {
+    if (element.closest('[hidden],template,[aria-hidden="true"]')) return false
     const view = element.ownerDocument.defaultView
     let node: Element | null = element
     while (node) {
-      const style = view?.getComputedStyle(node)
-      if (
-        style &&
-        (style.display === 'none' || style.visibility === 'hidden')
-      ) {
-        return false
+      if (!layout) {
+        // Without layout (tests, detached documents) fall back to inline styles.
+        if (hiddenInline(node.getAttribute('style') ?? '')) return false
+      } else {
+        const style = view?.getComputedStyle(node)
+        if (style && hiddenComputed(style)) return false
       }
       node = node.parentElement
     }
-    const rects = (element as HTMLElement).getClientRects?.()
-    return !rects || rects.length > 0
+    return !layout || !offscreen(element, view)
   }
 
   /** Text of a label minus the controls inside it (a wrapping label holds the select's options). */
