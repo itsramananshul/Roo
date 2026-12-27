@@ -417,7 +417,10 @@ export const DEFAULT_DETAIL_FIELDS = [
 const TRACKING_PARAM =
   /^(?:utm_[a-z]+|fbclid|gclid|msclkid|mc_[a-z]+|_ga|ref_src)$/i
 
-/** URL identity for dedupe: no fragment, no tracking parameters, lowercase host. */
+/**
+ * URL identity for dedupe: no plain fragment, no tracking parameters,
+ * lowercase host. Hash routes (#/..., #!/...) are part of the page address.
+ */
 export function normalizeUrl(raw: string, base?: string): string | undefined {
   let url: URL
   try {
@@ -426,7 +429,7 @@ export function normalizeUrl(raw: string, base?: string): string | undefined {
     return undefined
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
-  url.hash = ''
+  if (!/^#!?\//.test(url.hash)) url.hash = ''
   for (const key of [...url.searchParams.keys()]) {
     if (TRACKING_PARAM.test(key)) url.searchParams.delete(key)
   }
