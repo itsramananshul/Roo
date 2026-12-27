@@ -1384,7 +1384,7 @@ return 'late'
 
       expect(result?.isError).toBeFalsy()
       expect(clicks).toEqual(['e12'])
-      expect(behaviors).toEqual(['allow', 'default'])
+      expect(behaviors).toEqual(['allowAndName', 'default'])
       const data = result?.structuredContent as
         | { page?: number; ref?: string; path?: string; filename?: string }
         | undefined
