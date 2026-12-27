@@ -170,6 +170,11 @@ export async function handoffBlocksCallAsync(
 ): Promise<string | null> {
   const direct = handoffBlocksCall(session, toolName, args)
   if (direct) return direct
+  const known = registries.get(
+    ((session as { protocol?: unknown }).protocol as object | undefined) ??
+      session,
+  )
+  if (!known?.size) return null
   const lookup = session as HandoffLookupSession
   const pages = lookup.pages
   if (!pages) return null
