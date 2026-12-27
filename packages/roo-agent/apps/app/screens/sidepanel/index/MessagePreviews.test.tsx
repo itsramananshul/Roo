@@ -1,73 +1,233 @@
-import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
-import type { UIMessage } from 'ai'
+import { afterEach, expect, it, mock } from 'bun:test'
 import { parseHTML } from 'linkedom'
+import type { ReactElement } from 'react'
 
 const dom = parseHTML('<!doctype html><html><body></body></html>')
 Object.assign(globalThis, {
-  window: dom.window,
+  window: Object.assign(dom.window, {
+    event: undefined,
+    getSelection: () => null,
+    getComputedStyle: () => ({ direction: 'ltr' }),
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+  }),
   document: dom.document,
+  getSelection: () => null,
+  requestAnimationFrame: (run: () => void) => setTimeout(run, 0),
+  cancelAnimationFrame: clearTimeout,
+  MutationObserver: class {
+    observe() {}
+    disconnect() {}
+    takeRecords() {
+      return []
+    }
+  },
   HTMLElement: dom.HTMLElement,
   HTMLIFrameElement: dom.HTMLIFrameElement ?? class {},
+  Element: dom.Element,
   Node: dom.Node,
   IS_REACT_ACT_ENVIRONMENT: true,
 })
 
-const baseUrl = 'http://127.0.0.1:9999'
+const BASE = 'http://127.0.0.1:9100'
+const queries = await import('@/modules/chat/chat-platform-queries')
 mock.module('@/modules/chat/chat-platform-queries', () => ({
-  CHAT_PLATFORM_QUERY_KEYS: {
-    filePreview: (url: string) => ['file-preview', url],
-  },
-  useAgentBaseUrl: () => baseUrl,
+  ...queries,
+  useAgentBaseUrl: () => BASE,
 }))
 
 const { act, createElement } = await import('react')
+const { QueryClient, QueryClientProvider } = await import(
+  '@tanstack/react-query'
+)
 const { createRoot } = await import('react-dom/client')
-const { MessagePreviews } = await import('./MessagePreviews')
+const { MessageResponse } = await import('@/components/ai-elements/message')
+const { rawFileUrl } = await import('@/modules/chat/message-previews')
+const { LOCAL_FILE_MARKDOWN_COMPONENTS, MessagePreviews } = await import(
+  './MessagePreviews'
+)
+
+const originalFetch = globalThis.fetch
+type Answer = { status: number; body?: unknown }
+
+function serve(answer: (url: string) => Answer) {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url
+    const { status, body } = answer(url)
+    if (status === 200) return new Response('ok', { status })
+    return new Response(JSON.stringify(body ?? {}), {
+      status,
+      headers: { 'content-type': 'application/json' },
+    })
+  }) as unknown as typeof fetch
+}
+
+const REFUSED = {
+  status: 403,
+  body: { error: 'Only files in the agent output folder can be opened' },
+}
+
+const settle = () => act(async () => void (await Bun.sleep(20)))
 
 let root: ReturnType<typeof createRoot> | undefined
-const originalFetch = globalThis.fetch
+let container: HTMLElement | undefined
 
-beforeEach(() => {
-  const container = document.createElement('div')
-  document.body.appendChild(container)
+async function render(element: ReactElement) {
+  container = document.createElement('div')
+  document.body.append(container)
   root = createRoot(container)
-})
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  await act(async () =>
+    root?.render(createElement(QueryClientProvider, { client }, element)),
+  )
+  return container
+}
 
 afterEach(async () => {
-  globalThis.fetch = originalFetch
   if (root) await act(async () => root?.unmount())
   root = undefined
-  document.body.replaceChildren()
+  container?.remove()
+  container = undefined
+  globalThis.fetch = originalFetch
 })
 
-describe('MessagePreviews PDFs', () => {
-  it('shows Preview unavailable when a local PDF cannot be loaded', async () => {
-    const calls: string[] = []
-    globalThis.fetch = (async (url: string | URL | Request) => {
-      calls.push(String(url))
-      return new Response(JSON.stringify({ error: 'File not found' }), {
-        status: 404,
-        headers: { 'content-type': 'application/json' },
-      })
-    }) as unknown as typeof fetch
-    const message = {
-      id: 'm1',
-      role: 'assistant',
-      parts: [{ type: 'text', text: 'Saved /tmp/gone.pdf' }],
-    } as unknown as UIMessage
-    await act(async () => {
-      root?.render(
-        createElement(MessagePreviews, {
-          message,
-          text: 'Saved /tmp/gone.pdf',
-        }),
-      )
-      await Promise.resolve()
-      await Promise.resolve()
+function assistant(text: string) {
+  return {
+    id: 'm',
+    role: 'assistant' as const,
+    parts: [{ type: 'text' as const, text }],
+  }
+}
+
+it('shows Preview unavailable when a local PDF cannot be loaded', async () => {
+  const calls: string[] = []
+  globalThis.fetch = (async (url: string | URL | Request) => {
+    calls.push(String(url))
+    return new Response(JSON.stringify({ error: 'File not found' }), {
+      status: 404,
+      headers: { 'content-type': 'application/json' },
     })
-    expect(calls.some((url) => url.includes('/files/raw'))).toBe(true)
-    const html = document.body.innerHTML
-    expect(html).toContain('Preview unavailable')
-    expect(html).not.toContain('<iframe')
+  }) as unknown as typeof fetch
+  const text = 'Saved /tmp/gone.pdf'
+  const el = await render(
+    createElement(MessagePreviews, { message: assistant(text), text }),
+  )
+  await settle()
+  expect(calls.some((url) => url.includes('/files/raw'))).toBe(true)
+  expect(el.innerHTML).toContain('Preview unavailable')
+  expect(el.innerHTML).not.toContain('<iframe')
+})
+
+it('shows why a PDF or office file the server refuses is not opened', async () => {
+  serve((url) =>
+    url.includes('missing')
+      ? { status: 404, body: { error: 'File not found' } }
+      : REFUSED,
+  )
+  const text =
+    'The report is at /Users/me/report.pdf and `/Users/me/numbers.xlsx`, missing /Users/me/missing.pdf'
+  const el = await render(
+    createElement(MessagePreviews, { message: assistant(text), text }),
+  )
+  await settle()
+  const visible = el.textContent ?? ''
+  expect(visible).toContain('report.pdf')
+  expect(visible).toContain('numbers.xlsx')
+  expect(visible).toContain(
+    'Only files in the agent output folder can be opened',
+  )
+  expect(visible).toContain('File not found')
+  expect(el.querySelectorAll('iframe')).toHaveLength(0)
+  expect(el.querySelectorAll('a')).toHaveLength(0)
+})
+
+it('opens files in Roo’s output folder through the server', async () => {
+  serve(() => ({ status: 200 }))
+  const text = 'Saved /Users/me/out/report.pdf and `/Users/me/out/numbers.xlsx`'
+  const el = await render(
+    createElement(MessagePreviews, { message: assistant(text), text }),
+  )
+  await settle()
+  const frame = el.querySelector('iframe')
+  expect(frame?.getAttribute('src')).toBe(
+    rawFileUrl(BASE, '/Users/me/out/report.pdf'),
+  )
+  const links = [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+  expect(links).toContain(rawFileUrl(BASE, '/Users/me/out/numbers.xlsx'))
+  expect(links).toContain(
+    rawFileUrl(BASE, '/Users/me/out/numbers.xlsx', { download: true }),
+  )
+  expect(el.textContent).toContain('Open')
+  expect(el.textContent).toContain('Download')
+})
+
+it('offers no dead buttons for a picture the server refuses', async () => {
+  serve(() => REFUSED)
+  const message = {
+    id: 'm',
+    role: 'assistant' as const,
+    parts: [
+      {
+        type: 'file' as const,
+        mediaType: 'image/png',
+        filename: 'chart.png',
+        url: 'file:///Users/me/chart.png',
+      },
+    ],
+  }
+  const el = await render(createElement(MessagePreviews, { message, text: '' }))
+  const img = el.querySelector('img')
+  expect(img).not.toBeNull()
+  await act(async () => {
+    img?.dispatchEvent(new dom.window.Event('error'))
   })
+  await settle()
+  expect(el.textContent).toContain('chart.png')
+  expect(el.textContent).toContain(
+    'Only files in the agent output folder can be opened',
+  )
+  expect(el.querySelectorAll('a')).toHaveLength(0)
+})
+
+it('keeps the path of local file links visible and opens them through the server', async () => {
+  serve(() => ({ status: 200 }))
+  const text =
+    'See [the page](file:///Users/me/out/page.html) and [the log](C:\\out\\run.log) and [web](https://example.com).'
+  const el = await render(
+    createElement(
+      MessageResponse,
+      { components: LOCAL_FILE_MARKDOWN_COMPONENTS },
+      text,
+    ),
+  )
+  await settle()
+  const visible = el.textContent ?? ''
+  expect(visible).toContain('/Users/me/out/page.html')
+  expect(visible).toContain('C:\\out\\run.log')
+  expect(visible).not.toContain('[blocked]')
+  const links = [...el.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+  expect(links).toContain(rawFileUrl(BASE, '/Users/me/out/page.html'))
+  expect(links).toContain(rawFileUrl(BASE, 'C:\\out\\run.log'))
+  expect(el.querySelectorAll('button[data-streamdown="link"]')).toHaveLength(1)
+})
+
+it('does not offer a broken link for a local file the server refuses', async () => {
+  serve(() => REFUSED)
+  const text = 'See [the log](C:\\out\\run.log).'
+  const el = await render(
+    createElement(
+      MessageResponse,
+      { components: LOCAL_FILE_MARKDOWN_COMPONENTS },
+      text,
+    ),
+  )
+  await settle()
+  expect(el.textContent).toContain('C:\\out\\run.log')
+  expect(el.querySelectorAll('a[href*="/files/raw"]')).toHaveLength(0)
 })
