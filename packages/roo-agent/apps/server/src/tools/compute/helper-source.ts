@@ -326,6 +326,14 @@ def _plain_signs(text):
     return ''.join(_SIGNS.get(c, c) for c in text)
 
 
+_MIXED_NUMBER = re.compile(r'(?<![\w.])(\d+)\s+(\d+)\s*/\s*(\d+)(?![\d.])')
+
+
+# "3 1/2" is 3 + 1/2, not 3 * 1/2: a whole number and a fraction.
+def _mixed_numbers(text):
+    return _MIXED_NUMBER.sub(r'(\1 + \2/\3)', text)
+
+
 _BINARY = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul,
     ast.Div: operator.truediv, ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod,
@@ -496,7 +504,7 @@ def _read(text, local, known, names):
 
 def _parse(text, names=()):
     sympy = _sympy()
-    text = _plain_signs(text).strip()
+    text = _mixed_numbers(_plain_signs(text)).strip()
     if not text:
         raise UserError('empty expression')
     local, known = _locals(sympy, names), _known()
@@ -1188,7 +1196,7 @@ def _temperature_differences(text, per_degree):
 
 def _quantity(text, per_degree=False):
     ureg = _registry()
-    text = _temperature_differences(text.strip().replace('^', '**'), per_degree)
+    text = _temperature_differences(_mixed_numbers(text.strip()).replace('^', '**'), per_degree)
     try:
         return ureg.Quantity(text)
     except Exception:
