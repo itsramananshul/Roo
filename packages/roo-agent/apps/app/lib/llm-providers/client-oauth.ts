@@ -71,14 +71,19 @@ export function startTokenPolling(
   deviceData: DeviceCodeData,
   codeVerifier: string | undefined,
   onToken: (token: TokenResult) => void,
+  onError: (message: string) => void = () => {},
 ): void {
   // 5 seconds is what the device code standard (RFC 8628) asks for by default.
   let interval = deviceData.interval ?? 5
   const deadline = Date.now() + deviceData.expires_in * 1000
   const safetyMargin = 3
+  const expired = 'The sign-in code expired. Start again to get a new code.'
 
   const poll = async () => {
-    if (Date.now() > deadline) return
+    if (Date.now() >= deadline) {
+      onError(expired)
+      return
+    }
 
     const params: Record<string, string> = {
       client_id: auth.clientId,
@@ -123,6 +128,19 @@ export function startTokenPolling(
         setTimeout(poll, (interval + safetyMargin) * 1000)
         return
       }
+      if (data.error === 'access_denied') {
+        onError('The sign-in was cancelled or denied on the website.')
+        return
+      }
+      if (data.error === 'expired_token') {
+        onError(expired)
+        return
+      }
+      onError(
+        data.error
+          ? `Sign-in failed: ${data.error}`
+          : 'Sign-in failed. Please try again.',
+      )
     } catch {
       setTimeout(poll, (interval + safetyMargin) * 1000)
     }

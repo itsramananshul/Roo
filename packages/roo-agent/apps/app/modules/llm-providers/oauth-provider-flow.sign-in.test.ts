@@ -14,9 +14,10 @@ import type { Root } from 'react-dom/client'
 import type { LlmProviderConfig } from '@/lib/llm-providers/types'
 import type { OAuthProviderFlowReturn } from './oauth-provider-flow.hooks'
 
-const connected = mock((_title: string) => {})
+const connected = mock((_title: string, _options?: unknown) => {})
+const toastError = mock((_title: string, _options?: unknown) => {})
 mock.module('sonner', () => ({
-  toast: { error: () => {}, info: () => {}, success: connected },
+  toast: { error: toastError, info: () => {}, success: connected },
 }))
 const realHelpers = await import('@/lib/browser/helpers')
 mock.module('@/lib/browser/helpers', () => ({
@@ -112,5 +113,102 @@ describe('signing in to ChatGPT', () => {
   it('still connects with a server that sends no time', async () => {
     await startSignIn({ authenticated: true })
     expect(saved).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('signing in with a device code', () => {
+  const clientAuth = {
+    deviceCodeEndpoint: 'https://sign-in.test/code',
+    tokenEndpoint: 'https://sign-in.test/token',
+    clientId: 'client',
+    scopes: 'openid',
+    requiresPKCE: false,
+    contentType: 'json' as const,
+  }
+  let flow: OAuthProviderFlowReturn
+  let root: Root
+  const saved = mock(async (_provider: LlmProviderConfig) => {})
+  const polls: (() => unknown)[] = []
+  const realSetTimeout = globalThis.setTimeout
+
+  beforeEach(() => {
+    scope.document = document
+    scope.window = Object.assign(window, { open: () => null })
+    scope.IS_REACT_ACT_ENVIRONMENT = true
+    saved.mockClear()
+    toastError.mockClear()
+    connected.mockClear()
+    polls.length = 0
+    spyOn(globalThis, 'fetch').mockImplementation((async (url: string) => {
+      if (url === clientAuth.deviceCodeEndpoint) {
+        return Response.json({
+          device_code: 'dev',
+          user_code: 'AB-12',
+          verification_uri: 'https://sign-in.test/device',
+          expires_in: 900,
+          interval: 1,
+        })
+      }
+      if (url === clientAuth.tokenEndpoint) {
+        return Response.json({ error: 'access_denied' })
+      }
+      return Response.json({ error: 'unexpected' }, { status: 404 })
+    }) as never)
+    spyOn(globalThis, 'setTimeout').mockImplementation(((
+      callback: (...args: unknown[]) => void,
+      ms?: number,
+      ...args: unknown[]
+    ) => {
+      if (typeof ms === 'number' && ms >= 4000) {
+        polls.push(callback)
+        return 0
+      }
+      return realSetTimeout(callback, ms, ...args)
+    }) as never)
+  })
+
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    mock.restore()
+  })
+
+  afterAll(() => {
+    delete scope.document
+    delete scope.window
+    delete scope.IS_REACT_ACT_ENVIRONMENT
+  })
+
+  it('closes the code box and says the sign-in was refused', async () => {
+    function Page() {
+      flow = useOAuthProviderFlow(
+        {
+          providerType: 'qwen-code',
+          displayName: 'Qwen Code',
+          clientAuth,
+        },
+        [],
+        saved,
+      )
+      return null
+    }
+    root = createRoot(document.createElement('div') as unknown as Element)
+    await act(async () => root.render(createElement(Page)))
+    await act(async () => flow.startOAuthFlow(SERVER))
+    expect(flow.pendingDeviceCode?.userCode).toBe('AB-12')
+    expect(polls).toHaveLength(1)
+
+    await act(async () => {
+      await polls[0]?.()
+    })
+
+    expect(flow.pendingDeviceCode).toBeNull()
+    expect(toastError).toHaveBeenCalledWith(
+      'Failed to sign in to Qwen Code',
+      expect.objectContaining({
+        description: expect.stringContaining('cancelled or denied'),
+      }),
+    )
+    expect(saved).not.toHaveBeenCalled()
+    expect(connected).not.toHaveBeenCalled()
   })
 })
