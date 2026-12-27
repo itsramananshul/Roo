@@ -122,11 +122,37 @@ export async function readBody(
   return bytes
 }
 
+/** Charset from the content type header, else the XML declaration of the bytes. */
+function bodyCharset(
+  bytes: Uint8Array,
+  contentType: string,
+): string | undefined {
+  const header = /charset\s*=\s*["']?([^;"'\s]+)/i.exec(contentType)?.[1]
+  if (header) return header
+  let head = ''
+  for (let i = 0; i < bytes.length && i < 256; i++)
+    head += String.fromCharCode(bytes[i] as number)
+  const xml = /<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']/i.exec(head)
+  return xml?.[1]
+}
+
+/** Decodes a response body with its declared charset (UTF-8 when none). */
+export function decodeText(bytes: Uint8Array, contentType = ''): string {
+  const label = bodyCharset(bytes, contentType)
+  if (!label || /^utf-?8$/i.test(label)) return new TextDecoder().decode(bytes)
+  try {
+    return new TextDecoder(label).decode(bytes)
+  } catch {
+    return new TextDecoder().decode(bytes)
+  }
+}
+
 /** The whole body as text, with the idle guard. */
 export async function readText(
   response: Response,
   watch: StallWatch,
 ): Promise<string> {
   const bytes = await readBody(response, watch)
-  return new TextDecoder().decode(bytes)
+  if (!bytes) return ''
+  return decodeText(bytes, response.headers.get('content-type') ?? '')
 }
