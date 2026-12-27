@@ -5,6 +5,7 @@
  */
 
 import { Hono } from 'hono'
+import { redactSecrets } from '../../agent/chat-error'
 import { logger } from '../../lib/logger'
 import {
   fetchProviderModelIds,
@@ -123,8 +124,9 @@ export function createProviderModelRoutes(
                 : null,
             }
           } catch (error) {
-            const message =
-              error instanceof Error ? error.message : String(error)
+            const message = redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
             logger.warn('Provider model list refresh failed', {
               providerId: row.id,
               type: row.type,
