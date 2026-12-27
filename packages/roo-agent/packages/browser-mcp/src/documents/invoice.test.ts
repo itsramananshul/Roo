@@ -453,4 +453,19 @@ describe('details in heading rows, tax labels and summary rows', () => {
     )
     expect(invoice.lineItems.map((item) => item.description)).toEqual(['Pens'])
   })
+
+  it('does not take a line total header for the invoice total after a payment', () => {
+    const invoice = parseInvoiceText(
+      [
+        'Description,Hours,Rate,Line Total',
+        'Design review,4,120,480',
+        'Implementation,10,95,950',
+        'Subtotal,,,1430',
+        'Tax,,,0',
+        'Amount paid,,,0',
+        'Amount due,,,1430',
+      ].join('\n'),
+    )
+    expect(invoice.total).toBe(1430)
+  })
 })

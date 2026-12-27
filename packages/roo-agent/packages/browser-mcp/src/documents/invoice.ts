@@ -636,6 +636,13 @@ function isTaxIdentifier(line: string, match: RegExpExecArray): boolean {
   )
 }
 
+function isTableHeader(line: string): boolean {
+  const hits = (
+    Object.keys(HEADER_COLUMNS) as Array<keyof InvoiceLineItem>
+  ).filter((key) => HEADER_COLUMNS[key].test(line))
+  return hits.includes('description') && hits.length >= 2
+}
+
 function findLabeledAmount(
   lines: readonly string[],
   labels: readonly RegExp[],
@@ -645,6 +652,7 @@ function findLabeledAmount(
   for (const label of labels) {
     for (let index = lines.length - 1; index >= 0; index--) {
       const line = lines[index] ?? ''
+      if (isTableHeader(line)) continue
       const match = label.exec(line)
       if (!match) continue
       if (
