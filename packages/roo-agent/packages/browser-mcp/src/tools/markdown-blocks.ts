@@ -347,7 +347,7 @@ const INLINE = new RegExp(
     String.raw`${UNDERSCORE_OPENS}_(?![\s_])(?<italicLine>.+?)(?<!\s)_${UNDERSCORE_CLOSES}`,
     String.raw`(?<!\x60)(?<ticks>\x60{2,})(?!\x60)(?<multiCode>[\s\S]*?)(?<!\x60)\k<ticks>(?!\x60)`,
     String.raw`\x60(?<code>[^\x60]+)\x60`,
-    String.raw`\[(?<label>[^\]]+)\]\((?<link>[^)\s]+)(?:\s+"[^"]*")?\)`,
+    String.raw`\[(?<label>[^\]]+)\]\((?<link>(?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"]*")?\)`,
   ].join('|'),
   'gu',
 )
