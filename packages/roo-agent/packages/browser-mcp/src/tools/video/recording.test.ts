@@ -215,6 +215,29 @@ describe.each([
     expect(captured.reached).toBe(3602)
   })
 
+  it('does not end a live recording before its current clock when to is past it', async () => {
+    const live = new FakeVideo(false)
+    live.duration = Number.POSITIVE_INFINITY
+    live.currentTime = 3600
+    const session = page(live)
+    const item: MediaItem = { ...ITEM, duration: 'live', currentTime: 3600 }
+    const ctx: ToolContext = { session: {} as BrowserSession }
+    const captured = await captureMediaAudio({
+      ctx,
+      session,
+      item,
+      drive: async () => ({ session, item }),
+      from: 0,
+      to: 60,
+      speed: 5,
+      notes: [],
+      budget: startCallBudget(ctx),
+      format: SPEECH_PCM,
+    })
+    live.dispose()
+    expect(captured.reached).toBeGreaterThanOrEqual(3600)
+  })
+
   it('stops a clip at the end', async () => {
     const clip = await recordClip({
       ...setup(),

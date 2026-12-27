@@ -294,9 +294,13 @@ function combineCaptionPieces(
   const combined: TranscriptLine[] = []
   let coveredEnd = 0
   for (const piece of sorted) {
-    const first = Math.min(...piece.lines.map((line) => line.start))
-    const last = Math.max(
-      ...piece.lines.map((line) => Math.max(line.end, line.start)),
+    const first = piece.lines.reduce(
+      (min, line) => Math.min(min, line.start),
+      Number.POSITIVE_INFINITY,
+    )
+    const last = piece.lines.reduce(
+      (max, line) => Math.max(max, line.end, line.start),
+      Number.NEGATIVE_INFINITY,
     )
     const pieceOffset =
       combined.length > 0 && first < coveredEnd - 0.5 ? coveredEnd : 0
@@ -630,6 +634,7 @@ async function decodeAudio(
       if (second.audio) return second.audio
       failure = second.result
     } catch (error) {
+      if (ctx.signal?.aborted) throw error
       // A file served as a download makes the tab stop (net::ERR_ABORTED):
       // fall through to recording the player's audio instead.
       failure = {
@@ -670,7 +675,10 @@ async function recordAudio(input: {
     live && Number.isFinite(player.currentTime) ? player.currentTime : from
   let limit =
     input.to ?? duration ?? origin + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS
-  limit = Math.min(limit, origin + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS)
+  limit = Math.max(
+    origin,
+    Math.min(limit, origin + TRANSCRIPT_LIMITS.MAX_RECORD_SECONDS),
+  )
   const remainingMs = budget.remainingMs()
   if (remainingMs !== undefined) {
     const wallSeconds =
