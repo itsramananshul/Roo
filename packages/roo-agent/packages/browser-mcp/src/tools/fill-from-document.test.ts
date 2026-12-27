@@ -243,6 +243,40 @@ describe('value normalization', () => {
     ).toBe('03/12/1990')
   })
 
+  it('fills month inputs from a month name or an ISO month', () => {
+    const month = {
+      kind: 'text' as const,
+      label: 'Start month',
+      placeholder: '',
+      inputType: 'month',
+    }
+    expect(adaptTextValue('March 2026', undefined, month)).toEqual({
+      value: '2026-03',
+      confidence: 1,
+    })
+    expect(adaptTextValue('2026-03', undefined, month)).toEqual({
+      value: '2026-03',
+      confidence: 1,
+    })
+    const plan = buildFillPlan(
+      fieldsOf(
+        '<html><body><label>Start month <input type="month"></label></body></html>',
+      ),
+      factsFromData({ 'Start month': 'March 2026' }),
+    )
+    expect(plan.entries[0]).toMatchObject({
+      action: 'fill',
+      value: '2026-03',
+    })
+    const iso = buildFillPlan(
+      fieldsOf(
+        '<html><body><label>Start month <input type="month"></label></body></html>',
+      ),
+      factsFromData({ 'Start month': '2026-03' }),
+    )
+    expect(iso.entries[0]).toMatchObject({ action: 'fill', value: '2026-03' })
+  })
+
   it('reformats phones to satisfy a pattern instead of truncating', () => {
     const shape = {
       kind: 'text' as const,
