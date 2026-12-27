@@ -24,18 +24,19 @@ export function normalizeDomain(
   input: string | null | undefined,
 ): string | null {
   if (!input) return null
-  let value = input.trim().toLowerCase()
+  let value = input.trim().toLowerCase().normalize('NFC')
   if (!value) return null
+  value = value.replace(/^\*\./, '')
 
-  if (value.includes('://')) {
-    try {
-      value = new URL(value).hostname
-    } catch {
-      return null
-    }
+  try {
+    // Parsing as a URL also turns non-English host names into their ASCII form.
+    value = value.includes('://')
+      ? new URL(value).hostname
+      : new URL(`http://${value}`).hostname
+  } catch {
+    return null
   }
   value = value
-    .replace(/^\*\./, '')
     .replace(/[/?#].*$/, '')
     .replace(/:\d+$/, '')
     .replace(/\.$/, '')
