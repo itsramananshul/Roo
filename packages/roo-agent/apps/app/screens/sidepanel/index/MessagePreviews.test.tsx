@@ -36,9 +36,10 @@ mock.module('@/modules/chat/chat-platform-queries', () => ({
 }))
 
 const { act, createElement } = await import('react')
-const { QueryClient, QueryClientProvider } = await import(
+const { dehydrate, QueryClient, QueryClientProvider } = await import(
   '@tanstack/react-query'
 )
+const { createQueryClient } = await import('@/lib/query/query-client')
 const { createRoot } = await import('react-dom/client')
 const { MessageResponse } = await import('@/components/ai-elements/message')
 const { rawFileUrl } = await import('@/modules/chat/message-previews')
@@ -76,13 +77,15 @@ const settle = () => act(async () => void (await Bun.sleep(20)))
 let root: ReturnType<typeof createRoot> | undefined
 let container: HTMLElement | undefined
 
-async function render(element: ReactElement) {
+async function render(
+  element: ReactElement,
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  }),
+) {
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  })
   await act(async () =>
     root?.render(createElement(QueryClientProvider, { client }, element)),
   )
@@ -104,6 +107,19 @@ function assistant(text: string) {
     parts: [{ type: 'text' as const, text }],
   }
 }
+
+it('does not save a local file check to the cache on disk', async () => {
+  serve(() => ({ status: 200 }))
+  const client = createQueryClient()
+  const text = 'Saved /Users/me/out/report.pdf'
+  const el = await render(
+    createElement(MessagePreviews, { message: assistant(text), text }),
+    client,
+  )
+  await settle()
+  expect(el.textContent).toContain('report.pdf')
+  expect(JSON.stringify(dehydrate(client))).not.toContain('report.pdf')
+})
 
 it('says a missing local PDF is no longer there, without the raw error', async () => {
   const calls: string[] = []
