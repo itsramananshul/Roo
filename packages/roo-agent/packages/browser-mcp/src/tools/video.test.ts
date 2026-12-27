@@ -99,6 +99,20 @@ describe('captions', () => {
     ])
   })
 
+  it('keeps angle-bracket words from caption files', () => {
+    const vtt = `WEBVTT
+
+00:00.000 --> 00:03.000
+Wrap it in a &lt;div&gt; tag, not a &lt;span&gt;
+
+00:03.000 --> 00:06.000
+if a &lt; b and c &gt; d
+`
+    expect(normalizeCues(parseCaptionFile(vtt)).map((cue) => cue.text)).toEqual(
+      ['Wrap it in a <div> tag, not a <span>', 'if a < b and c > d'],
+    )
+  })
+
   it('parses SRT with comma decimals and CRLF', () => {
     const srt =
       '1\r\n00:00:01,250 --> 00:00:02,000\r\nOne\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\nTwo'
