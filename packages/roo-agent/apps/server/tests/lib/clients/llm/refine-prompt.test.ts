@@ -4,15 +4,17 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it } from 'bun:test'
+import { describe, expect, it, spyOn } from 'bun:test'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
 import { refinePrompt } from '../../../../src/lib/clients/llm/refine-prompt'
 
 interface StreamTextArgs {
   onError?: (event: { error: unknown }) => void
+  abortSignal?: AbortSignal
 }
 type StreamFactory = (args: StreamTextArgs) => {
   textStream: AsyncIterable<string>
+  finishReason?: PromiseLike<string>
 }
 type StreamTextFn = NonNullable<Parameters<typeof refinePrompt>[3]>
 
@@ -57,11 +59,20 @@ const BASE_CONFIG = {
 const REQUEST = { prompt: 'draft a task', name: 'Morning brief' }
 
 function streamTextFrom(factory: StreamFactory): StreamTextFn {
-  return ((args: StreamTextArgs) => factory(args)) as unknown as StreamTextFn
+  return ((args: StreamTextArgs) => ({
+    finishReason: Promise.resolve('stop'),
+    ...factory(args),
+  })) as unknown as StreamTextFn
 }
 
-function streamTextWith(textStream: AsyncIterable<string>): StreamTextFn {
-  return streamTextFrom(() => ({ textStream }))
+function streamTextWith(
+  textStream: AsyncIterable<string>,
+  finishReason = 'stop',
+): StreamTextFn {
+  return streamTextFrom(() => ({
+    textStream,
+    finishReason: Promise.resolve(finishReason),
+  }))
 }
 
 describe('refinePrompt', () => {
@@ -146,5 +157,75 @@ describe('refinePrompt', () => {
     )
     expect(result.success).toBe(false)
     expect(result.message).toBe('Provider returned an empty response')
+  })
+
+  it.each(['length', 'content-filter'])(
+    'returns success: false when the model stops early with finishReason %s',
+    async (finishReason) => {
+      const result = await refinePrompt(
+        { ...BASE_CONFIG },
+        REQUEST,
+        undefined,
+        streamTextWith(
+          streamOfChunks([
+            'Open mail.example.com and list new messages. Do NOT',
+          ]),
+          finishReason,
+        ),
+      )
+      expect(result.success).toBe(false)
+      expect(result.message).toContain(finishReason)
+      expect(result.refined).toBeUndefined()
+    },
+  )
+
+  it('returns success: false when the time limit stops a partial rewrite', async () => {
+    const controller = new AbortController()
+    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
+      controller.signal,
+    )
+    try {
+      const result = await refinePrompt(
+        { ...BASE_CONFIG },
+        REQUEST,
+        undefined,
+        streamTextFrom(() => ({
+          textStream: {
+            async *[Symbol.asyncIterator]() {
+              yield 'Open mail.example.com and list new messages. Do NOT'
+              controller.abort()
+            },
+          },
+        })),
+      )
+      expect(result.success).toBe(false)
+      expect(result.message).toContain('timed out')
+      expect(result.refined).toBeUndefined()
+    } finally {
+      timeout.mockRestore()
+    }
+  })
+
+  it('returns success: false when the time limit passes before any text', async () => {
+    const controller = new AbortController()
+    const timeout = spyOn(AbortSignal, 'timeout').mockReturnValue(
+      controller.signal,
+    )
+    try {
+      const result = await refinePrompt(
+        { ...BASE_CONFIG },
+        REQUEST,
+        undefined,
+        streamTextFrom(() => {
+          controller.abort()
+          return { textStream: streamOfChunks([]) }
+        }),
+      )
+      expect(result.success).toBe(false)
+      expect(result.message).toContain('timed out')
+      expect(result.message).not.toContain('empty response')
+    } finally {
+      timeout.mockRestore()
+    }
   })
 })

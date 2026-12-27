@@ -41,6 +41,8 @@ export async function refinePrompt(
   rooId?: string,
   runStreamText: typeof streamText = streamText,
 ): Promise<RefinePromptResult> {
+  const timeoutSignal = AbortSignal.timeout(TIMEOUTS.REFINE_PROMPT)
+  const timeoutMessage = `Rewrite timed out after ${Math.round(TIMEOUTS.REFINE_PROMPT / 1000)} seconds; please try again.`
   try {
     const resolvedConfig = await resolveLLMConfig(llmConfig, rooId)
     const model = createLLMProvider(resolvedConfig)
@@ -51,7 +53,7 @@ export async function refinePrompt(
       model,
       system: buildSystemPrompt(request.name),
       messages: [{ role: 'user', content: request.prompt }],
-      abortSignal: AbortSignal.timeout(TIMEOUTS.REFINE_PROMPT),
+      abortSignal: timeoutSignal,
       onError: ({ error }) => {
         capturedError = error
       },
@@ -60,7 +62,14 @@ export async function refinePrompt(
     for await (const chunk of stream.textStream) {
       chunks.push(chunk)
     }
+    if (timeoutSignal.aborted) throw new Error(timeoutMessage)
     if (capturedError) throw capturedError
+    const finishReason = await stream.finishReason
+    if (finishReason !== undefined && finishReason !== 'stop') {
+      throw new Error(
+        `The model stopped early (${finishReason}); please try again.`,
+      )
+    }
     const refined = chunks.join('').trim()
 
     if (!refined) {
@@ -69,7 +78,11 @@ export async function refinePrompt(
 
     return { success: true, refined }
   } catch (error) {
-    const errorMessage = error instanceof Error ? error.message : String(error)
+    const errorMessage = timeoutSignal.aborted
+      ? timeoutMessage
+      : error instanceof Error
+        ? error.message
+        : String(error)
     return { success: false, message: errorMessage }
   }
 }
