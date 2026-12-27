@@ -15,6 +15,10 @@ import {
   shownTexts,
 } from './chat-session.test-harness'
 
+// Loaded after the harness has installed the extension storage.
+const { conversationPanelSelectionsStorage, requestedConversationStorage } =
+  await import('@/lib/browser/conversationPanelStorage')
+
 const CHAT = '00000000-0000-4000-8000-00000000000a'
 const OTHER = '00000000-0000-4000-8000-00000000000b'
 /** The harness mounts the panel of this tab. */
@@ -22,12 +26,10 @@ const PANEL_TAB = 7
 
 /** A click on the notification of a question `CHAT` asked. */
 const request = (tabId = PANEL_TAB, at = Date.now()) =>
-  chrome.storage.session.set({
-    'roo.side_panel.requested_conversation': {
-      tabId,
-      conversationId: CHAT,
-      at,
-    },
+  requestedConversationStorage.setValue({
+    tabId,
+    conversationId: CHAT,
+    at,
   })
 
 /** The chat works on its first step, so nothing of it is saved. */
@@ -68,11 +70,9 @@ describe('a conversation asked for outside the panel', () => {
 
     // Taken: the request is cleared, so only the tab's remembered chat could
     // open it again.
-    const stored = await chrome.storage.session.get()
-    expect(stored['roo.side_panel.requested_conversation']).toBeUndefined()
-    await chrome.storage.session.remove(
-      'roo.side_panel.conversation_selections',
-    )
+    expect(await requestedConversationStorage.getValue()).toBeNull()
+    await conversationPanelSelectionsStorage.setValue({})
+    expect(await conversationPanelSelectionsStorage.getValue()).toEqual({})
     const later = await mountSession()
     expect(later.session().conversationId).not.toBe(CHAT)
     await later.unmount()
