@@ -834,7 +834,11 @@ class CrawlRunner {
       await this.session(worker.page),
       status.url,
     )
-    if (challenge) {
+    // A widget inside a form on a page whose content is readable is not a
+    // wall; a full-page interstitial or a page with no items is.
+    const readableWithWidget =
+      itemCount > 0 && challenge?.evidence === 'visible widget on the page'
+    if (challenge && !readableWithWidget) {
       throw new StopCrawl({
         reason: 'captcha',
         detail: `human verification (${challenge.provider}; ${challenge.evidence}). Do not try to solve it: ask the user to open the page and complete it, then resume.`,

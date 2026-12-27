@@ -870,6 +870,49 @@ describe('crawl tool', () => {
     expect(ignoring.visits).not.toContain('https://blocked.test/robots.txt')
   })
 
+  it('keeps crawling readable pages that only have a captcha widget in a form', async () => {
+    const form = `<form><div class="cf-turnstile" data-sitekey="x"></div><input type="hidden" name="cf-turnstile-response" value=""></form>`
+    const withForm = (html: string) => html.replace('<main', `${form}<main`)
+    const site: FakeSite = {
+      'https://widget.test/robots.txt': { status: 404, body: '' },
+      'https://widget.test/list?page=1': withForm(
+        productPage(
+          [
+            product(1, 'One', '$1.00', '4.0'),
+            product(2, 'Two', '$2.00', '4.0'),
+          ],
+          '/list?page=2',
+        ),
+      ),
+      'https://widget.test/list?page=2': withForm(
+        productPage([product(3, 'Three', '$3.00', '4.0')]),
+      ),
+    }
+    const hook = (page: FakePage) => {
+      for (const widget of page.document.querySelectorAll('.cf-turnstile')) {
+        widget.getBoundingClientRect = () =>
+          ({ width: 304, height: 78 }) as DOMRect
+      }
+    }
+    const browser = createFakeBrowser(site, {
+      'https://widget.test/list?page=1': hook,
+      'https://widget.test/list?page=2': hook,
+    })
+    const result = await executeTool(
+      crawl,
+      {
+        url: 'https://widget.test/list?page=1',
+        itemSelector: '#results > .card.product',
+        fields: ['name', 'price'],
+      },
+      { session: browser.session },
+    )
+    const data = result.structuredContent as Structured
+    expect(data.stopReason).toBe('complete')
+    expect(data.pagesVisited).toBe(2)
+    expect(data.items).toBe(3)
+  })
+
   it('stops at a captcha page, reports it, and resumes once it is gone', async () => {
     const browser = createFakeBrowser(wallSite(CAPTCHA_PAGE))
     const args = {
