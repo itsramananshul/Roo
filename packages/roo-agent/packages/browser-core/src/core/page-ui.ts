@@ -43,6 +43,8 @@ export interface FileChooserRequest {
   /** Present when an <input type=file> opened the chooser. */
   backendNodeId?: number
   frameId: string
+  /** Session of the cross-site frame that opened it, when not the page's. */
+  frameSession?: SessionId
   openedAt: number
 }
 
@@ -113,6 +115,17 @@ export class PageUiTracker {
       : null
     if (!this.events) return
 
+    this.events.onSessionEvent('Target.attachedToTarget', (raw, parent) => {
+      const event = raw as {
+        sessionId?: SessionId
+        targetInfo?: { type?: string }
+      }
+      if (event.targetInfo?.type !== 'iframe' || !event.sessionId || !parent) {
+        return
+      }
+      const pageId = this.pageFor(parent)
+      if (pageId !== undefined) this.pageBySession.set(event.sessionId, pageId)
+    })
     this.events.onSessionEvent('Page.javascriptDialogOpening', (raw, sid) => {
       const pageId = this.pageFor(sid)
       if (pageId === undefined) return
@@ -176,6 +189,7 @@ export class PageUiTracker {
           backendNodeId: event.backendNodeId,
         }),
         frameId: event.frameId,
+        ...(sid !== this.sessionByPage.get(pageId) && { frameSession: sid }),
         openedAt: Date.now(),
       }
       this.choosers.set(pageId, request)
@@ -226,8 +240,9 @@ export class PageUiTracker {
 
   /** Called when a page goes away so stale dialogs cannot be reported. */
   forgetPage(pageId: number): void {
-    const sessionId = this.sessionByPage.get(pageId)
-    if (sessionId) this.pageBySession.delete(sessionId)
+    for (const [sessionId, owner] of this.pageBySession) {
+      if (owner === pageId) this.pageBySession.delete(sessionId)
+    }
     this.sessionByPage.delete(pageId)
     this.targetByPage.delete(pageId)
     this.dialogs.delete(pageId)
@@ -431,6 +446,8 @@ export class PageUiTracker {
       this.choosers.delete(pageId)
       this.armedChoosers.delete(pageId)
       this.notifyPageChange(pageId)
+    } else if (this.choosers.get(pageId)?.frameSession === sessionId) {
+      this.choosers.delete(pageId)
     }
   }
 

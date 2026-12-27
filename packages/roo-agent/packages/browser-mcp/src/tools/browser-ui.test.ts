@@ -25,10 +25,20 @@ const FILE_B = `${import.meta.dir}/file-chooser.ts`
  */
 type Handler = (params: unknown, sessionId?: string) => void
 
-function fakeBrowser(options: { inputAttributes?: string[] } = {}) {
+function fakeBrowser(
+  options: {
+    inputAttributes?: string[]
+    frame?: { id: string; sessionId: string }
+  } = {},
+) {
   const sessionHandlers = new Map<string, Handler[]>()
   const rootHandlers = new Map<string, Handler[]>()
-  const calls: Array<{ method: string; params?: unknown; page?: number }> = []
+  const calls: Array<{
+    method: string
+    params?: unknown
+    page?: number
+    frame?: boolean
+  }> = []
   const add = (map: Map<string, Handler[]>, event: string, h: Handler) => {
     map.set(event, [...(map.get(event) ?? []), h])
     return () => {
@@ -96,6 +106,44 @@ function fakeBrowser(options: { inputAttributes?: string[] } = {}) {
       continueWithAuth: record('Fetch.continueWithAuth'),
     },
   }
+  const frameSession = options.frame
+    ? {
+        Page: {
+          setInterceptFileChooserDialog: async (params?: unknown) => {
+            calls.push({
+              method: 'Page.setInterceptFileChooserDialog',
+              params,
+              frame: true,
+            })
+          },
+        },
+        DOM: {
+          resolveNode: async () => ({ object: { objectId: 'fobj-1' } }),
+          describeNode: async () => ({
+            node: { attributes: options.inputAttributes ?? ['type', 'file'] },
+          }),
+          setFileInputFiles: async (params?: unknown) => {
+            calls.push({
+              method: 'DOM.setFileInputFiles',
+              params,
+              frame: true,
+            })
+          },
+        },
+        Runtime: {
+          callFunctionOn: async (params?: unknown) => {
+            calls.push({
+              method: 'Runtime.callFunctionOn',
+              params,
+              frame: true,
+            })
+          },
+        },
+      }
+    : pageSession
+  const ownFrameIds = () => (options.frame ? [options.frame.id] : [])
+  const ownFrameSession = (frameId: string) =>
+    options.frame && frameId === options.frame.id ? frameSession : undefined
   const pages = [
     { pageId: 1, targetId: 'T1', url: 'https://shop.test/', title: 'Shop' },
   ]
@@ -139,6 +187,10 @@ function fakeBrowser(options: { inputAttributes?: string[] } = {}) {
       resolveRef: async () => ({ session: pageSession, backendNodeId: 7 }),
       snapshot: async () => ({ text: 'button "Buy" [ref=e1]' }),
       diff: async () => ({ changed: false, text: '', added: 0, removed: 0 }),
+      ownFrameIds,
+      ownFrameSession,
+      frameSession: async (frameId: string) =>
+        ownFrameSession(frameId) ?? pageSession,
     }),
     nav: () => ({
       reload: async () => {
@@ -425,6 +477,53 @@ describe('file_chooser', () => {
     expect(uploaded.isError).toBe(true)
     expect(text(uploaded)).toContain('no-such-file.pdf')
     expect(b.calls).toEqual([])
+  })
+
+  it('intercepts and answers a chooser in a frame from another site', async () => {
+    const b = fakeBrowser({ frame: { id: 'F2', sessionId: 'S2' } })
+    b.emitSession(
+      'Target.attachedToTarget',
+      {
+        sessionId: 'S2',
+        targetInfo: { type: 'iframe', targetId: 'F2' },
+      },
+      'S1',
+    )
+    b.setClick(async () => {
+      b.emitSession(
+        'Page.fileChooserOpened',
+        { frameId: 'F2', mode: 'selectSingle', backendNodeId: 42 },
+        'S2',
+      )
+    })
+    const result = await run(
+      file_chooser,
+      { action: 'open', page: 1, ref: 'e9', file: FILE_A },
+      b.session,
+    )
+    expect(result.isError).toBeFalsy()
+    expect(text(result)).toContain('Chose 1 file(s)')
+    expect(b.calls).toContainEqual({
+      method: 'Page.setInterceptFileChooserDialog',
+      params: { enabled: true },
+      frame: true,
+    })
+    expect(b.calls).toContainEqual({
+      method: 'Page.setInterceptFileChooserDialog',
+      params: { enabled: false },
+      frame: true,
+    })
+    expect(b.calls.filter((c) => c.method === 'DOM.setFileInputFiles')).toEqual(
+      [
+        {
+          method: 'DOM.setFileInputFiles',
+          params: { files: [FILE_A], backendNodeId: 42 },
+          frame: true,
+        },
+      ],
+    )
+    expect(b.tracker.pendingFileChooser(1)).toBeUndefined()
+    expect(b.tracker.isChooserArmed(1)).toBe(false)
   })
 
   it('turns interception off when open fails', async () => {
