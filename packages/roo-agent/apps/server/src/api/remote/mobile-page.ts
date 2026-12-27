@@ -520,6 +520,7 @@ ${REMOTE_STREAM_SCRIPT}
     live: null,           // assistant message being streamed
     liveEl: null,
     loadSeq: 0,
+    openFailed: false,
     stick: true,
     targets: [],
     names: { agents: {}, providers: {} },
@@ -1600,7 +1601,7 @@ ${REMOTE_STREAM_SCRIPT}
   }
 
   function updateEmpty(){
-    var empty = !S.messages.length && !S.live && !S.loading;
+    var empty = !S.messages.length && !S.live && !S.loading && !S.openFailed;
     $('empty').classList.toggle('hidden', !empty);
     if (empty) renderRunningBanner();
   }
@@ -1809,6 +1810,7 @@ ${REMOTE_STREAM_SCRIPT}
   function newChat(){
     detach();
     S.loadSeq++;
+    S.openFailed = false;
     S.current = newId();
     S.isNew = true;
     S.title = '';
@@ -1842,6 +1844,13 @@ ${REMOTE_STREAM_SCRIPT}
     return (stored ? messages.slice(0, -1) : messages).concat([kept]);
   }
 
+  function showOpenFailure(){
+    S.openFailed = true;
+    setLoading(false);
+    renderThread();
+    showErr('Could not open this chat. Check your connection and try again.');
+  }
+
   async function openConversation(id, opts){
     opts = opts || {};
     var seq = ++S.loadSeq;
@@ -1850,6 +1859,7 @@ ${REMOTE_STREAM_SCRIPT}
       if (S.overlay) closeOverlay();
       S.current = id;
       S.isNew = false;
+      S.openFailed = false;
       S.messages = [];
       S.stick = true;
       S.target = null;
@@ -1864,14 +1874,18 @@ ${REMOTE_STREAM_SCRIPT}
     }
     var conv = null;
     var snapshot = null;
+    var convFailed = false;
     try {
       var saved = await api('/remote/api/conversations/' + id);
       conv = saved && saved.conversation;
     } catch (error) {
       if (error.status === 401) return;
-      /* a brand-new conversation has no stored row yet */
+      // A brand-new conversation has no stored row yet; anything else is a
+      // failed read and must not look like an empty chat.
+      if (error.status !== 404) convFailed = true;
     }
     if (seq !== S.loadSeq) return;
+    if (convFailed) { showOpenFailure(); return; }
     if (conv) {
       if (!opts.quiet) {
         S.target = targetFromConversation(conv) || S.target;
@@ -1880,8 +1894,14 @@ ${REMOTE_STREAM_SCRIPT}
       S.title = convTitle(conv);
     }
     refreshAccess();
-    try { snapshot = await api('/remote/api/chat/' + id + '/state'); } catch (error) { if (error.status === 401) return; }
+    var stateFailed = false;
+    try { snapshot = await api('/remote/api/chat/' + id + '/state'); } catch (error) {
+      if (error.status === 401) return;
+      if (error.status !== 404) stateFailed = true;
+    }
     if (seq !== S.loadSeq) return;
+    if (stateFailed) { showOpenFailure(); return; }
+    if (S.openFailed) { S.openFailed = false; clearErr(); }
     var messages = snapshot && snapshot.messages && snapshot.messages.length ? snapshot.messages : (conv && conv.messages) || [];
     // A quiet refresh never trades what is on screen for an empty answer.
     if (opts.quiet && !messages.length && S.messages.length) messages = S.messages;
@@ -2291,6 +2311,10 @@ ${REMOTE_STREAM_SCRIPT}
      without a reload. One cheap call; skipped while streaming. */
   async function checkCurrentRun(){
     if (!token || S.running || !S.current || S.isNew || S.loading) return;
+    if (S.openFailed) {
+      openConversation(S.current, { quiet: true });
+      return;
+    }
     try {
       var runs = await api('/remote/api/chat/runs');
       var ids = (runs && runs.conversationIds) || [];
