@@ -139,6 +139,8 @@ export async function runWithBrowserUi<T>(
   const explained = new Set<PopupRecord>()
   const blocked = opened.filter((popup) => {
     if (popup.targetId !== undefined) return false
+    // A middle click on something that opens no tab is not a blocked popup.
+    if (popup.middleClick) return false
     const match = reachable.find(
       (other) =>
         !explained.has(other) &&

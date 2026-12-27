@@ -81,7 +81,9 @@ export class BrowserSession {
 
   /** The action layer (click/fill/type/...) for a page, sharing its observation refs. */
   input(pageId: number): Input {
-    return new Input(this.observe(pageId), this.pages, pageId)
+    return new Input(this.observe(pageId), this.pages, pageId, () =>
+      this.pageUi.noteMiddleClick(pageId),
+    )
   }
 
   /** Navigation (url/back/forward/reload) for a page; load waits stop at a dialog. */

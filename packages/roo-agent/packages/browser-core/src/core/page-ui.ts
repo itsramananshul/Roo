@@ -65,6 +65,8 @@ export interface PopupRecord {
    * tab-guard.ts). Absent for a popup the user opened.
    */
   openedBy?: string
+  /** A middle click, which sends no Page.windowOpen and no openerId. */
+  middleClick?: boolean
 }
 
 /**
@@ -249,6 +251,22 @@ export class PageUiTracker {
     if (targetId) this.targetByPage.set(pageId, targetId)
   }
 
+  /**
+   * Notes a middle click in `pageId`: Chromium opens its link in a new tab
+   * without Page.windowOpen or an openerId, so the next page target is paired
+   * with this page in recordTargetCreated.
+   */
+  noteMiddleClick(pageId: number): void {
+    this.pushPopup({
+      openerPageId: pageId,
+      ...(this.targetByPage.has(pageId) && {
+        openerTargetId: this.targetByPage.get(pageId),
+      }),
+      url: '',
+      middleClick: true,
+    })
+  }
+
   /** Called when a page goes away so stale dialogs cannot be reported. */
   forgetPage(pageId: number): void {
     for (const [sessionId, owner] of this.pageBySession) {
@@ -407,6 +425,7 @@ export class PageUiTracker {
       )
     if (pending) {
       pending.targetId = targetId
+      if (!pending.url) pending.url = url
       if (openerId) pending.openerTargetId = openerId
       return
     }
