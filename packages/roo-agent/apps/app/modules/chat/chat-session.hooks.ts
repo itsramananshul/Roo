@@ -9,7 +9,10 @@ import { toast } from 'sonner'
 import type { Provider } from '@/components/chat/chatComponentTypes'
 import {
   conversationForTab,
+  conversationPanelSelectionsStorage,
   conversationPanelViewsStorage,
+  forgetConversationForTab,
+  rememberConversationForTab,
 } from '@/lib/browser/conversationPanelStorage'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
@@ -448,6 +451,28 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     panelTabRef.current ??= resolvePanelTabId()
     return panelTabRef.current
   }
+  /** Set once this panel acted on its chat, so a stored one no longer loads. */
+  const selectionTouchedRef = useRef(false)
+  const rememberConversation = useCallback((id: string) => {
+    if (optionsRef.current?.origin === 'newtab') return
+    selectionTouchedRef.current = true
+    panelTabRef.current ??= resolvePanelTabId()
+    void panelTabRef.current
+      .then((tabId) => rememberConversationForTab(tabId, id))
+      .catch((error) =>
+        logError(error, { operation: 'remember-panel-conversation' }),
+      )
+  }, [])
+  const forgetConversation = useCallback((id: string) => {
+    if (optionsRef.current?.origin === 'newtab') return
+    selectionTouchedRef.current = true
+    panelTabRef.current ??= resolvePanelTabId()
+    void panelTabRef.current
+      .then((tabId) => forgetConversationForTab(tabId, id))
+      .catch((error) =>
+        logError(error, { operation: 'forget-panel-conversation' }),
+      )
+  }, [])
 
   useEffect(() => {
     optionsRef.current = options
@@ -754,6 +779,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           personalizationRef.current,
         )
         const requestConversationId = conversationIdRef.current
+        if (tabId !== undefined) {
+          selectionTouchedRef.current = true
+          await rememberConversationForTab(tabId, requestConversationId).catch(
+            (error) =>
+              logError(error, { operation: 'remember-panel-conversation' }),
+          )
+        }
         const commonRequest = {
           conversationId: requestConversationId,
           accessMode: await accessModeForSendRef.current(
@@ -996,6 +1028,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         messagesRef.current = state.messages
         setConversationId(id)
         setMessages(state.messages)
+        rememberConversation(id)
         setJoinedRun(
           state.target && { conversationId: id, target: state.target },
         )
@@ -1035,6 +1068,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
           clearConversationTarget()
           setAcpModelId(undefined)
         })
+        forgetConversation(id)
       },
       stillExists: async (id, signal) => {
         const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
@@ -1085,6 +1119,8 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     detachView,
     resumeStream,
     setMessages,
+    rememberConversation,
+    forgetConversation,
   ])
 
   // Two cleanups once a turn is no longer streaming: drop messages with
@@ -1202,6 +1238,60 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     clearConversationTarget,
   ])
 
+  // A side panel reopened on its tab shows the chat it last had, even when no
+  // server route is left (the chat was picked from history or the server
+  // restarted). Opened or sent chats mark the selection touched so a slow read
+  // never replaces one the user already moved to.
+  const initialPanelConversationRef = useRef(conversationId)
+  const initialConversationIdParamRef = useRef(conversationIdParam)
+  useEffect(() => {
+    if (optionsRef.current?.origin === 'newtab') return
+    if (initialConversationIdParamRef.current) return
+    let cancelled = false
+    let unwatchViews: (() => void) | undefined
+    void (async () => {
+      const pendingTab = panelTabRef.current ?? resolvePanelTabId()
+      panelTabRef.current = pendingTab
+      const tabId = await pendingTab
+      if (cancelled || tabId === undefined) return
+      const [views, selections] = await Promise.all([
+        conversationPanelViewsStorage.getValue(),
+        conversationPanelSelectionsStorage.getValue(),
+      ])
+      if (cancelled) return
+      const stored = selections[String(tabId)]
+      const attempt = (
+        currentViews: Awaited<
+          ReturnType<typeof conversationPanelViewsStorage.getValue>
+        >,
+      ) => {
+        if (!stored || selectionTouchedRef.current) return
+        // A routed panel is restored by its attachment, preserving its run.
+        if (currentViews[String(tabId)]) return
+        if (
+          conversationIdRef.current !== initialPanelConversationRef.current ||
+          openingConversationRef.current !== undefined
+        )
+          return
+        selectionTouchedRef.current = true
+        setSearchParamsRef.current(
+          { conversationId: stored },
+          { replace: true },
+        )
+      }
+      unwatchViews = conversationPanelViewsStorage.watch((next) =>
+        attempt(next),
+      )
+      attempt(views)
+    })().catch((error) =>
+      logError(error, { operation: 'restore-panel-conversation' }),
+    )
+    return () => {
+      cancelled = true
+      unwatchViews?.()
+    }
+  }, [])
+
   // The URL is retained in new tabs for refresh/back navigation. Its keyed
   // provider isolates each selection; sidepanel keeps its existing transient URL.
   // biome-ignore lint/correctness/useExhaustiveDependencies: target selection changes during restore; only restart for route/load/retry changes
@@ -1285,6 +1375,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         // Its runs routed to this tab show here again, even if this panel
         // left it earlier.
         attachmentRef.current?.follow(id)
+        rememberConversation(id)
         // The conversation may have a run still going in the background (its
         // panel was closed, it was started from the phone, or it was resumed
         // after a restart). The saved history lags behind it, so show the
@@ -1297,12 +1388,16 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       onMissing: () => {
         // A chat that was never saved (incognito, or one not written yet) is
         // not a chat that went missing.
-        if (!isKnownConversation(conversationIdParam)) return
-        if (options?.origin === 'newtab')
+        if (options?.origin === 'newtab') {
+          if (!isKnownConversation(conversationIdParam)) return
           setRestoreError(
             'This conversation is no longer available. Choose another conversation or start a new one.',
           )
-        else toast.error('This conversation is no longer available.')
+        } else {
+          if (isKnownConversation(conversationIdParam))
+            toast.error('This conversation is no longer available.')
+          forgetConversation(conversationIdParam)
+        }
       },
       onError: (error) => {
         if (options?.origin === 'newtab')
@@ -1583,6 +1678,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     // stops a heartbeat from routing the tab back to the old one; other tabs
     // keep their own conversations.
     releasePanelTab(previousConversationId)
+    forgetConversation(previousConversationId)
     const nextId = crypto.randomUUID()
     viewGenerationRef.current += 1
     startedHereRef.current.add(nextId)
