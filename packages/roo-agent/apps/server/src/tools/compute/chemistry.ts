@@ -187,9 +187,10 @@ export interface ParsedFormula {
 
 /**
  * Splits a trailing charge off a species: "SO4^2-", "SO4^{2-}", "SO4{2-}",
- * "Fe^3+", or bare signs "Na+", "Cl-", "Fe+++". A digit directly before a
- * bare sign is read as an atom count, so multi-charge ions need the caret.
- * "e-" (or "e^-") is an electron.
+ * "Fe^3+", or bare signs "Na+", "Cl-", "Fe+++". A single element followed by
+ * one digit and a bare sign ("Cu2+", "O2-") is read as that charge; other
+ * digits directly before a bare sign ("NH4+") are atom counts, so their
+ * multi-charge ions need the caret. "e-" (or "e^-") is an electron.
  */
 function splitCharge(text: string): { body: string; charge: number } {
   if (/^e(?:\^?-|\^\{-\})$/.test(text)) return { body: '', charge: -1 }
@@ -200,6 +201,11 @@ function splitCharge(text: string): { body: string; charge: number } {
       body: text.slice(0, marked.index),
       charge: marked[2] === '-' ? -size : size,
     }
+  }
+  const ion = /^([A-Z][a-z]?)(\d)([+-])$/.exec(text)
+  if (ion && WEIGHTS[ion[1]] !== undefined) {
+    const size = Number.parseInt(ion[2], 10)
+    return { body: ion[1], charge: ion[3] === '-' ? -size : size }
   }
   const bare = /(\++|-+)$/.exec(text)
   if (bare && bare.index > 0) {

@@ -165,6 +165,22 @@ describe('chemistry', () => {
     expect(molarMass('Tc').radioactive).toEqual(['Tc'])
   })
 
+  it('reads a bare digit before a charge as the charge of one ion', () => {
+    const calcium = parseFormula('Ca2+')
+    expect(Object.fromEntries(calcium.counts)).toEqual({ Ca: 1 })
+    expect(calcium.charge).toBe(2)
+    expect(molarMass('Ca2+').molarMass).toBeCloseTo(40.078, 3)
+    const ammonium = parseFormula('NH4+')
+    expect(Object.fromEntries(ammonium.counts)).toEqual({ N: 1, H: 4 })
+    expect(ammonium.charge).toBe(1)
+    const permanganate = parseFormula('MnO4-')
+    expect(Object.fromEntries(permanganate.counts)).toEqual({ Mn: 1, O: 4 })
+    expect(permanganate.charge).toBe(-1)
+    expect(balanceEquation('Ag+ + Cu -> Ag + Cu2+').text).toBe(
+      '2 Ag+ + Cu -> 2 Ag + Cu2+',
+    )
+  })
+
   it('explains unreadable formulas', () => {
     expect(() => parseFormula('Xx2')).toThrow(/Unknown element/)
     expect(() => parseFormula('Ca(OH2')).toThrow(/Unbalanced/)
