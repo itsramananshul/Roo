@@ -54,7 +54,6 @@ export const useProvidersQuery = createQuery<LlmProviderConfig[]>({
   queryKey: ['llm-providers'],
   fetcher: listProviders,
   refetchInterval: recheckWhileUnavailable,
-  refetchIntervalInBackground: true,
 })
 
 /**
@@ -68,7 +67,6 @@ export const useDefaultProviderIdQuery = createQuery<string | null>({
   queryKey: ['provider-default'],
   fetcher: fetchDefaultProviderId,
   refetchInterval: recheckWhileUnavailable,
-  refetchIntervalInBackground: true,
 })
 
 let latestSelectionWrite = 0

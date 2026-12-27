@@ -42,14 +42,12 @@ export const useScheduledJobsQuery = createQuery<ScheduledJob[]>({
   queryKey: ['scheduled-jobs'],
   fetcher: listScheduledJobs,
   refetchInterval: recheckWhileUnavailable,
-  refetchIntervalInBackground: true,
 })
 
 export const useScheduledJobRunsQuery = createQuery<ScheduledJobRun[]>({
   queryKey: ['scheduled-job-runs'],
   fetcher: listScheduledJobRuns,
   refetchInterval: recheckWhileUnavailable,
-  refetchIntervalInBackground: true,
 })
 
 /**
