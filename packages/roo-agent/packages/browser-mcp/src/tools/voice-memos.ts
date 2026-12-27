@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite'
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, resolve } from 'node:path'
 import { isPathInside } from '../documents/read-policy'
 
 /**
@@ -389,13 +389,15 @@ export async function pickVoiceMemo(
  * (read only by the audio tool), else undefined.
  */
 export async function voiceMemoPath(path: string): Promise<string | undefined> {
-  const looksLikeLibrary = /VoiceMemos|voicememos/.test(path)
-  if (!looksLikeLibrary && !dirsOverride) return undefined
+  const candidates = dirsOverride ?? voiceMemosDirs()
+  const wanted = resolve(path)
+  const inLibrary = candidates.some((dir) => isPathInside(resolve(dir), wanted))
+  if (!inLibrary) return undefined
   let dir: string
   try {
     dir = await voiceMemosDir()
   } catch (error) {
-    if (looksLikeLibrary && error instanceof VoiceMemosError) throw error
+    if (error instanceof VoiceMemosError) throw error
     return undefined
   }
   let real: string

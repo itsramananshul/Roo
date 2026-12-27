@@ -204,6 +204,66 @@ describe('voice memos', () => {
     expect(textOf(listed)).not.toContain('Groceries')
   })
 
+  it('transcribes a workspace file in a folder named VoiceMemos', async () => {
+    const voiceFolder = join(root, 'workspace', 'VoiceMemos')
+    const talksFolder = join(root, 'workspace', 'Talks')
+    mkdirSync(voiceFolder, { recursive: true })
+    mkdirSync(talksFolder, { recursive: true })
+    const bytes = m4a(2)
+    writeFileSync(join(voiceFolder, 'talk.m4a'), bytes)
+    writeFileSync(join(talksFolder, 'talk.m4a'), bytes)
+    setVoiceMemosDirs([join(root, 'no-library-here')])
+    setAudioConverter(async ({ output }) => {
+      const pcm = Int16Array.from({ length: 32_000 }, (_, i) =>
+        Math.round(Math.sin(i / 8) * 8000),
+      )
+      await writeFile(output, encodeWav(pcm, 16_000))
+      return {
+        path: output,
+        duration: 2,
+        sampleRate: 16_000,
+        channels: 1,
+        bytes: 64_044,
+        sourceDuration: 2,
+      }
+    })
+    setVideoSpeechTranscriber(async () => ({ text: 'hello' }))
+    for (const folder of [voiceFolder, talksFolder]) {
+      const result = await executeTool(
+        audio,
+        { path: join(folder, 'talk.m4a') },
+        { session },
+      )
+      expect(result.isError).toBeFalsy()
+      expect(textOf(result)).toContain('hello')
+    }
+  })
+
+  it('still opens Full Disk Access for a refused library file path', async () => {
+    const locked = join(root, 'locked-path', 'Recordings')
+    mkdirSync(locked, { recursive: true })
+    chmodSync(locked, 0o000)
+    const opened: string[] = []
+    setSettingsOpener(async (url) => {
+      opened.push(url)
+      return true
+    })
+    try {
+      setVoiceMemosDirs([locked])
+      setVideoSpeechTranscriber(async () => ({ text: 'hello' }))
+      const result = await executeTool(
+        audio,
+        { path: join(locked, 'a.m4a') },
+        { session },
+      )
+      expect(result.isError).toBe(true)
+      expect(opened).toEqual([FULL_DISK_ACCESS_URL])
+    } finally {
+      chmodSync(locked, 0o700)
+      setSettingsOpener(async () => false)
+    }
+  })
+
   it('says what to allow when macOS refuses access', async () => {
     const locked = join(root, 'locked', 'Recordings')
     mkdirSync(locked, { recursive: true })
