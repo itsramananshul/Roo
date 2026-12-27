@@ -37,6 +37,8 @@ export class BrowserSession {
     this.pages = new PageManager(connection, {
       ...hooks,
       onPageDetached: (pageId) => {
+        this.observers.delete(pageId)
+        this.frames.forgetPage(pageId)
         this.pageUi.forgetPage(pageId)
         hooks.onPageDetached?.(pageId)
       },

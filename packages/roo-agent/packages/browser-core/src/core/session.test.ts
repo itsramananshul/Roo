@@ -116,3 +116,46 @@ describe('BrowserSession.pageOfFrame', () => {
     expect(await browser.pageOfFrame('same-site')).toBeUndefined()
   })
 })
+
+describe('BrowserSession detached pages', () => {
+  it('forgets an observer and frame sessions when a page is gone', async () => {
+    let tabs = [
+      {
+        targetId: 'page-1',
+        tabId: 7,
+        windowId: 1,
+        title: '',
+        url: 'https://example.com',
+        isActive: true,
+        isLoading: false,
+        loadProgress: 1,
+        isPinned: false,
+      },
+    ]
+    const connection = {
+      Browser: {
+        on: () => () => {},
+        getTabs: async () => ({ tabs }),
+      },
+      Target: { on: () => () => {} },
+      isConnected: () => true,
+      connectionEpoch: () => 0,
+      session: () => ({ Target: { setAutoAttach: async () => {} } }),
+    } as unknown as CdpConnection
+    const browser = new BrowserSession(connection)
+    expect((await browser.pages.list()).map((page) => page.pageId)).toEqual([1])
+    const frames = (browser as unknown as { frames: FrameRegistry }).frames
+    await frames.registerPage(
+      connection.session('page-session'),
+      1,
+      'page-session',
+    )
+    const observer = browser.observe(1)
+    expect(browser.pageSessions(1)).toHaveLength(1)
+
+    tabs = []
+    expect(await browser.pages.list()).toEqual([])
+    expect(browser.pageSessions(1)).toEqual([])
+    expect(browser.observe(1)).not.toBe(observer)
+  })
+})
