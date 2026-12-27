@@ -58,6 +58,13 @@ function isoTime(seconds: unknown): string {
     : ''
 }
 
+/** Comments hidden behind a "more" item; a "continue this thread" link hides at least one. */
+function moreHidden(thing: Thing): number {
+  const hidden = num(thing.data.count) ?? 0
+  if (hidden > 0) return hidden
+  return thing.data.id === '_' ? 1 : 0
+}
+
 /** Formats a Reddit `.json` thread response; null if it is not one. */
 export function redditThreadToMarkdown(body: string): Extracted | null {
   let parsed: unknown
@@ -95,7 +102,7 @@ export function redditThreadToMarkdown(body: string): Extracted | null {
   const walk = (things: Thing[], depth: number) => {
     for (const thing of things) {
       if (thing.kind === 'more') {
-        omitted += num(thing.data.count) ?? 0
+        omitted += moreHidden(thing)
         continue
       }
       if (thing.kind !== 't1') continue

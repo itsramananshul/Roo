@@ -240,6 +240,59 @@ describe('reddit threads', () => {
     expect(result?.markdown).toContain('… 7 more comments not loaded.')
   })
 
+  it('counts a continue-this-thread link as missing replies', () => {
+    const thread = [
+      {
+        kind: 'Listing',
+        data: {
+          children: [
+            {
+              kind: 't3',
+              data: {
+                title: 'Deep thread',
+                subreddit_name_prefixed: 'r/x',
+                author: 'a',
+                created_utc: 1791800000,
+                num_comments: 3,
+                is_self: true,
+                selftext: 'Body',
+                url: '',
+              },
+            },
+          ],
+        },
+      },
+      {
+        kind: 'Listing',
+        data: {
+          children: [
+            {
+              kind: 't1',
+              data: {
+                author: 'b',
+                score: 5,
+                body: 'Top comment',
+                replies: {
+                  kind: 'Listing',
+                  data: {
+                    children: [
+                      {
+                        kind: 'more',
+                        data: { count: 0, id: '_', children: [] },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          ],
+        },
+      },
+    ]
+    const result = redditThreadToMarkdown(JSON.stringify(thread))
+    expect(result?.markdown).toContain('more comments not loaded')
+  })
+
   it('rejects bodies that are not a thread listing', () => {
     expect(redditThreadToMarkdown('{"kind":"Listing"}')).toBeNull()
     expect(redditThreadToMarkdown('<html>')).toBeNull()
