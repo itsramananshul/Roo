@@ -373,18 +373,43 @@ export class PageManager {
    * closes that window, its new tabs go to another one of the same kind.
    */
   private async createTab(params: CreateTabParams) {
+    let request = params
+    if (
+      params.windowId === undefined &&
+      typeof this.cdp.Browser.getWindows === 'function'
+    ) {
+      const windowId = await this.normalWindowId()
+      if (windowId !== undefined) request = { ...params, windowId }
+    }
     try {
-      return await this.cdp.Browser.createTab(params)
+      return await this.cdp.Browser.createTab(request)
     } catch (error) {
       if (
-        params.windowId === undefined ||
+        request.windowId === undefined ||
         !(error instanceof Error) ||
         !error.message.includes('Browser window not found')
       ) {
         throw error
       }
-      const windowId = await this.replacementWindow(params.windowId)
-      return this.cdp.Browser.createTab({ ...params, windowId })
+      const windowId = await this.replacementWindow(request.windowId)
+      return this.cdp.Browser.createTab({ ...request, windowId })
+    }
+  }
+
+  /** A visible normal window of a regular profile, never a private one. */
+  private async normalWindowId(): Promise<number | undefined> {
+    if (typeof this.cdp.Browser.getWindows !== 'function') return undefined
+    try {
+      const { windows } = await this.cdp.Browser.getWindows()
+      const regular = (windows as WindowInfo[]).filter(
+        (window) => window.windowType === 'normal' && window.browserProfileId,
+      )
+      return (
+        regular.find((window) => window.isVisible && window.isActive) ??
+        regular.find((window) => window.isVisible)
+      )?.windowId
+    } catch {
+      return undefined
     }
   }
 
