@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { parseHTML } from 'linkedom'
+import { clearVideoCaches, transcriptFor, type VideoCall } from './call'
 import type { MediaItem } from './media'
 import { mediaTranscript } from './transcript'
 
@@ -12,6 +13,7 @@ function page(
   html: string,
   files: Record<string, string>,
   loaded: string[],
+  video?: { textTracks?: unknown[] },
 ): ProtocolApi {
   const { document } = parseHTML(`<html><body>${html}</body></html>`)
   for (const el of document.querySelectorAll('video, audio, track, a')) {
@@ -24,7 +26,7 @@ function page(
       muted: { value: el.hasAttribute('muted') },
       loop: { value: el.hasAttribute('loop') },
       // Tracks that gave no cues: the files are what is left.
-      textTracks: { value: [] },
+      textTracks: { value: video?.textTracks ?? [] },
     })
   }
   const globals = {
@@ -133,5 +135,45 @@ describe('preview thumbnails of the time bar', () => {
     expect(await captionsOf({ html, files, loaded: ['/en.vtt'] })).toBe(
       'Now open photo.jpg',
     )
+  })
+})
+
+describe('captions that have loaded only part of the video', () => {
+  it('says so and does not remember the partial text as complete', async () => {
+    clearVideoCaches()
+    const cues = [{ startTime: 0, endTime: 4, text: 'first words' }]
+    const track = {
+      kind: 'subtitles',
+      label: 'English',
+      language: 'en',
+      mode: 'showing',
+      cues,
+    }
+    const session = page('<video src=/a.webm></video>', {}, [], {
+      textTracks: [track],
+    })
+    const call = {
+      ctx: { session: {} as BrowserSession },
+      session,
+      page: { url: `${HOST}/watch` },
+      target: {
+        kind: 'media',
+        item: { index: 0, src: `${HOST}/a.webm`, duration: 12 },
+      },
+      args: { page: 1, source: 'auto', speed: 1 },
+      notes: [],
+      budget: { remainingMs: () => undefined, expired: () => false },
+    } as unknown as VideoCall
+    const first = await transcriptFor(call)
+    expect(first.lines.map((line) => line.text)).toEqual(['first words'])
+    expect(first.next).toBeCloseTo(4, 1)
+    expect(first.notes.join(' ')).toContain('only up to 00:04')
+    cues.push({ startTime: 4, endTime: 12, text: 'rest words' })
+    const again = await transcriptFor(call)
+    expect(again.lines.map((line) => line.text)).toEqual([
+      'first words',
+      'rest words',
+    ])
+    expect(again.notes.join(' ')).not.toContain('Reused')
   })
 })
