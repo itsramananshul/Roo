@@ -287,6 +287,39 @@ describe('playbook recorder', () => {
     )
   })
 
+  test('leaves out a failed tool call the run moved past', () => {
+    const recorded = recordPlaybookFromMessages([
+      { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Open it' }] },
+      {
+        id: 'a',
+        role: 'assistant',
+        parts: [
+          {
+            type: 'dynamic-tool',
+            toolName: 'act',
+            toolCallId: 'failed',
+            state: 'output-available',
+            input: { page: 1, kind: 'click', ref: 'e1' },
+            output: {
+              isError: true,
+              content: [{ type: 'text', text: 'Element is covered' }],
+            },
+          },
+          {
+            type: 'tool-navigate',
+            toolCallId: 'ok',
+            state: 'output-available',
+            input: { page: 1, url: 'https://example.com/ok' },
+            output: mcpOutput('ok'),
+          },
+        ],
+      },
+    ] as unknown as UIMessage[])
+    expect(recorded.steps).toContain('1. Open https://example.com/ok')
+    expect(recorded.steps).not.toContain('Click')
+    expect(recorded.actionCount).toBe(1)
+  })
+
   test('a run with no actions still yields a usable playbook', () => {
     const recorded = recordPlaybookFromMessages([
       { id: 'u', role: 'user', parts: [{ type: 'text', text: 'Hi' }] },
