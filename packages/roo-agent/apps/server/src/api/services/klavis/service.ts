@@ -125,6 +125,8 @@ export class KlavisService {
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private session: KlavisSessionHandle | null = null
   private stopped = false
+  /** Each connection attempt belongs to one start; an older one must not win. */
+  private generation = 0
   private status: KlavisProxyStatus
 
   constructor(deps: KlavisServiceDeps) {
@@ -232,13 +234,16 @@ export class KlavisService {
     }
 
     this.stopped = false
+    this.generation += 1
+    const generation = this.generation
     this.status = { state: 'connecting' }
-    void this.attemptConnect(0)
+    void this.attemptConnect(0, generation)
   }
 
   /** Stops retry timers and closes the active Strata MCP session. */
   async stop(): Promise<void> {
     this.stopped = true
+    this.generation += 1
     if (this.retryTimer) {
       clearTimeout(this.retryTimer)
       this.retryTimer = undefined
@@ -377,8 +382,13 @@ export class KlavisService {
     registerKlavisTools(server, this.toolAdapterDeps(scope), options)
   }
 
-  private async attemptConnect(attemptIndex: number): Promise<void> {
-    if (this.stopped || !this.rooId) {
+  private async attemptConnect(
+    attemptIndex: number,
+    generation: number,
+  ): Promise<void> {
+    const isCurrent = () =>
+      !this.stopped && Boolean(this.rooId) && generation === this.generation
+    if (!isCurrent()) {
       return
     }
 
@@ -386,10 +396,10 @@ export class KlavisService {
       const session = await this.connect({
         client: this.client,
         cache: this.cache,
-        rooId: this.rooId,
+        rooId: this.rooId as string,
         servers: getConnectorServerNames(),
       })
-      if (this.stopped) {
+      if (!isCurrent()) {
         await session.close().catch((error) => {
           logger.warn('Failed to close Klavis proxy transport after stop', {
             error: error instanceof Error ? error.message : String(error),
@@ -405,7 +415,7 @@ export class KlavisService {
         toolCount: session.tools.length,
       })
     } catch (error) {
-      if (this.stopped) {
+      if (!isCurrent()) {
         return
       }
 
@@ -425,10 +435,9 @@ export class KlavisService {
         })
         this.retryTimer = setTimeout(() => {
           this.retryTimer = undefined
-          if (!this.stopped) {
-            this.status = { state: 'connecting' }
-          }
-          void this.attemptConnect(attemptIndex + 1)
+          if (!isCurrent()) return
+          this.status = { state: 'connecting' }
+          void this.attemptConnect(attemptIndex + 1, generation)
         }, delay)
         return
       }
