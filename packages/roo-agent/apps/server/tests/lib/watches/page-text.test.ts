@@ -108,6 +108,7 @@ describe('readPageText in the browser', () => {
       goto?: (url: string, opts?: { signal?: AbortSignal }) => Promise<unknown>
       page?: Record<string, unknown>
       session?: Record<string, unknown>
+      protocol?: Record<string, unknown>
       beforeEvaluate?: () => void
       document?: Record<string, unknown>
       fetch?: typeof fetch
@@ -117,6 +118,7 @@ describe('readPageText in the browser', () => {
     const openedIn: unknown[] = []
     const session = {
       ...(options.session ?? {}),
+      ...(options.protocol ? { protocol: options.protocol } : {}),
       isConnected: () => true,
       windows: {
         list: async () => [
@@ -137,6 +139,12 @@ describe('readPageText in the browser', () => {
         close: async (id: number) => {
           closed.push(id)
         },
+        getInfo: (id: number) =>
+          id === 7 ? { pageId: 7, tabId: 70, targetId: 'target-7' } : undefined,
+        getInfoByTarget: (targetId: string) =>
+          targetId === 'target-7'
+            ? { pageId: 7, tabId: 70, targetId: 'target-7' }
+            : undefined,
         getSession: async () => ({
           session: {
             ...(options.page ? { Page: options.page } : {}),
@@ -215,16 +223,48 @@ describe('readPageText in the browser', () => {
 
   it('reads a link that downloads as a file without saving another copy', async () => {
     const behaviors: string[] = []
+    const canceled: string[] = []
+    const listeners = new Set<(event: Record<string, unknown>) => void>()
+    let begin: ((event: Record<string, unknown>) => void) | undefined
+    const protocol = {
+      Browser: {
+        setDownloadBehavior: async ({
+          behavior,
+        }: {
+          behavior: string
+          eventsEnabled?: boolean
+        }) => {
+          behaviors.push(behavior)
+        },
+        cancelDownload: async ({ guid }: { guid: string }) => {
+          canceled.push(guid)
+        },
+        on: (event: string, handler: (event: never) => void) => {
+          if (event === 'downloadWillBegin') {
+            listeners.add(handler as (event: Record<string, unknown>) => void)
+            begin = handler as (event: Record<string, unknown>) => void
+            return () =>
+              listeners.delete(
+                handler as (event: Record<string, unknown>) => void,
+              )
+          }
+          return () => {}
+        },
+      },
+    }
     const { session, closed } = browserShowing(
       'https://example.com/data.csv',
       '',
       200,
       {
-        goto: async () => ({ complete: true, download: true }),
-        page: {
-          setDownloadBehavior: async ({ behavior }: { behavior: string }) => {
-            behaviors.push(behavior)
-          },
+        protocol,
+        goto: async () => {
+          begin?.({ guid: 'g1', frameId: 'target-7' })
+          return {
+            complete: true,
+            download: true,
+            url: 'https://example.com/data.csv',
+          }
         },
       },
     )
@@ -238,7 +278,8 @@ describe('readPageText in the browser', () => {
       sleep,
     })
     expect(result).toEqual({ text: 'name,price\nA,10', source: 'browser' })
-    expect(behaviors).toEqual(['deny'])
+    expect(behaviors).toEqual(['default'])
+    expect(canceled).toEqual(['g1'])
     expect(closed).toEqual([7])
   })
 
