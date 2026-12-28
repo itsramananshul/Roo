@@ -342,7 +342,10 @@ describe('ACP steering', () => {
     const note = history.at(-1)
     expect(note?.id).toBe(queued.id)
     expect(textOf(note)).toBe('only the 2024 ones')
-    expect(note?.metadata).toEqual({ undeliveredSteer: true })
+    expect(note?.metadata).toEqual({
+      undeliveredSteer: true,
+      undeliveredReason: 'stopped',
+    })
 
     // The next turn tells the agent it never saw that message, in the newest
     // one: a running agent is sent no other.
