@@ -16,7 +16,7 @@ import {
   createFileSessionStore,
 } from 'acpx/runtime'
 import { checkAgentStarts } from './agent-start'
-import { sendClaudeSettings } from './claude-settings'
+import { sendClaudeOptions } from './claude-settings'
 import { hearIdleUpdates } from './idle-updates'
 import { AcpxLanguageModel } from './language-model'
 import { toRuntimeMcpServers } from './mcp-servers'
@@ -402,8 +402,14 @@ export class AcpxProvider {
 
   /** Adds what acpx has no option for, before it creates its first client. */
   private async extendRuntime(): Promise<void> {
-    const { claudeSettings, onAgentStart, onIdleUpdate } = this.settings
-    if (claudeSettings) await sendClaudeSettings(this.runtime, claudeSettings)
+    const { claudeSettings, claudeTranscript, onAgentStart, onIdleUpdate } =
+      this.settings
+    if (claudeSettings || claudeTranscript === false) {
+      await sendClaudeOptions(this.runtime, {
+        ...(claudeSettings ? { settings: claudeSettings } : {}),
+        ...(claudeTranscript === false ? { persistSession: false } : {}),
+      })
+    }
     if (onAgentStart) await checkAgentStarts(this.runtime, onAgentStart)
     if (onIdleUpdate && !this.settings.runtime) {
       await hearIdleUpdates(this.runtime, onIdleUpdate)

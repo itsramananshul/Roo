@@ -89,7 +89,12 @@ function fakeBrowser() {
       }),
     },
   } as unknown as BrowserSession
-  return { session, calls, behavior }
+  const complete = () => {
+    for (const handler of handlers.get('Tracing.tracingComplete') ?? []) {
+      handler({}, 'monitor-target-1')
+    }
+  }
+  return { session, calls, behavior, complete }
 }
 
 const textOf = (result: { content?: unknown }) =>
@@ -136,6 +141,34 @@ describe('a performance trace when its tab goes back to the user', () => {
     expect(refused.isError).toBe(true)
     expect(textOf(refused)).toContain('already been started')
     expect(textOf(refused)).toContain('page 1')
+  })
+
+  it('keeps the page painting until its last events are in', async () => {
+    const { session, calls, behavior, complete } = fakeBrowser()
+    const turnedOff = () =>
+      calls.filter(
+        (c) =>
+          c.method === 'Emulation.setFocusEmulationEnabled' &&
+          (c.params as { enabled: boolean }).enabled === false,
+      ).length
+    await executeTool(performance, { page: 1, action: 'start' }, { session })
+    behavior.fireComplete = false
+    const first = executeTool(
+      performance,
+      { page: 1, action: 'stop' },
+      { session },
+    )
+    while (!calls.some((c) => c.method === 'Tracing.end')) await Bun.sleep(1)
+    const second = await executeTool(
+      performance,
+      { page: 1, action: 'stop' },
+      { session },
+    )
+    expect(second.isError).toBe(true)
+    expect(turnedOff()).toBe(0)
+    complete()
+    expect((await first).isError).toBeFalsy()
+    expect(turnedOff()).toBe(1)
   })
 
   it('is ended another way when the browser refuses to stop it', async () => {

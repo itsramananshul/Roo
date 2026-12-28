@@ -1229,7 +1229,7 @@ describe('ChatService history persistence', () => {
     expect(sessionStore.get(conversationId)).toBeDefined()
   })
 
-  it('never touches the store and seeds from previousConversation in cloud mode', async () => {
+  it('never saves, takes nothing from the store and seeds from previousConversation in cloud mode', async () => {
     const agent = createFakeAgent()
     agentToReturn = agent
     streamResponseHandler = async ({ onFinish }) => {
@@ -1237,7 +1237,17 @@ describe('ChatService history persistence', () => {
       return new Response('ok')
     }
     const conversationStore = {
-      get: mock(async () => null),
+      // Asked only whether the chat is a saved one, whose files stay.
+      get: mock(async () => ({
+        id: 'stored',
+        messages: [
+          { id: 'm', role: 'user', parts: [{ type: 'text', text: 'on disk' }] },
+        ],
+        targetType: 'browseros',
+        lastMessagedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      })),
       save: mock(async () => ({
         id: 'stored',
         targetType: 'browseros',
@@ -1261,11 +1271,11 @@ describe('ChatService history persistence', () => {
       new AbortController().signal,
     )
 
-    expect(conversationStore.get).not.toHaveBeenCalled()
     expect(conversationStore.save).not.toHaveBeenCalled()
     expect(agent.messages.some((m) => m.parts[0]?.text === 'from client')).toBe(
       true,
     )
+    expect(JSON.stringify(agent.messages)).not.toContain('on disk')
   })
 
   it('ignores a stored record whose target is not roo in local mode', async () => {
@@ -1319,7 +1329,10 @@ describe('ChatService history persistence', () => {
 
 describe('ChatService replaced tab', () => {
   it('keeps the chat tab claim under the new tab id', () => {
-    const session = {}
+    const replaced: number[][] = []
+    const session = {
+      pages: { replaceTab: (...ids: number[]) => replaced.push(ids) },
+    }
     const service = new ChatService({
       sessionStore: createSessionStore() as never,
       browser: { session } as never,
@@ -1334,5 +1347,6 @@ describe('ChatService replaced tab', () => {
     expect(ownership.get(10)).toBeUndefined()
     expect(ownership.get(11)?.ownerId).toBe(caller.id)
     expect(ownership.mayClose(11, caller)).toBe(true)
+    expect(replaced).toEqual([[10, 11]])
   })
 })

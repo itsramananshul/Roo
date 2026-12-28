@@ -18,6 +18,7 @@ import {
   isStaleTargetFailure,
   recoverySnapshotText,
 } from './failure-recovery'
+import { answerLeaveDialogsOf } from './leave-dialog'
 import { noteOutputSource, UNCHECKED_SOURCE } from './output-file'
 import { GatedCall, type PageGate, PageGateRefusal } from './page-gate'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
@@ -41,6 +42,11 @@ export type ToolOutputSchema = ZodObject<ZodRawShape>
 
 export interface ToolContext {
   session: BrowserSession
+  /**
+   * The session behind the checked one a script gets in Auto and Manual, by
+   * which what is known of the browser (such as open sign-ins) is kept.
+   */
+  innerSession?: BrowserSession
   defaultWindowId?: number
   defaultTabGroupId?: string
   signal?: AbortSignal
@@ -562,7 +568,10 @@ async function raceHold<T>(
   stage: HeldStage = drivesPage(def, args) ? 'acting' : 'reading',
 ): Promise<{ value: T } | { held: ToolResult }> {
   const page =
-    typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
+    typeof args.page === 'number' &&
+    !DIALOG_GUARD_EXEMPT.has(def.name) &&
+    // It never looks into the page, whose dialogs are the other agent's.
+    !(def.name === 'wait' && args.for === 'free')
       ? args.page
       : undefined
   const startedAt = Date.now()
@@ -776,11 +785,27 @@ export async function executeTool(
   }
   noteTabUse(session, caller, args)
   const claimPopups = await watchOwnPopups(session, caller, def.name, args)
+  const call = {
+    tool: def.name,
+    page: args.page,
+    drives: drivesPage(def, args),
+    startedAt: Date.now(),
+  }
   try {
-    return await runGated(def, args, {
+    const result = await runGated(def, args, {
       ...ctx,
       session: claimingSession(session, caller),
+    }).catch(async (error) => {
+      await answerLeaveDialogsOf(session, caller, call)
+      throw error
     })
+    const notes = await answerLeaveDialogsOf(session, caller, call)
+    return notes.length === 0
+      ? result
+      : {
+          ...result,
+          content: [...result.content, ...textResult(notes.join('\n')).content],
+        }
   } finally {
     // Again now: the call itself may have been a long one.
     noteTabUse(session, caller, args)
@@ -800,10 +825,10 @@ async function runGated(
       typeof args.groupId === 'string') ||
     (def.name === 'windows' && args.action === 'close')
   const midSolve =
-    handoffBlocksCall(ctx.session, def.name, args) ??
+    handoffBlocksCall(ctx.session, def.name, args, ctx.caller?.id) ??
     (needsLookup
       ? await abortable(
-          handoffBlocksCallAsync(ctx.session, def.name, args),
+          handoffBlocksCallAsync(ctx.session, def.name, args, ctx.caller?.id),
           ctx.signal,
         )
       : null)
@@ -817,7 +842,12 @@ async function runGated(
   const gated = new GatedCall(ctx.pageGate, def, args, ctx)
   try {
     await gated.begin()
-    return await runTool(def, args, { ...ctx, session: gated.session }, gated)
+    return await runTool(
+      def,
+      args,
+      { ...ctx, session: gated.session, innerSession: ctx.session },
+      gated,
+    )
   } catch (error) {
     if (!(error instanceof PageGateRefusal)) throw error
     return errorResult(`${def.name}: ${error.message}`)

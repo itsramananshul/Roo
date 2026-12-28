@@ -103,6 +103,57 @@ describe('/chat steer queue routes', () => {
     source.close()
   })
 
+  it('keeps the tab a message was sent from, and the message if that tab is unknown', async () => {
+    const runs = new ConversationRuns()
+    const conversationId = crypto.randomUUID()
+    await runs.start({
+      conversationId,
+      messages: [],
+      createStream: () => new ReadableStream<UIMessageChunk>(),
+    })
+    let isBroken = false
+    const app = createChatRoutes({
+      browser: {
+        resolveTabIds: async () => {
+          if (isBroken) throw new Error('no browser')
+          return new Map([[102, 2]])
+        },
+      } as never,
+      browserMcp: {} as never,
+      serverPort: 9000,
+      conversationRuns: runs,
+    })
+    const steer = async (body: object) => {
+      const response = await app.request(
+        `http://localhost/${conversationId}/steer`,
+        { method: 'POST', headers: appHeaders, body: JSON.stringify(body) },
+        localServer,
+      )
+      expect(response.status).toBe(202)
+      // Other clients, such as the phone, don't get to see the tab.
+      expect(await response.text()).not.toContain('here.test')
+    }
+    const browserContext = {
+      windowId: 1,
+      activeTab: { id: 102, url: 'https://here.test/', title: 'Here' },
+    }
+    await steer({ message: 'do it here', browserContext })
+    isBroken = true
+    await steer({ message: 'and here', browserContext })
+    await steer({ message: 'from the phone' })
+    expect(
+      runs.queuedSteers(conversationId).map((queued) => queued.browserContext),
+    ).toEqual([
+      {
+        windowId: 1,
+        activeTab: { ...browserContext.activeTab, pageId: 2 },
+      },
+      browserContext,
+      undefined,
+    ])
+    await runs.stop(conversationId)
+  })
+
   it('answers 409 to a steer when nothing is running', async () => {
     const app = createChatRoutes({
       browser: {} as never,

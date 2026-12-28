@@ -288,9 +288,21 @@ export async function probeChallenge(
   }
 }
 
+const CODE_FIELD = 'input[autocomplete~="one-time-code"]'
+const PASSWORD_FIELD =
+  'input[type="password"]:not([autocomplete~="new-password"])'
+
 /** The fields of a sign-in, whichever of its steps shows. */
-const SIGN_IN_FIELDS =
-  'input[type="password"]:not([autocomplete~="new-password"]), input[autocomplete~="username"], input[autocomplete~="one-time-code"]'
+const SIGN_IN_FIELDS = `${PASSWORD_FIELD}, input[autocomplete~="username"], ${CODE_FIELD}`
+
+/** Page script: whether a field that `selector` matches can be seen. */
+const shows = (
+  selector: string,
+) => `[...document.querySelectorAll(${JSON.stringify(selector)})].some((el) => {
+        const box = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return box.width > 2 && box.height > 2 && style.visibility !== 'hidden' && Number(style.opacity) > 0.05;
+      })`
 
 /** Whether the page visibly asks to sign in. False when it cannot be read. */
 export async function showsSignInForm(
@@ -298,16 +310,41 @@ export async function showsSignInForm(
 ): Promise<boolean> {
   try {
     const { result } = await session.Runtime.evaluate({
-      expression: `[...document.querySelectorAll(${JSON.stringify(SIGN_IN_FIELDS)})].some((el) => {
-        const box = el.getBoundingClientRect();
-        const style = getComputedStyle(el);
-        return box.width > 2 && box.height > 2 && style.visibility !== 'hidden' && Number(style.opacity) > 0.05;
-      })`,
+      expression: shows(SIGN_IN_FIELDS),
       returnByValue: true,
     })
     return result.value === true
   } catch {
     return false
+  }
+}
+
+export type SignInStep = 'code' | 'password' | 'username'
+
+const SIGN_IN_STEPS: readonly unknown[] = [
+  'code',
+  'password',
+  'username',
+] satisfies SignInStep[]
+
+/** Which step of a sign-in the page shows. Undefined when it cannot be read. */
+export async function signInStep(
+  session: Pick<ProtocolApi, 'Runtime'>,
+): Promise<SignInStep | undefined> {
+  try {
+    const { result } = await session.Runtime.evaluate({
+      expression: `(() => {
+        if (${shows(CODE_FIELD)}) return 'code';
+        if (${shows(PASSWORD_FIELD)}) return 'password';
+        return ${shows(SIGN_IN_FIELDS)} ? 'username' : '';
+      })()`,
+      returnByValue: true,
+    })
+    return SIGN_IN_STEPS.includes(result.value)
+      ? (result.value as SignInStep)
+      : undefined
+  } catch {
+    return undefined
   }
 }
 
@@ -331,7 +368,8 @@ export async function pageAttentionNotes(
   }
   let handoff = challengeHandoffOf(session, pageId)
   if (challenge) {
-    if (wasUserAsked(session, callerId, url, pageId)) {
+    const wasAsked = wasUserAsked(session, callerId, url, pageId)
+    if (wasAsked) {
       notes.push(formatAskedChallengeNote(challenge))
     } else if (handoff?.state !== 'solving') {
       // While the user is at it, the solver state below says to wait.
@@ -341,18 +379,19 @@ export async function pageAttentionNotes(
       handoff &&
       (handoff.state === 'solved' ||
         (handoff.state === 'unsolved' &&
-          handoff.provider !== challenge.provider))
+          (!wasAsked || handoff.provider !== challenge.provider)))
     ) {
       // A solved hand-off was settled with no check showing, and an unsolved
-      // one for another provider was a different check: this one is new.
+      // one for another provider was a different check: this one is new. One
+      // from an earlier run is over: this run may ask.
       abandonChallengeHandoff(session, pageId)
       handoff = undefined
     }
-    const solver = describeSolverState(handoff)
+    const solver = describeSolverState(handoff, Date.now(), callerId)
     if (solver) notes.push(solver)
   } else if (handoff?.state === 'solving') {
     // The check may already be gone while the user finishes up in the tab.
-    const solver = describeSolverState(handoff)
+    const solver = describeSolverState(handoff, Date.now(), callerId)
     if (solver) notes.push(solver)
   }
   const chooser = pageUiOf(session)?.pendingFileChooser(pageId)

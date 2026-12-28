@@ -21,12 +21,11 @@ import {
   setGoal,
 } from '../../../src/agent/goals'
 import { latestUserTurn } from '../../../src/agent/steering'
-import { ChatService } from '../../../src/api/services/chat-service'
+import {
+  ChatService,
+  type ChatServiceDeps,
+} from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
-import type {
-  BrowserToolLeaseInput,
-  BrowserToolLeaseTurn,
-} from '../../../src/api/services/mcp/browser-mcp-module'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import { logger } from '../../../src/lib/logger'
 
@@ -36,12 +35,12 @@ interface Turn {
   input: AcpAgentStreamInput
   /** Ends the turn with this reply. */
   reply: (text: string) => void
-  /** Ends the turn with a provider error, after it said this much. */
-  fail: (said?: string) => void
+  /** Ends the turn with a provider error, after `said` if that is given. */
+  fail: (error?: string, said?: string) => void
   started: Promise<void>
 }
 
-function fixture() {
+function fixture(deps: Partial<ChatServiceDeps> = {}) {
   const turns: Turn[] = []
   const waiting: Array<(turn: Turn) => void> = []
   const steer = mock(async () => true)
@@ -52,11 +51,14 @@ function fixture() {
       if (busy) throw new Error('session busy')
       busy = true
       let reply!: (text: string) => void
-      let fail!: (said?: string) => void
+      let fail!: Turn['fail']
+      let begun = ''
       const replied = new Promise<string | Error>((resolve) => {
         reply = resolve
-        fail = (said) =>
-          resolve(new Error('usage limit reached', { cause: said }))
+        fail = (error = 'usage limit reached', said = '') => {
+          begun = said
+          resolve(new Error(error))
+        }
       })
       let markStarted!: () => void
       const started = new Promise<void>((resolve) => {
@@ -84,11 +86,10 @@ function fixture() {
             return
           }
           if (text instanceof Error) {
-            const said = text.cause
-            if (typeof said === 'string') {
-              writer.write({ type: 'text-start', id: 'said' })
-              writer.write({ type: 'text-delta', id: 'said', delta: said })
-              writer.write({ type: 'text-end', id: 'said' })
+            if (begun) {
+              const id = `${messageId}-t`
+              writer.write({ type: 'text-start', id })
+              writer.write({ type: 'text-delta', id, delta: begun })
             }
             writer.write({ type: 'error', errorText: text.message })
             return
@@ -116,8 +117,6 @@ function fixture() {
   const listPages = mock(async () => [
     { tabId: 7, url: 'https://now.example/page', title: 'Now' },
   ])
-  /** What each turn's tools are told the user asked for. */
-  const asked: (string | undefined)[] = []
   const service = new ChatService({
     sessionStore: {
       get: () => undefined,
@@ -131,17 +130,12 @@ function fixture() {
       listPages,
     } as never,
     browserMcp: {
-      createLease: mock((input: BrowserToolLeaseInput) => {
-        asked.push(input.userRequest)
-        return {
-          token: 'lease',
-          updateBrowserContext: () => {},
-          updateTurn: (turn: BrowserToolLeaseTurn) => {
-            asked.push(turn.userRequest)
-          },
-          revoke: () => {},
-        }
-      }),
+      createLease: mock(() => ({
+        token: 'lease',
+        updateBrowserContext: () => {},
+        updateTurn: () => {},
+        revoke: () => {},
+      })),
     } as never,
     serverPort: 9100,
     acpAgentStore: {
@@ -173,6 +167,7 @@ function fixture() {
       retrieve: mock(async () => undefined),
       learn: mock(async () => {}),
     } as never,
+    ...deps,
   })
   /** Resolves with the next turn the runtime starts (or the latest one). */
   const nextTurn = (index: number) =>
@@ -180,7 +175,7 @@ function fixture() {
       ? Promise.resolve(turns[index] as Turn)
       : new Promise<Turn>((resolve) => waiting.push(resolve))
   services.add(service)
-  return { service, runs, runtime, steer, turns, nextTurn, listPages, asked }
+  return { service, runs, runtime, steer, turns, nextTurn, listPages }
 }
 
 /** Every service a test made, so no run outlives its test. */
@@ -389,7 +384,7 @@ describe('ACP steering', () => {
       if (!f.runs.enqueueSteer(id, 'use the EU account')) {
         throw new Error('steer was not accepted')
       }
-      first.fail(said)
+      first.fail(undefined, said)
       await done
 
       const again = send('export the invoices', {
@@ -598,44 +593,6 @@ describe('ACP steer now', () => {
 })
 
 describe('ACP goal loop', () => {
-  it("keeps the user's own request for the tools while the goal goes on", async () => {
-    const f = fixture()
-    const id = newConversation()
-    setGoal(id, 'delete the old drafts in Notes')
-    const response = await f.service.processMessage(
-      request(id, 'delete the old drafts in Notes'),
-      new AbortController().signal,
-    )
-    const done = readAll(response)
-    const first = await f.nextTurn(0)
-    await first.started
-    first.reply('one is gone')
-    const second = await f.nextTurn(1)
-    await second.started
-    expect(textOf(second.input.messages.at(-1))).toContain(
-      GOAL_CONTINUE_MESSAGE,
-    )
-    f.runs.enqueueSteer(id, "don't delete the newest")
-    second.reply('two are gone')
-    const third = await f.nextTurn(2)
-    await third.started
-    expect(textOf(third.input.messages.at(-1))).toContain(
-      "don't delete the newest",
-    )
-    f.runs.enqueueSteer(id, 'now delete the duplicates')
-    third.reply('all but one are gone')
-    const fourth = await f.nextTurn(3)
-    await fourth.started
-    fourth.reply('GOAL_COMPLETE: done')
-    await done
-    expect(f.asked).toEqual([
-      'delete the old drafts in Notes',
-      'delete the old drafts in Notes',
-      "delete the old drafts in Notes\n\ndon't delete the newest",
-      "delete the old drafts in Notes\n\ndon't delete the newest\n\nnow delete the duplicates",
-    ])
-  })
-
   it('prepends queued messages to the next goal turn and ends on a marker from this turn', async () => {
     const f = fixture()
     const id = newConversation()
@@ -946,5 +903,103 @@ describe('goal bookkeeping around runs', () => {
     setGoal(id, 'something')
     await f.service.deleteSession(id)
     expect(getGoal(id)).toBeUndefined()
+  })
+})
+
+describe('an ACP agent whose provider is busy', () => {
+  /** Every wait is over at once, and noted in seconds. */
+  function waiting() {
+    const waits: number[] = []
+    let time = Date.now()
+    const outageClock = {
+      now: () => time,
+      sleepUntil: async (until: number) => {
+        waits.push(Math.round((until - time) / 1000))
+        time = until
+      },
+    }
+    const f = fixture({ outageClock })
+    const id = newConversation()
+    const send = async () =>
+      readAll(
+        await f.service.processMessage(
+          request(id, 'mail Bob'),
+          new AbortController().signal,
+        ),
+      )
+    const errors = (chunks: UIMessageChunk[]) =>
+      chunks.flatMap((chunk) =>
+        chunk.type === 'error' ? [chunk.errorText] : [],
+      )
+    return { ...f, id, waits, send, errors }
+  }
+  const LIMITED = 'API Error: 429 Rate limited. Please try again in 40s.'
+
+  it('goes on from where it was, and does nothing twice', async () => {
+    const f = waiting()
+    const done = f.send()
+    ;(await f.nextTurn(0)).fail(LIMITED, 'Mail sent. Now')
+    const second = await f.nextTurn(1)
+    expect(f.waits).toEqual([40])
+    // It is told to go on, not asked for the mail again.
+    const told = textOf(second.input.messages.at(-1))
+    expect(told).toContain('Continue the task from where you stopped')
+    expect(told).toContain('check before repeating it')
+    second.reply('the calendar')
+    const chunks = await done
+    expect(f.errors(chunks)).toEqual([])
+    expect(JSON.stringify(chunks)).toContain('Roo goes on by itself at')
+  })
+
+  it('gets the message again when it had not begun', async () => {
+    const f = waiting()
+    const done = f.send()
+    ;(await f.nextTurn(0)).fail('API Error: 529 Overloaded')
+    const second = await f.nextTurn(1)
+    expect(textOf(second.input.messages.at(-1))).toContain('mail Bob')
+    second.reply('sent')
+    expect(f.errors(await done)).toEqual([])
+    const shown = f.runs.getSnapshot(f.id)?.messages
+    expect(shown?.map((message) => textOf(message).trim())).toEqual([
+      'mail Bob',
+      'sent',
+    ])
+  })
+
+  it('is not asked again when only the user can help', async () => {
+    const f = waiting()
+    const done = f.send()
+    ;(await f.nextTurn(0)).fail('Claude AI usage limit reached|1767225600')
+    expect(f.errors(await done)).toEqual([
+      'Claude AI usage limit reached|1767225600',
+    ])
+    expect(f.turns).toHaveLength(1)
+    expect(f.waits).toEqual([])
+  })
+})
+
+describe('an ACP agent that ends without a word', () => {
+  async function run(message: string, ...replies: string[]) {
+    const f = fixture()
+    const id = newConversation()
+    const done = f.service
+      .processMessage(request(id, message), new AbortController().signal)
+      .then(readAll)
+    for (const [index, reply] of replies.entries()) {
+      ;(await f.nextTurn(index)).reply(reply)
+    }
+    await done
+    return f.turns.map(({ input }) => textOf(input.messages.at(-1)))
+  }
+
+  it('is told to go on, and does not get the message again', async () => {
+    const told = await run('mail Bob', '', 'sent')
+    expect(told).toHaveLength(2)
+    expect(told[1]).toContain('Your previous reply was empty')
+    expect(told[1]).not.toContain('mail Bob')
+  })
+
+  it('is left alone after a command of its own', async () => {
+    expect(await run('/compact', '')).toHaveLength(1)
   })
 })

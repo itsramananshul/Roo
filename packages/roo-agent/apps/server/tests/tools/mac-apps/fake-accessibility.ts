@@ -220,6 +220,14 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
       },
       NSWorkspace: {
         sharedWorkspace: {
+          runningApplications: array(
+            apps.map((app) => ({
+              activationPolicy: 0,
+              processIdentifier: app.pid,
+              localizedName: text(app.name),
+              bundleIdentifier: text(app.bundleId ?? `test.${app.name}`),
+            })),
+          ),
           get frontmostApplication() {
             return { isNil: () => false, processIdentifier: order[0]?.pid }
           },

@@ -171,6 +171,21 @@ describe('requests stopped before they began', () => {
     expect(history.map(unansweredReason)).toEqual([undefined, undefined])
   })
 
+  it('does not take the report of an earlier task for the answer', () => {
+    const stopped = asUnanswered(user('u1'), 'stoppedBeforeAnswer')
+    const late = { ...assistant('a1'), metadata: LATE_REPLY_METADATA }
+    for (const chat of [
+      [stopped, late, user('u2')],
+      [stopped, late, late, user('u2')],
+    ]) {
+      expect(firstText(withUndeliveredPromptText(chat)[0])).toContain(
+        'Do not act on it',
+      )
+    }
+    const answered = [stopped, late, assistant('a2'), user('u2')]
+    expect(withUndeliveredPromptText(answered)[0]).toBe(stopped)
+  })
+
   it('explains it in the prompt, also when it is only a picture', () => {
     const picture: UIMessage = {
       id: 'p',

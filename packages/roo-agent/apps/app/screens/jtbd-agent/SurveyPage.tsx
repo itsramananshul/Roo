@@ -12,7 +12,6 @@ import {
 import { type FC, type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
-import { jtbdPopupStorage } from '@/lib/jtbd-popup/storage'
 import { logError } from '@/lib/log-error'
 import { cn } from '@/lib/utils'
 import { Header } from './SurveyHeader'
@@ -34,17 +33,6 @@ type Step =
   | { kind: 'question'; index: number }
   | { kind: 'review' }
   | { kind: 'done'; response: SurveyResponse }
-
-async function markSurveyTaken() {
-  try {
-    const current = await jtbdPopupStorage.getValue()
-    if (!current.surveyTaken) {
-      await jtbdPopupStorage.setValue({ ...current, surveyTaken: true })
-    }
-  } catch (e) {
-    logError(e, { message: 'Failed to record that the survey was taken' })
-  }
-}
 
 function useLastResponse(): SurveyResponse | undefined {
   const [last, setLast] = useState<SurveyResponse | undefined>()
@@ -112,7 +100,6 @@ export const SurveyPage: FC = () => {
   }, [questionIndex])
 
   const start = () => {
-    void markSurveyTaken()
     setAnswers({})
     setSendError(null)
     setStep({ kind: 'question', index: 0 })

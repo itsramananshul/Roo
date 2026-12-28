@@ -611,6 +611,120 @@ describe('TabOwnership', () => {
     expect(ownership.ownedBy(alice.id)).toEqual([2])
   })
 
+  describe('a tab the user handed to a chat', () => {
+    /** Runs by owner; a chat without one is not at work. */
+    const setup = () => {
+      const clock = { now: 100 }
+      const runs = new Map<string, number>()
+      const ownership = new TabOwnership(() => clock.now)
+      ownership.setLivenessProbe((ownerId) => {
+        const startedAt = runs.get(ownerId)
+        return startedAt === undefined
+          ? false
+          : { startedAt, isBusy: () => true, isAsking: () => false }
+      })
+      return { clock, runs, ownership }
+    }
+
+    it('stays usable for that chat in later messages', () => {
+      const { ownership, runs } = setup()
+      ownership.keepHandOver(5, alice.id)
+      runs.set(alice.id, 50)
+      // The later message came from tab 6.
+      const later = { ...alice, grantedTabIds: [6], contextTabId: 6 }
+      expect(ownership.checkShow(5, later)).toEqual({ ok: true })
+      expect(ownership.mayClose(5, later)).toBe(true)
+      expect(describeOwner(ownership.view(5, later))).toBe(
+        'user (handed to you)',
+      )
+      expect(ownership.checkDrive(5, later)).toEqual({
+        ok: true,
+        claimed: true,
+      })
+      expect(ownership.get(5)?.handedOver).toBe(true)
+      // Only that tab, and only for that chat.
+      expect(ownership.checkDrive(7, later).ok).toBe(false)
+      runs.clear()
+      expect(ownership.checkDrive(5, bob).ok).toBe(false)
+      expect(describeOwner(ownership.view(5, bob))).toBe('user')
+    })
+
+    it('stays its own after Full access is left', () => {
+      const { ownership } = setup()
+      ownership.keepHandOver(5, alice.id)
+      ownership.checkDrive(5, { ...alice, fullAccess: true })
+      ownership.endFullAccess(alice.id)
+      expect(ownership.checkDrive(5, alice).ok).toBe(true)
+    })
+
+    it('never beats another agent that is working in it', () => {
+      const { ownership, runs } = setup()
+      ownership.keepHandOver(5, alice.id)
+      runs.set(bob.id, 200)
+      // Not used in Bob's current run: only a tab sent along now wins there.
+      ownership.claim(5, bob)
+      const refused = ownership.checkDrive(5, alice)
+      expect(!refused.ok && refused.reason).toBe('other-agent')
+      expect(ownership.checkShow(5, alice).ok).toBe(false)
+      expect(ownership.mayClose(5, alice)).toBe(false)
+      runs.clear()
+      expect(ownership.checkDrive(5, alice).ok).toBe(true)
+    })
+
+    it('goes to the chat the user hands it to next', () => {
+      const { ownership } = setup()
+      ownership.keepHandOver(5, alice.id)
+      ownership.checkDrive(5, alice)
+      ownership.keepHandOver(5, bob.id)
+      expect(ownership.checkDrive(5, alice).ok).toBe(false)
+      expect(ownership.checkDrive(5, bob).ok).toBe(true)
+
+      ownership.keepHandOver(6, alice.id)
+      // Done on a step Bob asked for in the tab.
+      ownership.handOver(6, bob)
+      expect(ownership.checkDrive(6, alice).ok).toBe(false)
+    })
+
+    it('leaves a chat the tab it is working in when the user hands it on', () => {
+      const { ownership, runs, clock } = setup()
+      runs.set(alice.id, 50)
+      ownership.keepHandOver(5, alice.id)
+      ownership.checkDrive(5, alice)
+      clock.now = 200
+      runs.set(bob.id, 200)
+      ownership.keepHandOver(5, bob.id)
+      const sent = { ...bob, grantedTabIds: [5], grantedAt: 200 }
+      expect(ownership.checkDrive(5, alice).ok).toBe(true)
+      expect(ownership.checkDrive(5, sent).ok).toBe(false)
+      runs.delete(alice.id)
+      expect(ownership.checkDrive(5, sent).ok).toBe(true)
+      expect(ownership.checkDrive(5, alice).ok).toBe(false)
+    })
+
+    it('ends when the chat gives it back or it is closed', () => {
+      const { ownership } = setup()
+      ownership.keepHandOver(5, alice.id)
+      ownership.checkDrive(5, alice)
+      ownership.mark(5, alice, 'released')
+      expect(ownership.checkDrive(5, alice).ok).toBe(false)
+
+      ownership.keepHandOver(6, alice.id)
+      ownership.forget(6)
+      expect(ownership.checkDrive(6, alice).ok).toBe(false)
+      ownership.keepHandOver(7, alice.id)
+      ownership.retainOnly([5])
+      expect(ownership.checkDrive(7, alice).ok).toBe(false)
+    })
+
+    it('stays handed over under a new tab id', () => {
+      const { ownership } = setup()
+      ownership.keepHandOver(5, alice.id)
+      ownership.replaceTab(5, 8)
+      expect(ownership.checkDrive(8, alice).ok).toBe(true)
+      expect(ownership.checkDrive(5, alice).ok).toBe(false)
+    })
+  })
+
   describe('replaceTab', () => {
     it('moves the claim, close grant, hand-back and action spans to the new tab id', () => {
       let now = 100

@@ -6,8 +6,18 @@
 
 import type { UIMessage } from 'ai'
 import { partsOf } from '../../../agent/message-validation'
+import {
+  decisionNote,
+  decisionsInChat,
+  repliesInChat,
+} from '../../../agent/user-decisions'
+import { isServerNote } from '../../../api/services/retried-message'
 
 const EXCERPT_CHARS = 500
+/** What the user decided in one shortened message. */
+const EXCERPT_NOTE_CHARS = 2_000
+/** What the user decided in the messages left out, as a share of the rest. */
+const NOTE_RATIO = 0.15
 const CUT_NOTE =
   '[The rest of this message was left out: the chat was too long to send whole.]'
 
@@ -18,6 +28,7 @@ const CUT_NOTE =
  * The longest messages give way first, each to its beginning: one huge paste
  * or tool result is what makes a chat too long, and the short messages say
  * most of what the agent has to know. Only then do the oldest go altogether.
+ * What the user answered and refused in them is told in a few lines.
  */
 export function shortenHistory(
   messages: UIMessage[],
@@ -38,7 +49,22 @@ export function shortenHistory(
   }
   let first = 0
   while (total > maxChars && first < earlier.length) total -= sizes[first++]
-  return [...earlier.slice(first), ...messages.slice(-1)]
+  const left = messages.slice(0, first)
+  const note = decisionNote(
+    [...decisionsInChat(left), ...repliesInChat(left, isServerNote)]
+      .sort((a, b) => a.at - b.at)
+      .map(({ line }) => line),
+    maxChars * NOTE_RATIO,
+  )
+  const rest = [...earlier.slice(first), ...messages.slice(-1)]
+  if (!note || !rest[0]) return rest
+  return [
+    {
+      ...rest[0],
+      parts: [{ type: 'text', text: note }, ...partsOf(rest[0])],
+    },
+    ...rest.slice(1),
+  ]
 }
 
 function sizeOf(message: UIMessage): number {
@@ -52,8 +78,17 @@ function excerptOf(message: UIMessage): UIMessage {
     .slice(0, EXCERPT_CHARS)
     // Not half of a character that takes two units, such as an emoji.
     .replace(/[\uD800-\uDBFF]$/, '')
+  const note = decisionNote(
+    decisionsInChat([message]).map(({ line }) => line),
+    EXCERPT_NOTE_CHARS,
+  )
   return {
     ...message,
-    parts: [{ type: 'text', text: text ? `${text}\n${CUT_NOTE}` : CUT_NOTE }],
+    parts: [
+      {
+        type: 'text',
+        text: [text, note, CUT_NOTE].filter(Boolean).join('\n'),
+      },
+    ],
   }
 }

@@ -52,6 +52,10 @@ Roo browser (Chromium build, packages/browser)
 - One run registry (`ConversationRuns`) starts every turn before the LLM/ACP
   branch, so `/chat/panels`, parallel pins and the glow overlay are shared by
   both kinds of target.
+- An answer that stays open (a chat at work, the background's events) travels
+  over a WebSocket of its own, `/stream-socket`. Chrome gives all of Roo's pages
+  together six HTTP connections to the server; a few chats would use them up and
+  leave none for Done, Stop or a new message.
 - Browser tool calls go through one dispatch path,
   `api/services/mcp/browser-tool-dispatch.ts`: guards (read-only mode, a
   conversation that is still running), execution, then effects (tab grouping

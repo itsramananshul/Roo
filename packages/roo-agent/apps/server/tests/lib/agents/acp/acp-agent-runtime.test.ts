@@ -1213,7 +1213,9 @@ describe('AcpAgentRuntime', () => {
   })
 
   it('leaves the saved session once a chat must not be saved', async () => {
-    const fixture = await runtimeFixture({})
+    // Not Claude Code: its private chats need more of acpx than the stand-in has
+    // (see acp-agent-runtime-stall.test.ts).
+    const fixture = await runtimeFixture({ adapter: 'codex' })
     const saved = await saveAgentRecord(fixture, 'continued', [
       { User: { id: 'old', content: [{ Text: 'old question' }] } },
     ])

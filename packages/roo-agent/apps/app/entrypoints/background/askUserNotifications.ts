@@ -5,6 +5,7 @@ import {
   requestedConversationStorage,
 } from '@/lib/browser/conversationPanelStorage'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
+import { streamFetch } from '@/lib/browser/streamFetch'
 import { stallGuard, watchActivity } from '@/lib/browser/streamKeepalive'
 import { isSidePanelOpen, openSidePanel } from '@/lib/browser/toggleSidePanel'
 import { logError } from '@/lib/log-error'
@@ -126,7 +127,7 @@ async function readStream(baseUrl: string): Promise<void> {
   const abort = new AbortController()
   const guard = stallGuard(abort, STALL_MS)
   try {
-    const response = await fetch(`${baseUrl}/ask-user/events`, {
+    const response = await streamFetch(`${baseUrl}/ask-user/events`, {
       headers: { accept: 'text/event-stream' },
       cache: 'no-store',
       signal: abort.signal,

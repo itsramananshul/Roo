@@ -17,6 +17,7 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
 } from '@ai-sdk/provider'
+import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import * as aiModule from 'ai'
 import { isLoopFinished, ToolLoopAgent, tool, type UIMessage } from 'ai'
 import { MockLanguageModelV3 } from 'ai/test'
@@ -115,6 +116,8 @@ function fixture(options: {
   const runs = new ConversationRuns()
   const prompts: Prompt[] = []
   const systems: string[] = []
+  /** The tab the browser tools were told is the active one, each time. */
+  const activeTabs: (number | undefined)[] = []
   let toolCalls = 0
   let stopRun: () => Promise<void> = async () => {}
   const model = new MockLanguageModelV3({
@@ -199,23 +202,23 @@ function fixture(options: {
         instructions: 'BASE PROMPT',
         instructionsForGoal: (goal) => `BASE PROMPT\n<goal>${goal}</goal>`,
         prepareMessages: (messages) => messages,
-        // Same contract as ChatService.createRooAgent's drain.
-        drainSteers: () => {
-          const queued = runs.listSteers(conversationId)
-          const texts = runs.takeSteers(conversationId)
-          if (texts.length > 0) {
-            session.steered ??= []
-            session.steered.push(...queued)
-          }
-          return texts
-        },
+        // The service's own, as ChatService.createRooAgent passes it.
+        drainSteers: () =>
+          drainOf(service).drainSteers({
+            conversationId,
+            isScheduledTask: options.scheduled,
+          }),
         compact: (stepOptions) => ({ messages: stepOptions.messages }),
       }),
     }),
   }
   Object.assign(session, {
     agent,
-    browserToolLease: { updateBrowserContext: () => {}, revoke: () => {} },
+    browserToolLease: {
+      updateBrowserContext: (context?: BrowserContext) =>
+        activeTabs.push(context?.activeTab?.id),
+      revoke: () => {},
+    },
     mcpServerKey: '',
     workingDir: undefined,
     accessMode: 'full',
@@ -292,8 +295,25 @@ function fixture(options: {
     )
     return response.text()
   }
-  return { service, runs, agent, prompts, systems, conversationId, send }
+  return {
+    service,
+    runs,
+    agent,
+    prompts,
+    systems,
+    conversationId,
+    send,
+    activeTabs,
+  }
 }
+
+const drainOf = (service: ChatService) =>
+  service as unknown as {
+    drainSteers(run: {
+      conversationId: string
+      isScheduledTask?: boolean
+    }): string[]
+  }
 
 function priorTurns(count: number): UIMessage[] {
   return Array.from({ length: count }, (_, index) => [
@@ -406,6 +426,67 @@ describe.skipIf(!isolated)('model-path steering', () => {
     expect(textOf(history[turnIndex + 1])).toBe('use the cheaper one')
     expect(history[turnIndex + 2]?.role).toBe('assistant')
     expect(history.at(-1)?.role).toBe('assistant')
+  })
+
+  it('says which tab a steer came from and goes on from there', async () => {
+    const tab = (id: number, pageId: number) => ({
+      windowId: 1,
+      activeTab: { id, pageId, url: `https://tab-${id}.test/`, title: 'T' },
+    })
+    const f = fixture({
+      script: (call) => (call < 3 ? toolParts() : textParts('all done')),
+      onTool: (call) => {
+        const queue = (text: string, from?: object) =>
+          f.runs.enqueueSteer(f.conversationId, text, undefined, from)
+        if (call === 1) queue('do it on this page', tab(102, 2))
+        // From the phone, which has no tab.
+        if (call === 2) queue('and hurry')
+      },
+    })
+    await f.send('start', { browserContext: tab(101, 1) })
+
+    const steer = promptTexts(f.prompts[1] ?? []).at(-1)
+    expect(steer).toContain('from Tab 102 (Page ID: 2) - "T"')
+    expect(steer).toEndWith('\n\ndo it on this page')
+    expect(promptTexts(f.prompts[2] ?? []).at(-1)).toBe('and hurry')
+    expect(f.activeTabs).toEqual([101, 102])
+    // The chat keeps the user's own words.
+    expect(f.agent.messages.map(textOf)).toContain('do it on this page')
+  })
+
+  it('leaves a scheduled run on its own page', async () => {
+    const f = fixture({
+      scheduled: true,
+      script: (call) => (call === 0 ? toolParts() : textParts('all done')),
+      onTool: () => {
+        f.runs.enqueueSteer(f.conversationId, 'look here', undefined, {
+          activeTab: { id: 102 },
+        })
+      },
+    })
+    await f.send('start', { browserContext: { activeTab: { id: 101 } } })
+    expect(promptTexts(f.prompts[1] ?? []).at(-1)).toContain('from Tab 102')
+    expect(f.activeTabs).toEqual([101])
+  })
+
+  it('goes on from the tab of a steer when the provider fails after it', async () => {
+    const f = fixture({
+      script: (call) =>
+        call === 0
+          ? toolParts()
+          : call === 1
+            ? [{ type: 'error', error: new Error('overloaded_error: 529') }]
+            : textParts('all done'),
+      onTool: () => {
+        f.runs.enqueueSteer(f.conversationId, 'do it here', undefined, {
+          windowId: 1,
+          activeTab: { id: 102 },
+        })
+      },
+    })
+    await f.send('start', { browserContext: { activeTab: { id: 101 } } })
+    expect(f.prompts.length).toBeGreaterThan(2)
+    expect(f.activeTabs).toEqual([101, 102, 102])
   })
 
   it('keeps a message queued at Stop as an undelivered note and tells the next turn', async () => {
