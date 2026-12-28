@@ -185,6 +185,10 @@ describe('private tabs and windows', () => {
     expect(script.pages.getInfoByTarget('private-target')).toBeUndefined()
     expect(() => script.observe(3)).toThrow('Unknown page 3')
     expect(() => script.protocol).toThrow('private window')
+    // Looking at the object itself is no way in and no error.
+    expect(Object.getOwnPropertyDescriptor(script, 'protocol')).toBeUndefined()
+    expect(Object.keys(script)).not.toContain('protocol')
+    expect(String(script)).toBe('[object Object]')
     await expect(script.cdp('Target.getTargets')).rejects.toThrow('private')
     await expect(script.cdp('Browser.getTabs')).rejects.toThrow('private')
     await expect(
@@ -200,6 +204,12 @@ describe('private tabs and windows', () => {
     const script = await withoutHiddenPages({ session, caller: outside })
     expect(script.protocol).toBeDefined()
     await script.cdp('Target.getTargets')
+
+    // Not known is not the same as none.
+    session.pages.list = async () => {
+      throw new Error('not connected')
+    }
+    await expect(script.cdp('Target.getTargets')).rejects.toThrow('private')
   })
 
   it('never locks a chat out of a private tab it was given or opened', async () => {

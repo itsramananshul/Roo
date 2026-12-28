@@ -147,22 +147,26 @@ function limited<T extends object>(
   isLimited: () => boolean,
   get: (property: PropertyKey, value: unknown) => unknown,
 ): T {
-  const check = (property: PropertyKey) => {
-    if (typeof property !== 'string' || allowed.has(property)) return
-    if (property in target && isLimited()) {
-      throw new Error(
-        `browser.${property} is not available while a private window of the user is open. Use browser.pages.list() and the methods that take a page id.`,
-      )
-    }
-  }
+  const isWithheld = (property: PropertyKey) =>
+    typeof property === 'string' &&
+    !allowed.has(property) &&
+    property in target &&
+    // toString and the like, which logging an object reads.
+    !(property in Object.prototype) &&
+    isLimited()
   return new Proxy(target, {
     get(_, property) {
-      check(property)
+      if (isWithheld(property)) {
+        throw new Error(
+          `browser.${String(property)} is not available while a private window of the user is open. Use browser.pages.list() and the methods that take a page id.`,
+        )
+      }
       return get(property, Reflect.get(target, property, target))
     },
     getOwnPropertyDescriptor(_, property) {
-      check(property)
-      return Reflect.getOwnPropertyDescriptor(target, property)
+      return isWithheld(property)
+        ? undefined
+        : Reflect.getOwnPropertyDescriptor(target, property)
     },
   })
 }
@@ -175,10 +179,12 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
   }
   let hasHidden = false
   const look = async () => {
+    if (!session.pages.list) return
     const all = await session.pages
-      .list?.({ includeHidden: true })
+      .list({ includeHidden: true })
       .catch(() => undefined)
-    if (all) hasHidden = all.some((page) => !visibleToCaller(ctx, page))
+    // Unknown counts as hidden, until a listing says otherwise.
+    hasHidden = all?.some((page) => !visibleToCaller(ctx, page)) ?? true
   }
   await look()
 
@@ -192,14 +198,14 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
     }
   }
   const refuseRaw = async (method: unknown, sessionId: unknown) => {
-    await look()
-    if (!hasHidden) return
     const page =
       typeof sessionId === 'string'
         ? session.pages.getInfoBySession?.(sessionId)
         : undefined
     if (page && !shown(page)) throw new Error(`Unknown session ${sessionId}.`)
-    if (BROWSER_WIDE.test(String(method))) {
+    if (!BROWSER_WIDE.test(String(method))) return
+    await look()
+    if (hasHidden) {
       throw new Error(
         `${method} is not available while a private window of the user is open. Use browser.pages.list() and the methods that take a page id.`,
       )
