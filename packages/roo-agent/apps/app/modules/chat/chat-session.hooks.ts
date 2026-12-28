@@ -83,7 +83,6 @@ import {
   restoreServerConversation,
 } from './chat-session-restore'
 import type { ChatAccessMode } from './chat-types'
-import { addReplyNotice } from './content-filter-notice'
 import {
   buildForkHint,
   ForkUnavailableError,
@@ -971,15 +970,9 @@ export const useChatSession = (options?: ChatSessionOptions) => {
       // erase the failed prompt and hide the provider error in the source panel.
       if (!localStreamConversationRef.current) attachmentRef.current?.retry()
     },
-    onFinish: async ({ message, messages, isAbort, isError, finishReason }) => {
-      const nextMessages = addReplyNotice(messages, message, finishReason)
-      if (nextMessages !== messages) {
-        setMessages(nextMessages)
-      }
-      const responseMessage =
-        nextMessages.find((each) => each.id === message.id) ?? message
+    onFinish: async ({ message, isAbort, isError }) => {
       await finishExecutionTask({
-        responseText: getLastMessageText([responseMessage]),
+        responseText: getLastMessageText([message]),
         isAbort,
         isError,
       })

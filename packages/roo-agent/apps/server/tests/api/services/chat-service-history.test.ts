@@ -119,6 +119,8 @@ const { DbConversationStore, resolveForkAnchor } = await import(
   '../../../src/lib/conversations/conversation-store'
 )
 const { closeDb, initializeDb } = await import('../../../src/lib/db')
+const { CONTENT_FILTER_NOTICE, EMPTY_REPLY_NOTICE, LENGTH_LIMIT_NOTICE } =
+  await import('../../../src/api/services/reply-notice')
 
 const AGENT_ID = '4a815af8-7555-4d65-b789-3be98f567a2d'
 const onOtherAgent = {
@@ -128,14 +130,17 @@ const onOtherAgent = {
   },
 }
 
-function reply(text: string): LanguageModelV3StreamPart[] {
+function reply(
+  text: string,
+  finish: 'stop' | 'length' | 'content-filter' = 'stop',
+): LanguageModelV3StreamPart[] {
   return [
     { type: 'text-start', id: 't' },
     { type: 'text-delta', id: 't', delta: text },
     { type: 'text-end', id: 't' },
     {
       type: 'finish',
-      finishReason: { unified: 'stop', raw: 'stop' },
+      finishReason: { unified: finish, raw: finish },
       usage: {
         inputTokens: {
           total: 1,
@@ -168,6 +173,8 @@ function fixture(
 ) {
   const runs = new ConversationRuns()
   const sessions = new SessionStore()
+  /** What went into the result of a scheduled run: chat, text. */
+  const taskNotices: string[][] = []
   const ended: EndedRun[] = []
   const service = new ChatService({
     sessionStore: sessions,
@@ -190,6 +197,7 @@ function fixture(
       }),
     } as never,
     serverPort: 9100,
+    tellScheduledRun: (...notice) => taskNotices.push(notice),
     acpAgentStore: {
       get: async (id: string) =>
         deletedAgents.has(id)
@@ -226,6 +234,20 @@ function fixture(
           execute: async ({ writer }) => {
             writer.write({ type: 'start', messageId: id })
             writer.write({ type: 'start-step' })
+            if (outcome.usesTool) {
+              const call = { toolCallId: 'c1', dynamic: true } as const
+              writer.write({
+                ...call,
+                type: 'tool-input-available',
+                toolName: 'look',
+                input: {},
+              })
+              writer.write({
+                ...call,
+                type: 'tool-output-available',
+                output: 'seen',
+              })
+            }
             if (outcome.text !== undefined) {
               writer.write({ type: 'text-start', id: 't' })
               writer.write({ type: 'text-delta', id: 't', delta: outcome.text })
@@ -243,6 +265,9 @@ function fixture(
             }
             if (outcome.error) {
               writer.write({ type: 'error', errorText: outcome.error })
+            }
+            if (outcome.finish) {
+              writer.write({ type: 'finish', finishReason: outcome.finish })
             }
           },
           onFinish: async ({ messages, isAborted }) => {
@@ -367,7 +392,17 @@ function fixture(
     expect(told).toBe(true)
     await Bun.sleep(20)
   }
-  return { rows, records, runs, sessions, service, native, acp, warn }
+  return {
+    rows,
+    records,
+    runs,
+    sessions,
+    service,
+    native,
+    acp,
+    warn,
+    taskNotices,
+  }
 }
 
 /** A model provider's session, for what its steps do beside the reply. */
@@ -416,6 +451,10 @@ let acpOutcome: {
   starting?: 'until aborted' | 'forever'
   /** The CLI is still winding down and refuses the turn. */
   busy?: boolean
+  /** It calls a tool before it answers. */
+  usesTool?: boolean
+  /** Why the reply ended, as the CLI reports it. */
+  finish?: 'stop' | 'length' | 'content-filter'
 } = {}
 
 /** `role: text` for each saved message. */
@@ -1294,6 +1333,120 @@ describe('what Roo says about a download after the run', () => {
       'user: get it',
       'assistant: got it',
     ])
+  })
+})
+
+describe('a reply that was cut off or is empty', () => {
+  const LENGTH = `\n\n${LENGTH_LIMIT_NOTICE}\n\n`
+  const EMPTY = `\n\n${EMPTY_REPLY_NOTICE}\n\n`
+  const FILTERED = `\n\n${CONTENT_FILTER_NOTICE}\n\n`
+
+  for (const kind of ['native', 'acp'] as const) {
+    const ends = (
+      text: string,
+      finish: 'stop' | 'length' | 'content-filter',
+    ) => {
+      if (kind === 'native') script = () => reply(text, finish)
+      else acpOutcome = { text, finish }
+    }
+
+    for (const [what, text, finish, note] of [
+      ['cut off', 'half a st', 'length', LENGTH],
+      ['empty', '', 'stop', EMPTY],
+      ['filtered', '', 'content-filter', FILTERED],
+    ] as const) {
+      it(`says so in the chat, also after a restart (${what}, ${kind})`, async () => {
+        const f = fixture()
+        const id = crypto.randomUUID()
+        ends(text, finish)
+        const shown = await sendTo(f, kind, id, 'tell me')
+        expect(shown.split(note.trim())).toHaveLength(2)
+        if (text) {
+          expect(shown.indexOf(text)).toBeLessThan(shown.indexOf(note.trim()))
+        }
+        const said = ['user: tell me', `assistant: ${text}${note}`]
+        expect(transcript(f.runs.getSnapshot(id))).toEqual(said)
+        expect(transcript(f.rows.get(id))).toEqual(said)
+
+        // A restarted server goes on with the chat and loses none of it.
+        const later = fixture(f.rows)
+        ends('the rest', 'stop')
+        await sendTo(later, kind, id, 'continue')
+        expect(transcript(f.rows.get(id))).toEqual([
+          ...said,
+          'user: continue',
+          'assistant: the rest',
+        ])
+      })
+    }
+
+    it(`says nothing below an ordinary or a partly filtered reply (${kind})`, async () => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      ends('all of it', 'stop')
+      await sendTo(f, kind, id, 'one')
+      ends('some of it', 'content-filter')
+      await sendTo(f, kind, id, 'two')
+      expect(transcript(f.rows.get(id))).toEqual([
+        'user: one',
+        'assistant: all of it',
+        'user: two',
+        'assistant: some of it',
+      ])
+    })
+  }
+
+  it('says it below the text, not at the last tool call', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    acpOutcome = { usesTool: true, text: 'half a st', finish: 'length' }
+    await (await f.acp(id, 'tell me')).text()
+    const { parts } = f.rows.get(id).messages.at(-1) as UIMessage
+    const kinds = parts.map((part) =>
+      part.type === 'text' ? part.text : 'toolCallId' in part ? 'tool' : '',
+    )
+    expect(kinds.filter(Boolean)).toEqual(['tool', 'half a st', LENGTH])
+  })
+
+  it('does not say it while a goal goes on by itself', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const steps: Script[] = [
+      () => reply('half a st', 'length'),
+      () => {
+        finishGoal(id, 'complete')
+        return reply('all done')
+      },
+    ]
+    script = () => steps.shift()?.() ?? reply('too many')
+    setGoal(id, 'finish the report')
+    expect(await f.native(id, 'go')).not.toContain(LENGTH_LIMIT_NOTICE)
+    expect(JSON.stringify(f.rows.get(id))).not.toContain(LENGTH_LIMIT_NOTICE)
+  })
+
+  it('does not call a reply empty that broke off and then had no more', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    const steps: Script[] = [
+      () => [
+        ...reply('all of it').slice(0, 3),
+        { type: 'error', error: new Error('socket hang up') },
+      ],
+      () => reply(''),
+    ]
+    script = () => steps.shift()?.() ?? reply('too many')
+    const shown = await f.native(id, 'tell me')
+    expect(steps).toEqual([])
+    expect(shown).toContain('all of it')
+    expect(shown).not.toContain(EMPTY_REPLY_NOTICE)
+  })
+
+  it('says it once in the result of a scheduled task', async () => {
+    const f = fixture()
+    const id = crypto.randomUUID()
+    script = () => reply('half a st', 'length')
+    await f.native(id, 'tell me', { isScheduledTask: true })
+    expect(f.taskNotices).toEqual([[id, LENGTH_LIMIT_NOTICE]])
   })
 })
 

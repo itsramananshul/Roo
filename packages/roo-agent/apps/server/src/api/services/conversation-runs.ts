@@ -210,8 +210,9 @@ export interface ActiveConversationRun {
   /**
    * Adds a message from Roo itself to the reply that is streaming, for what
    * the user must see whatever the agent says. False once the run is over.
+   * `atEnd` is for what belongs below the whole reply, not to a tool call.
    */
-  tellUser(markdown: string): boolean
+  tellUser(markdown: string, options?: { atEnd?: boolean }): boolean
 }
 
 export interface ConversationRunActivity {
@@ -522,7 +523,7 @@ export class ConversationRuns {
       associateTabs: (tabIds) => this.associateTabs(record, tabIds),
       markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
       hasOpenToolCall: () => hasOpenToolCall(record.chunks),
-      tellUser: (markdown) => this.tellUser(record, markdown),
+      tellUser: (markdown, options) => this.tellUser(record, markdown, options),
     }
   }
 
@@ -539,12 +540,19 @@ export class ConversationRuns {
     return this.runs.get(conversationId)
   }
 
-  private tellUser(record: ConversationRunRecord, markdown: string): boolean {
+  private tellUser(
+    record: ConversationRunRecord,
+    markdown: string,
+    { atEnd = false }: { atEnd?: boolean } = {},
+  ): boolean {
     if (this.liveRecord(record.conversationId) !== record) return false
     const id = `notice-${crypto.randomUUID()}`
     // The blank lines keep it apart where a reader joins the text parts.
     const text = `\n\n${markdown}\n\n`
-    record.notices.push({ text, afterToolCallId: lastToolCallId(record) })
+    record.notices.push({
+      text,
+      afterToolCallId: atEnd ? undefined : lastToolCallId(record),
+    })
     record.onNotice?.(markdown)
     this.publishChunk(record, { type: 'text-start', id })
     this.publishChunk(record, { type: 'text-delta', id, delta: text })
