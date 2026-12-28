@@ -39,13 +39,16 @@ function row(temperature: number): ProviderRow {
 
 async function sentBody(
   temperature: number,
-  refusal?: { status: number; message: string },
+  refusal?: { status: number; message: string; times?: number },
 ) {
   const bodies: Record<string, unknown>[] = []
   globalThis.fetch = (async (_url, init) => {
     const body = JSON.parse(String(init?.body))
     bodies.push(body)
-    if (refusal && body.temperature !== undefined) {
+    const isRefused = refusal?.times
+      ? bodies.length <= refusal.times
+      : body.temperature !== undefined
+    if (refusal && isRefused) {
       return Response.json(
         { error: { message: refusal.message } },
         { status: refusal.status },
@@ -131,6 +134,19 @@ describe('provider temperature', () => {
       expect(bodies).toHaveLength(1)
       expect(failure).toBeDefined()
     }
+  })
+
+  it('keeps the temperature when an unrelated error only repeats the request', async () => {
+    const { bodies, failure, ask } = await sentBody(0.7, {
+      status: 400,
+      message: 'Context too long in {"temperature":0.7}',
+      times: 2,
+    })
+    expect(String(failure)).toContain('Context too long')
+    expect(bodies.map((body) => body.temperature)).toEqual([0.7, undefined])
+
+    expect(await ask()).toBeUndefined()
+    expect(bodies[2]?.temperature).toBe(0.7)
   })
 
   it('leaves the provider default alone for the unchanged form default', async () => {
