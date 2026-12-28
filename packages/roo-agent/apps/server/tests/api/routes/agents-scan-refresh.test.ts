@@ -1,4 +1,7 @@
 import { describe, expect, it, mock } from 'bun:test'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createAgentRoutes } from '../../../src/api/routes/agents'
 import { createProviderModelRoutes } from '../../../src/api/routes/provider-models'
 import type {
@@ -11,7 +14,10 @@ import type {
   CreateAcpAgentInput,
   UpdateAcpAgentInput,
 } from '../../../src/lib/agents/storage/acp-agent-store'
-import type { RemovedAcpAgentsStore } from '../../../src/lib/agents/storage/removed-acp-agents'
+import {
+  FileRemovedAcpAgentsStore,
+  type RemovedAcpAgentsStore,
+} from '../../../src/lib/agents/storage/removed-acp-agents'
 
 class MemoryStore {
   agents: AcpAgentDefinition[] = []
@@ -49,12 +55,12 @@ class DeletableMemoryStore extends MemoryStore {
 }
 
 class MemoryRemovedAgents implements RemovedAcpAgentsStore {
-  agents: AcpAgentDefinition[] = []
-  async list() {
-    return [...this.agents]
+  saved: string[] = []
+  async kinds() {
+    return [...this.saved]
   }
-  async add(agent: AcpAgentDefinition) {
-    this.agents.push(agent)
+  async add(kinds: readonly string[]) {
+    this.saved.push(...kinds)
   }
 }
 
@@ -166,6 +172,60 @@ describe('POST /agents/scan', () => {
     })
     expect(manual.status).toBe(201)
     expect(store.agents).toHaveLength(1)
+  })
+
+  it('does not add back an agent deleted while the scan runs', async () => {
+    const store = new DeletableMemoryStore()
+    const agent = await store.create({ name: 'Codex', type: 'codex' })
+    const detecting = Promise.withResolvers<DetectedCli[]>()
+    const routes = createAgentRoutes({
+      store,
+      removedAgents: new MemoryRemovedAgents(),
+      detectClis: () => detecting.promise,
+    })
+    const scan = routes.request('/scan', post)
+    await Bun.sleep(5)
+    await routes.request(`/${agent.id}`, { method: 'DELETE' })
+    detecting.resolve([
+      {
+        kind: 'codex',
+        name: 'Codex',
+        path: '/bin/codex',
+        version: '1.0.0',
+        launch: { agentType: 'codex' },
+      },
+    ])
+    expect((await (await scan).json()).added).toEqual([])
+    expect(store.agents).toEqual([])
+  })
+
+  it('remembers a deleted agent across restarts, without its command', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'removed-agents-'))
+    try {
+      const store = new DeletableMemoryStore()
+      const routes = () =>
+        createAgentRoutes({
+          store,
+          removedAgents: new FileRemovedAcpAgentsStore(dir),
+          detectClis: async () => [detected[1] as DetectedCli],
+        })
+      const agent = await store.create({
+        name: 'My Gemini',
+        type: 'custom',
+        customConfig: { command: 'env TOKEN=made-up gemini --acp' },
+      })
+      await routes().request(`/${agent.id}`, { method: 'DELETE' })
+
+      const scan = await (await routes().request('/scan', post)).json()
+      expect(scan.added).toEqual([])
+      const files = await readdir(dir)
+      expect(files).toHaveLength(1)
+      expect(await Bun.file(join(dir, files[0] ?? '')).text()).toBe(
+        '["gemini"]\n',
+      )
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   it('does not add back a deleted custom agent for the same CLI', async () => {
