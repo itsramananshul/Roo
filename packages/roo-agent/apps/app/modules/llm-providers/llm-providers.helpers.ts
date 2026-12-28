@@ -158,8 +158,16 @@ export function planProviderSave(
     current.find((candidate) => candidate.id === provider.id) ??
     current.find((candidate) => candidate.type === provider.type)
 
+  // Signing in again supplies a fresh default row; keep the settings already
+  // saved for this provider, and only fill in what the old row did not have.
+  const kept = existing
+    ? (Object.fromEntries(
+        Object.entries(existing).filter(([, value]) => value !== undefined),
+      ) as Partial<LlmProviderConfig>)
+    : undefined
   const saved: LlmProviderConfig = {
     ...provider,
+    ...kept,
     id: existing?.id ?? provider.id,
     createdAt: existing?.createdAt ?? now,
     updatedAt: now,
