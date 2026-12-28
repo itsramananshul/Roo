@@ -200,6 +200,24 @@ describe('ChatError envelope handling', () => {
     }
   })
 
+  it('shows a country refusal without blaming the key', () => {
+    const html = renderError(
+      envelopeError({
+        code: 'region_blocked' as ChatErrorEnvelope['code'],
+        title: 'Not available in your region',
+        message: 'Country, region, or territory not supported',
+        retryable: false,
+        statusCode: 403,
+      }),
+    )
+
+    expect(html).toContain('Not available in your region')
+    expect(html).toContain('Country, region, or territory not supported')
+    expect(html).not.toContain('Authentication failed')
+    expect(html).not.toContain('Open AI settings')
+    expect(html).not.toContain('Try again')
+  })
+
   it('shows an exhausted quota without offering retry', () => {
     const html = renderError(
       envelopeError({

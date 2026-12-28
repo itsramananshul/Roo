@@ -90,6 +90,35 @@ describe('toChatError', () => {
     expect(error.retryable).toBe(false)
   })
 
+  it('classifies a 403 content moderation refusal as a content filter', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 403,
+        message:
+          'Your chosen model requires moderation and your input was flagged',
+      }),
+      { provider: 'openrouter' },
+    )
+
+    expect(error.code).toBe('content_filter')
+    expect(error.title).toBe('Content was rejected')
+    expect(error.retryable).toBe(false)
+  })
+
+  it('classifies a 403 country refusal on its own, not as an auth failure', () => {
+    const error = toChatError(
+      apiCallError({
+        statusCode: 403,
+        message: 'Country, region, or territory not supported',
+      }),
+      { provider: 'openrouter' },
+    )
+
+    expect(error.code).toBe('region_blocked')
+    expect(error.title).toBe('Not available in your region')
+    expect(error.retryable).toBe(false)
+  })
+
   it('classifies a rejected Google API key carried by a 400 as auth failure', () => {
     const error = toChatError(
       apiCallError({
