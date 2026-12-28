@@ -15,6 +15,7 @@ import {
   countBinaryParts,
   stripBinaryContent,
 } from '../../src/agent/compaction/content'
+import { CHARS_PER_TOKEN } from '../../src/agent/compaction/text-weight'
 import {
   getMessageNormalizationOptions,
   normalizeMessagesForModel,
@@ -681,7 +682,8 @@ describe('createCompactionPrepareStep: context retention', () => {
       const { messages: sent } = await chat({ messages: next, steps: NO_STEPS })
       const tokens = estimateTotalTokens(sent, 30_000) * 1.33
       expect(tokens).toBeLessThanOrEqual(108_000)
-      expect(tokens).toBeGreaterThan(90_000)
+      // Less than fits: dropping old turns leaves headroom.
+      expect(tokens).toBeGreaterThan(80_000)
       expect(sent.at(-1)).toEqual(next.at(-1) as ModelMessage)
     }
   })
@@ -735,9 +737,8 @@ describe('createCompactionPrepareStep: context retention', () => {
     expect(kept[0]).toEqual(messages[0])
     expect(kept.slice(1)).toEqual(messages.slice(-tailLength))
     // Leaves headroom so the next page read does not cut the history again.
-    expect(estimateTotalTokens(kept, overhead)).toBeLessThanOrEqual(
-      Math.floor(threshold * 0.7),
-    )
+    const target = overhead + (threshold - overhead) * 0.7
+    expect(estimateTotalTokens(kept, overhead)).toBeLessThanOrEqual(target)
     // It did not drop more than needed to reach that headroom: one more pair
     // would still sit above the target.
     const oneMore = [messages[0], ...messages.slice(-(tailLength + 1))]
@@ -745,7 +746,7 @@ describe('createCompactionPrepareStep: context retention', () => {
       (sum, message) => sum + estimateTokens([message]),
       overhead,
     )
-    expect(oneMoreCost).toBeGreaterThan(Math.floor(threshold * 0.7))
+    expect(oneMoreCost).toBeGreaterThan(target)
     expect(kept.length).toBeGreaterThan(30)
   })
 
@@ -766,8 +767,9 @@ describe('createCompactionPrepareStep: context retention', () => {
 
     expect(resultTokens + excess).toBeLessThanOrEqual(threshold)
     expect(resultTokens).toBeLessThanOrEqual(
-      Math.min(threshold - excess, Math.floor(threshold * 0.7)),
+      overhead + (threshold - excess - overhead) * 0.7,
     )
+    expect(resultTokens + excess).toBeGreaterThan(threshold * 0.6)
     expect(result.messages[0]).toEqual(messages[0])
     expect(result.messages.at(-1)).toEqual(messages.at(-1))
     expectNoOrphanedToolResults(result.messages)
@@ -785,6 +787,67 @@ describe('createCompactionPrepareStep: context retention', () => {
     const result = await prepareStep({ messages, steps })
 
     expect(result.messages).toEqual(pruneOnly(messages))
+  })
+
+  it('does not cut the history again on the next steps', async () => {
+    let messages: ModelMessage[] = [userMsg('Write the report')]
+    let cuts = 0
+    for (let i = 0; i < 80; i++) {
+      messages = [...messages, assistantMsg(`${i}: ${repeat('y', 18_900)}`)]
+      const sent = (await prepareStep({ messages, steps: NO_STEPS })).messages
+      if (sent.length < messages.length) cuts++
+      messages = sent
+    }
+    expect(cuts).toBeGreaterThan(0)
+    expect(cuts).toBeLessThan(10)
+  })
+
+  it('keeps the page just read whole on a small model when it fits', async () => {
+    // Prompt and tools of a fitted request take most of the window, so a share
+    // of the whole threshold would leave the messages nothing.
+    const fitted = { contextWindow: 8_192, overheadTokens: 5_400 }
+    const messages = [
+      userMsg('Find the price'),
+      ...Array.from({ length: 6 }, (_, i) =>
+        assistantMsg(`${i}: ${repeat('n', 1_500)}`),
+      ),
+      assistantToolCall('snapshot', {}),
+      toolResult('snapshot', repeat('p', 4_500)),
+    ]
+    const { messages: kept } = await createCompactionPrepareStep(fitted)({
+      messages,
+      steps: NO_STEPS,
+    })
+    expect(kept.length).toBeLessThan(messages.length)
+    expect(kept[0]).toEqual(messages[0])
+    expect(kept.slice(-2)).toEqual(messages.slice(-2))
+  })
+
+  it('keeps the latest result and an attached picture that fit without headroom', async () => {
+    const window = 40_000
+    const room = computeBudget(window)
+    const free = (room.threshold - room.overhead) * CHARS_PER_TOKEN
+    const picture: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'What is on it?' },
+        { type: 'image', image: 'aGk=', mediaType: 'image/png' },
+      ],
+    }
+    const result = toolResult('snapshot', repeat('p', Math.floor(free * 0.6)))
+    const messages = [
+      userMsg('Hello'),
+      assistantMsg(repeat('o', free)),
+      picture,
+      assistantToolCall('snapshot', {}),
+      result,
+    ]
+    const { messages: kept } = await createCompactionPrepareStep({
+      contextWindow: window,
+    })({ messages, steps: NO_STEPS })
+    expect(kept).toContainEqual(picture)
+    expect(kept.at(-1)).toEqual(result)
+    expectNoOrphanedToolResults(kept)
   })
 
   it('keeps the call with an oversized last tool result that follows the opening message', async () => {
