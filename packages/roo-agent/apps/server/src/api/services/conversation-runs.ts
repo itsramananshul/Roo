@@ -214,6 +214,16 @@ export interface ActiveConversationRun {
    * `atEnd` is for what belongs below the whole reply, not to a tool call.
    */
   tellUser(markdown: string, options?: { atEnd?: boolean }): boolean
+  /**
+   * Opens a line about what the run is waiting for. It can still grow, and is
+   * not saved: once the run goes on, it says nothing any more.
+   */
+  openStatusLine(text: string): StatusLine | undefined
+}
+
+export interface StatusLine {
+  add(text: string): void
+  end(): void
 }
 
 export interface ConversationRunActivity {
@@ -525,6 +535,7 @@ export class ConversationRuns {
       markWorkingTabs: (tabIds) => this.markWorkingTabs(record, tabIds),
       hasOpenToolCall: () => hasOpenToolCall(record.chunks),
       tellUser: (markdown, options) => this.tellUser(record, markdown, options),
+      openStatusLine: (text) => this.openStatusLine(record, text),
     }
   }
 
@@ -559,6 +570,27 @@ export class ConversationRuns {
     this.publishChunk(record, { type: 'text-delta', id, delta: text })
     this.publishChunk(record, { type: 'text-end', id })
     return true
+  }
+
+  private openStatusLine(
+    record: ConversationRunRecord,
+    text: string,
+  ): StatusLine | undefined {
+    const isLive = () => this.liveRecord(record.conversationId) === record
+    if (!isLive()) return undefined
+    const id = `status-${crypto.randomUUID()}`
+    const add = (delta: string) => {
+      if (isLive()) this.publishChunk(record, { type: 'text-delta', id, delta })
+    }
+    this.publishChunk(record, { type: 'text-start', id })
+    add(`\n\n${text}`)
+    return {
+      add,
+      end: () => {
+        add('.\n\n')
+        if (isLive()) this.publishChunk(record, { type: 'text-end', id })
+      },
+    }
   }
 
   /**

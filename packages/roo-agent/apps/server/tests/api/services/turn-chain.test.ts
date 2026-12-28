@@ -6,16 +6,16 @@
 
 import { describe, expect, it } from 'bun:test'
 import { serializeChatError } from '@roo/shared/schemas/chat-error'
-import type { UIMessageChunk } from 'ai'
+import { readUIMessageStream, type UIMessage, type UIMessageChunk } from 'ai'
+import { passingFailure } from '../../../src/api/services/provider-outage'
 import {
   chainTurnStreams,
   endsWithQuestion,
   followUpRequest,
-  isTransientTurnError,
   refreshBrowserContext,
-  TURN_RETRY_LIMITS,
-  turnRetryDelayMs,
 } from '../../../src/api/services/turn-chain'
+
+const passes = (errorText: string) => passingFailure(errorText) !== undefined
 
 function turn(text: string): ReadableStream<UIMessageChunk> {
   const id = crypto.randomUUID()
@@ -215,7 +215,7 @@ describe('transient turn errors', () => {
           return turn('recovered')
         },
         String,
-        { holdError: isTransientTurnError },
+        { holdError: passes },
       ),
     )
     expect(attempts).toBe(1)
@@ -229,7 +229,7 @@ describe('transient turn errors', () => {
     const limited = envelope('rate_limited', { statusCode: 429 })
     const chunks = await collect(
       chainTurnStreams(failingTurn(limited), () => undefined, String, {
-        holdError: isTransientTurnError,
+        holdError: passes,
       }),
     )
     expect(chunks.map((c) => c.type)).toEqual(['start', 'error', 'finish'])
@@ -246,57 +246,65 @@ describe('transient turn errors', () => {
           return undefined
         },
         String,
-        { holdError: isTransientTurnError },
+        { holdError: passes },
       ),
     )
     expect(outcomes).toEqual([{ produced: false, errored: true }])
     expect(chunks.map((c) => c.type)).toEqual(['start', 'error', 'finish'])
   })
+})
 
-  it('classifies only passing provider and network failures as transient', () => {
-    expect(isTransientTurnError(envelope('rate_limited'))).toBe(true)
-    expect(isTransientTurnError(envelope('provider_unavailable'))).toBe(true)
-    expect(isTransientTurnError(envelope('connection_failed'))).toBe(true)
-    expect(
-      isTransientTurnError(envelope('unknown', { message: 'terminated' })),
-    ).toBe(true)
-    expect(
-      isTransientTurnError(
-        envelope('unknown', {
-          message: 'getaddrinfo ENOTFOUND no-such-host.invalid',
-        }),
-      ),
-    ).toBe(true)
-    expect(isTransientTurnError(envelope('unknown', { statusCode: 408 }))).toBe(
-      true,
+describe('a reply that broke off', () => {
+  /** One turn per list of texts; all but the last break off. */
+  async function shown(...turns: string[][]) {
+    const lost = envelope('connection_failed')
+    const streams = turns.map((deltas, index) => {
+      const id = 'txt-0'
+      return new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.enqueue({ type: 'start', messageId: `m${index}` })
+          controller.enqueue({ type: 'start-step' })
+          controller.enqueue({ type: 'text-start', id })
+          for (const delta of deltas) {
+            controller.enqueue({ type: 'text-delta', id, delta })
+          }
+          if (index < turns.length - 1) {
+            controller.enqueue({ type: 'error', errorText: lost })
+          } else controller.enqueue({ type: 'text-end', id })
+          controller.enqueue({ type: 'finish-step' })
+          controller.enqueue({ type: 'finish', finishReason: 'stop' })
+          controller.close()
+        },
+      })
+    })
+    const [first, ...rest] = streams
+    if (!first) throw new Error('no turn')
+    const stream = chainTurnStreams(first, () => rest.shift(), String, {
+      holdError: passes,
+    })
+    // The way the panel reads it: a text it does not know would throw.
+    let message: UIMessage | undefined
+    for await (const state of readUIMessageStream({
+      stream,
+      terminateOnError: true,
+    })) {
+      message = state
+    }
+    return message?.parts.flatMap((part) =>
+      part.type === 'text' ? [part.text] : [],
     )
+  }
 
-    expect(isTransientTurnError(envelope('auth_failed'))).toBe(false)
-    expect(isTransientTurnError(envelope('provider_config'))).toBe(false)
-    expect(isTransientTurnError(envelope('context_length'))).toBe(false)
-    expect(isTransientTurnError(envelope('content_filter'))).toBe(false)
-    // An invalid request is "unknown" with a 4xx: never retried.
+  it('is not said again when the next one starts over', async () => {
     expect(
-      isTransientTurnError(
-        envelope('unknown', { statusCode: 400, message: 'timed out' }),
-      ),
-    ).toBe(false)
-    expect(isTransientTurnError(envelope('unknown'))).toBe(false)
-    // Plain text is not the native envelope (ACP, a user stop).
-    expect(isTransientTurnError('Conversation stopped')).toBe(false)
-    // A provider asking for a long pause is reported, not waited out.
-    expect(
-      isTransientTurnError(envelope('rate_limited', { retryAfterSeconds: 60 })),
-    ).toBe(false)
+      await shown(['Wor'], ['W', 'or'], ['Wor'], ['Wo', 'rld ', 'ok']),
+    ).toEqual(['World ok'])
+    expect(await shown(['All done.'], ['All done.'])).toEqual(['All done.'])
   })
 
-  it('backs off exponentially within a small bound', () => {
-    expect(turnRetryDelayMs(0)).toBe(1_000)
-    expect(turnRetryDelayMs(1)).toBe(2_000)
-    expect(turnRetryDelayMs(2)).toBe(4_000)
-    expect(turnRetryDelayMs(0, 3)).toBe(3_000)
-    expect(turnRetryDelayMs(0, 30)).toBeUndefined()
-    expect(TURN_RETRY_LIMITS.MAX_RETRIES).toBeLessThanOrEqual(3)
+  it('stays, with what follows, when the next one goes on or differs', async () => {
+    expect(await shown(['One, two'], ['three'])).toEqual(['One, two', 'three'])
+    expect(await shown(['Wor'], ['Wonderful'])).toEqual(['Wor', 'Wonderful'])
   })
 })
 
@@ -336,7 +344,7 @@ describe('interrupted turns (steer now)', () => {
           return outcomes.length === 1 ? turn('switched account') : undefined
         },
         String,
-        { holdError: isTransientTurnError, interrupted: () => interrupted },
+        { holdError: passes, interrupted: () => interrupted },
       ),
     )
 

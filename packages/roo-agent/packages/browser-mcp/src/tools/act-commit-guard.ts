@@ -6,6 +6,7 @@ import {
   type ActionLedgerEntry,
   ActionNotesLostError,
   type ActionPlace,
+  type ShownThing,
 } from './action-ledger'
 import {
   errorResult,
@@ -587,12 +588,15 @@ interface ProbeResult {
  * which one the page names; other numbers there can change for the same order.
  * A "Delete" in a form or dialog also counts what it is about: without fields
  * to see, every "Delete this?" dialog and every small form in a list is alike.
+ * A lone "Delete" or "Reply" above an open mail also notes what is open, so the
+ * same button above the next mail is not a repeat; never one about money.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode,typedValue){
   var target=this;
   var MAX_FIELDS=200,MAX_VALUE=2000,MAX_DEPTH=10;
   var SEND_RE=new RegExp(${JSON.stringify(SEND_SCOPE_PATTERN)},'u'),PRODUCT_RE=new RegExp(${JSON.stringify(PRODUCT_SCOPE_PATTERN)},'u'),DELETE_RE=new RegExp(${JSON.stringify(DELETE_SCOPE_PATTERN)},'u'),REPLY_RE=new RegExp(${JSON.stringify(REPLY_SCOPE_PATTERN)},'u'),CONFIRM_RE=new RegExp(${JSON.stringify(CONFIRM_SCOPE_PATTERN)},'u');
+  var MONEY_RE=/money|pay|order|purchase|transfer|booking/;
   function norm(s){return String(s==null?'':s).replace(/\\s+/g,' ').trim()}
   function key(s){return norm(s).toLowerCase().replace(/\\u2019/g,"'").replace(/[-_\\u2010-\\u2015]+/g,' ').replace(/^[^\\p{L}\\p{N}]+|[^\\p{L}\\p{N}]+$/gu,'')}
   function attr(n,a){return (n&&n.getAttribute&&n.getAttribute(a))||''}
@@ -770,6 +774,59 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     var raw=attr(n,'aria-label')+' '+attr(n,'title')+' '+(n.value||'')+' '+(n.textContent||'');
     return raw.toLowerCase().indexOf(name.split(' ')[0])>=0;
   }
+  function hiddenByStyle(n){
+    try{
+      var cs=getComputedStyle(n);
+      return !!cs&&(cs.display==='none'||cs.visibility==='hidden');
+    }catch(e){return false}
+  }
+  // The numbers in the address that name the open thing ("#inbox/18c5f2a91",
+  // "?_uid=7"). A tab, step or page of the same thing does not count.
+  function idsOf(){
+    var out=[],loc=typeof location!=='undefined'?location:{},i;
+    function add(v){v=fnv('id:'+v,2166136261);if(out.indexOf(v)<0&&out.length<20)out.push(v)}
+    var asked=(loc.search||'').slice(1).split('&');
+    for(i=0;i<asked.length;i++){
+      var at=asked[i].indexOf('='),name=asked[i].slice(0,at);
+      if(at>0&&asked[i].slice(at+1)&&/(^|[-_])(u?id|msg|message|mail|thread)$/i.test(name)&&
+        !/session|token|request|trace|visit|client|user|account|order|cart|checkout/i.test(name))add(asked[i].slice(at+1));
+    }
+    var parts=(loc.hash||'').slice(1).split(/[/?&=;]+/);
+    for(i=0;i<parts.length;i++){
+      var v=parts[i];
+      if(!/d/.test(v)&&!(v.length>=12&&/[a-z]/.test(v)&&/[A-Z]/.test(v)))continue;
+      if(/^[a-z_-]+d{1,2}$/i.test(v)||(i&&/^(p|page|tab|step|view|section|offset|start|t|time)$/i.test(parts[i-1])))continue;
+      add(v);
+    }
+    return out;
+  }
+  // What is open next to a lone button: the words of the headings, and the
+  // texts below them. Menus and messages of the page itself do not count.
+  function openThing(root,withHeads){
+    var heads=[],texts=[],nodes=4000,area=null,mains=root.querySelectorAll('main,[role="main"]');
+    for(var i=0;i<mains.length&&!area;i++)if(visible(mains[i]))area=mains[i];
+    if(!area)area=root.body||root;
+    (function walk(x,inHead){
+      for(var c=x.firstChild;c&&nodes-->0&&texts.length<150;c=c.nextSibling){
+        if(c.nodeType===3){
+          var s=norm(c.nodeValue);
+          if(!s)continue;
+          if(!inHead){var h=fnv(s,2166136261);if(texts.indexOf(h)<0)texts.push(h);continue}
+          var words=key(s).split(' ');
+          for(var w=0;withHeads&&w<words.length&&heads.length<60;w++){
+            var one=words[w]&&fnv('word:'+words[w],2166136261);
+            if(one&&heads.indexOf(one)<0)heads.push(one);
+          }
+        }else if(c.nodeType===1){
+          var t=tag(c),role=attr(c,'role').toLowerCase();
+          if(/^(script|style|template|button|input|textarea|select|nav|aside|footer)$/.test(t)||
+            /^(button|menuitem|navigation|banner|complementary|contentinfo|alert|status|log)$/.test(role)||hiddenByStyle(c))continue;
+          walk(c,inHead||/^h[1-6]$/.test(t)||role==='heading');
+        }
+      }
+    })(area,false);
+    return {ids:idsOf(),heads:heads,texts:texts};
+  }
   function placeOf(control,label){
     var name=key(label),isDelete=DELETE_RE.test(name),isConfirm=CONFIRM_RE.test(name);
     if(!isDelete&&!REPLY_RE.test(name)&&!isConfirm)return null;
@@ -798,9 +855,11 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
       if(around.indexOf(h)<0)around.push(h);
     }
     if(self&&around.indexOf(self)<0)around.push(self);
+    var alone=true;
     for(k=0;self&&k<same.length;k++){
       var other=same[k]===control?null:thing(same[k]);
       if(!other)continue;
+      if(alone&&visible(same[k]))alone=false;
       if(isConfirm&&(looks(other)!==looks(mine)||looks(parent(other))!==looks(parent(mine))))continue;
       h=sig(other);
       if(h&&h!==self&&others.indexOf(h)<0)others.push(h);
@@ -809,7 +868,10 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
       var ticked=ticks(root);
       if(ticked.on.length)return {around:around.concat(ticked.on),self:fnv(ticked.on.join(' '),2166136261),others:ticked.off};
     }
-    return {around:around,self:others.length?self:'',others:others};
+    // A second "Reply" below the same mail is usual; a list of things that each
+    // have a "Delete" is told apart by the list.
+    var shown=!isConfirm&&!MONEY_RE.test(name)&&(alone||!isDelete)?openThing(root,alone):undefined;
+    return {around:around,self:others.length?self:'',others:others,shown:shown};
   }
   // The product a page is about: a hidden field, else the address. Only names
   // that mean a product: a session or order number is new on every try.
@@ -860,7 +922,7 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     // Not for money: there a field that changed must not make an order new.
     var name=key(label);
     if(scope&&DELETE_RE.test(name))basis+='\\ndelete:'+deletes(control,near,path);
-    if(!scope&&SEND_RE.test(name)&&!/money|pay|order|purchase|transfer|booking/.test(name)){
+    if(!scope&&SEND_RE.test(name)&&!MONEY_RE.test(name)){
       var typed=values(row||(control.getRootNode&&control.getRootNode())||control.ownerDocument,true);
       if(norm(typed))basis+='\\ntyped:'+typed;
     }
@@ -999,7 +1061,9 @@ export async function probeCommitTarget(
     const group = `${site}|${normalized}|${probe.fingerprint}`
     const { place } = probe
     return {
-      key: place?.self ? `${group}|${place.self}` : group,
+      key: [group, place?.self, place?.shown && shownKey(place.shown)]
+        .filter(Boolean)
+        .join('|'),
       ...(place && { place: { group, ...place } }),
       label: probe.label.replace(/\s+/g, ' ').trim().slice(0, 120),
       site,
@@ -1007,6 +1071,10 @@ export async function probeCommitTarget(
   } catch {
     return undefined
   }
+}
+
+function shownKey({ ids, heads, texts }: ShownThing): string {
+  return Bun.hash([ids, heads, texts].map(String).join('|')).toString(16)
 }
 
 function lineBreakText(args: ProbeArgs): string | undefined {
@@ -1260,6 +1328,12 @@ export function repeatRefusal(
   const when = formatWhen(entry.startedAt, now)
   const text = [
     `act ${kind} was not run: this looks like a repeat of "${entry.label}" on ${entry.site}, which this task already started at ${when} and ${completed ? 'completed' : 'never confirmed'}.`,
+    // Only buttons that many things share have a place; order and pay do not.
+    ...(entry.place
+      ? [
+          'If this is another thing (the next mail, the next step), call act again with repeat: true.',
+        ]
+      : []),
     ...checkFirst(user),
   ].join(' ')
   return {

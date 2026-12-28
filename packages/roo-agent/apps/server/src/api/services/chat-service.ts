@@ -14,6 +14,7 @@ import {
   type BrowserOutputFileAccess,
   createBrowserOutputFileAccess,
 } from '@roo/browser-mcp/output-file'
+import { AGENT_LIMITS } from '@roo/shared/constants/limits'
 import {
   type ChatAccessMode,
   ChatAccessModeSchema,
@@ -172,6 +173,12 @@ import {
   describeWorkspaceChange,
 } from './chat-service.helpers'
 import {
+  contextOverflow,
+  RESUME_AFTER_SHORTENING_MESSAGE,
+  shorterWindow,
+  stillTooLong,
+} from './context-overflow'
+import {
   historyOwner,
   ownMessages,
   savedBy,
@@ -193,7 +200,15 @@ import {
 } from './conversation-runs'
 import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
+import { withoutHalfReply } from './half-reply'
 import { conversationOwnerId, grantedTabIds } from './mcp/tab-caller'
+import {
+  type OutageClock,
+  type PassingFailure,
+  ProviderOutage,
+  passingAgentFailure,
+  passingFailure,
+} from './provider-outage'
 import { EMPTY_REPLY_NOTICE } from './reply-notice'
 import {
   continueMessage,
@@ -243,14 +258,13 @@ import {
 import {
   chainTurnStreams,
   followUpRequest,
-  isTransientTurnError,
   movedTo,
   RESUME_AFTER_ERROR_MESSAGE,
   refreshBrowserContext,
-  retryAfterSecondsOf,
-  TURN_RETRY_LIMITS,
+  resumeUnfinishedMessage,
+  SILENT_AFTER_STEPS_NOTICE,
   type TurnOutcome,
-  turnRetryDelayMs,
+  UNFINISHED_REPLY_RETRIES,
 } from './turn-chain'
 import { noteLegacyChatMode } from './unified-mode'
 
@@ -303,6 +317,8 @@ export interface ChatServiceDeps {
   tellScheduledRun?: (conversationId: string, markdown: string) => void
   /** How long the run of a late answer stays; see lateReplyStream. */
   lateReplyViewMs?: number
+  /** Replaced in tests, so that waiting for a provider takes no time. */
+  outageClock?: OutageClock
 }
 
 const LATE_REPLY_VIEW_MS = 2_000
@@ -461,6 +477,10 @@ export class ChatService {
   private readonly sentFrom = new Map<string, BrowserContext>()
   /** What the agent reads of messages typed during a run: also their tabs. */
   private readonly toldMessages = new WeakMap<HydratedChatRequest, string>()
+  /** Chats whose model took less than its settings say, and how much. */
+  private readonly contextWindows = new Map<string, ModelWindow>()
+  /** What the latest run of a chat knows about its provider not answering. */
+  private readonly outages = new Map<string, ProviderOutage>()
   /** Goal-loop turns with a queued user message: tell the agent to go on too. */
   private readonly goalContinuations = new WeakSet<HydratedChatRequest>()
   /** What an agent that took over from another one was told, for a restart. */
@@ -1915,6 +1935,7 @@ export class ChatService {
         if (interrupt('Access mode changed')) accessModeChanged = true
       })
     this.accessModeChanges.set(request.conversationId, applyAccessMode)
+    this.outages.delete(request.conversationId)
     const startTurn = async (
       turnRequest: HydratedChatRequest,
     ): Promise<ReadableStream<UIMessageChunk>> => {
@@ -1944,12 +1965,98 @@ export class ChatService {
     // errors (unknown agent, busy session) still answer the HTTP request.
     const first = await startTurn(request)
     let iterations = 0
-    // The request of the turn now streaming, and how many times in a row it
-    // has been retried, for the transient-error retry below.
+    // The request of the turn now streaming, for the retries below.
     let current = request
-    let retries = 0
     // A reply that broke off and went on by itself is not empty.
     let hasBegun = false
+    let stepFailed = false
+    let unfinishedReplies = 0
+    // Set while the chat is being shortened because the model refused it.
+    let shortening: Shortening | undefined
+    const tryAgain = async (outcome: TurnOutcome, resumeMessage: string) => {
+      const retry = await this.retryTurn(
+        current,
+        isAcp,
+        outcome,
+        startTurn,
+        resumeMessage,
+      )
+      current = retry.request
+      return retry.stream
+    }
+    // After an error held back: the turn that goes on, or none if it ends here.
+    const goOnAfterError = async (outcome: TurnOutcome) => {
+      const overflow =
+        outcome.heldError?.type === 'error' &&
+        contextOverflow(outcome.heldError.errorText)
+      if (overflow) {
+        if (abortSignal.aborted) return undefined
+        // Got further since: this is a new cut, not the last one failing.
+        if (outcome.produced) shortening = undefined
+        shortening ??= {
+          times: 0,
+          before: this.contextWindows.get(request.conversationId),
+        }
+        if (this.shortenChat(current, overflow, shortening)) {
+          return tryAgain(outcome, RESUME_AFTER_SHORTENING_MESSAGE)
+        }
+        outcome.heldError = { type: 'error', errorText: stillTooLong(overflow) }
+        return undefined
+      }
+      shortening = undefined
+      const failure =
+        outcome.heldError?.type === 'error' &&
+        (isAcp ? passingAgentFailure : passingFailure)(
+          outcome.heldError.errorText,
+        )
+      if (!failure) return undefined
+      const goesOn = await this.waitForProvider(
+        current,
+        'baseUrl' in current ? current.baseUrl : undefined,
+        // One that broke off in its reply is there.
+        outcome.produced ? { ...failure, isUnreachable: false } : failure,
+        abortSignal,
+      )
+      if (!goesOn) return undefined
+      hasBegun ||= outcome.produced
+      logger.warn('Retrying a turn after a transient provider error', {
+        conversationId: request.conversationId,
+        produced: outcome.produced,
+      })
+      return tryAgain(outcome, RESUME_AFTER_ERROR_MESSAGE)
+    }
+    // The turn that goes on after a reply that was cut off or empty, if any.
+    const goOnUnfinished = (outcome: TurnOutcome) => {
+      const { unfinished } = outcome
+      if (!unfinished || !this.mayGoOnUnfinished(current, isAcp, outcome)) {
+        unfinishedReplies = 0
+        return undefined
+      }
+      if (unfinishedReplies >= UNFINISHED_REPLY_RETRIES) {
+        // The others are told with the notice about such a reply.
+        if (
+          unfinished === 'silent-after-steps' ||
+          (unfinished === 'empty' && hasBegun)
+        ) {
+          this.conversationRuns
+            .activeRun(request.conversationId)
+            ?.tellUser(SILENT_AFTER_STEPS_NOTICE)
+        }
+        return undefined
+      }
+      unfinishedReplies += 1
+      hasBegun ||= outcome.produced
+      logger.warn('Going on after an unfinished reply', {
+        conversationId: request.conversationId,
+        unfinished,
+        attempt: unfinishedReplies,
+      })
+      return tryAgain(
+        // A coding agent keeps the message in its own session.
+        isAcp ? { ...outcome, produced: true } : outcome,
+        resumeUnfinishedMessage(unfinished),
+      )
+    }
     let goalBefore = getGoal(request.conversationId)
     return chainTurnStreams(
       first,
@@ -1968,37 +2075,13 @@ export class ChatService {
           ? this.accessModes.get(request.conversationId)
           : undefined
         accessModeChanged = false
-        if (outcome.heldError) {
-          const delayMs = turnRetryDelayMs(
-            retries,
-            retryAfterSecondsOf(outcome.heldError),
-          )
-          if (
-            abortSignal.aborted ||
-            retries >= TURN_RETRY_LIMITS.MAX_RETRIES ||
-            delayMs === undefined
-          ) {
-            return undefined
-          }
-          retries += 1
-          hasBegun ||= outcome.produced
-          logger.warn('Retrying a turn after a transient provider error', {
-            conversationId: request.conversationId,
-            attempt: retries,
-            delayMs,
-          })
-          return this.retryTurn(
-            current,
-            outcome,
-            delayMs,
-            abortSignal,
-            startTurn,
-          ).then((retry) => {
-            if (retry) current = retry.request
-            return retry?.stream
-          })
+        if (outcome.heldError) return goOnAfterError(ended)
+        shortening = undefined
+        this.outages.get(request.conversationId)?.over()
+        if (!abortSignal.aborted && !changedMode) {
+          const goingOn = goOnUnfinished(outcome)
+          if (goingOn) return goingOn
         }
-        retries = 0
         iterations += 1
         if (hasBegun && outcome.notice === EMPTY_REPLY_NOTICE) {
           outcome.notice = undefined
@@ -2088,58 +2171,136 @@ export class ChatService {
       },
       (error) => (error instanceof Error ? error.message : String(error)),
       {
-        // ACP CLIs retry their own provider calls; only the native turn's
-        // classified errors are retried here.
-        holdError: isAcp ? undefined : isTransientTurnError,
+        // An ACP CLI retries its provider calls and shortens its history by
+        // itself. What it reports here is that its own retries are used up.
+        holdError: isAcp
+          ? (errorText) => passingAgentFailure(errorText) !== undefined
+          : (errorText) =>
+              passingFailure(errorText) !== undefined ||
+              contextOverflow(errorText) !== undefined,
         // A Stop aborts the run too; that ending is forwarded as before.
         interrupted: () => interrupted && !abortSignal.aborted,
         onChunk: (chunk) => {
           boundary.observe(chunk)
+          if (chunk.type === 'error') stepFailed = true
+          else if (chunk.type === 'start-step') stepFailed = false
+          else if (chunk.type === 'finish-step' && !stepFailed) {
+            this.outages.get(request.conversationId)?.over()
+          }
           if (isAnswerChunk(chunk)) this.answering.add(request.conversationId)
         },
       },
     )
   }
 
+  /** Whether nothing else decides how a run goes on after such a reply. */
+  private mayGoOnUnfinished(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+    outcome: TurnOutcome,
+  ): boolean {
+    const { conversationId } = request
+    // It waits for the user, or the user has already typed what comes next.
+    if (outcome.waitingForUser) return false
+    if (this.conversationRuns.listSteers(conversationId).length > 0) {
+      return false
+    }
+    // A coding agent's own command, such as /compact, may end without a word.
+    if (isAcp && request.message.trimStart().startsWith('/')) return false
+    // The goal loop goes on by itself, unless the turn did nothing.
+    const mode = this.accessModes.get(conversationId) ?? request.accessMode
+    return !outcome.produced || mode === 'manual' || !activeGoal(conversationId)
+  }
+
   /**
-   * Re-runs a native turn that failed on a transient provider error, after
-   * `delayMs`. Partial output is never sent twice: a turn that failed before
+   * Gives the chat a smaller window after the model refused it as too long.
+   * False when it is as short as it can get. Then only this message is too
+   * long, so the next one gets the window from before.
+   */
+  private shortenChat(
+    request: HydratedChatRequest,
+    refusal: ChatError,
+    shortening: Shortening,
+  ): boolean {
+    const { conversationId } = request
+    const window =
+      this.contextWindowOf(request) ?? AGENT_LIMITS.DEFAULT_CONTEXT_WINDOW
+    const sentTokens =
+      this.deps.sessionStore.get(conversationId)?.agent.sentTokens
+    const tokens = shorterWindow(refusal, window, sentTokens, shortening.times)
+    logger.warn('The model refused the chat as too long', {
+      conversationId,
+      window,
+      sentTokens,
+      shortenedTo: tokens,
+    })
+    shortening.times += 1
+    const next =
+      tokens === undefined
+        ? shortening.before
+        : { model: modelOf(request), tokens }
+    if (next) this.contextWindows.set(conversationId, next)
+    else this.contextWindows.delete(conversationId)
+    return tokens !== undefined
+  }
+
+  /** The window a chat is shortened to: the set one, or what the model took. */
+  private contextWindowOf(request: HydratedChatRequest): number | undefined {
+    const configured =
+      'contextWindowSize' in request ? request.contextWindowSize : undefined
+    const learned = this.contextWindows.get(request.conversationId)
+    if (learned?.model !== modelOf(request)) return configured
+    return Math.min(learned.tokens, configured ?? learned.tokens)
+  }
+
+  /** Waits out a busy provider; see provider-outage.ts. False to give up. */
+  private waitForProvider(
+    run: { conversationId: string; isScheduledTask?: boolean },
+    baseUrl: string | undefined,
+    failure: PassingFailure,
+    signal: AbortSignal,
+  ): Promise<boolean> {
+    const { conversationId, isScheduledTask } = run
+    let outage = this.outages.get(conversationId)
+    if (!outage) {
+      // The result of a scheduled run is all the text it streams.
+      const openLine = (text: string) =>
+        isScheduledTask
+          ? undefined
+          : this.conversationRuns
+              .activeRun(conversationId)
+              ?.openStatusLine(text)
+      outage = new ProviderOutage(openLine, this.deps.outageClock)
+      this.outages.set(conversationId, outage)
+    }
+    return outage.wait(failure, isOnThisComputer(baseUrl), signal)
+  }
+
+  /**
+   * Re-runs a turn that failed on a transient provider error. Partial output is never sent twice: a turn that failed before
    * producing anything is run again as-is (its unanswered user message is
    * taken off the history first, since the turn appends it again), and a turn
    * cut off mid-reply keeps what it produced and continues from there.
    */
   private async retryTurn(
     failed: HydratedChatRequest,
+    isAcp: boolean,
     outcome: TurnOutcome,
-    delayMs: number,
-    abortSignal: AbortSignal,
     startTurn: (
       request: HydratedChatRequest,
     ) => Promise<ReadableStream<UIMessageChunk>>,
-  ): Promise<
-    | { request: HydratedChatRequest; stream: ReadableStream<UIMessageChunk> }
-    | undefined
-  > {
-    const waited = await new Promise<boolean>((resolve) => {
-      if (abortSignal.aborted) return resolve(false)
-      const timer = setTimeout(() => {
-        abortSignal.removeEventListener('abort', onAbort)
-        resolve(true)
-      }, delayMs)
-      const onAbort = () => {
-        clearTimeout(timer)
-        resolve(false)
-      }
-      abortSignal.addEventListener('abort', onAbort, { once: true })
-    })
-    if (!waited) return undefined
+    resumeMessage: string,
+  ): Promise<{
+    request: HydratedChatRequest
+    stream: ReadableStream<UIMessageChunk>
+  }> {
     // Re-running the same request object keeps its internal-note metadata
     // (the first turn of a resumed run stays marked as the resume note).
     let request = failed
-    if (outcome.produced || !this.dropUnansweredUserMessage(failed)) {
+    if (outcome.produced || !this.dropUnansweredUserMessage(failed, isAcp)) {
       request = followUpRequest(
         failed,
-        RESUME_AFTER_ERROR_MESSAGE,
+        resumeMessage,
         await this.followUpContext(failed),
       )
       if (this.goalContinuations.has(failed)) {
@@ -2149,7 +2310,7 @@ export class ChatService {
         metadata: TURN_CONTINUED_METADATA,
         userText: this.userTextOf(failed),
       })
-      this.goOnFromLastTurn(request, false)
+      this.goOnFromLastTurn(request, isAcp)
     }
     const stream = await startTurn(request)
     return { request, stream }
@@ -2157,15 +2318,17 @@ export class ChatService {
 
   /**
    * Takes the user message a failed, output-free turn left at the end of the
-   * native session's history, so re-running that turn does not add it twice.
+   * agent's history, so re-running that turn does not add it twice.
    * Thoughts the turn had before it failed go too: they are no answer yet.
    * What Roo itself said meanwhile is kept for the reply of the next attempt.
    * False when the history does not end on exactly that message.
    */
-  private dropUnansweredUserMessage(request: HydratedChatRequest): boolean {
-    const session = this.deps.sessionStore.get(request.conversationId)
-    const messages = session?.agent.messages
-    if (!session || !messages) return false
+  private dropUnansweredUserMessage(
+    request: HydratedChatRequest,
+    isAcp: boolean,
+  ): boolean {
+    const messages = this.liveHistory(request, isAcp)
+    if (!messages) return false
     const index = messages.findLastIndex(
       (message) => message.role !== 'assistant' || isAnswer(message),
     )
@@ -2176,7 +2339,10 @@ export class ChatService {
       request.conversationId,
       messages.slice(index + 1).flatMap(noticesIn),
     )
-    session.agent.messages = messages.slice(0, index)
+    const session = this.deps.sessionStore.get(request.conversationId)
+    // The turns of an ACP agent hold its array.
+    if (isAcp) messages.splice(index)
+    else if (session) session.agent.messages = messages.slice(0, index)
     return true
   }
 
@@ -3070,7 +3236,7 @@ export class ChatService {
       accountId: llmConfig.accountId,
       reasoningEffort: request.reasoningEffort,
       reasoningSummary: request.reasoningSummary,
-      contextWindowSize: request.contextWindowSize,
+      contextWindowSize: this.contextWindowOf(request),
       userSystemPrompt: request.userSystemPrompt,
       workingDir: request.userWorkingDir,
       supportsImages: request.supportsImages,
@@ -3445,6 +3611,11 @@ export class ChatService {
 
     // What the turn works on must outlive compaction, also when it only goes on.
     session.agent.turnMessages = countTurnMessages(promptUiMessages)
+    session.agent.rooNotes = new Set(
+      promptUiMessages
+        .filter(isServerNote)
+        .map((message) => typedText(message).trim()),
+    )
 
     // Publish canonical display history before model work can call loopback MCP
     // or a second panel hydrates this server-owned run.
@@ -3576,6 +3747,10 @@ export class ChatService {
             request.conversationId,
             wrappedUserMessageId,
             session.agent.messages,
+          )
+          session.agent.messages = withoutHalfReply(
+            session.agent.messages,
+            wrappedUserMessageId,
           )
           const known = new Set(messagesBeforeTurn)
           session.ownReplies ??= new WeakSet()
@@ -3734,6 +3909,8 @@ export class ChatService {
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
     this.sentFrom.delete(conversationId)
+    this.contextWindows.delete(conversationId)
+    this.outages.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
     this.sharedHistory.delete(conversationId)
@@ -4054,6 +4231,8 @@ export class ChatService {
           ),
         )
         this.markLateReply(request.conversationId, messageId, history)
+        const whole = withoutHalfReply(history, messageId)
+        history.splice(0, history.length, ...whole)
         // A stop can settle the run before this callback lands; keep the
         // instructions it never delivered after the partial reply.
         const pending = new Set(
@@ -5509,7 +5688,13 @@ export class ChatService {
       outputFileAccess,
     }
     newSession.agent.messages = previousMessages
-    if (isDeepStrictEqual(session.modelConfig, newSession.modelConfig)) {
+    const { contextWindowSize } = newSession.modelConfig ?? {}
+    if (
+      isDeepStrictEqual(
+        session.modelConfig && { ...session.modelConfig, contextWindowSize },
+        newSession.modelConfig,
+      )
+    ) {
       newSession.ownReplies = session.ownReplies
     }
     // Kept after a Stop too: it may be the only copy of an incognito chat.
@@ -5555,6 +5740,20 @@ export class ChatService {
         // landing it drains nothing: the queue is the next turn's message,
         // and folding it into the interrupted turn would leave it unanswered.
         drainSteers: () => this.drainSteers(agentConfig),
+        retryRequest: async (error, signal) => {
+          const failure = passingFailure(
+            streamErrorText(error, { provider: agentConfig.provider }),
+          )
+          return (
+            failure !== undefined &&
+            this.waitForProvider(
+              agentConfig,
+              agentConfig.baseUrl,
+              failure,
+              signal,
+            )
+          )
+        },
       })
       return { agent, browserToolLease }
     } catch (error) {
@@ -5599,6 +5798,34 @@ export class ChatService {
         : null
     return [klavisState, ...managed, ...custom].filter(Boolean).join(',')
   }
+}
+
+function isOnThisComputer(baseUrl: string | undefined): boolean {
+  if (!baseUrl || !URL.canParse(baseUrl)) return false
+  return /^(localhost|127\..*|\[::1\]|0\.0\.0\.0)$/.test(
+    new URL(baseUrl).hostname,
+  )
+}
+
+/** The context window a model turned out to have. */
+interface ModelWindow {
+  model: string
+  tokens: number
+}
+
+/** A chat being shortened because its model refused it. */
+interface Shortening {
+  times: number
+  /** The window in use before the first refusal. */
+  before?: ModelWindow
+}
+
+function modelOf(request: HydratedChatRequest): string {
+  const { target } = request
+  return JSON.stringify([
+    'providerId' in target ? target.providerId : target.agentId,
+    'model' in request ? request.model : undefined,
+  ])
 }
 
 const RUN_RESUMED_METADATA: RunResumedMetadata = { runResumed: true }

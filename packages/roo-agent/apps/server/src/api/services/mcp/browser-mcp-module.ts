@@ -421,6 +421,7 @@ export class BrowserMcpModule {
             }
             return undefined
           },
+          run: () => lease && this.runFor(lease),
         },
       )
     }

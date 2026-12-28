@@ -45,6 +45,17 @@ export interface ActionPlace {
   self: string
   /** The other things of that list. */
   others: string[]
+  /** What was open next to a lone "Delete" or "Reply". */
+  shown?: ShownThing
+}
+
+export interface ShownThing {
+  /** The numbers in the address that name it. */
+  ids: string[]
+  /** The words of its headings. */
+  heads: string[]
+  /** Its other texts. */
+  texts: string[]
 }
 
 export interface ActionLedgerEntry {
@@ -245,13 +256,23 @@ export class MemoryActionLedger implements ActionLedger {
     callerId: string,
     place: ActionPlace,
   ): ActionLedgerEntry | undefined {
-    for (const note of this.notes.values()) {
-      if (note.callerId !== callerId || this.expired(note)) continue
-      // A note without a place has the group itself as its key.
-      if ((note.place?.group ?? note.key) !== place.group) continue
-      if (!note.place || !areTwoThings(place, note.place)) return note
-    }
-    return undefined
+    const group = [...this.notes.values()].filter(
+      (note) =>
+        note.callerId === callerId &&
+        !this.expired(note) &&
+        // A note without a place has the group itself as its key.
+        (note.place?.group ?? note.key) === place.group,
+    )
+    // While the last try is unconfirmed the page may still move on by itself.
+    const confirmed = group.at(-1)?.status === 'done'
+    return group.find(
+      (note) =>
+        !note.place ||
+        !(
+          areTwoThings(place, note.place) ||
+          (confirmed && showOther(place.shown, note.place.shown))
+        ),
+    )
   }
 
   private expired(entry: ActionLedgerEntry): boolean {
@@ -283,6 +304,21 @@ function areTwoThings(a: ActionPlace, b: ActionPlace): boolean {
     a.around.some((block) => b.others.includes(block)) ||
     b.around.some((block) => a.others.includes(block))
   )
+}
+
+/**
+ * Whether two different things were open: the address names another number, or
+ * (it stays the same on some sites) the heading is another one. In both cases
+ * the text must have changed as well, not only gained a message.
+ */
+function showOther(a?: ShownThing, b?: ShownThing): boolean {
+  if (!a || !b || !eachHasOwn(a.texts, b.texts)) return false
+  if (a.ids.length > 0 && b.ids.length > 0) return eachHasOwn(a.ids, b.ids)
+  return a.ids.length === b.ids.length && eachHasOwn(a.heads, b.heads)
+}
+
+function eachHasOwn(a: string[], b: string[]): boolean {
+  return a.some((x) => !b.includes(x)) && b.some((x) => !a.includes(x))
 }
 
 function noteId(callerId: string, key: string): string {
@@ -321,6 +357,16 @@ function isActionPlace(value: unknown): value is ActionPlace {
     typeof place.group === 'string' &&
     typeof place.self === 'string' &&
     areTexts(place.around) &&
-    areTexts(place.others)
+    areTexts(place.others) &&
+    (place.shown === undefined || isShownThing(place.shown, areTexts))
   )
+}
+
+function isShownThing(
+  value: unknown,
+  areTexts: (list: unknown) => boolean,
+): boolean {
+  if (typeof value !== 'object' || value === null) return false
+  const shown = value as Record<string, unknown>
+  return areTexts(shown.ids) && areTexts(shown.heads) && areTexts(shown.texts)
 }

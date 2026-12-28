@@ -35,6 +35,9 @@ export interface ChatErrorContext {
 // Bounded, but large, so a pathological body still cannot flood the wire or card.
 const DETAILS_MAX_LENGTH = 20000
 
+/** The card for a chat the model has no room for. */
+export const CONTEXT_LENGTH_TITLE = 'Conversation too long'
+
 const CONNECTION_DOCS_URL =
   'https://github.com/itsramananshul/Roo/blob/main/docs/troubleshooting.mdx'
 
@@ -150,9 +153,8 @@ function errorText(error: unknown): string {
 function retryAfterSeconds(
   error: APICallError | StreamProviderError,
 ): number | undefined {
-  if (!APICallError.isInstance(error)) return undefined
-  const headers = error.responseHeaders
-  if (!headers) return undefined
+  const headers = APICallError.isInstance(error) ? error.responseHeaders : {}
+  if (!headers) return waitNamedIn(errorMatchText(error))
   // Same precedence as the AI SDK: milliseconds, then seconds or an HTTP date.
   let milliseconds: number | undefined
   const retryAfterMs = headers['retry-after-ms']
@@ -175,9 +177,24 @@ function retryAfterSeconds(
     !Number.isFinite(milliseconds) ||
     milliseconds <= 0
   ) {
-    return undefined
+    return waitNamedIn(errorMatchText(error))
   }
   return Math.ceil(milliseconds / 1000)
+}
+
+/** Google's retryDelay, and "try again in 6m0s" as OpenAI and others say it. */
+const NAMED_WAIT =
+  /(?:"retryDelay"\s*:\s*"|(?:try again|retry) (?:in|after) )(?:(\d+)\s*h(?:ours?)?\s*)?(?:(\d+)\s*m(?:in(?:ute)?s?)?\b\s*|(\d+)m(?=\d))?(?:(\d+(?:\.\d+)?)\s*(ms|s(?:ec(?:ond)?s?)?)\b)?/i
+
+/** How many seconds a provider asks to wait in the words of its error. */
+export function waitNamedIn(text: string): number | undefined {
+  const [, hours, minutes, minutesBefore, amount, unit] =
+    NAMED_WAIT.exec(text) ?? []
+  const seconds =
+    Number(hours ?? 0) * 3600 +
+    Number(minutes ?? minutesBefore ?? 0) * 60 +
+    Number(amount ?? 0) / (unit?.toLowerCase() === 'ms' ? 1000 : 1)
+  return seconds > 0 ? Math.ceil(seconds) : undefined
 }
 
 function connectionFailed(
@@ -254,6 +271,10 @@ function fromApiCallError(
       }
     }
     case 429:
+      // One request larger than the whole limit per minute: no wait helps.
+      if (REQUEST_OVER_LIMIT.test(errorMatchText(error))) {
+        return tooLong(errorMatchText(error), ctx, base)
+      }
       if (isOutOfQuota(errorMatchText(error))) {
         return {
           ...base,
@@ -281,7 +302,7 @@ function fromApiCallError(
       return {
         ...base,
         code: 'context_length',
-        title: 'Conversation too long',
+        title: CONTEXT_LENGTH_TITLE,
         message: safeMessage(
           error.message,
           'This conversation exceeded the model context window. Start a new chat or pick a model with a larger window.',
@@ -303,6 +324,10 @@ function fromApiCallError(
   }
 
   if (error.statusCode !== undefined && error.statusCode >= 500) {
+    // Local model servers answer a chat that is too long with a plain 500.
+    if (TOO_LONG_TEXT.test(errorMatchText(error))) {
+      return tooLong(errorMatchText(error), ctx, base)
+    }
     return {
       ...base,
       code: 'provider_unavailable',
@@ -312,6 +337,7 @@ function fromApiCallError(
         'The model provider returned a server error. This is usually temporary.',
       ),
       retryable: true,
+      retryAfterSeconds: retryAfterSeconds(error),
     }
   }
 
@@ -418,6 +444,46 @@ function errorMatchText(error: APICallError | StreamProviderError): string {
 const CONNECTION_FAILED_TEXT =
   /failed to fetch|fetch failed|cannot connect to api|unable to connect|is the computer able to access the url|econnrefused|econnreset|enotfound|eai_again|getaddrinfo|etimedout|epipe|socket hang up|socket connection was closed|other side closed|network error|ehostunreach|enetunreach/i
 
+const REQUEST_OVER_LIMIT = /request too large for/i
+
+/** How providers say that the chat is longer than the model can read. */
+const TOO_LONG_TEXT = new RegExp(
+  [
+    'context length',
+    'context_length_exceeded',
+    'maximum context',
+    'prompt is too long',
+    // Bedrock also says "Too many tokens, please wait" for a rate limit.
+    'too many tokens(?!,? (?:please wait|per ))',
+    '(?:exceed|overflow)[^.\\n]{0,60}context (?:window|limit|size)',
+    'context (?:window|limit|size)[^.\\n]{0,40}(?:exceed|overflow)',
+    'exceeds the maximum number of tokens',
+    'maximum prompt length',
+    'input is too long',
+    'prompt token count[^.\\n]{0,40}exceeds',
+    'reduce the length of the (?:messages|prompt|input)',
+    REQUEST_OVER_LIMIT.source,
+  ].join('|'),
+  'i',
+)
+
+function tooLong(
+  text: string,
+  ctx: ChatErrorContext,
+  { statusCode, details }: Partial<ChatError> = {},
+): ChatError {
+  return {
+    code: 'context_length',
+    title: CONTEXT_LENGTH_TITLE,
+    message:
+      'This conversation exceeded the model context window. Start a new chat or pick a model with a larger window.',
+    retryable: false,
+    provider: ctx.provider,
+    ...(statusCode !== undefined && { statusCode }),
+    details: details ?? toDetails(text),
+  }
+}
+
 /** Last-resort rungs for errors that carry no structured evidence at all. */
 function fromMessage(
   message: string,
@@ -430,23 +496,7 @@ function fromMessage(
     return connectionFailed(ctx, toDetails(message))
   }
 
-  if (
-    lower.includes('context length') ||
-    lower.includes('context_length_exceeded') ||
-    lower.includes('too many tokens') ||
-    lower.includes('maximum context') ||
-    lower.includes('prompt is too long')
-  ) {
-    return {
-      code: 'context_length',
-      title: 'Conversation too long',
-      message:
-        'This conversation exceeded the model context window. Start a new chat or pick a model with a larger window.',
-      retryable: false,
-      provider: ctx.provider,
-      details: toDetails(message),
-    }
-  }
+  if (TOO_LONG_TEXT.test(message)) return tooLong(message, ctx)
 
   if (
     lower.includes('content filter') ||

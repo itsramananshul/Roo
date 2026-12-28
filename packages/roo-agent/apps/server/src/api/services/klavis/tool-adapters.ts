@@ -10,6 +10,7 @@ import { fromJsonSchema, type McpServer } from '@modelcontextprotocol/server'
 import { jsonSchema, type ToolSet } from 'ai'
 import { z } from 'zod'
 import { logger } from '../../../lib/logger'
+import type { SlowAppCalls } from '../../../lib/slow-app-calls'
 import { findConnector, getConnectorCatalogDescription } from './catalog'
 import { selectedServerNames } from './connector-state'
 import type {
@@ -26,6 +27,7 @@ export interface KlavisToolAdapterDeps {
   catalog: readonly ConnectorCatalogItem[]
   proxyStatus: KlavisProxyStatus
   session: KlavisSessionHandle | null
+  slowCalls: SlowAppCalls
   scope?: ConnectorToolScope
   createConnectionIntent: (
     serverName: string,
@@ -39,6 +41,8 @@ export interface KlavisToolAdapterDeps {
 export interface KlavisMcpRegistrationOptions {
   /** Returns a user-facing rejection when the current MCP caller lacks authority. */
   authorizeCall?: () => string | undefined
+  /** The run the current MCP caller works for, if it is a chat. */
+  run?: () => { conversationId: string; signal: AbortSignal } | undefined
 }
 
 type ConnectorToolPayload =
@@ -371,11 +375,15 @@ export function registerKlavisTools(
           args: summarizeKlavisArgs(args),
         })
         try {
-          const result = await session.callTool(
-            strataTool.name,
+          const run = options.run?.()
+          const result = await deps.slowCalls.run({
+            caller: run?.conversationId,
+            tool: strataTool.name,
             args,
-            ctx.mcpReq.signal,
-          )
+            start: (signal) => session.callTool(strataTool.name, args, signal),
+            signal: ctx.mcpReq.signal,
+            stop: run?.signal,
+          })
           const durationMs = Math.round(performance.now() - startTime)
 
           logger.debug('MCP Klavis tool completed', {
