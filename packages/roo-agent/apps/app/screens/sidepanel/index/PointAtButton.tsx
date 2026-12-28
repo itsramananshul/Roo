@@ -1,5 +1,5 @@
 import { Crosshair, Loader2 } from 'lucide-react'
-import { type FC, useRef } from 'react'
+import { type FC, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 import {
@@ -33,6 +33,19 @@ export const PointAtButton: FC<{
   // The pick can take a while; add the note to what is typed by then.
   const inputRef = useRef(input)
   inputRef.current = input
+
+  // Escape in the panel cancels too, since the keyboard often stays here
+  // right after pressing the button.
+  useEffect(() => {
+    if (!pointing) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      void cancel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pointing, cancel])
 
   const start = async () => {
     const tab = await currentWebTab()
