@@ -28,6 +28,7 @@ import { getPageMonitor } from './page-monitor'
 import {
   amountColumnsLeftAsText,
   buildXlsx,
+  csvEncodingNote,
   encodeCsv,
   leftAsTextNote,
   previewTable,
@@ -196,7 +197,7 @@ export const extract = defineTool({
       )
     }
 
-    const paths = await writeExtractOutput(
+    const { paths, note } = await writeExtractOutput(
       result.datasets,
       args.mode,
       args.format,
@@ -228,10 +229,10 @@ export const extract = defineTool({
         )
       }
     }
-    if (args.format === 'xlsx') pageText.push(...textColumnNotes(result))
+    pageText.push(...textColumnNotes(result, args.format))
     const lines = [
       wrapUntrusted(pageText.join('\n\n'), origin),
-      `Saved ${args.format.toUpperCase()} to: ${paths.join(', ')}`,
+      `Saved ${args.format.toUpperCase()} to: ${paths.join(', ')}${note ? `\n${note}` : ''}`,
     ]
     if (result.truncated) {
       lines.push(
@@ -503,7 +504,11 @@ export async function grewAfterScroll(
 }
 
 /** One sentence per table with amounts that the workbook holds as text. */
-function textColumnNotes({ datasets }: ExtractPageResult): string[] {
+function textColumnNotes(
+  { datasets }: ExtractPageResult,
+  format: string,
+): string[] {
+  if (format !== 'xlsx') return []
   return datasets.flatMap(({ name, header, rows }) => {
     const columns = amountColumnsLeftAsText(header, rows)
     if (columns.length === 0) return []
@@ -536,7 +541,7 @@ async function writeExtractOutput(
   mode: 'tables' | 'records' | 'auto',
   format: 'json' | 'csv' | 'xlsx',
   filename: string | undefined,
-): Promise<string[]> {
+): Promise<{ paths: string[]; note?: string }> {
   const encoder = new TextEncoder()
   const write = async (
     content: string | Uint8Array,
@@ -562,12 +567,8 @@ async function writeExtractOutput(
   }
 
   if (format === 'json') {
-    return [
-      await write(
-        `${JSON.stringify(datasetsToJson(datasets, mode), null, 2)}\n`,
-        'json',
-      ),
-    ]
+    const json = JSON.stringify(datasetsToJson(datasets, mode), null, 2)
+    return { paths: [await write(`${json}\n`, 'json')] }
   }
   if (format === 'xlsx') {
     const workbook = await buildXlsx(
@@ -578,22 +579,20 @@ async function writeExtractOutput(
         parseNumbers: true,
       })),
     )
-    return [await write(workbook, 'xlsx')]
+    return { paths: [await write(workbook, 'xlsx')] }
   }
   // CSV holds one table per file. Page text is untrusted, so formula-like
   // cells are neutralized before a spreadsheet app can evaluate them.
   const paths: string[] = []
-  for (const [index, dataset] of datasets.entries()) {
-    const csv = toCsv(dataset.header, dataset.rows, {
-      neutralizeFormulas: true,
-    })
+  const files = datasets.map((dataset) =>
+    encodeCsv(
+      toCsv(dataset.header, dataset.rows, { neutralizeFormulas: true }),
+    ),
+  )
+  for (const [index, file] of files.entries()) {
     paths.push(
-      await write(
-        encodeCsv(csv),
-        'csv',
-        datasets.length > 1 ? `-${index + 1}` : '',
-      ),
+      await write(file, 'csv', datasets.length > 1 ? `-${index + 1}` : ''),
     )
   }
-  return paths
+  return { paths, note: csvEncodingNote(files) }
 }
