@@ -33,6 +33,8 @@ export interface TabCaller {
   readonly label: string
   /** Chrome tab ids the user handed to this caller for the current turn. */
   readonly grantedTabIds?: readonly number[]
+  /** When the user handed them over. */
+  readonly grantedAt?: number
   /**
    * Full access: the user's own tabs need no hand-over. Tabs another agent is
    * still working in stay off limits.
@@ -216,7 +218,8 @@ export class TabOwnership {
    * True while `claim` keeps `caller` out of the tab. The user sending the tab
    * along beats a claim the owner's current run has not used itself: that run
    * only had the tab in an earlier turn, and is at work somewhere else. A call
-   * that does use the tab notes so when it begins.
+   * that does use the tab notes so when it begins. An outside client has no
+   * runs, so there the later of its last use and the hand-over wins.
    */
   private blocks(
     claim: TabClaim,
@@ -227,11 +230,10 @@ export class TabOwnership {
     if (!this.isLive(claim)) return false
     if (!this.grantedByUser(tabId, caller)) return true
     const run = this.liveness?.(claim.ownerId)
-    return (
-      typeof run !== 'object' ||
-      claim.lastUsedAt >= run.startedAt ||
-      run.isAsking()
-    )
+    if (typeof run === 'object') {
+      return claim.lastUsedAt >= run.startedAt || run.isAsking()
+    }
+    return run !== undefined || claim.lastUsedAt >= (caller?.grantedAt ?? 0)
   }
 
   /** Whether the user handed `tabId` to this caller (the context tab counts). */

@@ -182,6 +182,35 @@ describe('TabOwnership', () => {
     expect(decision.ok).toBe(false)
   })
 
+  it('lets the later hand-over win over a client outside Roo', () => {
+    let now = 100
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe((id) =>
+      id === bob.id
+        ? { startedAt: 50, isBusy: () => false, isAsking: () => false }
+        : undefined,
+    )
+    const client = { id: 'mcp:s1', label: 'MCP client' }
+    ownership.claim(3, client)
+    const before = { ...bob, grantedTabIds: [3], grantedAt: 90 }
+    // The client used the tab after the user had sent it along.
+    expect(ownership.checkDrive(3, before)).toMatchObject({
+      ok: false,
+      reason: 'other-agent',
+    })
+    // Without a hand-over the time says nothing.
+    expect(ownership.checkDrive(3, { ...bob, grantedAt: 200 }).ok).toBe(false)
+
+    now = 210
+    const after = { ...before, grantedAt: 200 }
+    expect(ownership.view(3, after).kind).toBe('user')
+    expect(ownership.checkDrive(3, after)).toEqual({ ok: true, claimed: true })
+    expect(ownership.checkDrive(3, client)).toMatchObject({
+      ok: false,
+      reason: 'other-agent',
+    })
+  })
+
   it('frees a finished run tab for a new hand-over but not for free', () => {
     const ownership = new TabOwnership()
     ownership.setLivenessProbe((owner) => owner !== alice.id)

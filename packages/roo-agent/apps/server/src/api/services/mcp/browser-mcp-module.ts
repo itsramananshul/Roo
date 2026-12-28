@@ -148,6 +148,8 @@ const STRICTEST_FIRST: readonly ChatAccessMode[] = ['manual', 'auto', 'full']
 
 interface LeaseRecord extends BrowserToolLeaseInput {
   token: string
+  /** When the user sent the current browser context along. */
+  contextAt: number
   /** Cancels the agent's last turn; unset while no turn was announced. */
   turnSignal?: AbortSignal
 }
@@ -255,13 +257,18 @@ export class BrowserMcpModule {
   }
 
   createLease(input: BrowserToolLeaseInput): BrowserToolLease {
-    const record: LeaseRecord = { ...input, token: crypto.randomUUID() }
+    const record: LeaseRecord = {
+      ...input,
+      token: crypto.randomUUID(),
+      contextAt: Date.now(),
+    }
     this.leases.set(record.token, record)
     return {
       token: record.token,
       updateBrowserContext: (browserContext) => {
         if (this.leases.get(record.token) !== record) return
         record.browserContext = browserContext
+        record.contextAt = Date.now()
         for (const tabId of grantedTabIds(
           this.deps.browserSession,
           browserContext,
@@ -429,6 +436,7 @@ export class BrowserMcpModule {
             conversationId: lease.conversationId,
             label: run?.tabGroup?.title,
             browserContext: lease.browserContext,
+            grantedAt: lease.contextAt,
             fullAccess: modeAtCall === 'full',
           }),
           ...(run && { attended: run.panelsVisible }),

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { currentActor } from '@roo/browser-core/core/actor'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import {
   createBrowserOutputFileAccess,
   withBrowserOutputFileAccess,
@@ -614,6 +615,42 @@ describe('BrowserMcpModule', () => {
     })
 
     expect(openedInWindow).toBe(22)
+  })
+
+  it('gives a chat the tab the user sent along after an outside client used it', async () => {
+    // The connection the owners of its tabs are kept for.
+    const session = Object.assign(browserSession(), { protocol: {} })
+    const { browserMcp: runtime, runs } = moduleFixture({ session })
+    const conversationId = crypto.randomUUID()
+    const lease = runtime.createLease({
+      conversationId,
+      readOnly: false,
+      outputFileAccess: createBrowserOutputFileAccess(),
+      accessMode: 'auto',
+      browserContext: { activeTab: { id: 101 } },
+    })
+    runs.start(conversationId, 'run')
+    const { navigate } = inspect(
+      runtime.createMcpServer({ leaseToken: lease.token }),
+    )._registeredTools
+    const goOn = async () => {
+      const result = await navigate.handler({
+        page: 1,
+        action: 'url',
+        url: 'https://example.com/next',
+      })
+      return result.content.map((item) => item.text).join('\n')
+    }
+    await Bun.sleep(2)
+    tabOwnershipOf(session).claim(101, { id: 'mcp:s1', label: 'MCP client' })
+    expect(await goOn()).toContain('MCP client')
+
+    await Bun.sleep(2)
+    lease.updateBrowserContext({ activeTab: { id: 101 } })
+    expect(await goOn()).not.toContain('MCP client')
+    expect(tabOwnershipOf(session).get(101)?.ownerId).toBe(
+      conversationOwnerId(conversationId),
+    )
   })
 
   it('grants filesystem readback for output created through loopback MCP', async () => {
