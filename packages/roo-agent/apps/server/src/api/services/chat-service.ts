@@ -129,6 +129,7 @@ import { expandHome } from '../../lib/expand-home'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
 import { codeApproval } from '../../tools/compute/code-approval'
+import { removeSandboxWorkspace } from '../../tools/sandbox/workspace'
 import type { KlavisService } from '../services/klavis'
 import type {
   BrowserMcpModule,
@@ -3320,6 +3321,8 @@ export class ChatService {
   async deleteSession(
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
+    const wasIncognito = this.incognitoConversations.has(conversationId)
+    const removedFromHistory = this.deletedConversations.has(conversationId)
     const mode = this.modeAfterRun(conversationId)
     const runDeleted = await this.conversationRuns.delete(conversationId)
     // A deleted conversation's goal must not linger in memory or SQLite.
@@ -3382,6 +3385,14 @@ export class ChatService {
       this.closeScheduledPage(pageId, conversationId)
     }
     const deleted = await this.deps.sessionStore.delete(conversationId)
+    if (wasIncognito || removedFromHistory) {
+      await removeSandboxWorkspace(conversationId).catch((error) => {
+        logger.warn('Failed to remove a deleted chat sandbox', {
+          conversationId,
+          ...agentErrorLog(error),
+        })
+      })
+    }
     return {
       deleted: deleted || acpDeleted || runDeleted,
       sessionCount: this.deps.sessionStore.count(),
