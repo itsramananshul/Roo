@@ -114,6 +114,67 @@ describe('TabOwnership', () => {
     expect(ownership.mayClose(6, full)).toBe(false)
   })
 
+  it('treats a tab claimed only for Full access as the user’s again outside it', () => {
+    const ownership = new TabOwnership(() => 1_000)
+    const auto = { id: 'conversation:c1', label: 'run' }
+    const full = { ...auto, fullAccess: true }
+    expect(ownership.checkDrive(7, full)).toEqual({ ok: true, claimed: true })
+    expect(ownership.get(7)?.fullAccess).toBe(true)
+
+    expect(ownership.checkDrive(7, auto)).toMatchObject({
+      ok: false,
+      reason: 'user-tab',
+    })
+    expect(ownership.view(7, auto).kind).toBe('user')
+    expect(ownership.mayClose(7, auto)).toBe(false)
+    expect(ownership.openedBy(7, auto)).toBe(false)
+
+    // Switching back to Full works at once.
+    expect(ownership.checkDrive(7, full)).toEqual({
+      ok: true,
+      claimed: false,
+    })
+    expect(ownership.mayClose(7, full)).toBe(true)
+    expect(ownership.view(7, full).kind).toBe('you')
+
+    // A real mode change drops the claim, and Full takes it again.
+    ownership.endFullAccess(auto.id)
+    expect(ownership.get(7)).toBeUndefined()
+    expect(ownership.mayClose(7, auto)).toBe(false)
+    expect(ownership.checkDrive(7, full).ok).toBe(true)
+  })
+
+  it('applies the normal hand-over rule to a Full-only claim in Auto', () => {
+    const ownership = new TabOwnership()
+    const auto = { id: 'conversation:c1', label: 'run' }
+    const full = { ...auto, fullAccess: true }
+    ownership.checkDrive(7, full)
+    const granted = { ...auto, grantedTabIds: [7] }
+    expect(ownership.checkDrive(7, granted)).toEqual({
+      ok: true,
+      claimed: true,
+    })
+    expect(ownership.view(7, auto).kind).toBe('you')
+    expect(ownership.mayClose(7, auto)).toBe(true)
+  })
+
+  it('keeps opened, handed-over and context tabs after leaving Full access', () => {
+    const ownership = new TabOwnership()
+    const auto = { id: 'conversation:c1', label: 'run' }
+    const full = { ...auto, fullAccess: true }
+    ownership.claim(1, auto)
+    ownership.checkDrive(2, { ...full, grantedTabIds: [2] })
+    ownership.checkDrive(3, { ...full, contextTabId: 3 })
+
+    for (const tabId of [1, 2, 3]) {
+      expect(ownership.checkDrive(tabId, auto)).toMatchObject({ ok: true })
+      expect(ownership.mayClose(tabId, auto)).toBe(true)
+      expect(ownership.view(tabId, auto).kind).toBe('you')
+    }
+    ownership.endFullAccess(auto.id)
+    expect(ownership.ownedBy(auto.id)).toEqual([1, 2, 3])
+  })
+
   it('does not let a hand-over take a tab another live run holds', () => {
     const ownership = new TabOwnership()
     ownership.claim(3, alice)

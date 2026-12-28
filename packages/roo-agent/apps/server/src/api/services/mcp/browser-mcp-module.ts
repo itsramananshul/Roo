@@ -292,6 +292,11 @@ export class BrowserMcpModule {
     accessMode: ChatAccessMode | undefined,
   ): void {
     lease.accessMode = accessMode
+    if ((accessMode ?? 'full') !== 'full') {
+      tabOwnershipOf(this.deps.browserSession).endFullAccess(
+        conversationOwnerId(lease.conversationId),
+      )
+    }
     this.pageAccess
       .get(lease.outputFileAccess)
       ?.setFullAccess((accessMode ?? 'full') === 'full')
