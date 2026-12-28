@@ -89,11 +89,11 @@ describe('ChatMessages', () => {
     expect(html).not.toContain('edit and resend')
   })
 
-  it('blames the model provider only for what it cut off itself', () => {
-    const note = { turnContinued: true }
-    expect(render(undefined, note)).toContain('temporary model provider error')
-    const again = render(undefined, { ...note, triedAgain: true })
-    expect(again).toContain('Continued from where it stopped.')
-    expect(again).not.toContain('error')
+  it('says that a reply went on, without guessing why', () => {
+    for (const triedAgain of [undefined, true]) {
+      const html = render(undefined, { turnContinued: true, triedAgain })
+      expect(html).toContain('Continued from where it stopped.')
+      expect(html).not.toContain('error')
+    }
   })
 })
