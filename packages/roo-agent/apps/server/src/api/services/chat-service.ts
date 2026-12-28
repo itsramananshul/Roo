@@ -88,6 +88,7 @@ import {
   isAnswer,
   isAnswerChunk,
   isUndeliveredSteer,
+  LATE_REPLY_METADATA,
   mergeUndeliveredSteers,
   type UnansweredMetadata,
   type UndeliveredReason,
@@ -1193,6 +1194,7 @@ export class ChatService {
       id: messageId,
       role: 'assistant',
       parts: [{ type: 'text', text: own }],
+      metadata: LATE_REPLY_METADATA,
     })
     const known = this.conversationRuns.getSnapshot(conversationId)
     let publish: ((messages: UIMessage[]) => boolean) | undefined
@@ -5376,7 +5378,11 @@ function lateReplyStream(
   return new ReadableStream<UIMessageChunk>({
     start(controller) {
       const id = crypto.randomUUID()
-      controller.enqueue({ type: 'start', messageId })
+      controller.enqueue({
+        type: 'start',
+        messageId,
+        messageMetadata: LATE_REPLY_METADATA,
+      })
       controller.enqueue({ type: 'text-start', id })
       controller.enqueue({ type: 'text-delta', id, delta: text })
       controller.enqueue({ type: 'text-end', id })

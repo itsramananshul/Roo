@@ -181,7 +181,7 @@ function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
   // Its first words may arrive just after the Stop.
   if (reason === 'stoppedBeforeAnswer') return !after[0] || !isAnswer(after[0])
   // It was passed on with the next message that got an answer.
-  return !after.some(isAnswer)
+  return !after.some(isAnswerToWaiting)
 }
 
 /**
@@ -202,6 +202,17 @@ export function isAnswer(message: UIMessage): boolean {
           part.type.startsWith('tool-'),
       ))
   )
+}
+
+/**
+ * Marks what an agent said after its turn, for example once a background task
+ * has finished. It answers nothing that was sent in the meantime.
+ */
+export const LATE_REPLY_METADATA = { lateReply: true } as const
+
+function isAnswerToWaiting(message: UIMessage): boolean {
+  const metadata = message.metadata as { lateReply?: unknown } | undefined
+  return metadata?.lateReply !== true && isAnswer(message)
 }
 
 /** The same for a piece of a reply that is still being written. */
@@ -271,7 +282,10 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
           ?.undeliveredReason ?? 'stopped'
       // Already passed on with a message that got an answer: said again, the
       // agent would do it twice.
-      if (reason === 'failed' && messages.slice(index + 1).some(isAnswer)) {
+      if (
+        reason === 'failed' &&
+        messages.slice(index + 1).some(isAnswerToWaiting)
+      ) {
         return message
       }
       return {

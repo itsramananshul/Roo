@@ -13,6 +13,7 @@ import {
   insertSteerMessages,
   isAnswer,
   isUndeliveredSteer,
+  LATE_REPLY_METADATA,
   latestUserTurn,
   mergeUndeliveredSteers,
   unansweredReason,
@@ -120,6 +121,18 @@ describe('undelivered steers', () => {
     )
     const later = [...retried, assistant('a2'), user('u3')]
     expect(firstText(withUndeliveredPromptText(later)[1])).toBe(
+      'use the EU account',
+    )
+
+    // What a background task of the failed run said later answers nothing.
+    const late = { ...assistant('a1'), metadata: LATE_REPLY_METADATA }
+    const afterLate = [user('u1'), failed, late, user('u2')]
+    expect(firstText(withUndeliveredPromptText(afterLate)[1])).toContain(
+      'still counts',
+    )
+    // Try again passes it on without a new message.
+    const again = [user('u1'), failed, late, assistant('a2'), user('u2')]
+    expect(firstText(withUndeliveredPromptText(again)[1])).toBe(
       'use the EU account',
     )
 
