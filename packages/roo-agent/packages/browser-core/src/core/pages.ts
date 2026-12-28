@@ -58,6 +58,8 @@ export interface PageManagerHooks {
     sessionId: string,
   ) => Promise<void>
   onPageDetached?: (pageId: number) => void
+  /** A page was opened with `url`, which its server may have redirected. */
+  onPageOpened?: (pageId: number, url: string) => void
   /**
    * Calls `listener` when a JavaScript dialog is (or becomes) open on the
    * page; returns an unsubscribe. Lets attach return instead of waiting on
@@ -471,6 +473,7 @@ export class PageManager {
         }),
       }),
     )
+    this.hooks.onPageOpened?.(pageId, url)
     return pageId
   }
 

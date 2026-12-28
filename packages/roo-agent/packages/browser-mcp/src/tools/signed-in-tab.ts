@@ -7,6 +7,7 @@
 
 import { probeChallenge, showsSignInForm } from './challenge'
 import type { ToolContext } from './framework'
+import { pageUiOf } from './page-ui-notes'
 import { visibleToCaller } from './private-tabs'
 import { pageHeldByOther } from './tab-guard'
 
@@ -80,6 +81,49 @@ function pathOf(url: string): string {
   }
 }
 
+/** Hosts that only sign people in, for some other site. */
+const SIGN_IN_HOST = /^(accounts?|auth|idp?|log-?[io]n|sign-?[io]n|sso)\d*\./i
+
+function isSignInAddress(url: string): boolean {
+  if (SIGN_IN_PAGE.test(pathOf(url))) return true
+  try {
+    return SIGN_IN_HOST.test(new URL(url).hostname)
+  } catch {
+    return false
+  }
+}
+
+const withoutQuery = (url: string) => url.split(/[?#]/, 1)[0]
+
+/**
+ * The site a sign-in page on another domain is for: where the tab was sent
+ * before it, or the page that opened it as a popup.
+ */
+function siteBefore(
+  ctx: ToolContext,
+  asked: { pageId: number; targetId?: string; url: string },
+): string | undefined {
+  const tracker = pageUiOf(ctx.session)
+  const site = siteOf(asked.url)
+  const headings = tracker?.headingsOf?.(asked.pageId) ?? []
+  const opener = tracker
+    ?.recentPopups?.()
+    .findLast(
+      (popup) => popup.targetId && popup.targetId === asked.targetId,
+    )?.openerPageId
+  const urls = [
+    opener === undefined ? undefined : ctx.session.pages.getInfo(opener)?.url,
+    ...headings,
+  ].filter((url) => url !== undefined && siteOf(url) !== undefined) as string[]
+  const last = urls.findLast(
+    (url) =>
+      !isSignInAddress(url) && withoutQuery(url) !== withoutQuery(asked.url),
+  )
+  // Only sign-in addresses: the first may still be the site's own.
+  const before = siteOf(last ?? urls[0])
+  return before === site ? undefined : before
+}
+
 async function asksToSignIn(ctx: ToolContext, pageId: number, url: string) {
   try {
     const { session } = await ctx.session.pages.getSession(pageId)
@@ -93,10 +137,10 @@ async function asksToSignIn(ctx: ToolContext, pageId: number, url: string) {
 }
 
 /**
- * An open tab of the same site as `pageId` that shows no sign-in form and
- * that this agent was not told about yet; undefined when `pageId` itself does
- * not ask to sign in. Each tab is named once, so that a tab that does not
- * help cannot keep the agent from asking.
+ * An open tab of the same site as `pageId`, or of the site it signs in to,
+ * that shows no sign-in form and that this agent was not told about yet;
+ * undefined when `pageId` itself does not ask to sign in. Each tab is named
+ * once, so that a tab that does not help cannot keep the agent from asking.
  */
 export async function otherSignedInTab(
   ctx: ToolContext,
@@ -111,15 +155,20 @@ export async function otherSignedInTab(
   if (!isNamedSignIn(asked) && !(await showsSignInForm(session)))
     return undefined
   const told = toldTo(ctx.session, ctx.caller.id)
-  const candidates = pages.filter(
-    (page) =>
-      page.pageId !== pageId &&
-      !told.has(page.pageId) &&
-      siteOf(page.url) === site &&
-      !isNamedSignIn(page) &&
-      visibleToCaller(ctx, page) &&
-      !pageHeldByOther(ctx.session, ctx.caller, page.pageId),
-  )
+  const sites = [siteBefore(ctx, asked), site]
+  const rank = (page: { url: string }) => sites.indexOf(siteOf(page.url))
+  const candidates = pages
+    .filter(
+      (page) =>
+        page.pageId !== pageId &&
+        !told.has(page.pageId) &&
+        siteOf(page.url) !== undefined &&
+        rank(page) >= 0 &&
+        !isNamedSignIn(page) &&
+        visibleToCaller(ctx, page) &&
+        !pageHeldByOther(ctx.session, ctx.caller, page.pageId),
+    )
+    .sort((a, b) => rank(a) - rank(b))
   for (const page of candidates.slice(0, MAX_LOOKS)) {
     if (await asksToSignIn(ctx, page.pageId, page.url)) continue
     told.add(page.pageId)
