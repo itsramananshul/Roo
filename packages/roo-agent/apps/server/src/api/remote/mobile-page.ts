@@ -1851,6 +1851,7 @@ ${REMOTE_STREAM_SCRIPT}
   }
 
   function newChat(){
+    saveInputDraft();
     detach();
     S.loadSeq++;
     S.openFailed = false;
@@ -1867,6 +1868,7 @@ ${REMOTE_STREAM_SCRIPT}
     setLoading(false);
     renderThread();
     setRunning(false);
+    restoreInputDraft();
     if (S.overlay) closeOverlay();
   }
   $('newBtn').onclick = function(){ newChat(); };
@@ -1898,6 +1900,7 @@ ${REMOTE_STREAM_SCRIPT}
     opts = opts || {};
     var seq = ++S.loadSeq;
     if (!opts.quiet) {
+      saveInputDraft();
       detach();
       if (S.overlay) closeOverlay();
       S.current = id;
@@ -1914,6 +1917,7 @@ ${REMOTE_STREAM_SCRIPT}
       renderThread();
       setLoading(true);
       setRunning(false);
+      restoreInputDraft();
     }
     var conv = null;
     var snapshot = null;
@@ -2202,6 +2206,18 @@ ${REMOTE_STREAM_SCRIPT}
     var touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touch) { event.preventDefault(); send(); }
   });
+  /* One draft per chat: switching chats saves what is in the box under the chat
+     it was typed in, and shows the next chat's own draft. */
+  var inputDrafts = {};
+  function saveInputDraft(){
+    if (!S.current) return;
+    if (/\S/.test(input.value)) inputDrafts[S.current] = input.value;
+    else delete inputDrafts[S.current];
+  }
+  function restoreInputDraft(){
+    input.value = (S.current && inputDrafts[S.current]) || '';
+    autosize();
+  }
   $('composer').addEventListener('submit', function(event){ event.preventDefault(); send(); });
   $('stopBtn').onclick = async function(){
     if (!S.current) return;
