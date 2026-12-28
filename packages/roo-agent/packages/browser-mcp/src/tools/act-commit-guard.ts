@@ -563,6 +563,7 @@ interface ProbeResult {
   fingerprint: string
   origin: string
   place?: Omit<ActionPlace, 'group'>
+  removes?: ActionLedgerEntry['removes']
 }
 
 /**
@@ -590,6 +591,8 @@ interface ProbeResult {
  * to see, every "Delete this?" dialog and every small form in a list is alike.
  * A lone "Delete" or "Reply" above an open mail also notes what is open, so the
  * same button above the next mail is not a repeat; never one about money.
+ * "Yes, delete it" can look the same for every mail: `removes` lets the ledger
+ * see that another delete opened the box again.
  * ES5 on purpose: it runs in whatever page the agent is on.
  */
 export const COMMIT_PROBE_FN = `function(mode,typedValue){
@@ -915,6 +918,14 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     }
     return out.join('\\n');
   }
+  // A box that asks about a delete, or a button that deletes; never money.
+  function removesOf(control,name){
+    var d=control.closest?control.closest('[role="dialog"],[role="alertdialog"],dialog'):null,asked=d?key(textOf(d)).slice(0,2000):'';
+    if(MONEY_RE.test(name)||MONEY_RE.test(asked))return undefined;
+    var del=DELETE_RE.test(name);
+    if(d)return del||(CONFIRM_RE.test(name)&&DELETE_RE.test(asked))?'box':undefined;
+    return del?(/^(yes|ja|oui|s[i\u00ed]|sim|\u0434\u0430)(?![p{L}p{N}])/u.test(name)?'box':'thing'):undefined;
+  }
   function result(control,label){
     var scope=scopeOf(control),path=(typeof location!=='undefined'&&location.pathname)||'';
     var near=control.closest?control.closest('tr,li,article,[role="row"],[role="listitem"],[role="article"]'):null,row=scope?null:near;
@@ -932,7 +943,7 @@ export const COMMIT_PROBE_FN = `function(mode,typedValue){
     }
     return {label:label.slice(0,200),fingerprint:fnv(basis,2166136261)+fnv(basis,84696351),
       origin:(typeof location!=='undefined'&&location.origin)||'',
-      place:!scope&&!row&&placeOf(control,label)||undefined};
+      place:!scope&&!row&&placeOf(control,label)||undefined,removes:removesOf(control,name)};
   }
   var el=this;
   if(el&&el.nodeType!==1)el=el.parentElement||null;
@@ -1009,6 +1020,7 @@ export interface CommitTarget {
   /** Origin of the page. */
   site: string
   place?: ActionPlace
+  removes?: ActionLedgerEntry['removes']
 }
 
 export interface ProbeArgs {
@@ -1065,6 +1077,7 @@ export async function probeCommitTarget(
         .filter(Boolean)
         .join('|'),
       ...(place && { place: { group, ...place } }),
+      ...(probe.removes && { removes: probe.removes }),
       label: probe.label.replace(/\s+/g, ' ').trim().slice(0, 120),
       site,
     }
@@ -1271,6 +1284,10 @@ function asProbe(value: unknown): ProbeResult | null {
     fingerprint: probe.fingerprint,
     origin: probe.origin,
     place: probe.place as ProbeResult['place'],
+    removes:
+      probe.removes === 'thing' || probe.removes === 'box'
+        ? probe.removes
+        : undefined,
   }
 }
 
@@ -1503,6 +1520,7 @@ export async function runLedgered<T>(
         kind: options.kind,
         startedAt: Date.now(),
         ...(target.place && { place: target.place }),
+        ...(target.removes && { removes: target.removes }),
       },
       {
         once: !options.repeat,

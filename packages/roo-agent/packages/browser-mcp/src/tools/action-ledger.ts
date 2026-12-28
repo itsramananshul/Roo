@@ -76,6 +76,11 @@ export interface ActionLedgerEntry {
   updatedAt: number
   /** Only for a button whose key alone cannot tell two things apart. */
   place?: ActionPlace
+  /**
+   * `thing`: a button that deletes something. `box`: the button of an "Are you
+   * sure?" box about a delete, which is often the same for every thing.
+   */
+  removes?: 'thing' | 'box'
 }
 
 export type ActionLedgerStart = Omit<ActionLedgerEntry, 'status' | 'updatedAt'>
@@ -193,7 +198,7 @@ export class MemoryActionLedger implements ActionLedger {
     const prior = once
       ? this.lookUp(entry.callerId, entry.key, entry.place, onNotesLost)
       : undefined
-    if (prior) return prior
+    if (prior && !this.asksAboutAnother(entry, prior)) return prior
     const id = noteId(entry.callerId, entry.key)
     // Re-inserting moves the note to the end, so the size cap drops the oldest.
     this.notes.delete(id)
@@ -250,6 +255,30 @@ export class MemoryActionLedger implements ActionLedger {
       onNotesLost()
     }
     return undefined
+  }
+
+  /**
+   * Whether the same "Yes, delete it" is about the next thing: another delete
+   * was started after the box was last answered, and that opened it again.
+   */
+  private asksAboutAnother(
+    { callerId, site, removes }: ActionLedgerStart,
+    prior: ActionLedgerEntry,
+  ): boolean {
+    if (removes !== 'box' || prior.status !== 'done') return false
+    const notes = [...this.notes.values()]
+    const at = notes.findIndex(
+      (note) => note.callerId === callerId && note.key === prior.key,
+    )
+    return notes
+      .slice(at + 1)
+      .some(
+        (note) =>
+          note.callerId === callerId &&
+          note.site === site &&
+          note.removes === 'thing' &&
+          note.status === 'done',
+      )
   }
 
   private maybeSameThing(
