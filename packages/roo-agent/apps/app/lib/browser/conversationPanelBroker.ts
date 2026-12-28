@@ -135,6 +135,8 @@ export class ConversationPanelBroker {
   private selections: ConversationPanelSelections = {}
   private lastTabRemoval: { at: number; windowId?: number } | undefined
   private interactiveScanKey: string | undefined
+  /** A closed tab is being removed; its panels in front come back after it. */
+  private isRemovingTab = false
 
   constructor(private readonly deps: ConversationPanelBrokerDeps) {}
 
@@ -189,6 +191,7 @@ export class ConversationPanelBroker {
       const localChanged = this.forgetTabInLocalState(tabId)
       if (localChanged) await this.deps.writeLocalState?.(this.localState)
 
+      this.isRemovingTab = true
       await this.applyAssignments({
         assignments: Object.values(this.views),
         workingTabs: Object.entries(this.glow).map(([id, lit]) => ({
@@ -197,6 +200,8 @@ export class ConversationPanelBroker {
         })),
         // A tab closing changes no run.
         runningConversations: this.running,
+      }).finally(() => {
+        this.isRemovingTab = false
       })
 
       if (!this.isInteractive()) return
@@ -706,10 +711,17 @@ export class ConversationPanelBroker {
     const target = tabs.find((tab) => tab.id === tabId)
     if (!target || this.isShowingHomeChat(target)) return
     const key = String(tabId)
-    // Its panel is open with a new chat, or the browser is about to bring it
-    // back: that chat is the user's choice for this tab.
+    // Closing the other tab may have closed a panel with a new chat here. That
+    // one is restored next, so no other chat may take its place. At any other
+    // time an empty receipt can be left over from a tab that was asleep.
     const receipt = this.localState.open[key]
-    if (receipt && !receipt.conversationId && !this.selections[key]) return
+    if (
+      this.isRemovingTab &&
+      receipt &&
+      !receipt.conversationId &&
+      !this.selections[key]
+    )
+      return
     const owned = new Set<string>()
     const view = this.views[key]
     if (view) owned.add(view.conversationId)

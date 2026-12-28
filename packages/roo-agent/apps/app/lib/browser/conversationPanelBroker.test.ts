@@ -1066,6 +1066,52 @@ describe('ConversationPanelBroker panel following', () => {
     })
   })
 
+  describe('an empty panel that is gone without the user closing it', () => {
+    const start = async () => {
+      const f = interactiveFixture()
+      f.tabs.push(
+        tab(11, { url: 'http://site/c' }),
+        tab(12, { url: 'http://site/d' }),
+      )
+      f.openPanelState(11, true)
+      await f.broker.notePanelOpened(11)
+      f.openPanelState(11, false)
+      return f
+    }
+    const agentWorksThere = async (
+      f: Awaited<ReturnType<typeof start>>,
+    ): Promise<void> => {
+      f.openPanelState(10, true)
+      f.selections['10'] = 'chat'
+      await f.broker.reconcile(
+        working(assignments([assignment(10, 'chat', 'r1', 'running')]), [11]),
+      )
+      f.tabs[0].active = false
+      f.tabs[1].active = true
+      await f.broker.noteTabActivated(11, 1)
+      expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+      expect(f.local.open['11']).toEqual({ conversationId: 'chat' })
+    }
+
+    it('follows the agent into a tab that was asleep', async () => {
+      const f = await start()
+      f.tabs[1].discarded = true
+      await f.broker.notePanelClosed(11, 1)
+      expect(f.local.open['11']).toEqual({})
+      f.tabs[1].discarded = false
+      await agentWorksThere(f)
+    })
+
+    it('follows the agent when it closed together with another tab', async () => {
+      const f = await start()
+      f.tabs.splice(2, 1)
+      await f.broker.removeTab(12, 1, false)
+      await f.broker.notePanelClosed(11, 1)
+      expect(f.local.open['11']).toEqual({})
+      await agentWorksThere(f)
+    })
+  })
+
   it('keeps the receipt of a panel that shows another chat by now', async () => {
     const f = interactiveFixture()
     f.tabs.push(tab(11, { url: 'http://site/c' }))
