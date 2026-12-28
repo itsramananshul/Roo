@@ -421,7 +421,7 @@ describe('ChatService ACP dispatch', () => {
     expect(fixture.calls[0]?.persist).toBe(false)
   })
 
-  it('removes scratch files of an incognito chat and of a chat deleted from History', async () => {
+  it('removes the scratch files of an incognito chat but not of a saved one', async () => {
     const previous = process.env.ROO_DIR
     const dir = mkdtempSync(join(tmpdir(), 'roo-sandbox-cleanup-'))
     process.env.ROO_DIR = dir
@@ -456,9 +456,21 @@ describe('ChatService ACP dispatch', () => {
       // A new chat in the panel leaves the saved chat in History and its files.
       await fixture.service.deleteSession(saved)
       expect(existsSync(savedPath)).toBe(true)
-      // Deleting it from History removes its scratch folder.
+      // Its files go with its row (conversations route), not before: a row
+      // that cannot be deleted would stay without them.
       await fixture.service.deleteConversation(saved)
-      expect(existsSync(savedPath)).toBe(false)
+      expect(existsSync(savedPath)).toBe(true)
+
+      // A saved chat that went on in an incognito window is still in History.
+      const both = crypto.randomUUID()
+      const bothPath = await ensureSandboxWorkspace(both)
+      await fixture.service.processMessage(
+        request(both, false),
+        new AbortController().signal,
+      )
+      fixture.conversationStore.get.mockResolvedValueOnce({ id: both } as never)
+      await fixture.service.deleteSession(both)
+      expect(existsSync(bothPath)).toBe(true)
     } finally {
       if (previous === undefined) delete process.env.ROO_DIR
       else process.env.ROO_DIR = previous

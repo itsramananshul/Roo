@@ -1,4 +1,14 @@
-import { describe, expect, it } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { UIMessage } from 'ai'
 import { createConversationRoutes } from '../../../src/api/routes/conversations'
 import {
@@ -11,9 +21,94 @@ import {
   type SaveConversationInput,
   sliceForFork,
 } from '../../../src/lib/conversations/conversation-store'
+import {
+  ensureSandboxWorkspace,
+  sandboxWorkspacePath,
+} from '../../../src/tools/sandbox/workspace'
 
 const CONVERSATION_ID = '00000000-0000-4000-8000-000000000001'
 const FORK_ID = '00000000-0000-4000-8000-0000000000f1'
+
+describe('the scratch files of a chat deleted from History', () => {
+  const previous = process.env.ROO_DIR
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-delete-chat-'))
+    process.env.ROO_DIR = dir
+  })
+  afterEach(() => {
+    if (previous === undefined) delete process.env.ROO_DIR
+    else process.env.ROO_DIR = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  const remove = (
+    store: MemoryConversationStore & {
+      isNamedByBranch?: () => Promise<boolean>
+    },
+    beforeDelete?: () => Promise<void>,
+  ) =>
+    createConversationRoutes({ store, beforeDelete }).request(
+      `/${CONVERSATION_ID}`,
+      { method: 'DELETE' },
+    )
+  const savedChat = () =>
+    new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
+
+  it('go with the chat, and only those of that chat', async () => {
+    const folder = await ensureSandboxWorkspace(CONVERSATION_ID)
+    const other = await ensureSandboxWorkspace(FORK_ID)
+    writeFileSync(join(folder, 'notes.txt'), 'notes')
+    expect((await remove(savedChat())).status).toBe(200)
+    expect(existsSync(folder)).toBe(false)
+    expect(existsSync(other)).toBe(true)
+  })
+
+  it('stay when the chat could not be deleted', async () => {
+    const folder = await ensureSandboxWorkspace(CONVERSATION_ID)
+    const store = savedChat()
+    store.delete = async () => {
+      throw new Error('database is locked')
+    }
+    expect((await remove(store)).status).toBe(500)
+    expect(existsSync(folder)).toBe(true)
+  })
+
+  it('stay when its run could not be stopped', async () => {
+    const folder = await ensureSandboxWorkspace(CONVERSATION_ID)
+    await remove(savedChat(), async () => {
+      throw new Error('runtime gone')
+    })
+    expect(existsSync(folder)).toBe(true)
+  })
+
+  it('stay while a branch of the chat names them', async () => {
+    const folder = await ensureSandboxWorkspace(CONVERSATION_ID)
+    const store = Object.assign(savedChat(), {
+      isNamedByBranch: async () => true,
+    })
+    await remove(store)
+    expect(existsSync(folder)).toBe(true)
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'are removed without following a link',
+    async () => {
+      const elsewhere = join(dir, 'elsewhere')
+      mkdirSync(elsewhere)
+      writeFileSync(join(elsewhere, 'keep.txt'), 'keep')
+      const folder = await ensureSandboxWorkspace(CONVERSATION_ID)
+      symlinkSync(elsewhere, join(folder, 'link'))
+      await remove(savedChat())
+      expect(existsSync(folder)).toBe(false)
+      expect(existsSync(join(elsewhere, 'keep.txt'))).toBe(true)
+
+      symlinkSync(elsewhere, sandboxWorkspacePath(CONVERSATION_ID))
+      await remove(savedChat())
+      expect(existsSync(join(elsewhere, 'keep.txt'))).toBe(true)
+    },
+  )
+})
 
 describe('conversation routes', () => {
   it('lists conversation summaries', async () => {
