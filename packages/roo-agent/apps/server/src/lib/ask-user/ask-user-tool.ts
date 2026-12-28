@@ -437,7 +437,7 @@ export const FULL_ACCESS_QUESTION =
   'The user was not asked: in Full access nothing stops for a question. Look it up in their open tabs, pages, files or this conversation, else pick the most reasonable option and go on, and say at the end what you chose. If only they can know it and nothing works without it, finish everything else first and ask in your final message. For a login, password, CAPTCHA, code or payment on a page use kind "takeover".'
 
 function useOpenTab(tab: OpenSiteTab): string {
-  return `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is another open tab of this site and shows no sign-in form, so they are probably signed in there. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
+  return `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is an open tab of the site this sign-in is for and shows no sign-in form, so they are probably signed in there. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
 }
 
 function stepLeft(pageId: number): string {
