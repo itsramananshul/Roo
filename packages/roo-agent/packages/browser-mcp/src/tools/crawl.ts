@@ -563,6 +563,15 @@ class StopCrawl extends Error {
   }
 }
 
+function stopIfUnreadable(robots: RobotsPolicy): void {
+  if (!robots.disallowAll) return
+  throw new StopCrawl({
+    reason: 'robots',
+    detail:
+      'robots.txt could not be fetched (server error), which RFC 9309 treats as "disallow all". Pass respectRobots=false only if the user said to ignore robots.txt.',
+  })
+}
+
 /**
  * Owns the crawl's tabs and drives the frontier. One instance per call; all
  * mutable progress lives in `state`, which is checkpointed after each page.
@@ -979,6 +988,7 @@ class CrawlRunner {
     this.landedRobots = await this.readRobots(worker, url)
     this.originRobots.set(new URL(url).origin, this.landedRobots)
     this.applyCrawlDelay(this.landedRobots, url)
+    stopIfUnreadable(this.landedRobots)
   }
 
   private async loadRobots(): Promise<void> {
@@ -987,13 +997,7 @@ class CrawlRunner {
     this.robots = await this.readRobots(worker, this.config.startUrl)
     this.originRobots.set(new URL(this.config.startUrl).origin, this.robots)
     this.applyCrawlDelay(this.robots, this.config.startUrl)
-    if (this.robots.disallowAll) {
-      throw new StopCrawl({
-        reason: 'robots',
-        detail:
-          'robots.txt could not be fetched (server error), which RFC 9309 treats as "disallow all". Pass respectRobots=false only if the user said to ignore robots.txt.',
-      })
-    }
+    stopIfUnreadable(this.robots)
     if (!robotsAllows(this.robots, this.config.startUrl)) {
       throw new StopCrawl({
         reason: 'robots',
@@ -1073,7 +1077,7 @@ class CrawlRunner {
             signal: this.signal,
             returnAfterMs: CRAWL_LOAD_WAIT_MS,
           })
-        if (navigation?.awaitingResponse)
+        if (this.config.respectRobots && navigation?.awaitingResponse)
           throw new StopCrawl({
             reason: 'robots',
             detail: `robots.txt at ${new URL(site).origin} did not answer in ${Math.round(CRAWL_LOAD_WAIT_MS / 1000)} s. Pass respectRobots=false only if the user said to ignore robots.txt.`,
