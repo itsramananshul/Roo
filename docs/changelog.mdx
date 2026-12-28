@@ -3,6 +3,49 @@ title: "Changelog"
 description: "What's new in Roo."
 ---
 
+## 0.0.204 · Dec 28, 2026
+
+Full access no longer asks you anything it can decide itself, and long jobs run to their end.
+
+**Full access**
+- **No more questions.** No approvals and no choices, not even before something is deleted, in a
+  Mac app or on a website. Only a step nobody else can do, such as a sign-in, a CAPTCHA, a code
+  or a payment, still comes to you, once. After **Done**, Roo goes on in that same tab.
+- **Your open tabs are used.** If you are signed in to a site in one of your tabs, Roo works
+  there and doesn't ask you to sign in again somewhere else.
+- **Auto** and **Manual** ask before risky steps as before.
+
+**Long jobs**
+- When a chat gets too long for the model, Roo shortens it and goes on. Your answers and
+  refusals stay known.
+- Roo waits when a provider is busy, sends a waiting request again after the computer slept, and
+  goes on by itself after an empty or cut-off reply.
+- After a restart of Roo's server the agent finds its tab again, and an open sign-in goes on.
+- A tab that went to sleep in the background can be used again.
+- Several mails in a row can be deleted or answered without being taken for a repeat.
+
+**Agents and providers**
+- An app that doesn't answer or connect is named in the chat instead of holding the job up.
+- A late answer of a background task is shown whole, and plans have ticks.
+- Refused settings, such as a temperature a model doesn't take, are left out and the message is
+  sent again. Reasoning can be turned off for Ollama and LM Studio.
+
+**Documents and pages**
+- Excel files keep dates as dates, numbers as numbers and codes as text, and long bullet lists
+  fit on their slides.
+- Long screenshots stay readable, and Roo says when pictures were not loaded.
+- Clicks land right in scaled frames and long lists.
+
+**Panel, start page and phone**
+- The panel, Settings and the start page fit narrow windows and high zoom.
+- History finds a chat by any of your messages, and leads back to the open chat.
+- Dictation stops when the panel is hidden and keeps your words. Each chat on the phone keeps
+  its own draft.
+
+**Privacy**
+- Agents and other programs no longer see Incognito tabs, and the working files of an Incognito
+  chat are removed when its last tab closes.
+
 ## 0.0.203 · Dec 27, 2026
 
 The chat panel stays open while an agent works, pasting keeps text and pictures together, and
