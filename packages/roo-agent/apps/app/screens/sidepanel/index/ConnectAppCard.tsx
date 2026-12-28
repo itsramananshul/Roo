@@ -163,11 +163,20 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
           </div>
         </div>
 
-        <div className="mt-3 flex gap-2">
-          <Button size="sm" onClick={handleOAuthComplete}>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            onClick={handleOAuthComplete}
+          >
             I've authorized {appName}, continue
           </Button>
-          <Button size="sm" variant="ghost" onClick={handleManual}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            onClick={handleManual}
+          >
             Skip, do it manually
           </Button>
         </div>
@@ -190,11 +199,21 @@ export const ConnectAppCard: FC<ConnectAppCardProps> = ({
           </div>
         </div>
 
-        <div className="mt-3 flex gap-2">
-          <Button size="sm" onClick={handleConnect} disabled={connecting}>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            onClick={handleConnect}
+            disabled={connecting}
+          >
             {connecting ? 'Connecting...' : `Connect ${appName}`}
           </Button>
-          <Button size="sm" variant="ghost" onClick={handleManual}>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+            onClick={handleManual}
+          >
             Do it manually
           </Button>
         </div>
