@@ -20,6 +20,8 @@ export interface TabularSheet {
   widths?: number[]
   /** Keeps the header row visible while scrolling. Defaults to true when there is a header. */
   freezeHeader?: boolean
+  /** Turns plain number strings from a page into Excel numbers. */
+  parseNumbers?: boolean
 }
 
 const MIN_AUTO_WIDTH = 6
@@ -421,10 +423,24 @@ function sheetReferenceRewriter(
   }
 }
 
+/** A plain number written on a page, but not a code, phone number or amount. */
+function plainExcelNumber(value: string): number | undefined {
+  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return undefined
+  const number = Number(value)
+  if (!Number.isFinite(number) || Object.is(number, -0)) return undefined
+  if (Number.isInteger(number) && !Number.isSafeInteger(number))
+    return undefined
+  return number
+}
+
 function toExcelValue(
   value: CellValue,
   rewriteFormula: (formula: string) => string = (formula) => formula,
+  parseNumbers = false,
 ): ExcelJS.CellValue {
+  if (typeof value === 'string' && parseNumbers) {
+    return plainExcelNumber(value) ?? value
+  }
   if (value === null || typeof value !== 'object') return value
   const formula = rewriteFormula(value.formula.replace(/^=/, ''))
   return {
@@ -456,7 +472,11 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
       headerRow.font = { bold: true }
     }
     for (const row of sheet.rows) {
-      worksheet.addRow(row.map((value) => toExcelValue(value, rewrite)))
+      worksheet.addRow(
+        row.map((value) =>
+          toExcelValue(value, rewrite, sheet.parseNumbers ?? false),
+        ),
+      )
     }
   })
 

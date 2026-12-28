@@ -1722,7 +1722,9 @@ async function writeOutputs(
         }),
       )
     } else {
-      const workbook = await buildXlsx([{ name: 'crawl', header, rows: table }])
+      const workbook = await buildXlsx([
+        { name: 'crawl', header, rows: table, parseNumbers: true },
+      ])
       paths.push(
         await writeNamedToolOutputFile({
           filename: base,

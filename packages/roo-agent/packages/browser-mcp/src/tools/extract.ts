@@ -558,6 +558,7 @@ async function writeExtractOutput(
         name: dataset.name,
         header: dataset.header,
         rows: dataset.rows,
+        parseNumbers: true,
       })),
     )
     return [await write(workbook, 'xlsx')]
