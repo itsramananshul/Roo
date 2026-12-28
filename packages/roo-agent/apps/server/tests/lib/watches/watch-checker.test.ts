@@ -6,6 +6,7 @@ import {
   compareSnapshot,
   isWatchDue,
   selectDueWatches,
+  sharesMostLines,
 } from '../../../src/lib/watches/watch-checker'
 import type {
   PageWatchCheckOutcome,
@@ -209,5 +210,15 @@ describe('checkWatch', () => {
     expect(reads).toBe(1)
     expect(ra).toBe(rb)
     expect(recorded).toHaveLength(1)
+  })
+})
+
+describe('sharesMostLines', () => {
+  it('knows the same page after a change from another page of the site', () => {
+    const page = 'Home\nOrders\nEmail\nPassword\nStatus: ok'
+    expect(sharesMostLines(page, page.replace('ok', 'down'))).toBe(true)
+    const orders = `Home\nOrders\n${Array.from({ length: 9 }, (_, i) => `Order ${i}`).join('\n')}`
+    expect(sharesMostLines(orders, 'Home\nOrders\nEmail\nPassword')).toBe(false)
+    expect(sharesMostLines(null, page)).toBe(false)
   })
 })
