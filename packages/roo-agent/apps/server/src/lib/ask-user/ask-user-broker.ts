@@ -78,6 +78,8 @@ export type AskUserResponse =
   | { kind: 'approval'; approved: boolean; note?: string }
   | { kind: 'takeover'; done: true; note?: string }
   | { kind: 'takeover'; declined: true; note?: string }
+  /** Nobody pressed anything: the user closed the tab. */
+  | { kind: 'takeover'; closed: true }
 
 /** What a client posts; validated against the request's kind. */
 export interface AskUserAnswerInput {
@@ -384,6 +386,33 @@ export class AskUserBroker {
     if ('error' in response) {
       return { ok: false, reason: 'invalid', message: response.error }
     }
+    this.deliver(id, entry, response)
+    return { ok: true }
+  }
+
+  /** Ends a takeover whose tab the user closed: nobody can press Done there. */
+  tabClosed(id: string): void {
+    const entry = this.pending.get(id)
+    if (!entry || entry.response || entry.request.kind !== 'takeover') return
+    this.deliver(id, entry, { kind: 'takeover', closed: true })
+  }
+
+  /**
+   * True while the agent waits for something the user can also write in the
+   * chat: a question or a takeover. An approval keeps needing its button.
+   */
+  acceptsMessage(conversationId: string): boolean {
+    const open = this.list(conversationId)
+    return (
+      open.length > 0 && open.every((request) => request.kind !== 'approval')
+    )
+  }
+
+  private deliver(
+    id: string,
+    entry: PendingEntry,
+    response: AskUserResponse,
+  ): void {
     entry.onAnswered?.(response)
     if (entry.waiters.size > 0) {
       this.pending.delete(id)
@@ -393,7 +422,6 @@ export class AskUserBroker {
       entry.response = response
     }
     this.emit()
-    return { ok: true }
   }
 
   /** Oldest first, so surfaces show questions in the order they were asked. */

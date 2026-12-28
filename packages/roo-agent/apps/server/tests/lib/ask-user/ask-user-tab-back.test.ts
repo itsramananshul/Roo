@@ -98,6 +98,55 @@ describe('a tab the user signed in to', () => {
   })
 })
 
+describe('a tab the user closes instead of answering', () => {
+  it('ends the question and gives the agent a way on', async () => {
+    const session = loginSession()
+    const broker = new AskUserBroker()
+    const ask = createAskUserToolFactory({
+      broker,
+      snapshotPage: async () => '',
+      tabCheckMs: 2,
+    })({ conversationId: 'conv-1', getBrowserContext: () => undefined })
+    const pending = executeTool(
+      ask,
+      { kind: 'takeover', question: 'Please sign in.', page: PAGE },
+      { session, caller } as never,
+    )
+    while (broker.list('conv-1').length === 0) await Bun.sleep(1)
+    await Bun.sleep(20)
+    expect(broker.list('conv-1')).toHaveLength(1)
+
+    session.pages.list = async () => []
+
+    expect(textOf(await pending)).toContain('closed the tab')
+    expect(broker.list('conv-1')).toHaveLength(0)
+  })
+
+  it('keeps the question while the browser does not answer', async () => {
+    const session = loginSession()
+    session.pages.list = async () => {
+      throw new Error('disconnected')
+    }
+    const broker = new AskUserBroker()
+    const ask = createAskUserToolFactory({
+      broker,
+      snapshotPage: async () => '',
+      tabCheckMs: 2,
+    })({ conversationId: 'conv-1', getBrowserContext: () => undefined })
+    const pending = executeTool(
+      ask,
+      { kind: 'takeover', question: 'Please sign in.', page: PAGE },
+      { session, caller } as never,
+    )
+    while (broker.list('conv-1').length === 0) await Bun.sleep(1)
+    await Bun.sleep(20)
+    const [request] = broker.list('conv-1')
+    expect(request).toBeDefined()
+    broker.answer(request.id, { declined: true })
+    await pending
+  })
+})
+
 describe('approvals', () => {
   it('ask nobody in Full access', async () => {
     const broker = new AskUserBroker()

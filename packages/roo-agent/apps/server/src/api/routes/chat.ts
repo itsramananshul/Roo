@@ -360,6 +360,7 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
    * message becomes the run's next turn right away. `interrupted` says whether
    * a turn was actually cut short; when none could be (it is still being
    * prepared, or just ended), the message stays queued as an ordinary steer.
+   * The same happens without `now` while the agent waits for an answer.
    */
   app.post(
     '/:conversationId/steer',
@@ -370,9 +371,12 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
       const { message, id, now } = c.req.valid('json')
       const steer = conversationRuns.enqueueSteer(conversationId, message, id)
+      // An agent waiting for an answer reads no messages, so one written now
+      // would lie there until the card is answered as well. It takes the
+      // place of the question instead.
       const interrupted =
         steer !== undefined &&
-        now === true &&
+        (now === true || conversationRuns.isAwaitingWords(conversationId)) &&
         conversationRuns.interruptTurn(conversationId) === 'interrupted'
       return c.json(
         {
