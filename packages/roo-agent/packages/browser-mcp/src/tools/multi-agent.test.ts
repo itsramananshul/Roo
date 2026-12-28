@@ -844,6 +844,42 @@ describe('site permissions with several agents', () => {
     await clearSitePermissions(browser.session, agent('a').id)
     expect(browser.permissionCalls).toHaveLength(4)
   })
+  it('ends one that was still being set when the run was stopped', async () => {
+    const browser = createMultiAgentBrowser()
+    const { Browser } = (
+      browser.session as unknown as {
+        protocol: {
+          Browser: { setPermission: (args: unknown) => Promise<unknown> }
+        }
+      }
+    ).protocol
+    const setNow = Browser.setPermission.bind(Browser)
+    const started = Promise.withResolvers<void>()
+    const goOn = Promise.withResolvers<void>()
+    Browser.setPermission = async (args) => {
+      started.resolve()
+      await goOn.promise
+      return setNow(args)
+    }
+    const setting = executeTool(
+      site_permissions,
+      {
+        action: 'set',
+        origin: 'https://meet.example',
+        permission: 'camera',
+        setting: 'grant',
+      },
+      { session: browser.session, caller: agent('a') },
+    )
+    await started.promise
+    const cleared = clearSitePermissions(browser.session, agent('a').id)
+    goOn.resolve()
+    await Promise.all([setting, cleared])
+    expect(browser.permissionCalls.map(({ op }) => op)).toEqual([
+      'set',
+      'reset',
+    ])
+  })
   it('does not bring back overrides from before a browser restart', async () => {
     const browser = createMultiAgentBrowser()
     let epoch = 0
