@@ -193,6 +193,32 @@ describe('BrowserImportService', () => {
     expect(second?.importFolderTitle).toBe(
       'Imported from Microsoft Edge (Personal (Profile 1))',
     )
+    // Both used to go into this one; the page looks there first.
+    expect(first?.earlierFolderTitle).toBeUndefined()
+    expect(second?.earlierFolderTitle).toBe(
+      'Imported from Microsoft Edge (Personal)',
+    )
+  })
+
+  it('keeps a renamed profile apart from one already called that', async () => {
+    const { home, service } = setup()
+    const names = {
+      Default: 'Personal',
+      'Profile 1': 'Personal',
+      'Profile 2': 'Personal (Profile 1)',
+    }
+    writeLocalState(join(home, EDGE), names)
+    for (const id of Object.keys(names)) {
+      writeChromiumProfile(join(home, EDGE, id), { bookmarks: edgeBookmarks() })
+    }
+    const titles = (await service.listSources()).map(
+      (source) => source.importFolderTitle,
+    )
+    expect(titles).toHaveLength(3)
+    expect(new Set(titles).size).toBe(3)
+    expect(titles).toContain(
+      'Imported from Microsoft Edge (Personal (Profile 1))',
+    )
   })
 
   it('reads Chromium bookmarks with the bar at the top', async () => {

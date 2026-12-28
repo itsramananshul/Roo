@@ -157,6 +157,56 @@ describe('writeBookmarks', () => {
     ])
   })
 
+  describe('two profiles of one name', () => {
+    const shared = 'Imported from Microsoft Edge (Personal)'
+    const own = 'Imported from Microsoft Edge (Personal (Profile 1))'
+    const first = [{ title: 'A', url: 'https://a.example/' }]
+    const second: ImportedBookmark[] = [
+      { title: 'B', url: 'https://b.example/' },
+      {
+        title: 'Work',
+        children: [{ title: 'Docs', url: 'https://docs.example/' }],
+      },
+    ]
+    const importSecond = (
+      api: BookmarksWriterApi,
+      bookmarks: ImportedBookmark[],
+    ) =>
+      writeBookmarks(api, own, bookmarks, undefined, {
+        sourceId: 'edge:Profile 1',
+        store: { get: async () => undefined, set: async () => {} },
+        earlierTitle: shared,
+      })
+
+    it('go on in the folder they shared, without a second copy', async () => {
+      const { api, tree } = fakeBookmarks()
+      await writeBookmarks(api, shared, first)
+      await writeBookmarks(api, shared, second)
+      const before = tree('1')
+      expect(await importSecond(api, second)).toEqual({
+        added: 0,
+        skipped: 2,
+        failed: 0,
+      })
+      expect(tree('1')).toEqual(before)
+    })
+
+    it('get their own folder when the second is imported for the first time', async () => {
+      const { api, tree } = fakeBookmarks()
+      await writeBookmarks(api, shared, first)
+      expect(await importSecond(api, second)).toMatchObject({ added: 2 })
+      expect(tree('1')).toEqual([
+        { [shared]: ['A https://a.example/'] },
+        {
+          [own]: [
+            'B https://b.example/',
+            { Work: ['Docs https://docs.example/'] },
+          ],
+        },
+      ])
+    })
+  })
+
   it('imports into one folder on the bar and skips exact duplicates on re-import', async () => {
     const { api, tree } = fakeBookmarks()
     expect(await writeBookmarks(api, 'Imported from Brave', IMPORT)).toEqual({
