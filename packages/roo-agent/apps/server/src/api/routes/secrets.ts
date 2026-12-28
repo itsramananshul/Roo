@@ -44,6 +44,8 @@ export function createSecretsRoutes(deps: SecretsRouteDeps = {}) {
   const states = deps.storageStates ?? getStorageStateStore
   return new Hono<Env>()
     .use(async (c, next) => {
+      await totp().recover?.()
+      await states().recover?.()
       await next()
       c.header('Cache-Control', 'no-store')
     })
