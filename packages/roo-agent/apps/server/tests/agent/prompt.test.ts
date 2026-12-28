@@ -80,10 +80,10 @@ describe('structure and size', () => {
     }
   })
 
-  it('is materially smaller than the v6 prompt (well under 8500 chars)', () => {
+  it('is materially smaller than the v6 prompt (under 8700 chars)', () => {
     // v6 assembled ~16,900 chars. The reduction target is a ~50% cut; the
     // access mode rules (when to stop or ask) are part of every prompt.
-    expect(buildRegular().length).toBeLessThan(8500)
+    expect(buildRegular().length).toBeLessThan(8700)
   })
 
   it('security appears before execution (primacy for the trust boundary)', () => {
@@ -355,10 +355,13 @@ describe('external integrations', () => {
     expect(prompt).toContain('auth error')
   })
 
-  it('keeps the side-effect confirmation rule', () => {
-    expect(buildRegular()).toContain(
-      'Confirm with the user before any action that sends, creates, modifies, or deletes external data',
-    )
+  it('confirms changes in connected apps, except in Full access', () => {
+    const confirm =
+      'Confirm with the user before any action that sends, creates, modifies, or deletes external data'
+    expect(buildRegular({ accessMode: 'auto' })).toContain(confirm)
+    expect(buildRegular({ accessMode: 'manual' })).toContain(confirm)
+    expect(buildRegular({ accessMode: 'full' })).not.toContain(confirm)
+    expect(buildScheduled({ accessMode: 'full' })).not.toContain(confirm)
   })
 
   it('drops the full static service catalog', () => {
