@@ -28,6 +28,7 @@ import {
   KEY_ASIDE_PREFIX,
   type SecretVault,
   STORAGE_STATES_ASIDE_PREFIX,
+  STORAGE_STATES_DIR,
   vaultDir,
   writePrivateFile,
 } from './secret-vault'
@@ -80,6 +81,14 @@ function parseStoredFile(text: string): StoredFile | undefined {
     return Array.isArray(parsed?.entries) ? parsed : undefined
   } catch {
     return undefined
+  }
+}
+
+function hasRecords(dir: string): boolean {
+  try {
+    return readdirSync(dir).some((name) => name.endsWith('.json'))
+  } catch {
+    return false
   }
 }
 
@@ -219,11 +228,6 @@ export class TotpStore {
     }
   }
 
-  /** Reports or recovers a missing or damaged vault key before reading. */
-  async recover(): Promise<void> {
-    await this.vault.recover()
-  }
-
   /** The keys to change, straight from the file. Only while it is locked. */
   private async loadToChange(): Promise<StoredFile> {
     const text = this.readText()
@@ -273,9 +277,31 @@ export class TotpStore {
     }
   }
 
+  /**
+   * The settings for the user to see. Entries whose encryption key is gone
+   * cannot be used, so their file is named instead of listing them as saved.
+   * It stays in place: once the key is back, so are they.
+   */
+  async checkedSettings(): Promise<TotpSettings> {
+    const settings = this.settings()
+    const states = join(dirname(this.path), STORAGE_STATES_DIR)
+    const unusable = [
+      ...(settings.entries.length > 0 ? [this.path] : []),
+      ...(hasRecords(states) ? [states] : []),
+    ]
+    if (unusable.length === 0) return settings
+    const problem = await this.vault.keyProblem().catch(() => undefined)
+    if (!problem) return settings
+    return {
+      ...settings,
+      entries: [],
+      damagedFiles: [...unusable, ...(settings.damagedFiles ?? [])],
+    }
+  }
+
   async setEnabled(enabled: boolean): Promise<TotpSettings> {
     await this.change((file) => ({ ...file, enabled }))
-    return this.settings()
+    return this.checkedSettings()
   }
 
   async add(input: {

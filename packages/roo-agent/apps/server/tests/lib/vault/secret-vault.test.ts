@@ -16,6 +16,7 @@ import {
   keychainKeyProvider,
   SecretVault,
   type SecurityRunner,
+  warnWhenUnavailable,
   writePrivateFile,
 } from '../../../src/lib/vault/secret-vault'
 
@@ -66,7 +67,7 @@ describe('SecretVault', () => {
     await expect(
       new SecretVault(fileKeyProvider(dir)).open(sealed, 'p'),
     ).rejects.toThrow(/damaged/)
-    expect(existsSync(join(dir, 'vault.key'))).toBe(false)
+    expect(readFileSync(join(dir, 'vault.key'), 'utf8')).toBe('damaged')
   })
 
   it('keeps the key in an owner-only file and reuses it', async () => {
@@ -93,6 +94,42 @@ describe('fileKeyProvider', () => {
     )
     const saved = await fileKeyProvider(dir).getKey()
     expect(keys.filter((key) => !key.equals(saved))).toEqual([])
+  })
+})
+
+describe('a lost key file', () => {
+  const RECORDS = JSON.stringify({ enabled: false, entries: [{ id: 'a' }] })
+
+  it('is put back from memory while Roo runs, so nothing is set aside', async () => {
+    const dir = tempDir()
+    const vault = new SecretVault(fileKeyProvider(dir))
+    const sealed = await vault.seal('old', 'p')
+    writeFileSync(join(dir, 'totp.json'), RECORDS)
+    for (const lose of [
+      () => rmSync(join(dir, 'vault.key')),
+      () => writeFileSync(join(dir, 'vault.key'), ''),
+    ]) {
+      lose()
+      expect(await vault.open(sealed, 'p')).toBe('old')
+      lose()
+      const next = await vault.seal('new', 'p')
+      // As after a restart: both open with the key in the file.
+      const restarted = new SecretVault(fileKeyProvider(dir))
+      expect(await restarted.open(sealed, 'p')).toBe('old')
+      expect(await restarted.open(next, 'p')).toBe('new')
+      expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(RECORDS)
+    }
+  })
+
+  it('leaves every file in place when it cannot be read or no new one can be made', async () => {
+    const dir = tempDir()
+    writeFileSync(join(dir, 'totp.json'), RECORDS)
+    mkdirSync(join(dir, 'vault.key'))
+    await expect(fileKeyProvider(dir).getKey()).rejects.toThrow()
+    expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(RECORDS)
+    expect(readdirSync(dir).some((name) => name.includes('corrupt'))).toBe(
+      false,
+    )
   })
 })
 
@@ -137,6 +174,52 @@ describe('keychainKeyProvider', () => {
       )
       expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
     }
+  })
+
+  it('puts the old records back when the new key cannot be stored', async () => {
+    const dir = tempDir()
+    const records = JSON.stringify({ enabled: true, entries: [{ id: 'a' }] })
+    writeFileSync(join(dir, 'totp.json'), records)
+    mkdirSync(join(dir, 'storage-states'))
+    writeFileSync(join(dir, 'storage-states', 'a.json'), '{}')
+    const provider = keychainKeyProvider(fakeSecurity([44]).run, dir)
+    await expect(provider.getKey()).rejects.toThrow(/Could not store/)
+    expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(records)
+    expect(readdirSync(join(dir, 'storage-states'))).toEqual(['a.json'])
+    expect(readdirSync(dir).some((name) => name.includes('corrupt'))).toBe(
+      false,
+    )
+  })
+
+  it('sets nothing aside when another Roo made the key meanwhile', async () => {
+    const dir = tempDir()
+    const records = JSON.stringify({ enabled: true, entries: [{ id: 'a' }] })
+    writeFileSync(join(dir, 'totp.json'), records)
+    const fake = fakeSecurity([44, 0])
+    const key = await keychainKeyProvider(fake.run, dir).getKey()
+    expect(key.toString('base64')).toBe(KEY)
+    expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
+    expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(records)
+  })
+
+  it('never makes a key or moves a file to open an old value', async () => {
+    const dir = tempDir()
+    const sealed = await new SecretVault(fileKeyProvider(tempDir())).seal(
+      'x',
+      'p',
+    )
+    const records = JSON.stringify({ enabled: true, entries: [{ id: 'a' }] })
+    writeFileSync(join(dir, 'totp.json'), records)
+    const fake = fakeSecurity([44])
+    // As the app builds it on a Mac.
+    const vault = new SecretVault(
+      warnWhenUnavailable(keychainKeyProvider(fake.run, dir)),
+    )
+    expect(await vault.keyProblem()).toBeUndefined()
+    await expect(vault.open(sealed, 'p')).rejects.toThrow(/missing/)
+    expect(await vault.keyProblem()).toBe('missing')
+    expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
+    expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(records)
   })
 
   it('reports a failed store instead of inventing a key', async () => {

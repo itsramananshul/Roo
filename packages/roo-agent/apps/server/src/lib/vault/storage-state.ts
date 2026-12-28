@@ -152,11 +152,6 @@ export class StorageStateStore {
     return join(this.dir, `${id}.json`)
   }
 
-  /** Reports or recovers a missing or damaged vault key before reading. */
-  async recover(): Promise<void> {
-    await this.vault.recover()
-  }
-
   private async read(id: string): Promise<StoredState> {
     let state: StoredState & { url?: string }
     try {
@@ -190,6 +185,14 @@ export class StorageStateStore {
       }
     }
     return states.sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  /** The sessions for the user to see; none while their key is gone. */
+  async usableList(): Promise<StorageStateInfo[]> {
+    const states = await this.list()
+    if (states.length === 0) return states
+    const problem = await this.vault.keyProblem().catch(() => undefined)
+    return problem ? [] : states
   }
 
   async save(
