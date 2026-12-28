@@ -20,6 +20,7 @@
 
 import { zValidator } from '@hono/zod-validator'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import {
@@ -121,13 +122,18 @@ function unreadableSitesMessage(entries: readonly string[]): string {
 export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
   const store = deps.store ?? dbBrowsingMemoryStore
   const siteRecipes = deps.siteRecipes ?? dbSiteRecipeStore
+  const browserSession = deps.browserSession
   const capturer =
     deps.capturer ??
     new BrowsingMemoryCapturer({
       store,
-      reader: deps.browserSession
-        ? new CdpTabReader(deps.browserSession)
-        : null,
+      reader: browserSession ? new CdpTabReader(browserSession) : null,
+      isAgentOpened: browserSession
+        ? (tabId) => {
+            const claim = tabOwnershipOf(browserSession).get(tabId)
+            return claim !== undefined && !claim.mark && !claim.handedOver
+          }
+        : undefined,
     })
 
   return new Hono<Env>()

@@ -486,7 +486,10 @@ describe('BrowsingMemoryCapturer', () => {
     return reader
   }
 
-  function capturer(reader: TabReader) {
+  function capturer(
+    reader: TabReader,
+    isAgentOpened?: (tabId: number) => boolean,
+  ) {
     const outcomes: CaptureOutcome[] = []
     let resolveNext: (() => void) | null = null
     const instance = new BrowsingMemoryCapturer({
@@ -494,6 +497,7 @@ describe('BrowsingMemoryCapturer', () => {
       reader,
       wait: async () => {},
       now: () => NOW,
+      ...(isAgentOpened && { isAgentOpened }),
       onOutcome: (_request, outcome) => {
         outcomes.push(outcome)
         resolveNext?.()
@@ -556,6 +560,18 @@ describe('BrowsingMemoryCapturer', () => {
       await instance.submit({ tabId: 1, url: 'https://example.com/a' }),
     ).toEqual({ status: 'refreshed' })
     expect(reader.reads).toBe(1)
+  })
+
+  it('does not remember a page only an agent opened', async () => {
+    useTempDb()
+    await store.updateSettings({ enabled: true })
+    const reader = fakeReader(article)
+    const { instance } = capturer(reader, (tabId) => tabId === 9)
+    expect(
+      await instance.submit({ tabId: 9, url: 'https://example.com/a' }),
+    ).toEqual({ status: 'skipped', reason: 'agent-opened' })
+    expect(reader.reads).toBe(0)
+    expect(await store.countPages()).toBe(0)
   })
 
   it('never reads excluded or paused sites', async () => {
