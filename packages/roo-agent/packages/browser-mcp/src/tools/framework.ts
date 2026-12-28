@@ -41,6 +41,11 @@ export type ToolOutputSchema = ZodObject<ZodRawShape>
 
 export interface ToolContext {
   session: BrowserSession
+  /**
+   * The session behind the checked one a script gets in Auto and Manual, by
+   * which what is known of the browser (such as open sign-ins) is kept.
+   */
+  innerSession?: BrowserSession
   defaultWindowId?: number
   defaultTabGroupId?: string
   signal?: AbortSignal
@@ -800,10 +805,10 @@ async function runGated(
       typeof args.groupId === 'string') ||
     (def.name === 'windows' && args.action === 'close')
   const midSolve =
-    handoffBlocksCall(ctx.session, def.name, args) ??
+    handoffBlocksCall(ctx.session, def.name, args, ctx.caller?.id) ??
     (needsLookup
       ? await abortable(
-          handoffBlocksCallAsync(ctx.session, def.name, args),
+          handoffBlocksCallAsync(ctx.session, def.name, args, ctx.caller?.id),
           ctx.signal,
         )
       : null)
@@ -817,7 +822,12 @@ async function runGated(
   const gated = new GatedCall(ctx.pageGate, def, args, ctx)
   try {
     await gated.begin()
-    return await runTool(def, args, { ...ctx, session: gated.session }, gated)
+    return await runTool(
+      def,
+      args,
+      { ...ctx, session: gated.session, innerSession: ctx.session },
+      gated,
+    )
   } catch (error) {
     if (!(error instanceof PageGateRefusal)) throw error
     return errorResult(`${def.name}: ${error.message}`)

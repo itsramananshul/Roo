@@ -209,6 +209,8 @@ export const server = {
   requests: [] as string[],
   /** What was handed to a live run, in order. */
   steered: [] as string[],
+  /** The tabs those came from. */
+  steeredFrom: [] as (SentTurn['browserContext'] | undefined)[],
   /** The status it answers such a message with. */
   steerStatus: 200,
   /** Saved conversations by id. */
@@ -248,6 +250,7 @@ export async function resetServer() {
   leftPanelChats.length = 0
   server.requests.length = 0
   server.steered.length = 0
+  server.steeredFrom.length = 0
   server.steerStatus = 200
   server.saved.clear()
   server.conversationErrors.clear()
@@ -385,7 +388,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (server.steerStatus !== 200) {
       return Response.json({ error: 'refused' }, { status: server.steerStatus })
     }
-    server.steered.push(((await request.json()) as SentTurn).message)
+    const steer = (await request.json()) as SentTurn
+    server.steered.push(steer.message)
+    server.steeredFrom.push(steer.browserContext)
     return Response.json({ steer: null })
   }
   if (path.endsWith('/steers')) return Response.json({ steers: server.waiting })

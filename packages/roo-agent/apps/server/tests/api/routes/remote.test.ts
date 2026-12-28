@@ -383,7 +383,12 @@ describe('remote routes', () => {
         await phone(`/api/chat/${conversation}/steer`, {
           method: 'POST',
           headers: json,
-          body: JSON.stringify({ message: 'also check prices', id: steer }),
+          body: JSON.stringify({
+            message: 'also check prices',
+            id: steer,
+            // A phone has no tab on the computer to hand over.
+            browserContext: { activeTab: { id: 7 } },
+          }),
         })
       ).status,
     ).toBe(200)
@@ -408,6 +413,10 @@ describe('remote routes', () => {
       `/remote/api/chat/${conversation}/steers`,
       `/remote/api/chat/${conversation}/steers/${steer}/now`,
     ])
+    expect(await forwarded[0]?.json()).toEqual({
+      message: 'also check prices',
+      id: steer,
+    })
 
     for (const [method, path] of [
       ['PATCH', `/api/chat/${conversation}/steers/${steer}`],

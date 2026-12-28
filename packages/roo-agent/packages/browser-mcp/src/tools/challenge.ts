@@ -348,11 +348,11 @@ export async function pageAttentionNotes(
       abandonChallengeHandoff(session, pageId)
       handoff = undefined
     }
-    const solver = describeSolverState(handoff)
+    const solver = describeSolverState(handoff, Date.now(), callerId)
     if (solver) notes.push(solver)
   } else if (handoff?.state === 'solving') {
     // The check may already be gone while the user finishes up in the tab.
-    const solver = describeSolverState(handoff)
+    const solver = describeSolverState(handoff, Date.now(), callerId)
     if (solver) notes.push(solver)
   }
   const chooser = pageUiOf(session)?.pendingFileChooser(pageId)

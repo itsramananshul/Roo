@@ -392,6 +392,16 @@ export function followUpRequest(
   } as HydratedChatRequest
 }
 
+/** `context` once the user has written from another tab during the run. */
+export function movedTo(
+  context: BrowserContext | undefined,
+  sentFrom: BrowserContext | undefined,
+): BrowserContext | undefined {
+  if (!sentFrom?.activeTab) return context
+  const { windowId, activeTab } = sentFrom
+  return { ...context, windowId, activeTab }
+}
+
 /**
  * The original browser context with its per-message parts removed and the
  * active tab's URL and title re-read from the browser when possible. Connected

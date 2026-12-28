@@ -468,6 +468,14 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     panelTabRef.current ??= resolvePanelTabId()
     return panelTabRef.current
   }
+  /** The tab the user writes in: the panel's own, else the one in front. */
+  const sendingTab = async () => {
+    const tabId =
+      optionsRef.current?.origin === 'newtab' ? undefined : await owningTab()
+    if (tabId !== undefined) return chrome.tabs.get(tabId)
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+    return tab
+  }
   /** Set once this panel acted on its chat, so a stored one no longer loads. */
   const selectionTouchedRef = useRef(false)
   /**
@@ -732,7 +740,12 @@ export const useChatSession = (options?: ChatSessionOptions) => {
    */
   const settleRunViewRef = useRef<() => Promise<void>>(async () => {})
   const steerMessageRef = useRef<
-    (params: { text: string; now?: boolean; conversation?: string }) => boolean
+    (params: {
+      text: string
+      now?: boolean
+      conversation?: string
+      tab?: Promise<chrome.tabs.Tab | undefined>
+    }) => boolean
   >(() => false)
   const handedOffSendsRef = useRef(new HandedOffSends())
   const retryingRef = useRef(false)
@@ -2011,17 +2024,27 @@ export const useChatSession = (options?: ChatSessionOptions) => {
     now?: boolean
     /** The chat it was written in, when another one may be open by now. */
     conversation?: string
+    /** The tab it was written in, when it is sent again. */
+    tab?: Promise<chrome.tabs.Tab | undefined>
   }): boolean => {
     const text = params.text.trim()
     if (!text) return false
     const id = crypto.randomUUID()
     const conversation = params.conversation ?? conversationIdRef.current
+    // Taken now: the user may switch tabs right after. A tab that can't be
+    // read must not cost the user their message.
+    const tab = params.tab ?? sendingTab().catch(() => undefined)
     if (conversation === conversationIdRef.current) {
       setPendingSteers((previous) => [...previous, { id, text, posted: false }])
     }
     void (async () => {
       try {
         const serverUrl = agentUrlRef.current ?? (await resolveAgentServerUrl())
+        const browserContext = buildRequestBrowserContext({
+          activeTab: await tab,
+          enabledMcpServers: [],
+          customMcpServers: [],
+        })
         const response = await fetch(
           `${serverUrl}/chat/${encodeURIComponent(conversation)}/steer`,
           {
@@ -2033,6 +2056,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
               message: text,
               id,
               ...(params.now && { now: true }),
+              ...(browserContext && { browserContext }),
             }),
           },
         )
@@ -2089,6 +2113,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
                 text,
                 now: params.now,
                 conversation,
+                tab,
               })
               // Another chat may be open, which has nothing to scroll to.
               const isShown = conversationIdRef.current === conversation

@@ -2477,6 +2477,21 @@ describe('a restart right after the user added something', () => {
       expect(after.records.size).toBe(0)
     })
 
+    it(`records the tab of the last message typed for ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      const tab = { activeTab: { id: 8, url: 'https://sushi.test/' } }
+      f.runs.enqueueSteer(id, 'no, here', 's1', tab)
+      f.runs.enqueueSteer(id, 'and hurry', 's2')
+      const recorded = () => f.records.get(id)?.progress.sentFrom
+      expect(recorded()).toEqual(tab)
+      f.runs.interruptTurn(id)
+      await Bun.sleep(20)
+      expect(f.runs.queuedSteers(id)).toEqual([])
+      expect(recorded()).toEqual(tab)
+      await f.service.stop(id)
+    })
+
     it(`writes nothing of an incognito chat with ${kind}`, async () => {
       const f = fixture()
       const id = await busy(kind, f, 'SECRET', { persist: false })

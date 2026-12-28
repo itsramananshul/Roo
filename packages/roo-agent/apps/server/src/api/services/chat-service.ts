@@ -41,7 +41,7 @@ import {
 } from '../../agent/attachments'
 import { streamErrorLog, streamErrorText } from '../../agent/chat-error'
 import { computerUseFlavor } from '../../agent/computer-use'
-import { formatUserMessage } from '../../agent/format-message'
+import { formatSentFrom, formatUserMessage } from '../../agent/format-message'
 import {
   activeGoal,
   clearGoal,
@@ -115,7 +115,10 @@ import { agentErrorLog, anyErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { DbAcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
-import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
+import {
+  type AskUserRequest,
+  askUserBroker,
+} from '../../lib/ask-user/ask-user-broker'
 import { heldTakeoverNote } from '../../lib/ask-user/ask-user-tool'
 import { resolveLLMConfig } from '../../lib/clients/llm/config'
 import {
@@ -182,6 +185,7 @@ import {
   type ConversationTabGroupPresentation,
   noticeMessage,
   noticesIn,
+  type QueuedSteer,
   type RunNotice,
   type StartConversationRunInput,
   type SteerChannel,
@@ -189,7 +193,7 @@ import {
 } from './conversation-runs'
 import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
-import { conversationOwnerId } from './mcp/tab-caller'
+import { conversationOwnerId, grantedTabIds } from './mcp/tab-caller'
 import { EMPTY_REPLY_NOTICE } from './reply-notice'
 import {
   continueMessage,
@@ -240,6 +244,7 @@ import {
   chainTurnStreams,
   followUpRequest,
   isTransientTurnError,
+  movedTo,
   RESUME_AFTER_ERROR_MESSAGE,
   refreshBrowserContext,
   retryAfterSecondsOf,
@@ -411,6 +416,8 @@ export class ChatService {
    * instruction or a goal reminder, not the text of a scheduled task.
    */
   private readonly followUps = new WeakSet<HydratedChatRequest>()
+  /** Set while the questions put to the user are followed (noteSignIns). */
+  private stopNotingSignIns: (() => void) | undefined
   /** Set once the startup resume has handled the interrupted runs. */
   private recoveryDone = false
   /**
@@ -423,6 +430,8 @@ export class ChatService {
       runId: string
       progress: RunProgress
       steps?: number
+      /** Tabs the user was asked to do a step in, such as signing in. */
+      signIns: Set<number>
       /** What the user added to the run and the agent was given. */
       delivered: RunMessage[]
     }
@@ -454,6 +463,10 @@ export class ChatService {
    * (a goal that goes on, a retry, a changed access mode) leaves it as it is.
    */
   private readonly userRequests = new Map<string, string>()
+  /** By conversation, the tab the user last wrote from while its run went on. */
+  private readonly sentFrom = new Map<string, BrowserContext>()
+  /** What the agent reads of messages typed during a run: also their tabs. */
+  private readonly toldMessages = new WeakMap<HydratedChatRequest, string>()
   /** Goal-loop turns with a queued user message: tell the agent to go on too. */
   private readonly goalContinuations = new WeakSet<HydratedChatRequest>()
   /** What an agent that took over from another one was told, for a restart. */
@@ -562,6 +575,9 @@ export class ChatService {
         applyRequestGoal(request)
         this.admitAccessMode(request, savedMode)
       })
+      if (!request.isScheduledTask) {
+        this.keepHandedTabs(request.conversationId, request.browserContext)
+      }
     } catch (error) {
       if (error instanceof ConversationRunAlreadyActiveError) {
         return Response.json(
@@ -862,6 +878,7 @@ export class ChatService {
         this.stoppedMessages.delete(request.conversationId)
         this.cutOffTurns.delete(request.conversationId)
         await this.noteIncognitoChat(request)
+        this.sentFrom.delete(request.conversationId)
         await this.keepInterruptedRun(request, resumption)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
@@ -1023,6 +1040,7 @@ export class ChatService {
     this.acpScheduledPages.delete(conversationId)
     if (pageId !== undefined) this.closeScheduledPage(pageId, conversationId)
     this.userRequests.delete(conversationId)
+    this.sentFrom.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.acpTurnGoals.delete(conversationId)
@@ -1048,7 +1066,7 @@ export class ChatService {
       completed: boolean
       reason: UndeliveredReason
       leftovers: string[]
-      entries: { id: string; text: string }[]
+      entries: QueuedSteer[]
       /** A save of the run's own end that is still going on. */
       kept?: Promise<void>
       /** Once the messages are with a follow-up run, or kept. */
@@ -1060,14 +1078,15 @@ export class ChatService {
     void deliverLeftoverMessages({
       completed,
       reason,
-      startFollowUp: () =>
-        this.startFollowUp(request, isAcp, leftovers, entries[0]?.id),
+      startFollowUp: () => this.startFollowUp(request, isAcp, entries),
       queueOnLiveRun: () =>
-        leftovers.every(
-          (message) =>
+        entries.every(
+          ({ text, browserContext }) =>
             this.conversationRuns.enqueueSteer(
               request.conversationId,
-              message,
+              text,
+              undefined,
+              browserContext,
             ) !== undefined,
         ),
       keepUndelivered: async (undeliveredReason) => {
@@ -1389,28 +1408,34 @@ export class ChatService {
   private async startFollowUp(
     request: HydratedChatRequest,
     isAcp: boolean,
-    messages: readonly string[],
-    messageId: string | undefined,
+    entries: readonly QueuedSteer[],
   ): Promise<void> {
     if (
       this.conversationRuns.getSnapshot(request.conversationId)?.status ===
       'running'
     ) {
       // Another turn started first: it takes the messages instead.
-      for (const message of messages) {
-        this.conversationRuns.enqueueSteer(request.conversationId, message)
+      for (const { text, browserContext } of entries) {
+        this.conversationRuns.enqueueSteer(
+          request.conversationId,
+          text,
+          undefined,
+          browserContext,
+        )
       }
       return
     }
     // The undelivered instruction becomes the next turn's user message, so the
     // agent continues from what the user actually asked, not from the prompt
     // that started the previous turn.
+    const told = this.takeSendingTabs(request, entries)
     const next = followUpRequest(
       request,
-      messages.join('\n\n'),
-      await refreshBrowserContext(this.deps.browser, request.browserContext),
+      entries.map(({ text }) => text).join('\n\n'),
+      await this.followUpContext(request),
     )
-    next.messageId = messageId
+    next.messageId = entries[0]?.id
+    this.toldMessages.set(next, told.join('\n\n'))
     this.followUps.add(next)
     this.goOnFromLastTurn(next, isAcp)
     await this.startRun(next)
@@ -2042,6 +2067,7 @@ export class ChatService {
           (next) => {
             current = next
             next.messageId = following.messageId
+            if (following.told) this.toldMessages.set(next, following.told)
             if (following.goalContinue) this.goalContinuations.add(next)
             if (!following.fromUser) this.goalTurns.add(next)
             if (following.metadata) {
@@ -2122,7 +2148,7 @@ export class ChatService {
       request = followUpRequest(
         failed,
         RESUME_AFTER_ERROR_MESSAGE,
-        await refreshBrowserContext(this.deps.browser, failed.browserContext),
+        await this.followUpContext(failed),
       )
       if (this.goalContinuations.has(failed)) {
         this.goalContinuations.add(request)
@@ -2485,7 +2511,7 @@ export class ChatService {
     const next = followUpRequest(
       request,
       message,
-      await refreshBrowserContext(this.deps.browser, request.browserContext),
+      await this.followUpContext(request),
     )
     this.followUps.add(next)
     this.goOnFromLastTurn(next, isAcp)
@@ -2532,6 +2558,8 @@ export class ChatService {
   ):
     | {
         message: string
+        /** The same as the agent reads it, when that says more. */
+        told?: string
         fromUser: boolean
         messageId?: string
         metadata?: InternalNoteMetadata
@@ -2544,8 +2572,10 @@ export class ChatService {
     // the run and is kept as undelivered when the run settles as failed.
     if (outcome.errored) return undefined
     // At a turn boundary; this also completes a pending "steer now".
-    const [first] = this.conversationRuns.listSteers(request.conversationId)
+    const queued = this.conversationRuns.queuedSteers(request.conversationId)
+    const [first] = queued
     const steers = this.conversationRuns.takeTurnSteers(request.conversationId)
+    const told = this.takeSendingTabs(request, queued)
     if (first && steers.length > 0) {
       // They become one message, which keeps the id of the first.
       this.recordDelivered(request.conversationId, [
@@ -2604,6 +2634,7 @@ export class ChatService {
       message: hasSteers
         ? steers.join('\n\n')
         : [...steers, ...(goal ? [GOAL_CONTINUE_MESSAGE] : [])].join('\n\n'),
+      ...(hasSteers && { told: told.join('\n\n') }),
       fromUser: hasSteers,
       messageId: hasSteers ? first?.id : undefined,
       ...(hasSteers && goal && { goalContinue: true as const }),
@@ -3274,7 +3305,7 @@ export class ChatService {
       )
     const userContent =
       formatUserMessage(
-        request.message,
+        this.toldMessages.get(request) ?? request.message,
         resolvedMessageContext,
         request.selectedText,
         request.selectedTextSource,
@@ -3711,6 +3742,7 @@ export class ChatService {
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
     this.userRequests.delete(conversationId)
+    this.sentFrom.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
     this.sharedHistory.delete(conversationId)
@@ -3902,7 +3934,7 @@ export class ChatService {
     const attachedDocuments = formatAttachmentsForPrompt(preparedAttachments)
     const userContent =
       formatUserMessage(
-        request.message,
+        this.toldMessages.get(request) ?? request.message,
         browserContext,
         request.selectedText,
         request.selectedTextSource,
@@ -4230,10 +4262,23 @@ export class ChatService {
     // non-scheduled runs are recorded. Scheduled runs keep their own history.
     if (!shouldPersist(request)) return
     const progress = resumption?.progress ?? initialRunProgress(request)
-    const recorded = { runId, progress, delivered: progress.messages ?? [] }
+    const recorded = {
+      runId,
+      progress,
+      signIns: new Set(
+        progress.tabs.filter((tab) => tab.signIn).map((tab) => tab.id),
+      ),
+      delivered: progress.messages ?? [],
+    }
     this.recordedRuns.set(request.conversationId, recorded)
     // Something may have been queued while the run was being prepared.
-    recorded.progress = this.withRunMessages(request.conversationId, progress)
+    recorded.progress = this.withRunMessages(request.conversationId, {
+      ...progress,
+      browserId: this.browserId(),
+    })
+    this.stopNotingSignIns ??= askUserBroker.subscribe((open) =>
+      this.noteSignIns(open),
+    )
     const names = resumption?.customMcpServerNames ?? []
     const droppedAttachments = resumption?.droppedAttachments ?? []
     const hadSelectedText = resumption?.hadSelectedText === true
@@ -4279,6 +4324,10 @@ export class ChatService {
     if (this.recordedRuns.get(conversationId)?.runId === runId) {
       this.recordedRuns.delete(conversationId)
     }
+    if (this.recordedRuns.size === 0) {
+      this.stopNotingSignIns?.()
+      this.stopNotingSignIns = undefined
+    }
     // A record left behind would have the task done again after a restart.
     void insist(() => this.getRunStates().finish(conversationId, runId)).catch(
       (error) =>
@@ -4306,11 +4355,11 @@ export class ChatService {
         return url ? [{ id, url }] : []
       })
     recorded.steps = (recorded.steps ?? 0) + 1
-    const tabs = await this.ownedRunTabs(conversationId, pages)
     const progress = this.withRunMessages(conversationId, {
       saved: true,
       requestSaved: true,
-      tabs,
+      tabs: this.ownedRunTabs(conversationId, pages, recorded.signIns),
+      browserId: this.browserId(),
       ...(panelTabs.length > 0 && { panelTabs }),
       stepsSinceResume: recorded.steps,
       lastStepAt: Date.now(),
@@ -4328,14 +4377,17 @@ export class ChatService {
     conversationId: string,
     progress: RunProgress,
   ): RunProgress {
-    const { messages: _earlier, ...rest } = progress
+    const { messages: _earlier, sentFrom: _from, ...rest } = progress
+    const queued = this.conversationRuns.queuedSteers(conversationId)
+    const sentFrom =
+      queued.findLast((steer) => steer.browserContext)?.browserContext ??
+      this.sentFrom.get(conversationId)
     const messages = [
       ...(this.recordedRuns.get(conversationId)?.delivered ?? []),
-      ...this.conversationRuns
-        .listSteers(conversationId)
-        .map(({ id, text }) => ({ id, text })),
+      ...queued.map(({ id, text }) => ({ id, text })),
     ]
-    return messages.length > 0 ? { ...rest, messages } : rest
+    if (messages.length === 0) return rest
+    return { ...rest, messages, ...(sentFrom && { sentFrom }) }
   }
 
   /** Records what the user added to a run, so that a restart keeps it. */
@@ -4371,36 +4423,134 @@ export class ChatService {
   }
 
   /** The tabs a conversation's runs own now, with their current URLs. */
-  private async ownedRunTabs(
+  private ownedRunTabs(
     conversationId: string,
-    pages: Awaited<ReturnType<Browser['listPages']>>,
-  ): Promise<RunTab[]> {
-    const ids =
-      this.tabOwnership()?.ownedBy(conversationOwnerId(conversationId)) ?? []
-    if (ids.length === 0) return []
+    pages: readonly { tabId?: number; url?: string }[],
+    signIns: ReadonlySet<number>,
+  ): RunTab[] {
+    const ownership = this.tabOwnership()
+    const ids = ownership?.ownedBy(conversationOwnerId(conversationId)) ?? []
     return ids.flatMap((id) => {
       const url = pages.find((page) => page.tabId === id)?.url
-      return url ? [{ id, url }] : []
+      if (!url) return []
+      const claim = ownership?.get(id)
+      return [
+        {
+          id,
+          url,
+          ...(signIns.has(id) && { signIn: true as const }),
+          ...(claim?.handedOver && { handedOver: true as const }),
+          ...(claim?.fullAccess && { fullAccess: true as const }),
+        },
+      ]
     })
   }
 
+  private browserSession(): Browser['session'] | undefined {
+    // Tests may pass no browser, or one without a session.
+    return (this.deps.browser as Partial<Pick<Browser, 'session'>> | undefined)
+      ?.session
+  }
+
+  /**
+   * Records which of a run's tabs the user has for a step such as signing in,
+   * before they do it: that step moves the tab on to another page, by which a
+   * restart meanwhile would no longer know it.
+   */
+  private noteSignIns(open: readonly AskUserRequest[]): void {
+    for (const { kind, conversationId, page } of open) {
+      if (kind !== 'takeover' || !conversationId) continue
+      const recorded = this.recordedRuns.get(conversationId)
+      if (!recorded || page?.tabId === undefined) continue
+      if (recorded.signIns.has(page.tabId)) continue
+      recorded.signIns.add(page.tabId)
+      const [tab] = this.ownedRunTabs(
+        conversationId,
+        [page],
+        recorded.signIns,
+      ).filter(({ id }) => id === page.tabId)
+      if (!tab) continue
+      recorded.progress = {
+        ...recorded.progress,
+        tabs: [
+          ...recorded.progress.tabs.filter(({ id }) => id !== tab.id),
+          tab,
+        ],
+      }
+      this.recordRunMessages(conversationId)
+    }
+  }
+
+  private browserId(): string | undefined {
+    return this.browserSession()?.protocol?.browserId?.()
+  }
+
   private tabOwnership(): TabOwnership | undefined {
-    // Tests may pass a browser without a session.
-    const session = (this.deps.browser as Partial<Pick<Browser, 'session'>>)
-      .session
+    const session = this.browserSession()
     return session ? tabOwnershipOf(session) : undefined
   }
 
   /**
+   * The tab the user sent a message from and the tabs attached to it stay
+   * usable for the chat (tab-ownership.ts, keepHandOver). A private one still
+   * is only within reach of a message from its own window (private-tabs.ts).
+   */
+  private keepHandedTabs(
+    conversationId: string,
+    browserContext: BrowserContext | undefined,
+  ): void {
+    const session = this.browserSession()
+    if (!session) return
+    for (const tabId of grantedTabIds(session, browserContext)) {
+      tabOwnershipOf(session).keepHandOver(
+        tabId,
+        conversationOwnerId(conversationId),
+      )
+    }
+  }
+
+  /**
+   * Takes over the tabs that messages typed during a run were sent from, as
+   * for any new message: each is handed to the chat, and the run goes on from
+   * the last. Returns the messages as the agent reads them.
+   */
+  private takeSendingTabs(
+    run: Pick<ResolvedAgentConfig, 'conversationId' | 'isScheduledTask'>,
+    steers: readonly QueuedSteer[],
+  ): string[] {
+    return steers.map(({ text, browserContext }) => {
+      // A scheduled run keeps to the page it was given.
+      if (browserContext?.activeTab && !run.isScheduledTask) {
+        this.sentFrom.set(run.conversationId, browserContext)
+        this.keepHandedTabs(run.conversationId, browserContext)
+      }
+      return formatSentFrom(text, browserContext)
+    })
+  }
+
+  /** The browser context for a turn that Roo starts itself. */
+  private followUpContext(
+    request: HydratedChatRequest,
+  ): Promise<BrowserContext | undefined> {
+    return refreshBrowserContext(
+      this.deps.browser,
+      movedTo(
+        request.browserContext,
+        this.sentFrom.get(request.conversationId),
+      ),
+    )
+  }
+
+  /**
    * Gives a resumed run back the tabs it owned before the restart. Ownership
-   * lives in memory, so after a restart they read as the user's. A Chrome tab
-   * id may name a different tab after a browser restart, so a tab is taken
-   * back only while it still shows the page the run left it on, and never
+   * lives in memory, so after a restart they read as the user's. A tab is
+   * taken back only while it is still the same one (matchSavedTab), and never
    * from another agent that is working in it.
    */
   private reclaimRunTabs(
     record: RunStateRecord,
     pages: Parameters<typeof matchSavedTab>[1],
+    sameBrowser: boolean,
     label: string,
   ): RunTab[] {
     const ownership = this.tabOwnership()
@@ -4408,7 +4558,7 @@ export class ChatService {
     const caller = { id: conversationOwnerId(record.conversationId), label }
     const reclaimed: RunTab[] = []
     for (const tab of record.progress.tabs) {
-      const page = matchSavedTab(tab, pages)
+      const page = matchSavedTab(tab, pages, sameBrowser)
       if (!page) continue
       const claim = ownership.get(tab.id)
       if (
@@ -4419,8 +4569,12 @@ export class ChatService {
       ) {
         continue
       }
-      ownership.claim(tab.id, caller)
-      reclaimed.push({ id: tab.id, url: page.url })
+      const { handedOver, fullAccess } = tab
+      Object.assign(ownership.claim(tab.id, caller), {
+        ...(handedOver && { handedOver }),
+        ...(fullAccess && { fullAccess }),
+      })
+      reclaimed.push({ ...tab, url: page.url })
     }
     return reclaimed
   }
@@ -4727,9 +4881,13 @@ export class ChatService {
       const customMcpServerNames = storedCustomMcpServerNames(record.request)
       const droppedAttachments = storedAttachmentNames(record.request)
       const hadSelectedText = storedHadSelectedText(record.request)
+      const { browserId } = record.progress
+      const sameBrowser =
+        browserId !== undefined && browserId === this.browserId()
       const tabs = this.reclaimRunTabs(
         record,
         pages,
+        sameBrowser,
         conversationTabGroup({
           ...hydrated.request,
           message: record.userRequest,
@@ -4739,7 +4897,7 @@ export class ChatService {
       // while their tab still shows the page it showed (a tab id may name a
       // different tab after a browser restart).
       const panelTabs = (record.progress.panelTabs ?? []).flatMap((tab) => {
-        const page = matchSavedTab(tab, pages)
+        const page = matchSavedTab(tab, pages, sameBrowser)
         return page ? [{ id: tab.id, url: page.url }] : []
       })
       const added = record.progress.messages ?? []
@@ -4755,20 +4913,6 @@ export class ChatService {
         return
       }
       if (!(await this.interruptedRunStillWaiting(record, existed))) return
-      const request = followUpRequest(
-        hydrated.request,
-        resumeAfterRestartMessage(current.text, {
-          droppedCustomMcpServers: customMcpServerNames,
-          droppedAttachments,
-          hadSelectedText,
-          // Saved with the chat, but the agent may never have been given it.
-          fullRequest: current.isLater || !requestInHistory(record.progress),
-          added: current.added,
-          handOver: current.isLater ? undefined : handOver,
-        }),
-        browserContextForResume(hydrated.request.browserContext, pages),
-      )
-      const requestId = this.markResumeNote(request, record, requestSaved)
       try {
         await hydrateGoal(record.conversationId)
         const mode = await this.savedAccessMode(record.conversationId)
@@ -4778,14 +4922,36 @@ export class ChatService {
         // saved.
         if (!this.accessModes.has(record.conversationId)) {
           if (mode === UNREADABLE_MODE) {
-            this.standInForMode(record.conversationId, request.accessMode)
+            this.standInForMode(
+              record.conversationId,
+              hydrated.request.accessMode,
+            )
           } else {
             this.accessModes.set(
               record.conversationId,
-              mode ?? request.accessMode ?? 'full',
+              mode ?? hydrated.request.accessMode ?? 'full',
             )
           }
         }
+        const request = followUpRequest(
+          hydrated.request,
+          resumeAfterRestartMessage(current.text, {
+            droppedCustomMcpServers: customMcpServerNames,
+            droppedAttachments,
+            hadSelectedText,
+            // Saved with the chat, but the agent may never have been given it.
+            fullRequest: current.isLater || !requestInHistory(record.progress),
+            added: current.added,
+            handOver: current.isLater ? undefined : handOver,
+            fullAccess: this.accessModes.get(record.conversationId) === 'full',
+          }),
+          browserContextForResume(
+            movedTo(hydrated.request.browserContext, record.progress.sentFrom),
+            pages,
+            sameBrowser,
+          ),
+        )
+        const requestId = this.markResumeNote(request, record, requestSaved)
         await this.startRun(request, undefined, {
           resumeCount: resumesInARow(record),
           startedAt: record.startedAt,
@@ -4810,6 +4976,15 @@ export class ChatService {
           hadSelectedText,
           handOver,
         })
+        // Unless the user has handed it to another chat since the start.
+        for (const tabId of browserContextTabIds(request.browserContext)) {
+          const ownership = this.tabOwnership()
+          if (ownership?.isHandedOver(tabId)) continue
+          ownership?.keepHandOver(
+            tabId,
+            conversationOwnerId(record.conversationId),
+          )
+        }
         resumed[index] = true
         logger.info('Resumed a run interrupted by a restart', {
           conversationId: record.conversationId,
@@ -5399,7 +5574,7 @@ export class ChatService {
         // into durable history when the turn ends. While a "steer now" is
         // landing it drains nothing: the queue is the next turn's message,
         // and folding it into the interrupted turn would leave it unanswered.
-        drainSteers: () => this.drainSteers(agentConfig.conversationId),
+        drainSteers: () => this.drainSteers(agentConfig),
         userRequest: () => this.userRequests.get(agentConfig.conversationId),
       })
       return { agent, browserToolLease }
@@ -5409,23 +5584,30 @@ export class ChatService {
     }
   }
 
-  private drainSteers(conversationId: string): string[] {
-    const queued = this.conversationRuns
-      .listSteers(conversationId)
-      .map(({ id, text }) => ({ id, text }))
-    const texts = this.conversationRuns.takeSteers(conversationId)
-    if (texts.length > 0) {
-      this.recordDelivered(conversationId, queued)
-      const live = this.deps.sessionStore.get(conversationId)
-      if (live) {
-        live.steered ??= []
-        live.steered.push(...queued)
+  private drainSteers(
+    run: Pick<ResolvedAgentConfig, 'conversationId' | 'isScheduledTask'>,
+  ): string[] {
+    const { conversationId } = run
+    const queued = this.conversationRuns.queuedSteers(conversationId)
+    if (this.conversationRuns.takeSteers(conversationId).length === 0) return []
+    const before = this.sentFrom.get(conversationId)
+    const told = this.takeSendingTabs(run, queued)
+    const messages = queued.map(({ id, text }) => ({ id, text }))
+    this.recordDelivered(conversationId, messages)
+    const live = this.deps.sessionStore.get(conversationId)
+    if (live) {
+      live.steered ??= []
+      live.steered.push(...messages)
+      const sentFrom = this.sentFrom.get(conversationId)
+      if (sentFrom !== before) {
+        live.browserContext = movedTo(live.browserContext, sentFrom)
+        live.browserToolLease.updateBrowserContext(live.browserContext)
       }
-      actionCacheRecorder.mixIn(conversationId)
     }
+    actionCacheRecorder.mixIn(conversationId)
     // Only the new ones: the SDK carries earlier steps' prompts forward,
     // so returning the whole set would repeat each instruction.
-    return texts
+    return told
   }
 
   private buildMcpServerKey(browserContext?: BrowserContext): string {

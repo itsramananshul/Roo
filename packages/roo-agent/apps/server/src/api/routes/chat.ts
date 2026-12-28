@@ -47,6 +47,7 @@ import {
   WarmChatRequestSchema,
 } from '../types'
 import { isTrustedAppRequest } from '../utils/request-auth'
+import { resolveBrowserContextPageIds } from '../utils/resolve-browser-context-page-ids'
 import { ConversationIdParamSchema } from '../utils/validation'
 
 const WorkerQuerySchema = z.object({
@@ -375,8 +376,16 @@ export function createChatRoutes(deps: ChatRouteDeps): Hono<Env> {
     async (c) => {
       const { conversationId } = c.req.valid('param')
       if (!isTrustedAppRequest(c)) return c.json({ error: 'Forbidden' }, 403)
-      const { message, id, now } = c.req.valid('json')
-      const steer = conversationRuns.enqueueSteer(conversationId, message, id)
+      const { message, id, now, browserContext } = c.req.valid('json')
+      const steer = conversationRuns.enqueueSteer(
+        conversationId,
+        message,
+        id,
+        // Without its page id the agent still learns the tab's address.
+        await resolveBrowserContextPageIds(deps.browser, browserContext).catch(
+          () => browserContext,
+        ),
+      )
       // An agent waiting for an answer reads no messages, so one written now
       // would lie there until the card is answered as well. It takes the
       // place of the question instead.

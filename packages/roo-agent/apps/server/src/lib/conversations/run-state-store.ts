@@ -10,6 +10,10 @@
  */
 
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
+import {
+  type BrowserContext,
+  BrowserContextSchema,
+} from '@roo/shared/schemas/browser-context'
 import { and, eq, ne } from 'drizzle-orm'
 import { getDb, type RooDatabase } from '../db'
 import { conversationRunStates } from '../db/schema'
@@ -28,9 +32,14 @@ export type RunStateStatus =
 
 /** A tab the run owned, as it was at the run's last checkpoint. */
 export interface RunTab {
-  /** Chrome tab id; only trusted again while it still shows `url`. */
+  /** Chrome tab id; when it is trusted again, see matchSavedTab. */
   id: number
   url: string
+  /** The user had it for a step only they can do, such as signing in. */
+  signIn?: true
+  /** What the run's claim on it rested on (tab-ownership.ts, TabClaim). */
+  handedOver?: true
+  fullAccess?: true
 }
 
 /** Something the user sent while a run was going. */
@@ -53,6 +62,8 @@ export interface RunProgress {
    * routed back to them (routing only; no panel is opened).
    */
   panelTabs?: RunTab[]
+  /** The start of the browser the tab ids are from (CdpConnection.browserId). */
+  browserId?: string
   /**
    * Steps saved since the run last started or resumed. A resumed run that
    * gets work done is no crash loop, so its resume budget starts over.
@@ -72,6 +83,8 @@ export interface RunProgress {
    * still queued. The chat may not hold it yet, so a restart reads it here.
    */
   messages?: RunMessage[]
+  /** The tab the last of them came from, when it has one. */
+  sentFrom?: BrowserContext
 }
 
 export const EMPTY_RUN_PROGRESS: RunProgress = { saved: false, tabs: [] }
@@ -341,27 +354,33 @@ function toProgress(value: unknown): RunProgress {
     saved,
     tabs,
     panelTabs,
+    browserId,
     stepsSinceResume,
     lastStepAt,
     requestSaved,
     messages,
+    sentFrom,
   } = value as {
     saved?: unknown
     tabs?: unknown
     panelTabs?: unknown
+    browserId?: unknown
     stepsSinceResume?: unknown
     lastStepAt?: unknown
     requestSaved?: unknown
     messages?: unknown
+    sentFrom?: unknown
   }
   const panels = toRunTabs(panelTabs)
   const added = toRunMessages(messages)
+  const from = BrowserContextSchema.safeParse(sentFrom)
   // Every field written is read back: the step count and time are what keep
   // a long task resuming across restarts (see planRunRecovery).
   return {
     saved: saved === true,
     tabs: toRunTabs(tabs),
     ...(panels.length > 0 && { panelTabs: panels }),
+    ...(typeof browserId === 'string' && { browserId }),
     ...(Number.isInteger(stepsSinceResume) &&
       (stepsSinceResume as number) >= 0 && {
         stepsSinceResume: stepsSinceResume as number,
@@ -369,6 +388,7 @@ function toProgress(value: unknown): RunProgress {
     ...(Number.isFinite(lastStepAt) && { lastStepAt: lastStepAt as number }),
     ...(typeof requestSaved === 'boolean' && { requestSaved }),
     ...(added.length > 0 && { messages: added }),
+    ...(from.success && { sentFrom: from.data }),
   }
 }
 
