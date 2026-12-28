@@ -50,6 +50,7 @@ import {
 } from '@roo/browser-mcp/tools/framework'
 import { frontPage } from '@roo/browser-mcp/tools/private-tabs'
 import {
+  isSignInPage,
   type OpenSiteTab,
   otherSignedInTab,
 } from '@roo/browser-mcp/tools/signed-in-tab'
@@ -127,8 +128,8 @@ export function formatAskUserResponse(response: AskUserResponse): string {
 }
 
 /**
- * The page a takeover hands over: the one the agent named, else the panel's
- * active tab, else the tab in front (never another chat's private one).
+ * The page a takeover hands over: the one the agent named, else (in Full
+ * access) the sign-in page it used last, else the panel's active tab, else the tab in front (never another chat's private one).
  */
 async function resolveTakeoverPage(
   ctx: ToolContext,
@@ -136,6 +137,8 @@ async function resolveTakeoverPage(
   browserContext: BrowserContext | undefined,
 ): Promise<number | undefined> {
   if (page !== undefined) return page
+  const signIn = await ownSignInPage(ctx).catch(() => undefined)
+  if (signIn !== undefined) return signIn
   const active = browserContext?.activeTab
   if (active?.pageId !== undefined) return active.pageId
   if (active?.id !== undefined) {
@@ -145,6 +148,17 @@ async function resolveTakeoverPage(
     if (resolved !== undefined) return resolved
   }
   return (await frontPage(ctx))?.pageId
+}
+
+/** The page a Full access agent used last, when that asks to sign in. */
+async function ownSignInPage(ctx: ToolContext): Promise<number | undefined> {
+  if (!ctx.fullAccess || !ctx.caller) return undefined
+  const pages = await ctx.session.pages.list()
+  const tabId = tabOwnershipOf(ctx.session).lastUsedBy(ctx.caller.id, (id) =>
+    pages.some((page) => page.tabId === id),
+  )
+  const last = pages.find((page) => page.tabId === tabId)
+  return last && (await isSignInPage(ctx, last)) ? last.pageId : undefined
 }
 
 /**
