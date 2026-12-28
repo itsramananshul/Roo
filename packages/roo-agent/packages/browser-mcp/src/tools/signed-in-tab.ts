@@ -164,11 +164,15 @@ export async function otherSignedInTab(
         !told.has(page.pageId) &&
         siteOf(page.url) !== undefined &&
         rank(page) >= 0 &&
-        !isNamedSignIn(page) &&
         visibleToCaller(ctx, page) &&
         !pageHeldByOther(ctx.session, ctx.caller, page.pageId),
     )
-    .sort((a, b) => rank(a) - rank(b))
+    // A name is only a hint: some sites keep "login" in it once signed in.
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        Number(isNamedSignIn(a)) - Number(isNamedSignIn(b)),
+    )
   for (const page of candidates.slice(0, MAX_LOOKS)) {
     if (await asksToSignIn(ctx, page.pageId, page.url)) continue
     told.add(page.pageId)
