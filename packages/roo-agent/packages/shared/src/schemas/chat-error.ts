@@ -25,6 +25,7 @@ export const CHAT_ERROR_CODES = [
   'provider_config', // missing/invalid provider setup, caught before streaming
   'context_length', // prompt exceeded the model's window
   'content_filter', // upstream refused the content
+  'region_blocked', // provider does not serve the user's country or region
   'connection_failed', // provider or agent server unreachable
   'provider_unavailable', // 5xx, overloaded, or upstream outage
   'unknown',
