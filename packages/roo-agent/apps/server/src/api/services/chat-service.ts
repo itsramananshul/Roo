@@ -5263,6 +5263,8 @@ export class ChatService {
         rooId: this.deps.rooId,
         aiSdkDevtoolsEnabled: this.deps.aiSdkDevtoolsEnabled,
         outputFileAccess,
+        hidesPrivateWindow: async () =>
+          (await browserToolLease.hidesPrivateWindow?.()) === true,
         ...replacing,
         // Steering queue for this conversation. The agent drains it at each
         // model step, so a message typed mid-run reaches the model immediately.

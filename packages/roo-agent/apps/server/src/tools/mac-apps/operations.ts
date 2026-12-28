@@ -21,6 +21,8 @@ import {
 import { ocrImageFile } from '@roo/browser-mcp/documents/ocr'
 import { getToolOutputFolder } from '@roo/browser-mcp/output-file'
 import { z } from 'zod/v4'
+import { ROO_BROWSER_BUNDLE_ID } from '../../lib/default-browser/default-browser-service'
+import { ROO_BUNDLE_ID } from '../../lib/updates/installer'
 import { destructiveKeyCombo, parseKeyCombo } from './keys'
 import {
   BLOCKED_APPS,
@@ -202,6 +204,12 @@ export interface MacAppsContext {
     question: string,
     signal?: AbortSignal,
   ) => Promise<boolean | { handBack: string }>
+  /**
+   * Whether a private window of Roo is open that this conversation must not
+   * see. Roo's windows with pages stay out of reach then; what Roo asks in a
+   * dialog or a sheet does not.
+   */
+  hidesPrivateWindow?: () => Promise<boolean>
   /** Test seams. */
   run?: ScriptRunner
   session?: MacAppsSession
@@ -253,6 +261,12 @@ export const macForegroundLane = new ExclusiveLane(
   "The Mac's keyboard and frontmost app",
   MAC_FOREGROUND_WAIT_MS,
 )
+const PRIVATE_WINDOW = 'private-window'
+const PRIVATE_WINDOW_TEXT =
+  "A private window of Roo is open, so mac_apps does not show or use Roo's own windows and menus. Nothing was done. Use the browser tools for tabs and pages; dialogs of Roo are still listed by tree."
+const PAGES_HIDDEN_NOTE =
+  "Roo's own windows are not listed while a private window is open; use the browser tools for tabs and pages."
+const ROO_BUNDLE_IDS = [ROO_BUNDLE_ID, ROO_BROWSER_BUNDLE_ID]
 const FOREGROUND_BUSY = 'foreground-busy'
 const FOREGROUND_BUSY_TEXT =
   "Another task is using the Mac's keyboard and frontmost app right now, so nothing was done. Try again in a moment."
@@ -275,6 +289,7 @@ async function onForeground<T>(
 
 function failureText(outcome: Extract<ScriptOutcome, { ok: false }>): string {
   if (outcome.detail === FOREGROUND_BUSY) return FOREGROUND_BUSY_TEXT
+  if (outcome.detail === PRIVATE_WINDOW) return PRIVATE_WINDOW_TEXT
   switch (outcome.kind) {
     case 'accessibility':
       return ACCESSIBILITY_STEPS
@@ -309,6 +324,8 @@ interface AppEntry {
   bundleId: string
   frontmost?: boolean
   hidden?: boolean
+  /** Its windows with pages were left out. */
+  pagesHidden?: boolean
   windows?: Array<{
     index: number
     title: string
@@ -372,6 +389,7 @@ function formatApps(apps: readonly AppEntry[]): string {
       .join(', ')
     return `- ${describeApp(app)}${flags.length ? ` ${flags.join(', ')}` : ''}${windows ? ` — windows: ${windows}` : ' — no windows'}`
   })
+  if (apps.some((app) => app.pagesHidden)) lines.push(PAGES_HIDDEN_NOTE)
   return `Running apps (${apps.length}):\n${lines.join('\n')}`
 }
 
@@ -451,7 +469,16 @@ export async function runMacApps(
   if ((ctx.platform ?? process.platform) !== 'darwin') {
     return fail('mac_apps works only on macOS.')
   }
-  const run = ctx.run ?? runMacAppsScript
+  const runScript = ctx.run ?? runMacAppsScript
+  const run: ScriptRunner = async (req, signal) => {
+    // Asked each time: one can open while wait_for watches.
+    const hides = await ctx.hidesPrivateWindow?.()
+    if (!hides) return await runScript(req, signal)
+    const out = await runScript({ ...req, hidePagesOf: ROO_BUNDLE_IDS }, signal)
+    return out.ok && out.value.refused === PRIVATE_WINDOW && !out.value.typed
+      ? { ok: false, kind: 'other', detail: PRIVATE_WINDOW }
+      : out
+  }
   const session = ctx.session ?? macAppsSessions.get(ctx.conversationId)
   const call = async (req: ScriptRequest): Promise<ScriptOutcome> =>
     FOREGROUND_MODES.has(req.mode)
@@ -1221,6 +1248,8 @@ export function formatTree(
         `(Truncated${compact.omitted ? `: ${compact.omitted} more elements not listed` : ''}. Call tree with ref=<a container ref> for one part, or raise max_nodes.)`,
       )
     }
+  } else if (value.pagesHidden === true && windows.length === 0) {
+    parts.push(PAGES_HIDDEN_NOTE)
   } else if (!menubar) {
     parts.push(
       windows.length > 0
@@ -1345,8 +1374,18 @@ async function screenshotTarget(
   args: MacAppsInput,
   call: Kit['call'],
   screen: { w: number; h: number } | undefined,
+  hidesPrivateWindow: boolean,
 ): Promise<ShotTarget | MacAppsToolResult> {
   if (args.whole_screen) {
+    if (hidesPrivateWindow) {
+      const pages = await call({ mode: 'pages_on_screen' })
+      if (!pages.ok) return fail(failureText(pages))
+      if (pages.value.onScreen) {
+        return fail(
+          'A private window of Roo is open, so the whole screen is not captured. Capture the window you need instead (app, window). Nothing was captured.',
+        )
+      }
+    }
     return {
       bounds: { x: 0, y: 0, w: screen?.w ?? 0, h: screen?.h ?? 0 },
       subject: 'the main display',
@@ -1427,6 +1466,7 @@ async function screenshot(
     args,
     call,
     check.value.screen as { w: number; h: number } | undefined,
+    (await ctx.hidesPrivateWindow?.()) === true,
   )
   if ('text' in shot) return shot
 

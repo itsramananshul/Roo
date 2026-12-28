@@ -33,6 +33,8 @@ export interface MacAppsToolSetOptions {
   accessMode?: ChatAccessMode
   /** The user's latest request; read from the prompt when it is unknown. */
   userRequest?: () => string | undefined
+  /** Whether a private window is open that the conversation must not see. */
+  hidesPrivateWindow?: () => Promise<boolean>
   /** Where the conversation's pictures are saved. */
   outputFileAccess?: BrowserOutputFileAccess
   /** Test seam; defaults to the host platform. */
@@ -75,6 +77,7 @@ export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
       const ctx: MacAppsContext = {
         conversationId,
         signal: abortSignal,
+        hidesPrivateWindow: options.hidesPrivateWindow,
         userRequest: () =>
           options.userRequest?.() ?? latestUserRequest(messages ?? []),
         requestApproval: (question, signal) =>

@@ -70,6 +70,8 @@ export type ScriptRequest =
       dx?: number
     }
   | { mode: 'hit'; x: number; y: number }
+  /** Whether a window of the apps with hidden pages is on the screen. */
+  | { mode: 'pages_on_screen' }
   | {
       mode: 'click_at'
       x: number
@@ -98,11 +100,17 @@ export type ScriptRequest =
       maxNodes: number
     }
 
+/** With any request: the apps (bundle ids) whose page windows stay unseen. */
+export interface HiddenWindows {
+  hidePagesOf?: readonly string[]
+}
+
 export const MAC_APPS_SCRIPT = String.raw`
 ObjC.import('AppKit');
 ObjC.import('ApplicationServices');
 function run(argv) {
   var req = JSON.parse(argv[0]);
+  HIDDEN = req.hidePagesOf || [];
   ObjC.bindFunction('AXIsProcessTrusted', ['bool', []]);
   ObjC.bindFunction('AXUIElementCreateApplication', ['id', ['int']]);
   ObjC.bindFunction('AXUIElementCreateSystemWide', ['id', []]);
@@ -125,6 +133,7 @@ function run(argv) {
   catch (e) { return JSON.stringify({ error: 'script', detail: String(e) }); }
 }
 
+var HIDDEN = [];
 var T = null;
 function types() {
   if (!T) T = { str: String($.CFStringGetTypeID()), bool: String($.CFBooleanGetTypeID()), num: String($.CFNumberGetTypeID()), ax: String($.AXValueGetTypeID()), el: String($.AXUIElementGetTypeID()), arr: String($.CFArrayGetTypeID()) };
@@ -207,7 +216,35 @@ function frontPid() {
   var f = $.NSWorkspace.sharedWorkspace.frontmostApplication;
   return f && !f.isNil() ? Number(f.processIdentifier) : 0;
 }
-function windowsOf(app) { return list(attr(app, 'AXWindows')); }
+function hidesPages(pid) {
+  var a = HIDDEN.length ? appInfo(pid) : null;
+  return !!a && HIDDEN.indexOf(a.bundleId) >= 0;
+}
+// A window with pages in it, not a dialog, a panel or a small one of its own.
+function isPageWindow(w) { var s = attr(w, 'AXSubrole'); return !s || s === 'AXStandardWindow' || s === 'AXFullScreenWindow'; }
+// Whether el shows something of a page window. What the app asks there in a
+// sheet stays in reach.
+function onHiddenPage(el) {
+  if (!hidesPages(pidOf(el))) return false;
+  var up = withParents(el);
+  for (var i = 0; i < up.length; i++) {
+    var role = attr(up[i], 'AXRole');
+    if (role === 'AXSheet') return false;
+    if (role === 'AXWindow') return isPageWindow(up[i]);
+  }
+  return true;
+}
+function windowsOf(app) {
+  var ws = list(attr(app, 'AXWindows'));
+  if (!HIDDEN.length || !hidesPages(pidOf(app))) return ws;
+  var out = [];
+  for (var i = 0; i < ws.length; i++) {
+    if (!isPageWindow(ws[i])) { out.push(ws[i]); continue; }
+    var inside = children(ws[i]);
+    for (var j = 0; j < inside.length; j++) if (attr(inside[j], 'AXRole') === 'AXSheet') out.push(inside[j]);
+  }
+  return out;
+}
 function pickWindow(app, want) {
   var ws = windowsOf(app);
   if (!ws.length) return null;
@@ -232,7 +269,7 @@ function frameOf(i) {
     ? { x: i.x, y: i.y, w: i.w, h: i.h } : undefined;
 }
 function resolveRoot(app, root) {
-  if (root.kind === 'menubar') { var mb = rawAttr(app, 'AXMenuBar'); return mb ? { el: mb, ambiguous: false } : null; }
+  if (root.kind === 'menubar') { var mb = hidesPages(pidOf(app)) ? null : rawAttr(app, 'AXMenuBar'); return mb ? { el: mb, ambiguous: false } : null; }
   var ws = windowsOf(app);
   if (root.title) {
     var hits = [];
@@ -354,7 +391,7 @@ function clickElement(t, pid, c, button, count) {
   if (!reaches(hit, t.el, c)) {
     if (t.window) $.AXUIElementPerformAction(t.window, $('AXRaise'));
     for (var i = 0; i < 10 && !reaches(hit, t.el, c); i++) { delay(0.1); hit = elementAt(c.x, c.y); }
-    if (!reaches(hit, t.el, c)) return { error: 'covered', at: c, now: hit ? info(hit) : null, app: hit ? appInfo(pidOf(hit)) : null };
+    if (!reaches(hit, t.el, c)) return { error: 'covered', at: c, now: hit && !onHiddenPage(hit) ? info(hit) : null, app: hit ? appInfo(pidOf(hit)) : null };
   }
   clickAt(c.x, c.y, button, count);
   return { did: 'click', at: c, frontmost: front, info: t.info };
@@ -408,6 +445,7 @@ function handle(req) {
       if (Number(a.activationPolicy) !== 0) continue;
       var pid = Number(a.processIdentifier);
       var entry = { pid: pid, name: a.localizedName.isNil() ? '' : a.localizedName.js, bundleId: a.bundleIdentifier.isNil() ? '' : a.bundleIdentifier.js, frontmost: pid === front, hidden: !!a.hidden, windows: [] };
+      if (hidesPages(pid)) entry.pagesHidden = true;
       var ws = windowsOf($.AXUIElementCreateApplication(pid));
       for (var w = 0; w < ws.length && w < 30; w++) {
         var wi = info(ws[w]);
@@ -422,6 +460,7 @@ function handle(req) {
     if (!ai) return { error: 'no-process' };
     var app = $.AXUIElementCreateApplication(req.pid);
     var res = { app: ai, windows: [] };
+    if (hidesPages(req.pid)) { res.pagesHidden = true; req.menus = false; }
     var ws2 = windowsOf(app);
     for (var k = 0; k < ws2.length && k < 30; k++) res.windows.push(String(attr(ws2[k], 'AXTitle') || ''));
     var budget = { count: 0, max: req.maxNodes, truncated: false };
@@ -520,7 +559,9 @@ function handle(req) {
     return { error: 'unknown-op' };
   }
   if (req.mode === 'hit' || req.mode === 'click_at') {
-    var he = elementAt(req.x, req.y), hi = he ? info(he) : null, hpid = he ? pidOf(he) : 0;
+    var he = elementAt(req.x, req.y);
+    if (he && onHiddenPage(he)) return { refused: 'private-window' };
+    var hi = he ? info(he) : null, hpid = he ? pidOf(he) : 0;
     var happ = hpid ? appInfo(hpid) : null;
     if (req.mode === 'hit') return { hit: hi, app: happ };
     if (req.expect && (!hi || hpid !== req.expect.pid || hi.role !== req.expect.role || label(hi) !== req.expect.title)) return { error: 'stale', reason: 'changed', now: hi };
@@ -534,6 +575,8 @@ function handle(req) {
   if (req.mode === 'menu') {
     var ma = appInfo(req.pid);
     if (!ma) return { error: 'no-process' };
+    // Its menus list the open windows and tabs.
+    if (hidesPages(req.pid)) return { refused: 'private-window' };
     activate(req.pid);
     var bar = rawAttr($.AXUIElementCreateApplication(req.pid), 'AXMenuBar');
     if (!bar) return { error: 'no-menubar' };
@@ -567,10 +610,12 @@ function handle(req) {
       var fp = frontPid();
       var fa = fp ? appInfo(fp) : null;
       var fe = fp ? rawAttr($.AXUIElementCreateApplication(fp), 'AXFocusedUIElement') : null;
-      var fi = fe ? info(fe) : null;
-      return { fa: fa, fi: fi };
+      var unseen = fp && hidesPages(fp) && (!fe || onHiddenPage(fe));
+      var fi = fe && !unseen ? info(fe) : null;
+      return { fa: fa, fi: fi, unseen: unseen };
     };
     var focus = readFocus();
+    if (focus.unseen) return { refused: 'private-window', front: focus.fa };
     if (req.mode === 'focused') return { front: focus.fa, focused: focus.fi };
     if (focus.fa && req.blocked.indexOf(focus.fa.bundleId) >= 0) return { refused: 'blocked-app', front: focus.fa };
     var typing = req.text !== undefined || (req.key && req.key.char && req.key.modifiers.indexOf('command down') < 0 && req.key.modifiers.indexOf('control down') < 0);
@@ -582,6 +627,7 @@ function handle(req) {
         if (!needCheck) return null;
         needCheck = false;
         var now = readFocus();
+        if (now.unseen) return { refused: 'private-window', front: now.fa, typed: typed };
         if (now.fa && req.blocked.indexOf(now.fa.bundleId) >= 0) return { refused: 'blocked-app', front: now.fa, typed: typed };
         if (isSecure(now.fi)) return { refused: 'secure', front: now.fa, focused: now.fi, typed: typed };
         focus = now;
@@ -614,6 +660,14 @@ function handle(req) {
     else if (req.key.code !== undefined) se.keyCode(req.key.code, { using: req.key.modifiers });
     else se.keystroke(req.key.char, { using: req.key.modifiers });
     return { did: 'keys', front: focus.fa, focused: focus.fi };
+  }
+  if (req.mode === 'pages_on_screen') {
+    var shownNow = $.CGWindowListCopyWindowInfo(1 | 16, 0);
+    for (var sn = 0; sn < Number(shownNow.count); sn++) {
+      var one = ObjC.deepUnwrap(shownNow.objectAtIndex(sn));
+      if (Number(one.kCGWindowLayer) === 0 && hidesPages(Number(one.kCGWindowOwnerPID))) return { onScreen: true };
+    }
+    return { onScreen: false };
   }
   if (req.mode === 'window_id') {
     var wa = $.AXUIElementCreateApplication(req.pid);
@@ -668,7 +722,7 @@ export type ScriptOutcome =
     }
 
 export type ScriptRunner = (
-  req: ScriptRequest,
+  req: ScriptRequest & HiddenWindows,
   signal?: AbortSignal,
 ) => Promise<ScriptOutcome>
 

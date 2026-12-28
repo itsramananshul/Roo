@@ -19,6 +19,7 @@
  */
 
 import { defineTool, type ToolResult } from '@roo/browser-mcp/tools/framework'
+import { hasHiddenWindow } from '@roo/browser-mcp/tools/private-tabs'
 import type { ServerToolFactory } from '../../api/services/mcp/server-tools'
 import {
   MAC_APPS_DESCRIPTION,
@@ -98,6 +99,8 @@ export function createMacAppsToolFactory(
                 }),
               })),
           platform,
+          hidesPrivateWindow: async () =>
+            ctx.session !== undefined && (await hasHiddenWindow(ctx)),
           ...(options.run && { run: options.run }),
         }
         return toToolResult(await runMacApps(args, macCtx))

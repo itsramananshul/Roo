@@ -53,6 +53,16 @@ export async function visibleWindows(
   )
 }
 
+/** Whether a private window is open that `ctx` must not know of. */
+export async function hasHiddenWindow(ctx: Viewer): Promise<boolean> {
+  try {
+    const windows = await ctx.session.windows.list()
+    return (await visibleWindows(ctx, windows)).length < windows.length
+  } catch {
+    return true
+  }
+}
+
 /**
  * The page in front, for a caller without one of its own. With a private
  * window in front that is hidden from it, the tab in front of its own window
