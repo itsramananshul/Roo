@@ -591,6 +591,29 @@ describe('crawl tool', () => {
     )
   })
 
+  it('says that a repeated header keeps the prices from being numbers', async () => {
+    const card = (name: string, price: string) =>
+      `<li class="card"><h3>${name}</h3><b class="price">${price}</b></li>`
+    const url = 'https://list.test/prices'
+    const browser = createFakeBrowser({
+      [url]: `<ul>${card('Kettle', '10.50')}${card('Pan', '20.75')}${card('name', 'price')}${card('Mug', '7.25')}</ul>`,
+    })
+    const result = await executeTool(
+      crawl,
+      {
+        url,
+        itemSelector: 'li.card',
+        selectors: {
+          name: { selector: 'h3' },
+          price: { selector: 'b.price' },
+        },
+        formats: ['xlsx'],
+      },
+      { session: browser.session },
+    )
+    expect(textOf(result)).toContain('Column "price" was left as text')
+  })
+
   it('stops at maxPages and resumes from the saved state', async () => {
     const browser = createFakeBrowser(SHOP)
     const args = {
