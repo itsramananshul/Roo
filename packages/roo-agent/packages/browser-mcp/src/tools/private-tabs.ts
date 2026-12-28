@@ -276,8 +276,13 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
             const { protocol } = session
             if (BROWSER_WIDE_DOMAINS.has(domain) || !protocol?.onSessionEvent) {
               // Such an event does not say which page it is about.
+              // Looked at each time: a private window may have opened since.
               const unlessHidden = (params: unknown) => {
-                if (!hasHidden) handler(params)
+                if (hasHidden) return
+                look()
+                  .then(() => hasHidden || handler(params))
+                  // The script's own mistake must not reach the server.
+                  .catch(() => undefined)
               }
               return Reflect.apply(value, commands, [event, unlessHidden])
             }
