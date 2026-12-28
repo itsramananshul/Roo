@@ -116,18 +116,26 @@ export const point = defineTool({
         // Still ask: the user may already be looking at it.
       }
       const abort = new AbortController()
-      pick = {
+      const acting = {
         abort,
         promise: pickElement(ctx.session, args.page, {
           prompt: args.prompt,
           signal: abort.signal,
         }),
       }
-      pendingPicks.set(key, pick)
-      pick.promise
+      pick = acting
+      // The picker outlives this call when it hands back "still waiting", so
+      // the run's Stop must still take it off the page afterwards.
+      const stop = ctx.stopSignal ?? ctx.signal
+      const onStop = () => abort.abort()
+      if (stop?.aborted) onStop()
+      else stop?.addEventListener('abort', onStop, { once: true })
+      pendingPicks.set(key, acting)
+      acting.promise
         .catch(() => undefined)
         .finally(() => {
-          if (pendingPicks.get(key) === pick) pendingPicks.delete(key)
+          stop?.removeEventListener('abort', onStop)
+          if (pendingPicks.get(key) === acting) pendingPicks.delete(key)
         })
     }
     if (!pick) {
