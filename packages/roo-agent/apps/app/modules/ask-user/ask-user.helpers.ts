@@ -74,7 +74,9 @@ export function buildAnswer(
       if (!request.choices.includes(action.choice)) {
         return { error: 'That choice was not offered' }
       }
-      return { body: { choice: action.choice } }
+      return {
+        body: { choice: action.choice, ...(text && { text }) },
+      }
     case 'send':
       if (request.kind !== 'question') return { error: 'Not a question' }
       if (!text) return { error: 'Type an answer or pick a choice' }

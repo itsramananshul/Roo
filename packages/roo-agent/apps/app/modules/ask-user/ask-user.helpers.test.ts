@@ -44,6 +44,14 @@ describe('buildAnswer (card buttons)', () => {
     expect(buildAnswer(q, { type: 'choice', choice: 'M' }, '')).toEqual({
       body: { choice: 'M' },
     })
+    expect(
+      buildAnswer(q, { type: 'choice', choice: 'M' }, ' M, but in blue '),
+    ).toEqual({
+      body: { choice: 'M', text: 'M, but in blue' },
+    })
+    expect(buildAnswer(q, { type: 'choice', choice: 'M' }, '   ')).toEqual({
+      body: { choice: 'M' },
+    })
     expect(buildAnswer(q, { type: 'choice', choice: 'XL' }, '')).toEqual({
       error: 'That choice was not offered',
     })
