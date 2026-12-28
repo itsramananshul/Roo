@@ -1,3 +1,4 @@
+import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { pageMarksKey } from './marks-store'
@@ -16,6 +17,13 @@ interface PendingPick {
   abort: AbortController
 }
 const pendingPicks = new Map<string, PendingPick>()
+
+/** Takes the picker off a page, when it is still up. */
+export function cancelPick(session: BrowserSession, pageId: number): void {
+  const key = pageMarksKey(session, pageId)
+  pendingPicks.get(key)?.abort.abort()
+  pendingPicks.delete(key)
+}
 
 /** Margin under the client's call budget for returning "still waiting". */
 const BUDGET_MARGIN_MS = 5_000
@@ -88,8 +96,7 @@ export const point = defineTool({
     const key = pageMarksKey(ctx.session, args.page)
     const existing = pendingPicks.get(key)
     if (args.action === 'cancel') {
-      existing?.abort.abort()
-      pendingPicks.delete(key)
+      cancelPick(ctx.session, args.page)
       return textResult('Stopped asking the user to point.', {
         page: args.page,
         status: 'cancelled',
