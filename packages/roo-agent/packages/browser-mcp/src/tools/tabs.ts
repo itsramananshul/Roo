@@ -492,11 +492,11 @@ async function giveBack(
     : 0
   const capturing = monitor ? networkCaptureFor(monitor).active : false
   if (monitor) await stopNetworkCapture(monitor)
-  const traceStopped = await stopRecordingTrace(
+  const trace = await stopRecordingTrace(
     ctx.session,
     pageId,
     TRACE_HANDOFF_FLUSH_WAIT_MS,
-  ).catch(() => false)
+  ).catch(() => 'none')
   await endPageWork(ctx.session, pageId)
   await releaseTabLive(ctx.session, pageId)
   const notes = [
@@ -507,7 +507,10 @@ async function giveBack(
     ...(routes > 0 ? [' Its routes were removed.'] : []),
     ...(logpoints > 0 ? [' Its logpoints were removed.'] : []),
     ...(capturing ? [' Its network capture was stopped.'] : []),
-    ...(traceStopped ? [' Its performance recording was stopped.'] : []),
+    ...(trace === 'stopped' ? [' Its performance recording was stopped.'] : []),
+    ...(trace === 'failed'
+      ? [' Its performance recording could not be stopped.']
+      : []),
   ].join('')
   return textResult(
     mark === 'release'

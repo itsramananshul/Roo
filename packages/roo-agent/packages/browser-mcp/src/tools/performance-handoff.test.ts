@@ -11,7 +11,7 @@ function fakeBrowser() {
   const calls: Array<{ method: string; params: unknown; sessionId?: string }> =
     []
   let tracing = false
-  const behavior = { failEnd: false, fireComplete: true }
+  const behavior = { failEnd: false, failDetach: false, fireComplete: true }
   const apiFor = (sessionId: string) =>
     new Proxy(
       {},
@@ -62,7 +62,11 @@ function fakeBrowser() {
       attachToTarget: async ({ targetId }: { targetId: string }) => ({
         sessionId: `monitor-${targetId}`,
       }),
-      detachFromTarget: async () => {},
+      // Chromium ends a trace when the session that started it detaches.
+      detachFromTarget: async () => {
+        if (behavior.failDetach) throw new Error('No session with given id')
+        tracing = false
+      },
       on: () => () => {},
     },
   }
@@ -134,7 +138,7 @@ describe('a performance trace when its tab goes back to the user', () => {
     expect(textOf(refused)).toContain('page 1')
   })
 
-  it('does not report stopping when the browser refuses to end the trace', async () => {
+  it('is ended another way when the browser refuses to stop it', async () => {
     const { session, behavior } = fakeBrowser()
     const caller = { id: 'conversation:a', label: 'a', grantedTabIds: [101] }
     await executeTool(
@@ -149,14 +153,37 @@ describe('a performance trace when its tab goes back to the user', () => {
       { session, caller },
     )
     expect(back.isError).toBeFalsy()
-    expect(textOf(back)).not.toContain('performance recording was stopped')
-    const refused = await executeTool(
+    expect(textOf(back)).toContain('performance recording was stopped')
+    for (const page of [2, 1]) {
+      behavior.failEnd = false
+      const next = await executeTool(
+        performance,
+        { page, action: 'start' },
+        { session },
+      )
+      expect(next.isError).toBeFalsy()
+      await executeTool(performance, { page, action: 'stop' }, { session })
+    }
+  })
+
+  it('says so when it cannot be ended at all', async () => {
+    const { session, behavior } = fakeBrowser()
+    const caller = { id: 'conversation:a', label: 'a', grantedTabIds: [101] }
+    await executeTool(
       performance,
-      { page: 2, action: 'start' },
-      { session },
+      { page: 1, action: 'start' },
+      { session, caller },
     )
-    expect(refused.isError).toBe(true)
-    expect(textOf(refused)).toContain('page 1')
+    behavior.failEnd = true
+    behavior.failDetach = true
+    const back = await executeTool(
+      tabs,
+      { action: 'handoff', page: 1 },
+      { session, caller },
+    )
+    expect(back.isError).toBeFalsy()
+    expect(textOf(back)).not.toContain('performance recording was stopped')
+    expect(textOf(back)).toContain('performance recording could not be stopped')
   })
 
   it('does not wait long for a trace that will not flush on handoff', async () => {

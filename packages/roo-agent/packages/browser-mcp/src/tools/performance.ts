@@ -10,6 +10,7 @@ import {
   formatAudit,
 } from './page-audit'
 import {
+  dropPageMonitor,
   existingPageMonitor,
   getPageMonitor,
   livePageMonitors,
@@ -141,18 +142,28 @@ async function stopTrace(
 /** How long a tab handoff waits for a trace's buffered events. */
 export const TRACE_HANDOFF_FLUSH_WAIT_MS = 1_000
 
-/** Ends a recording trace on a page that goes back to the user; true if one was found and stopped. */
+/**
+ * Ends a recording trace on a page that goes back to the user. Nobody may stop
+ * it there afterwards, and the browser records only one at a time, so one that
+ * will not end loses its session.
+ */
 export async function stopRecordingTrace(
   browser: Parameters<typeof existingPageMonitor>[0],
   pageId: number,
   flushWaitMs: number = TRACE_LIMITS.FLUSH_WAIT_MS,
-): Promise<boolean> {
+): Promise<'none' | 'stopped' | 'failed'> {
   const monitor = await existingPageMonitor(browser, pageId)
-  if (!monitor) return false
+  if (!monitor) return 'none'
   const state = peekMonitorState<TraceState>(monitor, 'trace')
-  if (!state?.recording) return false
-  await stopTrace(monitor, flushWaitMs)
-  return true
+  if (!state?.recording) return 'none'
+  try {
+    await stopTrace(monitor, flushWaitMs).catch(() =>
+      dropPageMonitor(browser, monitor),
+    )
+    return 'stopped'
+  } catch {
+    return 'failed'
+  }
 }
 
 /** The page whose recording keeps the browser from starting another trace. */
