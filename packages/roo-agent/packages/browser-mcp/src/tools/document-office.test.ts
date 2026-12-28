@@ -431,6 +431,52 @@ describe('markdown blocks', () => {
     expect(result.structuredContent).toMatchObject({ picturesOmitted: 1 })
   })
 
+  it('reads pictures by reference and with spaces in their address', async () => {
+    expect(parseInline('a ![x](my chart.png) b')).toEqual([{ text: 'a x b' }])
+    expect(parseInline('![x](<my chart.png> "Title")')).toEqual([{ text: 'x' }])
+    expect(parseInline('![x](https://a.com/my chart.png "T")')).toEqual([
+      { text: 'x', link: 'https://a.com/my%20chart.png' },
+    ])
+    expect(parseInline('![Ref][nowhere]')).toEqual([{ text: 'Ref' }])
+    const result = await executeTool(
+      document_docx,
+      {
+        markdown: `![Ref][chart] and [site][Home], \`![code][chart]\`
+
+![x](my chart.png)
+
+[![Build][chart]][home]
+
+\`\`\`
+![kept][chart]
+[chart]: kept
+\`\`\`
+
+A list[0][1] stays.
+
+[chart]: https://a.com/ref.png "Title"
+[home]: <https://a.com>
+[unused]: https://a.com/unused`,
+      },
+      { session },
+    )
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    expect(paragraphs(await documentXml(pathOf(result)))).toEqual([
+      'Ref and site, ![code][chart]',
+      'x',
+      'Build',
+      '![kept][chart]',
+      '[chart]: kept',
+      'A list[0][1] stays.',
+      '[unused]: https://a.com/unused',
+    ])
+    const links =
+      (await zip.file('word/_rels/document.xml.rels')?.async('string')) ?? ''
+    expect(links).toContain('"https://a.com/ref.png"')
+    expect(links).toContain('"https://a.com"')
+    expect(result.structuredContent).toMatchObject({ picturesOmitted: 3 })
+  })
+
   it('splits inline bold, italic, code and links', () => {
     expect(parseInline('a **b** *c* `d` [e](https://x.test)')).toEqual([
       { text: 'a ' },
