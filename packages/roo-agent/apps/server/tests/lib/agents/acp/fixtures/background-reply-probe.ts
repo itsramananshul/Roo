@@ -5,9 +5,10 @@
  */
 
 /**
- * Runs one real ACP turn against fake-acp-agent.ts, whose turn ends before
- * its background reply arrives, and prints the turn text and the background
- * replies the runtime reported as one JSON line.
+ * Runs ACP turns against fake-acp-agent.ts, whose first turn ends before the
+ * agent has said everything, and prints what each turn and the background
+ * replies said as one JSON line. PROBE_THEN: `wait`, `next` (send a second
+ * message while the late answer is being written) or `delete` (the chat).
  */
 
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -33,7 +34,7 @@ const runtime = new AcpAgentRuntime({
       agentRegistryOverrides: {
         [settings.agent]: [
           'env',
-          'FAKE_ACP_SCENARIO=late-reply:1200',
+          'FAKE_ACP_SCENARIO=late-reply:1300:6,reply',
           process.execPath,
           join(import.meta.dir, 'fake-acp-agent.ts'),
         ],
@@ -57,23 +58,34 @@ const message = (role: UIMessage['role'], text: string): UIMessage => ({
   role,
   parts: [{ type: 'text', text }],
 })
-const input: AcpAgentStreamInput = {
-  agent,
-  conversationId: 'c1',
-  browserToolLeaseToken: 'lease',
-  readOnly: false,
-  messages: [message('user', 'start the background task')],
+async function turn(...messages: UIMessage[]): Promise<string | undefined> {
+  const input: AcpAgentStreamInput = {
+    agent,
+    conversationId: 'c1',
+    browserToolLeaseToken: 'lease',
+    readOnly: false,
+    messages,
+  }
+  const stream = await runtime.stream(input)
+  let reply: UIMessage | undefined
+  for await (const update of readUIMessageStream({ stream })) reply = update
+  return reply?.parts
+    .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('')
 }
-const stream = await runtime.stream(input)
-let reply: UIMessage | undefined
-for await (const update of readUIMessageStream({ stream })) reply = update
-const first = reply?.parts
-  .flatMap((part) => (part.type === 'text' ? [part.text] : []))
-  .join('')
-for (let attempt = 0; attempt < 100 && replies.length === 0; attempt++) {
-  await Bun.sleep(20)
+
+const start = message('user', 'start the background task')
+const turns = [await turn(start)]
+if (process.env.PROBE_THEN === 'next') {
+  await Bun.sleep(1_200)
+  turns.push(await turn(start, message('user', 'how is it going?')))
 }
+if (process.env.PROBE_THEN === 'delete') {
+  await Bun.sleep(1_200)
+  await runtime.deleteConversation('c1')
+}
+await Bun.sleep(4_500)
 await runtime.closeAllForAgent(agent.id)
 rmSync(dir, { recursive: true, force: true })
-process.stdout.write(`${JSON.stringify({ first, replies })}\n`)
+process.stdout.write(`${JSON.stringify({ turns, replies })}\n`)
 process.exit(0)

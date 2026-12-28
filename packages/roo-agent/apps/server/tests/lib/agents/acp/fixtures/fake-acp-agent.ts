@@ -24,8 +24,8 @@
  * - `background`: one text chunk, then silence; a cancel ends it as
  *   `cancelled`, but like a CLI whose background task finishes, the agent
  *   works on by itself 2.5 s later (logged as `works-by-itself`).
- * - `late-reply`: one text chunk and a finished turn, then a second text
- *   chunk on its own after the turn ended, like a background task's answer.
+ * - `late-reply[:ms[:pieces]]`: one text chunk and a finished turn, then more
+ *   text after it, like a background task's answer, in pieces 300 ms apart.
  * - `usage-limit`, `signed-out`: the prompt fails that way while the process runs on
  *   account "A", else one text chunk naming the account.
  * - `overloaded`: the prompt fails for a reason that is not the account's.
@@ -214,7 +214,7 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
   const scenario =
     scenarios[Math.min(prompts - 1, scenarios.length - 1)] ?? 'reply'
   const turn = `turn ${prompts}`
-  const [name, limit] = scenario.split(':')
+  const [name, limit, pieces] = scenario.split(':')
   const blocks = params.prompt as { text?: string }[]
   const length = blocks.reduce((sum, { text = '' }) => sum + text.length, 0)
   if (name === 'limit' && length > Number(limit)) {
@@ -252,10 +252,12 @@ function prompt(id: number | string, params: Record<string, unknown>): void {
     case 'late-reply':
       say(sessionId, `${turn}: first`)
       send({ jsonrpc: '2.0', id, result: { stopReason: 'end_turn' } })
-      setTimeout(
-        () => say(sessionId, `${turn}: finished later`),
-        Number(limit) || 250,
-      )
+      for (let piece = 1; piece <= (Number(pieces) || 1); piece++) {
+        setTimeout(
+          () => say(sessionId, `${turn}: later ${piece}. `),
+          (Number(limit) || 250) + (piece - 1) * 300,
+        )
+      }
       return
     case 'exit':
       say(sessionId, `${turn}: about to exit`)
