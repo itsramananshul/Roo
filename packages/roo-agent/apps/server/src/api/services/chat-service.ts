@@ -2826,6 +2826,7 @@ export class ChatService {
 
   replacePanelTab(fromTabId: number, toTabId: number): void {
     this.conversationRuns.replacePanelTab(fromTabId, toTabId)
+    this.tabOwnership()?.replaceTab(fromTabId, toTabId)
   }
 
   async stop(conversationId: string, error?: string): Promise<boolean> {
