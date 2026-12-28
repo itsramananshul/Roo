@@ -2045,7 +2045,7 @@ export class ChatService {
         return undefined
       }
       unfinishedReplies += 1
-      hasBegun ||= outcome.produced
+      hasBegun ||= unfinished !== 'empty'
       logger.warn('Going on after an unfinished reply', {
         conversationId: request.conversationId,
         unfinished,
@@ -2339,6 +2339,9 @@ export class ChatService {
       request.conversationId,
       messages.slice(index + 1).flatMap(noticesIn),
     )
+    // The next attempt has a note of its own. What the user typed is only
+    // replaced by a save that holds it again.
+    if (isServerNote(last)) this.nameRemoved(request.conversationId, [last.id])
     const session = this.deps.sessionStore.get(request.conversationId)
     // The turns of an ACP agent hold its array.
     if (isAcp) messages.splice(index)
@@ -3748,7 +3751,8 @@ export class ChatService {
             wrappedUserMessageId,
             session.agent.messages,
           )
-          session.agent.messages = withoutHalfReply(
+          session.agent.messages = this.joinHalfReply(
+            request.conversationId,
             session.agent.messages,
             wrappedUserMessageId,
           )
@@ -4231,7 +4235,11 @@ export class ChatService {
           ),
         )
         this.markLateReply(request.conversationId, messageId, history)
-        const whole = withoutHalfReply(history, messageId)
+        const whole = this.joinHalfReply(
+          request.conversationId,
+          history,
+          messageId,
+        )
         history.splice(0, history.length, ...whole)
         // A stop can settle the run before this callback lands; keep the
         // instructions it never delivered after the partial reply.
@@ -5439,6 +5447,31 @@ export class ChatService {
    * It is tried again shortly after, because no later save may come. Returns
    * whether it was saved.
    */
+  /**
+   * Takes out the half text a reply starts over from. An earlier save may hold
+   * it, so the next one names what is gone.
+   */
+  private joinHalfReply(
+    conversationId: string,
+    messages: UIMessage[],
+    noteId: string,
+  ): UIMessage[] {
+    const whole = withoutHalfReply(messages, noteId)
+    const kept = new Set(whole.map(({ id }) => id))
+    this.nameRemoved(
+      conversationId,
+      messages.map(({ id }) => id).filter((id) => !kept.has(id)),
+    )
+    return whole
+  }
+
+  /** The store keeps what a save lacks, unless that save names it. */
+  private nameRemoved(conversationId: string, ids: readonly string[]): void {
+    if (ids.length === 0) return
+    const earlier = this.removedMessages.get(conversationId) ?? []
+    this.removedMessages.set(conversationId, new Set([...earlier, ...ids]))
+  }
+
   private async persistConversation(
     input: SaveConversationInput,
   ): Promise<boolean> {
