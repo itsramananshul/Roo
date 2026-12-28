@@ -297,11 +297,14 @@ export const MemoryPage: FC = () => {
         ) : (
           <div className="divide-y rounded-xl border">
             {notes.map((note) => (
-              <div key={note.id} className="flex items-start gap-3 px-4 py-3">
+              <div
+                key={note.id}
+                className="flex flex-wrap items-start gap-3 px-4 py-3"
+              >
                 <Badge variant="secondary" className="mt-0.5 shrink-0">
                   {kindLabel(note.kind)}
                 </Badge>
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-[1_1_7rem]">
                   {editingId === note.id ? (
                     <div className="flex flex-wrap items-center gap-2">
                       <Input
@@ -342,14 +345,16 @@ export const MemoryPage: FC = () => {
                     </div>
                   ) : (
                     <>
-                      <p className="text-sm">{note.text}</p>
+                      <p className="wrap-anywhere text-sm">{note.text}</p>
                       {note.scope && (
                         <Badge
                           variant="outline"
-                          className="mt-1 gap-1 font-normal"
+                          className="mt-1 max-w-full gap-1 whitespace-normal font-normal"
                         >
-                          <Globe className="size-3" />
-                          {note.scope}
+                          <Globe className="size-3 shrink-0" />
+                          <span className="wrap-anywhere min-w-0">
+                            {note.scope}
+                          </span>
                         </Badge>
                       )}
                       <p className="mt-0.5 text-muted-foreground text-xs">
@@ -361,7 +366,7 @@ export const MemoryPage: FC = () => {
                     </>
                   )}
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-1">
                   <Button
                     size="icon"
                     variant="ghost"
