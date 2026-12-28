@@ -12,8 +12,8 @@
  * is saved after every completed step, together with the tabs the run owns.
  * On the next start a run still recorded is resumed once, in the same
  * conversation, with a note telling the agent what happened, and gets back
- * its tabs that still show the same page. The bounds below stop a crash loop
- * and keep an old task from waking up a day later.
+ * the tabs that are still its own (matchSavedTab). The bounds below stop a
+ * crash loop and keep an old task from waking up a day later.
  */
 
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
@@ -24,7 +24,11 @@ import {
   type UIMessageChunk,
   type UIMessageStreamWriter,
 } from 'ai'
-import type { RunStateRecord } from '../../lib/conversations/run-state-store'
+import type {
+  RunStateRecord,
+  RunTab,
+} from '../../lib/conversations/run-state-store'
+import { sameSite, siteOf } from '../../lib/site-api/adapters'
 import type { HydratedChatRequest } from '../types'
 
 export const RUN_RECOVERY_LIMITS = {
@@ -131,6 +135,8 @@ export interface ResumeNoteOptions {
   added?: readonly string[]
   /** What the agent was told about the work of another one. */
   handOver?: string
+  /** The run has Full access, so the user's own tabs are open to it too. */
+  fullAccess?: boolean
 }
 
 /**
@@ -161,7 +167,7 @@ export function resumeAfterRestartMessage(
         ]
       : []),
     'The browser may have restarted too: tabs you opened may be gone or have new ids, and pages may have reloaded or lost what you typed. Before doing anything else, re-check the current state: list the tabs and look at the page you were working in.',
-    'Tabs you were working in that are still open on the same page are yours again and show as yours in the tab list: continue in them rather than opening new ones. Any other tab belongs to the user, even one that looks like yours.',
+    `Tabs you were working in that Roo could recognise are yours again and show as yours in the tab list: continue in them rather than opening new ones.${options.fullAccess ? '' : ' Any other tab belongs to the user, even one that looks like yours.'}`,
     ...(dropped.length > 0
       ? [
           `The custom MCP servers this chat had connected (${dropped.join(', ')}) are not available after the restart, because their addresses are not stored. Do not try to use their tools; if the task needs them, say so, and they come back when the user sends a message.`,
@@ -407,30 +413,54 @@ interface LivePage {
   title: string
 }
 
+/** True when one of two addresses is on the other's host or below it. */
+function isSameSite(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false
+  try {
+    const left = new URL(a)
+    const right = new URL(b)
+    return (
+      left.protocol === 'https:' &&
+      right.protocol === 'https:' &&
+      sameSite(siteOf(left.hostname), right.hostname)
+    )
+  } catch {
+    return false
+  }
+}
+
 /**
- * The live tab that is still the one a run saved, or undefined. Chrome tab ids
- * restart with the browser, so an id alone may now name an unrelated user
- * tab; the tab must also still show the same page (origin and path).
+ * The live tab that is still the one a run saved, or undefined. While the
+ * browser kept running its id is enough, whatever the tab shows by now. Chrome
+ * tab ids restart with the browser, so after that an id alone may name an
+ * unrelated user tab; the tab must also still show the same page (origin and
+ * path), or the same site where the user was signing in, which moves on.
  */
 export function matchSavedTab(
-  saved: { id: number; url?: string },
+  saved: Pick<RunTab, 'id' | 'signIn'> & { url?: string },
   pages: readonly LivePage[] | undefined,
+  sameBrowser = false,
 ): LivePage | undefined {
   const page = pages?.find((candidate) => candidate.tabId === saved.id)
-  return page && isSamePage(page.url, saved.url) ? page : undefined
+  if (!page) return undefined
+  return sameBrowser ||
+    isSamePage(page.url, saved.url) ||
+    (saved.signIn && isSameSite(page.url, saved.url))
+    ? page
+    : undefined
 }
 
 /**
  * The stored browser context checked against the browser as it is now. Tab
  * and window ids from before a browser restart may be gone or reused, so the
- * active tab is kept (and so handed to the run again) only while the same id
- * still shows the page it showed when the run was saved; page ids are
- * server-internal and are always re-resolved. Custom MCP servers are never
- * stored, so none are restored.
+ * active tab is kept (and so handed to the run again) only while it is still
+ * the same one (matchSavedTab); page ids are server-internal and are always
+ * re-resolved. Custom MCP servers are never stored, so none are restored.
  */
 export function browserContextForResume(
   context: BrowserContext | undefined,
   pages: readonly LivePage[] | undefined,
+  sameBrowser = false,
 ): BrowserContext | undefined {
   if (!context) return undefined
   const {
@@ -442,7 +472,9 @@ export function browserContextForResume(
     ...rest
   } = context
   const live = pages ?? []
-  const page = activeTab ? matchSavedTab(activeTab, live) : undefined
+  const page = activeTab
+    ? matchSavedTab(activeTab, live, sameBrowser)
+    : undefined
   const windowStillOpen =
     windowId !== undefined &&
     live.some((candidate) => candidate.windowId === windowId)

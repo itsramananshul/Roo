@@ -1,13 +1,17 @@
 import { z } from 'zod/v4'
+import { busyTabAdvice, busyTabTiming, endTabWait } from './busy-tab'
 import { boundedByBudget, startCallBudget } from './call-budget'
 import {
   abortableDelay,
   defineTool,
   errorResult,
+  type ToolContext,
+  type ToolResult,
   textResult,
   throwIfAborted,
 } from './framework'
 import { formatDialogNote, pageUiOf, raceDialog } from './page-ui-notes'
+import { pageHeldByOther } from './tab-guard'
 
 // Default pause for for="time"; kept separate from the timeout so a large
 // timeout can't balloon a no-value pause (a model that crams the duration
@@ -37,12 +41,12 @@ export const waitTiming = { checkInMs: CHECK_IN_MS }
 export const wait = defineTool({
   name: 'wait',
   description:
-    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" poll the page, including open shadow roots, and same-origin frames (not PDF viewers or cross-origin frames); they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. They check back every 30s with stillWaiting: true; then look at the page before deciding, and call wait again with the arguments given only if the thing is still coming. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
+    'Pause before continuing. Prefer acting directly and reading the diff; use wait only when there is no reliable UI signal yet. for="time" (default) pauses for value ms, never shortened (an explicit timeout caps it lower); "text" waits for a substring to appear; "selector" waits for a CSS selector to match. "text"/"selector" poll the page, including open shadow roots, and same-origin frames (not PDF viewers or cross-origin frames); they return { matched: true }, or { matched: false } when your timeout ran out - they do not throw, so check matched before trusting the page is ready. They check back every 30s with stillWaiting: true; then look at the page before deciding, and call wait again with the arguments given only if the thing is still coming. "free" waits until no other agent works in the page any more. value is optional; for "time" it defaults to 2000ms, so calling wait with just a page pauses ~2s.',
   input: z
     .object({
       page: z.number().int(),
       for: z
-        .enum(['text', 'selector', 'time'])
+        .enum(['text', 'selector', 'time', 'free'])
         .default('time')
         .describe('What to wait for. Defaults to "time" (a fixed pause).'),
       value: z
@@ -64,6 +68,10 @@ export const wait = defineTool({
     const value = args.value === undefined ? undefined : String(args.value)
 
     const budget = startCallBudget(ctx)
+
+    if (args.for === 'free') {
+      return await waitUntilFree(ctx, args.page, args.timeout)
+    }
 
     if (args.for === 'time') {
       const resolved = resolveTimeWaitMs(value, args.timeout)
@@ -161,6 +169,53 @@ export const wait = defineTool({
     )
   },
 })
+
+/** Waits until no other agent works in the page, without looking into it. */
+async function waitUntilFree(
+  ctx: ToolContext,
+  page: number,
+  timeout: number | undefined,
+): Promise<ToolResult> {
+  const { session, caller, signal } = ctx
+  const checkInMs = Math.min(
+    ctx.callBudgetMs ?? busyTabTiming.checkInMs,
+    busyTabTiming.checkInMs,
+  )
+  const until = Date.now() + Math.min(checkInMs, timeout ?? checkInMs)
+  for (;;) {
+    throwIfAborted(signal)
+    if (!(await session.pages.refresh(page))) {
+      return errorResult(
+        `wait: page ${page} is not open any more. Open the site in a tab of your own (tabs action="new").`,
+      )
+    }
+    if (!caller || !pageHeldByOther(session, caller, page)) {
+      if (caller) endTabWait(session, caller.id, page)
+      return textResult(
+        `Page ${page} is free now. Take a snapshot first, as the other agent may have changed it.`,
+        { matched: true },
+      )
+    }
+    const advice = busyTabAdvice(session, caller.id, page)
+    if (advice.isOver) {
+      return textResult(
+        `Page ${page} is still in use by another agent. ${advice.text}`,
+        { matched: false },
+      )
+    }
+    if (Date.now() >= until) {
+      const next = { page, for: 'free' }
+      return textResult(
+        `Page ${page} is still in use by another agent. Do what else there is to do, then call wait again with ${JSON.stringify(next)}.`,
+        { matched: false, stillWaiting: true, next },
+      )
+    }
+    await abortableDelay(
+      Math.min(busyTabTiming.pollMs, Math.max(0, until - Date.now())),
+      signal,
+    )
+  }
+}
 
 /** What the page check answers for a selector the browser cannot parse. */
 const INVALID_SELECTOR = 'invalid-selector'

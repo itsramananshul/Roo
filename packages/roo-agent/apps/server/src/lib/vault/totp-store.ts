@@ -26,6 +26,7 @@ import { logger } from '../logger'
 import {
   getSecretVault,
   KEY_ASIDE_PREFIX,
+  type KeyProblem,
   type SecretVault,
   STORAGE_STATES_ASIDE_PREFIX,
   STORAGE_STATES_DIR,
@@ -84,6 +85,14 @@ function parseStoredFile(text: string): StoredFile | undefined {
   }
 }
 
+function isHealthyFile(path: string): boolean {
+  try {
+    return parseStoredFile(readFileSync(path, 'utf8')) !== undefined
+  } catch {
+    return false
+  }
+}
+
 function hasRecords(dir: string): boolean {
   try {
     return readdirSync(dir).some((name) => name.endsWith('.json'))
@@ -117,6 +126,13 @@ export interface TotpSettings {
   entries: TotpEntryInfo[]
   /** Damaged key files that are still there, for the user to look after. */
   damagedFiles?: string[]
+  /**
+   * Files set aside when a new encryption key was made. They are healthy, but
+   * only the lost key opens them.
+   */
+  lockedFiles?: string[]
+  /** Set while the key to what is saved here cannot be used. */
+  keyProblem?: KeyProblem
 }
 
 /**
@@ -211,21 +227,26 @@ export class TotpStore {
     }
   }
 
-  /** Damaged files that were set aside and not deleted by the user yet. */
-  private setAsideFiles(): string[] {
+  /** Files that were set aside and not deleted by the user yet. */
+  private setAsideFiles(): { damaged: string[]; locked: string[] } {
     const dir = dirname(this.path)
-    const prefixes = [
-      SET_ASIDE_PREFIX,
-      KEY_ASIDE_PREFIX,
-      STORAGE_STATES_ASIDE_PREFIX,
-    ]
+    const damaged: string[] = []
+    const locked: string[] = []
     try {
-      return readdirSync(dir)
-        .filter((name) => prefixes.some((prefix) => name.startsWith(prefix)))
-        .map((name) => join(dir, name))
-    } catch {
-      return []
-    }
+      for (const name of readdirSync(dir)) {
+        const path = join(dir, name)
+        if (
+          name.startsWith(KEY_ASIDE_PREFIX) ||
+          name.startsWith(STORAGE_STATES_ASIDE_PREFIX)
+        ) {
+          locked.push(path)
+        } else if (name.startsWith(SET_ASIDE_PREFIX)) {
+          // Set aside for its own damage, or healthy with a lost key.
+          ;(isHealthyFile(path) ? locked : damaged).push(path)
+        }
+      }
+    } catch {}
+    return { damaged, locked }
   }
 
   /** The keys to change, straight from the file. Only while it is locked. */
@@ -268,35 +289,27 @@ export class TotpStore {
 
   settings(): TotpSettings {
     const file = this.load()
-    const damagedFiles = this.setAsideFiles()
-    if (file.damaged) damagedFiles.unshift(this.path)
+    const { damaged, locked } = this.setAsideFiles()
+    if (file.damaged) damaged.unshift(this.path)
     return {
       enabled: file.enabled,
       entries: file.entries.map(info),
-      ...(damagedFiles.length > 0 && { damagedFiles }),
+      ...(damaged.length > 0 && { damagedFiles: damaged }),
+      ...(locked.length > 0 && { lockedFiles: locked }),
     }
   }
 
   /**
    * The settings for the user to see. Entries whose encryption key is gone
-   * cannot be used, so their file is named instead of listing them as saved.
-   * It stays in place: once the key is back, so are they.
+   * cannot be used, so the key is named instead of listing them as saved.
+   * Their file stays in place: once the key is back, so are they.
    */
   async checkedSettings(): Promise<TotpSettings> {
     const settings = this.settings()
     const states = join(dirname(this.path), STORAGE_STATES_DIR)
-    const unusable = [
-      ...(settings.entries.length > 0 ? [this.path] : []),
-      ...(hasRecords(states) ? [states] : []),
-    ]
-    if (unusable.length === 0) return settings
-    const problem = await this.vault.keyProblem().catch(() => undefined)
-    if (!problem) return settings
-    return {
-      ...settings,
-      entries: [],
-      damagedFiles: [...unusable, ...(settings.damagedFiles ?? [])],
-    }
+    if (settings.entries.length === 0 && !hasRecords(states)) return settings
+    const keyProblem = await this.vault.keyProblem().catch(() => undefined)
+    return keyProblem ? { ...settings, entries: [], keyProblem } : settings
   }
 
   async setEnabled(enabled: boolean): Promise<TotpSettings> {

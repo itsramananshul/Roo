@@ -6,6 +6,7 @@ import {
   type TabCaller,
   tabOwnershipOf,
 } from '@roo/browser-core/core/tab-ownership'
+import { busyTabAdvice, endTabWait, isUsersTab } from './busy-tab'
 import type { ToolDefinition } from './framework'
 import { pageUiOf } from './page-ui-notes'
 
@@ -83,12 +84,15 @@ export async function checkTabDrive(
   claimOwnPopups(session, caller)
   const decision = tabOwnershipOf(session).checkDrive(info.tabId, caller)
   if (decision.ok) {
+    endTabWait(session, caller.id, pageId)
     // Cached per CDP session, so this is free after the first call; a
     // re-attached session gets the override again.
     await keepTabLive(session, pageId)
     return null
   }
   if (decision.reason === 'other-agent') {
+    const busy = busyTabRefusal(session, caller, pageId)
+    if (busy) return busy
     return `Page ${pageId} is in use by another agent (${decision.claim.label}). Agents never take each other's tabs: open your own with tabs action="new" (copy the URL from tabs list), or wait until that agent releases it.`
   }
   if (caller.fullAccess) {
@@ -147,6 +151,23 @@ export function tabHeldByOther(
 ): boolean {
   if (!caller) return false
   return tabOwnershipOf(session).heldByOther(tabId, caller)
+}
+
+/**
+ * What a Full access agent is told about a tab of the user that another agent
+ * works in; undefined when that is not the case.
+ */
+export function busyTabRefusal(
+  session: BrowserSession,
+  caller: TabCaller | undefined,
+  pageId: number,
+): string | undefined {
+  const tabId = session.pages.getInfo(pageId)?.tabId
+  if (!caller?.fullAccess || typeof tabId !== 'number') return undefined
+  const claim = tabOwnershipOf(session).get(tabId)
+  if (!claim || !isUsersTab(claim) || !tabHeldByOther(session, caller, tabId))
+    return undefined
+  return `Page ${pageId} is in use by another agent (${claim.label}), and two agents never work in one tab. Your own copy (tabs action="new" with its URL from tabs list) is fine as long as it does not ask to sign in: the user may be signed in in page ${pageId} only. ${busyTabAdvice(session, caller.id, pageId).text}`
 }
 
 /** Model-facing refusal for touching another agent's tab. */
@@ -483,7 +504,11 @@ export async function releaseTabLive(
   stillNeeded?: () => boolean,
 ): Promise<void> {
   try {
-    const { session: page, sessionId } = await session.pages.getSession(pageId)
+    // A tab that sleeps has nothing to undo.
+    const { session: page, sessionId } = await session.pages.getSession(
+      pageId,
+      { wake: false },
+    )
     if (stillNeeded?.()) return
     const key = (session as { protocol?: object }).protocol ?? session
     liveSessions.get(key)?.delete(sessionId)

@@ -135,7 +135,11 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
         ? (tabId) => {
             const ownership = tabOwnershipOf(browserSession)
             const claim = ownership.get(tabId)
-            if (!claim || claim.mark || claim.handedOver) return false
+            // His own tab: he handed it over, or the agent may use it because
+            // of Full access.
+            if (!claim || claim.mark || claim.handedOver || claim.fullAccess) {
+              return false
+            }
             // The claim outlives the run; what the user opens there later is
             // the user's. A page the run just left may still be captured.
             return (

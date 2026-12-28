@@ -591,6 +591,29 @@ describe('crawl tool', () => {
     )
   })
 
+  it('says that a repeated header keeps the prices from being numbers', async () => {
+    const card = (name: string, price: string) =>
+      `<li class="card"><h3>${name}</h3><b class="price">${price}</b></li>`
+    const url = 'https://list.test/prices'
+    const browser = createFakeBrowser({
+      [url]: `<ul>${card('Kettle', '10.50')}${card('Pan', '20.75')}${card('name', 'price')}${card('Mug', '7.25')}</ul>`,
+    })
+    const result = await executeTool(
+      crawl,
+      {
+        url,
+        itemSelector: 'li.card',
+        selectors: {
+          name: { selector: 'h3' },
+          price: { selector: 'b.price' },
+        },
+        formats: ['xlsx'],
+      },
+      { session: browser.session },
+    )
+    expect(textOf(result)).toContain('Column "price" was left as text')
+  })
+
   it('stops at maxPages and resumes from the saved state', async () => {
     const browser = createFakeBrowser(SHOP)
     const args = {
@@ -1080,6 +1103,20 @@ describe('crawl tool', () => {
     const data = result.structuredContent as Structured
     expect(data.stopReason).toBe('robots')
     expect(textOf(result)).toContain('robots.txt')
+
+    // Whoever ignores robots.txt does not need its answer.
+    const ignoring = await executeTool(
+      crawl,
+      {
+        url: 'https://slowrobots.test/list',
+        mode: 'sitemap',
+        respectRobots: false,
+      },
+      { session },
+    )
+    expect((ignoring.structuredContent as Structured).stopReason).not.toBe(
+      'robots',
+    )
     expect(browser.pages.size).toBe(0)
   })
 
@@ -1520,6 +1557,15 @@ describe('crawl tool', () => {
       const rest = await run(site, { ...args, resume: true })
       expect(rest.data.items).toBe(6)
       expect(rest.browser.visits).not.toContain(`${www}/shop?page=3`)
+    })
+
+    it('says so when the robots.txt there cannot be read', async () => {
+      const { browser, data } = await run(
+        { ...shop, [`${www}/robots.txt`]: { status: 503, body: '' } },
+        { url: start, target: 'products: name, price' },
+      )
+      expect(data.stopReason).toBe('robots')
+      expect(browser.visits).not.toContain(`${www}/shop?page=2`)
     })
 
     it('uses the sitemap there', async () => {

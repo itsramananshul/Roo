@@ -150,7 +150,7 @@ async function leftoverTab() {
 describe("a tab from a chat's earlier turn", () => {
   it('is free for the chat the user starts on it', async () => {
     const { listedForB, takeAsB } = await leftoverTab()
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
     expect((await takeAsB()).isError).toBeFalsy()
   })
 
@@ -206,7 +206,7 @@ describe("a tab from a chat's earlier turn", () => {
   it('stays free when a script of its chat only lists the tabs', async () => {
     const { a, listedForB } = await leftoverTab()
     await a.call('run', { code: 'return await browser.pages.list()' })
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
   })
 
   it('stays with its chat while that waits for an answer', async () => {
@@ -222,7 +222,7 @@ describe("a tab from a chat's earlier turn", () => {
     expect(textOf(await takeAsB())).toContain('in use by another agent')
     askUserBroker.answer(card?.id as string, { text: 'the first' })
     expect(textOf(await asking)).toContain('the first')
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
   })
 
   it('stays with its chat while a question is open between two calls', async () => {
@@ -234,7 +234,7 @@ describe("a tab from a chat's earlier turn", () => {
     })
     expect(await listedForB()).toContain('in use by another agent')
     askUserBroker.answer(card.id, { text: 'the first' })
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
   })
 
   it('is free at once for the chat the user starts on it, also during a long call elsewhere', async () => {
@@ -242,7 +242,7 @@ describe("a tab from a chat's earlier turn", () => {
     const running = a.call('run', {
       code: 'await new Promise((resolve) => setTimeout(resolve, 100))',
     })
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
     expect((await takeAsB()).isError).toBeFalsy()
     await running
   })
@@ -255,7 +255,7 @@ describe("a tab from a chat's earlier turn", () => {
       toolName: 'Bash',
       input: { command: 'make' },
     })
-    expect(await listedForB()).toContain('[owner: user]')
+    expect(await listedForB()).toContain('[owner: user (handed to you)]')
     expect((await takeAsB()).isError).toBeFalsy()
   })
 })

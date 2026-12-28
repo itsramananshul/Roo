@@ -1,4 +1,4 @@
-import { type PageInfo, PageStillOpenError } from '@roo/browser-core/core/pages'
+import type { PageInfo } from '@roo/browser-core/core/pages'
 import {
   describeOwner,
   type TabOwnerView,
@@ -15,6 +15,7 @@ import {
   type ToolResult,
   textResult,
 } from './framework'
+import { closeOrStay } from './leave-dialog'
 import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
@@ -333,14 +334,17 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       }
     }
     try {
-      await ctx.session.pages.close(pageId)
-    } catch (error) {
-      if (error instanceof PageStillOpenError && error.askingToLeave) {
-        refused.push(
-          `${error.message} ${users ? USER_ANSWERS_LEAVE : LEAVE_DIALOG_HINT}`,
-        )
+      const stillOpen = await closeOrStay(
+        ctx.session,
+        ctx.caller,
+        pageId,
+        users && !fullAccess ? USER_ANSWERS_LEAVE : LEAVE_DIALOG_HINT,
+      )
+      if (stillOpen) {
+        refused.push(stillOpen)
         continue
       }
+    } catch (error) {
       refused.push(
         `Could not close page ${pageId}: ${error instanceof Error ? error.message : String(error)}`,
       )

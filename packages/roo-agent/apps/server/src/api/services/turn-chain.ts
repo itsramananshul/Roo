@@ -18,9 +18,9 @@
 
 import type { Browser } from '@roo/browser-core/browser'
 import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
-import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import type { BrowserContext, HydratedChatRequest } from '../types'
+import { RepeatFilter } from './half-reply'
 import {
   noteReplyContent,
   type ReplyContent,
@@ -47,7 +47,8 @@ const CUT_SHORT = new Set(['length', 'content-filter', 'error', 'other'])
 /** Follows a turn's chunks to tell how it ended. */
 class TurnEnding {
   /** Text since the last tool call. */
-  private reply = ''
+  reply = ''
+  hasSteps = false
   private reason = ''
   private readonly content: ReplyContent = { hasText: false, hasOther: false }
 
@@ -55,7 +56,10 @@ class TurnEnding {
     noteReplyContent(this.content, chunk)
     if (chunk.type === 'text-delta') this.reply += chunk.delta
     else if (chunk.type === 'text-start') this.reply += '\n'
-    else if (chunk.type.startsWith('tool-')) this.reply = ''
+    else if (chunk.type.startsWith('tool-')) {
+      this.reply = ''
+      this.hasSteps = true
+    } else if (chunk.type === 'file') this.reply += '[file]'
     else if (chunk.type === 'finish') this.reason = chunk.finishReason ?? ''
   }
 
@@ -65,6 +69,13 @@ class TurnEnding {
 
   get notice(): string | undefined {
     return replyNotice(this.content, this.reason)
+  }
+
+  /** The model stopped before it was done, by its own account or silently. */
+  get unfinished(): TurnOutcome['unfinished'] {
+    if (this.reason === 'length') return 'cut-off'
+    if (this.reason !== 'stop' || this.reply.trim()) return undefined
+    return this.hasSteps ? 'silent-after-steps' : 'empty'
   }
 }
 
@@ -76,7 +87,7 @@ export interface TurnOutcome {
   errored: boolean
   /**
    * The error chunk the chain held back because it may be retried. It reaches
-   * the client only if `next` decides not to continue.
+   * the client only if `next` decides not to continue, which may reword it.
    */
   heldError?: UIMessageChunk
   /**
@@ -84,6 +95,11 @@ export interface TurnOutcome {
    * asks the user something, or the provider cut it short.
    */
   openEnded?: boolean
+  /**
+   * The reply hit the model's length limit, or there is none: no text at all,
+   * or none after the last tool call.
+   */
+  unfinished?: 'cut-off' | 'empty' | 'silent-after-steps'
   /** The turn ended on a tool call that waits for the user, such as a connect card. */
   waitingForUser?: boolean
   /** What to tell the user about a reply that was cut off or is empty. */
@@ -110,79 +126,27 @@ export interface ChainTurnOptions {
 }
 
 /**
- * Bounds for retrying a turn that failed on a transient provider or network
- * error. The SDK has already retried the HTTP request itself by then, so these
- * stay small: a few seconds in total, and a provider asking for a longer pause
- * gets the error instead of a stalled run.
- */
-export const TURN_RETRY_LIMITS = {
-  MAX_RETRIES: 3,
-  BASE_DELAY_MS: 1_000,
-  MAX_DELAY_MS: 8_000,
-} as const
-
-/**
  * The next turn's message after a reply was cut off by a transient error. The
  * partial reply stays in history once; the agent continues after it.
  */
 export const RESUME_AFTER_ERROR_MESSAGE =
-  'Your previous reply was cut off by a temporary model provider error. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded.'
+  'Your previous reply was cut off by a temporary model provider error. Continue the task from where you stopped. Do not repeat what you already said or redo steps that already succeeded. If you cannot tell whether an action went through (a submission, a message, a purchase), check before repeating it.'
 
-/** Error codes that describe a passing condition, not a broken request. */
-const TRANSIENT_CODES = new Set([
-  'rate_limited',
-  'provider_unavailable',
-  'connection_failed',
-])
+/** How often in a row Roo lets an unfinished reply go on by itself. */
+export const UNFINISHED_REPLY_RETRIES = 2
 
-/** Status codes a server uses for "try again" without saying overloaded. */
-const TRANSIENT_STATUS = new Set([408, 409, 425, 429])
-
-/** Network failures that surface as unclassified errors mid-stream. */
-const TRANSIENT_TEXT =
-  /overloaded|econnreset|etimedout|econnrefused|epipe|enotfound|eai_again|socket hang up|fetch failed|network error|terminated|other side closed|timed out|temporarily unavailable|without a finish reason/i
-
-/**
- * Whether a turn's error chunk is worth retrying. Only the classified
- * envelope the native agent emits (agent/chat-error.ts) is trusted: auth,
- * configuration, context-length and content-filter errors never are, and
- * neither is an unclassified error with a client-error status.
- */
-export function isTransientTurnError(errorText: string): boolean {
-  const error = parseChatErrorEnvelope(errorText)
-  if (!error) return false
-  if (TRANSIENT_CODES.has(error.code)) {
-    return turnRetryDelayMs(0, error.retryAfterSeconds) !== undefined
-  }
-  if (error.code !== 'unknown') return false
-  if (error.statusCode !== undefined) {
-    if (TRANSIENT_STATUS.has(error.statusCode)) return true
-    if (error.statusCode < 500) return false
-  }
-  return TRANSIENT_TEXT.test(`${error.message}\n${error.details ?? ''}`)
+/** The next turn's message after a reply that was cut off or came back empty. */
+export function resumeUnfinishedMessage(
+  unfinished: NonNullable<TurnOutcome['unfinished']>,
+): string {
+  return unfinished === 'cut-off'
+    ? 'Your previous reply hit the length limit and was cut off. Go on exactly where it stopped, without repeating what you already said. If much is left, do it in smaller parts.'
+    : 'Your previous reply was empty, so the user saw nothing. Continue the task from where you stopped, and do not redo steps that already succeeded. If the task is finished, say so in one short sentence.'
 }
 
-/**
- * Exponential backoff for retry `attempt` (0-based), honoring a provider's
- * Retry-After. Undefined when the wait would exceed the bound.
- */
-export function turnRetryDelayMs(
-  attempt: number,
-  retryAfterSeconds?: number,
-): number | undefined {
-  const backoff = TURN_RETRY_LIMITS.BASE_DELAY_MS * 2 ** attempt
-  const requested = (retryAfterSeconds ?? 0) * 1000
-  const delay = Math.max(backoff, requested)
-  return delay > TURN_RETRY_LIMITS.MAX_DELAY_MS ? undefined : delay
-}
-
-/** The Retry-After a held error carries, if any. */
-export function retryAfterSecondsOf(
-  chunk: UIMessageChunk | undefined,
-): number | undefined {
-  if (chunk?.type !== 'error') return undefined
-  return parseChatErrorEnvelope(chunk.errorText)?.retryAfterSeconds
-}
+/** Told to the user when the agent stays silent after its last step. */
+export const SILENT_AFTER_STEPS_NOTICE =
+  'The model stopped without an answer. Send “continue” to let it go on.'
 
 /**
  * Streams `first`, then each turn `next` returns, as one UI message stream.
@@ -210,6 +174,10 @@ export function chainTurnStreams(
   let outcome: TurnOutcome = { produced: false, errored: false }
   let cancelled = false
   let ending = new TurnEnding()
+  // Of a turn that goes on from a broken reply.
+  let repeats: RepeatFilter | undefined
+  // The text the client can still add to.
+  let openText: string | undefined
   const openToolCalls = new Set<string>()
 
   // Ends the run: a held error and any last error first, then the finish.
@@ -240,7 +208,15 @@ export function chainTurnStreams(
           } else if (!recordChunk(chunk, outcome, options)) {
             continue
           }
-          controller.enqueue(chunk)
+          const shown = repeats ? repeats.pass(chunk) : [chunk]
+          for (const part of shown) {
+            if (part.type === 'text-start') openText = part.id
+            else if (part.type === 'text-end' && part.id === openText) {
+              openText = undefined
+            } else if (part.type === 'finish-step') openText = undefined
+            controller.enqueue(part)
+          }
+          if (shown.length === 0) continue
           return
         }
 
@@ -256,9 +232,9 @@ export function chainTurnStreams(
           }
           openToolCalls.clear()
         }
-        const held = outcome.heldError
         if (!outcome.errored) {
           if (ending.open) outcome.openEnded = true
+          outcome.unfinished = ending.unfinished
           outcome.notice = ending.notice
         }
         let following: ReadableStream<UIMessageChunk> | undefined
@@ -268,7 +244,7 @@ export function chainTurnStreams(
           const decided = next(outcome)
           following = decided instanceof Promise ? await decided : decided
         } catch (error) {
-          end(controller, held, {
+          end(controller, outcome.heldError, {
             type: 'error',
             errorText: describeError(error),
           })
@@ -279,9 +255,13 @@ export function chainTurnStreams(
           return
         }
         if (!following) {
-          end(controller, held)
+          end(controller, outcome.heldError)
           return
         }
+        repeats =
+          outcome.heldError || outcome.unfinished === 'cut-off'
+            ? new RepeatFilter(ending.reply, openText)
+            : undefined
         reader = following.getReader()
         outcome = { produced: false, errored: false }
         ending = new TurnEnding()
@@ -341,6 +321,8 @@ function recordChunk(
     outcome.heldError = undefined
     outcome.errored = false
   }
+  // It would close a text that the retried turn may still add to.
+  if (chunk.type === 'finish-step' && outcome.heldError) return false
   if (chunk.type === 'error') {
     outcome.errored = true
     if (options.holdError?.(chunk.errorText)) {
@@ -390,6 +372,16 @@ export function followUpRequest(
     messageId: undefined,
     browserContext,
   } as HydratedChatRequest
+}
+
+/** `context` once the user has written from another tab during the run. */
+export function movedTo(
+  context: BrowserContext | undefined,
+  sentFrom: BrowserContext | undefined,
+): BrowserContext | undefined {
+  if (!sentFrom?.activeTab) return context
+  const { windowId, activeTab } = sentFrom
+  return { ...context, windowId, activeTab }
 }
 
 /**

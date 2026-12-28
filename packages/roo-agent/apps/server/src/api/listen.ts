@@ -12,13 +12,10 @@
  */
 
 import type { Hono } from 'hono'
-import { websocket } from 'hono/bun'
+import { MAX_BODY_BYTES, streamSocketHandler } from './stream-socket'
 import type { Env } from './types'
 
 const MB = 1024 * 1024
-
-/** Bun's own default, for every request but a dictation. */
-const MAX_BODY_BYTES = 128 * MB
 
 /** 3.5 hours of the 16 kHz 16-bit WAV the panel sends. It is held in memory. */
 const MAX_DICTATION_BYTES = 384 * MB
@@ -41,7 +38,7 @@ export function listen(app: Hono<Env>, options: ListenOptions) {
       !longDictation || isDictation(request)
         ? app.fetch(request, { server })
         : fetchLimited(app, request, server),
-    websocket,
+    websocket: streamSocketHandler,
   })
 }
 

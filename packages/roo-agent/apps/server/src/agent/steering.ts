@@ -178,8 +178,12 @@ function isUnexplained(messages: readonly UIMessage[], index: number): boolean {
   if (!reason) return false
   const after = messages.slice(index + 1)
   if (reason === 'stoppedBeforeStart') return true
-  // Its first words may arrive just after the Stop.
-  if (reason === 'stoppedBeforeAnswer') return !after[0] || !isAnswer(after[0])
+  // Its first words may arrive just after the Stop. What a background task of
+  // an earlier request reports then is no answer to this one.
+  if (reason === 'stoppedBeforeAnswer') {
+    const next = after.find((each) => !isLateReply(each))
+    return !next || !isAnswer(next)
+  }
   // It was passed on with the next message that got an answer.
   return !after.some(isAnswerToWaiting)
 }
@@ -210,9 +214,13 @@ export function isAnswer(message: UIMessage): boolean {
  */
 export const LATE_REPLY_METADATA = { lateReply: true } as const
 
-function isAnswerToWaiting(message: UIMessage): boolean {
+function isLateReply(message: UIMessage): boolean {
   const metadata = message.metadata as { lateReply?: unknown } | undefined
-  return metadata?.lateReply !== true && isAnswer(message)
+  return metadata?.lateReply === true
+}
+
+function isAnswerToWaiting(message: UIMessage): boolean {
+  return !isLateReply(message) && isAnswer(message)
 }
 
 /** The same for a piece of a reply that is still being written. */

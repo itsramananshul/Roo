@@ -38,6 +38,25 @@ describe('AcpxProviderSettings.claudeSettings', () => {
     })
   })
 
+  test('tells Claude Code to keep no transcript, with and without settings', async () => {
+    for (const settings of [undefined, claudeSettings]) {
+      const { runtime, manager } = runtimeWith({ sessionMeta: () => undefined })
+      await createAcpxProvider({
+        agent: 'claude',
+        runtime,
+        claudeSettings: settings,
+        claudeTranscript: false,
+      }).prepare()
+
+      const client = manager.createClient({}) as { sessionMeta(): unknown }
+      expect(client.sessionMeta()).toEqual({
+        claudeCode: {
+          options: { ...(settings && { settings }), persistSession: false },
+        },
+      })
+    }
+  })
+
   test('opens no session when acpx cannot pass them on', async () => {
     const runtime = new MockAcpRuntime()
     const provider = createAcpxProvider({

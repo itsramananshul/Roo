@@ -1,8 +1,16 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { writeNamedToolOutputFile } from './output-file'
+import { basename, dirname, join } from 'node:path'
+import { getToolOutputDir } from '../tool-output-dir'
+import {
+  createBrowserOutputFileAccess,
+  getToolOutputFolder,
+  withBrowserOutputFileAccess,
+  writeNamedToolOutputFile,
+  writeTempToolOutputBinaryFile,
+  writeTempToolOutputFile,
+} from './output-file'
 
 let rooDir: string
 let previousRooDir: string | undefined
@@ -88,4 +96,48 @@ it('saves two documents with one very long title', async () => {
   const second = basename(await writeNamedToolOutputFile(document))
   expect(first).toMatch(/^(季度报告)+季度\.docx$/)
   expect(second).toBe(first.replace('.docx', '-2.docx'))
+})
+
+it('saves the files of a chat with a folder of its own in there', async () => {
+  let folder: string | undefined = 'chat-1'
+  const access = createBrowserOutputFileAccess(() => folder)
+  const save = () =>
+    withBrowserOutputFileAccess(access, () =>
+      writeTempToolOutputFile({
+        toolName: 'read',
+        extension: 'txt',
+        content: 'page',
+      }),
+    )
+  const root = await getToolOutputDir()
+  const own = await save()
+  expect(dirname(own)).toBe(join(root, 'chat-1'))
+  expect(access.paths.has(own)).toBe(true)
+  // Outside its calls, and once it has none any more, it is the shared one.
+  expect(await getToolOutputFolder()).toBe(root)
+  folder = undefined
+  expect(dirname(await save())).toBe(root)
+})
+
+it('keeps what the user asked for out of the folder that goes with a chat', async () => {
+  const access = createBrowserOutputFileAccess(() => 'chat-1')
+  const root = await getToolOutputDir()
+  const content = new Uint8Array([1])
+  const [named, page] = await withBrowserOutputFileAccess(access, () =>
+    Promise.all([
+      writeNamedToolOutputFile({
+        filename: 'Bill',
+        extension: 'xlsx',
+        content,
+      }),
+      writeTempToolOutputBinaryFile({
+        toolName: 'pdf',
+        extension: 'pdf',
+        content,
+        forUser: true,
+      }),
+    ]),
+  )
+  expect([dirname(named), dirname(page)]).toEqual([root, root])
+  expect(access.paths.has(named)).toBe(true)
 })

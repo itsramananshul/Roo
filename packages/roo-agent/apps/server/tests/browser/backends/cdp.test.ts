@@ -53,6 +53,7 @@ describe('CdpBackend', () => {
   let failIpv4Discovery = false
   let failAllDiscovery = false
   let wsHost = '127.0.0.1'
+  let browserPath: string | undefined
   let originalExit: typeof process.exit
 
   beforeEach(() => {
@@ -61,6 +62,7 @@ describe('CdpBackend', () => {
     failIpv4Discovery = false
     failAllDiscovery = false
     wsHost = '127.0.0.1'
+    browserPath = undefined
     originalExit = process.exit
 
     ;(TIMEOUTS as unknown as { CDP_CONNECT: number }).CDP_CONNECT = 200
@@ -83,7 +85,7 @@ describe('CdpBackend', () => {
         status: 200,
         statusText: 'OK',
         json: async () => ({
-          webSocketDebuggerUrl: `ws://${wsHost}:9222/devtools/browser/${id}`,
+          webSocketDebuggerUrl: `ws://${wsHost}:9222/devtools/browser${browserPath ?? `/${id}`}`,
         }),
       } as Response
     }) as typeof fetch
@@ -139,6 +141,34 @@ describe('CdpBackend', () => {
 
     await waitFor(() => fetchUrls.length >= 3)
     assert.strictEqual(fetchUrls[2], 'http://localhost:9222/json/version')
+    await cdp.disconnect()
+  })
+
+  it('knows a restarted browser from the same one', async () => {
+    const first = '6f1b0c1e-5f0a-4a51-9a54-1f0f3f1f7a01'
+    const second = '6f1b0c1e-5f0a-4a51-9a54-1f0f3f1f7a02'
+    const cdp = new CdpBackend({ port: 9222 })
+    browserPath = `/${first}`
+    const connectPromise = cdp.connect()
+    await waitFor(() => MockWebSocket.instances.length === 1)
+    MockWebSocket.instances[0]?.open()
+    await connectPromise
+    assert.strictEqual(cdp.browserId(), first)
+
+    browserPath = `/${second}`
+    MockWebSocket.instances[0]?.close()
+    await waitFor(() => MockWebSocket.instances.length === 2)
+    MockWebSocket.instances[1]?.open()
+    await waitFor(() => cdp.isConnected())
+    assert.strictEqual(cdp.browserId(), second)
+
+    // A browser may leave that part out; then nothing is known.
+    browserPath = ''
+    MockWebSocket.instances[1]?.close()
+    await waitFor(() => MockWebSocket.instances.length === 3)
+    MockWebSocket.instances[2]?.open()
+    await waitFor(() => cdp.isConnected())
+    assert.strictEqual(cdp.browserId(), undefined)
     await cdp.disconnect()
   })
 

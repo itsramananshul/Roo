@@ -468,6 +468,16 @@ function transcript(row: { messages: UIMessage[] } | undefined): string[] {
   )
 }
 
+/** The same without the notes with which Roo itself went on. */
+function seen(row: { messages: UIMessage[] } | undefined): string[] {
+  return transcript({
+    messages: (row?.messages ?? []).filter(
+      ({ metadata }) =>
+        !(metadata as { turnContinued?: true } | undefined)?.turnContinued,
+    ),
+  })
+}
+
 afterEach(() => {
   expect(leftOut.splice(0)).toEqual([])
 })
@@ -1366,14 +1376,14 @@ describe('a reply that was cut off or is empty', () => {
           expect(shown.indexOf(text)).toBeLessThan(shown.indexOf(note.trim()))
         }
         const said = ['user: tell me', `assistant: ${text}${note}`]
-        expect(transcript(f.runs.getSnapshot(id))).toEqual(said)
-        expect(transcript(f.rows.get(id))).toEqual(said)
+        expect(seen(f.runs.getSnapshot(id))).toEqual(said)
+        expect(seen(f.rows.get(id))).toEqual(said)
 
         // A restarted server goes on with the chat and loses none of it.
         const later = fixture(f.rows)
         ends('the rest', 'stop')
         await sendTo(later, kind, id, 'continue')
-        expect(transcript(f.rows.get(id))).toEqual([
+        expect(seen(f.rows.get(id))).toEqual([
           ...said,
           'user: continue',
           'assistant: the rest',
@@ -2475,6 +2485,21 @@ describe('a restart right after the user added something', () => {
       ])
       expect(lastPrompt()).toMatch(/without olives.*and a cola/)
       expect(after.records.size).toBe(0)
+    })
+
+    it(`records the tab of the last message typed for ${kind}`, async () => {
+      const f = fixture()
+      const id = await busy(kind, f, 'ORDER-PIZZA')
+      const tab = { activeTab: { id: 8, url: 'https://sushi.test/' } }
+      f.runs.enqueueSteer(id, 'no, here', 's1', tab)
+      f.runs.enqueueSteer(id, 'and hurry', 's2')
+      const recorded = () => f.records.get(id)?.progress.sentFrom
+      expect(recorded()).toEqual(tab)
+      f.runs.interruptTurn(id)
+      await Bun.sleep(20)
+      expect(f.runs.queuedSteers(id)).toEqual([])
+      expect(recorded()).toEqual(tab)
+      await f.service.stop(id)
     })
 
     it(`writes nothing of an incognito chat with ${kind}`, async () => {

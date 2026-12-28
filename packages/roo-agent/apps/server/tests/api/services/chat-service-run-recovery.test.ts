@@ -15,6 +15,7 @@ import { serializeChatError } from '@roo/shared/schemas/chat-error'
 import type { UIMessage, UIMessageChunk } from 'ai'
 import * as _ai from 'ai'
 import { clearGoal, getGoal, setGoal } from '../../../src/agent/goals'
+import { askUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import type {
   BeginRunInput,
   RunProgress,
@@ -1871,6 +1872,186 @@ describe('ChatService tabs across a restart', () => {
     await waitFor(
       () => runStates.finished.includes(conversationId),
       'the resumed run to finish',
+    )
+  })
+})
+
+describe('ChatService tabs that moved on during a restart', () => {
+  const browserStart = (id: string) => ({ protocol: { browserId: () => id } })
+
+  /** Resumes a run that left tab 7 on the sign-in page; tab 8 is the user's. */
+  async function resumeOn(
+    session: object,
+    url: string,
+    accessMode: 'auto' | 'full' = 'auto',
+    progress: object = {},
+  ) {
+    agentStreamCalls.length = 0
+    const agent = createFakeAgent()
+    agentToReturn = agent
+    const conversationId = crypto.randomUUID()
+    const runStates = createRunStates([
+      interruptedRecord(conversationId, {
+        request: {
+          ...nativeRequest(conversationId, 'read my mail'),
+          accessMode,
+          browserContext: {
+            windowId: 1,
+            activeTab: { id: 7, url: 'https://mail.test/login', title: 'In' },
+          },
+        },
+        progress: {
+          saved: true,
+          browserId: 'start-1',
+          tabs: [
+            {
+              id: 7,
+              url: 'https://mail.test/login',
+              signIn: true,
+              handedOver: true,
+            },
+          ],
+          ...progress,
+        },
+      }),
+    ])
+    const service = createService({
+      runStates: runStates.store,
+      conversationStore: {
+        ...createConversationStore(
+          new Map([
+            [conversationId, { targetType: 'browseros', messages: [] }],
+          ]),
+        ),
+        getAccessMode: async () => accessMode,
+      } as never,
+      session,
+      pages: [
+        { tabId: 7, windowId: 1, url, title: 'T' },
+        {
+          tabId: 8,
+          windowId: 1,
+          url: 'https://mail.test/login',
+          title: 'Same page in another tab',
+        },
+      ],
+    })
+    await service.resumeInterruptedRuns(async (stored) => ({
+      ok: true,
+      request: stored as never,
+    }))
+    const ownership = tabOwnershipOf(session)
+    const caller = { id: `conversation:${conversationId}`, label: 'run' }
+    const result = {
+      drives: ownership.checkDrive(7, caller).ok,
+      drivesOther: ownership.checkDrive(8, caller).ok,
+      activeTab: (
+        runStates.begins.at(-1)?.request.browserContext as
+          | { activeTab?: { id: number } }
+          | undefined
+      )?.activeTab?.id,
+      note: agent.appended[0] ?? '',
+    }
+    const call = agentStreamCalls[0]
+    if (call) await finishTurn(call, 'Done.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the resumed run to finish',
+    )
+    return result
+  }
+
+  it('takes its tab back on any page when only the server restarted', async () => {
+    const result = await resumeOn(
+      browserStart('start-1'),
+      'https://elsewhere.test/inbox',
+    )
+    expect(result).toMatchObject({
+      drives: true,
+      drivesOther: false,
+      activeTab: 7,
+    })
+    expect(result.note).toContain('Any other tab belongs to the user')
+  })
+
+  it('takes a sign-in tab back only on its site after a browser restart', async () => {
+    const inbox = await resumeOn(
+      browserStart('start-2'),
+      'https://mail.test/inbox',
+    )
+    expect(inbox).toMatchObject({ drives: true, drivesOther: false })
+    const elsewhere = await resumeOn(
+      browserStart('start-2'),
+      'https://elsewhere.test/inbox',
+    )
+    expect(elsewhere).toMatchObject({ drives: false, drivesOther: false })
+    expect(elsewhere.activeTab).toBeUndefined()
+  })
+
+  it('goes on from the tab the user last wrote in', async () => {
+    const result = await resumeOn(
+      browserStart('start-1'),
+      'https://mail.test/inbox',
+      'auto',
+      {
+        messages: [{ id: 'm2', text: 'do it here instead' }],
+        sentFrom: { windowId: 1, activeTab: { id: 8 } },
+      },
+    )
+    expect(result).toMatchObject({
+      drives: true,
+      drivesOther: true,
+      activeTab: 8,
+    })
+  })
+
+  it('does not tell a run with Full access to leave other tabs alone', async () => {
+    const { note } = await resumeOn(
+      browserStart('start-1'),
+      'https://mail.test/inbox',
+      'full',
+    )
+    expect(note).toContain('are yours again')
+    expect(note).not.toContain('Any other tab belongs to the user')
+  })
+
+  it('records a sign-in as soon as the user is asked for it', async () => {
+    agentStreamCalls.length = 0
+    agentToReturn = createFakeAgent()
+    const session = browserStart('start-1')
+    const runStates = createRunStates()
+    const service = createService({ runStates: runStates.store, session })
+    const conversationId = crypto.randomUUID()
+    const response = await service.processMessage(
+      nativeRequest(conversationId, 'read my mail') as never,
+      new AbortController().signal,
+    )
+    await response.body?.cancel()
+    await waitFor(() => agentStreamCalls.length === 1, 'the turn')
+    tabOwnershipOf(session).claim(21, {
+      id: `conversation:${conversationId}`,
+      label: 'agent run',
+    })
+    const page = { pageId: 3, tabId: 21, url: 'https://mail.test/login' }
+    const card = askUserBroker.register({
+      conversationId,
+      kind: 'takeover',
+      question: 'Please sign in.',
+      page,
+    })
+    try {
+      expect(runStates.rows.get(conversationId)?.progress).toMatchObject({
+        browserId: 'start-1',
+        tabs: [{ id: 21, url: page.url, signIn: true }],
+      })
+    } finally {
+      askUserBroker.withdraw(card.id)
+    }
+    const call = agentStreamCalls[0]
+    if (call) await finishTurn(call, 'Done.')
+    await waitFor(
+      () => runStates.finished.includes(conversationId),
+      'the run to settle',
     )
   })
 })

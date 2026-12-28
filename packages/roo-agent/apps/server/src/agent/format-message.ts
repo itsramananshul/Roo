@@ -41,22 +41,35 @@ function wellFormedText(text: string): string {
   )
 }
 
+function formatTab(tab: {
+  id: number
+  url?: string
+  title?: string
+  pageId?: number
+}): string {
+  let line = `Tab ${tab.id}`
+  if (tab.pageId !== undefined) line += ` (Page ID: ${tab.pageId})`
+  if (tab.title) line += ` - "${sanitizeForPrompt(tab.title)}"`
+  if (tab.url) line += ` (${sanitizeForPrompt(tab.url)})`
+  return line
+}
+
+/**
+ * A message typed while the agent works, as the agent reads it: it may be about
+ * another page than the one the run began on.
+ */
+export function formatSentFrom(
+  message: string,
+  browserContext: BrowserContext | undefined,
+): string {
+  const tab = browserContext?.activeTab
+  if (!tab) return message
+  return `[Context: The user sent this message from ${formatTab(tab)}, now their active tab.]\n\n${message}`
+}
+
 function formatBrowserContext(browserContext?: BrowserContext): string {
   if (!browserContext?.activeTab && !browserContext?.selectedTabs?.length) {
     return ''
-  }
-
-  const formatTab = (tab: {
-    id: number
-    url?: string
-    title?: string
-    pageId?: number
-  }) => {
-    let line = `Tab ${tab.id}`
-    if (tab.pageId !== undefined) line += ` (Page ID: ${tab.pageId})`
-    if (tab.title) line += ` - "${sanitizeForPrompt(tab.title)}"`
-    if (tab.url) line += ` (${sanitizeForPrompt(tab.url)})`
-    return line
   }
 
   const lines: string[] = ['## Browser Context']

@@ -13,6 +13,7 @@ import type {
   StrataCreateResponse,
   UserIntegration,
 } from '../../../../src/api/services/klavis/types'
+import { appCallTiming } from '../../../../src/lib/slow-app-calls'
 
 class StubKlavisClient {
   integrations: UserIntegration[] = []
@@ -540,6 +541,56 @@ describe('KlavisService', () => {
       { q: 'from:me' },
       controller.signal,
     )
+    await service.stop()
+  })
+
+  it('reports back on a call without an answer, and does not send it twice', async () => {
+    const { checkInMs } = appCallTiming
+    appCallTiming.checkInMs = 20
+    let answer: (result: never) => void = () => {}
+    const callTool = mock(
+      () =>
+        new Promise<never>((resolve) => {
+          answer = resolve
+        }),
+    )
+    const service = new KlavisService({
+      rooId: 'roo-1',
+      client: asClient(new StubKlavisClient()),
+      connect: async () => createHandle({ callTool }),
+    })
+    service.start()
+    await nextTick()
+    type Handler = (args: object, ctx: object) => Promise<unknown>
+    const tools = new Map<string, Handler>()
+    const run = {
+      conversationId: 'chat-1',
+      signal: new AbortController().signal,
+    }
+    service.registerMcpTools(
+      {
+        registerTool: (name: string, _: unknown, handler: Handler) =>
+          tools.set(name, handler),
+      } as never,
+      {},
+      { run: () => run },
+    )
+    const search = () =>
+      tools.get('gmail_search')?.(
+        { q: 'from:me' },
+        { mcpReq: { signal: new AbortController().signal } },
+      )
+
+    try {
+      expect(JSON.stringify(await search())).toContain('No answer from the app')
+    } finally {
+      appCallTiming.checkInMs = checkInMs
+    }
+    const again = search()
+    const found = { content: [{ type: 'text', text: 'Found 2 threads' }] }
+    answer(found as never)
+    expect(await again).toEqual(found)
+    expect(callTool).toHaveBeenCalledTimes(1)
     await service.stop()
   })
 

@@ -325,6 +325,55 @@ describe('readPageText in the browser', () => {
     })
   })
 
+  describe('a sign-in page that asks for the email first', () => {
+    const read = (url: string, shown: string, text = 'Email Continue') =>
+      readPageText({
+        url,
+        browserSession: browserShowing(shown, text).session,
+        sleep,
+      })
+    const watched = 'https://example.com/orders'
+
+    it.each([
+      '/u/login/identifier?state=abc',
+      '/users/sign_in',
+      '/account/login?next=/orders',
+      '/en/login',
+      '/login.php',
+      '/ap/signin?openid.mode=checkid_setup',
+      '/anmelden',
+      '/connexion',
+      '/de/kunden/einloggen/',
+      '/iniciar-sesion',
+      '/auth/log_in#email',
+    ])('is no page text when the site sent the watch to %s', async (path) => {
+      await expect(read(watched, `https://example.com${path}`)).rejects.toThrow(
+        'You need to sign in again',
+      )
+    })
+
+    it.each([
+      // The address as it was asked for, or only written differently.
+      ['/en/login', '/en/login', 'Email Continue'],
+      ['/en/login', '/en/login/?lang=en', 'Email Continue'],
+      // News about logins, also when the site moved it.
+      ['/news/login-rules', '/news/login-rules', 'New login rules'],
+      ['/a/123', '/news/how-to-login-safely', 'How to log in safely'],
+      ['/a/123', '/topics/login/five-tips-for-2026', 'Five tips'],
+      ['/a/123', '/blog/signing-in', 'Signing in'],
+      ['/orders', '/orders/open?from=login', 'Two orders'],
+      ['/orders', '/orders/open#/login', 'Two orders'],
+      ['/a/123', '/help/login', 'How our login works.\n'.repeat(200).trim()],
+    ])('reads %s shown at %s', async (url, shown, text) => {
+      const page = await read(
+        `https://example.com${url}`,
+        `https://example.com${shown}`,
+        text,
+      )
+      expect(page.text).toBe(text)
+    })
+  })
+
   it('opens its tab in a normal window when a private one was used last', async () => {
     const { session, openedIn } = browserShowing('https://example.com/', 'Hi')
     await readPageText({
