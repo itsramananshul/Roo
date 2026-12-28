@@ -1002,7 +1002,7 @@ describe('extract tool', () => {
     const structured = result.structuredContent as { paths: string[] }
     expect(structured.paths).toHaveLength(2)
     expect(readFileSync(structured.paths[0], 'utf8')).toBe(
-      'Region,Sales,Sales\r\nNorth,Q1,100\r\nNorth,Q2,120\r\nSouth,Q1,90\r\n',
+      '\uFEFFRegion,Sales,Sales\r\nNorth,Q1,100\r\nNorth,Q2,120\r\nSouth,Q1,90\r\n',
     )
     const text = result.content
       .map((item) => ('text' in item ? item.text : ''))

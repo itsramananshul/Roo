@@ -65,7 +65,7 @@ import {
   writeNamedToolOutputFile,
 } from './output-file'
 import { answerDialogsOnOwnTab } from './page-ui-notes'
-import { buildXlsx, previewTable, toCsv } from './tabular'
+import { buildXlsx, encodeCsv, previewTable, toCsv } from './tabular'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -1716,7 +1716,7 @@ async function writeOutputs(
         await writeNamedToolOutputFile({
           filename: base,
           extension: 'csv',
-          content: encoder.encode(
+          content: encodeCsv(
             toCsv(header, table, { neutralizeFormulas: true }),
           ),
         }),
