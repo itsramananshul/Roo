@@ -326,7 +326,10 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     (m) => m.modelId === watchedModelId,
   )
   const showReasoning = modelSupportsReasoning(selectedModel)
-  const reasoningEffortOptions = getReasoningEffortOptions(selectedModel)
+  const reasoningEffortOptions = getReasoningEffortOptions(
+    selectedModel,
+    watchedType as ProviderType,
+  )
   const temperatureDisabled = selectedModel?.supportsTemperature === false
   const temperatureRange = getTemperatureRange(watchedType as ProviderType)
 
@@ -396,7 +399,9 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     // Reset effort to a level this model actually supports.
     form.setValue(
       'reasoningEffort',
-      pickDefaultEffort(getReasoningEffortOptions(info)),
+      pickDefaultEffort(
+        getReasoningEffortOptions(info, watchedType as ProviderType),
+      ),
     )
     setModelPickerOpen(false)
     setModelSearch('')

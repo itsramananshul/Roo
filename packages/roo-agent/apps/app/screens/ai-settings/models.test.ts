@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test'
 import {
   getModelContextLength,
   getModelsForProvider,
+  getReasoningEffortOptions,
   modelSupportsReasoning,
 } from './models'
 
@@ -62,5 +63,36 @@ describe('modelSupportsReasoning', () => {
         supportsReasoning: false,
       }),
     ).toBe(false)
+  })
+})
+
+describe('getReasoningEffortOptions', () => {
+  it('offers none to turn thinking off for Ollama and LM Studio', () => {
+    for (const provider of ['ollama', 'lmstudio'] as const) {
+      expect(getReasoningEffortOptions(undefined, provider)).toEqual([
+        'none',
+        'low',
+        'medium',
+        'high',
+      ])
+    }
+    expect(
+      getReasoningEffortOptions(
+        {
+          modelId: 'x',
+          contextLength: 1,
+          reasoningControls: [{ type: 'effort', values: ['low', 'high'] }],
+        },
+        'ollama',
+      ),
+    ).toEqual(['none', 'low', 'high'])
+  })
+
+  it('keeps the standard options for other providers', () => {
+    expect(getReasoningEffortOptions(undefined, 'openai')).toEqual([
+      'low',
+      'medium',
+      'high',
+    ])
   })
 })
