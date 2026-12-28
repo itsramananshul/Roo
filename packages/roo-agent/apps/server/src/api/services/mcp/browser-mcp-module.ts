@@ -19,6 +19,7 @@ import type {
   ToolContext,
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
+import { forgetKeptPages } from '@roo/browser-mcp/tools/leave-dialog'
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
 import { hasHiddenWindow } from '@roo/browser-mcp/tools/private-tabs'
 import { endPageWork } from '@roo/browser-mcp/tools/run-end'
@@ -240,6 +241,7 @@ export class BrowserMcpModule {
       forgetUserAsked(deps.browserSession, ownerId)
       forgetSignedInTabs(deps.browserSession, ownerId)
       forgetTabWaits(deps.browserSession, ownerId)
+      forgetKeptPages(deps.browserSession, ownerId)
       void clearSitePermissions(deps.browserSession, ownerId).catch(() => {})
       void this.releaseTabs(conversationId, tabIds)
     })
@@ -559,6 +561,7 @@ export class BrowserMcpModule {
     forgetUserAsked(this.deps.browserSession, callerId)
     forgetSignedInTabs(this.deps.browserSession, callerId)
     forgetTabWaits(this.deps.browserSession, callerId)
+    forgetKeptPages(this.deps.browserSession, callerId)
     void clearSitePermissions(this.deps.browserSession, callerId).catch(
       () => {},
     )
