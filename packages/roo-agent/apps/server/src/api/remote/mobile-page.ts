@@ -531,7 +531,8 @@ ${REMOTE_STREAM_SCRIPT}
     agentDefaults: {},    // agentId -> model the agent is saved with
     providerModels: {},   // providerId -> its model
     conversations: [],
-    searchMatched: null,
+    searchMatched: null,  // ids the computer found for the text in the search box
+    searching: false,
     runningIds: {},
     openGroups: {},
     openSteps: {},
@@ -931,6 +932,7 @@ ${REMOTE_STREAM_SCRIPT}
     if (old) {
       fetch('/remote/unpair', { method: 'POST', headers: { authorization: 'Bearer ' + old }, keepalive: true }).catch(function(){});
     }
+    inputDrafts = {};
     logout();
   };
 
@@ -1355,30 +1357,35 @@ ${REMOTE_STREAM_SCRIPT}
       '</button>';
   }
 
-  var searchSeq = 0;
-  function searchConversations(query){
-    var seq = ++searchSeq;
-    if (!query) { S.searchMatched = null; renderDrawerList(); return; }
-    api('/remote/api/conversations?q=' + encodeURIComponent(query)).then(function(data){
-      if (seq !== searchSeq) return;
+  /* Titles match at once. The computer looks through every message the
+     user wrote, and its matches join the list when typing pauses. */
+  var searchTimer = null;
+  function searchQuery(){ return $('search').value.trim().toLowerCase(); }
+  function searchConversations(){
+    var query = searchQuery();
+    clearTimeout(searchTimer);
+    S.searchMatched = null;
+    S.searching = !!query;
+    renderDrawerList();
+    if (!query) return;
+    searchTimer = setTimeout(async function(){
       var matched = {};
-      ((data && data.conversations) || []).forEach(function(conv){ matched[conv.id] = true; });
+      try {
+        var data = await api('/remote/api/conversations?q=' + encodeURIComponent(query));
+        ((data && data.conversations) || []).forEach(function(conv){ matched[conv.id] = true; });
+      } catch (error) {}
+      if (query !== searchQuery()) return;
       S.searchMatched = matched;
+      S.searching = false;
       renderDrawerList();
-    }).catch(function(){
-      if (seq !== searchSeq) return;
-      S.searchMatched = null;
-      renderDrawerList();
-    });
+    }, 250);
   }
 
   function renderDrawerList(){
-    var query = $('search').value.trim().toLowerCase();
-    var matched = S.searchMatched;
+    var query = searchQuery();
+    var matched = S.searchMatched || {};
     var list = S.conversations.filter(function(conv){
-      if (!query) return true;
-      if (matched) return !!matched[conv.id];
-      return convTitle(conv).toLowerCase().indexOf(query) >= 0;
+      return !query || matched[conv.id] || convTitle(conv).toLowerCase().indexOf(query) >= 0;
     });
     var html = '';
     var runningRows = list.filter(function(conv){ return S.runningIds[conv.id]; });
@@ -1394,18 +1401,14 @@ ${REMOTE_STREAM_SCRIPT}
       if (group !== lastGroup) { html += '<div class="group-label">' + esc(group) + '</div>'; lastGroup = group; }
       html += convRow(conv);
     }
-    if (!html) html = '<div class="drawer-empty">' + (query ? 'No conversations match.' : 'No conversations yet.') + '</div>';
+    if (!html) html = '<div class="drawer-empty">' + (query ? (S.searching ? 'Searching…' : 'No conversations match.') : 'No conversations yet.') + '</div>';
     $('drawerList').innerHTML = html;
   }
   $('drawerList').addEventListener('click', function(event){
     var button = event.target.closest('[data-conv]');
     if (button) openConversation(button.getAttribute('data-conv'));
   });
-  $('search').addEventListener('input', function(){
-    var query = $('search').value.trim();
-    renderDrawerList();
-    searchConversations(query);
-  });
+  $('search').addEventListener('input', searchConversations);
 
   function openDrawer(){
     openOverlay('drawer');
@@ -2019,12 +2022,16 @@ ${REMOTE_STREAM_SCRIPT}
     }
   }
 
-  /* Puts a message that was not sent back in the box, before anything typed
-     since. */
-  function putBack(text){
-    var typed = $('input').value;
-    $('input').value = /\S/.test(typed) ? text + '\n\n' + typed : text;
+  /* Puts a message that was not sent back in the box of its chat, before
+     anything typed since. False when another chat is open now. */
+  function putBack(text, key){
+    if (S.current && key !== draftKey()) {
+      inputDrafts[key] = joinDrafts(text, inputDrafts[key]);
+      return false;
+    }
+    $('input').value = joinDrafts(text, $('input').value);
     autosize();
+    return true;
   }
 
   var sendPreparing = false;
@@ -2037,6 +2044,7 @@ ${REMOTE_STREAM_SCRIPT}
     if (!S.target && !S.targets.length) {
       if (sendPreparing) return;
       var sendConv = S.current;
+      var sendKey = draftKey();
       sendPreparing = true;
       $('input').readOnly = true;
       $('input').value = '';
@@ -2047,9 +2055,9 @@ ${REMOTE_STREAM_SCRIPT}
         sendPreparing = false;
         $('input').readOnly = false;
       }
-      if (S.current !== sendConv || S.running) { putBack(text); return; }
+      if (S.current !== sendConv || S.running) { putBack(text, sendKey); return; }
       if (!S.target) {
-        putBack(text);
+        putBack(text, sendKey);
         if (S.targets.length) { showErr('Choose who should run this chat first.'); openTargetSheet(); }
         else showErr('No agents or models are connected on the computer yet. Add one in Roo, then try again.');
         return;
@@ -2096,7 +2104,7 @@ ${REMOTE_STREAM_SCRIPT}
           memoryEnabled: true
         })
       });
-      if (response.status === 401) { putBack(text); logout('expired'); return; }
+      if (response.status === 401) { putBack(text, draftKey()); logout('expired'); return; }
       if (!response.ok) {
         refused = true;
         var body = await response.json().catch(function(){ return {}; });
@@ -2116,7 +2124,7 @@ ${REMOTE_STREAM_SCRIPT}
           S.messages = S.messages.filter(function(m){ return m !== userMessage; });
           if (wasNew) { S.isNew = true; S.title = ''; }
           renderThread();
-          putBack(text);
+          putBack(text, draftKey());
         }
         var restored = $('input').value;
         setRunning(false);
@@ -2151,8 +2159,12 @@ ${REMOTE_STREAM_SCRIPT}
     } catch (error) {
       S.steers = S.steers.filter(function(s){ return s.id !== steerId; });
       renderQueue();
-      putBack(text);
+      var isShown = putBack(text, id);
       if (error.status === 401) return;
+      if (!isShown) {
+        showErr('Your message for another chat wasn’t added. It’s in that chat’s box.');
+        return;
+      }
       if (error.status === 409) {
         showErr('Roo had just finished, so your message wasn’t added. It’s back in the box to send as a new message.');
       } else {
@@ -2231,16 +2243,18 @@ ${REMOTE_STREAM_SCRIPT}
     var touch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !touch) { event.preventDefault(); send(); }
   });
-  /* One draft per chat: switching chats saves what is in the box under the chat
-     it was typed in, and shows the next chat's own draft. */
+  /* One draft per chat: leaving a chat puts what is in the box aside, and
+     coming back takes it out again. A new chat gets another id each time it is
+     opened, so all new chats share one draft. */
   var inputDrafts = {};
+  function draftKey(){ return S.current && !S.isNew ? S.current : 'new'; }
+  function joinDrafts(first, second){ return /\S/.test(second || '') ? first + '\n\n' + second : first; }
   function saveInputDraft(){
-    if (!S.current) return;
-    if (/\S/.test(input.value)) inputDrafts[S.current] = input.value;
-    else delete inputDrafts[S.current];
+    if (/\S/.test(input.value)) inputDrafts[draftKey()] = joinDrafts(input.value, inputDrafts[draftKey()]);
   }
   function restoreInputDraft(){
-    input.value = (S.current && inputDrafts[S.current]) || '';
+    input.value = inputDrafts[draftKey()] || '';
+    delete inputDrafts[draftKey()];
     autosize();
   }
   $('composer').addEventListener('submit', function(event){ event.preventDefault(); send(); });
