@@ -167,6 +167,22 @@ describe('elements whose value changes', () => {
     expect(app.log).toHaveLength(1)
   })
 
+  it('refuses a switch whose row shows another item after it was pressed', async () => {
+    const name = valued('AXStaticText', 'Alice', [10, 40, 100, 20])
+    const button = valued('AXButton', 'Block', [120, 40, 100, 20])
+    const row = element('AXRow', '', [10, 40, 300, 20], [name, button])
+    // A list of the same length, sorted anew.
+    button.onPress = () => {
+      name.value = 'Bob'
+      button.value = 'Unblock'
+    }
+    const app = appWith([row])
+    const ref = refOf(await app.tree(), 'Block')
+    await app.run({ action: 'press', ref })
+    expect((await app.run({ action: 'press', ref })).text).toContain('is stale')
+    expect(app.log).toHaveLength(1)
+  })
+
   for (const role of ['AXRow', 'AXCell', 'AXStaticText'])
     it(`refuses a ${role} that shows something else after it was pressed`, async () => {
       const row = valued(role, 'Alice: invoice', [10, 40, 300, 20])
