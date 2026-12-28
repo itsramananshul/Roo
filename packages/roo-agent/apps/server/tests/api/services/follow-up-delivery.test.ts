@@ -9,15 +9,16 @@ function harness(options: {
   const events: string[] = []
   return {
     events,
-    run: (completed: boolean) =>
+    run: (completed: boolean, reason?: 'stopped' | 'failed') =>
       deliverLeftoverMessages({
         completed,
+        reason,
         startFollowUp: options.start ?? (async () => void events.push('start')),
         queueOnLiveRun: () => {
           events.push('queue')
           return options.liveTakes ?? false
         },
-        keepUndelivered: () => void events.push('keep'),
+        keepUndelivered: (why) => void events.push(`keep:${why}`),
         warn: () => void events.push('warn'),
       }),
   }
@@ -30,7 +31,10 @@ describe('deliverLeftoverMessages', () => {
     expect(ok.events).toEqual(['start'])
     const stopped = harness({})
     await stopped.run(false)
-    expect(stopped.events).toEqual(['keep'])
+    expect(stopped.events).toEqual(['keep:stopped'])
+    const failed = harness({})
+    await failed.run(false, 'failed')
+    expect(failed.events).toEqual(['keep:failed'])
   })
 
   it('hands them to a run that became active first', async () => {
@@ -51,7 +55,7 @@ describe('deliverLeftoverMessages', () => {
       },
     })
     await failed.run(true)
-    expect(failed.events).toEqual(['warn', 'keep'])
+    expect(failed.events).toEqual(['warn', 'keep:failed'])
     const gone = harness({
       start: async () => {
         throw new ConversationRunAlreadyActiveError()
@@ -59,6 +63,6 @@ describe('deliverLeftoverMessages', () => {
       liveTakes: false,
     })
     await gone.run(true)
-    expect(gone.events).toEqual(['queue', 'warn', 'keep'])
+    expect(gone.events).toEqual(['queue', 'warn', 'keep:failed'])
   })
 })

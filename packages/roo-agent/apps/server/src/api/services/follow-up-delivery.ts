@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+import type { UndeliveredReason } from '../../agent/steering'
 import { ConversationRunAlreadyActiveError } from './conversation-runs'
 
 /**
@@ -16,14 +17,16 @@ import { ConversationRunAlreadyActiveError } from './conversation-runs'
  */
 export async function deliverLeftoverMessages(input: {
   completed: boolean
+  /** Why a run that did not complete ended; defaults to stopped by the user. */
+  reason?: UndeliveredReason
   startFollowUp(): Promise<void>
   /** Queues them on the run that is live now; false when none takes them. */
   queueOnLiveRun(): boolean
-  keepUndelivered(): void
+  keepUndelivered(reason: UndeliveredReason): void
   warn(error: unknown): void
 }): Promise<void> {
   if (!input.completed) {
-    input.keepUndelivered()
+    input.keepUndelivered(input.reason ?? 'stopped')
     return
   }
   try {
@@ -36,6 +39,6 @@ export async function deliverLeftoverMessages(input: {
       return
     }
     input.warn(error)
-    input.keepUndelivered()
+    input.keepUndelivered('failed')
   }
 }

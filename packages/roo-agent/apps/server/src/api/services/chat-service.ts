@@ -88,6 +88,7 @@ import {
   isUndeliveredSteer,
   mergeUndeliveredSteers,
   type UnansweredMetadata,
+  type UndeliveredReason,
   unansweredReason,
   undeliveredSteerMessage,
   withUndeliveredPromptText,
@@ -918,6 +919,7 @@ export class ChatService {
         if (leftovers.length === 0) this.endScheduledAgentRun(request)
         this.deliverLeftovers(request, isAcp, publish, {
           completed: status === 'completed',
+          reason: status === 'failed' ? 'failed' : 'stopped',
           leftovers,
           entries,
           kept,
@@ -984,6 +986,7 @@ export class ChatService {
     publish: ((messages: UIMessage[]) => boolean) | undefined,
     settled: {
       completed: boolean
+      reason: UndeliveredReason
       leftovers: string[]
       entries: { id: string; text: string }[]
       /** A save of the run's own end that is still going on. */
@@ -992,10 +995,11 @@ export class ChatService {
       afterwards?: () => void
     },
   ): void {
-    const { completed, leftovers, entries, kept, afterwards } = settled
+    const { completed, reason, leftovers, entries, kept, afterwards } = settled
     if (leftovers.length === 0) return
     void deliverLeftoverMessages({
       completed,
+      reason,
       startFollowUp: () =>
         this.startFollowUp(request, isAcp, leftovers, entries[0]?.id),
       queueOnLiveRun: () =>
@@ -1006,10 +1010,16 @@ export class ChatService {
               message,
             ) !== undefined,
         ),
-      keepUndelivered: async () => {
+      keepUndelivered: async (undeliveredReason) => {
         // One after the other: each save starts from what is saved.
         await kept
-        this.keepUndeliveredSteers(request, isAcp, entries, publish)
+        this.keepUndeliveredSteers(
+          request,
+          isAcp,
+          entries,
+          publish,
+          undeliveredReason,
+        )
       },
       warn: (error) =>
         logger.warn('Follow-up turn failed to start', {
@@ -1095,6 +1105,7 @@ export class ChatService {
           if (leftovers.length === 0) this.endScheduledAgentRun(request)
           this.deliverLeftovers(request, isAcp, publish, {
             completed: status === 'completed',
+            reason: status === 'failed' ? 'failed' : 'stopped',
             leftovers,
             entries,
             afterwards: () => this.endScheduledAgentRun(request),
@@ -1186,10 +1197,11 @@ export class ChatService {
     isAcp: boolean,
     entries: readonly { id: string; text: string }[],
     publish: ((messages: UIMessage[]) => boolean) | undefined,
+    reason: UndeliveredReason,
   ): void {
     const conversationId = request.conversationId
     const notes = entries.map((entry) =>
-      undeliveredSteerMessage(entry.id, entry.text),
+      undeliveredSteerMessage(entry.id, entry.text, reason),
     )
     this.addUndelivered(conversationId, notes)
 
