@@ -42,6 +42,60 @@ function xmlSafeText(value: string): string {
   return result
 }
 
+const BULLET_FONT_MAX = 18
+const BULLET_FONT_MIN = 9
+const BULLET_BOX_WIDTH_IN = 8.7
+const BULLET_BOX_HEIGHT_IN = 3.45
+const BULLET_INDENT_IN = 0.25
+const LINE_SPACING = 1.2
+
+/**
+ * Estimated wrapped lines of a bullet in the text box. Proportional fonts vary,
+ * so a plain character width keeps this a safe approximation.
+ */
+function bulletLineCount(text: string, fontSize: number): number {
+  const width = (BULLET_BOX_WIDTH_IN - BULLET_INDENT_IN) * 72
+  const charWidth = fontSize * 0.5
+  let lines = 0
+  for (const paragraph of text.split(/\r\n?|\n/)) {
+    let count = 1
+    let used = 0
+    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
+      const wordWidth = word.length * charWidth
+      if (used === 0 || used + charWidth + wordWidth <= width) {
+        used = used === 0 ? wordWidth : used + charWidth + wordWidth
+      } else {
+        count += 1
+        used = wordWidth
+      }
+      if (used > width) {
+        const over = Math.ceil(used / width) - 1
+        count += over
+        used -= over * width
+      }
+    }
+    lines += count
+  }
+  return Math.max(1, lines)
+}
+
+/** Largest bullet size (up to 18pt) whose wrapped lines fit the slide body. */
+function bulletFontSize(bullets: readonly string[]): number {
+  for (
+    let fontSize = BULLET_FONT_MAX;
+    fontSize >= BULLET_FONT_MIN;
+    fontSize--
+  ) {
+    const lines = bullets.reduce(
+      (sum, text) => sum + bulletLineCount(xmlSafeText(text), fontSize),
+      0,
+    )
+    const heightIn = (lines * fontSize * LINE_SPACING * 1.2) / 72
+    if (heightIn <= BULLET_BOX_HEIGHT_IN) return fontSize
+  }
+  return BULLET_FONT_MIN
+}
+
 const slideInput = z
   .object({
     title: z.string().min(1).describe('Slide heading.'),
@@ -177,6 +231,7 @@ export const document_pptx = defineTool({
       })
       if (slide.bullets?.length) {
         const bulletsRtl = slide.bullets.some((text) => isRightToLeftText(text))
+        const fontSize = bulletFontSize(slide.bullets)
         current.addText(
           slide.bullets.map((text) => ({
             text: xmlSafeText(text),
@@ -195,10 +250,10 @@ export const document_pptx = defineTool({
             y: 1.55,
             w: 8.7,
             h: 3.55,
-            fontSize: 18,
+            fontSize,
             color: BODY_COLOR,
             valign: 'top',
-            lineSpacingMultiple: 1.2,
+            lineSpacingMultiple: LINE_SPACING,
           },
         )
       }
