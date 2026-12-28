@@ -305,6 +305,39 @@ describe('goal run loop', () => {
     expect(getGoal(CONVERSATION)?.status).toBe('complete')
   })
 
+  it('says why an empty goal reply paused the goal', async () => {
+    setGoal(CONVERSATION, 'impossible')
+    const service = new ChatService({
+      sessionStore: new SessionStore(),
+      browserMcp: { askAboutDownloadsAgain: () => {} },
+      conversationStore: { getAccessMode: async () => 'full' },
+      runStates: { get: async () => undefined },
+    } as never)
+    ;(service as unknown as { runTurn: unknown }).runTurn = async () =>
+      new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          controller.close()
+        },
+      })
+
+    const response = await (
+      service as unknown as {
+        processMessage: (
+          request: HydratedChatRequest,
+          signal: AbortSignal,
+        ) => Promise<Response>
+      }
+    ).processMessage(
+      { ...request('start'), persist: false } as HydratedChatRequest,
+      new AbortController().signal,
+    )
+    const reply = await response.text()
+    expect(reply).toContain('empty reply')
+    // Only Resume goes on with a paused goal; a message does not.
+    expect(getGoal(CONVERSATION)?.status).toBe('paused')
+    expect(reply).toContain('Press Resume')
+  })
+
   it('does not go on with a blocked goal after Stop', async () => {
     setGoal(CONVERSATION, 'export every invoice')
     const writing = Promise.withResolvers<void>()
@@ -336,35 +369,6 @@ describe('goal run loop', () => {
 
     await (await send('what time is it?')).text()
     expect(seen).toEqual(['go on', 'what time is it?'])
-  })
-
-  it('says why an empty goal reply paused the goal', async () => {
-    setGoal(CONVERSATION, 'impossible')
-    const service = new ChatService({
-      sessionStore: new SessionStore(),
-      browserMcp: { askAboutDownloadsAgain: () => {} },
-      conversationStore: { getAccessMode: async () => 'full' },
-      runStates: { get: async () => undefined },
-    } as never)
-    ;(service as unknown as { runTurn: unknown }).runTurn = async () =>
-      new ReadableStream<UIMessageChunk>({
-        start(controller) {
-          controller.close()
-        },
-      })
-
-    const response = await (
-      service as unknown as {
-        processMessage: (
-          request: HydratedChatRequest,
-          signal: AbortSignal,
-        ) => Promise<Response>
-      }
-    ).processMessage(
-      { ...request('start'), persist: false } as HydratedChatRequest,
-      new AbortController().signal,
-    )
-    expect(await response.text()).toContain('empty reply')
     expect(getGoal(CONVERSATION)?.status).toBe('paused')
   })
 

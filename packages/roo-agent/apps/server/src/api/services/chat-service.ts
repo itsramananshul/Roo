@@ -248,7 +248,7 @@ type ChatConversationStore = Pick<
 
 /** Said when a goal turn got nothing back, so the banner change is explained. */
 export const EMPTY_GOAL_REPLY_NOTICE =
-  'The goal was paused because the model returned an empty reply. Send a message to continue it.'
+  'The goal was paused because the model returned an empty reply. Press Resume to go on.'
 
 type AcpRuntimePort = Pick<
   AcpAgentRuntime,
@@ -1295,9 +1295,8 @@ export class ChatService {
     }
     for (const server of fresh) noted.add(server.url)
     this.notedMissingCustomApps.set(request.conversationId, noted)
-    const names = fresh
-      .map((server) => `“${server.name}” (${server.url})`)
-      .join(', ')
+    // Without the address, which can hold a key.
+    const names = fresh.map((server) => `“${server.name}”`).join(', ')
     const noun = fresh.length === 1 ? 'Its tools are' : 'Their tools are'
     this.conversationRuns
       .activeRun(request.conversationId)
@@ -2940,7 +2939,6 @@ export class ChatService {
       reasoningEffort: request.reasoningEffort,
       reasoningSummary: request.reasoningSummary,
       contextWindowSize: request.contextWindowSize,
-      maxOutputTokens: request.maxOutputTokens,
       userSystemPrompt: request.userSystemPrompt,
       workingDir: request.userWorkingDir,
       supportsImages: request.supportsImages,
@@ -3568,6 +3566,7 @@ export class ChatService {
     this.unfinishedTurns.delete(conversationId)
     this.cutOffTurns.delete(conversationId)
     this.stoppedMessages.delete(conversationId)
+    this.notedMissingCustomApps.delete(conversationId)
     this.accessModes.delete(conversationId)
     this.unreadModes.delete(conversationId)
     this.recordedRuns.delete(conversationId)
