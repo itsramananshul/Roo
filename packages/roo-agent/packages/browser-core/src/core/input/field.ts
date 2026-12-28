@@ -163,6 +163,23 @@ const FOCUSED_ELEMENT_EXPR = `(function(){
   }
 })()`
 
+const INNER_EDITOR_FN = `function(){
+  if(!this.isContentEditable) return false;
+  for(var parent=this.parentElement;parent;parent=parent.parentElement){
+    if(parent.isContentEditable) return true;
+  }
+  return false;
+}`
+
+/** Whether the element is inside the editing host of a rich-text editor, not the host itself. */
+export async function isInsideRichTextEditor(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<boolean> {
+  const value = await callOnElement(session, backendNodeId, INNER_EDITOR_FN)
+  return value === true
+}
+
 /** Selects all of a field's content in the page; null when it is no text field. */
 export async function selectFieldContents(
   session: ProtocolApi,
