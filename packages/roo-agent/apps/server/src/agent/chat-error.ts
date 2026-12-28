@@ -228,6 +228,18 @@ function fromApiCallError(
         retryable: false,
       }
     case 429:
+      if (isOutOfQuota(errorMatchText(error))) {
+        return {
+          ...base,
+          code: 'quota_exceeded',
+          title: 'Out of credit',
+          message: safeMessage(
+            error.message,
+            'Your provider account has no credit or quota left. Check your plan and billing details.',
+          ),
+          retryable: false,
+        }
+      }
       return {
         ...base,
         code: 'rate_limited',
@@ -315,6 +327,14 @@ function fromApiCallError(
     message: safeMessage(error.message, 'The model request failed.'),
     retryable: error.isRetryable,
   }
+}
+
+function isOutOfQuota(text: string): boolean {
+  return (
+    /\binsufficient_quota\b/i.test(text) ||
+    /\bbilling_hard_limit_reached\b/i.test(text) ||
+    /exceeded your current quota/i.test(text)
+  )
 }
 
 function rejectsApiKey(text: string): boolean {
