@@ -369,6 +369,20 @@ function isRegionRefusal(text: string): boolean {
 }
 
 /**
+ * Whether a moderation check refused the content. The word alone is no proof:
+ * it is also in the names of models ("omni-moderation-latest") and parameters.
+ */
+function isModerationRefusal(text: string): boolean {
+  if (/\bmoderation_blocked\b/i.test(text)) return true
+  return (
+    /(?<![\w-])moderation(?![\w-])/i.test(text) &&
+    /\b(?:requires|by(?: \w+){0,2}) moderation\b|\b(?:flagged|blocked|rejected|refused|violat\w+)\b/i.test(
+      text,
+    )
+  )
+}
+
+/**
  * Only the codes for an empty account. The sentence "You exceeded your current
  * quota" is no proof: Gemini also says it for a limit that ends in seconds.
  */
@@ -438,7 +452,7 @@ function fromMessage(
     lower.includes('content filter') ||
     lower.includes('content_filter') ||
     lower.includes('content policy') ||
-    lower.includes('moderation') ||
+    isModerationRefusal(message) ||
     lower.includes('input was flagged')
   ) {
     return {
