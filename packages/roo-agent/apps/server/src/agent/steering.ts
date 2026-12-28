@@ -76,9 +76,12 @@ export function insertSteerMessages<T extends { role: string; id?: string }, S>(
   ]
 }
 
-/** Metadata on a user message the agent never received (the run stopped). */
+export type UndeliveredReason = 'stopped' | 'failed'
+
+/** Metadata on a user message the agent never received (the run stopped or failed). */
 export interface UndeliveredSteerMetadata {
   undeliveredSteer: true
+  undeliveredReason?: UndeliveredReason
 }
 
 export function isUndeliveredSteer(message: {
@@ -95,11 +98,18 @@ export function isUndeliveredSteer(message: {
 }
 
 /** A queued instruction that never reached the agent, as a history entry. */
-export function undeliveredSteerMessage(id: string, text: string): UIMessage {
+export function undeliveredSteerMessage(
+  id: string,
+  text: string,
+  reason: UndeliveredReason = 'stopped',
+): UIMessage {
   return {
     id,
     role: 'user',
-    metadata: { undeliveredSteer: true } satisfies UndeliveredSteerMetadata,
+    metadata: {
+      undeliveredSteer: true,
+      undeliveredReason: reason,
+    } satisfies UndeliveredSteerMetadata,
     parts: [{ type: 'text', text }],
   }
 }
@@ -229,13 +239,21 @@ export function mergeUndeliveredSteers(
   return missing.length > 0 ? [...known, ...missing] : known
 }
 
+const NOT_DELIVERED_REASON: Record<UndeliveredReason, string> = {
+  stopped: 'the user stopped the run before this message reached you',
+  failed: 'the run ended with an error before this message reached you',
+}
+
 /**
- * The prompt form of an undelivered instruction. The user typed it and then
- * stopped the run, so the agent must know it was not acted on rather than
- * treating it as an instruction it already followed or must now follow.
+ * The prompt form of an undelivered instruction. It never reached the agent,
+ * which must know it was not acted on rather than treating it as an
+ * instruction it already followed or must now follow.
  */
-export function promptTextForUndeliveredSteer(text: string): string {
-  return `[Not delivered: the user stopped the run before this message reached you. Do not act on it unless the user asks again.]\n${text}`
+export function promptTextForUndeliveredSteer(
+  text: string,
+  reason: UndeliveredReason = 'stopped',
+): string {
+  return `[Not delivered: ${NOT_DELIVERED_REASON[reason]}. Do not act on it unless the user asks again.]\n${text}`
 }
 
 /**
@@ -246,11 +264,17 @@ export function promptTextForUndeliveredSteer(text: string): string {
 export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
   return messages.map((message, index) => {
     if (isUndeliveredSteer(message)) {
+      const reason =
+        (message.metadata as UndeliveredSteerMetadata | undefined)
+          ?.undeliveredReason ?? 'stopped'
       return {
         ...message,
         parts: partsOf(message).map((part) =>
           part.type === 'text'
-            ? { ...part, text: promptTextForUndeliveredSteer(part.text) }
+            ? {
+                ...part,
+                text: promptTextForUndeliveredSteer(part.text, reason),
+              }
             : part,
         ),
       }

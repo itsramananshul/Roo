@@ -102,6 +102,16 @@ describe('undelivered steers', () => {
     expect(firstText(merged[2])).toBe('and the footer')
   })
 
+  it('says the run failed, not that the user stopped it, when it did', () => {
+    const note = undeliveredSteerMessage('s1', 'use the EU account', 'failed')
+    const [prompt] = withUndeliveredPromptText([note])
+    expect(prompt?.parts[0]).toMatchObject({
+      type: 'text',
+      text: '[Not delivered: the run ended with an error before this message reached you. Do not act on it unless the user asks again.]\nuse the EU account',
+    })
+    expect(firstText(prompt)).not.toContain('user stopped')
+  })
+
   it('does not count a trailing note against a completed reply', () => {
     const note = undeliveredSteerMessage('s1', 'x')
     expect(endsWithAssistantReply([user('u'), assistant('a'), note])).toBe(true)
