@@ -4,6 +4,7 @@ import type { BrowserSession } from '@roo/browser-core/core/session'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { pageUiOf } from './page-ui-notes'
+import { visibleToCaller } from './private-tabs'
 import { LEAVE_DIALOG_HINT, pageHeldByOther } from './tab-guard'
 
 /**
@@ -65,11 +66,17 @@ export const popups = defineTool({
     await tracker.ensureTargetDiscovery().catch(() => {})
     const resolved = await resolvePopups(ctx.session, tracker.recentPopups())
 
+    const isVisible = (pageId: number) => {
+      const info = ctx.session.pages.getInfo?.(pageId)
+      return !info || visibleToCaller(ctx, info)
+    }
+
     if (args.action === 'list') {
       // Popups of another running agent's tabs are that agent's.
       const live = resolved.filter(
         (entry) =>
           entry.pageId !== undefined &&
+          isVisible(entry.pageId) &&
           !pageHeldByOther(ctx.session, ctx.caller, entry.pageId) &&
           (entry.popup.openerPageId === undefined ||
             !pageHeldByOther(

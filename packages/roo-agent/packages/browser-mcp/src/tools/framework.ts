@@ -26,6 +26,7 @@ import {
   parkKey,
   type StartedWork,
 } from './parked-work'
+import { hiddenPageNamed } from './private-tabs'
 import {
   checkTabDrive,
   claimingSession,
@@ -747,6 +748,12 @@ export async function executeTool(
   const args = parsed.data as Record<string, unknown>
   const { session, caller } = ctx
   if (!caller) return await runGated(def, args, ctx)
+  const hidden = await hiddenPageNamed(ctx, args)
+  if (hidden !== undefined) {
+    return errorResult(
+      `${def.name}: unknown page ${hidden}. Use the tabs tool to list pages.`,
+    )
+  }
   if (typeof args.page === 'number' && drivesPage(def, args)) {
     const refusal = await checkTabDrive(session, caller, args.page)
     if (refusal) return errorResult(`${def.name}: ${refusal}`)
