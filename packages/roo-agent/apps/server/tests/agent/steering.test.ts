@@ -107,9 +107,31 @@ describe('undelivered steers', () => {
     const [prompt] = withUndeliveredPromptText([note])
     expect(prompt?.parts[0]).toMatchObject({
       type: 'text',
-      text: '[Not delivered: the run ended with an error before this message reached you. Do not act on it unless the user asks again.]\nuse the EU account',
+      text: '[Not delivered: the run ended with an error before this message reached you. It is a normal instruction of the user and still counts; act on it together with what follows.]\nuse the EU account',
     })
     expect(firstText(prompt)).not.toContain('user stopped')
+  })
+
+  it('counts after a failed run until it was passed on, never after a Stop', () => {
+    const failed = undeliveredSteerMessage('s1', 'use the EU account', 'failed')
+    const retried = [user('u1'), failed, user('u2')]
+    expect(firstText(withUndeliveredPromptText(retried)[1])).toContain(
+      'still counts',
+    )
+    const later = [...retried, assistant('a2'), user('u3')]
+    expect(firstText(withUndeliveredPromptText(later)[1])).toBe(
+      'use the EU account',
+    )
+
+    const stopped = undeliveredSteerMessage('s1', 'use the EU account')
+    for (const chat of [
+      [user('u1'), stopped, user('u2')],
+      [user('u1'), stopped, user('u2'), assistant('a2'), user('u3')],
+    ]) {
+      expect(firstText(withUndeliveredPromptText(chat)[1])).toContain(
+        'Do not act on it unless the user asks again.',
+      )
+    }
   })
 
   it('does not count a trailing note against a completed reply', () => {
