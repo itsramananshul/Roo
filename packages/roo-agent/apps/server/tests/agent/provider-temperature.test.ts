@@ -37,10 +37,20 @@ function row(temperature: number): ProviderRow {
   }
 }
 
-async function sentBody(temperature: number) {
+async function sentBody(
+  temperature: number,
+  refusal?: { status: number; message: string },
+) {
   const bodies: Record<string, unknown>[] = []
   globalThis.fetch = (async (_url, init) => {
-    bodies.push(JSON.parse(String(init?.body)))
+    const body = JSON.parse(String(init?.body))
+    bodies.push(body)
+    if (refusal && body.temperature !== undefined) {
+      return Response.json(
+        { error: { message: refusal.message } },
+        { status: refusal.status },
+      )
+    }
     return new Response(
       'data: {"id":"test","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\n' +
         'data: [DONE]\n\n',
@@ -60,14 +70,33 @@ async function sentBody(temperature: number) {
     },
   )
   expect(hydrated.ok).toBe(true)
-  if (!hydrated.ok) return { hydrated: undefined, body: {} }
+  if (!hydrated.ok) throw new Error(hydrated.error)
 
   const { model } = await createLanguageModel({
     ...hydrated.request,
     conversationId: '00000000-0000-4000-8000-000000000001',
   } as never)
-  await streamText({ model, prompt: 'hi', maxRetries: 0 }).text
-  return { hydrated: hydrated.request, body: bodies[0] ?? {} }
+  const ask = async () => {
+    let failure: unknown
+    const result = streamText({
+      model,
+      prompt: 'hi',
+      maxRetries: 0,
+      onError: ({ error }) => {
+        failure = error
+      },
+    })
+    await result.consumeStream()
+    return failure
+  }
+  const failure = await ask()
+  return {
+    hydrated: hydrated.request,
+    body: bodies[0] ?? {},
+    bodies,
+    failure,
+    ask,
+  }
 }
 
 describe('provider temperature', () => {
@@ -76,6 +105,31 @@ describe('provider temperature', () => {
       const { hydrated, body } = await sentBody(temperature)
       expect(hydrated?.temperature).toBe(temperature)
       expect(body.temperature).toBe(temperature)
+    }
+  })
+
+  it('answers without it when the model takes no temperature', async () => {
+    const { bodies, failure, ask } = await sentBody(0.7, {
+      status: 400,
+      message: "Unsupported parameter: 'temperature' is not supported.",
+    })
+    expect(failure).toBeUndefined()
+    expect(bodies.map((body) => body.temperature)).toEqual([0.7, undefined])
+
+    // The next step does not ask for the same refusal again.
+    expect(await ask()).toBeUndefined()
+    expect(bodies).toHaveLength(3)
+    expect(bodies[2]?.temperature).toBeUndefined()
+  })
+
+  it('does not repeat a request that failed for another reason', async () => {
+    for (const refusal of [
+      { status: 400, message: 'Context too long' },
+      { status: 429, message: 'Rate limit; temperature unchanged' },
+    ]) {
+      const { bodies, failure } = await sentBody(0.7, refusal)
+      expect(bodies).toHaveLength(1)
+      expect(failure).toBeDefined()
     }
   })
 
