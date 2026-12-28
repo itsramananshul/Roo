@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { noteUserAsked } from './challenge-handoff'
 import { downloadsOf } from './downloads-tracker'
 import { executeTool } from './framework'
 import { web_read } from './web-read'
@@ -270,6 +271,26 @@ describe('web_read', () => {
       page: 9,
     })
   })
+
+  // The text of a first request is checked by the two tests above.
+  it.each([
+    ['check', { title: 'Just a moment...', textLength: 120 }],
+    ['login', { url: 'https://coastal.example/login', textLength: 400 }],
+  ])(
+    'does not send the agent back about a %s the user was asked about',
+    async (_, signals) => {
+      const { session } = fakeBrowser(signals)
+      noteUserAsked(session, 'conversation:a', 4, [ARTICLE_URL], false)
+      const result = await executeTool(web_read, { url: ARTICLE_URL }, {
+        session,
+        caller: { id: 'conversation:a', label: 'run' },
+      } as never)
+      expect(textOf(result)).toContain('do not ask again')
+      expect(textOf(result)).not.toMatch(
+        /hand off to the user|ask the user to/i,
+      )
+    },
+  )
 
   it('reads an open page in raw mode without opening or closing tabs', async () => {
     const browser = fakeBrowser()

@@ -4,6 +4,7 @@ import {
   abandonChallengeHandoff,
   challengeHandoffOf,
   describeSolverState,
+  wasUserAsked,
 } from './challenge-handoff'
 import { formatFileChooserNote, pageUiOf } from './page-ui-notes'
 
@@ -170,6 +171,13 @@ export function formatChallengeNote(detection: ChallengeDetection): string {
   return `Human verification detected (${detection.provider}; ${detection.evidence}). Do not try to solve or get around it. Call ask_user with kind "takeover" so the user completes it in this tab, then continue.`
 }
 
+/** The same check after the user was already asked about it in this run. */
+export function formatAskedChallengeNote(
+  detection: ChallengeDetection,
+): string {
+  return `Human verification detected (${detection.provider}; ${detection.evidence}). Do not try to solve or get around it. The user was already asked about it in this run, so do not ask again: reach the goal another way (another page or source) or report it.`
+}
+
 /**
  * A tick-box widget stays on the page after it is solved; what changes is the
  * hidden field its answer goes into. The field empties when the answer expires.
@@ -288,6 +296,7 @@ export async function pageAttentionNotes(
   session: BrowserSession,
   pageId: number,
   url: string,
+  callerId?: string,
 ): Promise<{ notes: string[]; challenge?: ChallengeDetection }> {
   const notes: string[] = []
   let challenge: ChallengeDetection | null = null
@@ -299,7 +308,12 @@ export async function pageAttentionNotes(
   }
   let handoff = challengeHandoffOf(session, pageId)
   if (challenge) {
-    notes.push(formatChallengeNote(challenge))
+    if (wasUserAsked(session, callerId, url, pageId)) {
+      notes.push(formatAskedChallengeNote(challenge))
+    } else if (handoff?.state !== 'solving') {
+      // While the user is at it, the solver state below says to wait.
+      notes.push(formatChallengeNote(challenge))
+    }
     if (
       handoff &&
       (handoff.state === 'solved' ||
