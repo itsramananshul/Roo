@@ -39,6 +39,29 @@ async function conversationsClient() {
   return hc<ConversationRoutes>(`${baseUrl}/conversations`)
 }
 
+interface RawConversationSummary {
+  id: string
+  lastMessagedAt: number
+  lastUserMessage?: string | null
+  agentId?: string
+  providerId?: string
+  modelId?: string
+}
+
+function toServerConversationSummary(
+  conversation: RawConversationSummary,
+): ServerConversationSummary {
+  rememberKnownConversation(conversation.id)
+  return {
+    id: conversation.id,
+    lastMessagedAt: conversation.lastMessagedAt,
+    lastUserMessage: conversation.lastUserMessage ?? '',
+    agentId: conversation.agentId,
+    providerId: conversation.providerId,
+    modelId: conversation.modelId,
+  }
+}
+
 export async function fetchServerConversations(): Promise<
   ServerConversationSummary[]
 > {
@@ -48,17 +71,28 @@ export async function fetchServerConversations(): Promise<
     throw new Error(`Failed to load conversations (${response.status})`)
   }
   const { conversations } = await response.json()
-  for (const conversation of conversations) {
-    rememberKnownConversation(conversation.id)
+  return conversations.map(toServerConversationSummary)
+}
+
+/** History search matches the title and every message the user wrote. */
+export async function searchServerConversations(
+  query: string,
+): Promise<ServerConversationSummary[]> {
+  const baseUrl = await resolveAgentServerUrl()
+  const params = new URLSearchParams({ q: query })
+  const response = await fetch(
+    `${baseUrl}/conversations?${params.toString()}`,
+    {
+      cache: 'no-store',
+    },
+  )
+  if (!response.ok) {
+    throw new Error(`Failed to search conversations (${response.status})`)
   }
-  return conversations.map((conversation) => ({
-    id: conversation.id,
-    lastMessagedAt: conversation.lastMessagedAt,
-    lastUserMessage: conversation.lastUserMessage ?? '',
-    agentId: conversation.agentId,
-    providerId: conversation.providerId,
-    modelId: conversation.modelId,
-  }))
+  const body = (await response.json()) as {
+    conversations?: RawConversationSummary[]
+  }
+  return (body.conversations ?? []).map(toServerConversationSummary)
 }
 
 export async function fetchServerConversation(
@@ -153,6 +187,17 @@ export function useServerConversations(
     // of leaving history in a permanently disabled "pending" state.
     enabled: !isLoading && enabled,
     refetchInterval,
+  })
+}
+
+export function useServerConversationSearch(query: string, enabled = true) {
+  const { baseUrl, isLoading } = useAgentServerUrl()
+  const text = query.trim()
+  return useQuery({
+    queryKey: [SERVER_CONVERSATIONS_QUERY_KEY, 'search', baseUrl, text],
+    queryFn: () => searchServerConversations(text),
+    enabled: !isLoading && enabled && text.length > 0,
+    staleTime: 5_000,
   })
 }
 

@@ -98,6 +98,23 @@ async function openPhone(
     if (path === '/ask-user/pending') {
       return Response.json({ requests: server.asks })
     }
+    if (path.indexOf('/conversations?') === 0) {
+      const query = new URLSearchParams(path.split('?')[1]).get('q') ?? ''
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+      const userText = server.messages
+        .filter((message) => message.role === 'user')
+        .map((message) =>
+          message.parts
+            .map((part) => ('text' in part ? part.text : ''))
+            .join(' '),
+        )
+        .join('\n')
+        .toLowerCase()
+      const matches = words.every((word) => userText.includes(word))
+      return Response.json({
+        conversations: matches ? [conversation()] : [],
+      })
+    }
     if (path === '/conversations') {
       return Response.json({ conversations: [conversation()] })
     }
@@ -322,6 +339,28 @@ describe('notes Roo writes itself', () => {
     expect(phone.thread()).toContain('book a table')
     expect(phone.thread()).toContain('Booked')
     expect(phone.thread()).not.toContain('interrupted by a restart')
+  })
+})
+
+describe('searching conversations on the phone', () => {
+  it('finds a chat by a message other than its last one', async () => {
+    const phone = await openPhone()
+    phone.server.messages = [
+      message('u1', 'user', 'Lisbon hotels'),
+      message('a1', 'assistant', 'Try the Alfama'),
+      message('u2', 'user', 'thanks'),
+    ]
+    await phone.click('#menuBtn')
+    const search = phone.document.getElementById('search') as HTMLInputElement
+    search.value = 'lisbon'
+    search.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+    await settle()
+    expect(phone.server.calls).toContain(
+      'GET /remote/api/conversations?q=lisbon',
+    )
+    expect(
+      phone.document.querySelector(`#drawerList [data-conv="${CHAT}"]`),
+    ).not.toBeNull()
   })
 })
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import { createConversationRoutes } from '../../../src/api/routes/conversations'
+import { matchesUserHistorySearch } from '../../../src/lib/conversations/conversation-search'
 import {
   type ConversationDetail,
   type ConversationStore,
@@ -28,6 +29,49 @@ describe('conversation routes', () => {
       conversations: [
         { id: CONVERSATION_ID, lastUserMessage: 'latest question' },
       ],
+    })
+  })
+
+  it('searches the title and user messages when q is given', async () => {
+    const conversation: ConversationDetail = {
+      id: CONVERSATION_ID,
+      lastUserMessage: 'thanks',
+      targetType: 'browseros',
+      lastMessagedAt: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      messages: [
+        {
+          id: 'u1',
+          role: 'user',
+          parts: [{ type: 'text', text: 'Lisbon hotels' }],
+        },
+        {
+          id: 'a1',
+          role: 'assistant',
+          parts: [{ type: 'text', text: 'Try the Alfama' }],
+        },
+        {
+          id: 'u2',
+          role: 'user',
+          parts: [{ type: 'text', text: 'thanks' }],
+        },
+      ],
+    }
+    const routes = createConversationRoutes({
+      store: new MemoryConversationStore([conversation]),
+    })
+
+    const lisbon = await routes.request('/?q=lisbon')
+    expect(lisbon.status).toBe(200)
+    expect(await lisbon.json()).toMatchObject({
+      conversations: [{ id: CONVERSATION_ID }],
+    })
+    const replies = await routes.request('/?q=alfama')
+    expect(await replies.json()).toEqual({ conversations: [] })
+    const title = await routes.request('/?q=thanks')
+    expect(await title.json()).toMatchObject({
+      conversations: [{ id: CONVERSATION_ID }],
     })
   })
 
@@ -268,6 +312,12 @@ class MemoryConversationStore
 
   async list(): Promise<ConversationSummary[]> {
     return [...this.byId.values()]
+  }
+
+  async searchHistory(query: string): Promise<ConversationSummary[]> {
+    return [...this.byId.values()].filter((conversation) =>
+      matchesUserHistorySearch(conversation, query),
+    )
   }
 
   async get(id: string): Promise<ConversationDetail | null> {

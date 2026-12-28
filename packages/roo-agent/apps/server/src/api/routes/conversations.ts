@@ -20,7 +20,13 @@ import { ConversationIdParamSchema } from '../utils/validation'
 
 type ConversationRouteStore = Pick<
   ConversationStore,
-  'list' | 'get' | 'delete' | 'insertIfAbsent' | 'pin' | 'fork'
+  | 'list'
+  | 'get'
+  | 'delete'
+  | 'insertIfAbsent'
+  | 'pin'
+  | 'fork'
+  | 'searchHistory'
 >
 
 const ImportConversationSchema = z.object({
@@ -98,7 +104,14 @@ export function createConversationRoutes(
   const store = options.store ?? new DbConversationStore()
 
   return new Hono<Env>()
-    .get('/', async (c) => c.json({ conversations: await store.list() }))
+    .get('/', async (c) => {
+      const q = (c.req.query('q') ?? '').trim()
+      if (!q) return c.json({ conversations: await store.list() })
+      if (q.length > 200) {
+        return c.json({ error: 'Search text is too long' }, 400)
+      }
+      return c.json({ conversations: await store.searchHistory(q) })
+    })
     .get(
       '/:conversationId',
       zValidator('param', ConversationIdParamSchema),

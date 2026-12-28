@@ -334,6 +334,36 @@ export function searchConversationMessages(
     .slice(0, limit)
 }
 
+/** Lowercase text without accents, and runs of spaces made one. */
+function foldForHistorySearch(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+}
+
+/**
+ * True when the conversation's title or any message the user wrote contains
+ * the query. Replies and server-written notes are not searched.
+ */
+export function matchesUserHistorySearch(
+  conversation: SearchableConversation,
+  query: string,
+): boolean {
+  const needle = foldForHistorySearch(query)
+  if (!needle) return true
+  const title = conversationTitle(conversation.messages)
+  if (title && foldForHistorySearch(title).includes(needle)) return true
+  for (const message of conversation.messages) {
+    if (message.role !== 'user') continue
+    const text = searchableMessageText(message)
+    if (text && foldForHistorySearch(text).includes(needle)) return true
+  }
+  return false
+}
+
 function scoreText(
   folded: string,
   termCount: number,
