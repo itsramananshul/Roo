@@ -107,12 +107,15 @@ export async function isPointOnScreen(
   )
 }
 
-/** Centre of the element's clipped visible box, including scroll containers. */
-const CLIPPED_CENTER_FN = `function(){
-  var r=this.getBoundingClientRect();
+/**
+ * The element's box in its own frame and the part of it left there by the
+ * frame's window and the scroll containers around it; null when none is.
+ */
+const CLIPPED_BOX_FN = `function(){
+  var r=this.getBoundingClientRect(), w=this.ownerDocument.defaultView;
   var left=Math.max(r.left,0), top=Math.max(r.top,0);
-  var right=Math.min(r.right,window.innerWidth), bottom=Math.min(r.bottom,window.innerHeight);
-  for(var p=this.parentElement;p&&p!==document.documentElement;p=p.parentElement){
+  var right=Math.min(r.right,w.innerWidth), bottom=Math.min(r.bottom,w.innerHeight);
+  for(var p=this.parentElement;p&&p!==this.ownerDocument.documentElement;p=p.parentElement){
     var cs=getComputedStyle(p);
     var ox=cs.overflowX, oy=cs.overflowY;
     if(ox==='visible'&&oy==='visible')continue;
@@ -121,49 +124,80 @@ const CLIPPED_CENTER_FN = `function(){
     if(oy!=='visible'){top=Math.max(top,pr.top);bottom=Math.min(bottom,pr.bottom);}
   }
   if(right-left<1||bottom-top<1)return null;
-  var x=(left+right)/2, y=(top+bottom)/2;
-  var w=this.ownerDocument&&this.ownerDocument.defaultView;
-  while(w&&w!==window){
-    var f=w.frameElement;if(!f)return null;
-    var o=f.getBoundingClientRect(), fs=getComputedStyle(f);
-    var sx=f.offsetWidth?o.width/f.offsetWidth:1,sy=f.offsetHeight?o.height/f.offsetHeight:1;
-    x=o.left+(f.clientLeft+(parseFloat(fs.paddingLeft)||0)+x)*sx;
-    y=o.top+(f.clientTop+(parseFloat(fs.paddingTop)||0)+y)*sy;
-    w=f.ownerDocument&&f.ownerDocument.defaultView;
-  }
-  return {x:x,y:y};
+  return {
+    box:{left:r.left,top:r.top,right:r.right,bottom:r.bottom},
+    part:{left:left,top:top,right:right,bottom:bottom}
+  };
 }`
+
+/** The box around all of the element's quads, in the session's coordinates. */
+async function sessionBox(
+  session: ProtocolApi,
+  backendNodeId: number,
+): Promise<Box | null> {
+  const { quads } = await session.DOM.getContentQuads({ backendNodeId })
+  const points = ((quads ?? []) as unknown as number[][]).flat()
+  if (points.length < 8) return null
+  const xs = points.filter((_, index) => index % 2 === 0)
+  const ys = points.filter((_, index) => index % 2 === 1)
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  }
+}
+
+/** Moves `value` from the range `from`..`to` to the range `onto`..`end`. */
+function project(
+  value: number,
+  from: number,
+  to: number,
+  onto: number,
+  end: number,
+): number {
+  return to === from
+    ? onto
+    : onto + ((value - from) / (to - from)) * (end - onto)
+}
 
 /** Centre of the part of the element inside the viewport, or null when none is. */
 async function visibleCenter(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<{ x: number; y: number } | null> {
-  const clipped = await callOnElement(
+  const clipped = (await callOnElement(
     session,
     backendNodeId,
-    CLIPPED_CENTER_FN,
-  ).catch(() => undefined)
+    CLIPPED_BOX_FN,
+  ).catch(() => undefined)) as { box?: Box; part?: Box } | null | undefined
   if (clipped === null) return null
-  if (
-    clipped &&
-    typeof clipped === 'object' &&
-    typeof (clipped as { x?: unknown }).x === 'number' &&
-    typeof (clipped as { y?: unknown }).y === 'number'
-  ) {
-    return clipped as { x: number; y: number }
+  const whole = await sessionBox(session, backendNodeId)
+  if (!whole) return null
+  let { left, top, right, bottom } = whole
+  if (clipped?.box && clipped.part) {
+    // The page measures from the element's own frame, input from the session's
+    // top frame. The quads give the same box in the latter, wherever the
+    // frames in between are placed and however they are scaled.
+    const { box, part } = clipped
+    const x = (v: number) =>
+      project(v, box.left, box.right, whole.left, whole.right)
+    const y = (v: number) =>
+      project(v, box.top, box.bottom, whole.top, whole.bottom)
+    left = x(part.left)
+    right = x(part.right)
+    top = y(part.top)
+    bottom = y(part.bottom)
   }
   const view = await viewportOf(session)
-  if (!view) return null
-  const { quads } = await session.DOM.getContentQuads({ backendNodeId })
-  const q = quads?.[0] as unknown as number[] | undefined
-  if (!q || q.length < 8) return null
-  const xs = [q[0], q[2], q[4], q[6]] as number[]
-  const ys = [q[1], q[3], q[5], q[7]] as number[]
-  const left = Math.max(view.left, Math.min(...xs))
-  const right = Math.min(view.right, Math.max(...xs))
-  const top = Math.max(view.top, Math.min(...ys))
-  const bottom = Math.min(view.bottom, Math.max(...ys))
+  if (view) {
+    left = Math.max(view.left, left)
+    right = Math.min(view.right, right)
+    top = Math.max(view.top, top)
+    bottom = Math.min(view.bottom, bottom)
+  } else if (!clipped) {
+    return null
+  }
   if (right - left < 1 || bottom - top < 1) return null
   return { x: (left + right) / 2, y: (top + bottom) / 2 }
 }
