@@ -239,21 +239,23 @@ export function mergeUndeliveredSteers(
   return missing.length > 0 ? [...known, ...missing] : known
 }
 
-const NOT_DELIVERED_REASON: Record<UndeliveredReason, string> = {
-  stopped: 'the user stopped the run before this message reached you',
-  failed: 'the run ended with an error before this message reached you',
+const NOT_DELIVERED_NOTES: Record<UndeliveredReason, string> = {
+  stopped:
+    'the user stopped the run before this message reached you. Do not act on it unless the user asks again.',
+  failed:
+    'the run ended with an error before this message reached you. It is a normal instruction of the user and still counts; act on it together with what follows.',
 }
 
 /**
  * The prompt form of an undelivered instruction. It never reached the agent,
- * which must know it was not acted on rather than treating it as an
- * instruction it already followed or must now follow.
+ * which must know that it did not follow it yet. After a Stop it must not
+ * follow it now either; an error took nothing back.
  */
 export function promptTextForUndeliveredSteer(
   text: string,
   reason: UndeliveredReason = 'stopped',
 ): string {
-  return `[Not delivered: ${NOT_DELIVERED_REASON[reason]}. Do not act on it unless the user asks again.]\n${text}`
+  return `[Not delivered: ${NOT_DELIVERED_NOTES[reason]}]\n${text}`
 }
 
 /**
@@ -267,6 +269,11 @@ export function withUndeliveredPromptText(messages: UIMessage[]): UIMessage[] {
       const reason =
         (message.metadata as UndeliveredSteerMetadata | undefined)
           ?.undeliveredReason ?? 'stopped'
+      // Already passed on with a message that got an answer: said again, the
+      // agent would do it twice.
+      if (reason === 'failed' && messages.slice(index + 1).some(isAnswer)) {
+        return message
+      }
       return {
         ...message,
         parts: partsOf(message).map((part) =>

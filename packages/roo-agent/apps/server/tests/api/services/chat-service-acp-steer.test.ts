@@ -36,8 +36,8 @@ interface Turn {
   input: AcpAgentStreamInput
   /** Ends the turn with this reply. */
   reply: (text: string) => void
-  /** Ends the turn with a provider error. */
-  fail: () => void
+  /** Ends the turn with a provider error, after it said this much. */
+  fail: (said?: string) => void
   started: Promise<void>
 }
 
@@ -52,10 +52,11 @@ function fixture() {
       if (busy) throw new Error('session busy')
       busy = true
       let reply!: (text: string) => void
-      let fail!: () => void
+      let fail!: (said?: string) => void
       const replied = new Promise<string | Error>((resolve) => {
         reply = resolve
-        fail = () => resolve(new Error('usage limit reached'))
+        fail = (said) =>
+          resolve(new Error('usage limit reached', { cause: said }))
       })
       let markStarted!: () => void
       const started = new Promise<void>((resolve) => {
@@ -83,6 +84,12 @@ function fixture() {
             return
           }
           if (text instanceof Error) {
+            const said = text.cause
+            if (typeof said === 'string') {
+              writer.write({ type: 'text-start', id: 'said' })
+              writer.write({ type: 'text-delta', id: 'said', delta: said })
+              writer.write({ type: 'text-end', id: 'said' })
+            }
             writer.write({ type: 'error', errorText: text.message })
             return
           }
@@ -363,6 +370,49 @@ describe('ACP steering', () => {
     turn.reply('ok')
     await nextDone
   })
+
+  it.each([undefined, 'Half of it is'])(
+    'has Try again after a failed run act on the message that was waiting (said: %p)',
+    async (said) => {
+      const f = fixture()
+      const id = newConversation()
+      const send = async (message: string, extra = {}) =>
+        readAll(
+          await f.service.processMessage(
+            request(id, message, extra),
+            new AbortController().signal,
+          ),
+        )
+      const done = send('export the invoices', { messageId: 'm1' })
+      const first = await f.nextTurn(0)
+      await first.started
+      if (!f.runs.enqueueSteer(id, 'use the EU account')) {
+        throw new Error('steer was not accepted')
+      }
+      first.fail(said)
+      await done
+
+      const again = send('export the invoices', {
+        messageId: 'm1',
+        retry: true,
+      })
+      const second = await f.nextTurn(1)
+      const [newest] = latestUserTurn(second.input.messages)
+      expect(textOf(newest)).toMatch(/still counts.*\nuse the EU account/s)
+      expect(textOf(newest)).not.toContain('Do not act on it')
+      second.reply('exported')
+      await again
+
+      // Done now: it is not asked for a second time.
+      const after = send('thanks')
+      const third = await f.nextTurn(2)
+      expect(third.input.messages.map(textOf).join('\n')).not.toContain(
+        'still counts',
+      )
+      third.reply('ok')
+      await after
+    },
+  )
 
   it('strips the original attachments and selection from a follow-up turn and refreshes the tab', async () => {
     const f = fixture()
