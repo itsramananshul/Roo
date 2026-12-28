@@ -79,7 +79,7 @@ export class ConversationTabGroups {
     const previous = this.queues.get(key) ?? Promise.resolve()
     const queued = previous
       .catch(() => undefined)
-      .then(() => this.ensureGrouped(key, run, pageIds))
+      .then(() => this.ensureGrouped(key, run, windowId, pageIds))
     this.queues.set(key, queued)
     void queued
       .catch((error) => {
@@ -97,11 +97,12 @@ export class ConversationTabGroups {
   private async ensureGrouped(
     key: string,
     run: ActiveConversationRun,
+    windowId: number,
     pageIds: readonly number[],
   ): Promise<void> {
     const existing = this.groups.get(key)
     if (existing) {
-      const added = await this.dispatch({
+      const added = await this.dispatch(windowId, {
         action: 'create',
         groupId: existing.groupId,
         pages: [...pageIds],
@@ -110,7 +111,7 @@ export class ConversationTabGroups {
 
       // A user may delete the group between agent calls. Only clear a retained
       // reference after the authoritative list confirms it is gone.
-      if ((await this.groupExists(existing.groupId)) !== false) {
+      if ((await this.groupExists(windowId, existing.groupId)) !== false) {
         throw new Error(firstText(added))
       }
       this.groups.delete(key)
@@ -118,7 +119,7 @@ export class ConversationTabGroups {
 
     const presentation = run.tabGroup
     if (!presentation) return
-    const created = await this.dispatch({
+    const created = await this.dispatch(windowId, {
       action: 'create',
       pages: [...pageIds],
       title: presentation.title,
@@ -131,7 +132,7 @@ export class ConversationTabGroups {
     // `create` cannot set a color, so lock the deterministic identity color in
     // a second best-effort operation after retaining the usable group id.
     const color = colorForKey(presentation.colorKey)
-    const colored = await this.dispatch({
+    const colored = await this.dispatch(windowId, {
       action: 'update',
       groupId,
       color,
@@ -146,9 +147,12 @@ export class ConversationTabGroups {
     }
   }
 
-  private async groupExists(groupId: string): Promise<boolean | null> {
+  private async groupExists(
+    windowId: number,
+    groupId: string,
+  ): Promise<boolean | null> {
     try {
-      const result = await this.dispatch({ action: 'list' })
+      const result = await this.dispatch(windowId, { action: 'list' })
       if (result.isError) return null
       const groups = asRecord(result.structuredContent)?.groups
       if (!Array.isArray(groups)) return null
@@ -158,9 +162,14 @@ export class ConversationTabGroups {
     }
   }
 
-  private async dispatch(args: Record<string, unknown>): Promise<ToolResult> {
+  private async dispatch(
+    windowId: number,
+    args: Record<string, unknown>,
+  ): Promise<ToolResult> {
     return await executeTool(tab_groups, args, {
       session: this.browserSession,
+      // The group's own window, which may be a private one.
+      defaultWindowId: windowId,
       signal: AbortSignal.timeout(GROUP_OPERATION_TIMEOUT_MS),
     })
   }
