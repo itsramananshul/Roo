@@ -747,13 +747,16 @@ export async function executeTool(
 
   const args = parsed.data as Record<string, unknown>
   const { session, caller } = ctx
-  if (!caller) return await runGated(def, args, ctx)
-  const hidden = await hiddenPageNamed(ctx, args)
+  const hidden =
+    args.page !== undefined || args.pages !== undefined
+      ? await hiddenPageNamed(ctx, args)
+      : undefined
   if (hidden !== undefined) {
     return errorResult(
       `${def.name}: unknown page ${hidden}. Use the tabs tool to list pages.`,
     )
   }
+  if (!caller) return await runGated(def, args, ctx)
   if (typeof args.page === 'number' && drivesPage(def, args)) {
     const refusal = await checkTabDrive(session, caller, args.page)
     if (refusal) return errorResult(`${def.name}: ${refusal}`)

@@ -76,7 +76,7 @@ export const run = defineTool({
     const outcome: RunOutcome = {
       ...(await runScript({
         code: args.code,
-        browser: withoutHiddenPages(ctx),
+        browser: await withoutHiddenPages(ctx),
         timeoutMs: args.timeout,
         signal: ctx.signal,
         onLog: (line) => logs.push(line),
