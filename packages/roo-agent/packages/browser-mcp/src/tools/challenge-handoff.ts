@@ -181,6 +181,7 @@ const PAGE_ACTING_TOOLS = new Set([
   'drop',
   'evaluate',
   'fill_from_document',
+  'totp_fill',
   'upload',
   'video',
 ])

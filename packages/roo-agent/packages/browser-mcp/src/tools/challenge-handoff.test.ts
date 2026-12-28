@@ -196,6 +196,7 @@ describe('captcha hand-off solver state', () => {
       ['clipboard', { page: 2, action: 'paste' }],
       ['computer', { page: 2, action: 'click', x: 1, y: 1 }],
       ['webmcp', { page: 2, action: 'call', tool: 'save' }],
+      ['totp_fill', { page: 2, code: '123456' }],
       ['web_read', { page: 2 }],
       ['web_read', { page: 2, dismissConsent: true }],
       ['point', { page: 2, action: 'ask', prompt: 'this one' }],
