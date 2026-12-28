@@ -30,11 +30,31 @@ interface Calls {
   [method: string]: unknown[][]
 }
 
+/** Runs a page function on an iframe of 400x300 at (300, 200), drawn at `scale`. */
+function onFrameOwner(declaration: string, scale: number): unknown {
+  const iframe = {
+    getBoundingClientRect: () => ({
+      left: 300,
+      top: 200,
+      width: 400 * scale,
+      height: 300 * scale,
+    }),
+    offsetWidth: 400,
+    offsetHeight: 300,
+    clientLeft: 0,
+    clientTop: 0,
+  }
+  return new Function(
+    'getComputedStyle',
+    `return (${declaration}).call(this)`,
+  ).call(iframe, () => ({ paddingLeft: '0px', paddingTop: '0px' }))
+}
+
 /**
  * One fake tab: records input calls. Changing `state` navigates; the tab's own
  * address (getInfo) stays the old one, as after a click on a link.
  */
-function fakeBrowser(targetId = 'target-1', framed = false) {
+function fakeBrowser(targetId = 'target-1', framed = false, frameScale = 1) {
   const calls: Calls = {}
   const record =
     (method: string) =>
@@ -98,7 +118,11 @@ function fakeBrowser(targetId = 'target-1', framed = false) {
     Runtime: {
       callFunctionOn: async (params: { functionDeclaration?: string }) =>
         framed && params.functionDeclaration?.includes('clientLeft')
-          ? { result: { value: { x: 300, y: 200 } } }
+          ? {
+              result: {
+                value: onFrameOwner(params.functionDeclaration, frameScale),
+              },
+            }
           : { result: {} },
       evaluate: async ({ expression }: { expression: string }) => {
         if (expression.includes('scrollX')) {
@@ -315,6 +339,18 @@ describe('act with marks', () => {
     )
     expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([320, 230])
   })
+
+  it('follows the scale a frame is drawn at', async () => {
+    const { session, calls } = fakeBrowser('target-1', true, 0.5)
+    await executeTool(screenshot_marks, { page: 1 }, { session })
+    await executeTool(
+      act,
+      { page: 1, kind: 'click_at', mark: 7, diff: 'none' },
+      { session },
+    )
+    expect(calls.clickAt?.[0]?.slice(0, 2)).toEqual([310, 215])
+  })
+
   it('fails clearly without marks, for unknown marks, conflicts and stale pages', async () => {
     const { session, state } = fakeBrowser()
     const none = await executeTool(

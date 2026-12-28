@@ -446,17 +446,21 @@ async function marksLookup(
             var sy=this.offsetHeight?r.height/this.offsetHeight:1;
             return {
               x:r.left+(this.clientLeft+(parseFloat(s.paddingLeft)||0))*sx,
-              y:r.top+(this.clientTop+(parseFloat(s.paddingTop)||0))*sy
+              y:r.top+(this.clientTop+(parseFloat(s.paddingTop)||0))*sy,
+              sx:sx,
+              sy:sy
             };
           }`,
           returnByValue: true,
         })
         const value = offset.result?.value as
-          | { x?: unknown; y?: unknown }
+          | { x: number; y: number; sx: number; sy: number }
           | undefined
-        if (typeof value?.x !== 'number' || typeof value?.y !== 'number')
-          return null
-        return { x: point.x + value.x, y: point.y + value.y }
+        if (!value) return null
+        return {
+          x: value.x + point.x * value.sx,
+          y: value.y + point.y * value.sy,
+        }
       } catch {
         return null
       }
