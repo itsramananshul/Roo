@@ -37,7 +37,6 @@ mock.module('@/modules/chat/message-focus.hooks', () => ({
 mock.module('./BranchedFromLink', () => ({ BranchedFromLink: nothing }))
 mock.module('./ChatMessageActions', () => ({ ChatMessageActions: nothing }))
 mock.module('./ConnectAppCard', () => ({ ConnectAppCard: nothing }))
-mock.module('./JtbdPopup', () => ({ JtbdPopup: nothing }))
 mock.module('./MessageBranchActions', () => ({
   UserMessageActions: () => createElement('i', null, 'edit and resend'),
 }))
@@ -65,10 +64,6 @@ function render(action?: ChatAction, metadata?: unknown) {
       messages: [message],
       status: 'ready',
       getActionForMessage: () => action,
-      showJtbdPopup: false,
-      showDontShowAgain: false,
-      onTakeSurvey: () => {},
-      onDismissJtbdPopup: () => {},
     }),
   )
 }
