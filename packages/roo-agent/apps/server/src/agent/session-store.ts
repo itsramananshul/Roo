@@ -14,6 +14,7 @@ export type SessionModelConfig = Pick<
   | 'model'
   | 'apiKey'
   | 'baseUrl'
+  | 'temperature'
   | 'headers'
   | 'upstreamProvider'
   | 'resourceName'
@@ -38,6 +39,7 @@ export function sessionModelConfig(
     model: config.model,
     apiKey: config.apiKey,
     baseUrl: config.baseUrl,
+    temperature: config.temperature,
     headers: config.headers,
     upstreamProvider: config.upstreamProvider,
     resourceName: config.resourceName,
