@@ -908,6 +908,33 @@ describe('document_xlsx and document_csv', () => {
     expect(readFileSync(pathOf(csv), 'utf8')).toBe('9007199254740991\r\n')
   })
 
+  it('refuses a cell longer than Excel can hold and names it', async () => {
+    const save = (cell: string) =>
+      executeTool(
+        document_xlsx,
+        {
+          sheets: [
+            { name: 'First', rows: [['a']] },
+            {
+              name: 'Notes',
+              header: ['Name', 'Text'],
+              rows: [
+                ['a', 'b'],
+                ['c', cell],
+              ],
+            },
+          ],
+        },
+        { session },
+      )
+    const refused = await save('x'.repeat(40_000))
+    expect(refused.isError).toBe(true)
+    expect((refused.content[0] as { text: string }).text).toContain(
+      'cell B3 of sheet "Notes" has 40000 characters, and Excel allows 32767',
+    )
+    expect((await save('x'.repeat(32_767))).isError).toBeFalsy()
+  })
+
   it('does not write a blank CSV line for an empty header list', async () => {
     const result = await executeTool(
       document_csv,

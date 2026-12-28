@@ -560,6 +560,31 @@ function columnIndex(letters: string): number {
   return index - 1
 }
 
+/** The letters of a column, from 0: A, B, ... Z, AA. */
+function columnLetters(index: number): string {
+  const letter = String.fromCharCode(65 + (index % 26))
+  return index < 26
+    ? letter
+    : `${columnLetters(Math.floor(index / 26) - 1)}${letter}`
+}
+
+const MAX_CELL_LENGTH = 32_767
+
+/** Why Excel could not open a workbook with these sheets, if a text is too long. */
+export function tooLongCell(sheets: TabularSheet[]): string | undefined {
+  for (const { name, header, rows } of sheets) {
+    const lines = header?.length ? [header, ...rows] : rows
+    for (const [row, cells] of lines.entries()) {
+      const column = cells.findIndex(
+        (cell) => typeof cell === 'string' && cell.length > MAX_CELL_LENGTH,
+      )
+      if (column < 0) continue
+      return `cell ${columnLetters(column)}${row + 1} of sheet "${name}" has ${String(cells[column]).length} characters, and Excel allows ${MAX_CELL_LENGTH}. Shorten the text or split it over several cells.`
+    }
+  }
+  return undefined
+}
+
 /** Tells which cells of a sheet hold dates, for the formulas that use them. */
 class DateCells {
   private readonly known = new Map<string, string | undefined>()
