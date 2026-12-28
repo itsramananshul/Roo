@@ -21,6 +21,11 @@ import { STOPPED_TOOL_ERROR_TEXT } from '@roo/shared/constants/tool-results'
 import { parseChatErrorEnvelope } from '@roo/shared/schemas/chat-error'
 import type { UIMessageChunk } from 'ai'
 import type { BrowserContext, HydratedChatRequest } from '../types'
+import {
+  noteReplyContent,
+  type ReplyContent,
+  replyNotice,
+} from './reply-notice'
 
 /** A sentence that ends as a question, in any script; a URL's "?" does not. */
 const ASKS = /[？؟](?![」』”’"'])|\?[*_)\]]*(?=\s|$)/
@@ -39,13 +44,15 @@ export function endsWithQuestion(reply: string): boolean {
  */
 const CUT_SHORT = new Set(['length', 'content-filter', 'error', 'other'])
 
-/** Follows a turn's chunks to tell whether it left the task open. */
+/** Follows a turn's chunks to tell how it ended. */
 class TurnEnding {
   /** Text since the last tool call. */
   private reply = ''
   private reason = ''
+  private readonly content: ReplyContent = { hasText: false, hasOther: false }
 
   note(chunk: UIMessageChunk): void {
+    noteReplyContent(this.content, chunk)
     if (chunk.type === 'text-delta') this.reply += chunk.delta
     else if (chunk.type === 'text-start') this.reply += '\n'
     else if (chunk.type.startsWith('tool-')) this.reply = ''
@@ -54,6 +61,10 @@ class TurnEnding {
 
   get open(): boolean {
     return CUT_SHORT.has(this.reason) || endsWithQuestion(this.reply)
+  }
+
+  get notice(): string | undefined {
+    return replyNotice(this.content, this.reason)
   }
 }
 
@@ -75,6 +86,8 @@ export interface TurnOutcome {
   openEnded?: boolean
   /** The turn ended on a tool call that waits for the user, such as a connect card. */
   waitingForUser?: boolean
+  /** What to tell the user about a reply that was cut off or is empty. */
+  notice?: string
 }
 
 export interface ChainTurnOptions {
@@ -244,7 +257,10 @@ export function chainTurnStreams(
           openToolCalls.clear()
         }
         const held = outcome.heldError
-        if (ending.open && !outcome.errored) outcome.openEnded = true
+        if (!outcome.errored) {
+          if (ending.open) outcome.openEnded = true
+          outcome.notice = ending.notice
+        }
         let following: ReadableStream<UIMessageChunk> | undefined
         try {
           // A synchronous "no further turn" ends the run without an extra

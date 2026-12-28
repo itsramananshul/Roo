@@ -184,6 +184,7 @@ import {
 import { withEarlierChat } from './earlier-chat'
 import { deliverLeftoverMessages } from './follow-up-delivery'
 import { conversationOwnerId } from './mcp/tab-caller'
+import { EMPTY_REPLY_NOTICE } from './reply-notice'
 import {
   continueMessage,
   countTurnMessages,
@@ -1874,6 +1875,8 @@ export class ChatService {
     // has been retried, for the transient-error retry below.
     let current = request
     let retries = 0
+    // A reply that broke off and went on by itself is not empty.
+    let hasBegun = false
     let goalBefore = getGoal(request.conversationId)
     return chainTurnStreams(
       first,
@@ -1905,6 +1908,7 @@ export class ChatService {
             return undefined
           }
           retries += 1
+          hasBegun ||= outcome.produced
           logger.warn('Retrying a turn after a transient provider error', {
             conversationId: request.conversationId,
             attempt: retries,
@@ -1923,6 +1927,10 @@ export class ChatService {
         }
         retries = 0
         iterations += 1
+        if (hasBegun && outcome.notice === EMPTY_REPLY_NOTICE) {
+          outcome.notice = undefined
+        }
+        hasBegun = false
         const following = this.nextTurnMessage(
           request,
           isAcp,
@@ -2511,7 +2519,14 @@ export class ChatService {
       }
     }
     if (steers.length === 0) {
-      if (!goal) return undefined
+      if (!goal) {
+        if (outcome.notice) {
+          this.conversationRuns
+            .activeRun(request.conversationId)
+            ?.tellUser(outcome.notice, { atEnd: true })
+        }
+        return undefined
+      }
       // The agent presented a card and must wait for the user's answer.
       if (outcome.waitingForUser) return undefined
       // Nothing was produced and no tools ran: re-entering would repeat an
@@ -4036,6 +4051,8 @@ export class ChatService {
     if (!shouldPersist(request)) return stream
     let assistantId: string | undefined
     return checkpointSteps(stream, async (assistant) => {
+      // The final save leaves it out, but would not take it back.
+      if (isBlankReply(assistant)) return
       // The id stays stable across this turn's checkpoints even when the
       // stream did not name its message.
       assistantId ??= assistant.id || crypto.randomUUID()
