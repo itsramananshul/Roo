@@ -75,6 +75,28 @@ function pastePicture() {
   })
 }
 
+/** Drags a file over the message box and drops it; false if Chrome would open it. */
+async function dropFile() {
+  const field = document.querySelector('textarea') as HTMLTextAreaElement
+  const file = new File(['text'], 'notes.txt', { type: 'text/plain' })
+  let isTaken = true
+  for (const type of ['dragover', 'drop']) {
+    const event = new dom.window.Event(type, {
+      bubbles: true,
+      cancelable: true,
+    })
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { files: type === 'drop' ? [file] : [], types: ['Files'] },
+    })
+    await act(async () => {
+      field.dispatchEvent(event)
+    })
+    isTaken &&= event.defaultPrevented
+    expect(document.body.textContent).not.toContain('Drop to attach')
+  }
+  return isTaken
+}
+
 let root: ReturnType<typeof createRoot>
 const errors: string[] = []
 
@@ -90,7 +112,7 @@ afterEach(async () => {
   document.body.replaceChildren()
 })
 
-describe('pasting a picture when it cannot be attached', () => {
+describe('pasting or dropping a file when it cannot be attached', () => {
   it('says why while Roo is working', async () => {
     await act(async () =>
       root.render(
@@ -103,6 +125,8 @@ describe('pasting a picture when it cannot be attached', () => {
     )
     await pastePicture()
     expect(errors).toEqual(['Attach files after Roo finishes this reply.'])
+    expect(await dropFile()).toBe(true)
+    expect(errors).toEqual(Array(2).fill(errors[0]))
   })
 
   it('says why in the full-page chat', async () => {
@@ -119,5 +143,7 @@ describe('pasting a picture when it cannot be attached', () => {
     expect(errors).toEqual([
       'Files can’t be attached in the full-page chat yet.',
     ])
+    expect(await dropFile()).toBe(true)
+    expect(errors).toEqual(Array(2).fill(errors[0]))
   })
 })
