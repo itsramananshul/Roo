@@ -23,6 +23,7 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { busyTabAdvice } from '@roo/browser-mcp/tools/busy-tab'
 import {
   probeChallenge,
   showsSignInForm,
@@ -53,6 +54,7 @@ import {
   otherSignedInTab,
 } from '@roo/browser-mcp/tools/signed-in-tab'
 import {
+  busyTabRefusal,
   otherAgentRefusal,
   pageHeldByOther,
 } from '@roo/browser-mcp/tools/tab-guard'
@@ -163,7 +165,11 @@ async function resolveOwnTakeoverPage(
   if (pageId === undefined || !pageHeldByOther(ctx.session, ctx.caller, pageId))
     return { pageId }
   return page !== undefined
-    ? { refusal: otherAgentRefusal(ctx.session, 'ask_user', page) }
+    ? {
+        refusal:
+          busyTabRefusal(ctx.session, ctx.caller, page) ??
+          otherAgentRefusal(ctx.session, 'ask_user', page),
+      }
     : { pageId: undefined }
 }
 
@@ -340,7 +346,7 @@ async function preparePage(
     const signedIn = await otherSignedInTab(ctx, pageId).catch(() => undefined)
     if (signedIn) {
       return {
-        instead: textResult(useOpenTab(signedIn), {
+        instead: textResult(useOpenTab(ctx, signedIn), {
           kind: 'takeover',
           fullAccess: true,
           page: signedIn.pageId,
@@ -436,8 +442,12 @@ export const FULL_ACCESS_APPROVAL =
 export const FULL_ACCESS_QUESTION =
   'The user was not asked: in Full access nothing stops for a question. Look it up in their open tabs, pages, files or this conversation, else pick the most reasonable option and go on, and say at the end what you chose. If only they can know it and nothing works without it, finish everything else first and ask in your final message. For a login, password, CAPTCHA, code or payment on a page use kind "takeover".'
 
-function useOpenTab(tab: OpenSiteTab): string {
-  return `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is an open tab of the site this sign-in is for and shows no sign-in form, so they are probably signed in there. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
+function useOpenTab(ctx: ToolContext, tab: OpenSiteTab): string {
+  const found = `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is an open tab of the site this sign-in is for and shows no sign-in form, so they are probably signed in there`
+  if (tab.isBusy && ctx.caller) {
+    return `${found}, but another chat is working in it. ${busyTabAdvice(ctx.session, ctx.caller.id, tab.pageId).text}`
+  }
+  return `${found}. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
 }
 
 function stepLeft(pageId: number): string {

@@ -567,7 +567,10 @@ async function raceHold<T>(
   stage: HeldStage = drivesPage(def, args) ? 'acting' : 'reading',
 ): Promise<{ value: T } | { held: ToolResult }> {
   const page =
-    typeof args.page === 'number' && !DIALOG_GUARD_EXEMPT.has(def.name)
+    typeof args.page === 'number' &&
+    !DIALOG_GUARD_EXEMPT.has(def.name) &&
+    // It never looks into the page, whose dialogs are the other agent's.
+    !(def.name === 'wait' && args.for === 'free')
       ? args.page
       : undefined
   const startedAt = Date.now()
