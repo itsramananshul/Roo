@@ -3472,11 +3472,28 @@ export class ChatService {
     await this.deleteSession(conversationId)
   }
 
+  /** Keeps the files of a saved chat, and of one started again meanwhile. */
+  private async removeIncognitoFiles(conversationId: string): Promise<void> {
+    try {
+      if (await this.getConversationStore().get(conversationId)) return
+      if (
+        this.incognitoConversations.has(conversationId) ||
+        this.conversationRuns.activeRun(conversationId)
+      )
+        return
+      await removeSandboxWorkspace(conversationId)
+    } catch (error) {
+      logger.warn('Failed to remove the scratch files of an incognito chat', {
+        conversationId,
+        ...agentErrorLog(error),
+      })
+    }
+  }
+
   async deleteSession(
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
     const wasIncognito = this.incognitoConversations.has(conversationId)
-    const removedFromHistory = this.deletedConversations.has(conversationId)
     const mode = this.modeAfterRun(conversationId)
     // Before anything waits: an agent that is ending can still say something.
     for (const agentId of this.acpConversationAgents.get(conversationId) ??
@@ -3544,14 +3561,7 @@ export class ChatService {
       this.closeScheduledPage(pageId, conversationId)
     }
     const deleted = await this.deps.sessionStore.delete(conversationId)
-    if (wasIncognito || removedFromHistory) {
-      await removeSandboxWorkspace(conversationId).catch((error) => {
-        logger.warn('Failed to remove a deleted chat sandbox', {
-          conversationId,
-          ...agentErrorLog(error),
-        })
-      })
-    }
+    if (wasIncognito) await this.removeIncognitoFiles(conversationId)
     return {
       deleted: deleted || acpDeleted || runDeleted,
       sessionCount: this.deps.sessionStore.count(),

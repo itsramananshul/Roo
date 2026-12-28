@@ -11,7 +11,7 @@ import {
   ChatAccessModeSchema,
 } from '@roo/shared/schemas/agent'
 import type { UIMessage } from 'ai'
-import { desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, isNotNull, ne, sql } from 'drizzle-orm'
 import { GOAL_CONTINUE_MESSAGE } from '../../agent/goals'
 import { partsOf } from '../../agent/message-validation'
 import {
@@ -119,6 +119,8 @@ export interface ConversationStore {
   /** Saves the access mode. False when the conversation is unknown. */
   setAccessMode(id: string, accessMode: ChatAccessMode): Promise<boolean>
   delete(id: string): Promise<boolean>
+  /** Whether a branch of the chat still names files in its scratch folder. */
+  isNamedByBranch(id: string): Promise<boolean>
   /**
    * Copies a prefix of a conversation into a new one that records where it
    * came from. The source row is never modified.
@@ -268,6 +270,23 @@ export class DbConversationStore implements ConversationStore {
       logger.info('Conversation deleted', { conversationId: id })
       return true
     })
+  }
+
+  async isNamedByBranch(id: string): Promise<boolean> {
+    // Paths are copied with the messages, also into a branch of a branch.
+    const branch = this.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(
+        and(
+          ne(conversations.id, id),
+          isNotNull(conversations.forkedFromConversationId),
+          sql`instr(${conversations.messages}, ${id}) > 0`,
+        ),
+      )
+      .limit(1)
+      .get()
+    return branch !== undefined
   }
 
   async pin(
