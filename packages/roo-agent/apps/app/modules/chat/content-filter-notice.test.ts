@@ -2,7 +2,10 @@ import { describe, expect, it } from 'bun:test'
 import type { UIMessage } from 'ai'
 import {
   addContentFilterNotice,
+  addReplyNotice,
   CONTENT_FILTER_NOTICE,
+  EMPTY_REPLY_NOTICE,
+  LENGTH_LIMIT_NOTICE,
 } from './content-filter-notice'
 
 const userMessage: UIMessage = {
@@ -64,6 +67,36 @@ describe('addContentFilterNotice', () => {
         ...response,
         parts: [{ type: 'text', text: CONTENT_FILTER_NOTICE }],
       },
+    ])
+  })
+})
+
+describe('addReplyNotice', () => {
+  it('explains a reply cut off by the length limit, also when it has text', () => {
+    const response = assistant([{ type: 'text', text: '| a | b' }])
+    const next = addReplyNotice([userMessage, response], response, 'length')
+    expect(next[1]?.parts).toEqual([
+      { type: 'text', text: '| a | b' },
+      { type: 'text', text: LENGTH_LIMIT_NOTICE },
+    ])
+  })
+
+  it('explains an empty reply that stopped normally', () => {
+    const response = assistant([{ type: 'step-start' }])
+    const next = addReplyNotice([userMessage, response], response, 'stop')
+    expect(next[1]?.parts).toEqual([
+      { type: 'step-start' },
+      { type: 'text', text: EMPTY_REPLY_NOTICE },
+    ])
+  })
+
+  it('does not call a tool-only reply empty', () => {
+    const response = assistant([
+      { type: 'dynamic-tool', toolCallId: 't1', toolName: 'read' },
+    ] as UIMessage['parts'])
+    expect(addReplyNotice([userMessage, response], response, 'stop')).toEqual([
+      userMessage,
+      response,
     ])
   })
 })

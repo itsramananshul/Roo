@@ -246,6 +246,10 @@ type ChatConversationStore = Pick<
   'get' | 'save' | 'getAccessMode' | 'setAccessMode'
 >
 
+/** Said when a goal turn got nothing back, so the banner change is explained. */
+export const EMPTY_GOAL_REPLY_NOTICE =
+  'The goal was paused because the model returned an empty reply. Send a message to continue it.'
+
 type AcpRuntimePort = Pick<
   AcpAgentRuntime,
   'stream' | 'close' | 'warm' | 'endAfterStop' | 'discard'
@@ -2515,6 +2519,9 @@ export class ChatService {
           iterations,
         })
         this.pauseFailedGoal(request.conversationId)
+        this.conversationRuns
+          .activeRun(request.conversationId)
+          ?.tellUser(EMPTY_GOAL_REPLY_NOTICE)
         return undefined
       }
     }
@@ -2933,6 +2940,7 @@ export class ChatService {
       reasoningEffort: request.reasoningEffort,
       reasoningSummary: request.reasoningSummary,
       contextWindowSize: request.contextWindowSize,
+      maxOutputTokens: request.maxOutputTokens,
       userSystemPrompt: request.userSystemPrompt,
       workingDir: request.userWorkingDir,
       supportsImages: request.supportsImages,

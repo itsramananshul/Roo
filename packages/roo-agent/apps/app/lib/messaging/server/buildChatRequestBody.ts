@@ -17,6 +17,14 @@ function resolvesSupportsReasoning(
   return model?.supportsReasoning
 }
 
+/** The reply length the catalogue gives this model, when it knows it. */
+function resolvesMaxOutput(provider: LlmProviderConfig): number | undefined {
+  const model = getModelsDevModels(provider.type).find(
+    (m) => m.id === provider.modelId,
+  )
+  return model?.maxOutput
+}
+
 export interface ChatHistoryEntry {
   role: 'user' | 'assistant'
   content: string
@@ -138,6 +146,9 @@ export const buildChatRequestBody = ({
   // the reasoning answer comes from a model catalogue the extension bundles.
   supportsImages: supportsImages ?? provider?.supportsImages,
   supportsReasoning: provider ? resolvesSupportsReasoning(provider) : undefined,
+  ...(provider && resolvesMaxOutput(provider) !== undefined
+    ? { maxOutputTokens: resolvesMaxOutput(provider) }
+    : {}),
   previousConversation,
   persist,
   retry,

@@ -39,6 +39,7 @@ export interface ResolvedAgentConfig {
   reasoningEffort?: string
   reasoningSummary?: string
   contextWindowSize?: number
+  maxOutputTokens?: number
   userSystemPrompt?: string
   workingDir?: string
   /** Whether the model supports image inputs (vision). Defaults to true. */
