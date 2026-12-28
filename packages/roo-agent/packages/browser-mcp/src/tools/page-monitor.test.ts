@@ -182,6 +182,25 @@ describe('page monitor eviction', () => {
     expect(fake.detached).toEqual(['m1'])
   })
 
+  it('keeps a trace that is still handing over its events', async () => {
+    const fake = fakePages()
+    const ctx = { session: fake.session }
+    await executeTool(performance, { page: 1, action: 'start' }, ctx)
+    const stopping = executeTool(performance, { page: 1, action: 'stop' }, ctx)
+    while (!fake.calls.some((call) => call.method === 'Tracing.end')) {
+      await Bun.sleep(1)
+    }
+    for (let page = 2; page <= 25; page++) {
+      await executeTool(consoleTool, { page }, ctx)
+    }
+    expect(fake.detached).toEqual(['m2'])
+    fake.emit('Tracing.dataCollected', 'm1', {
+      value: [{ name: 'late', cat: '', ph: 'I', ts: 1, pid: 1, tid: 1 }],
+    })
+    fake.emit('Tracing.tracingComplete', 'm1', {})
+    expect((await stopping).structuredContent).toMatchObject({ eventCount: 1 })
+  })
+
   it('clears routes and logpoints when a tab is given back', async () => {
     const fake = fakePages()
     const caller = {

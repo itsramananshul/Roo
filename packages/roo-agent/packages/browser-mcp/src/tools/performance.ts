@@ -57,6 +57,8 @@ const TRACE_CATEGORIES = [
 
 interface TraceState {
   recording: boolean
+  /** Ended, but its events are still coming in. */
+  flushing: boolean
   events: TraceEvent[]
   dropped: number
   listening: boolean
@@ -68,11 +70,12 @@ function traceState(monitor: PageMonitor): TraceState {
   return monitorState(monitor, 'trace', () => {
     const state: TraceState = {
       recording: false,
+      flushing: false,
       events: [],
       dropped: 0,
       listening: false,
     }
-    monitor.keepWhile(() => state.recording)
+    monitor.keepWhile(() => state.recording || state.flushing)
     return state
   })
 }
@@ -123,6 +126,7 @@ async function stopTrace(
     }
   })
   state.recording = false
+  state.flushing = true
   try {
     await monitor.session.Tracing.end()
     await done
@@ -131,6 +135,8 @@ async function stopTrace(
     state.complete = undefined
     state.recording = true
     throw error
+  } finally {
+    state.flushing = false
   }
   state.complete = undefined
   const result = { events: state.events, dropped: state.dropped }
