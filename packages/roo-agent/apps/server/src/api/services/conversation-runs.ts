@@ -303,7 +303,8 @@ interface ConversationRunsDeps {
    * Closes the conversation's open ask_user questions when a run ends.
    * Defaults to the process-wide broker.
    */
-  askUser?: Pick<AskUserBroker, 'withdrawConversation'>
+  askUser?: Pick<AskUserBroker, 'withdrawConversation'> &
+    Partial<Pick<AskUserBroker, 'acceptsMessage'>>
   /** Lower values heal clients faster at the cost of more loopback traffic. */
   panelAssignmentsHeartbeatMs?: number
   /** How long a finished run keeps its buffered chunks and transcript. */
@@ -717,6 +718,12 @@ export class ConversationRuns {
       // Withdrawing cards must not undo the interrupt.
     }
     return 'interrupted'
+  }
+
+  /** True while the live run waits for an answer the user may also write. */
+  isAwaitingWords(conversationId: string): boolean {
+    const askUser = this.deps.askUser ?? askUserBroker
+    return askUser.acceptsMessage?.(conversationId) === true
   }
 
   /** Promotes one queued instruction with "steer now"; see `interruptTurn`. */

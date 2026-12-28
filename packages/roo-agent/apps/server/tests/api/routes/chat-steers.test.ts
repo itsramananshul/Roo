@@ -3,6 +3,10 @@ import type { UIMessageChunk } from 'ai'
 import { createChatRoutes } from '../../../src/api/routes/chat'
 import { createSearchRoutes } from '../../../src/api/routes/search'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
+import {
+  AskUserBroker,
+  type AskUserKind,
+} from '../../../src/lib/ask-user/ask-user-broker'
 
 const localServer = {
   server: { requestIP: () => ({ address: '127.0.0.1' }) },
@@ -324,5 +328,70 @@ describe('/search', () => {
       memory: { listNotes: async () => [] },
     })
     expect((await routes.request('/?q=%20')).status).toBe(400)
+  })
+})
+
+describe('a message written while the agent waits for an answer', () => {
+  async function send(kinds: AskUserKind[]) {
+    const broker = new AskUserBroker()
+    const runs = new ConversationRuns({ askUser: broker })
+    const conversationId = crypto.randomUUID()
+    let interrupts = 0
+    await runs.start({
+      conversationId,
+      messages: [],
+      createStream: (_signal, _runId, _update, steer) => {
+        steer.onInterrupt(() => {
+          interrupts += 1
+          return true
+        })
+        return new ReadableStream<UIMessageChunk>()
+      },
+    })
+    for (const kind of kinds) {
+      broker.register({ conversationId, kind, question: 'Which one?' })
+    }
+    const app = createChatRoutes({
+      browser: {} as never,
+      browserMcp: {} as never,
+      serverPort: 9000,
+      conversationRuns: runs,
+    })
+    await app.request(
+      `http://localhost/${conversationId}/steer`,
+      {
+        method: 'POST',
+        headers: appHeaders,
+        body: JSON.stringify({ message: 'the second one' }),
+      },
+      localServer,
+    )
+    return {
+      interrupts,
+      open: broker.list(conversationId).length,
+      next: runs.takeTurnSteers(conversationId),
+    }
+  }
+
+  it.each(['question', 'takeover'] as const)(
+    'takes the place of a %s at once',
+    async (kind) => {
+      expect(await send([kind])).toEqual({
+        interrupts: 1,
+        open: 0,
+        next: ['the second one'],
+      })
+    },
+  )
+
+  it('leaves an approval to its button', async () => {
+    expect(await send(['question', 'approval'])).toMatchObject({
+      interrupts: 0,
+      open: 2,
+    })
+  })
+
+  it('stays an ordinary message when nothing is asked', async () => {
+    expect(await send([])).toMatchObject({ interrupts: 0 })
   })
 })
