@@ -409,7 +409,7 @@ export const REMOTE_MOBILE_PAGE = String.raw`<!doctype html>
       <div class="queue hidden" id="queue"></div>
       <div class="steer-hint hidden" id="steerHint"><i class="live-dot"></i><span>Roo is working. Anything you send now steers it.</span></div>
       <form class="composer-box" id="composer">
-        <textarea id="input" rows="1" placeholder="Message Roo" enterkeyhint="send" aria-label="Message"></textarea>
+        <textarea id="input" rows="1" placeholder="Message Roo" enterkeyhint="enter" aria-label="Message"></textarea>
         <div class="composer-row">
         <button type="button" class="pill" id="targetPill" aria-label="Choose model or agent">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>
