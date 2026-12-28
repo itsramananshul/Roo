@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { parseHTML } from 'linkedom'
-import { readFieldText } from './field'
+import { isPartOfRichTextEditor, readFieldText } from './field'
 
 /** Reads the editor in `html` with the function the page would run. */
 async function readEditor(html: string) {
@@ -182,5 +182,65 @@ describe('readFieldText in a code editor', () => {
       () => {},
     )
     expect(read).toMatchObject({ text: 'first line', partial: true })
+  })
+})
+
+describe('isPartOfRichTextEditor', () => {
+  /** What the page answers for `[data-ref]` in `html`. */
+  async function isPart(html: string) {
+    const { document } = parseHTML(`<main>${html}</main>`)
+    for (const el of document.querySelectorAll('*')) {
+      const own = el.closest('[contenteditable]')
+      Object.defineProperty(el, 'isContentEditable', {
+        value: own !== null && own.getAttribute('contenteditable') !== 'false',
+      })
+    }
+    const node = document.querySelector('[data-ref]')
+    const session = {
+      DOM: { resolveNode: async () => ({ object: { objectId: 'node' } }) },
+      Runtime: {
+        callFunctionOn: async (a: { functionDeclaration: string }) => ({
+          result: {
+            value: new Function(`return (${a.functionDeclaration})`)().call(
+              node,
+            ),
+          },
+        }),
+      },
+    } as unknown as ProtocolApi
+    return isPartOfRichTextEditor(session, 1)
+  }
+
+  it('is true for one paragraph of several, and beside a picture', async () => {
+    expect(
+      await isPart(
+        '<div contenteditable="true"><p>One</p><p data-ref>Two</p></div>',
+      ),
+    ).toBe(true)
+    expect(
+      await isPart(
+        '<div contenteditable="true"><img src="a.png"><p data-ref>Two</p></div>',
+      ),
+    ).toBe(true)
+  })
+
+  it('is false for the editor itself and for all that it holds', async () => {
+    for (const html of [
+      '<div contenteditable="true" data-ref><p>One</p><p>Two</p></div>',
+      '<div contenteditable="true"><p data-ref><br></p></div>',
+      '<div contenteditable="true"><p data-ref>Only</p>\n</div>',
+      '<div contenteditable="true"><p><span data-slate-placeholder>Write</span><span data-ref>\uFEFF</span></p></div>',
+    ]) {
+      expect([html, await isPart(html)]).toEqual([html, false])
+    }
+  })
+
+  it('is false for a field or an editor of its own inside an editor', async () => {
+    for (const html of [
+      '<div contenteditable="true"><p>One</p><input data-ref></div>',
+      '<div contenteditable="true"><p>One</p><div contenteditable="false"><b contenteditable="true" data-ref>Caption</b></div></div>',
+    ]) {
+      expect([html, await isPart(html)]).toEqual([html, false])
+    }
   })
 })

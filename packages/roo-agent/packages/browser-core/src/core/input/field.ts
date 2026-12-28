@@ -163,20 +163,32 @@ const FOCUSED_ELEMENT_EXPR = `(function(){
   }
 })()`
 
-const INNER_EDITOR_FN = `function(){
-  if(!this.isContentEditable) return false;
-  for(var parent=this.parentElement;parent;parent=parent.parentElement){
-    if(parent.isContentEditable) return true;
+const PART_OF_EDITOR_FN = `function(){
+  ${FIELD_OF_FN}
+  var f=fieldOf(this);
+  if(!f||f===this) return false;
+  function textIn(el){
+    var copy=el.cloneNode(true);
+    copy.querySelectorAll('[data-slate-placeholder],.cm-placeholder').forEach(function(n){n.remove()});
+    return copy.textContent.replace(/[\\s\\u200B\\uFEFF]/g,'');
   }
-  return false;
+  var things=f.querySelectorAll('img,video,audio,iframe,table,hr,input,textarea,select');
+  for(var i=0;i<things.length;i++){
+    if(!this.contains(things[i])&&!things[i].contains(this)) return true;
+  }
+  return textIn(f)!==textIn(this);
 }`
 
-/** Whether the element is inside the editing host of a rich-text editor, not the host itself. */
-export async function isInsideRichTextEditor(
+/**
+ * Whether the element is one part of a rich-text editor that holds more than
+ * it: replacing the editor's content would lose the rest. The only paragraph
+ * of an editor, or a field of its own inside one, is no such part.
+ */
+export async function isPartOfRichTextEditor(
   session: ProtocolApi,
   backendNodeId: number,
 ): Promise<boolean> {
-  const value = await callOnElement(session, backendNodeId, INNER_EDITOR_FN)
+  const value = await callOnElement(session, backendNodeId, PART_OF_EDITOR_FN)
   return value === true
 }
 
