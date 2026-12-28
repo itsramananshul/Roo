@@ -769,7 +769,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return [tag, ...classes.map(escapeIdent)].join('.')
   }
   const cellColumns = new Map<Element, number>()
-  /** The column a table cell starts in, from 1, counting merged cells. */
+  /** The column a table cell starts in, from 1, counting merged cells; 0 for a hidden one. */
   const columnOf = (cell: Element): number => {
     if (!cellColumns.has(cell)) {
       const rows = Array.from(cell.parentElement?.parentElement?.children ?? [])
@@ -784,20 +784,43 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         })
       }
     }
-    return cellColumns.get(cell) ?? 1
+    return cellColumns.get(cell) ?? 0
   }
   /** Picks the cell at a position in its row, as the row's cells are written. */
   const nthCell = (position: number) => `:nth-child(${position} of td, th)`
-  /** One step from an item down to a value. */
-  const stepTo = (child: Element): string => {
+  const allCellsOf = (tr: Element) => Array.from(tr.children).filter(isCell)
+  /**
+   * One step from an item down to a value: `key` tells which value it is, and
+   * is the same with and without hidden parts beside it; `selector` finds it,
+   * and CSS counts the hidden ones as well.
+   */
+  const stepTo = (child: Element): { key: string; selector: string } => {
     const signature = signatureOf(child)
     const step = selectorForSignature(signature)
-    if (!isCell(child) || !child.parentElement) return step
-    // Cells of a table inside an item: alike ones are told apart by position.
-    const cells = cellsOf(child.parentElement)
-    const isFirst =
-      cells.find((cell) => signatureOf(cell) === signature) === child
-    return isFirst ? step : step + nthCell(cells.indexOf(child) + 1)
+    const parent = child.parentElement
+    if (!parent) return { key: step, selector: step }
+    const hasSameSignature = (cell: Element) => signatureOf(cell) === signature
+    if (isCell(child)) {
+      // Cells of a table inside an item: alike ones are told apart by position.
+      const pick = (cells: Element[]) =>
+        cells.find(hasSameSignature) === child
+          ? step
+          : step + nthCell(cells.indexOf(child) + 1)
+      return { key: pick(cellsOf(parent)), selector: pick(allCellsOf(parent)) }
+    }
+    let position = 1
+    for (const sibling of Array.from(parent.children)) {
+      if (sibling === child) break
+      if (signatureOf(sibling) !== signature) continue
+      // A visible one alike comes first: that one is the column.
+      if (!isHidden(sibling)) return { key: step, selector: step }
+      position += 1
+    }
+    return {
+      key: step,
+      selector:
+        position > 1 ? `${step}:nth-child(${position} of ${step})` : step,
+    }
   }
   const cssPath = (element: Element): string => {
     const parts: string[] = []
@@ -847,11 +870,11 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const leaves: Leaf[] = []
     let cell: Element | undefined
     const seen = new Map<string, number>()
-    const add = (leaf: Omit<Leaf, 'key' | 'cell'>) => {
+    const add = (path: string, leaf: Omit<Leaf, 'key' | 'cell'>) => {
       // What a table cell means is told by its column, not by its class, which
       // often only marks a value (up, down).
       const column = cell ? `${columnOf(cell)}:` : ''
-      const base = `${column}${leaf.selector}@${leaf.attr ?? 'text'}`
+      const base = `${column}${path}@${leaf.attr ?? 'text'}`
       const count = (seen.get(base) ?? 0) + 1
       seen.set(base, count)
       // Repeated identical paths inside one item (two <span>s) cannot be
@@ -860,10 +883,17 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       leaves.push({ ...leaf, key: base, ...(cell && { cell }) })
     }
     /** Text, link and image values a single element contributes. */
-    const valuesOf = (child: Element, selector: string, label: string) => {
+    const valuesOf = (
+      child: Element,
+      path: string,
+      selector: string,
+      label: string,
+    ) => {
       const tag = child.tagName.toLowerCase()
       const text = ownText(child)
-      if (text) add({ selector, label, value: textOf(child), element: child })
+      if (text) {
+        add(path, { selector, label, value: textOf(child), element: child })
+      }
       const linkAttr =
         tag === 'a' && child.getAttribute('href')
           ? 'href'
@@ -871,7 +901,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
             ? 'src'
             : undefined
       if (linkAttr) {
-        add({
+        add(path, {
           selector,
           attr: linkAttr,
           label: `${label}_${linkAttr === 'href' ? 'link' : 'image'}`,
@@ -881,24 +911,42 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       }
       return text
     }
-    const walk = (element: Element, path: string[]) => {
+    /** Options of a closed list have no box, but are the text of the list. */
+    const isLeftOut = (child: Element) =>
+      child.closest('select') ? isInHidden(child) : isHidden(child)
+    const walk = (element: Element, path: string[], steps: string[]) => {
       for (const child of Array.from(element.children)) {
         if (SKIP_TAGS.has(child.tagName.toUpperCase())) continue
         if (child.getAttribute('aria-hidden') === 'true') continue
+        if (isLeftOut(child)) continue
         if (element === item) cell = isCell(child) ? child : undefined
-        const childPath = child === cell ? [] : [...path, stepTo(child)]
+        const step = child === cell ? undefined : stepTo(child)
+        const childPath = step ? [...path, step.key] : []
+        const childSteps = step ? [...steps, step.selector] : []
         const label =
           Array.from(child.classList)[0] || child.tagName.toLowerCase()
-        const text = valuesOf(child, childPath.join(' > '), label)
+        const text = valuesOf(
+          child,
+          childPath.join(' > '),
+          childSteps.join(' > '),
+          label,
+        )
         // Text already captured for this element covers its inline children.
-        if (!text || child.children.length > 0) walk(child, childPath)
+        if (!text || child.children.length > 0) {
+          walk(child, childPath, childSteps)
+        }
       }
     }
     const own = ownText(item)
     if (own) {
-      add({ selector: '.', label: 'text', value: textOf(item), element: item })
+      add('.', {
+        selector: '.',
+        label: 'text',
+        value: textOf(item),
+        element: item,
+      })
     }
-    walk(item, [])
+    walk(item, [], [])
     return leaves
   }
 
@@ -1085,12 +1133,13 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     if (cells.length === 0) return undefined
     const column = columnOf(cells[0])
     const placeOf = (cell: Element, fromEnd: boolean) => {
-      const siblings = cellsOf(cell.parentElement ?? cell)
+      const siblings = allCellsOf(cell.parentElement ?? cell)
       const index = siblings.indexOf(cell)
       return fromEnd ? siblings.length - index : index + 1
     }
     const first = nthCell(mostCommon(cells.map((cell) => placeOf(cell, false))))
     const last = `:nth-last-child(${mostCommon(cells.map((cell) => placeOf(cell, true)))} of td, th)`
+    const inCell = mostCommon(known.map((leaf) => leaf.selector))
     const shared = signatureOf(cells[0])
       .split('.')
       .slice(1)
@@ -1117,9 +1166,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
     let best: { selector: string; score: number } | undefined
     for (const step of steps) {
-      const selector = [':scope', step, known[0].selector]
-        .filter(Boolean)
-        .join(' > ')
+      const selector = [':scope', step, inCell].filter(Boolean).join(' > ')
       let right = 0
       let wrong = 0
       rows.forEach((row, index) => {
@@ -1183,7 +1230,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
           )
         : leaf.selector === '.'
           ? '.'
-          : `:scope > ${leaf.selector}`
+          : `:scope > ${mostCommon(
+              byKey.flatMap((leaves) => leaves.get(key)?.selector ?? []),
+            )}`
       if (selector) {
         fields[name] = { selector, ...(leaf.attr && { attr: leaf.attr }) }
       }
