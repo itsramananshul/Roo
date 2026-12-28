@@ -7,6 +7,7 @@ import {
   toChatError,
   toChatErrorText,
 } from '../../src/agent/chat-error'
+import { isTransientTurnError } from '../../src/api/services/turn-chain'
 
 function apiCallError(
   overrides: Partial<ConstructorParameters<typeof APICallError>[0]> = {},
@@ -28,6 +29,45 @@ describe('toChatError', () => {
 
     expect(error.code).toBe('rate_limited')
     expect(error.retryable).toBe(true)
+  })
+
+  it('treats an exhausted quota as out of credit, not a retryable rate limit', () => {
+    const quota = {
+      error: {
+        message:
+          'You exceeded your current quota, please check your plan and billing details.',
+        type: 'insufficient_quota',
+        param: null,
+        code: 'insufficient_quota',
+      },
+    }
+    const error = toChatError(
+      apiCallError({
+        statusCode: 429,
+        message: quota.error.message,
+        responseBody: JSON.stringify(quota),
+        data: quota,
+      }),
+      { provider: 'openai' },
+    )
+
+    expect(error.code).toBe('quota_exceeded')
+    expect(error.title).toBe('Out of credit')
+    expect(error.retryable).toBe(false)
+    expect(error.statusCode).toBe(429)
+    expect(
+      isTransientTurnError(
+        toChatErrorText(
+          apiCallError({
+            statusCode: 429,
+            message: quota.error.message,
+            responseBody: JSON.stringify(quota),
+            data: quota,
+          }),
+          { provider: 'openai' },
+        ),
+      ),
+    ).toBe(false)
   })
 
   it('reads Retry-After off the response headers', () => {
