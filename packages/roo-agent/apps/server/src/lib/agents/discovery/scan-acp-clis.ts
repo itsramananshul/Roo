@@ -519,6 +519,13 @@ export function findConfiguredAgent(
   })
 }
 
+/** The CLIs this one agent stands for; none for a program the scan ignores. */
+export function catalogKindsOf(agent: AcpAgentDefinition): string[] {
+  return KNOWN_ACP_CLIS.filter((cli) => findConfiguredAgent(cli, [agent])).map(
+    (cli) => cli.kind,
+  )
+}
+
 function createInputFor(cli: DetectedCli): CreateAcpAgentInput | null {
   if (!cli.launch) return null
   if (cli.launch.agentType === 'custom') {
@@ -539,15 +546,16 @@ function createInputFor(cli: DetectedCli): CreateAcpAgentInput | null {
  */
 export async function scanAndAddAgents(options: {
   store: Pick<AcpAgentStore, 'list' | 'create'>
-  /** Agents the user deleted; a scan does not add them again. */
-  removedAgents?: readonly AcpAgentDefinition[]
+  /** CLIs whose agent the user deleted; a scan does not add them again. */
+  removedKinds?: () => Promise<readonly string[]>
   detect?: () => Promise<DetectedCli[]>
   catalog?: readonly KnownAcpCli[]
 }): Promise<ScanResult> {
   const catalog = options.catalog ?? KNOWN_ACP_CLIS
   const detected = await (options.detect ?? (() => detectInstalledClis()))()
   const agents = await options.store.list()
-  const removedAgents = options.removedAgents ?? []
+  // Read last: an agent deleted while the scan ran is in one of the two.
+  const removedKinds = (await options.removedKinds?.()) ?? []
   const found: ScanFoundItem[] = []
   const added: ScanAddedItem[] = []
   const failed: ScanFailedItem[] = []
@@ -555,10 +563,7 @@ export async function scanAndAddAgents(options: {
   for (const cli of detected) {
     const entry = catalog.find((known) => known.kind === cli.kind)
     const configured = entry ? findConfiguredAgent(entry, agents) : undefined
-    const removed =
-      !configured && entry
-        ? findConfiguredAgent(entry, removedAgents)
-        : undefined
+    const removed = !configured && removedKinds.includes(cli.kind)
     found.push({
       kind: cli.kind,
       name: cli.name,

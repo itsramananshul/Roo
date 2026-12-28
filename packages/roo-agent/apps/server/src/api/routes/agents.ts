@@ -17,6 +17,7 @@ import { agentErrorLog } from '../../lib/agents/acp/start-failure'
 import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import { refreshAgentModels } from '../../lib/agents/discovery/refresh-agent-models'
 import {
+  catalogKindsOf,
   type DetectedCli,
   type ScanResult,
   scanAndAddAgents,
@@ -174,18 +175,13 @@ export function createAgentRoutes(
       // Finds ACP-capable CLIs on the login-shell PATH and adds the ones no
       // saved agent covers yet. Existing agents are never edited or removed.
       .post('/scan', async (c) => {
-        scanInFlight ??= removedAgents
-          .list()
-          .then((removed) =>
-            scanAndAddAgents({
-              store,
-              removedAgents: removed,
-              ...(options.detectClis ? { detect: options.detectClis } : {}),
-            }),
-          )
-          .finally(() => {
-            scanInFlight = null
-          })
+        scanInFlight ??= scanAndAddAgents({
+          store,
+          removedKinds: () => removedAgents.kinds(),
+          ...(options.detectClis ? { detect: options.detectClis } : {}),
+        }).finally(() => {
+          scanInFlight = null
+        })
         try {
           return c.json(await scanInFlight)
         } catch (err) {
@@ -321,16 +317,18 @@ export function createAgentRoutes(
         async (c) => {
           const { agentId } = c.req.valid('param')
           const existing = await store.get(agentId)
-          const deleted = await store.delete(agentId)
-          if (!deleted) return c.json({ error: 'Unknown agent' }, 404)
-          if (existing) {
-            await removedAgents.add(existing).catch((error) => {
+          // Before it is gone, or a scan going on could add it again.
+          const kinds = existing ? catalogKindsOf(existing) : []
+          if (kinds.length > 0) {
+            await removedAgents.add(kinds).catch((error) => {
               logger.warn('Failed to remember a deleted ACP agent', {
                 agentId,
                 ...agentErrorLog(error),
               })
             })
           }
+          const deleted = await store.delete(agentId)
+          if (!deleted) return c.json({ error: 'Unknown agent' }, 404)
           dropModelCache(agentId)
           await options.onDelete?.(agentId).catch((error) => {
             logger.warn('Failed to close deleted ACP agent sessions', {
