@@ -1,11 +1,13 @@
-import { Check, Loader2, Plus, Server, Trash2 } from 'lucide-react'
-import { type FC, useState } from 'react'
+import { AlertCircle, Check, Loader2, Plus, Server, Trash2 } from 'lucide-react'
+import { type FC, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { ApiKeyDialog } from '@/components/mcp/ApiKeyDialog'
 import { McpServerIcon } from '@/components/mcp/McpServerIcon'
 import { Button } from '@/components/ui/button'
 import { logError } from '@/lib/log-error'
+import { probeCustomMcpServer } from '@/lib/mcp/custom-server-probe'
 import { useMcpServers } from '@/lib/mcp/mcpServerStorage'
+import { useAgentServerUrl } from '@/modules/browser/agent-server-url.hooks'
 import { useAddManagedServer } from '@/modules/mcp/add-managed-server.hooks'
 import { useGetMCPServersList } from '@/modules/mcp/managed-mcp-servers.hooks'
 import { useRemoveManagedServer } from '@/modules/mcp/remove-managed-server.hooks'
@@ -40,6 +42,37 @@ export const ConnectMCP: FC = () => {
     description: string
     apiKeyUrl: string
   } | null>(null)
+  const [customStatus, setCustomStatus] = useState<
+    Record<string, 'checking' | 'connected' | 'failed'>
+  >({})
+  const { baseUrl: agentServerUrl } = useAgentServerUrl()
+
+  useEffect(() => {
+    if (!agentServerUrl) return
+    let cancelled = false
+    const customServers = createdServers.filter(
+      (server) => server.type === 'custom' && server.config?.url,
+    )
+    for (const server of customServers) {
+      const url = server.config?.url
+      if (!url) continue
+      setCustomStatus((previous) =>
+        previous[server.id]
+          ? previous
+          : { ...previous, [server.id]: 'checking' },
+      )
+      void probeCustomMcpServer(agentServerUrl, url).then((ok) => {
+        if (cancelled) return
+        setCustomStatus((previous) => ({
+          ...previous,
+          [server.id]: ok ? 'connected' : 'failed',
+        }))
+      })
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [agentServerUrl, createdServers])
 
   const { trigger: addManagedServerMutation } = useAddManagedServer()
   const { trigger: removeManagedServerMutation } = useRemoveManagedServer()
@@ -163,13 +196,23 @@ export const ConnectMCP: FC = () => {
     }
   }
 
-  const addCustomServer = (config: {
+  const addCustomServer = async (config: {
     name: string
     url: string
     description: string
   }) => {
+    if (agentServerUrl) {
+      const ok = await probeCustomMcpServer(agentServerUrl, config.url)
+      if (!ok) {
+        toast.error(
+          `Could not connect to ${config.name}. Check the address or sign-in and try again.`,
+        )
+        return false
+      }
+    }
+    const id = Date.now().toString()
     addServer({
-      id: Date.now().toString(),
+      id,
       displayName: config.name,
       type: 'custom',
       config: {
@@ -177,6 +220,8 @@ export const ConnectMCP: FC = () => {
         description: config.description,
       },
     })
+    setCustomStatus((previous) => ({ ...previous, [id]: 'connected' }))
+    return true
   }
 
   const availableServers = serversList?.servers.filter((eachServer) => {
@@ -273,6 +318,24 @@ export const ConnectMCP: FC = () => {
                     >
                       {server.type === 'managed' ? 'Built-in' : 'Custom'}
                     </span>
+                    {server.type === 'custom' &&
+                      customStatus[server.id] === 'checking' && (
+                        <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                      )}
+                    {server.type === 'custom' &&
+                      customStatus[server.id] === 'connected' && (
+                        <span className="flex items-center gap-1 rounded-full bg-green-500/10 px-2 py-1 font-medium text-green-600 text-xs">
+                          <Check className="h-3 w-3" />
+                          Connected
+                        </span>
+                      )}
+                    {server.type === 'custom' &&
+                      customStatus[server.id] === 'failed' && (
+                        <span className="flex items-center gap-1 rounded-full bg-destructive/10 px-2 py-1 font-medium text-destructive text-xs">
+                          <AlertCircle className="h-3 w-3" />
+                          Not connected
+                        </span>
+                      )}
                   </div>
                   <p className="text-muted-foreground text-sm">
                     {server.managedServerDescription ||

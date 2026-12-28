@@ -7,6 +7,7 @@
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
 import { Hono } from 'hono'
 import { z } from 'zod'
+import { canConnectMcpServer } from '../../agent/mcp-builder'
 import {
   humaniseInstallError,
   installInto,
@@ -34,7 +35,11 @@ interface McpManagerRouteOptions {
    * `GET /tools` so the list matches what the `/mcp` tools/list exposes.
    */
   klavis?: KlavisService
+  /** Injectable for tests; checks whether a custom MCP URL answers. */
+  probeUrl?: (url: string) => Promise<boolean>
 }
+
+const ProbeUrlSchema = z.object({ url: z.string().url() })
 
 const InstallBodySchema = z
   .object({
@@ -44,8 +49,19 @@ const InstallBodySchema = z
 
 export function createMcpManagerRoutes(options: McpManagerRouteOptions) {
   const { getMcpUrl, klavis } = options
+  const probeUrl = options.probeUrl ?? canConnectMcpServer
 
   return new Hono()
+    .post('/probe', async (c) => {
+      const parsed = ProbeUrlSchema.safeParse(
+        await c.req.json().catch(() => null),
+      )
+      if (!parsed.success) {
+        return c.json({ error: 'A valid server URL is required.' }, 400)
+      }
+      const ok = await probeUrl(parsed.data.url).catch(() => false)
+      return c.json({ ok })
+    })
     .get('/tools', (c) => {
       // Read-only tool catalogue for the settings UI to display. Lives here (not
       // under /mcp) so the browser can fetch it without speaking the MCP protocol,

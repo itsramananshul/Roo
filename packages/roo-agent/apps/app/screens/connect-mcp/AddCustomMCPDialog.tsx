@@ -44,7 +44,7 @@ export interface AddCustomMCPDialogProps {
     name: string
     url: string
     description: string
-  }) => void
+  }) => Promise<boolean> | boolean | void
 }
 
 export const AddCustomMCPDialog: FC<AddCustomMCPDialogProps> = ({
@@ -68,12 +68,13 @@ export const AddCustomMCPDialog: FC<AddCustomMCPDialogProps> = ({
     onOpenChange(isOpen)
   }
 
-  const onSubmit = (values: FormValues) => {
-    onAddServer({
+  const onSubmit = async (values: FormValues) => {
+    const saved = await onAddServer({
       name: values.name,
       url: values.url,
       description: values.description ?? '',
     })
+    if (saved === false) return
     form.reset()
     onOpenChange(false)
   }

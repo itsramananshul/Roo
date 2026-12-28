@@ -360,6 +360,7 @@ export class ChatService {
   >()
   /** Ends the run that shows a late answer; settles once it is over. */
   private readonly lateReplyViews = new Map<string, () => Promise<void>>()
+  private readonly notedMissingCustomApps = new Map<string, Set<string>>()
   /** Every agent started in a conversation; each keeps its own process. */
   private readonly acpConversationAgents = new Map<string, Set<string>>()
   private readonly acpToolLeases = new Map<
@@ -1262,6 +1263,43 @@ export class ChatService {
     if (shouldPersist(request) && this.lateReplies.get(historyKey) === late) {
       await this.persistConversation({ ...savedAs, messages: [...history] })
     }
+  }
+
+  /**
+   * Tells the user in the chat once when a custom app they switched on could
+   * not be connected, so its missing tools are not silent.
+   */
+  private noteMissingCustomApps(
+    request: HydratedChatRequest,
+    session: AgentSession,
+  ): void {
+    const custom = request.browserContext?.customMcpServers ?? []
+    if (custom.length === 0) return
+    const missing = new Set(session.agent.missingMcpServers ?? [])
+    const noted =
+      this.notedMissingCustomApps.get(request.conversationId) ?? new Set()
+    for (const url of [...noted]) {
+      if (!missing.has(url)) noted.delete(url)
+    }
+    const fresh = custom.filter(
+      (server) => missing.has(server.url) && !noted.has(server.url),
+    )
+    if (fresh.length === 0) {
+      if (noted.size === 0)
+        this.notedMissingCustomApps.delete(request.conversationId)
+      return
+    }
+    for (const server of fresh) noted.add(server.url)
+    this.notedMissingCustomApps.set(request.conversationId, noted)
+    const names = fresh
+      .map((server) => `“${server.name}” (${server.url})`)
+      .join(', ')
+    const noun = fresh.length === 1 ? 'Its tools are' : 'Their tools are'
+    this.conversationRuns
+      .activeRun(request.conversationId)
+      ?.tellUser(
+        `Roo could not connect to the custom app ${names}. ${noun} left out of this chat.`,
+      )
   }
 
   /** Adds what Roo said after a run to the chat the run was in. */
@@ -3066,6 +3104,7 @@ export class ChatService {
       await late?.agent.dispose()
     }
 
+    this.noteMissingCustomApps(request, session)
     const messageContext = request.isScheduledTask
       ? (session.browserContext ?? request.browserContext)
       : request.browserContext

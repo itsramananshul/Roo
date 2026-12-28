@@ -256,6 +256,7 @@ function openChat(urls: string[] = [], earlier: UIMessage[] = []) {
         tools: body.tools.map((tool) => tool.name ?? tool.type),
         prompt: JSON.stringify(body.input.at(-1)),
         body: JSON.stringify(body),
+        reply,
       }
     },
   }
@@ -361,6 +362,17 @@ async function freePort(): Promise<number> {
 }
 
 describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
+  it('says in the chat once that the custom app was left out', async () => {
+    const port = await freePort()
+    const url = `http://127.0.0.1:${port}/mcp`
+    const chat = openChat([url])
+    const first = await chat.send('one')
+    expect(first.reply).toContain('could not connect')
+    expect(first.reply).toContain(url)
+    const second = await chat.send('two')
+    expect(second.reply).not.toContain('could not connect')
+  })
+
   it('is used from the first message after it starts', async () => {
     const port = await freePort()
     const url = `http://127.0.0.1:${port}/mcp`
