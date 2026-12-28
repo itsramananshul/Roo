@@ -1540,4 +1540,28 @@ describe('loose word matches', () => {
       { field: 'f4', value: 'BSc Leeds', confidence: 0.5 },
     ])
   })
+
+  it('still fills when several words match or the label only asks for the fact', () => {
+    const planned = (label: string, data: Record<string, string>) => {
+      const [entry] = buildFillPlan(
+        [field({ label })],
+        factsFromData(data),
+      ).entries
+      return [entry?.value, entry?.confidence]
+    }
+    expect(
+      planned('Total years experience in sales', { 'years experience': '7' }),
+    ).toEqual(['7', 0.6])
+    expect(planned('Please enter your salary', { salary: '50000' })).toEqual([
+      '50000',
+      0.6,
+    ])
+    // The closer fact wins, whichever comes first.
+    expect(
+      planned('Your visa status today', {
+        status: 'Single',
+        'visa status': 'Granted',
+      }),
+    ).toEqual(['Granted', 0.6])
+  })
 })

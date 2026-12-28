@@ -993,6 +993,13 @@ function sameField(field: FormField, reference: string): boolean {
   )
 }
 
+/** Words of a label that only ask for what the other words name. */
+const ASKING_WORDS = new Set(
+  'a an the you your my our please enter type give provide state select choose pick specify add fill in out what which is are do have of field value required optional'.split(
+    ' ',
+  ),
+)
+
 /**
  * Finds the fact a field should take: a same-label fact first, then by
  * concept. Only facts about the same person as the field are considered.
@@ -1073,11 +1080,13 @@ function findFact(
   }
   // Loose: every word of a short fact key appears in the field label.
   const label = ` ${labels[0] ?? ''} `
-  const loose = candidates.find((fact) => {
-    if (otherDetail(fact)) return false
-    const words = normalizeLabel(fact.key)
+  const wordsOf = (fact: Fact) =>
+    normalizeLabel(fact.key)
       .split(' ')
       .filter((word) => word.length > 2)
+  const matches = candidates.filter((fact) => {
+    if (otherDetail(fact)) return false
+    const words = wordsOf(fact)
     // A name alone does not answer "Relationship to emergency contact".
     const other = aboutOf(fact.key, true)
     if (
@@ -1093,7 +1102,22 @@ function findFact(
       words.every((word) => label.includes(` ${word} `))
     )
   })
-  return loose && { fact: loose, confidence: 0.5 }
+  // One word says too little about a longer label ("Visa status" is not
+  // answered by "status"), unless the rest of the label only asks for it.
+  const isSure = (fact: Fact) => {
+    const words = wordsOf(fact)
+    return (
+      words.length > 1 ||
+      label
+        .split(' ')
+        .every(
+          (word) => !word || words.includes(word) || ASKING_WORDS.has(word),
+        )
+    )
+  }
+  const sure = matches.find(isSure)
+  if (sure) return { fact: sure, confidence: 0.6 }
+  return matches[0] && { fact: matches[0], confidence: 0.5 }
 }
 
 type EntryBase = Pick<
