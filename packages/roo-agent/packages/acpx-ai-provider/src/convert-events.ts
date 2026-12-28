@@ -119,6 +119,7 @@ export class EventTranslator {
   private readonly toolCalls = new Map<string, ToolCallState>()
   private readonly finishedToolCalls = new Set<string>()
   private lastUsageEvent: UsageUpdateEvent | undefined
+  private lastPlanText: string | undefined
 
   constructor(opts: EventTranslatorOptions) {
     this.generateId = opts.generateId
@@ -452,14 +453,14 @@ export class EventTranslator {
       // allows multiple reasoning ids to coexist as long as each is
       // properly start/end-paired. The `[Plan]` prefix lets consumers
       // distinguish plan announcements from the agent's chain-of-thought.
-      // Trim because whitespace-only plan updates carry no signal — same
-      // intent as the empty-string case.
-      const trimmed = event.text.trim()
-      if (trimmed.length === 0) return []
+      // The whole task list is shown with ticks, and only when it changes.
+      const text = planEventText(event)
+      if (!text || text === this.lastPlanText) return []
+      this.lastPlanText = text
       const id = this.generateId()
       return [
         { type: 'reasoning-start', id },
-        { type: 'reasoning-delta', id, delta: `[Plan] ${trimmed}` },
+        { type: 'reasoning-delta', id, delta: text },
         { type: 'reasoning-end', id },
       ]
     }
@@ -476,6 +477,28 @@ export class EventTranslator {
     })
     return [{ type: 'error', error }]
   }
+}
+
+const PLAN_STATUS_MARK: Record<string, string> = {
+  completed: '✓',
+  in_progress: '→',
+  pending: '○',
+}
+
+/** The plan announcement as text, preferring the full task list with ticks. */
+function planEventText(
+  event: Extract<AcpRuntimeEvent, { type: 'status' }>,
+): string | undefined {
+  if (event.entries) {
+    if (event.entries.length === 0) return '[Plan] No tasks.'
+    const lines = event.entries.map(
+      (entry) =>
+        `${PLAN_STATUS_MARK[entry.status] ?? '○'} ${entry.content.trim()}`,
+    )
+    return `[Plan]\n${lines.join('\n')}`
+  }
+  const trimmed = event.text.trim()
+  return trimmed.length > 0 ? `[Plan] ${trimmed}` : undefined
 }
 
 type ToolCallEvent = Extract<AcpRuntimeEvent, { type: 'tool_call' }>
