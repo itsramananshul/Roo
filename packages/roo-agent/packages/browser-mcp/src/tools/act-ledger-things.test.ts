@@ -826,3 +826,44 @@ describe('one open mail after the other, with the same bar above it', () => {
     expect(pay.answer()).not.toContain('another thing')
   })
 })
+
+describe('a box that asks the same about every mail', () => {
+  const mail = (name: string) =>
+    `<main><h1>${name}</h1><p>Text of ${name}</p><button data-ref="open">Delete</button></main>`
+  const boxes: Record<string, string> = {
+    'a dialog with its own words':
+      '<div role="dialog"><p>Are you sure?</p><button data-ref="yes">Yes, delete it</button></div>',
+    'a dialog with the same word':
+      '<div role="dialog"><p>Are you sure?</p><button data-ref="yes">Delete</button></div>',
+    'a dialog that says Confirm':
+      '<div role="dialog"><p>Delete this mail?</p><button data-ref="yes">Confirm</button></div>',
+    'a box that is no dialog':
+      '<div class="box"><p>Are you sure?</p><button data-ref="yes">Yes, delete it</button></div>',
+  }
+  for (const [name, box] of Object.entries(boxes)) {
+    it(`deletes three mails, each one once: ${name}`, async () => {
+      const t = open(mail('First'))
+      for (const subject of ['First', 'Second', 'Third']) {
+        t.show(mail(subject))
+        expect(await t.click('open')).toBe('ran')
+        t.show(mail(subject) + box)
+        expect(await t.click('yes')).toBe('ran')
+        expect(await t.click('yes')).toBe('refused')
+      }
+      // The same mail again is still a repeat.
+      t.show(mail('Third'))
+      expect(await t.click('open')).toBe('refused')
+    })
+  }
+
+  it('does not order again because something was deleted in between', async () => {
+    const order =
+      '<div role="dialog"><p>Place this order? You can remove items first.</p><button data-ref="yes">Confirm</button></div>'
+    const t = open(order)
+    expect(await t.click('yes')).toBe('ran')
+    t.show(mail('First'))
+    expect(await t.click('open')).toBe('ran')
+    t.show(order)
+    expect(await t.click('yes')).toBe('refused')
+  })
+})
