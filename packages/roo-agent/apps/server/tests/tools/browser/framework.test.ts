@@ -406,7 +406,10 @@ describe('browser tool framework post-actions', () => {
       page: 9,
       url: 'https://example.com/after',
     })
-    expect(calls).toEqual([
+    // Before it, the page is only looked up.
+    expect(
+      calls.slice(calls.indexOf('goto:https://example.com/before')),
+    ).toEqual([
       'goto:https://example.com/before',
       'refresh',
       'snapshot:9',

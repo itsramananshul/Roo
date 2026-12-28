@@ -158,12 +158,48 @@ describe('private tabs and windows', () => {
     expect(groups).toContain('Work')
     expect(groups).not.toContain('Secret')
 
-    const script = withoutHiddenPages(ctx)
+    const script = await withoutHiddenPages(ctx)
     expect((await script.pages.list()).map((page) => page.pageId)).toEqual([1])
     expect(script.pages.getInfo(2)).toBeUndefined()
     expect(await script.pages.getActive()).toBeNull()
     expect(await script.observe(1).snapshot()).toBe('text 1' as never)
     expect(() => script.observe(2)).toThrow('Unknown page 2')
+  })
+
+  it('hides them from a call without a caller and from raw commands', async () => {
+    const session = browserSession()
+    session.pages.getInfoByTarget = () => privatePage
+    session.pages.getInfoBySession = (id) =>
+      id === 'private-session' ? privatePage : normalPage
+    const read = defineTool({
+      name: 'read',
+      description: '',
+      input: z.object({ page: z.number() }).strict(),
+      annotations: { readOnlyHint: true },
+      handler: async (args) => textResult(`read ${args.page}`),
+    })
+    const refused = await executeTool(read, { page: 2 }, { session })
+    expect(text(refused)).toContain('unknown page 2')
+
+    const script = await withoutHiddenPages({ session, caller: outside })
+    expect(script.pages.getInfoByTarget('private-target')).toBeUndefined()
+    expect(() => script.observe(3)).toThrow('Unknown page 3')
+    expect(() => script.protocol).toThrow('private window')
+    await expect(script.cdp('Target.getTargets')).rejects.toThrow('private')
+    await expect(script.cdp('Browser.getTabs')).rejects.toThrow('private')
+    await expect(
+      script.cdp('Runtime.evaluate', {}, 'private-session'),
+    ).rejects.toThrow('Unknown session')
+    await script.cdp('Runtime.evaluate', {}, 'normal-session')
+    await script.cdp('Browser.createTab', { url: 'https://a.example' })
+  })
+
+  it('leaves scripts every command while no private tab is hidden', async () => {
+    const session = browserSession(normalPage)
+    session.pages.list = async () => [normalPage]
+    const script = await withoutHiddenPages({ session, caller: outside })
+    expect(script.protocol).toBeDefined()
+    await script.cdp('Target.getTargets')
   })
 
   it('never locks a chat out of a private tab it was given or opened', async () => {

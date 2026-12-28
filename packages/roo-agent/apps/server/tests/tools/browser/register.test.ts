@@ -357,7 +357,10 @@ describe('registerBrowserTools', () => {
     expect(calls).toEqual([
       { method: 'list' },
       { method: 'create' },
+      // Looked up first: a private window is only known to its own chat.
+      { method: 'list' },
       { method: 'close', args: 7 },
+      { method: 'list' },
       { method: 'activate', args: 8 },
     ])
   })
