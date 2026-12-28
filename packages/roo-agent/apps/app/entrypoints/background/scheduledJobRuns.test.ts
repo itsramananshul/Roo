@@ -100,12 +100,15 @@ const startupListeners: Array<() => Promise<void>> = []
 const { scheduledJobRuns } = await import('./scheduledJobRuns')
 await scheduledJobRuns()
 
+// An hour ago: a late run is left out when the next one is minutes away.
+const anHourAgo = new Date(Date.now() - 3_600_000).toTimeString().slice(0, 5)
+
 const job = (id: string, overrides: Partial<ScheduledJob> = {}) => ({
   id,
   name: 'Report',
   query: 'send the report',
   scheduleType: 'daily' as const,
-  scheduleTime: '09:00',
+  scheduleTime: anHourAgo,
   enabled: true,
   createdAt: new Date(0).toISOString(),
   updatedAt: new Date(0).toISOString(),
