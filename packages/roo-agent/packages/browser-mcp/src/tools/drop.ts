@@ -1,7 +1,10 @@
 import { stat } from 'node:fs/promises'
 import { actingOnPage } from '@roo/browser-core/core/actor'
 import { getElementCenter } from '@roo/browser-core/core/input/geometry'
-import { findCoveringElement } from '@roo/browser-core/core/input/occlusion'
+import {
+  findCoveringElement,
+  nodeAt,
+} from '@roo/browser-core/core/input/occlusion'
 import type { DragDataItem } from '@roo/cdp-protocol/domains/input'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
@@ -57,11 +60,27 @@ type NativeDrop = DropProbe | null
 export const drop = defineTool({
   name: 'drop',
   description:
-    'Drop local files, text, HTML or a URL onto an element (ref from the last snapshot), like dragging them in from the desktop. Use for drag-and-drop upload zones and editors without a file input; for a real <input type=file> prefer upload. Files are local paths sent as-is, like upload. Tries a native drag first and falls back to a synthetic drop event, reporting which one the page received.',
+    'Drop local files, text, HTML or a URL onto an element (ref from the last snapshot) or a point (x and y) when the target is not in the snapshot, like dragging them in from the desktop. Use for drag-and-drop upload zones and editors without a file input; for a real <input type=file> prefer upload. Files are local paths sent as-is, like upload. Tries a native drag first and falls back to a synthetic drop event, reporting which one the page received.',
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),
-      ref: z.string().max(32).describe('Drop target ref, e.g. "e12".'),
+      ref: z
+        .string()
+        .max(32)
+        .optional()
+        .describe('Drop target ref, e.g. "e12". Omit when giving x and y.'),
+      x: z
+        .number()
+        .optional()
+        .describe(
+          'Viewport x coordinate of the drop point; give with y instead of ref.',
+        ),
+      y: z
+        .number()
+        .optional()
+        .describe(
+          'Viewport y coordinate of the drop point; give with x instead of ref.',
+        ),
       file: z.string().optional().describe('Single local file path to drop.'),
       files: z
         .array(z.string())
@@ -86,6 +105,22 @@ export const drop = defineTool({
     destructiveHint: true,
   },
   handler: async (args, ctx) => {
+    const ref = args.ref
+    const hasPoint = args.x !== undefined || args.y !== undefined
+    if (ref !== undefined && hasPoint) {
+      return errorResult('drop: pass either ref or x and y, not both.')
+    }
+    if (ref === undefined && (args.x === undefined || args.y === undefined)) {
+      return errorResult('drop: provide a target ref, or both x and y.')
+    }
+    const pointTarget =
+      args.x !== undefined && args.y !== undefined
+        ? { x: args.x, y: args.y }
+        : undefined
+    const targetInfo: { ref: string } | { x: number; y: number } =
+      ref !== undefined ? { ref } : (pointTarget as { x: number; y: number })
+    const targetLabel = ref ?? `(${pointTarget?.x}, ${pointTarget?.y})`
+
     const files = requestedUploadFiles(args)
     const items = dataItems(args)
     if (files.length === 0 && items.length === 0) {
@@ -97,16 +132,34 @@ export const drop = defineTool({
     }
     const folders = await foldersIn(files)
 
-    const { session, backendNodeId } = await ctx.session
-      .observe(args.page)
-      .resolveRef(args.ref)
-    await session.DOM.scrollIntoViewIfNeeded({ backendNodeId }).catch(() => {})
-    const point = await getElementCenter(session, backendNodeId)
-    const cover = await findCoveringElement(session, backendNodeId, point)
-    if (cover) {
-      return errorResult(
-        `drop: target ${args.ref} is covered by ${cover} at (${Math.round(point.x)}, ${Math.round(point.y)}); a drop there would hit it instead, so nothing was dropped. Dismiss or scroll the covering element away first.`,
+    let session: ProtocolApi
+    let backendNodeId: number
+    let point: { x: number; y: number }
+    if (ref !== undefined) {
+      const resolved = await ctx.session.observe(args.page).resolveRef(ref)
+      session = resolved.session
+      backendNodeId = resolved.backendNodeId
+      await session.DOM.scrollIntoViewIfNeeded({ backendNodeId }).catch(
+        () => {},
       )
+      point = await getElementCenter(session, backendNodeId)
+      const cover = await findCoveringElement(session, backendNodeId, point)
+      if (cover) {
+        return errorResult(
+          `drop: target ${ref} is covered by ${cover} at (${Math.round(point.x)}, ${Math.round(point.y)}); a drop there would hit it instead, so nothing was dropped. Dismiss or scroll the covering element away first.`,
+        )
+      }
+    } else {
+      const pageSession = await ctx.session.pages.getSession(args.page)
+      session = pageSession.session
+      point = pointTarget as { x: number; y: number }
+      const hit = await nodeAt(session, point)
+      if (hit === undefined) {
+        return errorResult(
+          `drop: nothing on the page at (${point.x}, ${point.y}) to receive the drop. Check the coordinates or pass a ref.`,
+        )
+      }
+      backendNodeId = hit
     }
     const target = await objectIdFor(session, backendNodeId)
 
@@ -121,10 +174,10 @@ export const drop = defineTool({
       )
       if (!native) {
         return textResult(
-          `Dropped ${describeDrop(files, items)} on ${args.ref} via native drag; the page accepted the drop and then reloaded or opened another page, so what it received could not be checked. Do not drop again before a new snapshot shows that it is needed.`,
+          `Dropped ${describeDrop(files, items)} on ${targetLabel} via native drag; the page accepted the drop and then reloaded or opened another page, so what it received could not be checked. Do not drop again before a new snapshot shows that it is needed.`,
           {
             page: args.page,
-            ref: args.ref,
+            ...targetInfo,
             via: 'native',
             files: files.length,
             types: items.map((item) => item.mimeType),
@@ -134,10 +187,10 @@ export const drop = defineTool({
       }
       if (native.refused) {
         return textResult(
-          `The drop target ${args.ref} refused the drop (dragover set dropEffect to "none"), so nothing was dropped.`,
+          `The drop target ${targetLabel} refused the drop (dragover set dropEffect to "none"), so nothing was dropped.`,
           {
             page: args.page,
-            ref: args.ref,
+            ...targetInfo,
             via: 'native',
             files: files.length,
             types: items.map((item) => item.mimeType),
@@ -156,17 +209,25 @@ export const drop = defineTool({
         (items.length === 0 || native.types.length > 0)
       // A file input got the native drop itself; a second drop could upload twice.
       if (delivered || native.input) {
-        return result(args.page, args.ref, 'native', files, items, {
-          ...native,
-          accepted: native.drop,
-        })
+        return result(
+          args.page,
+          targetInfo,
+          targetLabel,
+          'native',
+          files,
+          items,
+          {
+            ...native,
+            accepted: native.drop,
+          },
+        )
       }
       if (folders.length > 0) {
         return textResult(
-          `The target ${args.ref} did not receive the folder(s) from a native drop, and a scripted drop cannot carry folders, so nothing was dropped. Check that the target accepts dropped folders; for a folder file input use upload.`,
+          `The target ${targetLabel} did not receive the folder(s) from a native drop, and a scripted drop cannot carry folders, so nothing was dropped. Check that the target accepts dropped folders; for a folder file input use upload.`,
           {
             page: args.page,
-            ref: args.ref,
+            ...targetInfo,
             via: 'native',
             files: files.length,
             types: items.map((item) => item.mimeType),
@@ -188,7 +249,8 @@ export const drop = defineTool({
       )
       return result(
         args.page,
-        args.ref,
+        targetInfo,
+        targetLabel,
         'synthetic',
         files,
         items,
@@ -221,7 +283,8 @@ function describeDrop(files: string[], items: DragDataItem[]): string {
 
 function result(
   page: number,
-  ref: string,
+  targetInfo: { ref: string } | { x: number; y: number },
+  targetLabel: string,
   via: 'native' | 'synthetic',
   files: string[],
   items: DragDataItem[],
@@ -234,12 +297,12 @@ function result(
   if (via === 'synthetic' && !probe.accepted) {
     return textResult(
       [
-        `Sent a synthetic drop of ${what} to ${ref}, but the page did not react to it, so probably nothing was dropped. Check the page before saying it worked; for a file input use upload.`,
+        `Sent a synthetic drop of ${what} to ${targetLabel}, but the page did not react to it, so probably nothing was dropped. Check the page before saying it worked; for a file input use upload.`,
         ...(note ? [note] : []),
       ].join('\n'),
       {
         page,
-        ref,
+        ...targetInfo,
         via,
         files: files.length,
         types: items.map((item) => item.mimeType),
@@ -250,13 +313,13 @@ function result(
   const received = probe.files > 0 || probe.types.length > 0
   return textResult(
     [
-      `Dropped ${what} on ${ref} via ${via} drag; the page saw ${probe.files} file(s) and types [${probe.types.join(', ')}]${probe.accepted ? ' and handled the drop' : ''}.`,
+      `Dropped ${what} on ${targetLabel} via ${via} drag; the page saw ${probe.files} file(s) and types [${probe.types.join(', ')}]${probe.accepted ? ' and handled the drop' : ''}.`,
       ...(note ? [note] : []),
-      ...(received ? [] : ['The page received nothing; check the target ref.']),
+      ...(received ? [] : ['The page received nothing; check the target.']),
     ].join('\n'),
     {
       page,
-      ref,
+      ...targetInfo,
       via,
       files: files.length,
       types: items.map((item) => item.mimeType),
