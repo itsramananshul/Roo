@@ -76,6 +76,17 @@ describe('Point at it from the panel', () => {
     expect(cancelled).toBe(1)
   })
 
+  it('goes on when Escape closed a menu or ended a composition', async () => {
+    const handled = keydown('Escape')
+    handled.preventDefault()
+    const composing = Object.assign(keydown('Escape'), { isComposing: true })
+    await act(async () => {
+      window.dispatchEvent(handled)
+      window.dispatchEvent(composing)
+    })
+    expect(cancelled).toBe(0)
+  })
+
   it('leaves other keys alone', async () => {
     await act(async () => {
       window.dispatchEvent(keydown('a'))
