@@ -10,6 +10,9 @@
 
 import type { ModelMessage } from 'ai'
 import { isToolResultMediaMessage } from '../../agent/message-normalization'
+import type { DestructiveKind } from './consent-words'
+
+export { type DestructiveKind, userAskedFor } from './consent-words'
 
 export interface BlockedApp {
   bundleId: string
@@ -92,8 +95,6 @@ export function stoppedTypingMessage(
       : `${where.blocked?.name ?? 'an off-limits app'} is in front, and mac_apps does not operate it${where.blocked ? ` (${where.blocked.reason})` : ''}.`
   return `Stopped typing: after a ${key}, ${reason} The first ${typed} of ${text.length} characters, that ${key} included, were already typed; the rest was not. Do not type the first part again.`
 }
-
-export type DestructiveKind = 'empty-trash' | 'uninstall' | 'erase' | 'delete'
 
 const DESTRUCTIVE_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
   ['empty-trash', /\bempty\s+(the\s+)?(trash|bin)\b/i],
@@ -181,7 +182,7 @@ const FOREIGN_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
     'delete',
     words(
       // German: not "Filter löschen" or "Formatierung löschen" (clear).
-      `${NOT}(?<!(?:filter|format|formatierung|suche|eingabe|auswahl|einträge)\\s)löschen`,
+      `${NOT}(?<!(?:filter|format|formatierung|suche|eingabe)\\s)löschen`,
       `${NOT}entfernen`,
       'in\\s+den\\s+papierkorb\\s+(?:legen|verschieben|werfen|bewegen)',
       `${NOT}supprimer`,
@@ -197,6 +198,8 @@ const FOREIGN_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
       `${NOT}remover`,
       'mover\\s+para\\s+(?:[oa]\\s+)?(?:lixo|lixeira)',
       `${NOT}verwijder(?:en)?`,
+      `${NOT}apagar\\s+(?:(?:[ao]s?|est[ea]s?)\\s+)?(?:notas?|mensage(?:m|ns)|imediatamente|definitivamente|permanentemente|ite(?:m|ns)|fotos?|fotografias?|image(?:m|ns)|v[íi]deos?|ficheiros?|arquivos?|documentos?|pastas?|eventos?|conta(?:c?tos?|s)?|conversas?|lembretes?|[áa]lbu(?:m|ns)|e-?mails?|listas?|grava(?:ção|ções)|p[áa]ginas?|tudo)`,
+      '(?:zet|plaats|gooi)\\s+in\\s+(?:de\\s+)?(?:prullenmand|prullenbak)',
       'verplaats\\s+naar\\s+(?:de\\s+)?(?:prullenmand|prullenbak)',
       `${NOT}удалить`,
       'переместить\\s+в\\s+корзину',
@@ -237,44 +240,6 @@ export function destructiveKind(
     if (pattern.test(text)) return kind
   }
   return undefined
-}
-
-/**
- * What the user must have said for each kind. Past forms ("find my recently
- * deleted photo") describe something and ask for nothing, so they don't count.
- */
-const CONSENT_WORDS: Record<DestructiveKind, RegExp> = {
-  'empty-trash':
-    /\bempty(ing)?\b[^.?!\n]*\b(trash|bin)\b|\b(trash|bin)\b[^.?!\n]*\bempty(ing)?\b/i,
-  uninstall: /\b(uninstall(s|ing)?|remov(e|es|ing|al)|delet(e|es|ing|ion))\b/i,
-  erase: /\b(eras(e|es|ing)|wip(e|es|ing))\b/i,
-  delete:
-    /\b(delet(e|es|ing|ion)|remov(e|es|ing|al)|trash(ing)?|bin|get rid of|throw (it |them )?away|eras(e|es|ing))\b/i,
-}
-
-const NEGATION =
-  /\b(not|never|no(?!\s+longer)|none|nothing|neither|nor|without|cannot|avoid(ing)?|refrain|stop|instead of|rather than|(do|does|did|is|are|was|ca|wo|must|should|would|could)n['’]?t)\b/i
-
-/** "without asking me" says how to do it; it does not take the request back. */
-const WITHOUT_ASKING =
-  /\b(without|no need to|do\s+not|don['’]?t)\s+(ask|confirm|prompt)(ing)?\b/gi
-
-/** Sentences; the items of a bullet list stay with the line above them. */
-const SENTENCE_END = /(?<=[.!?])(?<!\b\d+\.)\s+|\n(?!\s*(?:[-*•]|\d+[.)]))/
-
-/**
- * True when the user's own request names this kind of destructive action. A
- * sentence that names it next to a "don't" or "never" makes the whole request
- * unclear, and an unclear request is no consent: the user gets asked.
- */
-export function userAskedFor(kind: DestructiveKind, userText: string): boolean {
-  const naming = userText
-    .replace(WITHOUT_ASKING, '')
-    .split(SENTENCE_END)
-    .filter((sentence) => CONSENT_WORDS[kind].test(sentence))
-  return (
-    naming.length > 0 && !naming.some((sentence) => NEGATION.test(sentence))
-  )
 }
 
 const DESTRUCTIVE_NAMES: Record<DestructiveKind, string> = {
