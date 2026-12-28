@@ -7,9 +7,8 @@ const backgroundSource = readFileSync(
 )
 
 describe('background tab replacement handling', () => {
-  it('prepares the new tab, moves its remembered chat and routing', () => {
+  it('moves the remembered chat and routing to the new tab', () => {
     expect(backgroundSource).toContain('chrome.tabs.onReplaced.addListener')
-    expect(backgroundSource).toContain('preparePanel(addedTabId)')
     expect(backgroundSource).toContain(
       'moveConversationForTab(removedTabId, addedTabId)',
     )
@@ -28,16 +27,28 @@ describe('background tab replacement handling', () => {
 })
 
 describe('background panel registration', () => {
-  it('is for the tab in front only', () => {
-    expect(backgroundSource).toContain('chrome.tabs.query({ active: true })')
-    const listener = (event: string) => {
-      const start = backgroundSource.indexOf(`${event}.addListener`)
-      return backgroundSource.slice(start, start + 200)
-    }
-    expect(listener('chrome.tabs.onCreated')).toContain(
-      'if (!tab.active) return',
+  const listener = (event: string) => {
+    const start = backgroundSource.indexOf(`${event}.addListener`)
+    return backgroundSource.slice(
+      start,
+      backgroundSource.indexOf('\n  })', start),
     )
-    expect(listener('chrome.tabs.onActivated')).toContain('preparePanel(tabId)')
+  }
+
+  it('is left to the tabs whose panel opens', () => {
+    expect(backgroundSource.match(/prepareTabSidePanel\(/g)).toHaveLength(1)
+    expect(listener('chrome.sidePanel.onOpened?')).toContain(
+      'prepareTabSidePanel(info.tabId)',
+    )
+  })
+
+  it('names the tab in front whenever that changes', () => {
+    for (const event of [
+      'chrome.tabs.onActivated',
+      'chrome.tabs.onReplaced',
+      'chrome.windows.onFocusChanged',
+    ])
+      expect(listener(event)).toContain('nameTabInFront()')
   })
 })
 
