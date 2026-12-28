@@ -61,7 +61,12 @@ function textOf(chunks: UIMessageChunk[]): string {
 
 /** Builds a service whose turns are stubbed; only the loop logic is under test. */
 function serviceWithTurns(turns: string[], onTurn?: (index: number) => void) {
-  const service = new ChatService({ sessionStore: new SessionStore() } as never)
+  const service = new ChatService({
+    sessionStore: new SessionStore(),
+    browserMcp: { askAboutDownloadsAgain: () => {} },
+    conversationStore: { getAccessMode: async () => 'full' },
+    runStates: { get: async () => undefined },
+  } as never)
   const seen: string[] = []
   let index = 0
   ;(service as unknown as { runTurn: unknown }).runTurn = async (
@@ -265,6 +270,39 @@ describe('goal run loop', () => {
 
     expect(seen).toHaveLength(1)
     expect(activeGoal(CONVERSATION)?.text).toBe('summarise my unread Gmail')
+  })
+
+  it('continues a blocked goal when the user sends their next message', async () => {
+    setGoal(CONVERSATION, 'export every invoice')
+    finishGoal(CONVERSATION, 'blocked', 'log in please')
+    const { service, seen } = serviceWithTurns(
+      ['progress update', 'exported every invoice'],
+      (index) => {
+        if (index === 1) finishGoal(CONVERSATION, 'complete', 'done')
+      },
+    )
+
+    const response = await (
+      service as unknown as {
+        processMessage: (
+          request: HydratedChatRequest,
+          signal: AbortSignal,
+        ) => Promise<Response>
+      }
+    ).processMessage(
+      {
+        ...request('I am logged in, continue'),
+        persist: false,
+      } as HydratedChatRequest,
+      new AbortController().signal,
+    )
+    await response.text()
+
+    expect(seen).toEqual([
+      'I am logged in, continue',
+      expect.stringContaining('not complete'),
+    ])
+    expect(getGoal(CONVERSATION)?.status).toBe('complete')
   })
 
   it('stops instead of spinning when a turn produces nothing', async () => {
