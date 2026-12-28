@@ -106,23 +106,34 @@ describe('/secrets', () => {
     expect(await settings()).toEqual({ enabled: true, entries: [] })
   })
 
-  it('says what to do when the file with the encryption key is damaged', async () => {
+  it('sets a damaged encryption key aside and lets new entries be saved again', async () => {
     const { routes, dir } = app()
     const path = join(dir, 'vault.key')
     writeFileSync(path, 'too short')
-    const add = () =>
-      routes.request('/totp', json({ site: 'github.com', key: KEY }))
-    const refused = await add()
-    expect(refused.status).toBe(400)
-    const { error } = await refused.json()
-    expect(error).toContain('is damaged')
-    expect(error).toContain(path)
-    expect(error).toContain('move the file away')
-    expect(readFileSync(path, 'utf8')).toBe('too short')
-
-    // What the message advises works without a restart.
-    rmSync(path)
-    expect((await add()).status).toBe(201)
+    const added = await routes.request(
+      '/totp',
+      json({ site: 'github.com', key: KEY }),
+    )
+    expect(added.status).toBe(201)
+    const body = (await added.json()) as {
+      entry: { id: string; site: string }
+      settings: { entries: Array<{ site: string }>; damagedFiles?: string[] }
+    }
+    const kept = body.settings.damagedFiles?.find((file) =>
+      file.startsWith(`${path}.corrupt-`),
+    )
+    expect(kept).toBeDefined()
+    expect(readFileSync(kept ?? '', 'utf8')).toBe('too short')
+    expect(body.settings.entries.map((entry) => entry.site)).toEqual([
+      'github.com',
+    ])
+    expect(existsSync(path)).toBe(true)
+    const listed = (await (await routes.request('/totp')).json()) as {
+      entries: Array<{ site: string }>
+      damagedFiles?: string[]
+    }
+    expect(listed.entries.map((entry) => entry.site)).toEqual(['github.com'])
+    expect(listed.damagedFiles).toContain(kept)
   })
 
   it('reports a missing key, keeps old encrypted files aside and saves new entries again', async () => {
