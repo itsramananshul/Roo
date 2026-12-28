@@ -75,18 +75,38 @@ describe('running code where it is not confined', () => {
     expect((await next.result).isError).toBe(true)
   })
 
-  it('a no stops that call only; the next one asks again, and a yes then holds', async () => {
-    const first = call()
-    await answer(false, 'use the web')
-    const refused = await first.result
-    expect(refused.isError).toBe(true)
-    expect(refused.text).toContain('said no')
-    expect(refused.text).toContain('use the web')
-    expect(first.ran).toEqual([])
-    const second = call()
-    await answer(true)
-    expect((await second.result).text).toBe('ran')
-    expect((await call().result).text).toBe('ran')
+  for (const accessMode of ['auto', 'manual'] as const) {
+    it(`a no holds for the rest of the run in ${accessMode}, and only for that run`, async () => {
+      const first = call({ accessMode })
+      await answer(false, 'use the web')
+      expect(first.ran).toEqual([])
+      for (const { ran, result } of [
+        first,
+        call({ accessMode }),
+        call({ accessMode, tool: 'filesystem_bash', args: {} }),
+      ]) {
+        const refused = await result
+        expect(refused.isError).toBe(true)
+        expect(refused.text).toContain('said no')
+        expect(refused.text).toContain('use the web')
+        expect(ran).toEqual([])
+      }
+      expect(broker.list()).toEqual([])
+      // Full access asks nobody, so an earlier no does not count there.
+      expect((await call({ accessMode: 'full' }).result).text).toBe('ran')
+
+      broker.withdrawConversation('chat')
+      const next = call({ accessMode })
+      await answer(true)
+      expect((await next.result).text).toBe('ran')
+    })
+  }
+
+  it('keeps a no that came while no call was waiting', async () => {
+    await call({ ctx: { callBudgetMs: 20 } }).result
+    const [request] = broker.list()
+    broker.answer(request?.id ?? '', { approved: false })
+    expect((await call().result).text).toContain('said no')
     expect(broker.list()).toEqual([])
   })
 
@@ -133,6 +153,7 @@ describe('running code where it is not confined', () => {
       expect(asked.ran).toEqual([])
       const full = call({ ...changing, accessMode: 'full' })
       expect((await full.result).text).toBe('ran')
+      broker.withdrawConversation('chat')
     }
     mac.close()
   })
@@ -143,9 +164,6 @@ describe('running code where it is not confined', () => {
     approval.allowForFullAccess('chat')
     expect((await waiting.result).text).toBe('ran')
     expect(broker.list()).toEqual([])
-    const next = call()
-    await answer(false)
-    expect((await next.result).text).toContain('said no')
 
     // The user's own yes stays.
     const own = call()

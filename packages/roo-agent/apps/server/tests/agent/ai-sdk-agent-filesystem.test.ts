@@ -98,12 +98,14 @@ describe('buildAgentFilesystemToolSet', () => {
       broker.answer(question?.id ?? '', { approved })
     }
 
-    it('asks in manual mode: a no stops the call, one yes covers the run', async () => {
+    it('asks in manual mode: one no or one yes covers the run', async () => {
       const refused = shell({ accessMode: 'manual' })
       await answer(false)
       expect((await refused).isError).toBe(true)
+      expect((await shell({ accessMode: 'manual' })).isError).toBe(true)
       expect(mark()).toBe(false)
 
+      broker.withdrawConversation('chat')
       const allowed = shell({ accessMode: 'manual' })
       await answer(true)
       expect((await allowed).isError).toBeUndefined()
@@ -142,6 +144,8 @@ describe('buildAgentFilesystemToolSet', () => {
         await answer(false)
         expect((await refused).isError).toBe(true)
         expect(readFileSync(file, 'utf-8')).toBe('old')
+        // The next run may ask again.
+        broker.withdrawConversation('chat')
       }
       const allowed = edit()
       await answer(true)

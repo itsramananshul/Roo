@@ -21,12 +21,11 @@ import { type ComputeContext, type ComputeToolResult, fail } from './result'
  * own question in lib/page-access.) In Auto and Manual mode:
  *
  *   tool call -> CodeApproval.run
- *     a yes earlier in this run -> go on
+ *     a yes or a no earlier in this run -> that answer
  *     nobody there to answer (a scheduled run) -> say no
  *     else -> approval card (the one ask_user and page-access show) -> wait
  *
- * One yes covers all of these until the run ends; a no stops only the calls
- * that waited for it. Full access and confined platforms are never asked, and
+ * One yes or no covers all of these until the run ends. Full access and confined platforms are never asked, and
  * neither are MCP clients without a conversation: they have no access mode.
  */
 
@@ -52,6 +51,8 @@ const NOBODY_THERE =
 /** What one conversation's current run has been asked. */
 interface RunAnswer {
   approved?: boolean
+  /** What to tell the agent after a no. */
+  refusal?: string
   /** The open question, shared by calls made at the same time. */
   openId?: string
 }
@@ -133,6 +134,7 @@ export class CodeApproval {
     const run = this.runs.get(conversationId) ?? {}
     this.runs.set(conversationId, run)
     if (run.approved) return undefined
+    if (run.refusal) return run.refusal
 
     run.openId ??= this.broker.register(
       { conversationId, kind: 'approval', question: QUESTION },
@@ -140,7 +142,8 @@ export class CodeApproval {
       {
         onAnswered: (response) => {
           run.openId = undefined
-          run.approved = refusalFor(response) === undefined
+          run.refusal = refusalFor(response)
+          run.approved = run.refusal === undefined
         },
         onWithdrawn: () => {
           run.openId = undefined
