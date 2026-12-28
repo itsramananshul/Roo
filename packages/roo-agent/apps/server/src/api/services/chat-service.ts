@@ -58,6 +58,7 @@ import {
   resumeGoal,
   setGoal,
 } from '../../agent/goals'
+import { canConnectMcpServer } from '../../agent/mcp-builder'
 import { McpServerRetry } from '../../agent/mcp-server-retry'
 import {
   closeUnfinishedToolParts,
@@ -1282,9 +1283,57 @@ export class ChatService {
     request: HydratedChatRequest,
     session: AgentSession,
   ): void {
+    const note = this.missingCustomAppsNote(
+      request,
+      session.agent.missingMcpServers ?? [],
+    )
+    if (!note) return
+    this.conversationRuns.activeRun(request.conversationId)?.tellUser(note)
+  }
+
+  /**
+   * The same for an agent that connects to the apps itself and does not report
+   * the ones it cannot reach. The turn goes on meanwhile and may be over first.
+   */
+  private async noteUnreachableCustomApps(
+    request: HydratedChatRequest,
+    abortSignal: AbortSignal,
+  ): Promise<void> {
+    const { conversationId } = request
+    // A turn the server started itself has the apps of the one before it.
+    if (this.followUps.has(request)) return
+    const missing: string[] = []
+    await Promise.all(
+      (request.browserContext?.customMcpServers ?? []).map(async ({ url }) => {
+        const connects = await canConnectMcpServer(url).catch(() => false)
+        if (!connects) missing.push(url)
+      }),
+    )
+    if (abortSignal.aborted || this.deletedConversations.has(conversationId)) {
+      return
+    }
+    const note = this.missingCustomAppsNote(request, missing)
+    if (!note) return
+    const tell = () =>
+      this.conversationRuns.activeRun(conversationId)?.tellUser(note) === true
+    if (tell()) return
+    const tellTask = this.scheduledRunNotice(request)
+    if (tellTask) return tellTask(note)
+    const isTold = await this.runWithoutModel(request, true, async () => {
+      tell()
+    })
+    // The user's next message was quicker.
+    if (!isTold) tell()
+  }
+
+  /** What to say about custom apps the user was not told about yet. */
+  private missingCustomAppsNote(
+    request: HydratedChatRequest,
+    missingUrls: readonly string[],
+  ): string | undefined {
     const custom = request.browserContext?.customMcpServers ?? []
-    if (custom.length === 0) return
-    const missing = new Set(session.agent.missingMcpServers ?? [])
+    if (custom.length === 0) return undefined
+    const missing = new Set(missingUrls)
     const noted =
       this.notedMissingCustomApps.get(request.conversationId) ?? new Set()
     for (const url of [...noted]) {
@@ -1296,18 +1345,14 @@ export class ChatService {
     if (fresh.length === 0) {
       if (noted.size === 0)
         this.notedMissingCustomApps.delete(request.conversationId)
-      return
+      return undefined
     }
     for (const server of fresh) noted.add(server.url)
     this.notedMissingCustomApps.set(request.conversationId, noted)
     // Without the address, which can hold a key.
     const names = fresh.map((server) => `“${server.name}”`).join(', ')
     const noun = fresh.length === 1 ? 'Its tools are' : 'Their tools are'
-    this.conversationRuns
-      .activeRun(request.conversationId)
-      ?.tellUser(
-        `Roo could not connect to the custom app ${names}. ${noun} left out of this chat.`,
-      )
+    return `Roo could not connect to the custom app ${names}. ${noun} left out of this chat.`
   }
 
   /** Adds what Roo said after a run to the chat the run was in. */
@@ -4013,6 +4058,12 @@ export class ChatService {
         },
       })
     }
+    void this.noteUnreachableCustomApps(request, abortSignal).catch((error) =>
+      logger.warn('Could not tell the user about a custom app', {
+        conversationId: request.conversationId,
+        ...anyErrorLog(error),
+      }),
+    )
     return stream
   }
 

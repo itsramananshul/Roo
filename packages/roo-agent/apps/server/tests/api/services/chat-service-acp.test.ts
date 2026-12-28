@@ -4,7 +4,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, mock } from 'bun:test'
+import { afterEach, describe, expect, it, mock } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -46,6 +46,8 @@ function deps(
     firstStreamError?: Error
     /** What happens while the agent is at work. */
     atWork?: () => void
+    /** Keeps the agent at work until this settles. */
+    working?: Promise<void>
   } = {},
 ) {
   const calls: AcpAgentStreamInput[] = []
@@ -77,23 +79,39 @@ function deps(
       if (error) throw error
       calls.push(input)
       options.atWork?.()
-      await input.onFinish?.({
-        messages: [
-          ...input.messages,
-          {
-            id: `assistant-${calls.length}`,
-            role: 'assistant',
-            parts: [{ type: 'text', text: 'done' }],
-          },
-        ],
-        isAborted: false,
-      })
-      return chunks([
+      const id = `assistant-${calls.length}`
+      const finish = (isAborted: boolean) =>
+        input.onFinish?.({
+          messages: [
+            ...input.messages,
+            { id, role: 'assistant', parts: [{ type: 'text', text: 'done' }] },
+          ],
+          isAborted,
+        })
+      const reply: UIMessageChunk[] = [
         { type: 'text-start', id: 'text-1' },
         { type: 'text-delta', id: 'text-1', delta: 'done' },
         { type: 'text-end', id: 'text-1' },
         { type: 'finish', finishReason: 'stop' },
-      ])
+      ]
+      const { working } = options
+      if (working) {
+        const { abortSignal } = input
+        const stopped = new Promise<void>((resolve) =>
+          abortSignal?.addEventListener('abort', () => resolve()),
+        )
+        return new ReadableStream<UIMessageChunk>({
+          async start(controller) {
+            await Promise.race([working, stopped])
+            await finish(abortSignal?.aborted === true)
+            if (abortSignal?.aborted) return controller.close()
+            for (const chunk of reply) controller.enqueue(chunk)
+            controller.close()
+          },
+        })
+      }
+      await finish(false)
+      return chunks(reply)
     },
     async warm(input: Record<string, unknown>) {
       warmCalls.push(input)
@@ -549,6 +567,168 @@ describe('what Roo says about a download in a scheduled task', () => {
       conversationRuns.activeRun(conversationId)?.tellUser(NOTICE)
     })
     expect(taskNotices).toEqual([])
+  })
+})
+
+describe('a custom app that a coding agent cannot reach', () => {
+  const NOTE =
+    'Roo could not connect to the custom app “Notes”. Its tools are left out of this chat.'
+
+  /** A server for the app, which answers once `ready` settles. */
+  function app(ready?: Promise<void>, works = false) {
+    let asked = 0
+    const server = Bun.serve({
+      port: 0,
+      hostname: '127.0.0.1',
+      idleTimeout: 0,
+      async fetch(request) {
+        asked += 1
+        await ready
+        if (!works) return new Response('gone', { status: 404 })
+        if (request.method !== 'POST') return new Response('', { status: 405 })
+        const { id, method } = (await request.json()) as {
+          id?: number
+          method: string
+        }
+        if (id === undefined) return new Response(null, { status: 202 })
+        const result =
+          method === 'initialize'
+            ? {
+                protocolVersion: '2025-03-26',
+                capabilities: { tools: {} },
+                serverInfo: { name: 'test', version: '1' },
+              }
+            : { tools: [] }
+        return Response.json({ jsonrpc: '2.0', id, result })
+      },
+    })
+    servers.push(server)
+    return {
+      url: `http://127.0.0.1:${server.port}/mcp?key=fake-key`,
+      asked: () => asked,
+    }
+  }
+  const servers: { stop(force: boolean): unknown }[] = []
+  afterEach(async () => {
+    for (const server of servers.splice(0)) await server.stop(true)
+  })
+
+  function chat(options: Parameters<typeof deps>[0] = {}) {
+    const fixture = deps(options)
+    const conversationId = crypto.randomUUID()
+    const send = async (url: string, extra: object = {}) => {
+      const response = await fixture.service.processMessage(
+        {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId,
+          message: 'look it up',
+          accessMode: 'full',
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          browserContext: { customMcpServers: [{ name: 'Notes', url }] },
+          ...extra,
+        } as never,
+        new AbortController().signal,
+      )
+      return await response.text()
+    }
+    const said = () =>
+      JSON.stringify(
+        fixture.conversationRuns.getSnapshot(conversationId)?.messages,
+      ).split(NOTE).length - 1
+    const saved = () =>
+      JSON.stringify(fixture.conversationStore.save.mock.lastCall)
+    /** Waits until the check has come to its end. */
+    const until = async (isSo: () => boolean) => {
+      for (let i = 0; i < 200 && !isSo(); i++) await Bun.sleep(5)
+      await Bun.sleep(30)
+    }
+    return { ...fixture, conversationId, send, said, saved, until }
+  }
+
+  it('is named once, and the turn does not wait for the check', async () => {
+    const slow = Promise.withResolvers<void>()
+    const { url } = app(slow.promise)
+    const { send, said, saved, until, calls } = chat()
+    expect(await send(url)).toContain('done')
+    expect(said()).toBe(0)
+
+    slow.resolve()
+    await until(() => said() > 0)
+    expect(said()).toBe(1)
+    expect(saved()).toContain(NOTE)
+    // An address can hold a key.
+    expect(saved()).not.toContain('fake-key')
+
+    await send(url)
+    await Bun.sleep(80)
+    expect(said()).toBe(1)
+    // It was no turn of the agent.
+    expect(calls).toHaveLength(2)
+  })
+
+  it('is named in the reply when the turn is still going', async () => {
+    const working = Promise.withResolvers<void>()
+    const { url } = app()
+    const { send, said, saved } = chat({ working: working.promise })
+    const reply = send(url)
+    await Bun.sleep(80)
+    working.resolve()
+    expect(await reply).toContain(NOTE)
+    await Bun.sleep(20)
+    expect(said()).toBe(1)
+    expect(saved()).toContain(NOTE)
+  })
+
+  it('is not named when it connects', async () => {
+    const { url, asked } = app(undefined, true)
+    const { send, said, until } = chat()
+    await send(url)
+    await until(() => asked() > 1)
+    expect(asked()).toBeGreaterThan(1)
+    expect(said()).toBe(0)
+  })
+
+  it('is not named after a Stop, but with the next message', async () => {
+    const slow = Promise.withResolvers<void>()
+    const { url } = app(slow.promise)
+    const never = Promise.withResolvers<void>()
+    const { send, said, until, service, conversationId } = chat({
+      working: never.promise,
+    })
+    const reply = send(url).catch(() => '')
+    await Bun.sleep(20)
+    await service.stop(conversationId)
+    slow.resolve()
+    await reply
+    await Bun.sleep(80)
+    expect(said()).toBe(0)
+    never.resolve()
+    await send(url)
+    await until(() => said() > 0)
+    expect(said()).toBe(1)
+  })
+
+  it('does not bring back a chat deleted meanwhile', async () => {
+    const slow = Promise.withResolvers<void>()
+    const { url } = app(slow.promise)
+    const { send, service, conversationId, conversationRuns } = chat()
+    await send(url)
+    await service.deleteConversation(conversationId)
+    slow.resolve()
+    await Bun.sleep(80)
+    expect(conversationRuns.getSnapshot(conversationId)).toBeUndefined()
+  })
+
+  it('is named in the result of a scheduled task, also after its end', async () => {
+    const slow = Promise.withResolvers<void>()
+    const { url } = app(slow.promise)
+    const { send, until, taskNotices, conversationId } = chat()
+    await send(url, { isScheduledTask: true })
+    slow.resolve()
+    await until(() => taskNotices.length > 0)
+    expect(taskNotices).toEqual([[conversationId, NOTE]])
   })
 })
 
