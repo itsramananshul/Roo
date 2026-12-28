@@ -483,7 +483,11 @@ export async function releaseTabLive(
   stillNeeded?: () => boolean,
 ): Promise<void> {
   try {
-    const { session: page, sessionId } = await session.pages.getSession(pageId)
+    // A tab that sleeps has nothing to undo.
+    const { session: page, sessionId } = await session.pages.getSession(
+      pageId,
+      { wake: false },
+    )
     if (stillNeeded?.()) return
     const key = (session as { protocol?: object }).protocol ?? session
     liveSessions.get(key)?.delete(sessionId)
