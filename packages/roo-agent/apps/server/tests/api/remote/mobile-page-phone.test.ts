@@ -54,6 +54,7 @@ async function openPhone(
     rejectToken: options.rejectToken ?? false,
     modelId: options.modelId ?? 'm-one',
     asks: [] as Array<Record<string, unknown>>,
+    answers: [] as Array<Record<string, unknown>>,
     sent: [] as Array<Record<string, unknown>>,
     calls: [] as string[],
     steer: undefined as Promise<Response> | undefined,
@@ -84,7 +85,10 @@ async function openPhone(
         return Response.json({ token: 'new-token' })
       }
       if (path.endsWith('/steer') && server.steer) return server.steer
-      if (path.includes('/answer')) return Response.json({ ok: true })
+      if (path.includes('/answer')) {
+        server.answers.push(JSON.parse(String(init.body)))
+        return Response.json({ ok: true })
+      }
       return Response.json({})
     }
     if (path === '/agents') {
@@ -477,6 +481,29 @@ describe('unfinished messages on the phone', () => {
 })
 
 describe('questions on the phone', () => {
+  it('sends the note typed on a card along with the clicked choice', async () => {
+    const phone = await openPhone()
+    phone.server.asks = [
+      {
+        id: 'ask-1',
+        kind: 'question',
+        question: 'Which size?',
+        choices: ['S', 'M'],
+        conversationId: CHAT,
+      },
+    ]
+    await phone.tick()
+    const area = phone.document.querySelector(
+      '.ask[data-id="ask-1"] textarea',
+    ) as HTMLTextAreaElement
+    area.value = 'M, but in blue'
+    area.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+    await phone.click('.ask[data-id="ask-1"] button[data-choice="M"]')
+    expect(phone.server.answers).toEqual([
+      { choice: 'M', text: 'M, but in blue' },
+    ])
+  })
+
   it('keeps a half-typed answer and focus when the list refreshes', async () => {
     const phone = await openPhone()
     phone.server.asks = [

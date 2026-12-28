@@ -2435,7 +2435,7 @@ ${REMOTE_STREAM_SCRIPT}
     var note = card.querySelector('textarea');
     var text = note ? note.value.trim() : '';
     var act = button.getAttribute('data-act');
-    if (act === 'choice') return answerAsk(card, { choice: button.getAttribute('data-choice') });
+    if (act === 'choice') return answerAsk(card, { choice: button.getAttribute('data-choice'), ...(text && { text }) });
     if (act === 'send') {
       if (!text) {
         var err = card.querySelector('.alert');
