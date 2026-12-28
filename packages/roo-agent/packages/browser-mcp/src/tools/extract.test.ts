@@ -934,6 +934,76 @@ describe('extractInPage', () => {
     })
   })
 
+  describe('auto mode next to hidden parts', () => {
+    const OFF = 'style="display:none"'
+    const bounds = { maxRows: 100, maxCellChars: 100 }
+    const four = (item: (n: number) => string) =>
+      [1, 2, 3, 4].map(item).join('')
+    /** The rows, and what the returned fields read from the same page. */
+    const read = (html: string) => {
+      const page = `<html><body>${html}</body></html>`
+      const [records] = runExtract({ mode: 'auto', ...bounds }, page).datasets
+      const [again] = runExtract(
+        {
+          mode: 'records',
+          itemSelector: records.source,
+          fields: records.fields ?? {},
+          ...bounds,
+        },
+        page,
+      ).datasets
+      return { rows: records.rows, again: again.rows }
+    }
+
+    it('leaves out a hidden column wherever it stands', () => {
+      const name = (n: number) => `<td>Name${n}</td>`
+      const age = (n: number) => `<td>${n}0</td>`
+      const id = (n: number) => `<td ${OFF}>id${n}</td>`
+      for (const order of [
+        [id, name, age],
+        [name, id, age],
+        [name, age, id],
+        [id, id, name, age],
+      ]) {
+        const body = four(
+          (n) => `<tr>${order.map((cell) => cell(n)).join('')}</tr>`,
+        )
+        const { rows, again } = read(`<table><tbody>${body}</tbody></table>`)
+        expect(rows[1]).toEqual(['Name2', '20'])
+        expect(again).toEqual(rows)
+      }
+    })
+
+    it('leaves out hidden cells of a table inside a card', () => {
+      const { rows, again } = read(
+        four(
+          (n) =>
+            `<div class="card"><table><tr><td ${OFF}>id${n}</td><td>A${n}</td><td>B${n}</td></tr></table></div>`,
+        ),
+      )
+      expect(rows[1]).toEqual(['A2', 'B2'])
+      expect(again).toEqual(rows)
+    })
+
+    it('reads the visible one of two alike parts of a card', () => {
+      const old = `<span ${OFF}>old</span>`
+      const { rows, again } = read(
+        four(
+          (n) =>
+            `<div class="card"><h3>Item ${n}</h3>${n === 1 ? '' : old}<span>$${n}</span><div ${OFF}><b>more</b></div></div>`,
+        ),
+      )
+      expect(rows).toEqual([
+        ['Item 1', '$1'],
+        ['Item 2', '$2'],
+        ['Item 3', '$3'],
+        ['Item 4', '$4'],
+      ])
+      // A hidden value is never read in place of the visible one.
+      expect(again.slice(1)).toEqual(rows.slice(1))
+    })
+  })
+
   describe('auto mode on items whose classes differ', () => {
     const bounds = { maxRows: 100, maxCellChars: 100 }
     const firstColumn = (html: string) => {
