@@ -25,6 +25,7 @@
 
 import type { PageSession } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { readPdfTextLayer } from '@roo/browser-mcp/documents/pdf'
 import { watchTabDownloads } from '@roo/browser-mcp/tools/tab-downloads'
 import { MAX_CONTENT_CHARS } from './text-diff'
@@ -96,6 +97,7 @@ export async function readPageText(
     } finally {
       // The tab exists only for this read; leaving it would litter the
       // user's window with one tab per check.
+      forgetWatchTab(browserSession, pageId)
       await browserSession.pages.close(pageId).catch(() => {})
     }
   }
@@ -115,10 +117,12 @@ async function openTab(browserSession: BrowserSession): Promise<number> {
   try {
     const windowId = await signedInWindowId(browserSession)
     if (windowId !== undefined) {
-      return await browserSession.pages.newPage('about:blank', {
+      const pageId = await browserSession.pages.newPage('about:blank', {
         background: true,
         windowId,
       })
+      claimWatchTab(browserSession, pageId)
+      return pageId
     }
   } catch (error) {
     throw new BrowserUnavailableError(
@@ -129,6 +133,18 @@ async function openTab(browserSession: BrowserSession): Promise<number> {
   throw new BrowserUnavailableError(
     'No normal browser window is open to read the page in',
   )
+}
+
+function claimWatchTab(browserSession: BrowserSession, pageId: number): void {
+  const tabId = browserSession.pages.getInfo(pageId)?.tabId
+  if (typeof tabId === 'number') {
+    tabOwnershipOf(browserSession).claim(tabId, { id: 'watch', label: 'watch' })
+  }
+}
+
+function forgetWatchTab(browserSession: BrowserSession, pageId: number): void {
+  const tabId = browserSession.pages.getInfo(pageId)?.tabId
+  if (typeof tabId === 'number') tabOwnershipOf(browserSession).forget(tabId)
 }
 
 /**

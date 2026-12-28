@@ -64,6 +64,8 @@ export interface BrowsingMemoryCapturerDeps {
   wait?: (ms: number) => Promise<void>
   /** Called after each capture attempt; tests await outcomes through it. */
   onOutcome?: (request: CaptureRequest, outcome: CaptureOutcome) => void
+  /** True when an agent opened the tab: it is not a page the user visited. */
+  isAgentOpened?: (tabId: number) => boolean
 }
 
 export class BrowsingMemoryCapturer {
@@ -89,6 +91,9 @@ export class BrowsingMemoryCapturer {
     const settings = await this.deps.store.getSettings()
     await this.maybePurge()
     if (!settings.enabled) return { status: 'skipped', reason: 'disabled' }
+    if (this.deps.isAgentOpened?.(request.tabId)) {
+      return { status: 'skipped', reason: 'agent-opened' }
+    }
     const eligibility = checkUrlEligibility(request.url, settings)
     if (!eligibility.ok) {
       return { status: 'skipped', reason: eligibility.reason }

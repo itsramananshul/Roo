@@ -166,6 +166,7 @@ export function hostOf(url: string): string | null {
 
 export type CaptureSkipReason =
   | 'disabled'
+  | 'agent-opened'
   | 'not-web-page'
   | 'roo-internal'
   | 'excluded-domain'
