@@ -228,6 +228,8 @@ export class DefaultBrowserService {
   private readonly run: RunCommand
   private readonly launch: (command: string, args: string[]) => void
   private readonly exists: (path: string) => boolean
+  /** Names read from the registry, so status polls do not start reg.exe for them. */
+  private readonly browserNames = new Map<string, string>()
 
   constructor(private readonly options: DefaultBrowserServiceOptions = {}) {
     this.platform = options.platform ?? process.platform
@@ -392,7 +394,8 @@ export class DefaultBrowserService {
   private async windowsBrowserNameFor(
     progId: string,
   ): Promise<string | undefined> {
-    const known = knownWindowsBrowserName(progId)
+    const known =
+      knownWindowsBrowserName(progId) ?? this.browserNames.get(progId)
     if (known) return known
     try {
       const { stdout } = await this.run('reg', [
@@ -401,7 +404,9 @@ export class DefaultBrowserService {
         '/v',
         'ApplicationName',
       ])
-      return parseRegValue(stdout, 'ApplicationName')?.trim() || undefined
+      const name = parseRegValue(stdout, 'ApplicationName')?.trim()
+      if (name) this.browserNames.set(progId, name)
+      return name || undefined
     } catch {
       return undefined
     }
