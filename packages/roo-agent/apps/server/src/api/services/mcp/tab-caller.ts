@@ -69,6 +69,8 @@ export function conversationCaller(input: {
   conversationId: string
   label?: string
   browserContext: BrowserContext | undefined
+  /** When the user sent `browserContext` along. */
+  grantedAt?: number
   fullAccess?: boolean
 }): TabCaller {
   const current = contextTabId(input.session, input.browserContext)
@@ -76,6 +78,7 @@ export function conversationCaller(input: {
     id: conversationOwnerId(input.conversationId),
     label: input.label ?? 'agent run',
     grantedTabIds: grantedTabIds(input.session, input.browserContext),
+    ...(input.grantedAt !== undefined && { grantedAt: input.grantedAt }),
     ...(current !== undefined && { contextTabId: current }),
     ...(input.fullAccess && { fullAccess: true }),
   }
