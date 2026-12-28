@@ -294,6 +294,40 @@ describe('an agent that asks again all the same', () => {
     }
   }
 
+  it("does not ask for the rest of a sign-in after I can't", async () => {
+    const { session, state } = signInPage(false)
+    state.field = 'username'
+    const run = story(session, { declined: true })
+    await run.call(...ask('Please sign in.'))
+    // The agent typed the name itself, or opened the site again.
+    for (const [field, url] of [
+      ['password', 'https://site.example/login/password'],
+      ['code', 'https://site.example/login/code'],
+      ['', 'https://site.example/login'],
+      ['username', 'https://accounts.site.example/start'],
+    ]) {
+      Object.assign(state, { field, url })
+      expect(await run.call(...ask('Please sign in, it is needed.'))).toContain(
+        'was not asked again',
+      )
+    }
+    expect(run.asked()).toBe(1)
+
+    // Another site, or a check on this one, is something else.
+    Object.assign(state, { field: 'password', url: 'https://bank.example/' })
+    await run.call(...ask('Please sign in to the bank.'))
+    expect(run.asked()).toBe(2)
+    Object.assign(state, { field: '', url: 'https://site.example/login' })
+    state.captcha = true
+    await run.call(...ask('Please do the check.'))
+    expect(run.asked()).toBe(3)
+
+    run.endRun()
+    Object.assign(state, { captcha: false, field: 'password' })
+    await run.call(...ask('Please sign in.'))
+    expect(run.asked()).toBe(4)
+  })
+
   it('does not bring back a step the user could not do, whatever it is', async () => {
     const { session, state } = signInPage(false)
     state.title = 'Pay'
