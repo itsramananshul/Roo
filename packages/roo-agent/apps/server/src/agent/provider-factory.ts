@@ -313,9 +313,14 @@ function withTemperature(
     try {
       return await send()
     } catch (error) {
-      if (!refusesTemperature(error)) throw error
+      if (!mayRefuseTemperature(error)) throw error
+      // Servers word this differently, and some repeat the whole request in
+      // any error. Only an answer without it shows it was the temperature.
+      const answer = await Promise.resolve(sendWithout()).catch((again) => {
+        throw isBadRequest(again) ? error : again
+      })
       isRefused = true
-      return sendWithout()
+      return answer
     }
   }
   return wrapLanguageModel({
@@ -335,10 +340,16 @@ function withTemperature(
   })
 }
 
-function refusesTemperature(error: unknown): boolean {
+function isBadRequest(error: unknown): error is APICallError {
   return (
     APICallError.isInstance(error) &&
-    (error.statusCode === 400 || error.statusCode === 422) &&
+    (error.statusCode === 400 || error.statusCode === 422)
+  )
+}
+
+function mayRefuseTemperature(error: unknown): boolean {
+  return (
+    isBadRequest(error) &&
     /temperature/i.test(`${error.message} ${error.responseBody ?? ''}`)
   )
 }
