@@ -424,10 +424,25 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     let section = -1
     let direct: { id: number; rows: TableRow[] } | undefined
     const headRows: Element[] = []
+    /** A table without <thead> may hide its header too: its first row. */
+    const noteHiddenHeader = (tr: Element) => {
+      const cells = Array.from(tr.children).filter(isCell)
+      if (
+        headRows.length === 0 &&
+        groups.every((group) => group.rows.length === 0) &&
+        cells.length > 0 &&
+        cells.every((cell) => cell.tagName === 'TH')
+      ) {
+        headRows.push(tr)
+      }
+    }
     for (const child of Array.from(table.children)) {
       const tag = child.tagName
       if (tag === 'TR') {
-        if (isHidden(child)) continue
+        if (isHidden(child)) {
+          noteHiddenHeader(child)
+          continue
+        }
         if (!direct) {
           direct = { id: ++section, rows: [] }
           groups.push({ kind: 'body', rows: direct.rows })
@@ -439,13 +454,12 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         const rows: TableRow[] = []
         for (const tr of Array.from(child.children)) {
           if (tr.tagName === 'TR' && tag === 'THEAD') headRows.push(tr)
-          if (tr.tagName === 'TR' && !isHidden(tr)) {
-            rows.push({
-              tr,
-              inHead: tag === 'THEAD',
-              section: id,
-            })
+          if (tr.tagName !== 'TR') continue
+          if (isHidden(tr)) {
+            if (tag === 'TBODY' && rows.length === 0) noteHiddenHeader(tr)
+            continue
           }
+          rows.push({ tr, inHead: tag === 'THEAD', section: id })
         }
         groups.push({
           kind: tag === 'THEAD' ? 'head' : tag === 'TFOOT' ? 'foot' : 'body',
@@ -473,11 +487,11 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     let headerCount = trs.filter(({ inHead }) => inHead).length
     if (headerCount === 0) {
       // No <thead>: leading rows made only of <th> are the header.
-      while (
-        headerCount < trs.length - 1 &&
-        cellsOf(trs[headerCount].tr).every((cell) => cell.tagName === 'TH')
-      ) {
-        headerCount += 1
+      // Rows without a visible cell count along with them, never alone.
+      for (let row = 0; row < trs.length - 1; row += 1) {
+        const cells = cellsOf(trs[row].tr)
+        if (cells.some((cell) => cell.tagName !== 'TH')) break
+        if (cells.length > 0) headerCount = row + 1
       }
     }
     const caption = Array.from(table.children).find(

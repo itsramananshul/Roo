@@ -363,6 +363,33 @@ describe('extractInPage', () => {
         `<td>Ada</td><td ${off}>x1</td><td>36</td>`,
       ).header,
     ).toEqual(['Name', 'Age'])
+    // Also beside a visible row without a visible cell, and without <thead>.
+    expect(
+      extracted(
+        `<thead ${off}><tr><th>Name</th><th>Age</th></tr></thead><tbody><tr><td ${off}>x</td></tr></tbody>`,
+        '<td>Ada</td><td>36</td>',
+      ).header,
+    ).toEqual(['Name', 'Age'])
+    expect(
+      extracted(
+        `<tbody><tr ${off}><th>Name</th><th>Age</th></tr></tbody>`,
+        '<td>Ada</td><td>36</td>',
+      ),
+    ).toMatchObject({ header: ['Name', 'Age'], rows: [['Ada', '36']] })
+    // A hidden row further down names nothing.
+    expect(
+      extracted(
+        `<tbody><tr><td>Bo</td><td>7</td></tr><tr ${off}><th>x</th><th>y</th></tr></tbody>`,
+        '<td>Ada</td><td>36</td>',
+      ).header,
+    ).toEqual(['Column 1', 'Column 2'])
+    // An empty row above a visible header changes nothing.
+    expect(
+      extracted(
+        '<tbody><tr></tr><tr><th>Name</th><th>Age</th></tr></tbody>',
+        '<td>Ada</td><td>36</td>',
+      ).rows,
+    ).toEqual([['Ada', '36']])
     // Which column is which cannot be told here.
     expect(
       extracted(

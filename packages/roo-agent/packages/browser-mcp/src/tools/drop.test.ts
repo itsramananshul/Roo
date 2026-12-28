@@ -488,6 +488,24 @@ describe('drop tool', () => {
     expect(calls).toContain('drag drop')
   })
 
+  it('says so when what was at the point is gone', async () => {
+    const { browser, calls } = fakeBrowser({ nativeFiles: true })
+    const { session } = await browser.pages.getSession(1)
+    Object.assign(session.DOM, {
+      describeNode: async () => {
+        throw new Error('Could not find node with given id')
+      },
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, x: 120, y: 80, file },
+      { session: browser },
+    )
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('nothing was dropped')
+    expect(calls).toEqual([])
+  })
+
   it('drops nothing at a point outside the visible page', async () => {
     const { browser, calls } = fakeBrowser({ nativeFiles: true })
     const { session } = await browser.pages.getSession(1)

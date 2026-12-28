@@ -174,7 +174,9 @@ const PART_OF_EDITOR_FN = `function(){
   }
   var things=f.querySelectorAll('img,video,audio,iframe,table,hr,input,textarea,select');
   for(var i=0;i<things.length;i++){
-    if(!this.contains(things[i])&&!things[i].contains(this)) return true;
+    var thing=things[i];
+    if(this.contains(thing)||thing.contains(this)) continue;
+    if(thing.type!=='hidden'&&thing.getClientRects().length) return true;
   }
   return textIn(f)!==textIn(this);
 }`
