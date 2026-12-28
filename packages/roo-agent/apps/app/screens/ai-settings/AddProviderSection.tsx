@@ -117,7 +117,7 @@ export const AddProviderSection: FC<AddProviderSectionProps> = ({
             <h4 className="font-semibold text-muted-foreground text-xs uppercase tracking-wider">
               {group.label}
             </h4>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {group.entries.map((entry) =>
                 entry.featured ? (
                   <CustomAgentTile key={entry.key} onAdd={entry.onAdd} />

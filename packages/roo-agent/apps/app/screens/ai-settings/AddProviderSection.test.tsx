@@ -121,4 +121,13 @@ describe('AddProviderSection', () => {
     expect(html).toContain('data-icon="provider"')
     expect(html).toContain('data-icon="adapter"')
   })
+
+  // Without a base column with a zero minimum the tiles set the width in a
+  // very narrow window and push the page sideways.
+  it('uses a shrinking single column before the wider grids', () => {
+    const html = render()
+    expect(html).toContain('grid-cols-1')
+    expect(html).toContain('sm:grid-cols-2')
+    expect(html).toContain('lg:grid-cols-3')
+  })
 })
