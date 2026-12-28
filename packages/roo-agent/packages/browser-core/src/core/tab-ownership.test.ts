@@ -623,6 +623,20 @@ describe('TabOwnership', () => {
       ).toBe(true)
     })
 
+    it("keeps another chat's approval to close the tab under the new id", () => {
+      const ownership = new TabOwnership()
+      ownership.setLivenessProbe(() => ({
+        startedAt: 50,
+        isBusy: () => false,
+        isAsking: () => false,
+      }))
+      ownership.grantClose([10], alice.id)
+      ownership.grantClose([11], bob.id)
+      ownership.replaceTab(10, 11)
+      expect(ownership.takeCloseGrant(11, bob)).toBe(true)
+      expect(ownership.takeCloseGrant(11, alice)).toBe(false)
+    })
+
     it('does nothing when the old tab id is unknown', () => {
       const ownership = new TabOwnership()
       ownership.claim(11, bob)

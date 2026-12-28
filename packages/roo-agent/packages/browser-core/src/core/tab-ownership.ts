@@ -597,7 +597,8 @@ export class TabOwnership {
    * The browser replaced a tab under a new id (a discarded or prerendered tab
    * reloads as a new Chrome tab id). Its claim, close grant, hand-back and
    * action spans follow it. Unknown old ids change nothing, and an existing
-   * claim on the new id that is at least as strong stays.
+   * claim on the new id that is at least as strong stays, as does another
+   * caller's close grant.
    */
   replaceTab(fromTabId: number, toTabId: number): void {
     if (fromTabId === toTabId) return
@@ -615,7 +616,10 @@ export class TabOwnership {
     }
     if (grant) {
       this.closeGrants.delete(fromTabId)
-      this.closeGrants.set(toTabId, grant)
+      const existing = this.closeGrants.get(toTabId)
+      if (!existing || existing.callerId === grant.callerId) {
+        this.closeGrants.set(toTabId, grant)
+      }
     }
     if (handedBack) {
       this.handedBack.delete(fromTabId)
