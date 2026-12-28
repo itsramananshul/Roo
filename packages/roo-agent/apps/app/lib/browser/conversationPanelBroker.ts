@@ -253,7 +253,13 @@ export class ConversationPanelBroker {
     if (addedTabId === removedTabId) return
     // Putting a background tab to sleep replaces it, and closes the panel of
     // the tab in front a moment before. That was not the user.
-    this.lastTabRemoval = { at: Date.now() }
+    const removal: { at: number; windowId?: number } = { at: Date.now() }
+    this.lastTabRemoval = removal
+    // A panel closed in another window meanwhile was the user. The window is
+    // known before a close is judged.
+    void this.safeGetTab(addedTabId).then((tab) => {
+      removal.windowId = tab?.windowId
+    })
     const work = this.enqueue(async () => {
       await this.ensureLoaded()
       await this.currentSelections()

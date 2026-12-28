@@ -1116,6 +1116,23 @@ describe('ConversationPanelBroker panel following', () => {
       expect(f.local.closed).toEqual({ '11:chat': true })
     })
 
+    it('leaves a panel closed that the user closes in another window', async () => {
+      const f = await start('chat')
+      f.tabs.push({
+        ...tab(30, { url: 'http://site/e', active: true }),
+        windowId: 2,
+      })
+      f.openPanelState(30, true)
+      f.selections['30'] = 'other'
+      await f.broker.notePanelOpened(30)
+      f.tabs[2] = { ...tab(20, { url: 'http://site/d' }), discarded: true }
+      const replaced = f.broker.replaceTab(20, 12)
+      f.openPanelState(30, false)
+      await Promise.all([replaced, f.broker.notePanelClosing(30, 2)])
+      expect(f.opened).toEqual([])
+      expect(f.local.closed).toEqual({ '30:other': true })
+    })
+
     it('opens nothing in another window', async () => {
       const f = await start('chat')
       f.openPanelState(11, false)
