@@ -242,7 +242,7 @@ export const LOCATOR_FN = `function(maxText){
   var sel=css(),row,path=rootPath(),shadow=false;
   for(var i=0;i<path.length;i++)if(path[i].kind==='shadow')shadow=true;
   try{var seen=new Map(),block=rowOf(el,seen);
-    if(block&&rowPinned(sel,block,doc)!=='id')row=rowSays(block,seen)||undefined}catch(e){}
+    if(block&&rowPinned(sel,block,el)!=='id')row=rowSays(block,seen)||undefined}catch(e){}
   return {css:sel,xpath:shadow?'':xpath(),row:row,text:text,tag:el.localName,sensitive:sensitive,rootPath:path,
     bbox:{x:Math.round(r.left),y:Math.round(r.top),width:Math.round(r.width),height:Math.round(r.height)}};
 }`
