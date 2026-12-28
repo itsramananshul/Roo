@@ -60,8 +60,11 @@ export interface AskUserRouteDeps {
   scheduledRunOf?: (conversationId: string) => string | undefined
 }
 
-function sseFrame(requests: AskUserRequest[]): string {
-  return `data: ${JSON.stringify({ requests })}\n\n`
+function sseFrame(
+  requests: AskUserRequest[],
+  decorate: (request: AskUserRequest) => AskUserRequest = (request) => request,
+): string {
+  return `data: ${JSON.stringify({ requests: requests.map(decorate) })}\n\n`
 }
 
 export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
@@ -71,6 +74,8 @@ export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
       request.conversationId && deps.scheduledRunOf?.(request.conversationId)
     return scheduledRunId ? { ...request, scheduledRunId } : request
   }
+  const frame = (requests: AskUserRequest[]) =>
+    sseFrame(requests, withScheduledRun)
 
   return new Hono<Env>()
     .get('/pending', zValidator('query', PendingQuerySchema), (c) => {
@@ -93,9 +98,9 @@ export function createAskUserRoutes(deps: AskUserRouteDeps = {}) {
               cleanup()
             }
           }
-          send(sseFrame(broker.list()))
+          send(frame(broker.list()))
           const unsubscribe = broker.subscribe((requests) =>
-            send(sseFrame(requests)),
+            send(frame(requests)),
           )
           const heartbeat = setInterval(() => send(': ping\n\n'), HEARTBEAT_MS)
           cleanup = () => {

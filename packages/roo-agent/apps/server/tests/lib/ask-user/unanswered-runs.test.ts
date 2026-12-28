@@ -116,5 +116,21 @@ describe('a run that waits for an answer', () => {
     })
     const { requests } = await (await routes.request('/pending')).json()
     expect(requests).toEqual([{ ...request, scheduledRunId: 'run-1' }, other])
+
+    const response = await routes.request('/events')
+    const reader = response.body?.getReader()
+    if (!reader) throw new Error('no event stream')
+    const decoder = new TextDecoder()
+    const next = async () => {
+      const { value } = await reader.read()
+      return JSON.parse(decoder.decode(value).replace(/^data: /, '')) as {
+        requests: unknown[]
+      }
+    }
+    expect((await next()).requests).toEqual([
+      { ...request, scheduledRunId: 'run-1' },
+      other,
+    ])
+    await reader.cancel()
   })
 })
