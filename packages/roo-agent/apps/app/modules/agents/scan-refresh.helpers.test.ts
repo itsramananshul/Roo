@@ -58,6 +58,29 @@ describe('formatScanRefreshSummary', () => {
     })
   })
 
+  it('reports an installed CLI that was found but cannot be used', () => {
+    const summary = formatScanRefreshSummary({
+      scan: ok({
+        found: [
+          {
+            kind: 'opencode',
+            name: 'OpenCode',
+            alreadyConfigured: false,
+            unavailableReason: '`opencode --help` lists no ACP mode',
+          },
+        ],
+        added: [],
+        failed: [],
+      }),
+      agents: ok({ agents: [] }),
+      providers: ok({ providers: [] }),
+    })
+    expect(summary.description).toBe(
+      'No new agents found. No model lists refreshed. Could not use OpenCode (`opencode --help` lists no ACP mode).',
+    )
+    expect(summary.tone).toBe('warning')
+  })
+
   it('reports a kept model that left its list, and step failures', () => {
     const summary = formatScanRefreshSummary({
       scan: { ok: false, error: 'Request failed with status 500\nstack' },
