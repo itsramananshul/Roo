@@ -192,7 +192,7 @@ describe('stageAttachment long screenshots', () => {
     )
     const { sizes } = await withImages(images, async () => {
       const first = await stageAttachments([png('long.png'), ...notes], [])
-      expect(first.errors).toEqual([])
+      expect(first.errors.map((error) => error.code)).toEqual(['hard_to_read'])
       expect(first.staged.map((item) => item.name)).toEqual([
         'long (1/2).png',
         'long (2/2).png',
@@ -202,11 +202,61 @@ describe('stageAttachment long screenshots', () => {
         [png('long.png')],
         first.staged.slice(0, 9),
       )
-      expect(last.errors).toEqual([])
+      expect(last.errors).toEqual([
+        {
+          code: 'hard_to_read',
+          message:
+            'The text in "long.png" may be too small to read, because the picture is very long. Attach it alone, or in shorter parts.',
+        },
+      ])
       expect(last.staged.map((item) => item.name)).toEqual(['long.png'])
     })
     for (const size of sizes)
       expect(Math.max(...size)).toBeLessThanOrEqual(2048)
+  })
+
+  it('says so when a long screenshot takes all places or stays too small', async () => {
+    const images: Record<string, [number, number]> = {
+      'page.png': [1200, 12_000],
+      'full.png': [1200, 19_000],
+      'endless.png': [1200, 60_000],
+      'small-file.png': [1200, 12_000],
+      'photo.png': [4000, 3000],
+    }
+    await withImages(images, async () => {
+      const said = async (name: string, taken = 0, bytes?: number) => {
+        const existing = Array.from({ length: taken }, (_, index) => ({
+          id: `${index}`,
+          kind: 'file' as const,
+          mediaType: 'text/plain',
+          name: `${index}.txt`,
+          size: 1,
+          payload: {
+            kind: 'file' as const,
+            mediaType: 'text/plain',
+            name: `${index}.txt`,
+            dataUrl: 'data:,',
+          },
+        }))
+        const { staged, errors } = await stageAttachments(
+          [png(name, bytes)],
+          existing,
+        )
+        return [staged.length, ...errors.map((error) => error.message)]
+      }
+      expect(await said('page.png')).toEqual([7])
+      expect(await said('photo.png', 9)).toEqual([1])
+      expect(await said('full.png')).toEqual([
+        10,
+        '"full.png" was split into 10 parts so that it can be read. No more files fit in this message.',
+      ])
+      expect(await said('endless.png')).toEqual([
+        10,
+        'The text in "endless.png" may be too small to read, because the picture is very long. Attach it in shorter parts.',
+        '"endless.png" was split into 10 parts so that it can be read. No more files fit in this message.',
+      ])
+      expect(await said('small-file.png', 9, 90_000)).toHaveLength(2)
+    })
   })
 })
 
