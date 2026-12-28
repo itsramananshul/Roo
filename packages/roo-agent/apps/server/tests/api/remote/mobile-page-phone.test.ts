@@ -325,6 +325,29 @@ describe('notes Roo writes itself', () => {
   })
 })
 
+describe('unfinished messages on the phone', () => {
+  it('keeps each chat’s draft apart instead of carrying it to another chat', async () => {
+    const phone = await openPhone()
+    phone.input.value = 'secret draft for this chat'
+    phone.input.dispatchEvent(
+      new phone.window.Event('input', { bubbles: true }),
+    )
+
+    await phone.click('#newBtn')
+    expect(phone.input.value).toBe('')
+    phone.input.value = 'draft for the new chat'
+    phone.input.dispatchEvent(
+      new phone.window.Event('input', { bubbles: true }),
+    )
+
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.input.value).toBe('secret draft for this chat')
+
+    await phone.click('#newBtn')
+    expect(phone.input.value).toBe('')
+  })
+})
+
 describe('questions on the phone', () => {
   it('keeps a half-typed answer and focus when the list refreshes', async () => {
     const phone = await openPhone()
