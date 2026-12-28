@@ -437,7 +437,10 @@ describe.skipIf(!isolated)('model-path steering', () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
 
     const note = f.agent.messages.find((m) => m.id === queued.id)
-    expect(note?.metadata).toEqual({ undeliveredSteer: true })
+    expect(note?.metadata).toEqual({
+      undeliveredSteer: true,
+      undeliveredReason: 'stopped',
+    })
     expect(textOf(note)).toBe('and export it')
     expect(
       f.runs
@@ -451,7 +454,10 @@ describe.skipIf(!isolated)('model-path steering', () => {
     // History keeps the user's own words, still marked.
     const kept = f.agent.messages.find((m) => m.id === queued.id)
     expect(textOf(kept)).toBe('and export it')
-    expect(kept?.metadata).toEqual({ undeliveredSteer: true })
+    expect(kept?.metadata).toEqual({
+      undeliveredSteer: true,
+      undeliveredReason: 'stopped',
+    })
   })
 })
 
