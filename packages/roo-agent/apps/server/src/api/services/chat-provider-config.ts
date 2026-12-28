@@ -7,6 +7,7 @@
 import type { AcpAgentType } from '@roo/shared/schemas/agent'
 import type { LLMConfig } from '@roo/shared/schemas/llm'
 import type { ProviderRow } from '../../lib/db/schema'
+import { chosenSettings } from '../../lib/providers/chosen-settings'
 import type {
   AcpChatRequest,
   HydratedRooChatRequest,
@@ -36,6 +37,7 @@ export type HydrationResult =
 export function providerRowToLlmConfig(
   row: ProviderRow,
 ): Partial<LLMConfig> & { model?: string } {
+  const { reasoningEffort } = chosenSettings(row)
   return {
     provider: row.type as LLMConfig['provider'],
     providerId: row.id,
@@ -54,7 +56,7 @@ export function providerRowToLlmConfig(
     // A setting the row was never given is null there; the request schema
     // takes it as absent, never null, or a run recorded with it cannot be
     // read back after a restart.
-    reasoningEffort: (row.reasoningEffort ??
+    reasoningEffort: (reasoningEffort ??
       undefined) as LLMConfig['reasoningEffort'],
     reasoningSummary: (row.reasoningSummary ??
       undefined) as LLMConfig['reasoningSummary'],

@@ -28,6 +28,7 @@ export const AgentLLMConfigSchema = LLMConfigSchema.extend({
   // from the client, so the test route fills blank credential fields from the
   // saved row (matching type) rather than failing on an empty key.
   providerId: z.string().optional(),
+  supportsReasoning: z.boolean().optional(),
 })
 
 const PreviousConversationSchema = z

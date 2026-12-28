@@ -39,6 +39,19 @@ export function getModelsDevProvider(
   return modelsDevData[providerId]
 }
 
+/**
+ * Whether the catalog says a model reasons. Unknown/custom models stay unknown:
+ * the server still attempts reasoning for them, but never forces it on a model
+ * that may refuse it.
+ */
+export function catalogSupportsReasoning(
+  providerId: string,
+  modelId: string,
+): boolean | undefined {
+  return getModelsDevModels(providerId).find((m) => m.id === modelId)
+    ?.supportsReasoning
+}
+
 export function getModelsDevModels(providerId: string): ModelsDevModel[] {
   return modelsDevData[providerId]?.models ?? []
 }

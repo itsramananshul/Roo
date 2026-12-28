@@ -271,6 +271,51 @@ describe('testProviderConnection', () => {
     },
   )
 
+  it('sends the settings a chat would send', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as Record<string, unknown>
+        bodies.push(body)
+        if (body.reasoning_effort) {
+          return Response.json(
+            { error: { message: "Unknown parameter: 'reasoning_effort'" } },
+            { status: 400 },
+          )
+        }
+        return new Response(
+          'data: {"id":"x","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n',
+          { headers: { 'content-type': 'text/event-stream' } },
+        )
+      },
+    })
+    const test = (config: object) =>
+      testProviderConnection({
+        ...BASE_CONFIG,
+        baseUrl: `http://127.0.0.1:${server.port}/v1`,
+        ...config,
+      })
+    try {
+      // A chat answers here as well: it repeats without what is refused.
+      expect((await test({ reasoningEffort: 'high' })).success).toBe(true)
+      expect(bodies.map((body) => body.reasoning_effort)).toEqual([
+        'high',
+        undefined,
+      ])
+
+      bodies.length = 0
+      expect((await test({})).success).toBe(true)
+      await test({ reasoningEffort: 'high', supportsReasoning: false })
+      expect(bodies.map((body) => body.reasoning_effort)).toEqual([
+        undefined,
+        undefined,
+      ])
+    } finally {
+      await server.stop(true)
+    }
+  })
+
   it('returns success: true when a slow model was still thinking at the timeout', async () => {
     const result = await testProviderConnection(
       { ...BASE_CONFIG },

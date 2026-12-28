@@ -7,12 +7,14 @@
 import { TIMEOUTS } from '@roo/shared/constants/timeouts'
 import type { LLMConfig } from '@roo/shared/schemas/llm'
 import { streamText } from 'ai'
+import { createLanguageModel } from '../../../agent/provider-factory'
+import { buildAgentReasoningConfig } from '../../../agent/reasoning-config'
 import { resolveLLMConfig } from './config'
-import { createLLMProvider } from './provider'
 
 export interface ProviderTestConfig extends LLMConfig {
   model: string
   upstreamProvider?: string
+  supportsReasoning?: boolean
 }
 
 export interface ProviderTestResult {
@@ -25,11 +27,7 @@ export interface ProviderTestResult {
 
 const TEST_PROMPT = "Respond with exactly: 'ok'"
 
-/**
- * Upper limit for a test nobody is waiting for any more. A connection that
- * stays completely silent ends sooner: Bun's fetch closes it after about six
- * minutes, so a model that takes longer than that to load is still cut off.
- */
+/** Upper limit for a test nobody is waiting for any more. */
 const ABANDONED_TEST_MS = 10 * 60_000
 
 export async function testProviderConnection(
@@ -45,13 +43,20 @@ export async function testProviderConnection(
 
   const run = async (): Promise<ProviderTestResult> => {
     try {
-      const resolvedConfig = await resolveLLMConfig(config, rooId)
-      const model = createLLMProvider(resolvedConfig)
+      // The model and the settings a chat would use, so that a test does not
+      // pass where the first message fails, or the other way round.
+      const resolvedConfig = {
+        ...(await resolveLLMConfig(config, rooId)),
+        supportsReasoning: config.supportsReasoning,
+        conversationId: crypto.randomUUID(),
+      }
+      const { model } = await createLanguageModel(resolvedConfig)
 
       // AI SDK reports provider failures through onError while textStream ends cleanly.
       let capturedError: unknown = null
       const stream = runStreamText({
         model,
+        ...buildAgentReasoningConfig(resolvedConfig),
         messages: [{ role: 'user', content: TEST_PROMPT }],
         abortSignal: request.signal,
         // An error is an answer. Retrying would hide it, for up to a minute when

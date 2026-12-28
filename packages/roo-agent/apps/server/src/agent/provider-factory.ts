@@ -4,7 +4,10 @@ import { createAzure } from '@ai-sdk/azure'
 import { createGoogleGenerativeAI } from '@ai-sdk/google'
 import { createOpenAI } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
-import type { LanguageModelV4 } from '@ai-sdk/provider'
+import type {
+  LanguageModelV4,
+  LanguageModelV4CallOptions,
+} from '@ai-sdk/provider'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
@@ -287,55 +290,99 @@ export async function createLanguageModel(
     ...normalizeProviderAddress(config),
     headers: resolveProviderHeaders(config.headers, config.conversationId),
   })(config.model) as LanguageModel
+  const { temperature, reasoningEffort } = config
   return {
     model:
-      config.temperature === undefined
+      temperature === undefined && !reasoningEffort
         ? rawModel
-        : withTemperature(rawModel as LanguageModelV4, config.temperature),
+        : withOptionalSettings(rawModel as LanguageModelV4, temperature),
   }
 }
 
+type CallOptions = LanguageModelV4CallOptions
+
+interface OptionalSetting {
+  isSent: (params: CallOptions) => boolean
+  /** How a refusal names it. */
+  name: RegExp
+  leaveOut: (params: CallOptions) => CallOptions
+}
+
+const OPTIONAL_SETTINGS: OptionalSetting[] = [
+  {
+    isSent: (params) => params.temperature !== undefined,
+    name: /temperature/i,
+    leaveOut: (params) => ({ ...params, temperature: undefined }),
+  },
+  {
+    isSent: (params) =>
+      Object.values(params.providerOptions ?? {}).some(
+        (options) => options.reasoningEffort !== undefined,
+      ),
+    name: /reasoning[._ ]?effort/i,
+    leaveOut: (params) => ({
+      ...params,
+      providerOptions: Object.fromEntries(
+        Object.entries(params.providerOptions ?? {}).map(
+          ([provider, { reasoningEffort: _, ...options }]) => [
+            provider,
+            options,
+          ],
+        ),
+      ),
+    }),
+  },
+]
+
 /**
  * Sends the provider's saved temperature with every call through this model.
- * Some models take none and refuse the whole request. Which ones is not known
- * here, so such a request is repeated without it, and so are all later ones.
+ * Some models take no temperature or no reasoning effort and refuse the whole
+ * request. Which ones is not known here, so such a request is repeated without
+ * the setting the refusal names, and so are all later ones.
  */
-function withTemperature(
+function withOptionalSettings(
   model: LanguageModelV4,
-  temperature: number,
+  temperature: number | undefined,
 ): LanguageModel {
-  let isRefused = false
-  const orWithout = async <T>(
-    send: () => PromiseLike<T>,
-    sendWithout: () => PromiseLike<T>,
+  const refused = new Set<OptionalSetting>()
+  const send = async <T>(
+    params: CallOptions,
+    call: (params: CallOptions) => PromiseLike<T>,
   ): Promise<T> => {
-    if (isRefused) return sendWithout()
-    try {
-      return await send()
-    } catch (error) {
-      if (!mayRefuseTemperature(error)) throw error
-      // Servers word this differently, and some repeat the whole request in
-      // any error. Only an answer without it shows it was the temperature.
-      const answer = await Promise.resolve(sendWithout()).catch((again) => {
-        throw isBadRequest(again) ? error : again
-      })
-      isRefused = true
-      return answer
+    const leftOut = new Set(refused)
+    let refusal: unknown
+    while (true) {
+      try {
+        const answer = await call(
+          [...leftOut].reduce((rest, each) => each.leaveOut(rest), params),
+        )
+        for (const setting of leftOut) refused.add(setting)
+        return answer
+      } catch (error) {
+        if (!isBadRequest(error)) throw error
+        // Servers word this differently, and some repeat the whole request in
+        // any error. Only an answer without it shows it was the setting.
+        refusal ??= error
+        const named = OPTIONAL_SETTINGS.filter(
+          (setting) =>
+            !leftOut.has(setting) &&
+            setting.isSent(params) &&
+            setting.name.test(`${error.message} ${error.responseBody ?? ''}`),
+        )
+        if (named.length === 0) throw refusal
+        for (const setting of named) leftOut.add(setting)
+      }
     }
   }
   return wrapLanguageModel({
     model,
     middleware: {
       specificationVersion: 'v4',
-      transformParams: async ({ params }) => ({ ...params, temperature }),
-      wrapGenerate: ({ doGenerate, params }) =>
-        orWithout(doGenerate, () =>
-          model.doGenerate({ ...params, temperature: undefined }),
-        ),
-      wrapStream: ({ doStream, params }) =>
-        orWithout(doStream, () =>
-          model.doStream({ ...params, temperature: undefined }),
-        ),
+      transformParams: async ({ params }) =>
+        temperature === undefined ? params : { ...params, temperature },
+      wrapGenerate: ({ params }) =>
+        send(params, (rest) => model.doGenerate(rest)),
+      wrapStream: ({ params }) => send(params, (rest) => model.doStream(rest)),
     },
   })
 }
@@ -344,12 +391,5 @@ function isBadRequest(error: unknown): error is APICallError {
   return (
     APICallError.isInstance(error) &&
     (error.statusCode === 400 || error.statusCode === 422)
-  )
-}
-
-function mayRefuseTemperature(error: unknown): boolean {
-  return (
-    isBadRequest(error) &&
-    /temperature/i.test(`${error.message} ${error.responseBody ?? ''}`)
   )
 }

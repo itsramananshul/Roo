@@ -157,6 +157,8 @@ export function normalizeProviderFormValues(
   const { headers, ...rest } = values
   return {
     ...rest,
+    // Empty means the provider's own default.
+    reasoningEffort: rest.reasoningEffort || undefined,
     ...(headers && {
       headers: Object.fromEntries(
         headers.map(({ name, value }) => [name, value]),

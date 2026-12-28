@@ -49,6 +49,18 @@ describe('testProvider — request body', () => {
     expect(lastCall?.body.headers).toEqual(headers)
   })
 
+  it('sends the reasoning settings, so the test asks what a chat asks', async () => {
+    await testProvider(
+      baseProvider({ reasoningEffort: 'low', reasoningSummary: 'auto' }),
+      'http://127.0.0.1:9000',
+    )
+    expect(lastCall?.body).toMatchObject({
+      reasoningEffort: 'low',
+      reasoningSummary: 'auto',
+      supportsReasoning: true,
+    })
+  })
+
   it('forwards model-backed fields for non-ACP providers', async () => {
     await testProvider(baseProvider(), 'http://127.0.0.1:9000')
     expect(lastCall?.url).toBe('http://127.0.0.1:9000/test-provider')

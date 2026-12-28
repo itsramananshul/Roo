@@ -120,7 +120,15 @@ function headerEntries(headers: LlmProviderConfig['headers']) {
   return Object.entries(headers ?? {}).map(([name, value]) => ({ name, value }))
 }
 
+/** Stands for "nothing chosen" in the list, which cannot hold an empty value. */
+const PROVIDER_DEFAULT = 'default'
+
+/**
+ * Empty where nothing is sent until the user chooses: what an
+ * OpenAI-compatible server accepts is not known.
+ */
 function defaultReasoningEffort(type?: ProviderType) {
+  if (type === 'openai-compatible') return ''
   return type === 'chatgpt-pro' ? 'medium' : 'high'
 }
 
@@ -142,6 +150,16 @@ function pickDefaultEffort(options: string[]): string {
   if (options.includes('medium')) return 'medium'
   if (options.includes('high')) return 'high'
   return options[Math.floor(options.length / 2)] ?? 'medium'
+}
+
+/** The effort the list shows as selected. */
+function shownEffort(
+  effort: string | undefined,
+  options: string[],
+  isOptional: boolean,
+): string {
+  if (effort && options.includes(effort)) return effort
+  return isOptional ? PROVIDER_DEFAULT : pickDefaultEffort(options)
 }
 
 function formatContextWindow(tokens: number): string {
@@ -284,6 +302,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   const watchedType = form.watch('type')
   const watchedModelId = form.watch('modelId')
 
+  const watchedReasoningEffort = form.watch('reasoningEffort')
   const watchedHeaders = form.watch('headers')
   const watchedApiKey = form.watch('apiKey')
   const watchedBaseUrl = form.watch('baseUrl')
@@ -305,7 +324,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   const savedSecretAccessKey =
     Boolean(initialValues?.hasSecretAccessKey) && typeUnchanged
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional - clear result when any credential changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: intentional - clear result when anything the test sends changes
   useEffect(() => {
     setTestResult(null)
   }, [
@@ -319,6 +338,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     watchedRegion,
     watchedSessionToken,
     watchedHeaders,
+    watchedReasoningEffort,
   ])
 
   const modelInfoList = getModelsForProvider(watchedType as ProviderType)
@@ -330,6 +350,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     selectedModel,
     watchedType as ProviderType,
   )
+  const effortIsOptional = watchedType === 'openai-compatible'
   const temperatureDisabled = selectedModel?.supportsTemperature === false
   const temperatureRange = getTemperatureRange(watchedType as ProviderType)
 
@@ -557,6 +578,8 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
           secretAccessKey: values.secretAccessKey,
           region: values.region,
           sessionToken: values.sessionToken,
+          reasoningEffort: values.reasoningEffort,
+          reasoningSummary: values.reasoningSummary,
         },
         agentServerUrl,
       )
@@ -608,12 +631,14 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
             <FormItem>
               <FormLabel>Reasoning Effort</FormLabel>
               <Select
-                onValueChange={field.onChange}
-                value={
-                  reasoningEffortOptions.includes(field.value ?? '')
-                    ? field.value
-                    : pickDefaultEffort(reasoningEffortOptions)
+                onValueChange={(value) =>
+                  field.onChange(value === PROVIDER_DEFAULT ? '' : value)
                 }
+                value={shownEffort(
+                  field.value,
+                  reasoningEffortOptions,
+                  effortIsOptional,
+                )}
               >
                 <FormControl>
                   <SelectTrigger className="w-full">
@@ -621,6 +646,11 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                   </SelectTrigger>
                 </FormControl>
                 <SelectContent>
+                  {effortIsOptional && (
+                    <SelectItem value={PROVIDER_DEFAULT}>
+                      Provider default
+                    </SelectItem>
+                  )}
                   {reasoningEffortOptions.map((value) => (
                     <SelectItem key={value} value={value}>
                       {value.charAt(0).toUpperCase() + value.slice(1)}
