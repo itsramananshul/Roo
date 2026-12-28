@@ -221,7 +221,9 @@ async function evictOverflow(
           monitor.epoch !== epoch ||
           (!monitor.pinned && !monitor.hasActiveWork()),
       ) ??
-      entries.find(([, monitor]) => !monitor.pinned) ??
+      // Everything is in use. A capture lost here can be started again, a
+      // recording trace cannot be repeated.
+      entries.find(([, monitor]) => !monitor.hasActiveWork()) ??
       entries[0]
     if (!victim) return false
     await dropPageMonitor(browser, victim[1]).catch(() => {})
