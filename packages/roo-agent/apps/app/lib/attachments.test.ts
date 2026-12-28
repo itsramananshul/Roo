@@ -89,85 +89,124 @@ describe('stageAttachment', () => {
 })
 
 describe('stageAttachment long screenshots', () => {
-  it('splits a tall screenshot into readable tiles instead of a thin strip', async () => {
-    const originalCreateImageBitmap = Reflect.get(
-      globalThis,
-      'createImageBitmap',
-    )
-    const originalOffscreenCanvas = Reflect.get(globalThis, 'OffscreenCanvas')
-    const originalHTMLCanvasElement = Reflect.get(
-      globalThis,
-      'HTMLCanvasElement',
-    )
-    const sizes: Array<{ width: number; height: number }> = []
-
+  /** Runs `work` with images of the given measures, by file name. */
+  async function withImages(
+    images: Record<string, [width: number, height: number]>,
+    work: () => Promise<void>,
+  ) {
+    const names = ['createImageBitmap', 'OffscreenCanvas', 'HTMLCanvasElement']
+    const originals = names.map((name) => Reflect.get(globalThis, name))
+    const sizes: Array<[number, number]> = []
+    const drawn: Array<{ from: number; to: number }> = []
     class FakeOffscreenCanvas {
-      width: number
-      height: number
-
       constructor(width: number, height: number) {
-        this.width = width
-        this.height = height
-        sizes.push({ width, height })
+        sizes.push([width, height])
       }
-
       getContext() {
         return {
           fillStyle: '',
           fillRect() {},
-          drawImage() {},
+          drawImage(...args: number[]) {
+            if (args.length === 9)
+              drawn.push({ from: args[2], to: args[2] + args[4] })
+          },
         }
       }
-
-      async convertToBlob(options: { type?: string }) {
-        return new Blob([new Uint8Array([9, 8, 7])], {
-          type: options.type ?? 'image/jpeg',
-        })
+      async convertToBlob() {
+        return new Blob([new Uint8Array([9, 8, 7])], { type: 'image/jpeg' })
       }
     }
-
     try {
-      Reflect.set(globalThis, 'createImageBitmap', async () => ({
-        width: 1200,
-        height: 12000,
-        close() {},
-      }))
+      Reflect.set(globalThis, 'createImageBitmap', async (file: File) => {
+        const size = images[file.name]
+        if (!size) throw new Error('not an image')
+        return { width: size[0], height: size[1], close() {} }
+      })
       Reflect.set(globalThis, 'OffscreenCanvas', FakeOffscreenCanvas)
       Reflect.set(globalThis, 'HTMLCanvasElement', class HTMLCanvasElement {})
-
-      const file = new File([new Uint8Array(2_700_000)], 'long-page.png', {
-        type: 'image/png',
-      })
-      const result = await stageAttachment(file)
-      expect(result.ok).toBe(true)
-      if (!result.ok) throw new Error(result.error.message)
-      expect(result.attachments).toHaveLength(6)
-      expect(sizes).toEqual([
-        { width: 1200, height: 2048 },
-        { width: 1200, height: 2048 },
-        { width: 1200, height: 2048 },
-        { width: 1200, height: 2048 },
-        { width: 1200, height: 2048 },
-        { width: 1200, height: 1760 },
-      ])
-      expect(result.attachments.map((item) => item.name)).toEqual([
-        'long-page (1/6).png',
-        'long-page (2/6).png',
-        'long-page (3/6).png',
-        'long-page (4/6).png',
-        'long-page (5/6).png',
-        'long-page (6/6).png',
-      ])
-      for (const attachment of result.attachments) {
-        expect(attachment.kind).toBe('image')
-        expect(attachment.mediaType).toBe('image/jpeg')
-        expect(attachment.dataUrl).toStartWith('data:image/jpeg;base64,')
-      }
+      await work()
     } finally {
-      restoreGlobal('createImageBitmap', originalCreateImageBitmap)
-      restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
-      restoreGlobal('HTMLCanvasElement', originalHTMLCanvasElement)
+      names.forEach((name, index) => {
+        restoreGlobal(name, originals[index])
+      })
     }
+    return { sizes, drawn }
+  }
+  const png = (name: string, bytes = 2_700_000) =>
+    new File([new Uint8Array(bytes)], name, { type: 'image/png' })
+
+  it('splits a tall screenshot into readable tiles instead of a thin strip', async () => {
+    const { sizes, drawn } = await withImages(
+      { 'long-page.png': [1200, 12000] },
+      async () => {
+        const result = await stageAttachment(png('long-page.png'))
+        if (!result.ok) throw new Error(result.error.message)
+        expect(result.attachments.map((item) => item.name)).toEqual(
+          [1, 2, 3, 4, 5, 6, 7].map((n) => `long-page (${n}/7).png`),
+        )
+        for (const attachment of result.attachments) {
+          expect(attachment.kind).toBe('image')
+          expect(attachment.mediaType).toBe('image/jpeg')
+          expect(attachment.dataUrl).toStartWith('data:image/jpeg;base64,')
+        }
+      },
+    )
+    expect(
+      sizes.every(([width, height]) => width === 1200 && height <= 2000),
+    ).toBe(true)
+    // Nothing is left out, and a line of text on an edge is whole in one tile.
+    expect(drawn[0].from).toBe(0)
+    expect(drawn.at(-1)?.to).toBe(12000)
+    for (const [index, { from }] of drawn.entries()) {
+      if (index > 0) expect(drawn[index - 1].to - from).toBe(80)
+    }
+  })
+
+  it('splits a long page of text though its file is small', async () => {
+    await withImages(
+      {
+        'text.png': [1200, 12000],
+        'icon.png': [64, 64],
+        'chart.png': [3000, 500],
+      },
+      async () => {
+        const text = await stageAttachment(png('text.png', 90_000))
+        expect(text.ok && text.attachments.length).toBe(7)
+        for (const name of ['icon.png', 'chart.png', 'broken.png']) {
+          const other = await stageAttachment(png(name, 90_000))
+          expect([name, other.ok && other.attachments.length]).toEqual([
+            name,
+            1,
+          ])
+          expect(other.ok && other.attachments[0]?.mediaType).toBe('image/png')
+        }
+      },
+    )
+  })
+
+  it('attaches a long screenshot in the places that are left', async () => {
+    const images = { 'long.png': [1200, 12000] as [number, number] }
+    const notes = Array.from(
+      { length: 8 },
+      (_, index) => new File(['x'], `${index}.txt`, { type: 'text/plain' }),
+    )
+    const { sizes } = await withImages(images, async () => {
+      const first = await stageAttachments([png('long.png'), ...notes], [])
+      expect(first.errors).toEqual([])
+      expect(first.staged.map((item) => item.name)).toEqual([
+        'long (1/2).png',
+        'long (2/2).png',
+        ...notes.map((file) => file.name),
+      ])
+      const last = await stageAttachments(
+        [png('long.png')],
+        first.staged.slice(0, 9),
+      )
+      expect(last.errors).toEqual([])
+      expect(last.staged.map((item) => item.name)).toEqual(['long.png'])
+    })
+    for (const size of sizes)
+      expect(Math.max(...size)).toBeLessThanOrEqual(2048)
   })
 })
 
