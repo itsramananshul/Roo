@@ -86,7 +86,9 @@ async function measure(session: ProtocolApi) {
 }
 
 /** The answer, or undefined when it fails or takes longer than the probe. */
-async function answerInTime<T>(answer: Promise<T>): Promise<T | undefined> {
+export async function answerInTime<T>(
+  answer: Promise<T>,
+): Promise<T | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([
