@@ -184,12 +184,17 @@ describe('persistDefaultProviderId', () => {
 describe('planProviderSave', () => {
   // These are OAuth providers, where the credential is one grant per account,
   // so a second copy is always a duplicate of the first rather than a choice.
-  it('replaces an existing OAuth provider by type while preserving its id', () => {
+  it('replaces an existing OAuth provider by type while preserving its id and settings', () => {
     const existing = providerConfig({
       id: 'chatgpt-pro-existing',
       type: 'chatgpt-pro',
       name: 'Old ChatGPT',
       modelId: 'gpt-5.1-codex',
+      supportsImages: false,
+      contextWindow: 55555,
+      temperature: 0.7,
+      reasoningEffort: 'high',
+      reasoningSummary: 'concise',
       createdAt: 1111,
       updatedAt: 1111,
     })
@@ -210,9 +215,13 @@ describe('planProviderSave', () => {
     expect(saved).toMatchObject({
       id: 'chatgpt-pro-existing',
       type: 'chatgpt-pro',
-      name: 'ChatGPT',
-      modelId: 'gpt-5.5',
-      contextWindow: 1050000,
+      name: 'Old ChatGPT',
+      modelId: 'gpt-5.1-codex',
+      supportsImages: false,
+      contextWindow: 55555,
+      temperature: 0.7,
+      reasoningEffort: 'high',
+      reasoningSummary: 'concise',
       createdAt: 1111,
       updatedAt: 2222,
     })
@@ -245,7 +254,7 @@ describe('planProviderSave', () => {
 
     expect(saved).toMatchObject({
       id: 'chatgpt-pro-first',
-      name: 'Fresh ChatGPT',
+      name: 'First ChatGPT',
     })
     expect(removedIds).toEqual(['chatgpt-pro-second'])
   })
