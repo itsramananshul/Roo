@@ -375,6 +375,12 @@ async function readOnce(
     const isSignInUrl = (address) => /^https?:\\/\\/[^/?#]+\\/(login|signin|sign-in|log-in)(\\/|\\?|#|$)/i.test(address)
       || /^https?:\\/\\/[^/?#]+\\/(authwall|i\\/flow\\/login|accounts\\/login|uas\\/login|checkpoint\\/lg)(\\/|\\?|#|$)/i.test(address)
       || /^https?:\\/\\/(accounts\\.google\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|appleid\\.apple\\.com)(\\/|$)/i.test(address);
+    const pathOf = (address) => address.replace(/[?#].*$/, '');
+    // A sign-in word as the last step of the path, or the one before it: an
+    // article about logins has it inside its title. Other pages can end in the
+    // word too, so it counts only if the site sent the watch there.
+    const endsInSignIn = (address) => /\\/(log[-_]?[io]n|sign[-_]?[io]n|anmelden|anmeldung|einloggen|connexion|se-connecter|iniciar-sesion|accedi|entrar|inloggen)(\\.[a-z]{2,5})?(\\/[a-z_]+)?\\/?$/i.test(pathOf(address));
+    const samePage = (a, b) => pathOf(a).replace(/\\/$/, '') === pathOf(b).replace(/\\/$/, '');
     const passwords = all('input[type="password"]').filter(visibleControl).filter((el) => !setsNewPassword(el));
     const formText = (el) => {
       try { return el.closest('form')?.innerText ?? ''; } catch { return ''; }
@@ -382,8 +388,10 @@ async function readOnce(
     // Many pages have a sign-in link, or a sign-in box next to their content.
     // Only being sent to a sign-in address, or a page that is little more than
     // the form, means signed out. Watching a sign-in page itself is fine.
-    const watchedSignIn = isSignInUrl(${JSON.stringify(watchedUrl)});
-    const sentToSignIn = !watchedSignIn && isSignInUrl(url)
+    const watched = ${JSON.stringify(watchedUrl)};
+    const watchedSignIn = isSignInUrl(watched);
+    const sentToSignIn = !watchedSignIn
+      && (isSignInUrl(url) || (!samePage(watched, url) && !endsInSignIn(watched) && endsInSignIn(url)))
       && (passwords.length > 0 || wholeText.length <= ${MAX_SIGN_IN_PAGE_CHARS});
     const onlyForm = watchedSignIn ? [] : passwords.filter((el) =>
       wholeText.length - formText(el).length <= ${MAX_TEXT_AROUND_SIGN_IN_FORM});

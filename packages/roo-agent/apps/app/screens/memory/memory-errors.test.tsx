@@ -9,6 +9,7 @@ const mutation = (message?: string) => ({
 })
 
 let damagedFiles: string[] | undefined
+let keyProblem: { reason: 'missing'; message: string } | undefined
 mock.module('@/modules/memory/memory.hooks', () => ({
   useMemory: () => ({
     settings: { notesEnabled: true, historyEnabled: true },
@@ -24,7 +25,7 @@ mock.module('@/modules/memory/memory.hooks', () => ({
 }))
 mock.module('@/modules/secrets/secrets.hooks', () => ({
   useTotpSettings: () => ({
-    data: { enabled: true, entries: [], damagedFiles },
+    data: { enabled: true, entries: [], damagedFiles, keyProblem },
   }),
   useSavedSessions: () => ({ data: [] }),
   useSecretsMutations: () => ({
@@ -62,4 +63,17 @@ it('says where a damaged file with two-factor keys is kept', () => {
   expect(page).toContain('The file with your two-factor keys was damaged')
   expect(page).toContain('C:\\Roo\\vault\\totp.json.corrupt-1')
   expect(page).toContain('add your keys again')
+})
+
+it('names a missing encryption key without calling the files damaged', () => {
+  const message = 'The key (C:\\Roo\\vault\\vault.key) is missing.'
+  keyProblem = { reason: 'missing', message }
+  const page = renderToStaticMarkup(createElement(MemoryPage))
+  keyProblem = undefined
+  expect(page).toContain(message)
+  expect(page).not.toContain('damaged')
+  expect(page).not.toContain('delete it')
+  // They are saved, only not usable now.
+  expect(page).not.toContain('0 site keys saved')
+  expect(page).not.toContain('None saved.')
 })

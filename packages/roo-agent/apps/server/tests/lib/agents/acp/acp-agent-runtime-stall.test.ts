@@ -31,6 +31,8 @@ interface ProbeResult {
   requests: string[]
   /** Instructions given with each session new/load. */
   systemPrompts: string[]
+  /** For each session new/load, whether the agent may keep a transcript. */
+  transcripts: boolean[]
   promptTexts: string[]
   /** Agent processes started, and how many were still alive at the end. */
   launches: number
@@ -294,6 +296,44 @@ describe('AcpAgentRuntime with a chat that must not be saved', () => {
     ).toEqual(['session/new', 'session/new'])
     expect(result.savedFiles).toBe(0)
   }, 60_000)
+
+  // Named so that Roo does not start the user's own to read its version.
+  const claude = { PROBE_AGENT: 'claude', CLAUDE_CODE_EXECUTABLE: '/none' }
+
+  it.each([
+    ['was closed to make room', 'incognito'],
+    ['ended by itself', 'incognito-killed'],
+  ])(
+    'has Claude Code keep no transcript, and gives it the chat again after its process %s',
+    async (_name, plan) => {
+      const result = await probe('reply', plan, claude)
+      expect(result.error).toBeUndefined()
+      expect(result.turns.map((turn) => turn.chunks.at(-1))).toEqual([
+        'finish',
+        'finish',
+      ])
+      expect(result.transcripts.length).toBeGreaterThan(1)
+      expect(result.transcripts).not.toContain(true)
+      expect(result.promptTexts).toHaveLength(2)
+      expect(result.promptTexts[1]).toContain('one')
+      expect(result.promptTexts[1]).toContain('two')
+      expect(result.savedFiles).toBe(0)
+    },
+    60_000,
+  )
+
+  it.each([
+    ['an ordinary chat', 'one'],
+    ['a scheduled run', 'discard'],
+  ])(
+    'lets Claude Code keep the transcript of %s',
+    async (_name, plan) => {
+      const result = await probe('reply', plan, claude)
+      expect(result.error).toBeUndefined()
+      expect(result.transcripts).toEqual([true])
+    },
+    60_000,
+  )
 
   it('keeps the session file of an ordinary chat', async () => {
     expect((await probe('reply', 'one')).savedFiles).toBe(1)

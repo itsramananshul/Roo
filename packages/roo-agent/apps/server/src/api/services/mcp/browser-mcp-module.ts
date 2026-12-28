@@ -19,6 +19,7 @@ import type {
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
+import { hasHiddenWindow } from '@roo/browser-mcp/tools/private-tabs'
 import { endPageWork } from '@roo/browser-mcp/tools/run-end'
 import {
   adoptSitePermissions,
@@ -131,6 +132,11 @@ export interface BrowserToolLease {
    * the run of the user's next message. Optional like `updateTurn`.
    */
   beginTurn?(signal: AbortSignal): void
+  /**
+   * Whether a private window is open that the conversation must not see.
+   * Optional like `updateTurn`.
+   */
+  hidesPrivateWindow?(): Promise<boolean>
   revoke(): void
 }
 
@@ -294,6 +300,16 @@ export class BrowserMcpModule {
       beginTurn: (signal) => {
         record.turnSignal = signal
       },
+      hidesPrivateWindow: () =>
+        hasHiddenWindow({
+          session: this.deps.browserSession,
+          defaultWindowId: record.browserContext?.windowId,
+          caller: conversationCaller({
+            session: this.deps.browserSession,
+            conversationId: record.conversationId,
+            browserContext: record.browserContext,
+          }),
+        }),
       // Revocation prevents new transports from recovering this capability.
       // Existing request-scoped servers keep their captured scope; the active
       // conversation guard remains their execution authority.

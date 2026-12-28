@@ -47,6 +47,7 @@ export const pdf = defineTool({
       toolName: 'pdf',
       extension: 'pdf',
       content: bytes,
+      forUser: true,
     })
     return textResult(
       `Saved page ${args.page} as PDF (${bytes.length} bytes) to: ${path}`,

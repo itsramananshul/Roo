@@ -75,6 +75,8 @@ export interface AiSdkAgentConfig {
   rooId?: string
   aiSdkDevtoolsEnabled?: boolean
   outputFileAccess?: BrowserOutputFileAccess
+  /** Whether a private window is open that this chat must not see. */
+  hidesPrivateWindow?: () => Promise<boolean>
   /** The page the replaced agent last used; unset when it used none. */
   lastUsedPageId?: number
   /** URLs of custom MCP servers known not to connect; not tried again here. */
@@ -399,6 +401,8 @@ export class AiSdkAgent {
         ...buildMacAppsToolSet({
           ...config.resolvedConfig,
           userRequest: config.userRequest,
+          hidesPrivateWindow: config.hidesPrivateWindow,
+          outputFileAccess,
         }),
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),
