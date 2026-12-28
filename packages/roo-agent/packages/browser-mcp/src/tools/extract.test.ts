@@ -1198,6 +1198,117 @@ describe('extract tool', () => {
     expect(sheet?.getCell('E2').numFmt).toBe('0.00')
   })
 
+  describe('numbers in the columns of a workbook', () => {
+    const AMOUNTS_NOTE = 'left as text in the workbook'
+
+    /** Saves one column of a page's table: its cells and what the tool says. */
+    async function saveColumn(cells: string[], heading = '<th>Price</th>') {
+      const rows = [heading, ...cells.map((cell) => `<td>${cell}</td>`)]
+      const result = await executeTool(
+        extract,
+        { page: 1, mode: 'tables', format: 'xlsx', filename: 'column' },
+        {
+          session: fixtureSession(
+            `<html><body><table>${rows.map((row) => `<tr>${row}</tr>`).join('')}</table></body></html>`,
+          ),
+        },
+      )
+      const path = (result.structuredContent as { paths: string[] }).paths[0]
+      const workbook = new ExcelJS.Workbook()
+      await workbook.xlsx.load(asExcelBuffer(readFileSync(path)))
+      const sheet = workbook.worksheets[0]
+      const saved = (sheet?.getColumn(1).values ?? []).slice(2)
+      return {
+        saved,
+        formats: saved.map((_, row) => sheet?.getCell(row + 2, 1).numFmt),
+        text: result.content
+          .map((item) => ('text' in item ? item.text : ''))
+          .join('\n'),
+      }
+    }
+
+    it('reads grouped amounts when a cell proves the decimal sign', async () => {
+      const cases: Array<[string[], number[]]> = [
+        [
+          ['999', '1,250', '450.50', '12,000'],
+          [999, 1250, 450.5, 12000],
+        ],
+        [
+          ['1.250', '12.500', '999', '1.234,56'],
+          [1250, 12500, 999, 1234.56],
+        ],
+        [
+          ['1,250,000', '999'],
+          [1250000, 999],
+        ],
+        [
+          ['0.250', '1.125'],
+          [0.25, 1.125],
+        ],
+        [
+          ['7,5', '-3'],
+          [7.5, -3],
+        ],
+      ]
+      for (const [cells, numbers] of cases) {
+        const { saved, text } = await saveColumn(cells)
+        expect(saved).toEqual(numbers)
+        expect(text).not.toContain(AMOUNTS_NOTE)
+      }
+      const { formats } = await saveColumn(['1,250', '450.50'])
+      expect(formats).toEqual(['#,##0', '0.00'])
+    })
+
+    it('leaves the whole column as text when it is not clear, and says so', async () => {
+      const unclear = [
+        ['999', '1,250', '450', '12,000'],
+        ['1.250', '12.500', '999'],
+        ['1250', '1.234,56', '1,234.56'],
+        ['100', '$200', '300'],
+        ['100', '-', '300'],
+        ['100', 'n/a', '300'],
+        ['100', '\u22124'],
+        ['5', '2026-03-01', '7'],
+        ['1 250', '300'],
+        ['45%', '4.5 %'],
+      ]
+      for (const cells of unclear) {
+        const { saved, text } = await saveColumn(cells)
+        expect(saved).toEqual(cells)
+        expect(text).toContain(`Column "Price" was ${AMOUNTS_NOTE}`)
+      }
+    })
+
+    it('keeps codes and words as text without a word about amounts', async () => {
+      const others = [
+        ['01067', '90210'],
+        ['5135550123', '-'],
+        ['+49 301 234 567', '+49 301 234 568'],
+        ['030 123 456', '030 123 457'],
+        ['192.168.100.101', '192.168.100.102'],
+        ['1.2.3', '1.10.0'],
+        ['2019', 'unknown', '2021'],
+        ['01.03.2026', '12.03.2026'],
+        ['Red', '5', 'Blue'],
+      ]
+      for (const cells of others) {
+        const { saved, text } = await saveColumn(cells)
+        expect(saved).toEqual(cells)
+        expect(text).not.toContain(AMOUNTS_NOTE)
+      }
+    })
+
+    it('does not count a heading row as a cell', async () => {
+      const repeated = await saveColumn(['100', 'Price', '200'])
+      expect(repeated.saved).toEqual([100, 'Price', 200])
+      const ordinary = await saveColumn(['100', '200'], '<td>Price</td>')
+      expect(ordinary.saved).toEqual(['Price', 100, 200])
+      // The first row under a real header is a value like the others.
+      const first = await saveColumn(['n/a', '100', '200'])
+      expect(first.saved).toEqual(['n/a', '100', '200'])
+    })
+  })
+
   it('says which columns the returned fields do not cover', async () => {
     const rows = IRREGULAR_ROWS.map((row) => `<tr>${row}</tr>`).join('')
     const result = await executeTool(

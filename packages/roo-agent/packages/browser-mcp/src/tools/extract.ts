@@ -25,7 +25,14 @@ import {
   writeTempToolOutputFile,
 } from './output-file'
 import { getPageMonitor } from './page-monitor'
-import { buildXlsx, encodeCsv, previewTable, toCsv } from './tabular'
+import {
+  amountColumnsLeftAsText,
+  buildXlsx,
+  encodeCsv,
+  leftAsTextNote,
+  previewTable,
+  toCsv,
+} from './tabular'
 import { wrapUntrusted } from './trust-boundary'
 
 /**
@@ -221,6 +228,7 @@ export const extract = defineTool({
         )
       }
     }
+    if (args.format === 'xlsx') pageText.push(...textColumnNotes(result))
     const lines = [
       wrapUntrusted(pageText.join('\n\n'), origin),
       `Saved ${args.format.toUpperCase()} to: ${paths.join(', ')}`,
@@ -492,6 +500,15 @@ export async function grewAfterScroll(
     const lastActivity = Math.max(scrolledAt, requests?.lastActivityAt() ?? 0)
     if (now() - lastActivity >= SCROLL_QUIET_MS) return false
   }
+}
+
+/** One sentence per table with amounts that the workbook holds as text. */
+function textColumnNotes({ datasets }: ExtractPageResult): string[] {
+  return datasets.flatMap(({ name, header, rows }) => {
+    const columns = amountColumnsLeftAsText(header, rows)
+    if (columns.length === 0) return []
+    return `${datasets.length > 1 ? `${name}: ` : ''}${leftAsTextNote(columns)}`
+  })
 }
 
 /** Shapes datasets for JSON: records become objects, tables keep header + rows. */

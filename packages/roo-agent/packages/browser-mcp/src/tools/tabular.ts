@@ -20,7 +20,7 @@ export interface TabularSheet {
   widths?: number[]
   /** Keeps the header row visible while scrolling. Defaults to true when there is a header. */
   freezeHeader?: boolean
-  /** Turns plain number strings from a page into Excel numbers. */
+  /** Turns the columns of a page that hold only numbers into Excel numbers. */
   parseNumbers?: boolean
 }
 
@@ -452,14 +452,36 @@ const DATE_FUNCTIONS = new Set([
   'workday.intl',
 ])
 
-/** A plain number written on a page, but not a code, phone number or amount. */
-function plainExcelNumber(value: string): number | undefined {
-  if (!/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return undefined
-  const number = Number(value)
-  if (!Number.isFinite(number) || Object.is(number, -0)) return undefined
-  if (Number.isInteger(number) && !Number.isSafeInteger(number))
-    return undefined
-  return number
+interface PageNumber {
+  value: number
+  numFmt?: string
+}
+
+/** The sign a page writes before the decimals; the other one groups thousands. */
+type DecimalSign = '.' | ','
+
+const WRITTEN_NUMBER: Record<DecimalSign, RegExp> = {
+  '.': /^-?(?:0|[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)(?:\.\d+)?$/,
+  ',': /^-?(?:0|[1-9]\d*|[1-9]\d{0,2}(?:\.\d{3})+)(?:,\d+)?$/,
+}
+
+/** The number a page wrote with this decimal sign, or undefined if it is none. */
+function readNumber(
+  text: string,
+  decimalSign: DecimalSign,
+): PageNumber | undefined {
+  if (!WRITTEN_NUMBER[decimalSign].test(text)) return undefined
+  const [whole = '', decimals = ''] = text.split(decimalSign)
+  const digits = whole.replace(/[.,]/g, '')
+  const plain = decimals ? `${digits}.${decimals}` : digits
+  const value = Number(plain)
+  if (!Number.isFinite(value) || Object.is(value, -0)) return undefined
+  if (Number.isInteger(value) && !Number.isSafeInteger(value)) return undefined
+  const isGrouped = digits !== whole
+  // "24.50" keeps its last zero on screen, "1,250,000" its groups.
+  if (!isGrouped && String(value) === plain) return { value }
+  const places = decimals ? `.${'0'.repeat(decimals.length)}` : ''
+  return { value, numFmt: `${isGrouped ? '#,##0' : '0'}${places}` }
 }
 
 /** Excel's day count for a strict YYYY-MM-DD calendar date. */
@@ -547,49 +569,177 @@ function dateFormulaFormat(formula: string): string | undefined {
 const EXCEL_DIGITS = 15
 /** Whole numbers from here on are mostly phone numbers and IDs. */
 const LONG_NUMBER_DIGITS = 10
+const IP_ADDRESS = /^(?:(?:0|[1-9]\d?|1\d\d|2[0-4]\d|25[0-5])(?:\.(?!$)|$)){4}$/
 
 /**
- * Whether a column holds codes: a leading zero or more digits than Excel
- * keeps, or long whole numbers with no amount among them. All of its cells
- * stay text then, so that it sorts and compares as one column.
+ * Whether the cells of a column are codes: a leading zero, an IP address or
+ * more digits than Excel keeps, or long whole numbers with no amount among
+ * them.
  */
-function isCodeColumn(rows: CellValue[][], column: number): boolean {
+function isCodeColumn(cells: string[]): boolean {
   let long = false
   let amount = false
-  for (const row of rows) {
-    const value = row[column]
-    if (typeof value !== 'string') continue
-    if (/^0\d+$/.test(value)) return true
-    if (plainExcelNumber(value) === undefined) continue
-    const digits = value.replace(/\D/g, '').length
+  for (const cell of cells) {
+    if (/^0\d+$/.test(cell) || IP_ADDRESS.test(cell)) return true
+    if (!readNumber(cell, '.') && !readNumber(cell, ',')) {
+      if (/^\d+$/.test(cell)) return true
+      continue
+    }
+    const digits = cell.replace(/\D/g, '').length
     if (digits > EXCEL_DIGITS) return true
-    if (/[.-]/.test(value)) amount = true
+    if (/[.,-]/.test(cell)) amount = true
     else if (digits >= LONG_NUMBER_DIGITS) long = true
   }
   return long && !amount
 }
 
+/** An amount as people write it: "$1,234.50", "1 250 kr", "(300)", "4,5 %". */
+const AMOUNT = new RegExp(
+  [
+    String.raw`^[-+\u2212(]?\s?`,
+    String.raw`(?:(?:[A-Z]{0,3}\p{Sc}|CURRENCY)\s?)?[-\u2212]?`,
+    String.raw`(?!0\d)(?:\d{1,3}(?:([.,'\u2019\s])\d{3})(?:\1\d{3})*|\d{1,2}(?:,\d{2})+,\d{3}|\d+)`,
+    String.raw`(?:[.,]\d+)?`,
+    String.raw`(?:\s?(?:\p{Sc}|%|CURRENCY))?\)?$`,
+  ]
+    .join('')
+    .replaceAll(
+      'CURRENCY',
+      '(?:USD|EUR|GBP|CHF|JPY|CNY|INR|CAD|AUD|SEK|NOK|DKK|PLN|CZK|BRL|Rs\\.?|kr\\.?|z\u0142)',
+    ),
+  'u',
+)
+const YEAR = /^(?:19|20)\d\d$/
+
+/** Whether a reader would add this column up, though not all of it is clear. */
+function looksLikeAmounts(cells: string[]): boolean {
+  // "-" and the like stand for an empty cell.
+  const filled = cells.filter((cell) => /[\p{L}\p{N}]/u.test(cell))
+  const amounts = filled.filter(
+    (cell) =>
+      AMOUNT.test(cell) &&
+      // "+49 301 234 567" is a phone number.
+      !(
+        /^\+?[\d\s]+$/.test(cell) &&
+        cell.replace(/\D/g, '').length >= LONG_NUMBER_DIGITS
+      ),
+  )
+  return (
+    amounts.length * 2 >= filled.length &&
+    amounts.some((cell) => !YEAR.test(cell))
+  )
+}
+
+/** Names `extract` gives the columns of a table without a header. */
+const MADE_UP_NAME = /^(?:Column \d+|td(?:_\d+)?)$/
+
+/** The rows of a page's table that only name its columns. */
+function headingRows(
+  header: string[] | undefined,
+  rows: CellValue[][],
+): Set<CellValue[]> {
+  const names = header ?? []
+  const hasNoHeader = names.every((name) => MADE_UP_NAME.test(name))
+  return new Set(
+    rows.filter((row, index) => {
+      const filled = row.flatMap((cell, column) =>
+        typeof cell === 'string' && cell ? [{ cell, column }] : [],
+      )
+      if (filled.length === 0) return false
+      // Long tables repeat their header. Others write it as an ordinary row;
+      // without a digit in it, no value is lost by taking it for one.
+      return (
+        filled.every(({ cell, column }) =>
+          names[column]?.split(' / ').includes(cell),
+        ) ||
+        (index === 0 &&
+          hasNoHeader &&
+          filled.every(({ cell }) => !/\p{N}/u.test(cell)))
+      )
+    }),
+  )
+}
+
+type PageColumn =
+  | { kind: 'numbers'; decimalSign: DecimalSign }
+  | { kind: 'dates' }
+  | { kind: 'text'; looksLikeAmounts: boolean }
+
+/**
+ * How to save a column of a page's table. A sum over a column that is partly
+ * text is wrong without a word, so it is numbers only when every cell is one
+ * and all of them read the same way: "1,250" is 1250 or 1.25, and only another
+ * cell ("1,250,000", "0.5") can tell which.
+ */
+function readPageColumn(cells: string[]): PageColumn {
+  if (cells.length === 0) return { kind: 'text', looksLikeAmounts: false }
+  if (cells.every((cell) => isoDateSerial(cell) !== undefined)) {
+    return { kind: 'dates' }
+  }
+  if (isCodeColumn(cells)) return { kind: 'text', looksLikeAmounts: false }
+  const signs = (['.', ','] as const).filter((sign) =>
+    cells.every((cell) => readNumber(cell, sign)),
+  )
+  const [decimalSign] = signs
+  const isClear =
+    signs.length === 1 ||
+    cells.every(
+      (cell) => readNumber(cell, '.')?.value === readNumber(cell, ',')?.value,
+    )
+  if (decimalSign && isClear) return { kind: 'numbers', decimalSign }
+  return { kind: 'text', looksLikeAmounts: looksLikeAmounts(cells) }
+}
+
+function readPageColumns(
+  header: string[] | undefined,
+  rows: CellValue[][],
+  headings: Set<CellValue[]>,
+): PageColumn[] {
+  const width = Math.max(header?.length ?? 0, ...rows.map((row) => row.length))
+  return Array.from({ length: width }, (_, column) =>
+    readPageColumn(
+      rows.flatMap((row) => {
+        const cell = row[column]
+        return typeof cell === 'string' && cell && !headings.has(row)
+          ? [cell]
+          : []
+      }),
+    ),
+  )
+}
+
+/** Names of the columns that look like amounts but are saved as text. */
+export function amountColumnsLeftAsText(
+  header: string[],
+  rows: CellValue[][],
+): string[] {
+  const columns = readPageColumns(header, rows, headingRows(header, rows))
+  return header.filter((_, index) => {
+    const column = columns[index]
+    return column?.kind === 'text' && column.looksLikeAmounts
+  })
+}
+
+/** Tells the agent that these columns cannot be added up as they are. */
+export function leftAsTextNote(names: string[]): string {
+  const quoted = names.map((name) => `"${name}"`).join(', ')
+  return names.length === 1
+    ? `Column ${quoted} was left as text in the workbook, because its cells are not all clearly numbers; convert it before calculating with it.`
+    : `Columns ${quoted} were left as text in the workbook, because their cells are not all clearly numbers; convert them before calculating with them.`
+}
+
 function toExcelCell(
   value: CellValue,
-  rewriteFormula: (formula: string) => string = (formula) => formula,
-  parseNumbers = false,
+  rewriteFormula: (formula: string) => string,
+  pageColumn?: PageColumn,
 ): { value: ExcelJS.CellValue; numFmt?: string } {
   if (typeof value === 'string') {
+    if (pageColumn?.kind === 'text') return { value }
+    if (pageColumn?.kind === 'numbers') {
+      return readNumber(value, pageColumn.decimalSign) ?? { value }
+    }
     const serial = isoDateSerial(value)
     if (serial !== undefined) return { value: serial, numFmt: ISO_DATE }
-    if (parseNumbers) {
-      const number = plainExcelNumber(value)
-      if (number !== undefined) {
-        // "24.50" keeps its last zero on screen.
-        const decimals = value.split('.')[1]?.length ?? 0
-        return {
-          value: number,
-          ...(String(number) !== value && {
-            numFmt: `0.${'0'.repeat(decimals)}`,
-          }),
-        }
-      }
-    }
     return { value }
   }
   if (value === null || typeof value !== 'object') return { value }
@@ -634,13 +784,20 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
         }
       })
     }
-    const numeric = auto.map(
-      (_, column) =>
-        sheet.parseNumbers === true && !isCodeColumn(sheet.rows, column),
-    )
+    const headings = sheet.parseNumbers
+      ? headingRows(sheet.header, sheet.rows)
+      : undefined
+    const pageColumns =
+      headings && readPageColumns(sheet.header, sheet.rows, headings)
     for (const row of sheet.rows) {
       const cells = row.map((value, column) =>
-        toExcelCell(value, rewrite, numeric[column]),
+        toExcelCell(
+          value,
+          rewrite,
+          headings?.has(row)
+            ? { kind: 'text', looksLikeAmounts: false }
+            : pageColumns?.[column],
+        ),
       )
       const added = worksheet.addRow(cells.map((cell) => cell.value))
       row.forEach((value, column) => {

@@ -585,6 +585,9 @@ describe('crawl tool', () => {
       'Fill rate: name 100%, price 100%, rating 100%, url 100%',
     )
     expect(text).toContain('Sample (5 of 8 rows)')
+    expect(text).toContain(
+      'Column "price" was left as text in the workbook, because',
+    )
   })
 
   it('stops at maxPages and resumes from the saved state', async () => {
