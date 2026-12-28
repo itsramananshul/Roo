@@ -16,7 +16,10 @@ import {
   shouldUseMockLLM,
 } from '../lib/clients/llm/mock-language-model'
 import { createPatientFetch } from '../lib/clients/llm/patient-fetch'
-import { normalizeProviderAddress } from '../lib/clients/llm/provider-address'
+import {
+  normalizeProviderAddress,
+  resolveAnthropicBaseUrl,
+} from '../lib/clients/llm/provider-address'
 import {
   CODEX_SDK_BASE_URL,
   createCodexFetch,
@@ -37,7 +40,9 @@ function createAnthropicFactory(
   return createAnthropic({
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAnthropicBaseUrl(config.baseUrl),
+    }),
     fetch: createPatientFetch(),
   })
 }

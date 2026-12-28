@@ -25,7 +25,10 @@ import {
   createMockLanguageModel,
   shouldUseMockLLM,
 } from './mock-language-model'
-import { normalizeProviderAddress } from './provider-address'
+import {
+  normalizeProviderAddress,
+  resolveAnthropicBaseUrl,
+} from './provider-address'
 import type { ResolvedLLMConfig } from './types'
 
 type ProviderFactory = (config: ResolvedLLMConfig) => LanguageModel
@@ -40,7 +43,9 @@ function createAnthropicModel(config: ResolvedLLMConfig): LanguageModel {
   return createAnthropic({
     ...(config.headers && { headers: config.headers }),
     apiKey: config.apiKey,
-    ...(config.baseUrl && { baseURL: config.baseUrl }),
+    ...(config.baseUrl && {
+      baseURL: resolveAnthropicBaseUrl(config.baseUrl),
+    }),
   })(config.model)
 }
 
