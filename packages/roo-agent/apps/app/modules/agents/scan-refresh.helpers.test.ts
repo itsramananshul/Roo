@@ -81,6 +81,28 @@ describe('formatScanRefreshSummary', () => {
     expect(summary.tone).toBe('warning')
   })
 
+  it('does not complain about a CLI that is set up or was deleted', () => {
+    const cli = {
+      kind: 'opencode',
+      name: 'OpenCode',
+      unavailableReason: '`opencode --help` lists no ACP mode',
+    }
+    const summary = formatScanRefreshSummary({
+      scan: ok({
+        found: [
+          { ...cli, alreadyConfigured: true },
+          { ...cli, alreadyConfigured: false, removedByUser: true },
+        ],
+        added: [],
+        failed: [],
+      }),
+      agents: ok({ agents: [] }),
+      providers: ok({ providers: [] }),
+    })
+    expect(summary.description).not.toContain('OpenCode')
+    expect(summary.tone).toBe('success')
+  })
+
   it('reports a kept model that left its list, and step failures', () => {
     const summary = formatScanRefreshSummary({
       scan: { ok: false, error: 'Request failed with status 500\nstack' },

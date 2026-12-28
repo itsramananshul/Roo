@@ -12,6 +12,7 @@ export interface ScanRefreshAgentScan {
     kind: string
     name: string
     alreadyConfigured: boolean
+    removedByUser?: boolean
     unavailableReason?: string
   }>
   added: Array<{ kind: string; name: string; agentId: string }>
@@ -74,7 +75,12 @@ export function formatScanRefreshSummary(
         : 'No new agents found.',
     )
     skipped = found
-      .filter((item) => item.unavailableReason)
+      .filter(
+        (item) =>
+          item.unavailableReason &&
+          !item.alreadyConfigured &&
+          !item.removedByUser,
+      )
       .map(
         (item) => `${item.name} (${shortError(item.unavailableReason ?? '')})`,
       )
