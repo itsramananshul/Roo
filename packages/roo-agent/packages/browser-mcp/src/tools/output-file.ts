@@ -91,7 +91,11 @@ export function noteOutputSource(address: string): void {
   outputCallStorage.getStore()?.sources.add(address)
 }
 
-/** Where the running call saves its files: the output directory or a folder in it. */
+/**
+ * Where the running call saves its working files: the output directory or a
+ * folder in it that goes with the chat. What the user asked for is saved in
+ * the output directory itself, and stays like a download does.
+ */
 export async function getToolOutputFolder(): Promise<string> {
   const outputDir = await getToolOutputDir()
   const folder = currentBrowserOutputFileAccess()?.folder?.()
@@ -189,8 +193,12 @@ export async function writeTempToolOutputFile(args: {
   toolName: string
   extension: string
   content: string
+  /** The user asked for this file: it stays when the chat is over. */
+  forUser?: boolean
 }): Promise<string> {
-  const outputDir = await getToolOutputFolder()
+  const outputDir = await (args.forUser
+    ? getToolOutputDir()
+    : getToolOutputFolder())
   const filePath = uniqueOutputPath(outputDir, args.toolName, args.extension)
   await writeToolOutputFile(filePath, args.content)
   recordBrowserOutputFile(filePath)
@@ -201,8 +209,12 @@ export async function writeTempToolOutputBinaryFile(args: {
   toolName: string
   extension: string
   content: Uint8Array
+  /** The user asked for this file: it stays when the chat is over. */
+  forUser?: boolean
 }): Promise<string> {
-  const outputDir = await getToolOutputFolder()
+  const outputDir = await (args.forUser
+    ? getToolOutputDir()
+    : getToolOutputFolder())
   const filePath = uniqueOutputPath(outputDir, args.toolName, args.extension)
   await writeToolOutputBinaryFile(filePath, args.content)
   recordBrowserOutputFile(filePath)
@@ -223,7 +235,7 @@ export async function writeNamedToolOutputFile(args: {
   extension: string
   content: Uint8Array
 }): Promise<string> {
-  const outputDir = await getToolOutputFolder()
+  const outputDir = await getToolOutputDir()
   const extension = sanitizeSegment(args.extension) || 'bin'
   const base = documentName(withoutExtension(args.filename, extension))
   for (let attempt = 1; ; attempt++) {

@@ -223,22 +223,6 @@ describe('while `download` waits for its file', () => {
   })
 })
 
-it('brings his file back from the folder of a single chat too', async () => {
-  const folder = join(dir, 'tool-output', 'chat-1', 'download-a')
-  mkdirSync(folder, { recursive: true })
-  writeFileSync(join(folder, 'his.pdf'), 'his')
-  noteCaptured(folder, 'guid-his', 'his.pdf')
-  const note = join(dir, 'tool-output', 'chat-1', 'arriving-guid-his.json')
-  const gone = Bun.spawnSync(['true']).pid
-  writeFileSync(
-    note,
-    JSON.stringify({ path: join(folder, 'his.pdf'), pid: gone }),
-  )
-  await setup().tracker.returnLeftDownloads()
-  expect(readFileSync(join(hisFolder, 'his.pdf'), 'utf8')).toBe('his')
-  expect(existsSync(note)).toBe(false)
-})
-
 /** As if the server that wrote the notes had ended. */
 function abandonNotes() {
   const gone = Bun.spawnSync(['true']).pid

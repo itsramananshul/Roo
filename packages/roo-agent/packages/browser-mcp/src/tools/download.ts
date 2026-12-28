@@ -5,6 +5,7 @@ import type { PendingDialog } from '@roo/browser-core/core/page-ui'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { Cause } from '@roo/browser-core/core/tab-journal'
 import { z } from 'zod/v4'
+import { getToolOutputDir } from '../tool-output-dir'
 import { boundedByBudget, startCallBudget } from './call-budget'
 import {
   claimerOf,
@@ -21,7 +22,7 @@ import {
   visibleDownloads,
 } from './downloads-tracker'
 import { defineTool, errorResult, textResult } from './framework'
-import { getToolOutputFolder, recordBrowserOutputFile } from './output-file'
+import { recordBrowserOutputFile } from './output-file'
 import { isAgentsOwn } from './own-downloads'
 import { formatDialogNote, pageUiOf } from './page-ui-notes'
 
@@ -63,7 +64,7 @@ export const download = defineTool({
     }
     const budget = startCallBudget(ctx)
     // A fresh subdir avoids Chromium filename uniquifying on repeated downloads.
-    const dir = await mkdtemp(join(await getToolOutputFolder(), 'download-'))
+    const dir = await mkdtemp(join(await getToolOutputDir(), 'download-'))
 
     // Browser.setDownloadBehavior is browser-wide, so the private folder is
     // only in force while this call needs it, and only one call (of any agent

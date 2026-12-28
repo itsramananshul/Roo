@@ -6,7 +6,9 @@
 
 /**
  * What an Incognito chat leaves on the disk while it is open: its scratch
- * folder and the large outputs of its tools. Both go when the chat does.
+ * folder and the large outputs of its tools. Both go when the chat does. Files
+ * the user asked for, documents and downloads, stay like those of a private
+ * window do.
  *
  * A scratch folder alone does not tell whose it is. So each Incognito chat is
  * marked on the disk before its first run, and only a marked chat's files are
@@ -51,15 +53,6 @@ export function unmarkIncognitoChat(conversationId: string): Promise<void> {
   return removePrivateFile(markPath(conversationId))
 }
 
-/**
- * Whether a download of the user is still in there: it can land in the folder
- * of a tool, and is moved from it when it is finished (capture-notes.ts).
- */
-async function holdsUserDownload(folder: string): Promise<boolean> {
-  const names = await readdir(folder).catch(() => [])
-  return names.some((name) => name.startsWith('arriving-'))
-}
-
 /** Removes a marked chat's files, and the mark once all of them are gone. */
 export async function removeIncognitoChatFiles(
   conversationId: string,
@@ -70,7 +63,6 @@ export async function removeIncognitoChatFiles(
     'tool-output',
     incognitoOutputFolder(conversationId),
   )
-  if (await holdsUserDownload(outputs)) return
   // A link is removed itself, not what it leads to.
   await rm(outputs, { recursive: true, force: true })
   await unmarkIncognitoChat(conversationId)

@@ -8,6 +8,7 @@ import {
   getToolOutputFolder,
   withBrowserOutputFileAccess,
   writeNamedToolOutputFile,
+  writeTempToolOutputBinaryFile,
   writeTempToolOutputFile,
 } from './output-file'
 
@@ -116,4 +117,27 @@ it('saves the files of a chat with a folder of its own in there', async () => {
   expect(await getToolOutputFolder()).toBe(root)
   folder = undefined
   expect(dirname(await save())).toBe(root)
+})
+
+it('keeps what the user asked for out of the folder that goes with a chat', async () => {
+  const access = createBrowserOutputFileAccess(() => 'chat-1')
+  const root = await getToolOutputDir()
+  const content = new Uint8Array([1])
+  const [named, page] = await withBrowserOutputFileAccess(access, () =>
+    Promise.all([
+      writeNamedToolOutputFile({
+        filename: 'Bill',
+        extension: 'xlsx',
+        content,
+      }),
+      writeTempToolOutputBinaryFile({
+        toolName: 'pdf',
+        extension: 'pdf',
+        content,
+        forUser: true,
+      }),
+    ]),
+  )
+  expect([dirname(named), dirname(page)]).toEqual([root, root])
+  expect(access.paths.has(named)).toBe(true)
 })

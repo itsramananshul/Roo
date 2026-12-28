@@ -536,11 +536,17 @@ async function writeExtractOutput(
       })
     }
     return typeof content === 'string'
-      ? writeTempToolOutputFile({ toolName: 'extract', extension, content })
+      ? writeTempToolOutputFile({
+          toolName: 'extract',
+          extension,
+          content,
+          forUser: true,
+        })
       : writeTempToolOutputBinaryFile({
           toolName: 'extract',
           extension,
           content,
+          forUser: true,
         })
   }
 

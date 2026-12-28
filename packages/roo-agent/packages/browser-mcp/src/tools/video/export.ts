@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import { Jimp } from 'jimp'
-import { TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
+import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
 import type { CallBudget } from '../call-budget'
 import {
   abortable,
@@ -13,7 +13,6 @@ import {
   throwIfAborted,
 } from '../framework'
 import {
-  getToolOutputFolder,
   recordBrowserOutputFile,
   writeTempToolOutputBinaryFile,
   writeTempToolOutputFile,
@@ -205,6 +204,7 @@ export async function recordClip(input: {
     toolName: input.audioOnly ? 'video-audio-clip' : 'video-clip',
     extension: 'webm',
     content: bytes,
+    forUser: true,
   })
   notes.push(
     'MediaRecorder WebM files carry no duration header, so some players show the length only after playing it through.',
@@ -323,6 +323,7 @@ export async function makeGif(input: {
     toolName: 'video-gif',
     extension: 'gif',
     content: gif,
+    forUser: true,
   })
   return {
     path,
@@ -397,6 +398,7 @@ export async function saveAudio(input: {
       toolName: 'video-audio',
       extension: 'wav',
       content: wav,
+      forUser: true,
     })
     return {
       path,
@@ -416,7 +418,7 @@ export async function saveAudio(input: {
   try {
     const source = join(dir, 'audio.wav')
     await writeFile(source, wav, { mode: 0o600 })
-    const outputDir = await getToolOutputFolder()
+    const outputDir = await getToolOutputDir()
     const output = join(
       outputDir,
       `video-audio-${Date.now()}-${randomUUID()}.m4a`,

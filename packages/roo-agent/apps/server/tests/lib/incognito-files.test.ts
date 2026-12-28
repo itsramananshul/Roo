@@ -86,19 +86,6 @@ it('leaves a chat that is open in another server', async () => {
   expect(existsSync(scratch) && existsSync(mark)).toBe(true)
 })
 
-it('leaves a download of the user that is not moved yet', async () => {
-  const { scratch, outputs, mark } = files('download')
-  await markIncognitoChat('download')
-  const note = join(outputs, 'arriving-1.json')
-  writeFileSync(note, '{}')
-  await removeIncognitoLeftovers(notSaved)
-  expect(existsSync(scratch)).toBe(false)
-  expect(existsSync(outputs) && existsSync(mark)).toBe(true)
-  rmSync(note)
-  await removeIncognitoLeftovers(notSaved)
-  expect(existsSync(outputs) || existsSync(mark)).toBe(false)
-})
-
 it('follows no link and believes no mark with another name', async () => {
   const his = join(dir, 'his')
   mkdirSync(his)
