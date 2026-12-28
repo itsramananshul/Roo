@@ -114,9 +114,12 @@ export type AttachmentValidationError =
   | { code: 'unsupported_type'; message: string; mediaType: string }
   | { code: 'too_large'; message: string }
   | { code: 'read_failed'; message: string }
+  /** Attached, but with something the user should know about. */
+  | { code: 'hard_to_read'; message: string }
+  | { code: 'no_places_left'; message: string }
 
 export type StageAttachmentResult =
-  | { ok: true; attachments: StagedAttachment[] }
+  | { ok: true; attachments: StagedAttachment[]; tooSmallToRead?: boolean }
   | { ok: false; error: AttachmentValidationError }
 
 function extensionOf(name: string): string {
@@ -214,7 +217,10 @@ export async function stageAttachment(
 
   if (isVisionImage(mediaType)) {
     try {
-      const compressed = await compressImageIfNeeded(file, maxPieces)
+      const { blobs: compressed, tooSmallToRead } = await compressImageIfNeeded(
+        file,
+        maxPieces,
+      )
       const attachments: StagedAttachment[] = []
       for (const [index, blob] of compressed.entries()) {
         const dataUrl = await readAsDataUrl(blob)
@@ -238,7 +244,11 @@ export async function stageAttachment(
           },
         })
       }
-      return { ok: true, attachments }
+      return {
+        ok: true,
+        attachments,
+        ...(tooSmallToRead && { tooSmallToRead }),
+      }
     } catch (err) {
       return readFailed(err, name)
     }
@@ -358,6 +368,21 @@ export async function stageAttachments(
     }
     totalBytes += addedBytes
     staged.push(...result.attachments)
+    const pieces = result.attachments.length
+    const shownName = clampAttachmentName(file.name)
+    if (result.tooSmallToRead) {
+      const isAlone = existing.length === 0 && files.length === 1
+      errors.push({
+        code: 'hard_to_read',
+        message: `The text in "${shownName}" may be too small to read, because the picture is very long. Attach it ${isAlone ? '' : 'alone, or '}in shorter parts.`,
+      })
+    }
+    if (pieces > 1 && waiting === 0 && pieces === slotsLeft) {
+      errors.push({
+        code: 'no_places_left',
+        message: `"${shownName}" was split into ${pieces} parts so that it can be read. No more files fit in this message.`,
+      })
+    }
   }
 
   return { staged, errors }
@@ -474,16 +499,29 @@ async function encodeCanvas(
       })
 }
 
+interface PreparedImage {
+  blobs: Blob[]
+  tooSmallToRead?: boolean
+}
+
+/** Whether text in an image shrunk to `scale` can no longer be read. */
+function isTooSmallToRead(shortEdge: number, scale: number): boolean {
+  return (
+    scale < IMAGE_MIN_READABLE_SCALE &&
+    shortEdge * scale < IMAGE_MIN_READABLE_EDGE
+  )
+}
+
 /**
  * Splits a very tall or wide image into readable tiles along its long side,
  * instead of shrinking it into a thin strip whose text cannot be read. With
- * fewer `maxPieces` than that takes, the tiles are longer and shrunk a little.
+ * fewer `maxPieces` than that takes, the tiles are longer and shrunk more.
  */
 async function tileOversizedImage(
   file: File,
   bitmap: ImageBitmap,
   maxPieces: number,
-): Promise<Blob[]> {
+): Promise<PreparedImage> {
   const { width, height } = bitmap
   const vertical = height >= width
   const longEdge = vertical ? height : width
@@ -506,7 +544,7 @@ async function tileOversizedImage(
     const targetHeight = vertical ? targetSpan : targetShort
     const canvas = makeCanvas(targetWidth, targetHeight)
     const ctx = contextOf(canvas)
-    if (!ctx) return [file]
+    if (!ctx) return { blobs: [file] }
     // JPEG has no transparency; white behind a transparent image keeps dark
     // text and lines visible instead of turning them black.
     ctx.fillStyle = '#ffffff'
@@ -538,7 +576,7 @@ async function tileOversizedImage(
     }
     blobs.push(await encodeCanvas(canvas))
   }
-  return blobs
+  return { blobs, tooSmallToRead: isTooSmallToRead(shortEdge, scale) }
 }
 
 /**
@@ -550,38 +588,36 @@ async function tileOversizedImage(
 async function compressImageIfNeeded(
   file: File,
   maxPieces: number,
-): Promise<Blob[]> {
+): Promise<PreparedImage> {
   // An animated GIF would lose its animation on a canvas round trip.
-  if (file.type === 'image/gif') return [file]
+  if (file.type === 'image/gif') return { blobs: [file] }
   // A page of mostly text is a small file however long it is, so only its
   // measures tell whether it has to be split.
   const small = file.size <= IMAGE_PASSTHROUGH_BYTES
-  if (small && typeof createImageBitmap !== 'function') return [file]
+  if (small && typeof createImageBitmap !== 'function') return { blobs: [file] }
 
   const bitmap = await (small
     ? createImageBitmap(file).catch(() => undefined)
     : blobToImageBitmap(file))
-  if (!bitmap) return [file]
+  if (!bitmap) return { blobs: [file] }
   try {
     const { width, height } = bitmap
-    if (!(width > 0 && height > 0)) return [file]
+    if (!(width > 0 && height > 0)) return { blobs: [file] }
     const longEdge = Math.max(width, height)
     const shortEdge = Math.min(width, height)
     const scale = Math.min(1, IMAGE_LONG_EDGE_CAP / longEdge)
-    if (
-      maxPieces > 1 &&
-      scale < IMAGE_MIN_READABLE_SCALE &&
-      shortEdge * scale < IMAGE_MIN_READABLE_EDGE
-    ) {
+    const tooSmallToRead = isTooSmallToRead(shortEdge, scale)
+    if (tooSmallToRead && maxPieces > 1) {
       return await tileOversizedImage(file, bitmap, maxPieces)
     }
-    if (small) return [file]
+    // The model shrinks a small file that is sent as it is by itself.
+    if (small) return { blobs: [file], tooSmallToRead }
     const targetWidth = Math.max(1, Math.round(width * scale))
     const targetHeight = Math.max(1, Math.round(height * scale))
 
     const canvas = makeCanvas(targetWidth, targetHeight)
     const ctx = contextOf(canvas)
-    if (!ctx) return [file]
+    if (!ctx) return { blobs: [file] }
     // JPEG has no transparency; white behind a transparent image keeps dark
     // text and lines visible instead of turning them black.
     ctx.fillStyle = '#ffffff'
@@ -590,7 +626,10 @@ async function compressImageIfNeeded(
 
     const blob = await encodeCanvas(canvas)
     // Re-encoding a small-edge PNG screenshot can grow it; keep the smaller.
-    return [blob.size < file.size || scale < 1 ? blob : file]
+    return {
+      blobs: [blob.size < file.size || scale < 1 ? blob : file],
+      tooSmallToRead,
+    }
   } finally {
     bitmap.close?.()
   }
