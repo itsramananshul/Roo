@@ -438,6 +438,16 @@ describe.skipIf(!isolated)('changing the model of an open chat', () => {
     expect(JSON.stringify(reopened.bodies[0])).toContain('an answer')
   })
 
+  it('uses a changed temperature in an open chat', async () => {
+    const chat = openChat()
+    await chat.send('hello', { temperature: 0.7 })
+    await chat.send('again', { temperature: 0.7 })
+    expect(chat.configs.map((config) => config.temperature)).toEqual([0.7])
+
+    await chat.send('next', { temperature: 1.2 })
+    expect(chat.configs.map((config) => config.temperature)).toEqual([0.7, 1.2])
+  })
+
   it('refreshes origin, personal instructions and declined apps on an open chat', async () => {
     const chat = openChat()
     await chat.send('hello', {
