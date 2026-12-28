@@ -95,6 +95,7 @@ import {
   takeSendAfterOpen,
 } from './conversation-branch'
 import {
+  askConversationRunState,
   type ConversationRunState,
   conversationReconnectUrl,
   fetchConversationRunState,
@@ -1434,10 +1435,13 @@ export const useChatSession = (options?: ChatSessionOptions) => {
         if (saved) return saved
         // Never saved (incognito, a scheduled task) or not saved yet: show the
         // run while it is live.
-        const run = await fetchConversationRunState(
+        const run = await askConversationRunState(
           agentUrlRef.current ?? (await resolveAgentServerUrl()),
           id,
-        ).catch(() => undefined)
+        )
+        // Not an answer: taking the chat for gone would make this tab forget
+        // it, and one that was never saved is in no history either.
+        if (run === 'unknown') throw new Error('Conversation state is unknown')
         if (run?.status !== 'running') return null
         if (run.incognito) setIncognitoConversationId(id)
         return {

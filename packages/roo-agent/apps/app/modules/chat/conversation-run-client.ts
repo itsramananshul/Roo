@@ -51,7 +51,7 @@ export async function fetchConversationRunState(
 export async function askConversationRunState(
   serverUrl: string,
   conversationId: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<ConversationRunState | 'unknown' | undefined> {
   try {
     return await fetchConversationRunState(
