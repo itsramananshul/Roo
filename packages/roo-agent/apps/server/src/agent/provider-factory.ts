@@ -8,7 +8,7 @@ import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { createOpenRouter } from '@openrouter/ai-sdk-provider'
 import { EXTERNAL_URLS } from '@roo/shared/constants/urls'
 import { LLM_PROVIDERS } from '@roo/shared/schemas/llm'
-import { type LanguageModel, wrapLanguageModel } from 'ai'
+import { APICallError, type LanguageModel, wrapLanguageModel } from 'ai'
 import { resolveAzureBaseUrl } from '../lib/clients/llm/azure-endpoint'
 import { resolveProviderHeaders } from '../lib/clients/llm/headers'
 import {
@@ -287,20 +287,58 @@ export async function createLanguageModel(
     ...normalizeProviderAddress(config),
     headers: resolveProviderHeaders(config.headers, config.conversationId),
   })(config.model) as LanguageModel
-  // The temperature is a generation setting, not a model one; applying it as a
-  // default keeps every call through this model on the provider's saved value.
-  const model =
-    config.temperature === undefined
-      ? rawModel
-      : (wrapLanguageModel({
-          model: rawModel as LanguageModelV4,
-          middleware: {
-            specificationVersion: 'v4',
-            transformParams: async ({ params }) => ({
-              ...params,
-              temperature: config.temperature,
-            }),
-          },
-        }) as LanguageModel)
-  return { model }
+  return {
+    model:
+      config.temperature === undefined
+        ? rawModel
+        : withTemperature(rawModel as LanguageModelV4, config.temperature),
+  }
+}
+
+/**
+ * Sends the provider's saved temperature with every call through this model.
+ * Some models take none and refuse the whole request. Which ones is not known
+ * here, so such a request is repeated without it, and so are all later ones.
+ */
+function withTemperature(
+  model: LanguageModelV4,
+  temperature: number,
+): LanguageModel {
+  let isRefused = false
+  const orWithout = async <T>(
+    send: () => PromiseLike<T>,
+    sendWithout: () => PromiseLike<T>,
+  ): Promise<T> => {
+    if (isRefused) return sendWithout()
+    try {
+      return await send()
+    } catch (error) {
+      if (!refusesTemperature(error)) throw error
+      isRefused = true
+      return sendWithout()
+    }
+  }
+  return wrapLanguageModel({
+    model,
+    middleware: {
+      specificationVersion: 'v4',
+      transformParams: async ({ params }) => ({ ...params, temperature }),
+      wrapGenerate: ({ doGenerate, params }) =>
+        orWithout(doGenerate, () =>
+          model.doGenerate({ ...params, temperature: undefined }),
+        ),
+      wrapStream: ({ doStream, params }) =>
+        orWithout(doStream, () =>
+          model.doStream({ ...params, temperature: undefined }),
+        ),
+    },
+  })
+}
+
+function refusesTemperature(error: unknown): boolean {
+  return (
+    APICallError.isInstance(error) &&
+    (error.statusCode === 400 || error.statusCode === 422) &&
+    /temperature/i.test(`${error.message} ${error.responseBody ?? ''}`)
+  )
 }
