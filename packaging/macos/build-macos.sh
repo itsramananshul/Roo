@@ -114,7 +114,7 @@ done
 # previous pin (f1db0654..., browseros-server-resources-darwin-arm64.zip) cannot
 # match. Rebuild the artifact from this checkout, copy it to assets/, and paste
 # the hash this check prints into SERVER_ZIP_SHA256.
-SERVER_ZIP_SHA256="bf06697ccb093c6705145d45beae7fb6c72bd2f531901a601b8d0e5f41371356"
+SERVER_ZIP_SHA256="4949e5cb29656d409f6f7d6742e093e06e40d35ff675d3ff0390d1049c096b4a"
 server_zip_hash="$(shasum -a 256 "$ASSETS/roo-server-resources-darwin-arm64.zip" | cut -d' ' -f1)"
 if [ -z "$SERVER_ZIP_SHA256" ]; then
   echo "Server artifact is not pinned yet:" >&2
