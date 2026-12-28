@@ -28,7 +28,7 @@ This prompt will be executed automatically on a recurring schedule by an AI agen
 Rewrite the user's rough prompt into a clear, natural instruction. Make it:
 - Specific about what to do and where (which websites, what pages, what to look for)
 - Clear about what result to return at the end (a summary, key data points, changes detected, etc.)
-- Complete enough to run unattended — the agent can't ask follow-up questions
+- Complete enough to run unattended — the agent decides everything itself and asks the user only for what only they have (a login, a code, a CAPTCHA, payment details); they get a notification and may take up to 24 hours to answer
 
 If the user's prompt is too vague to fill in specifics, use natural placeholders like [your competitor's URL] that they can easily spot and replace.
 
