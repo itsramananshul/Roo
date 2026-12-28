@@ -74,6 +74,8 @@ export const point = defineTool({
   name: 'point',
   description:
     'Ask the user to point at something on the page: the tab shows a banner with your prompt and the browser\'s element picker; the user clicks the element they mean (the click is not passed to the page) or presses Esc. Returns its ref, role, name and a screenshot crop. Use it when the user says "this", "that button" or "fix this" and you cannot tell which element they mean. The tab is brought to the front so they see it. To confirm a guess instead, use highlight on the ref and ask. If the result says it is still waiting, call point action=wait.',
+  fullAccessDescription:
+    "Let the user click an element on the page. In Full access use it only when they said they want to show you one; otherwise pick the most likely element yourself and go on. The tab shows a banner with your prompt and the browser's element picker; the click is not passed to the page, and Esc cancels. Returns the element's ref, role, name and a screenshot crop. If the result says it is still waiting, call point action=wait.",
   input: z
     .object({
       page: z.number().int().describe('Page id from `tabs`.'),

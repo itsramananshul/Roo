@@ -457,12 +457,6 @@ export class ChatService {
   private readonly newRequests = new WeakSet<HydratedChatRequest>()
   /** Turns that go on with a goal: nobody typed their message. */
   private readonly goalTurns = new WeakSet<HydratedChatRequest>()
-  /**
-   * By conversation, what the user last asked in their own words: the consent
-   * mac_apps reads before it deletes something. A turn that Roo opens itself
-   * (a goal that goes on, a retry, a changed access mode) leaves it as it is.
-   */
-  private readonly userRequests = new Map<string, string>()
   /** By conversation, the tab the user last wrote from while its run went on. */
   private readonly sentFrom = new Map<string, BrowserContext>()
   /** What the agent reads of messages typed during a run: also their tabs. */
@@ -1039,7 +1033,6 @@ export class ChatService {
     const pageId = this.acpScheduledPages.get(conversationId)?.pageId
     this.acpScheduledPages.delete(conversationId)
     if (pageId !== undefined) this.closeScheduledPage(pageId, conversationId)
-    this.userRequests.delete(conversationId)
     this.sentFrom.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
@@ -1947,7 +1940,6 @@ export class ChatService {
     }
     steer?.onInterrupt(() => interrupt('Interrupted by a new instruction'))
 
-    this.userRequests.set(request.conversationId, this.userTextOf(request))
     // The first turn is prepared before the stream is returned, so setup
     // errors (unknown agent, busy session) still answer the HTTP request.
     const first = await startTurn(request)
@@ -3741,7 +3733,6 @@ export class ChatService {
     const runDeleted = await this.conversationRuns.delete(conversationId)
     // A deleted conversation's goal must not linger in memory or SQLite.
     clearGoal(conversationId)
-    this.userRequests.delete(conversationId)
     this.sentFrom.delete(conversationId)
     this.undeliveredSteers.delete(conversationId)
     this.historyOwners.delete(conversationId)
@@ -4410,14 +4401,6 @@ export class ChatService {
     conversationId: string,
     messages: readonly RunMessage[],
   ): void {
-    const delivered = messages.map(({ text }) => text).join('\n\n')
-    if (delivered) {
-      const earlier = this.userRequests.get(conversationId)
-      this.userRequests.set(
-        conversationId,
-        earlier ? `${earlier}\n\n${delivered}` : delivered,
-      )
-    }
     this.recordedRuns.get(conversationId)?.delivered.push(...messages)
     this.recordRunMessages(conversationId)
   }
@@ -5238,8 +5221,8 @@ export class ChatService {
     // from, and that process only knows the token it was started with: a new
     // token would leave it without tools once the user switches back. The
     // browser context is refreshed in place.
-    // The access mode and the user's request ride along the same way; they
-    // gate mode-dependent server tools such as mac_apps (server-tools.ts).
+    // The access mode rides along the same way; it gates mode-dependent
+    // server tools such as mac_apps (server-tools.ts).
     // Unset means Full access, as in the ACP session policy (acp-agent-policy).
     // A mode picked while this turn was being prepared is newer than its own.
     const turn = {
@@ -5247,8 +5230,6 @@ export class ChatService {
         this.accessModes.get(request.conversationId) ??
         request.accessMode ??
         'full',
-      userRequest:
-        this.userRequests.get(request.conversationId) ?? request.message,
       workspaceDir,
       memoryAllowed: this.shouldUseMemory(request),
     }
@@ -5267,7 +5248,6 @@ export class ChatService {
       browserContext,
       source: 'acp',
       accessMode: turn.accessMode,
-      userRequest: turn.userRequest,
       workspaceDir,
       memoryAllowed: turn.memoryAllowed,
     })
@@ -5575,7 +5555,6 @@ export class ChatService {
         // landing it drains nothing: the queue is the next turn's message,
         // and folding it into the interrupted turn would leave it unanswered.
         drainSteers: () => this.drainSteers(agentConfig),
-        userRequest: () => this.userRequests.get(agentConfig.conversationId),
       })
       return { agent, browserToolLease }
     } catch (error) {

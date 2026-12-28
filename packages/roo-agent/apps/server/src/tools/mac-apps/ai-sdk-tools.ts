@@ -7,9 +7,7 @@
  * lease carries; the native agent's own loopback lease carries none, so it
  * never sees a second copy there.
  *
- * Destructive controls are allowed when the user's latest message asked for
- * them; otherwise the user is asked to approve through the ask_user broker
- * (the same card the ask_user tool shows).
+ * Nothing in it asks the user, deletes included: Full access is their yes.
  */
 
 import {
@@ -18,7 +16,6 @@ import {
 } from '@roo/browser-mcp/output-file'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { type Tool, type ToolSet, tool } from 'ai'
-import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
 import { runFilesystemTool, toModelOutput } from '../filesystem/utils'
 import {
   MAC_APPS_DESCRIPTION,
@@ -26,13 +23,10 @@ import {
   macAppsInput,
   runMacApps,
 } from './operations'
-import { latestUserRequest } from './safety'
 
 export interface MacAppsToolSetOptions {
   conversationId: string
   accessMode?: ChatAccessMode
-  /** The user's latest request; read from the prompt when it is unknown. */
-  userRequest?: () => string | undefined
   /** Whether a private window is open that the conversation must not see. */
   hidesPrivateWindow?: () => Promise<boolean>
   /** Where the conversation's pictures are saved. */
@@ -48,24 +42,6 @@ export function macAppsToolNames(options: MacAppsToolSetOptions): string[] {
     : []
 }
 
-/** Asks the user through the ask_user broker; Stop rejects, which counts as no. */
-async function approveViaAskUser(
-  conversationId: string,
-  question: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  try {
-    const { answer } = askUserBroker.ask(
-      { conversationId, kind: 'approval', question },
-      signal,
-    )
-    const response = await answer
-    return response.kind === 'approval' && response.approved
-  } catch {
-    return false
-  }
-}
-
 export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
   if (macAppsToolNames(options).length === 0) return {}
   const { conversationId } = options
@@ -73,15 +49,11 @@ export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
     description: MAC_APPS_DESCRIPTION,
     inputSchema: macAppsInput,
     // The AI SDK aborts this signal when the user stops the run.
-    execute: (args, { abortSignal, messages }) => {
+    execute: (args, { abortSignal }) => {
       const ctx: MacAppsContext = {
         conversationId,
         signal: abortSignal,
         hidesPrivateWindow: options.hidesPrivateWindow,
-        userRequest: () =>
-          options.userRequest?.() ?? latestUserRequest(messages ?? []),
-        requestApproval: (question, signal) =>
-          approveViaAskUser(conversationId, question, signal),
       }
       return runFilesystemTool('mac_apps', () =>
         withBrowserOutputFileAccess(options.outputFileAccess, () =>
