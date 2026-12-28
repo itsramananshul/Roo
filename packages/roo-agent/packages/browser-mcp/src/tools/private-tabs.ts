@@ -52,6 +52,32 @@ export async function visibleWindows(
   )
 }
 
+/**
+ * The page in front, for a caller without one of its own. With a private
+ * window in front that is hidden from it, the tab in front of its own window
+ * or of the window used before.
+ */
+export async function frontPage(ctx: Viewer): Promise<PageInfo | undefined> {
+  const front = await ctx.session.pages.getActive()
+  if (!front) return undefined
+  if (visibleToCaller(ctx, front)) return front
+  const inFront = (await ctx.session.pages.list()).filter(
+    (page) => page.isActive && !page.hidden && visibleToCaller(ctx, page),
+  )
+  // Listed with the window used last first.
+  const windows = await ctx.session.windows.list().catch(() => [])
+  const order = [
+    ctx.defaultWindowId,
+    ...windows.map((window) => window.windowId),
+  ]
+  for (const windowId of order) {
+    if (windowId === undefined) continue
+    const page = inFront.find((entry) => entry.windowId === windowId)
+    if (page) return page
+  }
+  return inFront[0]
+}
+
 /** The first page a call names that its caller must not know of. */
 export async function hiddenPageNamed(
   ctx: Viewer,

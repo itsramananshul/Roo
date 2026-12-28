@@ -222,6 +222,36 @@ describe('ask_user tool', () => {
     expect(text).toContain('[snapshot of page 3]')
   })
 
+  it("hands over the normal tab when another chat's private window is in front", async () => {
+    const broker = new AskUserBroker()
+    const { session, activated } = fakeSession()
+    const secret = {
+      pageId: 9,
+      tabId: 49,
+      windowId: 2,
+      isActive: true,
+      isPrivate: true,
+    }
+    const normal = { pageId: 4, tabId: 44, windowId: 1, isActive: true }
+    Object.assign(session.pages, {
+      getActive: async () => secret,
+      list: async () => [secret, normal],
+    })
+    Object.assign(session, {
+      windows: { list: async () => [{ windowId: 2 }, { windowId: 1 }] },
+    })
+    const running = executeTool(
+      toolFor(broker),
+      { question: 'Please sign in', kind: 'takeover' },
+      { session },
+    )
+    const [pending] = await waitForPending(broker)
+    expect(activated).toEqual([4])
+    expect(pending.page?.pageId).toBe(4)
+    broker.answer(pending.id, { done: true })
+    await running
+  })
+
   it('Stop aborts the call and removes the card', async () => {
     const broker = new AskUserBroker()
     const { session } = fakeSession()

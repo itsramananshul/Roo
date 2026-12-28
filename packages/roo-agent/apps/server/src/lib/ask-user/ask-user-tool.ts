@@ -39,6 +39,7 @@ import {
   type ToolContext,
   textResult,
 } from '@roo/browser-mcp/tools/framework'
+import { frontPage } from '@roo/browser-mcp/tools/private-tabs'
 import {
   otherAgentRefusal,
   pageHeldByOther,
@@ -97,10 +98,10 @@ export function formatAskUserResponse(response: AskUserResponse): string {
 
 /**
  * The page a takeover hands over: the one the agent named, else the panel's
- * active tab, else whatever tab is in front.
+ * active tab, else the tab in front (never another chat's private one).
  */
 async function resolveTakeoverPage(
-  session: BrowserSession,
+  ctx: ToolContext,
   page: number | undefined,
   browserContext: BrowserContext | undefined,
 ): Promise<number | undefined> {
@@ -108,12 +109,12 @@ async function resolveTakeoverPage(
   const active = browserContext?.activeTab
   if (active?.pageId !== undefined) return active.pageId
   if (active?.id !== undefined) {
-    const resolved = (await session.pages.resolveTabIds([active.id])).get(
+    const resolved = (await ctx.session.pages.resolveTabIds([active.id])).get(
       active.id,
     )
     if (resolved !== undefined) return resolved
   }
-  return (await session.pages.getActive())?.pageId
+  return (await frontPage(ctx))?.pageId
 }
 
 /**
@@ -128,11 +129,9 @@ async function resolveOwnTakeoverPage(
   page: number | undefined,
   browserContext: BrowserContext | undefined,
 ): Promise<{ pageId: number | undefined } | { refusal: string }> {
-  const pageId = await resolveTakeoverPage(
-    ctx.session,
-    page,
-    browserContext,
-  ).catch(() => undefined)
+  const pageId = await resolveTakeoverPage(ctx, page, browserContext).catch(
+    () => undefined,
+  )
   if (pageId === undefined || !pageHeldByOther(ctx.session, ctx.caller, pageId))
     return { pageId }
   return page !== undefined
