@@ -61,7 +61,7 @@ export const ConfiguredTargetRow: FC<ConfiguredTargetRowProps> = ({
   return (
     <div
       className={cn(
-        'group flex items-center gap-3 px-4 py-3 transition-colors',
+        'group flex items-center gap-3 px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset',
         isSelected
           ? 'bg-[var(--accent-orange)]/5'
           : 'focus-within:bg-muted/40 hover:bg-muted/40',
