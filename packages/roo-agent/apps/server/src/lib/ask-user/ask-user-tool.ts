@@ -325,7 +325,7 @@ async function handOverPage(
           pageId,
           [startUrl, ctx.session.pages.getInfo(pageId)?.url],
           'declined' in response,
-          step?.key,
+          step,
         )
       }
       if (response.kind === 'takeover' && !('done' in response)) release()
@@ -371,7 +371,7 @@ async function preparePage(
   const step = kind === 'takeover' ? await pageStep(ctx, pageId) : undefined
   if (step && isInChat) {
     const url = ctx.session.pages.getInfo(pageId)?.url
-    if (wasStepLeft(ctx.session, ctx.caller?.id, url, pageId, step.key)) {
+    if (wasStepLeft(ctx.session, ctx.caller?.id, url, pageId, step)) {
       return {
         instead: textResult(stepLeft(pageId), {
           kind: 'takeover',
@@ -465,7 +465,7 @@ function useOpenTab(ctx: ToolContext, tab: OpenSiteTab): string {
 }
 
 function stepLeft(pageId: number): string {
-  return `The user was not asked again: they already had this step in this run, and page ${pageId} still shows it. Do not ask for it again. Reach the goal another way (another page or source), or finish everything else and say at the end what is missing.`
+  return `The user was not asked again: they were already asked for this in this run, and page ${pageId} still needs it. Do not ask for it again. Reach the goal another way (another page or source), or finish everything else and say at the end what is missing.`
 }
 
 export interface AskUserToolOptions {

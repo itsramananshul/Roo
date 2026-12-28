@@ -13,6 +13,8 @@ export interface PageStep {
   key: string
   /** A check or a sign-in, which goes away once the user has done it. */
   isKnown: boolean
+  /** Any step of a sign-in. */
+  isSignIn: boolean
 }
 
 export async function pageStep(
@@ -25,14 +27,18 @@ export async function pageStep(
     const info = ctx.session.pages.getInfo(pageId)
     const url = info?.url || attachedUrl
     const challenge = await probeChallenge(session, url)
-    if (challenge) return { key: `check ${challenge.provider}`, isKnown: true }
-    const field = await signInStep(session)
-    if (field) return { key: `sign-in ${field}`, isKnown: true }
-    const { pathname } = new URL(url)
-    return {
-      key: `page ${pathname}`,
-      isKnown: isNamedSignIn({ title: info?.title, url }),
+    if (challenge) {
+      return {
+        key: `check ${challenge.provider}`,
+        isKnown: true,
+        isSignIn: false,
+      }
     }
+    const field = await signInStep(session)
+    if (field) return { key: `sign-in ${field}`, isKnown: true, isSignIn: true }
+    const { pathname } = new URL(url)
+    const isSignIn = isNamedSignIn({ title: info?.title, url })
+    return { key: `page ${pathname}`, isKnown: isSignIn, isSignIn }
   } catch {
     return undefined
   }

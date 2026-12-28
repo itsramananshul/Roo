@@ -1,4 +1,5 @@
 import type { ChallengeDetection, ChallengeProvider } from './challenge'
+import { siteOf } from './site'
 
 /**
  * Solver state for human-verification hand-offs.
@@ -182,6 +183,8 @@ interface AskedPage {
   step?: string
   /** That is what it still wanted when the user was done with it. */
   isLeft: boolean
+  /** The user could not sign in, which goes for every step of that sign-in. */
+  isSignInDeclined: boolean
 }
 
 /**
@@ -218,7 +221,7 @@ export function noteUserAsked(
   pageId: number,
   urls: ReadonlyArray<string | undefined>,
   failed: boolean,
-  step?: string,
+  step?: { key: string; isSignIn: boolean },
 ): void {
   const asked = askedBy(session)
   const mine = asked.get(callerId ?? '') ?? []
@@ -228,7 +231,8 @@ export function noteUserAsked(
     hosts: new Set(urls.map(hostOf)),
     failed,
     isLeft: failed,
-    ...(step !== undefined && { step }),
+    isSignInDeclined: failed && step?.isSignIn === true,
+    ...(step !== undefined && { step: step.key }),
   })
 }
 
@@ -252,21 +256,27 @@ export function noteAskedOutcome(
 
 /**
  * Whether the user was already at this very step in this run and it is still
- * there. The next step of a sign-in, or a new check, is another matter.
+ * there. The next step of a sign-in, or a new check, is another matter, unless
+ * the user could not sign in at all.
  */
 export function wasStepLeft(
   session: object,
   callerId: string | undefined,
   url: string | undefined,
   pageId: number,
-  step: string,
+  step: { key: string; isSignIn: boolean },
 ): boolean {
   const host = hostOf(url)
+  const site = siteOf(`https://${host}`)
   return (askedBy(session).get(callerId ?? '') ?? []).some(
     (page) =>
-      page.isLeft &&
-      page.step === step &&
-      (host === '' ? page.pageId === pageId : page.hosts.has(host)),
+      (page.isLeft &&
+        page.step === step.key &&
+        (host === '' ? page.pageId === pageId : page.hosts.has(host))) ||
+      (page.isSignInDeclined &&
+        step.isSignIn &&
+        site !== undefined &&
+        [...page.hosts].some((host) => siteOf(`https://${host}`) === site)),
   )
 }
 
