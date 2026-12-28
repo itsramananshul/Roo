@@ -172,6 +172,11 @@ const PART_OF_EDITOR_FN = `function(){
     copy.querySelectorAll('[data-slate-placeholder],.cm-placeholder').forEach(function(n){n.remove()});
     return copy.textContent.replace(/[\\s\\u200B\\uFEFF]/g,'');
   }
+  // The other cells of its table are lost as well, also when they are empty.
+  var cells=f.querySelectorAll('td,th');
+  for(var c=0;c<cells.length;c++){
+    if(!this.contains(cells[c])&&!cells[c].contains(this)&&cells[c].getClientRects().length) return true;
+  }
   var things=f.querySelectorAll('img,video,audio,iframe,table,hr,input,textarea,select');
   for(var i=0;i<things.length;i++){
     var thing=things[i];
