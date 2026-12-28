@@ -9,6 +9,7 @@ const answer = (data?: unknown, message?: string) => ({
 })
 let local = answer()
 let providers = answer()
+let engine: 'auto' | 'local' | 'whisper' = 'auto'
 
 mock.module('@wxt-dev/storage', () => ({
   storage: { defineItem: () => ({}) },
@@ -17,7 +18,7 @@ mock.module('./voice-settings.hooks', () => ({
   useVoiceSettings: () => ({
     settings: {
       version: 2,
-      engine: 'auto',
+      engine,
       shortcut: ['AltRight'],
       shortcutEnabled: true,
       autoSend: false,
@@ -57,6 +58,7 @@ const count = (page: string, text: string) => page.split(text).length - 1
 beforeEach(() => {
   local = answer()
   providers = answer([openAi])
+  engine = 'auto'
 })
 
 it('shows one error, and no verdict on this computer, without the server', () => {
@@ -90,4 +92,42 @@ it('still says why the provider is used when this computer cannot', () => {
   const page = render()
   expect(count(page, NOT_AVAILABLE)).toBe(1)
   expect(page).not.toContain(NOT_CHECKED)
+})
+
+const appleStatus = (appleEngine: 'sf-speech' | 'whisper') => ({
+  platform: 'darwin',
+  apple: {
+    available: true,
+    engine: appleEngine,
+    locale: 'en-US',
+    installedLocales: ['en-US'],
+    modelStatus: 'installed',
+    permission: { required: true, status: 'authorized' },
+    download: { state: 'idle' },
+  },
+  whisper: { available: true, binary: '/bin/whisper', model: 'base' },
+})
+
+const checkIconClasses = (page: string) =>
+  [...page.matchAll(/<svg[^>]*class="([^"]*)"/g)]
+    .map((match) => match[1] ?? '')
+    .filter((classes) => classes.includes('circle-check'))
+
+it('keeps the green check icon from shrinking beside a long status', () => {
+  local = answer(appleStatus('sf-speech'))
+  engine = 'local'
+  let classes = checkIconClasses(render())
+  expect(classes.length).toBeGreaterThan(0)
+  for (const value of classes) expect(value.split(/\s+/)).toContain('shrink-0')
+
+  local = answer(appleStatus('whisper'))
+  engine = 'local'
+  classes = checkIconClasses(render())
+  expect(classes.length).toBeGreaterThan(0)
+  for (const value of classes) expect(value.split(/\s+/)).toContain('shrink-0')
+
+  engine = 'whisper'
+  classes = checkIconClasses(render())
+  expect(classes.length).toBeGreaterThan(0)
+  for (const value of classes) expect(value.split(/\s+/)).toContain('shrink-0')
 })
