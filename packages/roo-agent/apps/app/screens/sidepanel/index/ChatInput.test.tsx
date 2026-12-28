@@ -34,7 +34,7 @@ mock.module('@/lib/browser/helpers', () => ({
 mock.module('./PointAtButton', () => ({ PointAtButton: () => null }))
 mock.module('./VoiceInputButton', () => ({ VoiceInputButton: () => null }))
 
-const { act, createElement, useState } = await import('react')
+const { act, createElement, useLayoutEffect, useState } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { ChatInput } = await import('./ChatInput')
 
@@ -155,6 +155,59 @@ describe('undo in the composer', () => {
     await type('!')
     expect(text).toBe('from! code')
     expect(carets).toEqual(['from code'.length])
+  })
+})
+
+describe('a key right after the composer was drawn for another reason', () => {
+  const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  // act() runs every effect at once, which hides the moment this is about.
+  beforeEach(() => {
+    environment.IS_REACT_ACT_ENVIRONMENT = false
+  })
+  afterEach(() => {
+    environment.IS_REACT_ACT_ENVIRONMENT = true
+  })
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 50))
+
+  it('leaves the caret in the middle of the text', async () => {
+    let drawAgain: (count: number) => void = () => {}
+    let afterDrawing: (() => void) | undefined
+    function Owner() {
+      const [count, setCount] = useState(0)
+      drawAgain = setCount
+      useLayoutEffect(() => {
+        if (afterDrawing) queueMicrotask(afterDrawing)
+        afterDrawing = undefined
+      }, [count])
+      return createElement(Composer, { draft: 'hello world' })
+    }
+    root.render(createElement(Owner))
+    await wait()
+
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    let value = 'hello world'
+    Object.defineProperty(field, 'value', {
+      get: () => value,
+      set: (next: string) => {
+        value = next
+      },
+      configurable: true,
+    })
+    const carets: number[] = []
+    field.setSelectionRange = (start) => {
+      carets.push(start ?? -1)
+    }
+    afterDrawing = () => {
+      value = 'hello Xworld'
+      const { window } = globalThis as unknown as { window: { event: unknown } }
+      window.event = { type: 'input' }
+      handlers('textarea').onChange({ target: { value } })
+      window.event = undefined
+    }
+    drawAgain(1)
+    await wait()
+    expect(text).toBe('hello Xworld')
+    expect(carets).toEqual([])
   })
 })
 

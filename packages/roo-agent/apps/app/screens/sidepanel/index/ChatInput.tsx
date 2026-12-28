@@ -135,7 +135,9 @@ export const ChatInput = forwardRef<ChatInputHandle, ChatInputProps>(
       }
     }, [input])
 
-    useEffect(() => {
+    // Not in a passive effect: one that runs after the next key would put the
+    // text before that key back here.
+    useLayoutEffect(() => {
       inputRef.current = input
       mentionStateRef.current = mentionState
     })
