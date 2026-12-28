@@ -36,7 +36,6 @@ function appWith(rows: FakeElement[]) {
   ]
   const ctx: MacAppsContext = {
     conversationId: 'c1',
-    userRequest: () => 'delete the mail from Bob',
     session: new MacAppsSession(),
     platform: 'darwin',
     pollMs: 1,

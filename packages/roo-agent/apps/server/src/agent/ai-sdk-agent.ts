@@ -88,11 +88,6 @@ export interface AiSdkAgentConfig {
    * delivered instruction stays in place for the rest of the turn.
    */
   drainSteers?: () => string[]
-  /**
-   * What the user last asked, in their own words. The latest message of the
-   * prompt may be one that Roo wrote to go on with the task.
-   */
-  userRequest?: () => string | undefined
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -400,7 +395,6 @@ export class AiSdkAgent {
         // Native macOS apps; Full access on macOS only, never over /mcp.
         ...buildMacAppsToolSet({
           ...config.resolvedConfig,
-          userRequest: config.userRequest,
           hidesPrivateWindow: config.hidesPrivateWindow,
           outputFileAccess,
         }),

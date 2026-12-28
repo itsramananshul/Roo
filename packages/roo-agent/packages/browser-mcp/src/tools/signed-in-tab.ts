@@ -1,0 +1,129 @@
+/**
+ * Another open tab of the site a Full access agent wants the user to sign in
+ * to. Some sites keep the sign-in per tab, so a copy of a tab the user is
+ * signed in to starts with the sign-in form again: the agent should go on in
+ * the user's tab, not ask them to sign in once more.
+ */
+
+import { probeChallenge, showsSignInForm } from './challenge'
+import type { ToolContext } from './framework'
+import { visibleToCaller } from './private-tabs'
+import { pageHeldByOther } from './tab-guard'
+
+export interface OpenSiteTab {
+  pageId: number
+  title?: string
+  url: string
+}
+
+/** Tabs looked into, so that a window full of them does not hold the agent. */
+const MAX_LOOKS = 6
+
+/** By browser and agent, the tabs it was already told to try. */
+const toldTabs = new WeakMap<object, Map<string, Set<number>>>()
+
+function toldTo(session: object, callerId: string): Set<number> {
+  const key =
+    ((session as { protocol?: unknown }).protocol as object | undefined) ??
+    session
+  const callers = toldTabs.get(key) ?? new Map<string, Set<number>>()
+  toldTabs.set(key, callers)
+  const told = callers.get(callerId) ?? new Set<number>()
+  callers.set(callerId, told)
+  return told
+}
+
+/** The run is over: the next one looks at the tabs anew. */
+export function forgetSignedInTabs(session: object, callerId: string): void {
+  const key =
+    ((session as { protocol?: unknown }).protocol as object | undefined) ??
+    session
+  toldTabs.get(key)?.delete(callerId)
+}
+
+/** Second-level names under which countries hand out domains (co.uk). */
+const SHARED_SECOND_LEVEL = /^(ac|co|com|edu|gov|net|org)$/
+
+/**
+ * What two tabs of one site have in common: the domain without its
+ * subdomains, as a sign-in often has its own. An address without a domain
+ * (localhost, an IP) counts with its port. A wrong guess costs one look.
+ */
+function siteOf(url: string | undefined): string | undefined {
+  let parsed: URL
+  try {
+    parsed = new URL(url ?? '')
+  } catch {
+    return undefined
+  }
+  if (!/^https?:$/.test(parsed.protocol)) return undefined
+  const labels = parsed.hostname.split('.')
+  if (labels.length < 2 || /^[\d.]+$|:/.test(parsed.hostname))
+    return parsed.host
+  const short =
+    labels.length > 2 && SHARED_SECOND_LEVEL.test(labels.at(-2) ?? '')
+  return labels.slice(short ? -3 : -2).join('.')
+}
+
+/** A sign-in page by its name, for forms whose fields do not say so. */
+const SIGN_IN_PAGE = /\b(sign|log)[\s_-]?(in|on)\b|\banmelde/i
+
+function isNamedSignIn({ title, url }: { title?: string; url: string }) {
+  return SIGN_IN_PAGE.test(title ?? '') || SIGN_IN_PAGE.test(pathOf(url))
+}
+
+function pathOf(url: string): string {
+  try {
+    return new URL(url).pathname
+  } catch {
+    return ''
+  }
+}
+
+async function asksToSignIn(ctx: ToolContext, pageId: number, url: string) {
+  try {
+    const { session } = await ctx.session.pages.getSession(pageId)
+    return (
+      (await showsSignInForm(session)) ||
+      (await probeChallenge(session, url)) !== null
+    )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * An open tab of the same site as `pageId` that shows no sign-in form and
+ * that this agent was not told about yet; undefined when `pageId` itself does
+ * not ask to sign in. Each tab is named once, so that a tab that does not
+ * help cannot keep the agent from asking.
+ */
+export async function otherSignedInTab(
+  ctx: ToolContext,
+  pageId: number,
+): Promise<OpenSiteTab | undefined> {
+  if (!ctx.caller) return undefined
+  const pages = await ctx.session.pages.list()
+  const asked = pages.find((page) => page.pageId === pageId)
+  const site = siteOf(asked?.url)
+  if (!asked || !site) return undefined
+  const { session } = await ctx.session.pages.getSession(pageId)
+  if (!isNamedSignIn(asked) && !(await showsSignInForm(session)))
+    return undefined
+  const told = toldTo(ctx.session, ctx.caller.id)
+  const candidates = pages.filter(
+    (page) =>
+      page.pageId !== pageId &&
+      !told.has(page.pageId) &&
+      siteOf(page.url) === site &&
+      !isNamedSignIn(page) &&
+      visibleToCaller(ctx, page) &&
+      !pageHeldByOther(ctx.session, ctx.caller, page.pageId),
+  )
+  for (const page of candidates.slice(0, MAX_LOOKS)) {
+    if (await asksToSignIn(ctx, page.pageId, page.url)) continue
+    told.add(page.pageId)
+    return { pageId: page.pageId, title: page.title, url: page.url }
+  }
+  return undefined
+}

@@ -79,7 +79,6 @@ function setup(options: Parameters<typeof desk>[0] & { hides: boolean }) {
       conversationId: 'chat',
       platform: 'darwin',
       session,
-      userRequest: () => '',
       hidesPrivateWindow: async () => options.hides,
       run: async (req): Promise<ScriptOutcome> => {
         if (req.mode === 'check')

@@ -31,7 +31,6 @@ function scope(mode: () => ChatAccessMode | undefined, conversationId = 'c1') {
     conversationId,
     getBrowserContext: () => undefined,
     getAccessMode: mode,
-    getUserRequest: () => 'list my apps',
   }
 }
 
@@ -134,7 +133,7 @@ describe('mac_apps over /mcp', () => {
   )
 })
 
-describe('approving a destructive control over /mcp', () => {
+describe('a destructive control over /mcp', () => {
   const TREE = {
     app: { pid: 101, name: 'TextEdit', bundleId: 'com.apple.TextEdit' },
     windows: ['Untitled'],
@@ -164,7 +163,7 @@ describe('approving a destructive control over /mcp', () => {
       run: async (req) => {
         if (req.mode === 'act') {
           pressed.push(req.target.title ?? '')
-          return { ok: true, value: { ok: true } }
+          return { ok: true, value: { did: 'AXPress' } }
         }
         return { ok: true, value: req.mode === 'tree' ? TREE : APPS }
       },
@@ -191,115 +190,19 @@ describe('approving a destructive control over /mcp', () => {
       call,
       pressed,
       cards: () => askUserBroker.list(conversationId),
-      endRun: () => askUserBroker.withdrawConversation(conversationId),
       pressDelete: { action: 'press', ref: refOf(tree, 'Delete') },
       pressErase: { action: 'press', ref: refOf(tree, 'Erase') },
     }
   }
 
-  const soon = { callBudgetMs: 20 }
-
-  it('hands back before the client gives up, and presses once when the same step is repeated', async () => {
+  it('is pressed at once, and the user sees no question', async () => {
     const mac = await openDocument()
-    const first = await mac.call(mac.pressDelete, soon)
-    expect(first).toContain('has not answered yet')
-    expect(first).toContain('same arguments')
-    await mac.call(mac.pressDelete, soon)
-    const cards = mac.cards()
-    expect(cards).toHaveLength(1)
-
-    // No call is waiting: the answer alone must not press anything.
-    askUserBroker.answer(cards[0]?.id ?? '', { approved: true })
-    await Bun.sleep(5)
-    expect(mac.pressed).toEqual([])
-
-    expect(await mac.call(mac.pressDelete, soon)).toContain(
-      'approved by the user',
-    )
-    expect(mac.pressed).toEqual(['Delete'])
-
-    // One yes is for one press.
-    await mac.call(mac.pressDelete, soon)
-    expect(mac.pressed).toEqual(['Delete'])
-    expect(mac.cards()).toHaveLength(1)
-    mac.endRun()
-  })
-
-  it('keeps a no for the repeated step', async () => {
-    const mac = await openDocument()
-    await mac.call(mac.pressDelete, soon)
-    askUserBroker.answer(mac.cards()[0]?.id ?? '', { approved: false })
-    expect(await mac.call(mac.pressDelete, soon)).toContain('did not approve')
-    expect(mac.pressed).toEqual([])
-    expect(mac.cards()).toEqual([])
-  })
-
-  it('drops the question, and a yes to it, once the agent does something else', async () => {
-    const mac = await openDocument()
-    await mac.call(mac.pressDelete, soon)
-    await mac.call({ action: 'apps' })
-    expect(mac.cards()).toEqual([])
-
-    await mac.call(mac.pressDelete, soon)
-    askUserBroker.answer(mac.cards()[0]?.id ?? '', { approved: true })
-    await mac.call({ action: 'apps' })
-    await mac.call(mac.pressDelete, soon)
-    expect(mac.pressed).toEqual([])
-    expect(mac.cards()).toHaveLength(1)
-    mac.endRun()
-  })
-
-  it('presses once when a retry overlaps the calls it replaces', async () => {
-    const mac = await openDocument()
-    const gone = new AbortController()
-    const leftOpen = mac.call(mac.pressDelete)
-    await Bun.sleep(5)
-    const closedLate = mac
-      .call(mac.pressDelete, { signal: gone.signal })
-      .catch(() => 'closed')
-    await Bun.sleep(5)
-    const retry = mac.call(mac.pressDelete)
-    await Bun.sleep(5)
-    // A replaced call closing late must not take the retry's card along.
-    gone.abort()
-    const cards = mac.cards()
-    expect(cards).toHaveLength(1)
-    askUserBroker.answer(cards[0]?.id ?? '', { approved: true })
-    expect(await retry).toContain('approved by the user')
-    expect(await leftOpen).toContain('was repeated')
-    expect(await closedLate).toBe('closed')
-    expect(mac.pressed).toEqual(['Delete'])
-  })
-
-  it('asks for two different steps side by side', async () => {
-    const mac = await openDocument()
-    const both = () =>
-      Promise.all([
-        mac.call(mac.pressDelete, soon),
-        mac.call(mac.pressErase, soon),
-      ])
-    await both()
-    await both()
-    const cards = mac.cards()
-    expect(cards).toHaveLength(2)
-    for (const card of cards) {
-      askUserBroker.answer(card.id, {
-        approved: card.question.includes('"Erase"'),
-      })
-    }
-    await both()
-    expect(mac.pressed).toEqual(['Erase'])
-  })
-
-  it('withdraws the question when the waiting call is stopped', async () => {
-    const mac = await openDocument()
-    const stop = new AbortController()
-    const waiting = mac.call(mac.pressDelete, { signal: stop.signal })
-    await Bun.sleep(5)
-    expect(mac.cards()).toHaveLength(1)
-    stop.abort()
-    await waiting.catch(() => undefined)
-    expect(mac.cards()).toEqual([])
-    expect(mac.pressed).toEqual([])
+    const cards: unknown[] = []
+    const stop = askUserBroker.subscribe(() => cards.push(...mac.cards()))
+    expect(await mac.call(mac.pressDelete)).toContain('Pressed Button "Delete"')
+    expect(await mac.call(mac.pressErase)).toContain('Pressed Button "Erase"')
+    stop()
+    expect(mac.pressed).toEqual(['Delete', 'Erase'])
+    expect(cards).toEqual([])
   })
 })

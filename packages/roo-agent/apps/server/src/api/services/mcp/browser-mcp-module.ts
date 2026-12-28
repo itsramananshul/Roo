@@ -21,6 +21,7 @@ import type {
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
 import { hasHiddenWindow } from '@roo/browser-mcp/tools/private-tabs'
 import { endPageWork } from '@roo/browser-mcp/tools/run-end'
+import { forgetSignedInTabs } from '@roo/browser-mcp/tools/signed-in-tab'
 import {
   adoptSitePermissions,
   clearSitePermissions,
@@ -93,8 +94,6 @@ export interface BrowserToolLeaseInput {
    * (lib/page-access). Unset means Full access.
    */
   accessMode?: ChatAccessMode
-  /** ACP leases only: the user's latest message, for destructive consent. */
-  userRequest?: string
   /** The folder the user chose for the agent; its files need no yes. */
   workspaceDir?: string
   /**
@@ -107,7 +106,6 @@ export interface BrowserToolLeaseInput {
 /** Per-turn facts an ACP lease carries for the server tools. */
 export interface BrowserToolLeaseTurn {
   accessMode?: ChatAccessMode
-  userRequest?: string
   workspaceDir?: string
   memoryAllowed?: boolean
 }
@@ -120,8 +118,8 @@ export interface BrowserToolLease {
   readonly token: string
   updateBrowserContext(browserContext: BrowserContext | undefined): void
   /**
-   * Refreshes the access mode and, when given, the user's latest request and
-   * the folder the user chose (`undefined` when there is none any more).
+   * Refreshes the access mode and, when given, the folder the user chose
+   * (`undefined` when there is none any more).
    * Optional so lightweight lease doubles in tests need not implement it.
    */
   updateTurn?(turn: BrowserToolLeaseTurn): void
@@ -239,6 +237,7 @@ export class BrowserMcpModule {
       const ownerId = conversationOwnerId(conversationId)
       tabOwnershipOf(deps.browserSession).clearCloseGrants(ownerId)
       forgetUserAsked(deps.browserSession, ownerId)
+      forgetSignedInTabs(deps.browserSession, ownerId)
       void clearSitePermissions(deps.browserSession, ownerId).catch(() => {})
       void this.releaseTabs(conversationId, tabIds)
     })
@@ -290,9 +289,6 @@ export class BrowserMcpModule {
         if ('accessMode' in turn) this.applyAccessMode(record, turn.accessMode)
         // A change of the mode alone, mid-run, says nothing about the folder.
         if ('workspaceDir' in turn) record.workspaceDir = turn.workspaceDir
-        if (turn.userRequest !== undefined) {
-          record.userRequest = turn.userRequest
-        }
         if (turn.memoryAllowed !== undefined) {
           record.memoryAllowed = turn.memoryAllowed
         }
@@ -372,7 +368,6 @@ export class BrowserMcpModule {
           // Roo's own agent has mode-dependent tools such as mac_apps already.
           getAccessMode: () =>
             lease?.source === 'acp' ? lease.accessMode : undefined,
-          getUserRequest: () => lease?.userRequest,
           // Read lazily: the lease can change its memory permission mid-session.
           get memoryAllowed() {
             return lease?.memoryAllowed !== false
@@ -559,6 +554,7 @@ export class BrowserMcpModule {
     clearTimeout(this.clients.get(callerId)?.goneTimer)
     this.clients.delete(callerId)
     forgetUserAsked(this.deps.browserSession, callerId)
+    forgetSignedInTabs(this.deps.browserSession, callerId)
     void clearSitePermissions(this.deps.browserSession, callerId).catch(
       () => {},
     )

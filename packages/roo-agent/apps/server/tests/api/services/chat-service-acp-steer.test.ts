@@ -23,10 +23,6 @@ import {
 import { latestUserTurn } from '../../../src/agent/steering'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
-import type {
-  BrowserToolLeaseInput,
-  BrowserToolLeaseTurn,
-} from '../../../src/api/services/mcp/browser-mcp-module'
 import type { AcpAgentStreamInput } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import { logger } from '../../../src/lib/logger'
 
@@ -116,8 +112,6 @@ function fixture() {
   const listPages = mock(async () => [
     { tabId: 7, url: 'https://now.example/page', title: 'Now' },
   ])
-  /** What each turn's tools are told the user asked for. */
-  const asked: (string | undefined)[] = []
   const service = new ChatService({
     sessionStore: {
       get: () => undefined,
@@ -131,17 +125,12 @@ function fixture() {
       listPages,
     } as never,
     browserMcp: {
-      createLease: mock((input: BrowserToolLeaseInput) => {
-        asked.push(input.userRequest)
-        return {
-          token: 'lease',
-          updateBrowserContext: () => {},
-          updateTurn: (turn: BrowserToolLeaseTurn) => {
-            asked.push(turn.userRequest)
-          },
-          revoke: () => {},
-        }
-      }),
+      createLease: mock(() => ({
+        token: 'lease',
+        updateBrowserContext: () => {},
+        updateTurn: () => {},
+        revoke: () => {},
+      })),
     } as never,
     serverPort: 9100,
     acpAgentStore: {
@@ -180,7 +169,7 @@ function fixture() {
       ? Promise.resolve(turns[index] as Turn)
       : new Promise<Turn>((resolve) => waiting.push(resolve))
   services.add(service)
-  return { service, runs, runtime, steer, turns, nextTurn, listPages, asked }
+  return { service, runs, runtime, steer, turns, nextTurn, listPages }
 }
 
 /** Every service a test made, so no run outlives its test. */
@@ -598,44 +587,6 @@ describe('ACP steer now', () => {
 })
 
 describe('ACP goal loop', () => {
-  it("keeps the user's own request for the tools while the goal goes on", async () => {
-    const f = fixture()
-    const id = newConversation()
-    setGoal(id, 'delete the old drafts in Notes')
-    const response = await f.service.processMessage(
-      request(id, 'delete the old drafts in Notes'),
-      new AbortController().signal,
-    )
-    const done = readAll(response)
-    const first = await f.nextTurn(0)
-    await first.started
-    first.reply('one is gone')
-    const second = await f.nextTurn(1)
-    await second.started
-    expect(textOf(second.input.messages.at(-1))).toContain(
-      GOAL_CONTINUE_MESSAGE,
-    )
-    f.runs.enqueueSteer(id, "don't delete the newest")
-    second.reply('two are gone')
-    const third = await f.nextTurn(2)
-    await third.started
-    expect(textOf(third.input.messages.at(-1))).toContain(
-      "don't delete the newest",
-    )
-    f.runs.enqueueSteer(id, 'now delete the duplicates')
-    third.reply('all but one are gone')
-    const fourth = await f.nextTurn(3)
-    await fourth.started
-    fourth.reply('GOAL_COMPLETE: done')
-    await done
-    expect(f.asked).toEqual([
-      'delete the old drafts in Notes',
-      'delete the old drafts in Notes',
-      "delete the old drafts in Notes\n\ndon't delete the newest",
-      "delete the old drafts in Notes\n\ndon't delete the newest\n\nnow delete the duplicates",
-    ])
-  })
-
   it('prepends queued messages to the next goal turn and ends on a marker from this turn', async () => {
     const f = fixture()
     const id = newConversation()

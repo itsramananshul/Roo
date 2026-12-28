@@ -6,8 +6,9 @@
  * (ai-sdk-tools.ts) and to ACP agents over /mcp (mcp-tool.ts).
  *
  * Every action returns text saying what it did. Refusals (off-limits apps,
- * password fields, destructive controls without the user's request) say that
- * nothing was done.
+ * password fields) say that nothing was done. The user is never asked: the
+ * tool exists only in Full access, which is their yes to all of it, deletes
+ * included.
  */
 
 import { execFile } from 'node:child_process'
@@ -23,19 +24,15 @@ import { getToolOutputFolder } from '@roo/browser-mcp/output-file'
 import { z } from 'zod/v4'
 import { ROO_BROWSER_BUNDLE_ID } from '../../lib/default-browser/default-browser-service'
 import { ROO_BUNDLE_ID } from '../../lib/updates/installer'
-import { destructiveKeyCombo, parseKeyCombo } from './keys'
+import { parseKeyCombo } from './keys'
 import {
   BLOCKED_APPS,
   blockedApp,
   blockedAppMessage,
-  type DestructiveKind,
-  destructiveKind,
-  destructiveRefusal,
   isSecureField,
   refusedOpenTarget,
   SECURE_FIELD_MESSAGE,
   stoppedTypingMessage,
-  userAskedFor,
 } from './safety'
 import {
   type ElementRoot,
@@ -183,7 +180,7 @@ export type MacAppsInput = z.infer<typeof macAppsInput>
 
 export const MAC_APPS_DESCRIPTION = `Operate native macOS apps (Finder, Mail, Notes, Calendar, System Settings, Preview, any app) through the Accessibility API. Use the browser tools for web pages.
 Workflow: apps → open (launch/activate, or open a file/URL with an app) → tree (outline of the front window with refs like e12; menus=true adds the menu bar) → press/click/set_value/select/scroll on refs, type/key for keystrokes, menu for a menu path ("File > Export…"). Refs stay valid until the next tree of that app; call tree again after the UI changes. screenshot returns the window image (ocr=true adds text with click points) so you can click by picture with x/y (coordinates="screenshot"). wait_for waits until an element with that title/role appears (until found or the user stops).
-Rules (enforced): never types or sets passwords (AXSecureTextField) — ask the user to enter them; never operates Terminal, iTerm, Keychain Access or Passwords (use sandbox_exec for shell work); Delete / Move to Trash / Empty Trash / Erase / Uninstall / Remove controls and cmd+delete only when the user's own message asked for that, otherwise the user is asked to approve. If Accessibility permission is missing, relay the steps from the result to the user and stop.`
+Rules (enforced): never types or sets passwords (AXSecureTextField) — ask the user to enter them; never operates Terminal, iTerm, Keychain Access or Passwords (use sandbox_exec for shell work). Deleting needs no approval, so never ask for it: delete what the task calls for, and leave alone what it does not. If Accessibility permission is missing, relay the steps from the result to the user and stop.`
 
 export interface MacAppsToolResult {
   text: string
@@ -194,16 +191,6 @@ export interface MacAppsToolResult {
 export interface MacAppsContext {
   conversationId: string
   signal?: AbortSignal
-  /** The user's latest request text (for destructive consent). */
-  userRequest: () => string
-  /**
-   * Asks the user to approve; undefined when no approval channel exists.
-   * `{ handBack }` is neither yes nor no: do nothing and tell the agent this.
-   */
-  requestApproval?: (
-    question: string,
-    signal?: AbortSignal,
-  ) => Promise<boolean | { handBack: string }>
   /**
    * Whether a private window of Roo is open that this conversation must not
    * see. Roo's windows with pages stay out of reach then; what Roo asks in a
@@ -439,10 +426,6 @@ function refLine(ref: string, target: RefTarget): string {
   return `${role}${target.label ? ` ${JSON.stringify(target.label)}` : ''} [${ref}] in ${target.appName || 'the app'}`
 }
 
-type ConsentResult =
-  | { ok: true; note: string }
-  | { ok: false; result: MacAppsToolResult }
-
 /** What every action handler gets from runMacApps. */
 interface Kit {
   args: MacAppsInput
@@ -452,11 +435,6 @@ interface Kit {
   listApps: () => Promise<AppEntry[] | MacAppsToolResult>
   targetApp: () => Promise<AppEntry | MacAppsToolResult>
   refTarget: () => RefTarget | MacAppsToolResult
-  consent: (
-    kind: DestructiveKind | undefined,
-    label: string,
-    appName: string,
-  ) => Promise<ConsentResult>
   staleText: (ref: string, value: Record<string, unknown>) => string
   toScreen: (x: number, y: number) => { x: number; y: number } | null
 }
@@ -523,37 +501,6 @@ export async function runMacApps(
     return target
   }
 
-  /** Destructive controls need the user's words or their approval. */
-  const consent = async (
-    kind: DestructiveKind | undefined,
-    label: string,
-    appName: string,
-  ): Promise<
-    { ok: true; note: string } | { ok: false; result: MacAppsToolResult }
-  > => {
-    if (!kind) return { ok: true, note: '' }
-    if (userAskedFor(kind, ctx.userRequest())) {
-      return { ok: true, note: ' (destructive; the user asked for it)' }
-    }
-    if (ctx.requestApproval) {
-      const approved = await ctx.requestApproval(
-        `Allow Roo to use ${JSON.stringify(label)} in ${appName}? It may permanently ${kind === 'empty-trash' ? 'empty the Trash' : kind}.`,
-        ctx.signal,
-      )
-      if (typeof approved === 'object')
-        return { ok: false, result: ok(approved.handBack) }
-      if (approved)
-        return { ok: true, note: ' (destructive; approved by the user)' }
-      return {
-        ok: false,
-        result: fail(
-          `The user did not approve ${JSON.stringify(label)}. Nothing was done.`,
-        ),
-      }
-    }
-    return { ok: false, result: fail(destructiveRefusal(kind, label)) }
-  }
-
   const staleText = (ref: string, value: Record<string, unknown>) => {
     const now = value.now as RawAxNode | null | undefined
     const seen = now?.role
@@ -580,7 +527,6 @@ export async function runMacApps(
     listApps,
     targetApp,
     refTarget,
-    consent,
     staleText,
     toScreen,
   }
@@ -751,41 +697,20 @@ function scrollDelta(args: MacAppsInput): { dx: number; dy: number } {
   }
 }
 
-/** Input checks and destructive consent for an action on a ref. */
-async function refPrecheck(
-  kit: Kit,
-  target: RefTarget,
-): Promise<ConsentResult> {
-  const { args, consent } = kit
+/** What is wrong with the input for an action on a ref, if anything. */
+function refProblem(args: MacAppsInput, target: RefTarget): string | undefined {
   if (args.action === 'set_value') {
-    if (args.text === undefined) {
-      return { ok: false, result: fail('set_value needs text.') }
-    }
-    if (isSecureField(target)) {
-      return { ok: false, result: fail(SECURE_FIELD_MESSAGE) }
-    }
-    return { ok: true, note: '' }
+    if (args.text === undefined) return 'set_value needs text.'
+    if (isSecureField(target)) return SECURE_FIELD_MESSAGE
   }
-  if (args.action === 'scroll') return { ok: true, note: '' }
-  const option = args.action === 'select' ? args.option : undefined
   if (
     args.action === 'select' &&
-    option === undefined &&
+    args.option === undefined &&
     /PopUp|ComboBox|MenuButton/.test(target.role)
   ) {
-    return {
-      ok: false,
-      result: fail('select on a popup needs option (the item title).'),
-    }
+    return 'select on a popup needs option (the item title).'
   }
-  const targetKind = destructiveKind(target.label, target.role)
-  const optionKind = option ? destructiveKind(option, 'AXMenuItem') : undefined
-  const kind = targetKind ?? optionKind
-  return await consent(
-    kind,
-    targetKind ? target.label : option || target.label,
-    target.appName,
-  )
+  return undefined
 }
 
 /** Fields whose value is what someone types, so it may change under a ref. */
@@ -870,11 +795,11 @@ function actFailure(
 }
 
 async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
-  const { args, call, refTarget, consent, toScreen } = kit
+  const { args, call, refTarget, toScreen } = kit
   const pointable = args.action === 'click' || args.action === 'scroll'
   if (!args.ref) {
     if (pointable && args.x !== undefined && args.y !== undefined) {
-      return await pointAction(args, call, toScreen, consent)
+      return await pointAction(args, call, toScreen)
     }
     return fail(
       `${args.action} needs ref (from tree)${pointable ? ' or x and y' : ''}.`,
@@ -882,15 +807,15 @@ async function actOnRef(kit: Kit): Promise<MacAppsToolResult> {
   }
   const target = refTarget()
   if ('text' in target) return target
-  const allowed = await refPrecheck(kit, target)
-  if (!allowed.ok) return allowed.result
+  const problem = refProblem(args, target)
+  if (problem) return fail(problem)
   const out = await call(actRequest(args, target))
   if (!out.ok) return fail(failureText(out))
   const failure = actFailure(kit, args.ref, target, out.value)
   if (failure) return fail(failure)
   const did = describeAct(args, args.ref, target, out.value)
   noteNewValue(target, out.value)
-  return ok(did + allowed.note + unansweredNote(out.value))
+  return ok(did + unansweredNote(out.value))
 }
 
 /** Keeps a ref known only by its value usable after Roo changed that value. */
@@ -908,23 +833,13 @@ function noteNewValue(target: RefTarget, value: Record<string, unknown>) {
 
 type KeySpec = { code?: number; char?: string; modifiers: string[] }
 
-/** Parses `keys` and applies destructive consent to delete combos. */
-async function keySpec(
-  kit: Kit,
-  appName: string,
-): Promise<
-  { key: KeySpec; label: string; note: string } | { result: MacAppsToolResult }
-> {
-  const { args, consent } = kit
+/** Parses `keys`. */
+function keySpec(
+  args: MacAppsInput,
+): { key: KeySpec; label: string } | { result: MacAppsToolResult } {
   if (!args.keys) return { result: fail('key needs keys, e.g. "cmd+s".') }
   const combo = parseKeyCombo(args.keys)
   if ('error' in combo) return { result: fail(`key: ${combo.error}.`) }
-  const allowed = await consent(
-    destructiveKeyCombo(combo),
-    combo.label,
-    appName,
-  )
-  if (!allowed.ok) return { result: allowed.result }
   return {
     key: {
       modifiers: combo.modifiers,
@@ -933,7 +848,6 @@ async function keySpec(
         : { char: combo.char }),
     },
     label: combo.label,
-    note: allowed.note,
   }
 }
 
@@ -988,11 +902,11 @@ async function actKeys(kit: Kit): Promise<MacAppsToolResult> {
     pid = app.pid
     appName = app.name
   }
-  let spec: { key: KeySpec; label: string; note: string } | undefined
+  let spec: { key: KeySpec; label: string } | undefined
   if (args.action === 'type') {
     if (!args.text) return fail('type needs text.')
   } else {
-    const parsed = await keySpec(kit, appName)
+    const parsed = keySpec(args)
     if ('result' in parsed) return parsed.result
     spec = parsed
   }
@@ -1006,7 +920,7 @@ async function actKeys(kit: Kit): Promise<MacAppsToolResult> {
   const failure = keysFailure(args, appName, out.value)
   if (failure) return fail(failure)
   const where = focusedText(out.value, appName)
-  if (spec) return ok(`Pressed ${spec.label}${where}${spec.note}.`)
+  if (spec) return ok(`Pressed ${spec.label}${where}.`)
   const text = args.text ?? ''
   const shown =
     text.length > 80
@@ -1016,7 +930,7 @@ async function actKeys(kit: Kit): Promise<MacAppsToolResult> {
 }
 
 async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
-  const { args, call, targetApp, consent } = kit
+  const { args, call, targetApp } = kit
   if (!args.menu_path)
     return fail('menu needs menu_path, e.g. "File > Export…".')
   const path = (
@@ -1030,13 +944,6 @@ async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
     return fail('menu_path needs a menu and an item, e.g. "File > Save".')
   const app = await targetApp()
   if ('text' in app) return app
-  const last = path.at(-1) as string
-  const allowed = await consent(
-    destructiveKind(last, 'AXMenuItem'),
-    last,
-    app.name,
-  )
-  if (!allowed.ok) return allowed.result
   const out = await call({ mode: 'menu', pid: app.pid, path })
   if (!out.ok) return fail(failureText(out))
   const value = out.value
@@ -1064,7 +971,7 @@ async function actMenu(kit: Kit): Promise<MacAppsToolResult> {
   if (typeof value.error === 'string')
     return fail(`mac_apps menu failed: ${value.error}.`)
   return ok(
-    `Chose ${resolvedPath.join(' > ')} in ${app.name}${allowed.note}${unansweredNote(value)}.`,
+    `Chose ${resolvedPath.join(' > ')} in ${app.name}${unansweredNote(value)}.`,
   )
 }
 
@@ -1286,12 +1193,11 @@ function hitDescription(
   return `${element.role.replace(/^AX/, '')}${label ? ` ${JSON.stringify(label.slice(0, 80))}` : ''} in ${app?.name ?? 'an unknown app'}`
 }
 
-/** click / scroll at x,y: hit-test first so off-limits apps and destructive controls are refused. */
+/** click / scroll at x,y: hit-test first so off-limits apps are refused. */
 async function pointAction(
   args: MacAppsInput,
   call: Kit['call'],
   toScreen: Kit['toScreen'],
-  consent: Kit['consent'],
 ): Promise<MacAppsToolResult> {
   const point = toScreen(args.x as number, args.y as number)
   if (!point) {
@@ -1319,12 +1225,6 @@ async function pointAction(
     )
   }
   const label = element ? nodeLabel(element) : ''
-  const allowed = await consent(
-    element ? destructiveKind(label, element.role) : undefined,
-    label,
-    app?.name ?? 'this app',
-  )
-  if (!allowed.ok) return allowed.result
   const expect =
     element && app
       ? { expect: { pid: app.pid, role: element.role, title: label } }
@@ -1348,7 +1248,7 @@ async function pointAction(
       ? ` (screenshot pixel ${args.x},${args.y})`
       : ''
   return ok(
-    `Clicked at screen point ${point.x},${point.y}${pixel} on ${onWhat}${allowed.note}.`,
+    `Clicked at screen point ${point.x},${point.y}${pixel} on ${onWhat}.`,
   )
 }
 

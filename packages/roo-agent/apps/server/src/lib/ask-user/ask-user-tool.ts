@@ -47,6 +47,10 @@ import {
 } from '@roo/browser-mcp/tools/framework'
 import { frontPage } from '@roo/browser-mcp/tools/private-tabs'
 import {
+  type OpenSiteTab,
+  otherSignedInTab,
+} from '@roo/browser-mcp/tools/signed-in-tab'
+import {
   otherAgentRefusal,
   pageHeldByOther,
 } from '@roo/browser-mcp/tools/tab-guard'
@@ -315,6 +319,7 @@ async function preparePage(
 ): Promise<
   | { page?: AskUserPage; handed?: HandedPage; open?: AskUserRequest }
   | { refusal: string }
+  | { signedIn: OpenSiteTab }
 > {
   if (kind !== 'takeover' && requested === undefined) return {}
   const resolved = await resolveOwnTakeoverPage(ctx, requested, browserContext)
@@ -323,6 +328,10 @@ async function preparePage(
   if (pageId === undefined) return {}
   const open = kind === 'takeover' ? openTakeover(pageId) : undefined
   if (open) return { open }
+  if (kind === 'takeover' && ctx.fullAccess) {
+    const signedIn = await otherSignedInTab(ctx, pageId).catch(() => undefined)
+    if (signedIn) return { signedIn }
+  }
   const handed =
     kind === 'takeover' ? await handOverPage(ctx, pageId) : undefined
   const page = await describePage(ctx.session, pageId).catch(() => ({ pageId }))
@@ -392,6 +401,17 @@ function watchTab(
 export const FULL_ACCESS_APPROVAL =
   'The user was not asked: they chose Full access, which is their yes to everything their task needs. If the task calls for this step, do it now. If it goes beyond what they asked for, leave it out and say so at the end.'
 
+/**
+ * The answer to a question in Full access, where the chat never stops for one.
+ * A scheduled task may still ask: nobody reads its reply while it runs.
+ */
+export const FULL_ACCESS_QUESTION =
+  'The user was not asked: in Full access nothing stops for a question. Look it up in their open tabs, pages, files or this conversation, else pick the most reasonable option and go on, and say at the end what you chose. If only they can know it and nothing works without it, finish everything else first and ask in your final message. For a login, password, CAPTCHA, code or payment on a page use kind "takeover".'
+
+function useOpenTab(tab: OpenSiteTab): string {
+  return `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is another open tab of this site and shows no sign-in form, so they are probably signed in there. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
+}
+
 export interface AskUserToolOptions {
   broker?: AskUserBroker
   /** Injectable for tests; defaults to the browser `snapshot` tool. */
@@ -413,7 +433,7 @@ export function createAskUserToolFactory(
       description:
         'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); when the user asked you to close their own tabs, ask one "approval" with `close_pages` listing every page to close (the card lists them), and once approved close them with tabs action="close"; "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       fullAccessDescription:
-        'Ask the user only for what only they have, then continue with their answer. kind "question" asks for information you cannot find (offer `choices` when there are a few likely answers); "takeover" hands the user a tab to do something only they can do (a login, password, CAPTCHA, 2FA code, payment details) and waits for Done. In Full access only use those two kinds for what only the user can provide, and do everything else yourself; never stop for permission. The user may answer from the side panel or their phone; the run waits as long as it takes.',
+        'Hand the user a tab for what only they can do there: kind "takeover" for a login, password, CAPTCHA, 2FA code or payment details, then it waits for Done and you go on in that tab. Before you ask for a login, look in their open tabs: they may be signed in to the site already, and you may work in those tabs. The user chose Full access, so nothing else stops for them: an "approval" is never asked, and a "question" only in a scheduled task that cannot go on without the answer. The user may answer from the side panel or their phone; the run waits as long as it takes.',
       input: z.object({
         question: z
           .string()
@@ -458,6 +478,13 @@ export function createAskUserToolFactory(
             fullAccess: true,
           })
         }
+        const inFullAccessChat = ctx.fullAccess && ctx.attended !== false
+        if (inFullAccessChat && args.kind === 'question') {
+          return textResult(FULL_ACCESS_QUESTION, {
+            kind: 'question',
+            fullAccess: true,
+          })
+        }
         // Checked first, so a refusal leaves nothing set up to undo.
         const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
         if ('refusal' in close) return errorResult(close.refusal)
@@ -470,6 +497,13 @@ export function createAskUserToolFactory(
           (pageId) => broker.openTakeover(scope.conversationId, pageId),
         )
         if ('refusal' in target) return errorResult(target.refusal)
+        if ('signedIn' in target) {
+          return textResult(useOpenTab(target.signedIn), {
+            kind: 'takeover',
+            fullAccess: true,
+            page: target.signedIn.pageId,
+          })
+        }
         // The page is the user's already: wait with them, no second card.
         if (target.open) return await collect(target.open, ctx)
         const { page, handed } = target

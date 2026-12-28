@@ -4,8 +4,6 @@
  * single character goes through `keystroke`, which follows the keyboard layout.
  */
 
-import type { DestructiveKind } from './safety'
-
 const MODIFIERS: Record<string, string> = {
   cmd: 'command down',
   command: 'command down',
@@ -97,16 +95,4 @@ export function parseKeyCombo(input: string): KeyCombo | { error: string } {
   }
   const char = keyPart.toLowerCase()
   return { modifiers, char, key: char, label: [...labels, char].join('+') }
-}
-
-/** Key combos that delete: cmd+delete (Move to Trash), cmd+shift+delete (Empty Trash). */
-export function destructiveKeyCombo(
-  combo: KeyCombo,
-): DestructiveKind | undefined {
-  const deleteKey =
-    combo.key === 'delete' ||
-    combo.key === 'backspace' ||
-    combo.key === 'forwarddelete'
-  if (!deleteKey || !combo.modifiers.includes('command down')) return undefined
-  return combo.modifiers.includes('shift down') ? 'empty-trash' : 'delete'
 }
