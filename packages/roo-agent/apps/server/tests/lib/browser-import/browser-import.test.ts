@@ -168,6 +168,33 @@ describe('BrowserImportService', () => {
     expect(byId['chrome:Default']?.data.passwords.method).toBe('builtin')
   })
 
+  it('keeps profiles with the same name apart', async () => {
+    const { home, service } = setup()
+    writeLocalState(join(home, EDGE), {
+      Default: 'Personal',
+      'Profile 1': 'Personal',
+    })
+    writeChromiumProfile(join(home, EDGE, 'Default'), {
+      bookmarks: edgeBookmarks(),
+    })
+    writeChromiumProfile(join(home, EDGE, 'Profile 1'), {
+      bookmarks: edgeBookmarks(),
+    })
+
+    const sources = await service.listSources()
+    const first = sources.find((source) => source.id === 'edge:Default')
+    const second = sources.find((source) => source.id === 'edge:Profile 1')
+
+    expect(first?.profileName).toBe('Personal')
+    expect(second?.profileName).toBe('Personal (Profile 1)')
+    expect(first?.importFolderTitle).toBe(
+      'Imported from Microsoft Edge (Personal)',
+    )
+    expect(second?.importFolderTitle).toBe(
+      'Imported from Microsoft Edge (Personal (Profile 1))',
+    )
+  })
+
   it('reads Chromium bookmarks with the bar at the top', async () => {
     const { home, service } = setup()
     writeChromiumProfile(join(home, EDGE, 'Default'), {

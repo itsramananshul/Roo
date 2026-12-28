@@ -377,12 +377,27 @@ export class BrowserImportService {
       ]
     }
     const several = profiles.length > 1
-    return profiles.map((profile) => ({
-      browser,
-      root,
-      profile,
-      source: makeSource(browser, profile.id, profile.name, several, profile),
-    }))
+    const nameCounts = new Map<string, number>()
+    for (const profile of profiles) {
+      nameCounts.set(profile.name, (nameCounts.get(profile.name) ?? 0) + 1)
+    }
+    const seenNames = new Map<string, number>()
+    return profiles.map((profile) => {
+      let profileName = profile.name
+      if ((nameCounts.get(profileName) ?? 0) > 1) {
+        const seen = seenNames.get(profileName) ?? 0
+        seenNames.set(profileName, seen + 1)
+        // The first keeps the old folder title, so a folder imported earlier
+        // is reused; the next ones are named by their profile folder.
+        if (seen > 0) profileName = `${profileName} (${profile.id})`
+      }
+      return {
+        browser,
+        root,
+        profile,
+        source: makeSource(browser, profile.id, profileName, several, profile),
+      }
+    })
   }
 }
 
