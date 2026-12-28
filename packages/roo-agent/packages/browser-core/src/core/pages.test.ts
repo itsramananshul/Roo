@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import { PageGoneError } from '../backends/cdp'
+import { actingFor, currentActor } from './actor'
 import type { CdpConnection } from './connection'
 import { PageManager, PageUnresponsiveError } from './pages'
 
@@ -669,6 +670,162 @@ describe('PageManager', () => {
       // Later calls reuse the enabled session.
       expect((await pages.getSession(1)).sessionId).toBe('S1')
       expect(browser.events.filter((e) => e === 'Page.enable')).toHaveLength(3)
+    })
+  })
+
+  describe('a tab the browser put to sleep', () => {
+    /** Such a tab has a history but no renderer until it is loaded again. */
+    function sleepingBrowser(width = 0) {
+      const calls: string[] = []
+      const state = { asleep: true, width, tabId: 42, targetId: 'target-a' }
+      const listeners = new Map<string, (p: unknown, s: string) => void>()
+      const enable = (domain: string) => async () => {
+        if (state.asleep) throw new PageGoneError('crashed', `${domain}.enable`)
+        return {}
+      }
+      const cdp = {
+        Browser: {
+          getTabs: async () => ({
+            tabs: [
+              {
+                ...tab(state.targetId, 'https://a.example'),
+                tabId: state.tabId,
+                isActive: false,
+              },
+            ],
+          }),
+          getWindowForTarget: async () => ({
+            windowId: 7,
+            bounds: { width: 1200, height: 900 },
+          }),
+          activateTab: async () => {
+            calls.push('activate')
+          },
+        },
+        Target: {
+          attachToTarget: async ({ targetId }: { targetId: string }) => ({
+            sessionId: `session of ${targetId}`,
+          }),
+        },
+        session: () => ({
+          Page: {
+            enable: enable('Page'),
+            getNavigationHistory: async () => ({
+              currentIndex: 1,
+              entries: [{ id: 5 }, { id: 9 }],
+            }),
+            navigateToHistoryEntry: async (p: { entryId: number }) => {
+              calls.push(`load entry ${p.entryId}`)
+              // As an agent's own step it would wait for a watch on the page,
+              // which itself waits for the page to wake.
+              expect(currentActor()).toBeUndefined()
+              state.asleep = false
+            },
+            getLayoutMetrics: async () => ({
+              cssLayoutViewport: { clientWidth: state.width },
+            }),
+          },
+          DOM: { enable: enable('DOM') },
+          Runtime: {
+            enable: enable('Runtime'),
+            evaluate: async () => ({
+              result: { value: { readyState: 'complete', url: '' } },
+            }),
+          },
+          Accessibility: { enable: enable('Accessibility') },
+          Emulation: {
+            setDeviceMetricsOverride: async (p: {
+              width: number
+              height: number
+            }) => {
+              if (state.asleep) throw new Error('this ends the browser')
+              calls.push(`size ${p.width}`)
+              state.width = p.width
+            },
+            clearDeviceMetricsOverride: async () => {
+              calls.push('no emulation')
+            },
+          },
+        }),
+        onSessionEvent: (event: string, listener: () => void) => {
+          listeners.set(event, listener)
+          return () => listeners.delete(event)
+        },
+        connectionEpoch: () => 1,
+        isConnected: () => true,
+      } as unknown as CdpConnection
+      return { cdp, calls, state, listeners }
+    }
+
+    it('loads its current page once, in the background, for all callers', async () => {
+      const { cdp, calls } = sleepingBrowser(800)
+      const pages = new PageManager(cdp)
+      await pages.list()
+      const got = await actingFor({ id: 'agent', acting: true }, () =>
+        Promise.all([pages.getSession(1), pages.getSession(1)]),
+      )
+      expect(got.map((page) => page.sessionId)).toEqual([
+        'session of target-a',
+        'session of target-a',
+      ])
+      expect(calls).toEqual(['load entry 9'])
+    })
+
+    it('stays asleep for a caller that does not need its content', async () => {
+      const { cdp, calls } = sleepingBrowser()
+      const pages = new PageManager(cdp)
+      await pages.list()
+      await pages.getSession(1, { allowUnresponsive: true })
+      await expect(pages.getSession(1, { wake: false })).rejects.toThrow()
+      expect(calls).toEqual([])
+    })
+
+    it('gets the size of its window after each load, without emulation', async () => {
+      const { cdp, calls, state, listeners } = sleepingBrowser()
+      const pages = new PageManager(cdp)
+      await pages.list()
+      const { sessionId } = await pages.getSession(1)
+      expect(calls).toEqual(['load entry 9', 'size 1200', 'no emulation'])
+
+      const navigated = listeners.get('Page.frameNavigated')
+      state.width = 0
+      navigated?.({ frame: { id: 'child', parentId: 'top' } }, sessionId)
+      navigated?.({ frame: { id: 'top' } }, 'another page')
+      await Bun.sleep(5)
+      expect(calls).toHaveLength(3)
+      navigated?.({ frame: { id: 'top' } }, sessionId)
+      await Bun.sleep(5)
+      expect(calls.slice(3)).toEqual(['size 1200', 'no emulation'])
+
+      pages.detachSession(sessionId)
+      expect(listeners.size).toBe(0)
+    })
+
+    it('keeps its page id when the browser gives it a new tab id', async () => {
+      const { cdp, state } = sleepingBrowser(800)
+      const gone: number[] = []
+      const pages = new PageManager(cdp, {
+        onPageDetached: (pageId) => gone.push(pageId),
+      })
+      await pages.list()
+      state.tabId = 43
+      state.targetId = 'target-b'
+      pages.replaceTab(42, 43)
+      expect(pages.getTabId(1)).toBe(43)
+      expect((await pages.getSession(1)).targetId).toBe('target-b')
+      expect((await pages.list()).map((page) => page.pageId)).toEqual([1])
+      expect(gone).toEqual([1])
+    })
+
+    it('leaves the page ids alone when the new tab was listed first', async () => {
+      const { cdp, state } = sleepingBrowser(800)
+      const pages = new PageManager(cdp)
+      await pages.list()
+      state.tabId = 43
+      state.targetId = 'target-b'
+      await pages.list()
+      pages.replaceTab(42, 43)
+      expect((await pages.list()).map((page) => page.pageId)).toEqual([2])
     })
   })
 })

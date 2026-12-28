@@ -1329,7 +1329,10 @@ describe('ChatService history persistence', () => {
 
 describe('ChatService replaced tab', () => {
   it('keeps the chat tab claim under the new tab id', () => {
-    const session = {}
+    const replaced: number[][] = []
+    const session = {
+      pages: { replaceTab: (...ids: number[]) => replaced.push(ids) },
+    }
     const service = new ChatService({
       sessionStore: createSessionStore() as never,
       browser: { session } as never,
@@ -1344,5 +1347,6 @@ describe('ChatService replaced tab', () => {
     expect(ownership.get(10)).toBeUndefined()
     expect(ownership.get(11)?.ownerId).toBe(caller.id)
     expect(ownership.mayClose(11, caller)).toBe(true)
+    expect(replaced).toEqual([[10, 11]])
   })
 })

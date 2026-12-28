@@ -5,11 +5,14 @@ import type {
 } from '@roo/cdp-protocol/domains/browser'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { logger } from '../logger'
+import { actingForNobody } from './actor'
 import {
   type CdpConnection,
   EXCLUDED_URL_PREFIXES,
   type SessionId,
 } from './connection'
+import { waitForLoad } from './navigation'
+import { BackgroundSizes, isCrashed, loadSleepingPage } from './sleeping-tabs'
 import { isPrivateWindow } from './windows'
 
 export interface PageInfo {
@@ -74,6 +77,9 @@ export interface PageManagerHooks {
  * timeout, because Chromium never reports such a dialog to a new session.
  */
 const ATTACH_RESPONSE_PROBE_MS = 3_000
+
+/** How long a caller waits for a sleeping tab to finish loading its page. */
+const WAKE_LOAD_WAIT_MS = 5_000
 
 /** Cap on the browser-side tab lookup that explains an unresponsive page. */
 const TAB_INFO_PROBE_MS = 2_000
@@ -186,6 +192,9 @@ export class PageManager {
    * re-runs the enables on it instead of attaching yet another session.
    */
   private readonly crashedAttach = new Map<string, SessionId>()
+  /** Sleeping tabs being loaded again, keyed by targetId (deduped). */
+  private readonly waking = new Map<string, Promise<SessionId>>()
+  private readonly backgroundSizes: BackgroundSizes
   /** Whose tabs each window seen so far holds; see `replacementWindow`. */
   private readonly windowOwners = new Map<number, string>()
   private connectionEpoch: number
@@ -196,6 +205,7 @@ export class PageManager {
     private readonly hooks: PageManagerHooks = {},
   ) {
     this.connectionEpoch = cdp.connectionEpoch()
+    this.backgroundSizes = new BackgroundSizes(cdp)
   }
 
   /** Reconcile the registry with the browser's live tabs (upsert + drop vanished). */
@@ -267,14 +277,18 @@ export class PageManager {
    * there); `allowUnresponsive` returns the session as soon as it is
    * attached, without waiting on the renderer, for browser-side commands
    * (Page.navigate, Page.reload) that work while the renderer is blocked.
+   *
+   * A tab the browser put to sleep is loaded again first, in the background.
+   * `wake: false` (and `allowUnresponsive`) leaves it asleep.
    */
   async getSession(
     pageId: number,
-    opts: { allowUnresponsive?: boolean } = {},
+    opts: { allowUnresponsive?: boolean; wake?: boolean } = {},
   ): Promise<PageSession> {
     const reconnected = await this.ensureConnected()
     let info = this.pages.get(pageId)
-    if (!info || reconnected) {
+    // A replaced tab has no target until the browser is asked for it.
+    if (!info?.targetId || reconnected) {
       await this.list()
       info = this.pages.get(pageId)
     }
@@ -285,6 +299,7 @@ export class PageManager {
       info.targetId,
       pageId,
       opts.allowUnresponsive ?? false,
+      opts.wake ?? true,
     )
     return {
       targetId: info.targetId,
@@ -344,6 +359,23 @@ export class PageManager {
       await this.list()
       return this.pages.get(pageId)
     }
+  }
+
+  /**
+   * The browser put a tab to sleep, or brought one back, and gave it a new tab
+   * id: it is still the same page. A page listed under its new tab id already
+   * keeps the page id it got there.
+   */
+  replaceTab(fromTabId: number, toTabId: number): void {
+    const info = this.findByTab(fromTabId)
+    if (!info || this.findByTab(toTabId)) return
+    const sessionId = this.sessions.get(info.targetId)
+    if (sessionId) this.backgroundSizes.forget(sessionId)
+    this.sessions.delete(info.targetId)
+    this.attaching.delete(info.targetId)
+    this.crashedAttach.delete(info.targetId)
+    this.hooks.onPageDetached?.(info.pageId)
+    this.pages.set(info.pageId, { ...info, tabId: toTabId, targetId: '' })
   }
 
   /** Internal browser pages (Roo's own included) resolve to no page. */
@@ -576,6 +608,7 @@ export class PageManager {
   }
 
   detachSession(sessionId: SessionId): void {
+    this.backgroundSizes.forget(sessionId)
     for (const [targetId, pending] of this.attaching) {
       if (pending.sessionId === sessionId) this.attaching.delete(targetId)
     }
@@ -603,8 +636,13 @@ export class PageManager {
     targetId: string,
     pageId: number,
     allowUnresponsive: boolean,
+    wake: boolean,
   ): Promise<SessionId> {
     await this.ensureConnected()
+    if (wake && !allowUnresponsive) {
+      const waking = this.waking.get(targetId)
+      if (waking) return waking
+    }
     const cached = this.sessions.get(targetId)
     if (cached) return cached
 
@@ -612,6 +650,48 @@ export class PageManager {
       this.attaching.get(targetId) ?? (await this.startAttach(targetId, pageId))
     // Browser-side commands need only the attached session, not the enables.
     if (allowUnresponsive) return pending.sessionId
+    try {
+      return await this.answering(pending)
+    } catch (error) {
+      if (!wake || !isCrashed(error)) throw error
+      let waking = this.waking.get(targetId)
+      if (!waking) {
+        waking = actingForNobody(() =>
+          this.wake(targetId, pending, error),
+        ).finally(() => this.waking.delete(targetId))
+        this.waking.set(targetId, waking)
+      }
+      return waking
+    }
+  }
+
+  /** Once per call: a tab that crashes again while loading stays an error. */
+  private async wake(
+    targetId: string,
+    asleep: PendingAttach,
+    crashed: unknown,
+  ): Promise<SessionId> {
+    const { pageId, sessionId } = asleep
+    const session = this.cdp.session(sessionId)
+    if (!(await loadSleepingPage(session))) throw crashed
+    await this.answering(
+      this.attaching.get(targetId) ??
+        (await this.startAttach(targetId, pageId)),
+    )
+    const load = await waitForLoad(
+      session,
+      { returnAfterMs: WAKE_LOAD_WAIT_MS },
+      this.hooks.watchDialog &&
+        ((listener) =>
+          this.hooks.watchDialog?.(pageId, listener) ?? (() => {})),
+    )
+    if (!load.dialog) await this.backgroundSizes.ensure(sessionId, targetId)
+    return sessionId
+  }
+
+  /** The attached session, or PageUnresponsiveError. */
+  private async answering(pending: PendingAttach): Promise<SessionId> {
+    const { pageId } = pending
     const outcome = await this.awaitAttach(pending)
     if (outcome === 'unresponsive') {
       const tab = await this.tabLoadState(pageId)
@@ -674,6 +754,7 @@ export class PageManager {
         session.Runtime.enable(),
         session.Accessibility.enable(),
       ])
+      await this.backgroundSizes.ensure(sessionId, targetId)
       // A reconnect or detach while we waited makes this session stale.
       if (
         epoch !== this.connectionEpoch ||
@@ -688,9 +769,7 @@ export class PageManager {
         // Keep a session whose tab crashed for the next attach (see
         // crashedAttach) rather than leaving it attached and unused.
         if (
-          error instanceof Error &&
-          error.name === 'PageGoneError' &&
-          (error as { reason?: string }).reason === 'crashed' &&
+          isCrashed(error) &&
           epoch === this.connectionEpoch &&
           this.attaching.get(targetId)?.sessionId === sessionId
         ) {
@@ -747,6 +826,8 @@ export class PageManager {
       this.sessions.clear()
       this.attaching.clear()
       this.crashedAttach.clear()
+      this.waking.clear()
+      this.backgroundSizes.forgetAll()
       this.connectionEpoch = epoch
       return true
     }

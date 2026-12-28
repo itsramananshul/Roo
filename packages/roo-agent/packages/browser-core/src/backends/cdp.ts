@@ -49,13 +49,21 @@ function awaitsPageWork(params: Record<string, unknown> | string): boolean {
     : params.awaitPromise === true
 }
 
-/**
- * Commands a crashed tab still answers: they go to the browser, not to the
- * dead renderer, and the navigations bring the tab back.
- */
-const CRASH_RECOVERY_METHODS = new Set([
+/** Navigations bring a crashed or sleeping tab back with a new renderer. */
+const RENDERER_STARTING_METHODS = new Set([
   'Page.reload',
   'Page.navigate',
+  'Page.navigateToHistoryEntry',
+])
+
+/**
+ * Commands a crashed tab still answers: they go to the browser, not to the
+ * dead renderer. A tab the browser put to sleep has no renderer either, and is
+ * reported as crashed to a session that attaches to it.
+ */
+const CRASH_RECOVERY_METHODS = new Set([
+  ...RENDERER_STARTING_METHODS,
+  'Page.getNavigationHistory',
   'Page.close',
   'Page.bringToFront',
   'Page.stopLoading',
@@ -427,7 +435,12 @@ class CdpBackend implements ICdpBackend {
       this.sessionCache.delete(detached)
       this.rejectSessionRequests(detached, 'closed')
     } else if (method === 'Inspector.targetCrashed' && sessionId) {
-      this.crashedSessions.add(sessionId)
+      const isStarting = [...this.pending.values()].some(
+        (request) =>
+          request.sessionId === sessionId &&
+          RENDERER_STARTING_METHODS.has(request.method),
+      )
+      if (!isStarting) this.crashedSessions.add(sessionId)
       this.rejectSessionRequests(sessionId, 'crashed')
     } else if (method === 'Inspector.targetReloadedAfterCrash' && sessionId) {
       this.crashedSessions.delete(sessionId)
@@ -584,7 +597,7 @@ class CdpBackend implements ICdpBackend {
       if (!CRASH_RECOVERY_METHODS.has(method)) {
         throw new PageGoneError('crashed', method)
       }
-      if (method === 'Page.reload' || method === 'Page.navigate') {
+      if (RENDERER_STARTING_METHODS.has(method)) {
         // The navigation brings up a new renderer; targetReloadedAfterCrash
         // confirms it, but page reads right after the reload may not wait.
         this.crashedSessions.delete(sessionId)

@@ -519,7 +519,10 @@ export class GatedCall {
     await this.watch(pageId)
     // An open dialog keeps the page from answering until this call closes it;
     // settle() looks at the frames then.
-    if (this.def.name !== 'dialog') await this.admitFrames(pageId, addresses)
+    if (this.def.name === 'dialog') return
+    // A tab the browser put to sleep shows no frames before it is loaded again.
+    await this.ctx.session.pages.getSession(pageId).catch(() => {})
+    await this.admitFrames(pageId, addresses)
   }
 
   /** A page that is no website may show local files, in frames and beside. */

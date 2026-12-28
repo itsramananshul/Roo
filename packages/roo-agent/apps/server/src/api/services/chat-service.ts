@@ -3169,6 +3169,7 @@ export class ChatService {
 
   replacePanelTab(fromTabId: number, toTabId: number): void {
     this.conversationRuns.replacePanelTab(fromTabId, toTabId)
+    this.browserSession()?.pages?.replaceTab?.(fromTabId, toTabId)
     this.tabOwnership()?.replaceTab(fromTabId, toTabId)
     for (const tabIds of this.incognitoTabs.values()) {
       if (tabIds.delete(fromTabId)) tabIds.add(toTabId)
