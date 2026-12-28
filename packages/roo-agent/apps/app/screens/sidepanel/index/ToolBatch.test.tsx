@@ -56,6 +56,31 @@ describe('ToolBatch', () => {
     expect(html).toContain('animate-spin')
   })
 
+  it('says a failed step could not do what it tried and shows the reason on hover', () => {
+    const errorText = 'navigate failed: ERR_NAME_NOT_RESOLVED'
+    const html = renderToStaticMarkup(
+      createElement(ToolBatch, {
+        tools: [
+          {
+            toolCallId: 't1',
+            toolName: 'navigate',
+            state: 'output-error',
+            input: { url: 'https://nosuch.example' },
+            output: undefined,
+            errorText,
+          },
+        ],
+        isLastBatch: true,
+        isLastMessage: true,
+        isStreaming: true,
+      }),
+    )
+    expect(html).toContain('Could not open')
+    expect(html).toContain('nosuch.example')
+    expect(html).not.toContain('Opened')
+    expect(html).toContain(`title="${errorText}"`)
+  })
+
   it('does not show a step whose tool reported an error as done', () => {
     const [batch] = getMessageSegments(
       {

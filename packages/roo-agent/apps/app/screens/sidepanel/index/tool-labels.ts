@@ -444,3 +444,47 @@ export function presentTense(verb: string): string {
   const now = PRESENT[first]
   return now ? [now, ...rest].join(' ') : verb
 }
+
+const INFINITIVE: Record<string, string> = {
+  Opened: 'open',
+  Showed: 'show',
+  Closed: 'close',
+  Gave: 'give',
+  Handed: 'hand',
+  Went: 'go',
+  Reloaded: 'reload',
+  Clicked: 'click',
+  Typed: 'type',
+  Filled: 'fill',
+  Picked: 'pick',
+  Pressed: 'press',
+  Scrolled: 'scroll',
+  Ticked: 'tick',
+  Unticked: 'untick',
+  Pointed: 'point',
+  Dragged: 'drag',
+  Worked: 'work',
+  Read: 'read',
+  Looked: 'look',
+  Searched: 'search',
+  Checked: 'check',
+  Pulled: 'pull',
+  Waited: 'wait',
+  Downloaded: 'download',
+  Uploaded: 'upload',
+  Ran: 'run',
+  Edited: 'edit',
+  Wrote: 'write',
+}
+
+/** A failed step must not read as if it had worked. */
+export function failureLabel(label: ToolLabel): ToolLabel {
+  const [first, ...rest] = label.verb.split(' ')
+  const base = first ? INFINITIVE[first] : undefined
+  return {
+    ...label,
+    verb: base
+      ? `Could not ${[base, ...rest].join(' ')}`
+      : `Failed: ${label.verb}`,
+  }
+}
