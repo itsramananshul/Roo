@@ -141,7 +141,7 @@ export const RooAiPane: FC = () => {
       </div>
 
       <section className="space-y-3">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <h3 className="font-semibold text-base">
             Your providers{' '}
             <span className="font-normal text-muted-foreground">

@@ -61,7 +61,7 @@ export const ConfiguredTargetRow: FC<ConfiguredTargetRowProps> = ({
   return (
     <div
       className={cn(
-        'group flex items-center gap-3 px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset',
+        'group flex flex-wrap items-center gap-3 px-4 py-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset',
         isSelected
           ? 'bg-[var(--accent-orange)]/5'
           : 'focus-within:bg-muted/40 hover:bg-muted/40',
@@ -69,7 +69,7 @@ export const ConfiguredTargetRow: FC<ConfiguredTargetRowProps> = ({
     >
       <label
         htmlFor={inputId}
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
+        className="flex min-w-0 flex-[1_1_10rem] cursor-pointer items-center gap-3"
       >
         <input
           type="radio"
@@ -102,71 +102,73 @@ export const ConfiguredTargetRow: FC<ConfiguredTargetRowProps> = ({
         </span>
       </label>
 
-      <span className="hidden w-[72px] shrink-0 justify-start sm:flex">
-        <Badge
-          variant="secondary"
-          className="rounded font-semibold text-[10px] uppercase tracking-wide"
-        >
-          {kind}
-        </Badge>
-      </span>
-
-      <span className="flex shrink-0 justify-end sm:w-[116px]">
-        {isSelected ? (
+      <div className="ml-auto flex shrink-0 items-center gap-3">
+        <span className="hidden w-[72px] shrink-0 justify-start sm:flex">
           <Badge
             variant="secondary"
-            className="rounded bg-[var(--accent-orange)]/15 font-bold text-[10px] text-[var(--accent-orange)] uppercase tracking-wide"
+            className="rounded font-semibold text-[10px] uppercase tracking-wide"
           >
-            Default
+            {kind}
           </Badge>
-        ) : (
-          <Button
-            variant="outline"
-            size="sm"
-            className="hidden opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 sm:inline-flex"
-            onClick={() => actions[0]?.onSelect()}
-          >
-            Set as default
-          </Button>
-        )}
-      </span>
+        </span>
 
-      <span className="flex w-8 shrink-0 justify-end">
-        {actions.length > 1 ? (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                id={rowMenuId(id)}
-                aria-label={`Actions for ${name}`}
-                className="text-muted-foreground"
-              >
-                {busy ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <MoreHorizontal className="size-4" />
-                )}
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {actions.slice(1).map((action) => (
-                <DropdownMenuItem
-                  key={action.label}
-                  disabled={action.disabled}
-                  onClick={action.onSelect}
-                  className={cn(
-                    action.destructive &&
-                      'text-destructive focus:text-destructive',
-                  )}
+        <span className="flex shrink-0 justify-end sm:w-[116px]">
+          {isSelected ? (
+            <Badge
+              variant="secondary"
+              className="rounded bg-[var(--accent-orange)]/15 font-bold text-[10px] text-[var(--accent-orange)] uppercase tracking-wide"
+            >
+              Default
+            </Badge>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              className="hidden opacity-0 transition-opacity focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 sm:inline-flex"
+              onClick={() => actions[0]?.onSelect()}
+            >
+              Set as default
+            </Button>
+          )}
+        </span>
+
+        <span className="flex w-8 shrink-0 justify-end">
+          {actions.length > 1 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  id={rowMenuId(id)}
+                  aria-label={`Actions for ${name}`}
+                  className="text-muted-foreground"
                 >
-                  {action.label}
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        ) : null}
-      </span>
+                  {busy ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <MoreHorizontal className="size-4" />
+                  )}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {actions.slice(1).map((action) => (
+                  <DropdownMenuItem
+                    key={action.label}
+                    disabled={action.disabled}
+                    onClick={action.onSelect}
+                    className={cn(
+                      action.destructive &&
+                        'text-destructive focus:text-destructive',
+                    )}
+                  >
+                    {action.label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </span>
+      </div>
     </div>
   )
 }

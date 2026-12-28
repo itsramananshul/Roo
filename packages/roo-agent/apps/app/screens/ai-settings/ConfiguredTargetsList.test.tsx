@@ -153,4 +153,13 @@ describe('ConfiguredTargetsList', () => {
     expect(html).toContain('has-[:focus-visible]:ring-inset')
     expect(html).toContain('has-[:focus-visible]:ring-ring')
   })
+
+  // In a 250 CSS px wide window the name cannot share a line with both the
+  // Default badge and the actions menu; the two move below it together.
+  it('keeps a readable name and lets the default badge and menu wrap below it', () => {
+    const html = render()
+    expect(html).toContain('flex-wrap')
+    expect(html).toContain('flex-[1_1_10rem]')
+    expect(html).toContain('ml-auto flex shrink-0 items-center gap-3')
+  })
 })
