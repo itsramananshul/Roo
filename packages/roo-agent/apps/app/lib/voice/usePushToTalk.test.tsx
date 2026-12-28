@@ -406,6 +406,76 @@ describe('a key that opened the panel and was let go meanwhile', () => {
   })
 })
 
+describe('hands-free dictation while the panel is hidden', () => {
+  let isTabActive = true
+  let visibility = 'visible'
+  let activated: () => void = () => {}
+  beforeEach(() => {
+    isTabActive = true
+    visibility = 'visible'
+    Object.defineProperty(dom.document, 'visibilityState', {
+      get: () => visibility,
+      configurable: true,
+    })
+    Object.assign(globalThis, {
+      chrome: {
+        tabs: {
+          getCurrent: async () => undefined,
+          get: async (id: number) => ({ id, active: isTabActive }),
+          onActivated: {
+            addListener: (listener: () => void) => {
+              activated = listener
+            },
+            removeListener: () => {
+              activated = () => {}
+            },
+          },
+        },
+      },
+    })
+  })
+  afterEach(() => {
+    Object.assign(globalThis, { chrome: undefined })
+  })
+  const startDictating = async () => {
+    await openMessageBox()
+    await act(async () => {
+      button.pointerDown()
+      button.pointerUp()
+    })
+    await settle()
+    expect(mode).toBe('toggle')
+  }
+  const hide = async () => {
+    visibility = 'hidden'
+    await act(async () =>
+      document.dispatchEvent(new dom.window.Event('visibilitychange')),
+    )
+    await settle()
+  }
+
+  it('stops and keeps the words when another tab is opened', async () => {
+    await startDictating()
+    isTabActive = false
+    await hide()
+    expect(mode).toBe('idle')
+    expect(transcripts).toEqual([{ text: 'spoken words', hold: false }])
+  })
+
+  it('goes on while another window covers this one', async () => {
+    await startDictating()
+    await hide()
+    expect(mode).toBe('toggle')
+
+    // The tab is changed while the window is still covered.
+    isTabActive = false
+    await act(async () => activated())
+    await settle()
+    expect(mode).toBe('idle')
+    expect(transcripts).toEqual([{ text: 'spoken words', hold: false }])
+  })
+})
+
 it('shows the microphone error even when it arrives after the user stopped', async () => {
   startFailure = {
     error: new VoiceError(
