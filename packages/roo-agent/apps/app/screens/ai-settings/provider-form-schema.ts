@@ -62,7 +62,8 @@ export const providerFormSchema = z
     apiKey: z.string().optional(),
     supportsImages: z.boolean(),
     contextWindow: z.number().int().min(1000).max(2000000),
-    temperature: z.number().min(0).max(2),
+    // Null when it is left to the provider.
+    temperature: z.number().min(0).max(2).nullish(),
     resourceName: z.string().optional(),
     accessKeyId: z.string().optional(),
     secretAccessKey: z.string().optional(),
@@ -151,13 +152,18 @@ export function isCredentiallessProviderType(
   return credentiallessProviderTypes.has(type)
 }
 
-export function normalizeProviderFormValues(
-  values: ProviderFormValues,
-): Omit<ProviderFormValues, 'headers'> & { headers?: Record<string, string> } {
+export function normalizeProviderFormValues(values: ProviderFormValues): Omit<
+  ProviderFormValues,
+  'headers' | 'temperature'
+> & {
+  headers?: Record<string, string>
+  temperature?: number
+} {
   const { headers, ...rest } = values
   return {
     ...rest,
     // Empty means the provider's own default.
+    temperature: rest.temperature ?? undefined,
     reasoningEffort: rest.reasoningEffort || undefined,
     ...(headers && {
       headers: Object.fromEntries(

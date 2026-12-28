@@ -61,7 +61,6 @@ export async function saveOAuthProviderFromStatus({
     modelId: template?.defaultModelId ?? '',
     supportsImages: template?.supportsImages ?? true,
     contextWindow: template?.contextWindow ?? 128000,
-    temperature: 0.2,
     createdAt: now,
     updatedAt: now,
   }

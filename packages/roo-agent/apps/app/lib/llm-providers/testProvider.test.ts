@@ -49,12 +49,17 @@ describe('testProvider — request body', () => {
     expect(lastCall?.body.headers).toEqual(headers)
   })
 
-  it('sends the reasoning settings, so the test asks what a chat asks', async () => {
+  it('sends the reasoning settings and temperature, so the test asks what a chat asks', async () => {
     await testProvider(
-      baseProvider({ reasoningEffort: 'low', reasoningSummary: 'auto' }),
+      baseProvider({
+        temperature: 0.7,
+        reasoningEffort: 'low',
+        reasoningSummary: 'auto',
+      }),
       'http://127.0.0.1:9000',
     )
     expect(lastCall?.body).toMatchObject({
+      temperature: 0.7,
       reasoningEffort: 'low',
       reasoningSummary: 'auto',
       supportsReasoning: true,

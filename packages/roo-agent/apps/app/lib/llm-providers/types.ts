@@ -36,8 +36,8 @@ export interface LlmProviderConfig {
   supportsImages: boolean
   /** Context window size (number of tokens) */
   contextWindow: number
-  /** Temperature for model sampling (0-2) */
-  temperature: number
+  /** Temperature for model sampling (0-2); absent leaves it to the provider */
+  temperature?: number
   /** Timestamp when created */
   createdAt: number
   /** Timestamp when last updated */

@@ -186,7 +186,6 @@ export function useAddProvider(input: {
         modelId: template.defaultModelId,
         supportsImages: template.supportsImages,
         contextWindow: template.contextWindow,
-        temperature: 0.2,
       })
       setIsNewDialogOpen(true)
     },

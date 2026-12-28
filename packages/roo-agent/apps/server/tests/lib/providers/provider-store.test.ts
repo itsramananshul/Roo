@@ -440,5 +440,41 @@ describe('dbProviderStore', () => {
       expect((await save({})).reasoningEffort).toBeNull()
       expect((await sent()).reasoningEffort).toBeUndefined()
     })
+
+    test('an old temperature is not a choice, the same one typed is', async () => {
+      useTempDb()
+      await dbProviderStore.upsert({ ...compatible, temperature: 0.2 })
+      const shown = await read()
+      expect(shown.temperature).toBeNull()
+      await save({ name: 'Renamed', temperature: shown.temperature })
+      expect((await sent()).temperature).toBeUndefined()
+
+      for (const temperature of [0.2, 0, 0.7]) {
+        expect((await save({ temperature })).temperature).toBe(temperature)
+        expect((await sent()).temperature).toBe(temperature)
+      }
+
+      expect((await save({ temperature: null })).temperature).toBeNull()
+      expect((await sent()).temperature).toBeUndefined()
+    })
+
+    test('one choice does not turn the other old default into one', async () => {
+      useTempDb()
+      await dbProviderStore.upsert({
+        ...compatible,
+        temperature: 0.2,
+        reasoningEffort: 'high',
+      })
+      await save({ temperature: 0.2 })
+      expect(await sent()).toMatchObject({
+        temperature: 0.2,
+        reasoningEffort: undefined,
+      })
+      await save({ reasoningEffort: 'high' })
+      expect(await sent()).toMatchObject({
+        temperature: undefined,
+        reasoningEffort: 'high',
+      })
+    })
   })
 })
