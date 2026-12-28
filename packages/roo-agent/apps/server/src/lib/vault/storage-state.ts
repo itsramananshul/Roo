@@ -152,6 +152,11 @@ export class StorageStateStore {
     return join(this.dir, `${id}.json`)
   }
 
+  /** Reports or recovers a missing or damaged vault key before reading. */
+  async recover(): Promise<void> {
+    await this.vault.recover()
+  }
+
   private async read(id: string): Promise<StoredState> {
     let state: StoredState & { url?: string }
     try {

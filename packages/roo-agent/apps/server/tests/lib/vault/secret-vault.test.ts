@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -49,6 +50,16 @@ describe('SecretVault', () => {
     await expect(
       vault.open(`v1:${raw.toString('base64')}`, 'totp:a'),
     ).rejects.toThrow('decrypted')
+  })
+
+  it('never makes a new key when opening a value after the key file is gone', async () => {
+    const dir = tempDir()
+    const sealed = await new SecretVault(fileKeyProvider(dir)).seal('x', 'p')
+    rmSync(join(dir, 'vault.key'))
+    await expect(
+      new SecretVault(fileKeyProvider(dir)).open(sealed, 'p'),
+    ).rejects.toThrow(/missing/)
+    expect(existsSync(join(dir, 'vault.key'))).toBe(false)
   })
 
   it('keeps the key in an owner-only file and reuses it', async () => {
