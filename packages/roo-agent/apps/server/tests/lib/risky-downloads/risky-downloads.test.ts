@@ -267,6 +267,26 @@ describe('Auto and Manual', () => {
     expect(t.asked[0]).toContain('It comes from app.example.')
   })
 
+  it('asks once when the same risky file is downloaded twice at once', async () => {
+    const t = setup()
+    t.start('setup.exe', BY_AGENT, 'blob:https://files.example/one')
+    t.start('setup.exe', BY_AGENT, 'blob:https://files.example/two')
+    await Bun.sleep(40)
+    expect(t.broker.list()).toHaveLength(1)
+    expect(t.asked).toHaveLength(1)
+
+    const report = t.guard.report(AGENT, {})
+    const [question] = t.broker.list()
+    if (!question) throw new Error('no question was asked')
+    expect(t.broker.answer(question.id, { approved: false })).toEqual({
+      ok: true,
+    })
+    const messages = await report
+    expect(messages).toHaveLength(2)
+    for (const message of messages)
+      expect(message).toContain('the user said no')
+  })
+
   it('holds an answer until the reply is over, for that file only', async () => {
     const good = 'https://git.example/good/setup.exe'
     for (const approved of [true, false]) {

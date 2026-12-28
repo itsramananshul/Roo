@@ -142,6 +142,14 @@ interface Case {
   verdict: Promise<Verdict | undefined>
 }
 
+interface RunAnswers {
+  startedAt: number
+  /** Answers already given in this run, by answerKey. */
+  given: Map<string, boolean>
+  /** Questions on screen in this run, shared by identical downloads. */
+  open: Map<string, Promise<AskUserResponse | undefined>>
+}
+
 export class RiskyDownloads {
   private readonly cases = new Map<string, Case>()
   /** Downloads with a harmless name, until it is known whose they are. */
@@ -151,10 +159,7 @@ export class RiskyDownloads {
   /** The mode each deleted chat was in. */
   private readonly gone = new Map<string, ChatAccessMode>()
   /** What the user has said in the run each agent is in. */
-  private readonly answers = new Map<
-    string,
-    { startedAt: number; given: Map<string, boolean> }
-  >()
+  private readonly answers = new Map<string, RunAnswers>()
   private readonly broker: AskUserBroker
   private readonly questions: OpenQuestions
 
@@ -475,12 +480,12 @@ export class RiskyDownloads {
       }
     }
 
-    const answers = this.answersIn(owner.id, run)
+    const state = this.answersIn(owner.id, run)
     const key = answerKey(record, sure)
-    let approved = answers.get(key)
+    let approved = state.given.get(key)
     let theirNote = ''
     if (approved === undefined) {
-      const answer = await this.ask(record, name, run, sure)
+      const answer = await this.ask(record, name, run, sure, key, state)
       if (!answer && !run.signal.aborted && this.isOver(run, owner.id)) {
         // The run ended by itself with the question open: ask again.
         return await this.decide(record, owner)
@@ -488,7 +493,7 @@ export class RiskyDownloads {
       if (answer?.kind === 'approval') {
         approved = answer.approved
         theirNote = note(answer)
-        answers.set(key, approved)
+        state.given.set(key, approved)
       }
     }
     if (approved) {
@@ -517,25 +522,32 @@ export class RiskyDownloads {
   }
 
   /** What the user has said earlier in this run; it holds until its end. */
-  private answersIn(ownerId: string, run: DownloadRun): Map<string, boolean> {
+  private answersIn(ownerId: string, run: DownloadRun): RunAnswers {
     let answers = this.answers.get(ownerId)
     if (answers?.startedAt !== run.startedAt) {
-      answers = { startedAt: run.startedAt, given: new Map() }
+      answers = {
+        startedAt: run.startedAt,
+        given: new Map(),
+        open: new Map(),
+      }
       this.answers.set(ownerId, answers)
     }
-    return answers.given
+    return answers
   }
 
   /**
    * The user's answer about this file; undefined when the question closed
    * without one. A yes says nothing about another file, even from the same
    * site. A file that may be the user's own is only asked about, not touched.
+   * A second identical download in the same run waits on the same question.
    */
   private async ask(
     record: DownloadRecord,
     name: string,
     run: DownloadRun,
     sure: boolean,
+    key: string,
+    state: RunAnswers,
   ): Promise<AskUserResponse | undefined> {
     const { conversationId, signal } = run
     const { guid, url, suggestedFilename } = record
@@ -554,21 +566,29 @@ export class RiskyDownloads {
       )
     }
     if (sure) await this.deps.tracker.setAside(guid)
-    const site = siteOf(url)
-    return await this.broker
-      .ask(
-        {
-          conversationId,
-          kind: 'approval',
-          question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}${
-            sure
-              ? 'Do you still want to download it?'
-              : "Roo can't tell whether you or the agent downloaded it. May the agent use it? The file stays where it is either way."
-          }`,
-        },
-        signal,
-      )
-      .answer.catch(() => undefined)
+    let pending = state.open.get(key)
+    if (!pending) {
+      const site = siteOf(url)
+      pending = this.broker
+        .ask(
+          {
+            conversationId,
+            kind: 'approval',
+            question: `I think this file may be harmful: ${name}\n${site ? `It comes from ${site}. ` : ''}${
+              sure
+                ? 'Do you still want to download it?'
+                : "Roo can't tell whether you or the agent downloaded it. May the agent use it? The file stays where it is either way."
+            }`,
+          },
+          signal,
+        )
+        .answer.catch(() => undefined)
+      state.open.set(key, pending)
+      void pending.finally(() => {
+        if (state.open.get(key) === pending) state.open.delete(key)
+      })
+    }
+    return await pending
   }
 
   private async keep(
