@@ -114,6 +114,7 @@ import type { AcpAgentDefinition } from '../../lib/agents/agent-types'
 import type { AcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { DbAcpAgentStore } from '../../lib/agents/storage/acp-agent-store'
 import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
+import { heldTakeoverNote } from '../../lib/ask-user/ask-user-tool'
 import { resolveLLMConfig } from '../../lib/clients/llm/config'
 import {
   type ConversationStore,
@@ -3146,6 +3147,9 @@ export class ChatService {
       if (replayHint) contextChanges.push(replayHint)
     }
 
+    const takeoverNote = heldTakeoverNote(askUserBroker, request.conversationId)
+    if (takeoverNote) contextChanges.push(takeoverNote)
+
     const contextPrefix =
       contextChanges.length > 0
         ? `${contextChanges.map((c) => `[Context: ${c}]`).join('\n')}\n\n`
@@ -3708,6 +3712,7 @@ export class ChatService {
     const promptBase = [
       request.userSystemPrompt?.trim(),
       scheduledPage && scheduledAgentInstructions(scheduledPage.pageId),
+      heldTakeoverNote(askUserBroker, request.conversationId),
       userContent,
     ]
       .filter(Boolean)

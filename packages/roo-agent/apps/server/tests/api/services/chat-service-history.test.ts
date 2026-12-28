@@ -28,6 +28,7 @@ import {
   AcpAgentSessionBusyError,
   type AcpAgentStreamInput,
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
+import { askUserBroker } from '../../../src/lib/ask-user/ask-user-broker'
 import type { SaveConversationInput } from '../../../src/lib/conversations/conversation-store'
 import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
 
@@ -1527,6 +1528,43 @@ describe('a CLI agent turn cut short by "steer now"', () => {
     await f.service.stop(id)
     await response.text().catch(() => '')
   })
+})
+
+describe('a message written while the user has a page for a sign-in', () => {
+  it.each(['native', 'acp'] as const)(
+    'tells the agent (%s) about the open card, outside the shown message',
+    async (kind) => {
+      const f = fixture()
+      const id = crypto.randomUUID()
+      script = () => []
+      nativeHold = true
+      acpOutcome = { hold: true }
+      const running = f[kind](id, 'read my mail')
+      await Bun.sleep(20)
+      const card = askUserBroker.register({
+        conversationId: id,
+        kind: 'takeover',
+        question: 'Please sign in.',
+        page: { pageId: 3 },
+      })
+      f.runs.enqueueSteer(id, 'one moment')
+      expect(f.runs.interruptTurn(id)).toBe('interrupted')
+      await Bun.sleep(20)
+
+      const sent =
+        kind === 'native' ? prompts.at(-1) : JSON.stringify(acpPrompts.at(-1))
+      expect(sent).toContain('one moment')
+      expect(sent).toContain('page 3 is theirs')
+      expect(sent).toContain(card.id)
+      expect(askUserBroker.list(id)).toEqual([card])
+
+      await f.service.stop(id)
+      const response = await running
+      if (response instanceof Response) await response.text().catch(() => '')
+      expect(askUserBroker.list(id)).toEqual([])
+      expect(JSON.stringify(f.rows.get(id))).not.toContain(card.id)
+    },
+  )
 })
 
 /** How often a text occurs in what an agent was sent. */

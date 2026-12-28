@@ -124,6 +124,12 @@ interface PendingEntry {
   waiters: Set<Waiter>
   /** Waits that ran out of budget and are expected back with another call. */
   returning: number
+  /**
+   * The user wrote in the chat instead of pressing a button on this takeover.
+   * The page stays theirs and the card open; the agent reads the message in a
+   * new turn and says with its next wait what it meant.
+   */
+  held?: boolean
   /** Ends the question of a client outside Roo that does not come back. */
   goneTimer?: ReturnType<typeof setTimeout>
   /**
@@ -337,6 +343,7 @@ export class AskUserBroker {
     const entry = this.pending.get(id)
     if (!entry) return Promise.reject(new AskUserAbortedError())
     clearTimeout(entry.goneTimer)
+    entry.held = false
     if (entry.response) {
       this.pending.delete(id)
       return Promise.resolve({ status: 'answered', response: entry.response })
@@ -424,9 +431,55 @@ export class AskUserBroker {
    * chat: a question or a takeover. An approval keeps needing its button.
    */
   acceptsMessage(conversationId: string): boolean {
-    const open = this.list(conversationId)
+    const open = this.openIn(conversationId)
     return (
-      open.length > 0 && open.every((request) => request.kind !== 'approval')
+      open.some((entry) => !entry.held) &&
+      open.every((entry) => entry.request.kind !== 'approval')
+    )
+  }
+
+  /** The conversation's takeover of this page that has no answer yet. */
+  openTakeover(
+    conversationId: string | undefined,
+    pageId: number,
+  ): AskUserRequest | undefined {
+    if (conversationId === undefined) return undefined
+    return this.openIn(conversationId).find(
+      ({ request }) =>
+        request.kind === 'takeover' && request.page?.pageId === pageId,
+    )?.request
+  }
+
+  /** Before an interrupt for a message of the user: see PendingEntry.held. */
+  holdTakeovers(conversationId: string, held: boolean): void {
+    for (const entry of this.openIn(conversationId)) {
+      if (entry.request.kind === 'takeover') entry.held = held
+    }
+  }
+
+  /** The takeovers the user's latest message may be about. */
+  heldTakeovers(conversationId: string): AskUserRequest[] {
+    return [...this.pending.values()]
+      .filter(
+        ({ held, request }) =>
+          held && request.conversationId === conversationId,
+      )
+      .map(({ request }) => request)
+  }
+
+  /** What the user's message said about a held takeover, as if on its card. */
+  answerFromMessage(id: string, outcome: 'done' | 'declined'): boolean {
+    const entry = this.pending.get(id)
+    if (!entry?.held) return false
+    // The card may have been answered in the meantime, which counts.
+    if (!entry.response) this.answer(id, { [outcome]: true })
+    return true
+  }
+
+  private openIn(conversationId: string): PendingEntry[] {
+    return [...this.pending.values()].filter(
+      ({ response, request }) =>
+        !response && request.conversationId === conversationId,
     )
   }
 
@@ -469,13 +522,20 @@ export class AskUserBroker {
   /**
    * Closes every question a conversation still has open, including answers
    * no call collected, and rejects waits pending on them. Called when the
-   * conversation's run ends, so no card is left without an asker. Returns
-   * how many questions were closed.
+   * conversation's run ends, so no card is left without an asker. With
+   * `keepHeld` the run goes on and takeovers set aside for it stay open; only
+   * the calls waiting on them end. Returns how many questions were closed.
    */
-  withdrawConversation(conversationId: string): number {
-    const ids = [...this.pending.values()]
-      .filter((entry) => entry.request.conversationId === conversationId)
-      .map((entry) => entry.request.id)
+  withdrawConversation(
+    conversationId: string,
+    { keepHeld = false }: { keepHeld?: boolean } = {},
+  ): number {
+    const ids: string[] = []
+    for (const [id, entry] of this.pending) {
+      if (entry.request.conversationId !== conversationId) continue
+      if (!keepHeld || !entry.held) ids.push(id)
+      else for (const waiter of [...entry.waiters]) waiter.withdraw()
+    }
     let visible = false
     for (const id of ids) {
       const entry = this.pending.get(id)
@@ -491,7 +551,7 @@ export class AskUserBroker {
   }
 
   private withdrawUnlessWanted(id: string, entry: PendingEntry): void {
-    if (entry.waiters.size > 0) return
+    if (entry.waiters.size > 0 || entry.held) return
     if (entry.returning === 0) this.withdraw(id)
     else this.endUnlessBack(id, entry)
   }

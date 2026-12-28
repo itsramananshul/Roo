@@ -310,12 +310,18 @@ async function preparePage(
   kind: AskUserKind,
   requested: number | undefined,
   browserContext: BrowserContext | undefined,
-): Promise<{ page?: AskUserPage; handed?: HandedPage } | { refusal: string }> {
+  openTakeover: (pageId: number) => AskUserRequest | undefined,
+): Promise<
+  | { page?: AskUserPage; handed?: HandedPage; open?: AskUserRequest }
+  | { refusal: string }
+> {
   if (kind !== 'takeover' && requested === undefined) return {}
   const resolved = await resolveOwnTakeoverPage(ctx, requested, browserContext)
   if ('refusal' in resolved) return resolved
   const { pageId } = resolved
   if (pageId === undefined) return {}
+  const open = kind === 'takeover' ? openTakeover(pageId) : undefined
+  if (open) return { open }
   const handed =
     kind === 'takeover' ? await handOverPage(ctx, pageId) : undefined
   const page = await describePage(ctx.session, pageId).catch(() => ({ pageId }))
@@ -396,8 +402,10 @@ export function createAskUserToolFactory(
 ): ServerToolFactory {
   const broker = options.broker ?? askUserBroker
   const snapshotPage = options.snapshotPage ?? snapshotAfterTakeover
-  return (scope) =>
-    defineTool({
+  return (scope) => {
+    const collect = (request: AskUserRequest, ctx: ToolContext) =>
+      awaitAnswer(broker, request, ctx, scope.toolCallBudgetMs, snapshotPage)
+    return defineTool({
       name: 'ask_user',
       description:
         'Pause and ask the user, then continue with their answer. kind "question" asks for information (offer `choices` when there are a few likely answers); "approval" asks before a risky or irreversible step (paying, sending, deleting); when the user asked you to close their own tabs, ask one "approval" with `close_pages` listing every page to close (the card lists them), and once approved close them with tabs action="close"; "takeover" hands the user a tab to do something themselves and waits for Done. Use takeover when a page shows a captcha, human verification or login wall. The user may answer from the side panel or their phone; the run waits as long as it takes.',
@@ -456,8 +464,11 @@ export function createAskUserToolFactory(
           args.kind,
           args.page,
           scope.getBrowserContext(),
+          (pageId) => broker.openTakeover(scope.conversationId, pageId),
         )
         if ('refusal' in target) return errorResult(target.refusal)
+        // The page is the user's already: wait with them, no second card.
+        if (target.open) return await collect(target.open, ctx)
         const { page, handed } = target
 
         if (ctx.signal?.aborted) {
@@ -489,15 +500,10 @@ export function createAskUserToolFactory(
             moved: (page) => broker.movePage(request.id, page),
           })
         }
-        return await awaitAnswer(
-          broker,
-          request,
-          ctx,
-          scope.toolCallBudgetMs,
-          snapshotPage,
-        )
+        return await collect(request, ctx)
       },
     })
+  }
 }
 
 /**
@@ -515,13 +521,19 @@ export function createAskUserWaitToolFactory(
     defineTool({
       name: 'ask_user_wait',
       description:
-        'Keep waiting for the answer to a question you already asked with ask_user. Call it only when ask_user (or a previous ask_user_wait) said the user has not answered yet, passing the id it gave. It returns the answer, or says to call it again; never ask the same question again instead.',
+        'Keep waiting for the answer to a question you already asked with ask_user. Call it only when Roo said the user has not answered yet, passing the id it gave. It returns the answer, or says to call it again; never ask the same question again instead.',
       input: z.object({
         id: z
           .string()
           .min(1)
           .max(MAX_ASK_REQUEST_ID_CHARS)
           .describe('The question id from the "still waiting" result.'),
+        outcome: z
+          .enum(['done', 'declined'])
+          .optional()
+          .describe(
+            'Only when the user wrote a message while a page was theirs: "done" if it says they finished there, "declined" if they will not do it.',
+          ),
       }),
       annotations: { title: 'Wait for the user', readOnlyHint: true },
       handler: async (args, ctx) => {
@@ -529,6 +541,11 @@ export function createAskUserWaitToolFactory(
         if (!request || request.conversationId !== scope.conversationId) {
           return errorResult(
             `No open question has id ${args.id}. It was answered and collected, or withdrawn. Do not wait on it again; ask again with ask_user only if you still need the answer.`,
+          )
+        }
+        if (args.outcome && !broker.answerFromMessage(args.id, args.outcome)) {
+          return errorResult(
+            'The user has written nothing that answers this. Call ask_user_wait with the id alone to keep waiting.',
           )
         }
         return await awaitAnswer(
@@ -543,6 +560,16 @@ export function createAskUserWaitToolFactory(
 }
 
 const MAX_ASK_REQUEST_ID_CHARS = 100
+
+/** Goes with a message the user wrote while they had a page of the agent. */
+export function heldTakeoverNote(
+  broker: AskUserBroker,
+  conversationId: string,
+): string | undefined {
+  const [held] = broker.heldTakeovers(conversationId)
+  if (!held) return undefined
+  return `The user wrote this message while page ${held.page?.pageId ?? ''} is theirs for the step you asked for. That card is still open, so do not ask again. If the message says they finished, call ask_user_wait with id "${held.id}" and outcome "done"; the tab is then yours again. If they will not do it or want something else instead, use outcome "declined". Otherwise answer in a few words and call ask_user_wait with the id alone to keep waiting; do not end your turn.`
+}
 
 /** The tool's reply while the user has not answered within the call budget. */
 export function formatStillWaiting(request: AskUserRequest): string {

@@ -373,16 +373,21 @@ describe('a message written while the agent waits for an answer', () => {
     }
   }
 
-  it.each(['question', 'takeover'] as const)(
-    'takes the place of a %s at once',
-    async (kind) => {
-      expect(await send([kind])).toEqual({
-        interrupts: 1,
-        open: 0,
-        next: ['the second one'],
-      })
-    },
-  )
+  it('takes the place of a question at once', async () => {
+    expect(await send(['question'])).toEqual({
+      interrupts: 1,
+      open: 0,
+      next: ['the second one'],
+    })
+  })
+
+  it('reaches the agent at once and leaves the card of a takeover open', async () => {
+    expect(await send(['takeover'])).toEqual({
+      interrupts: 1,
+      open: 1,
+      next: ['the second one'],
+    })
+  })
 
   it('leaves an approval to its button', async () => {
     expect(await send(['question', 'approval'])).toMatchObject({
