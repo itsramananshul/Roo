@@ -321,6 +321,29 @@ describe('extractInPage', () => {
     ])
   })
 
+  it('leaves out hidden table rows and columns', () => {
+    const rows = [
+      '<tr><td>Ada</td><td>36</td><td style="display:none">internal-1</td></tr>',
+      '<tr style="display:none"><td>Hidden</td><td>1</td><td>internal-2</td></tr>',
+      '<tr><td>Linus</td><td>28</td><td style="display:none">internal-3</td></tr>',
+      '<tr hidden><td>Also hidden</td><td>2</td><td>internal-4</td></tr>',
+    ].join('')
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><table>
+        <thead><tr><th>Name</th><th>Age</th><th style="display:none">Internal id</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></body></html>`,
+    )
+    expect(result.datasets).toHaveLength(1)
+    expect(result.datasets[0].header).toEqual(['Name', 'Age'])
+    expect(result.datasets[0].rows).toEqual([
+      ['Ada', '36'],
+      ['Linus', '28'],
+    ])
+    expect(result.datasets[0].totalRows).toBe(2)
+  })
+
   describe('ARIA grids that place their rows by position', () => {
     const gridOf = (inner: string) =>
       runExtract(

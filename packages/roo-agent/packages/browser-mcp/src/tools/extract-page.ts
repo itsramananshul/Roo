@@ -274,7 +274,8 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
   }
   const isCell = (element: Element) =>
     element.tagName === 'TD' || element.tagName === 'TH'
-  const cellsOf = (tr: Element) => Array.from(tr.children).filter(isCell)
+  const cellsOf = (tr: Element) =>
+    Array.from(tr.children).filter((cell) => isCell(cell) && !isHidden(cell))
 
   /** Expands colspan/rowspan into a rectangular grid so columns line up. */
   const gridFromRows = <T>(
@@ -397,6 +398,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     for (const child of Array.from(table.children)) {
       const tag = child.tagName
       if (tag === 'TR') {
+        if (isHidden(child)) continue
         if (!direct) {
           direct = { id: ++section, rows: [] }
           groups.push({ kind: 'body', rows: direct.rows })
@@ -407,7 +409,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         const id = ++section
         const rows: TableRow[] = []
         for (const tr of Array.from(child.children)) {
-          if (tr.tagName === 'TR') {
+          if (tr.tagName === 'TR' && !isHidden(tr)) {
             rows.push({
               tr,
               inHead: tag === 'THEAD',
@@ -443,9 +445,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       // No <thead>: leading rows made only of <th> are the header.
       while (
         headerCount < trs.length - 1 &&
-        Array.from(trs[headerCount].tr.children).every(
-          (cell) => cell.tagName === 'TH',
-        )
+        cellsOf(trs[headerCount].tr).every((cell) => cell.tagName === 'TH')
       ) {
         headerCount += 1
       }
@@ -579,7 +579,8 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     // Nested grids own their own rows; keep only rows whose nearest grid is this one.
     const rows = Array.from(grid.querySelectorAll('[role="row"]')).filter(
       (row) =>
-        row.closest('[role="grid"],[role="table"],[role="treegrid"]') === grid,
+        row.closest('[role="grid"],[role="table"],[role="treegrid"]') ===
+          grid && !isHidden(row),
     )
     const cellSelector =
       '[role="columnheader"],[role="rowheader"],[role="cell"],[role="gridcell"]'
@@ -587,7 +588,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     const bodyRows: GridRow[] = []
     for (const row of rows) {
       const cells = Array.from(row.querySelectorAll(cellSelector)).filter(
-        (cell) => cell.closest('[role="row"]') === row,
+        (cell) => cell.closest('[role="row"]') === row && !isHidden(cell),
       )
       if (cells.length === 0) continue
       const isHeader = cells.every(
