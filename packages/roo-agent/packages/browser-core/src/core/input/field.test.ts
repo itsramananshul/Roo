@@ -194,6 +194,9 @@ describe('isPartOfRichTextEditor', () => {
       Object.defineProperty(el, 'isContentEditable', {
         value: own !== null && own.getAttribute('contenteditable') !== 'false',
       })
+      Object.defineProperty(el, 'getClientRects', {
+        value: () => (el.closest('[style*="display:none"]') ? [] : [{}]),
+      })
     }
     const node = document.querySelector('[data-ref]')
     const session = {
@@ -229,6 +232,7 @@ describe('isPartOfRichTextEditor', () => {
       '<div contenteditable="true" data-ref><p>One</p><p>Two</p></div>',
       '<div contenteditable="true"><p data-ref><br></p></div>',
       '<div contenteditable="true"><p data-ref>Only</p>\n</div>',
+      '<div contenteditable="true"><p data-ref>Only</p><input type="hidden" value="x"><textarea style="display:none"></textarea></div>',
       '<div contenteditable="true"><p><span data-slate-placeholder>Write</span><span data-ref>\uFEFF</span></p></div>',
     ]) {
       expect([html, await isPart(html)]).toEqual([html, false])

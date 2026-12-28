@@ -168,7 +168,13 @@ export const drop = defineTool({
           `drop: nothing on the page at (${point.x}, ${point.y}) to receive the drop. Check the coordinates or pass a ref.`,
         )
       }
-      if (await isFrameElement(session, hit)) {
+      const isFrame = await isFrameElement(session, hit).catch(() => undefined)
+      if (isFrame === undefined) {
+        return errorResult(
+          `drop: what was at (${point.x}, ${point.y}) went away before the drop, so nothing was dropped. Take a new snapshot and try again.`,
+        )
+      }
+      if (isFrame) {
         return errorResult(
           `drop: at (${point.x}, ${point.y}) is a frame of another website, which a drop by coordinates cannot reach, so nothing was dropped. Take a snapshot and pass the ref of an element inside that frame.`,
         )
