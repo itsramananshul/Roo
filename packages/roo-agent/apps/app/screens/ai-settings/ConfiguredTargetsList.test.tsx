@@ -144,4 +144,13 @@ describe('ConfiguredTargetsList', () => {
     expect(html).toContain('hidden w-[72px] shrink-0 justify-start sm:flex')
     expect(html).toContain('flex shrink-0 justify-end sm:w-[116px]')
   })
+
+  // The radio is sr-only, so without a ring on the row a keyboard user cannot
+  // see where they are, least of all on the row that is already the default.
+  it('shows keyboard focus on every row, including the default one', () => {
+    const html = render()
+    expect(html).toContain('has-[:focus-visible]:ring-2')
+    expect(html).toContain('has-[:focus-visible]:ring-inset')
+    expect(html).toContain('has-[:focus-visible]:ring-ring')
+  })
 })
