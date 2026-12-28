@@ -416,7 +416,7 @@ describe('ConversationPanelBroker', () => {
       ...createFixture().deps,
       streamStallMs: 40,
       wait: async () => {},
-      fetch: async (_url, init) => {
+      fetchStream: async (_url, init) => {
         fetches += 1
         // Connected, then nothing ever arrives (a half-open socket).
         const body = new ReadableStream<Uint8Array>({
@@ -454,7 +454,7 @@ describe('ConversationPanelBroker', () => {
         // A page that cannot be told must not end the stream.
         if (loadedAt.length === 1) throw new Error('storage is gone')
       },
-      fetch: async () => {
+      fetchStream: async () => {
         const messages = revisions[connection++]
         const number = connection
         if (!messages) return new Promise<Response>(() => {})
@@ -546,6 +546,7 @@ function createFixture(options: FixtureOptions = {}) {
       fetchCalls.push({ url, method: init.method, body: init.body })
       return new Response()
     },
+    fetchStream: async () => new Response(),
     getTab: async (tabId) => ({ id: tabId, windowId: 1 }),
     openPanel: async (target) => {
       openPanelCalls += 1
@@ -1716,6 +1717,7 @@ function interactiveFixture(): InteractiveFixture {
         state.closedTabs.push(JSON.parse(String(init.body)))
       return new Response()
     },
+    fetchStream: async () => new Response(),
     getTab: async (tabId) => {
       const found = state.tabs.find((t) => t.id === tabId)
       if (!found) throw new Error(`no tab ${tabId}`)

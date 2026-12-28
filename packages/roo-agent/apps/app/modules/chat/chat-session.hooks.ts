@@ -16,6 +16,7 @@ import {
 } from '@/lib/browser/conversationPanelStorage'
 import { isIncognitoWindow } from '@/lib/browser/incognito'
 import { resolvePanelTabId } from '@/lib/browser/panelTab'
+import { streamFetch } from '@/lib/browser/streamFetch'
 import { type ChatAction, createRooAction } from '@/lib/chat-actions/types'
 import { deletedConversationStorage } from '@/lib/conversations/deleted-conversation-storage'
 import { formatConversationHistory } from '@/lib/conversations/formatConversationHistory'
@@ -762,6 +763,7 @@ export const useChatSession = (options?: ChatSessionOptions) => {
   const transportRef = useRef<DefaultChatTransport<UIMessage> | null>(null)
   if (!transportRef.current) {
     transportRef.current = new DefaultChatTransport<UIMessage>({
+      fetch: streamFetch,
       prepareReconnectToStreamRequest: async ({ body }) => {
         const serverUrl = await resolveAgentServerUrl()
         return {
