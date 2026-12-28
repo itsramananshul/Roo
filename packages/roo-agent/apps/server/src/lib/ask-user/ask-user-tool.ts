@@ -265,6 +265,8 @@ async function handOverPage(
     ctx.session,
     pageId,
     challenge ?? { provider: 'takeover' },
+    Date.now(),
+    ctx.caller?.id,
   )
   const isCurrent = () => challengeHandoffOf(ctx.session, pageId) === handoff
   let stopWatching: (() => void) | undefined

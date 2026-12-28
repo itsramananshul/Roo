@@ -17,6 +17,7 @@ import {
   buildAssistantMessage,
   checkpointSteps,
   isSamePage,
+  matchSavedTab,
   planRunRecovery,
   RUN_RECOVERY_LIMITS,
   requestInHistory,
@@ -170,6 +171,14 @@ describe('resumeAfterRestartMessage', () => {
     expect(resumeAfterRestartMessage('ship it')).not.toContain('MCP')
   })
 
+  it('does not close the other tabs to a run with Full access', () => {
+    const warning = 'Any other tab belongs to the user'
+    expect(resumeAfterRestartMessage('ship it')).toContain(warning)
+    const note = resumeAfterRestartMessage('ship it', { fullAccess: true })
+    expect(note).toContain('continue in them')
+    expect(note).not.toContain(warning)
+  })
+
   it('never cuts an emoji in half when it shortens the request', () => {
     // In one of them every emoji starts at an odd place.
     for (const start of ['', 'x']) {
@@ -192,6 +201,40 @@ describe('isSamePage', () => {
     expect(isSamePage('https://a.test/cart', 'http://a.test/cart')).toBe(false)
     expect(isSamePage('https://a.test/', undefined)).toBe(false)
     expect(isSamePage('not a url', 'not a url')).toBe(false)
+  })
+})
+
+describe('matchSavedTab', () => {
+  const saved = { id: 7, url: 'https://shop.test/login' }
+  const at = (url: string, tabId = 7) => [{ tabId, url, title: 'T' }]
+
+  it('needs only the id while the browser kept running', () => {
+    expect(matchSavedTab(saved, at('https://other.test/'), true)).toBeDefined()
+    // Never another tab, though it shows the very page.
+    expect(matchSavedTab(saved, at(saved.url, 8), true)).toBeUndefined()
+  })
+
+  it('knows a sign-in tab by its site after the browser restarted', () => {
+    const signIn = { ...saved, signIn: true as const }
+    for (const url of [
+      'https://shop.test/account',
+      'https://www.shop.test/',
+      'https://my.shop.test/home',
+    ]) {
+      expect(matchSavedTab(signIn, at(url))).toBeDefined()
+      expect(matchSavedTab(saved, at(url))).toBeUndefined()
+    }
+    for (const url of [
+      'https://other.test/login',
+      'https://shop.test.evil.test/',
+      'http://shop.test/account',
+      'about:blank',
+    ]) {
+      expect(matchSavedTab(signIn, at(url))).toBeUndefined()
+    }
+    expect(
+      matchSavedTab(signIn, at('https://shop.test/account', 8)),
+    ).toBeUndefined()
   })
 })
 
@@ -596,10 +639,24 @@ describe('DbRunStateStore', () => {
     // user's request; all of them were dropped on read before.
     const progress = {
       saved: true,
-      tabs: [{ id: 4, url: 'https://shop.test/cart' }],
+      tabs: [
+        { id: 4, url: 'https://shop.test/cart' },
+        {
+          id: 5,
+          url: 'https://mail.test/login',
+          signIn: true as const,
+          handedOver: true as const,
+        },
+      ],
+      browserId: 'browser-1',
       stepsSinceResume: 3,
       lastStepAt: 1_700_000_000_000,
       requestSaved: false,
+      messages: [{ id: 'm2', text: 'here' }],
+      sentFrom: {
+        windowId: 1,
+        activeTab: { id: 5, url: 'https://mail.test/login' },
+      },
     }
     await store.begin({
       conversationId: 'c1',

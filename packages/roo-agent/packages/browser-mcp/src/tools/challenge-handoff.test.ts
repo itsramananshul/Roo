@@ -195,7 +195,6 @@ describe('captcha hand-off solver state', () => {
       ['performance', { page: 2, action: 'trace' }],
       ['network_route', { page: 2, action: 'add' }],
       ['network_route', { page: 2, action: 'offline' }],
-      ['run', { code: '1' }],
       ['tab_groups', { action: 'ungroup', pages: [2] }],
       ['tab_groups', { action: 'update', groupId: 'g1' }],
       ['console', { page: 2, action: 'logpoint', file: 'app.js', line: 1 }],

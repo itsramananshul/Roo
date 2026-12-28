@@ -4,6 +4,7 @@ import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
 import { withoutHiddenPages } from './private-tabs'
 import { runScript, type ScriptOutcome } from './run-worker'
+import { withoutSignInPages } from './sign-in-guard'
 import { wrapUntrusted } from './trust-boundary'
 
 const INLINE_LIMIT = TOOL_LIMITS.INLINE_PAGE_CONTENT_MAX_CHARS
@@ -76,7 +77,7 @@ export const run = defineTool({
     const outcome: RunOutcome = {
       ...(await runScript({
         code: args.code,
-        browser: await withoutHiddenPages(ctx),
+        browser: withoutSignInPages(ctx, await withoutHiddenPages(ctx)),
         timeoutMs: args.timeout,
         signal: ctx.signal,
         onLog: (line) => logs.push(line),

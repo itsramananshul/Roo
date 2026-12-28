@@ -750,6 +750,14 @@ describe('messages waiting for a working agent', () => {
     await panel.run((s) => s.sendMessage({ text: 'hello' }))
     await panel.run((s) => s.steerMessage({ text: 'and this' }))
     expect(panel.session().pendingSteers).toHaveLength(1)
+    await panel.settle()
+    // From the same tab as any message of this panel.
+    const from = server.turns[0]?.browserContext?.activeTab
+    expect(from?.id).toBeNumber()
+    expect(server.steeredFrom[0]?.activeTab).toMatchObject({
+      id: from?.id,
+      url: from?.url,
+    })
     await panel.run((s) => s.openConversation(id))
     await panel.settle()
     expect(panel.session().conversationId).toBe(id)

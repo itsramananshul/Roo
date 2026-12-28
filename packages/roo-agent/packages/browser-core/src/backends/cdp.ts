@@ -106,6 +106,7 @@ class CdpBackend implements ICdpBackend {
   private pending = new Map<number, PendingRequest>()
   private connected = false
   private epoch = 0
+  private currentBrowserId: string | undefined
   private disconnecting = false
   private reconnecting = false
   private reconnectRequested = false
@@ -160,6 +161,10 @@ class CdpBackend implements ICdpBackend {
   private async attemptConnect(): Promise<void> {
     const { host, version } = await this.discoverVersion()
     const wsUrl = this.resolveWebSocketUrl(version.webSocketDebuggerUrl, host)
+    // The browser makes up this part of its address when it starts.
+    this.currentBrowserId = wsUrl.match(
+      /\/devtools\/browser\/([\da-f-]{36})$/i,
+    )?.[1]
 
     return new Promise<void>((resolve, reject) => {
       let opened = false
@@ -478,6 +483,10 @@ class CdpBackend implements ICdpBackend {
 
   connectionEpoch(): number {
     return this.epoch
+  }
+
+  browserId(): string | undefined {
+    return this.currentBrowserId
   }
 
   session(sessionId: string): ProtocolApi {
