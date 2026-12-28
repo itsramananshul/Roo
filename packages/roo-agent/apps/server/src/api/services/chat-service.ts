@@ -54,6 +54,7 @@ import {
   goalOutcomeFromText,
   hydrateGoal,
   pauseGoal,
+  pauseStoppedGoal,
   resumeGoal,
   setGoal,
 } from '../../agent/goals'
@@ -2830,7 +2831,7 @@ export class ChatService {
     const stopped = await this.conversationRuns.stop(conversationId, error)
     // Stop is an explicit "not now": a goal must not silently resume on the
     // next, possibly unrelated, message. It waits to be resumed.
-    if (stopped) pauseGoal(conversationId)
+    if (stopped) pauseStoppedGoal(conversationId)
     return stopped
   }
 

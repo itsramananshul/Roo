@@ -305,6 +305,40 @@ describe('goal run loop', () => {
     expect(getGoal(CONVERSATION)?.status).toBe('complete')
   })
 
+  it('does not go on with a blocked goal after Stop', async () => {
+    setGoal(CONVERSATION, 'export every invoice')
+    const writing = Promise.withResolvers<void>()
+    const { service, seen } = serviceWithTurns(['noon'])
+    const stubbed = service as unknown as {
+      runTurn: (request: HydratedChatRequest) => Promise<unknown>
+    }
+    const reply = stubbed.runTurn
+    stubbed.runTurn = async (turnRequest) => {
+      if (seen.length > 0) return await reply(turnRequest)
+      seen.push(turnRequest.message)
+      // The agent says it is blocked and is still writing when Stop comes.
+      finishGoal(CONVERSATION, 'blocked', 'log in please')
+      writing.resolve()
+      return new ReadableStream<UIMessageChunk>({
+        start: (controller) => controller.enqueue({ type: 'start' }),
+      })
+    }
+    const send = (message: string) =>
+      service.processMessage(
+        { ...request(message), persist: false } as HydratedChatRequest,
+        new AbortController().signal,
+      )
+    const first = (await send('go on')).text().catch(() => '')
+    await writing.promise
+    expect(await service.stop(CONVERSATION)).toBe(true)
+    await first
+    expect(getGoal(CONVERSATION)?.status).toBe('paused')
+
+    await (await send('what time is it?')).text()
+    expect(seen).toEqual(['go on', 'what time is it?'])
+    expect(getGoal(CONVERSATION)?.status).toBe('paused')
+  })
+
   it('stops instead of spinning when a turn produces nothing', async () => {
     setGoal(CONVERSATION, 'impossible')
     const service = new ChatService({

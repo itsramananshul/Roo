@@ -77,13 +77,29 @@ export function clearGoal(conversationId: string): void {
 }
 
 /**
- * Pauses an active goal. Called when the user presses Stop: stopping is an
- * explicit "not now", so the goal must not silently resume on the next turn.
- * Returns the paused goal, or undefined when there was no active goal.
+ * Pauses an active goal, so it does not go on with the next message. Returns
+ * the paused goal, or undefined when there was no active goal.
  */
 export function pauseGoal(conversationId: string): GoalState | undefined {
+  return pauseIf(conversationId, ['active'])
+}
+
+/**
+ * The user pressed Stop, an explicit "not now": a goal that waits for them is
+ * paused too, as their next message would go on with it.
+ */
+export function pauseStoppedGoal(
+  conversationId: string,
+): GoalState | undefined {
+  return pauseIf(conversationId, ['active', 'blocked'])
+}
+
+function pauseIf(
+  conversationId: string,
+  statuses: readonly GoalStatus[],
+): GoalState | undefined {
   const goal = states.get(conversationId)
-  if (goal?.status !== 'active') return undefined
+  if (!goal || !statuses.includes(goal.status)) return undefined
   const next: GoalState = { ...goal, status: 'paused', message: undefined }
   states.set(conversationId, next)
   void persistGoal(next)
