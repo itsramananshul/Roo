@@ -266,12 +266,49 @@ describe('buildAgentReasoningConfig', () => {
     }
   })
 
-  test('openai-compatible gets no agent-level reasoning options', () => {
+  test('openai-compatible gets no agent-level reasoning options without effort', () => {
     expect(
       buildAgentReasoningConfig(
         cfg({ provider: LLM_PROVIDERS.OPENAI_COMPATIBLE }),
       ),
     ).toEqual({})
+  })
+
+  test('openai-compatible forwards a configured effort', () => {
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.OPENAI_COMPATIBLE,
+          model: 'gpt-5.5',
+          reasoningEffort: 'high',
+        }),
+      ),
+    ).toEqual({
+      providerOptions: {
+        'openai-compatible': { reasoningEffort: 'high' },
+      },
+    })
+  })
+
+  test('OPENAI forces reasoning for a prefixed reasoning model only', () => {
+    expect(
+      buildAgentReasoningConfig(
+        cfg({
+          provider: LLM_PROVIDERS.OPENAI,
+          model: 'litellm/gpt-5.5',
+          reasoningEffort: 'high',
+        }),
+      ).providerOptions?.openai,
+    ).toEqual({
+      reasoningSummary: 'auto',
+      reasoningEffort: 'high',
+      forceReasoning: true,
+    })
+    expect(
+      buildAgentReasoningConfig(
+        cfg({ provider: LLM_PROVIDERS.OPENAI, model: 'openai/gpt-4o' }),
+      ).providerOptions?.openai,
+    ).toEqual({ reasoningSummary: 'auto' })
   })
 
   test('a non-reasoning model is skipped for every provider', () => {
