@@ -37,16 +37,14 @@ export type HydrationResult =
 export function providerRowToLlmConfig(
   row: ProviderRow,
 ): Partial<LLMConfig> & { model?: string } {
-  const { reasoningEffort } = chosenSettings(row)
+  const { temperature, reasoningEffort } = chosenSettings(row)
   return {
     provider: row.type as LLMConfig['provider'],
     providerId: row.id,
     model: row.modelId ?? undefined,
     apiKey: row.apiKey ?? undefined,
     baseUrl: row.baseUrl ?? undefined,
-    // 0.2 is the form default every stored row already holds; sending it
-    // would change every existing chat and some models refuse a temperature.
-    temperature: row.temperature === 0.2 ? undefined : row.temperature,
+    temperature: temperature ?? undefined,
     headers: row.headers ?? undefined,
     resourceName: row.resourceName ?? undefined,
     region: row.region ?? undefined,

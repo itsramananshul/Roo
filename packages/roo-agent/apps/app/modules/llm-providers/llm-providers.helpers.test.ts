@@ -65,6 +65,9 @@ describe('toProviderConfig', () => {
 
     expect(converted?.baseUrl).toBeUndefined()
     expect(converted?.reasoningSummary).toBeUndefined()
+    expect(
+      toProviderConfig(row({ temperature: null }))?.temperature,
+    ).toBeUndefined()
   })
 
   // Credentials never leave the server now, so the row reports only whether

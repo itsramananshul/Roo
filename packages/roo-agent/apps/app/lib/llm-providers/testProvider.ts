@@ -36,6 +36,7 @@ export async function testProvider(
         apiKey: provider.apiKey,
         baseUrl: provider.baseUrl,
         headers: provider.headers,
+        temperature: provider.temperature,
         reasoningEffort: provider.reasoningEffort,
         reasoningSummary: provider.reasoningSummary,
         supportsReasoning: catalogSupportsReasoning(

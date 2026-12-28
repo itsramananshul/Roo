@@ -307,9 +307,13 @@ describe('testProviderConnection', () => {
       bodies.length = 0
       expect((await test({})).success).toBe(true)
       await test({ reasoningEffort: 'high', supportsReasoning: false })
-      expect(bodies.map((body) => body.reasoning_effort)).toEqual([
-        undefined,
-        undefined,
+      await test({ temperature: 0.2 })
+      expect(
+        bodies.map((body) => [body.reasoning_effort, body.temperature]),
+      ).toEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, 0.2],
       ])
     } finally {
       await server.stop(true)

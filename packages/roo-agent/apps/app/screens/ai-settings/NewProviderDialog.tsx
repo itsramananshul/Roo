@@ -73,6 +73,7 @@ import {
   getReasoningEffortOptions,
   type ModelInfo,
   modelSupportsReasoning,
+  thinkingReplacesTemperature,
 } from './models'
 import { ProviderHeadersFields } from './ProviderHeadersFields'
 import {
@@ -143,6 +144,27 @@ function getTemperatureRange(type?: ProviderType): {
 } {
   if (type === 'anthropic') return { min: 0, max: 1 }
   return { min: 0, max: 2 }
+}
+
+/** Why a temperature has no effect on this model, or null when it has one. */
+function temperatureBlockedBy(
+  type: ProviderType,
+  modelId: string,
+  model: ModelInfo | undefined,
+): string | null {
+  if (model?.supportsTemperature === false) {
+    return 'This model does not support temperature'
+  }
+  if (thinkingReplacesTemperature(type, modelId)) {
+    return 'Not used: this model thinks before it answers'
+  }
+  return null
+}
+
+function temperatureNote(temperature: number | null | undefined): string {
+  return temperature == null
+    ? 'Empty: the provider’s default is used'
+    : 'Controls response randomness'
 }
 
 /** Picks a sensible default effort from a model's allowed levels. */
@@ -282,7 +304,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
       headers: headerEntries(initialValues?.headers),
       supportsImages: initialValues?.supportsImages ?? false,
       contextWindow: initialValues?.contextWindow || DEFAULT_CONTEXT_WINDOW,
-      temperature: initialValues?.temperature ?? 0.2,
+      temperature: initialValues?.temperature ?? null,
       resourceName: initialValues?.resourceName || '',
       accessKeyId: initialValues?.accessKeyId || '',
       secretAccessKey: initialValues?.secretAccessKey || '',
@@ -302,6 +324,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
   const watchedType = form.watch('type')
   const watchedModelId = form.watch('modelId')
 
+  const watchedTemperature = form.watch('temperature')
   const watchedReasoningEffort = form.watch('reasoningEffort')
   const watchedHeaders = form.watch('headers')
   const watchedApiKey = form.watch('apiKey')
@@ -339,6 +362,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     watchedSessionToken,
     watchedHeaders,
     watchedReasoningEffort,
+    watchedTemperature,
   ])
 
   const modelInfoList = getModelsForProvider(watchedType as ProviderType)
@@ -351,7 +375,11 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
     watchedType as ProviderType,
   )
   const effortIsOptional = watchedType === 'openai-compatible'
-  const temperatureDisabled = selectedModel?.supportsTemperature === false
+  const temperatureBlock = temperatureBlockedBy(
+    watchedType as ProviderType,
+    watchedModelId,
+    selectedModel,
+  )
   const temperatureRange = getTemperatureRange(watchedType as ProviderType)
 
   // Context window guardrails for catalog models with a known window.
@@ -453,7 +481,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
         headers: headerEntries(initialValues.headers),
         supportsImages: initialValues.supportsImages ?? false,
         contextWindow: contextWindow.value,
-        temperature: initialValues.temperature ?? 0.2,
+        temperature: initialValues.temperature ?? null,
         resourceName: initialValues.resourceName || '',
         accessKeyId: initialValues.accessKeyId || '',
         secretAccessKey: initialValues.secretAccessKey || '',
@@ -484,7 +512,7 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
         headers: [],
         supportsImages: false,
         contextWindow: DEFAULT_CONTEXT_WINDOW,
-        temperature: 0.2,
+        temperature: null,
         resourceName: '',
         accessKeyId: '',
         secretAccessKey: '',
@@ -1212,17 +1240,22 @@ export const NewProviderDialog: FC<NewProviderDialogProps> = ({
                           step="0.1"
                           min={temperatureRange.min}
                           max={temperatureRange.max}
-                          disabled={temperatureDisabled}
+                          placeholder="Provider default"
+                          disabled={temperatureBlock !== null}
                           {...field}
+                          value={temperatureBlock ? '' : (field.value ?? '')}
                           onChange={(e) =>
-                            field.onChange(Number(e.target.value))
+                            field.onChange(
+                              e.target.value === ''
+                                ? null
+                                : Number(e.target.value),
+                            )
                           }
                         />
                       </FormControl>
                       <FormDescription>
-                        {temperatureDisabled
-                          ? 'This model does not support temperature'
-                          : 'Controls response randomness'}
+                        {temperatureBlock ??
+                          temperatureNote(watchedTemperature)}
                       </FormDescription>
                       <FormMessage />
                     </FormItem>

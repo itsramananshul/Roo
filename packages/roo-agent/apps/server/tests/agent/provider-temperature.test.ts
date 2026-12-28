@@ -9,7 +9,10 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
-function row(temperature: number): ProviderRow {
+function row(
+  temperature: number,
+  customConfig: string | null = null,
+): ProviderRow {
   return {
     id: 'p1',
     kind: 'llm',
@@ -33,13 +36,14 @@ function row(temperature: number): ProviderRow {
     region: null,
     reasoningSummary: null,
     workingDirectory: null,
-    customConfig: null,
+    customConfig,
   }
 }
 
 async function sentBody(
   temperature: number,
   refusal?: { status: number; message: string; times?: number },
+  customConfig: string | null = null,
 ) {
   const bodies: Record<string, unknown>[] = []
   globalThis.fetch = (async (_url, init) => {
@@ -68,8 +72,8 @@ async function sentBody(
       target: { type: 'browseros', providerId: 'p1' },
     } as never,
     {
-      get: async (id) => (id === 'p1' ? row(temperature) : null),
-      getDefault: async () => row(temperature),
+      get: async (id) => (id === 'p1' ? row(temperature, customConfig) : null),
+      getDefault: async () => row(temperature, customConfig),
     },
   )
   expect(hydrated.ok).toBe(true)
@@ -153,5 +157,12 @@ describe('provider temperature', () => {
     const { hydrated, body } = await sentBody(0.2)
     expect(hydrated?.temperature).toBeUndefined()
     expect(body.temperature).toBeUndefined()
+  })
+
+  it('sends the same 0.2 when the user chose it', async () => {
+    const chosen = '{"chosen":["temperature"]}'
+    const { hydrated, body } = await sentBody(0.2, undefined, chosen)
+    expect(hydrated?.temperature).toBe(0.2)
+    expect(body.temperature).toBe(0.2)
   })
 })

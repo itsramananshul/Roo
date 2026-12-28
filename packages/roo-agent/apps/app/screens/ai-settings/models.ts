@@ -66,6 +66,22 @@ export function getModelContextLength(
   return getModelInfo(providerType, modelId)?.contextLength
 }
 
+/**
+ * Whether Roo asks this model to think in a way that rules out a temperature:
+ * Anthropic refuses the two together, so the SDK drops the temperature.
+ */
+export function thinkingReplacesTemperature(
+  providerType: ProviderType,
+  modelId: string,
+): boolean {
+  const isAnthropic =
+    providerType === 'anthropic' ||
+    (providerType === 'bedrock' && modelId.toLowerCase().includes('anthropic'))
+  return (
+    isAnthropic && modelSupportsReasoning(getModelInfo(providerType, modelId))
+  )
+}
+
 const DEFAULT_EFFORT_VALUES = ['low', 'medium', 'high']
 
 /**

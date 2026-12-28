@@ -19,7 +19,8 @@ export interface ProviderRow {
   modelId: string | null
   supportsImages: boolean
   contextWindow: number | null
-  temperature: number
+  /** Null when the user never chose one. */
+  temperature: number | null
   hasApiKey: boolean
   hasAccessKeyId: boolean
   hasSecretAccessKey: boolean
@@ -71,7 +72,7 @@ export function toProviderConfig(row: ProviderRow): LlmProviderConfig | null {
     modelId: row.modelId,
     supportsImages: row.supportsImages,
     contextWindow: row.contextWindow,
-    temperature: row.temperature,
+    temperature: orUndefined(row.temperature),
     hasApiKey: row.hasApiKey,
     hasAccessKeyId: row.hasAccessKeyId,
     hasSecretAccessKey: row.hasSecretAccessKey,

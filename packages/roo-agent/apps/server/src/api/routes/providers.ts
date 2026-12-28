@@ -36,7 +36,7 @@ const UpsertProviderSchema = z.object({
   modelId: z.string().min(1),
   supportsImages: z.boolean().optional(),
   contextWindow: z.number(),
-  temperature: z.number().optional(),
+  temperature: z.number().nullish(),
   apiKey: z.string().nullish(),
   accessKeyId: z.string().nullish(),
   secretAccessKey: z.string().nullish(),

@@ -86,7 +86,6 @@ const edit = (
     contextWindow,
     hasApiKey: true,
     supportsImages: false,
-    temperature: 0.2,
     createdAt: 1,
     updatedAt: 1,
     ...values,
@@ -231,6 +230,70 @@ describe('reasoning effort of an OpenAI-compatible provider', () => {
     await pickType('openai-compatible')
     expect(effort.value).toBe('default')
   })
+})
+
+describe('temperature', () => {
+  const field = () => {
+    const input = document.querySelector('input[name=temperature]')
+    return {
+      value: handlersOf(input).value as unknown,
+      placeholder: input?.getAttribute('placeholder'),
+      disabled: input?.hasAttribute('disabled'),
+      note: input?.parentElement?.querySelector('[data-slot=form-description]')
+        ?.textContent,
+    }
+  }
+
+  it('is left to the provider until the user types one', async () => {
+    await edit('openai', 'gpt-4o', GPT_4O)
+    expect(field()).toMatchObject({
+      value: '',
+      placeholder: 'Provider default',
+      note: 'Empty: the provider’s default is used',
+    })
+    await pressTest()
+    await pressSubmit()
+    expect(tested[0]?.temperature).toBeUndefined()
+    expect(saves[0]?.temperature).toBeUndefined()
+  })
+
+  it('is tested and saved as typed, also 0.2 and 0', async () => {
+    for (const typed of ['0.2', '0']) {
+      await edit('openai', 'gpt-4o', GPT_4O)
+      await fill('temperature', typed)
+      await pressTest()
+      await pressSubmit()
+      expect(tested.at(-1)?.temperature).toBe(Number(typed))
+      expect(saves.at(-1)?.temperature).toBe(Number(typed))
+      await removeDialog()
+    }
+    await edit('openai', 'gpt-4o', GPT_4O)
+  })
+
+  it('can be given back to the provider', async () => {
+    await edit('openai', 'gpt-4o', GPT_4O, { temperature: 0.7 })
+    expect(field().value).toBe(0.7)
+    await fill('temperature', '')
+    expect(field().value).toBe('')
+    await pressSubmit()
+    expect(saves[0]?.temperature).toBeUndefined()
+  })
+
+  it.each([
+    ['anthropic', 'claude-sonnet-4-5'],
+    ['anthropic', 'claude-of-tomorrow'],
+    ['bedrock', 'eu.anthropic.claude-sonnet-4-5-20250929-v1:0'],
+  ] as const)(
+    'is not offered for a Claude model that thinks: %s %s',
+    async (type, modelId) => {
+      await edit(type, modelId, 8192, { temperature: 0.7 })
+      expect(field()).toMatchObject({
+        value: '',
+        disabled: true,
+        note: 'Not used: this model thinks before it answers',
+      })
+    },
+  )
 })
 
 describe('context window when the model changes', () => {
