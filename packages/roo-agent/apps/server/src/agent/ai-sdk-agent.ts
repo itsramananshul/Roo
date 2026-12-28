@@ -399,6 +399,7 @@ export class AiSdkAgent {
         ...buildMacAppsToolSet({
           ...config.resolvedConfig,
           userRequest: config.userRequest,
+          outputFileAccess,
         }),
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),

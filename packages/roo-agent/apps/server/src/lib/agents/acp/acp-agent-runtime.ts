@@ -16,6 +16,7 @@ import {
   type AcpxProviderSettings,
   createAcpxProvider,
 } from '@roo/acpx-ai-provider'
+import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import type { BrowserContext } from '@roo/shared/schemas/browser-context'
 import {
@@ -107,6 +108,8 @@ export interface AcpAgentStreamInput {
   permissions?: AgentPermissionTurn
   messages: UIMessage[]
   browserContext?: BrowserContext
+  /** Where files made for this turn are saved, and who may read them. */
+  outputFileAccess?: BrowserOutputFileAccess
   /**
    * A scheduled run. The caller ends its session with `discard`, so between
    * its turns it never takes the place of a chat's warm session.
@@ -723,7 +726,7 @@ export class AcpAgentRuntime {
           sessionKey,
           session.store,
           messages,
-          input.abortSignal,
+          input,
         ),
         session.promptInstructions,
       ),
@@ -789,7 +792,7 @@ export class AcpAgentRuntime {
     sessionKey: string,
     store: AcpSessionStore,
     messages: UIMessage[],
-    signal: AbortSignal | undefined,
+    input: Pick<AcpAgentStreamInput, 'abortSignal' | 'outputFileAccess'>,
   ): Promise<UIMessage[]> {
     if (!messages.some((message) => partsOf(message).some(isImagePart))) {
       return messages
@@ -801,12 +804,12 @@ export class AcpAgentRuntime {
     try {
       const readable: UIMessage[] = []
       for (const message of messages) {
-        readable.push(await withImagesAsText(message, signal))
+        readable.push(await withImagesAsText(message, input))
       }
       return readable
     } catch (error) {
       // Stopped while reading them: the prompt is not sent any more.
-      if (signal?.aborted) return messages
+      if (input.abortSignal?.aborted) return messages
       throw error
     }
   }
@@ -2452,7 +2455,10 @@ function isImagePart(part: UIMessage['parts'][number]): part is FileUIPart {
 
 async function withImagesAsText(
   message: UIMessage,
-  signal: AbortSignal | undefined,
+  {
+    abortSignal: signal,
+    outputFileAccess,
+  }: Pick<AcpAgentStreamInput, 'abortSignal' | 'outputFileAccess'>,
 ): Promise<UIMessage> {
   const parts = partsOf(message)
   const images = parts.filter(isImagePart)
@@ -2463,7 +2469,7 @@ async function withImagesAsText(
       mediaType,
       data: url,
     })),
-    { imagesSupported: false, signal },
+    { imagesSupported: false, signal, outputFileAccess },
   )
   return {
     ...message,

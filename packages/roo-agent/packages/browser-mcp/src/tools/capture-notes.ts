@@ -52,11 +52,17 @@ export async function returnLeftDownloads(
   userFolder: () => Promise<string>,
 ): Promise<void> {
   const root = await getToolOutputDir()
+  // A chat with a folder of its own has the notes in there.
+  const folders = [root]
+  for (const entry of await readdir(root, { withFileTypes: true }))
+    if (entry.isDirectory()) folders.push(join(root, entry.name))
   for (let turn = 0; turn < leftDownloadsTiming.tries; turn++) {
     let arriving = 0
-    for (const entry of await readdir(root)) {
-      if (!entry.startsWith(PREFIX)) continue
-      if (!(await settle(join(root, entry), userFolder))) arriving++
+    for (const folder of folders) {
+      for (const entry of await readdir(folder).catch(() => [])) {
+        if (!entry.startsWith(PREFIX)) continue
+        if (!(await settle(join(folder, entry), userFolder))) arriving++
+      }
     }
     if (arriving === 0) return
     await Bun.sleep(leftDownloadsTiming.retryMs)

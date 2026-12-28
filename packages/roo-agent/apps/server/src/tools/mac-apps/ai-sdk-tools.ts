@@ -12,6 +12,10 @@
  * (the same card the ask_user tool shows).
  */
 
+import {
+  type BrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+} from '@roo/browser-mcp/output-file'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
 import { type Tool, type ToolSet, tool } from 'ai'
 import { askUserBroker } from '../../lib/ask-user/ask-user-broker'
@@ -29,6 +33,8 @@ export interface MacAppsToolSetOptions {
   accessMode?: ChatAccessMode
   /** The user's latest request; read from the prompt when it is unknown. */
   userRequest?: () => string | undefined
+  /** Where the conversation's pictures are saved. */
+  outputFileAccess?: BrowserOutputFileAccess
   /** Test seam; defaults to the host platform. */
   platform?: NodeJS.Platform
 }
@@ -74,7 +80,11 @@ export function buildMacAppsToolSet(options: MacAppsToolSetOptions): ToolSet {
         requestApproval: (question, signal) =>
           approveViaAskUser(conversationId, question, signal),
       }
-      return runFilesystemTool('mac_apps', () => runMacApps(args, ctx))
+      return runFilesystemTool('mac_apps', () =>
+        withBrowserOutputFileAccess(options.outputFileAccess, () =>
+          runMacApps(args, ctx),
+        ),
+      )
     },
     toModelOutput,
   })

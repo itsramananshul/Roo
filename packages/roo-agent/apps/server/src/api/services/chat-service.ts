@@ -130,10 +130,15 @@ import {
   type RunTab,
 } from '../../lib/conversations/run-state-store'
 import { expandHome } from '../../lib/expand-home'
+import {
+  incognitoOutputFolder,
+  markIncognitoChat,
+  removeIncognitoChatFiles,
+  unmarkIncognitoChat,
+} from '../../lib/incognito-files'
 import { logger } from '../../lib/logger'
 import { MemoryService } from '../../lib/memory/memory-service'
 import { codeApproval } from '../../tools/compute/code-approval'
-import { removeSandboxWorkspace } from '../../tools/sandbox/workspace'
 import type { KlavisService } from '../services/klavis'
 import type {
   BrowserMcpModule,
@@ -487,6 +492,11 @@ export class ChatService {
   >()
   /** Conversations whose latest run came from an incognito window. */
   private readonly incognitoConversations = new Set<string>()
+  /**
+   * Conversations that only ever ran in an incognito window, with the open
+   * tabs they were used in. Their files go with the last of these tabs.
+   */
+  private readonly incognitoTabs = new Map<string, Set<number>>()
   /** Id of the user message that opened the current ACP turn. */
   private readonly acpTurnStarts = new Map<string, string>()
   /** Goals paused because their run failed: Try again goes on with them. */
@@ -839,6 +849,7 @@ export class ChatService {
         this.deletedConversations.delete(request.conversationId)
         this.stoppedMessages.delete(request.conversationId)
         this.cutOffTurns.delete(request.conversationId)
+        await this.noteIncognitoChat(request)
         await this.keepInterruptedRun(request, resumption)
         const asked = await this.resolveRetry(request, isAcp)
         // A follow-up or resumed run brings the mode of the request it goes on
@@ -2816,8 +2827,38 @@ export class ChatService {
     })
   }
 
-  removePanelTab(tabId: number): void {
+  /**
+   * The tab closed. `chats` is what its browser window knows: the chats that
+   * the tab showed, and those that another open tab shows. The panel of a
+   * closed tab moves to the next one without a message to the server.
+   */
+  async removePanelTab(
+    tabId: number,
+    chats: { closed?: string[]; shown?: string[] } = {},
+  ): Promise<void> {
     this.conversationRuns.removePanelTab(tabId)
+    const over: string[] = []
+    for (const [conversationId, tabIds] of this.incognitoTabs) {
+      const wasThere = tabIds.delete(tabId)
+      if (!wasThere && !chats.closed?.includes(conversationId)) continue
+      if (
+        tabIds.size === 0 &&
+        !chats.shown?.includes(conversationId) &&
+        !this.conversationRuns.hasTabs(conversationId)
+      )
+        over.push(conversationId)
+    }
+    // Nobody can come back to it: it is in no tab and not in the history.
+    await Promise.all(
+      over.map((conversationId) =>
+        this.deleteSession(conversationId).catch((error) =>
+          logger.warn('Failed to end an incognito chat', {
+            conversationId,
+            ...agentErrorLog(error),
+          }),
+        ),
+      ),
+    )
   }
 
   releasePanelTab(tabId: number): void {
@@ -2826,6 +2867,9 @@ export class ChatService {
 
   replacePanelTab(fromTabId: number, toTabId: number): void {
     this.conversationRuns.replacePanelTab(fromTabId, toTabId)
+    for (const tabIds of this.incognitoTabs.values()) {
+      if (tabIds.delete(fromTabId)) tabIds.add(toTabId)
+    }
   }
 
   async stop(conversationId: string, error?: string): Promise<boolean> {
@@ -3014,7 +3058,7 @@ export class ChatService {
       const { pageId: scheduledPageId, browserContext } =
         await this.initialBrowserContext(request)
 
-      const outputFileAccess = createBrowserOutputFileAccess()
+      const outputFileAccess = this.newOutputFileAccess(request.conversationId)
       const { agent, browserToolLease } = await this.createRooAgent(
         agentConfig,
         browserContext,
@@ -3472,6 +3516,54 @@ export class ChatService {
     await this.deleteSession(conversationId)
   }
 
+  /**
+   * Notes the tab of an incognito chat, and marks a new one on the disk. A chat
+   * that was ever a normal one, or may have been, keeps its files.
+   */
+  private async noteIncognitoChat(request: ChatRequest): Promise<void> {
+    const { conversationId } = request
+    const tabIds = this.incognitoTabs.get(conversationId)
+    if (!this.incognitoConversations.has(conversationId)) {
+      if (!tabIds) return
+      this.incognitoTabs.delete(conversationId)
+      await unmarkIncognitoChat(conversationId).catch((error) =>
+        logger.warn('Failed to keep the files of a chat', {
+          conversationId,
+          ...agentErrorLog(error),
+        }),
+      )
+      return
+    }
+    const openIn = browserContextTabIds(request.browserContext)
+    if (tabIds) {
+      for (const tabId of openIn) tabIds.add(tabId)
+      return
+    }
+    try {
+      if (
+        this.savedAs.has(conversationId) ||
+        (await this.getConversationStore().get(conversationId))
+      )
+        return
+      this.incognitoTabs.set(conversationId, new Set(openIn))
+      await markIncognitoChat(conversationId)
+    } catch (error) {
+      logger.warn('Failed to mark the files of an incognito chat', {
+        conversationId,
+        ...agentErrorLog(error),
+      })
+    }
+  }
+
+  /** The files of an incognito chat have a folder of their own, to go with it. */
+  private newOutputFileAccess(conversationId: string): BrowserOutputFileAccess {
+    return createBrowserOutputFileAccess(() =>
+      this.incognitoTabs.has(conversationId)
+        ? incognitoOutputFolder(conversationId)
+        : undefined,
+    )
+  }
+
   /** Keeps the files of a saved chat, and of one started again meanwhile. */
   private async removeIncognitoFiles(conversationId: string): Promise<void> {
     try {
@@ -3481,7 +3573,7 @@ export class ChatService {
         this.conversationRuns.activeRun(conversationId)
       )
         return
-      await removeSandboxWorkspace(conversationId)
+      await removeIncognitoChatFiles(conversationId)
     } catch (error) {
       logger.warn('Failed to remove the scratch files of an incognito chat', {
         conversationId,
@@ -3493,7 +3585,7 @@ export class ChatService {
   async deleteSession(
     conversationId: string,
   ): Promise<{ deleted: boolean; sessionCount: number }> {
-    const wasIncognito = this.incognitoConversations.has(conversationId)
+    const wasIncognito = this.incognitoTabs.has(conversationId)
     const mode = this.modeAfterRun(conversationId)
     // Before anything waits: an agent that is ending can still say something.
     for (const agentId of this.acpConversationAgents.get(conversationId) ??
@@ -3510,6 +3602,7 @@ export class ChatService {
     this.removedMessages.delete(conversationId)
     this.runTargets.delete(conversationId)
     this.incognitoConversations.delete(conversationId)
+    this.incognitoTabs.delete(conversationId)
     this.acpTurnStarts.delete(conversationId)
     this.acpTurnGoals.delete(conversationId)
     this.savedAs.delete(conversationId)
@@ -3795,6 +3888,8 @@ export class ChatService {
       },
       messages: promptMessages,
       browserContext,
+      outputFileAccess: this.acpToolLeases.get(request.conversationId)
+        ?.outputFileAccess,
       scheduled: request.isScheduledTask,
       abortSignal,
       onAgentReady: () => acpToolLease.beginTurn?.(abortSignal),
@@ -4862,7 +4957,7 @@ export class ChatService {
       return existing.lease
     }
 
-    const outputFileAccess = createBrowserOutputFileAccess()
+    const outputFileAccess = this.newOutputFileAccess(request.conversationId)
     const lease = this.deps.browserMcp.createLease({
       conversationId: request.conversationId,
       readOnly: false,
@@ -5100,7 +5195,8 @@ export class ChatService {
           request.browserContext,
         )
     const outputFileAccess =
-      session.outputFileAccess ?? createBrowserOutputFileAccess()
+      session.outputFileAccess ??
+      this.newOutputFileAccess(request.conversationId)
     const { agent, browserToolLease } = await this.createRooAgent(
       agentConfig,
       browserContext,

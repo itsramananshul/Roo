@@ -1039,6 +1039,14 @@ export class ConversationRuns {
     return true
   }
 
+  /** Whether a tab still shows this conversation or was opened by its run. */
+  hasTabs(conversationId: string): boolean {
+    return (
+      this.panelTabsOf(conversationId).length > 0 ||
+      (this.runs.get(conversationId)?.workingTabIds.size ?? 0) > 0
+    )
+  }
+
   /** Tabs whose side panel is routed to this conversation now. */
   panelTabsOf(conversationId: string): number[] {
     const tabIds: number[] = []

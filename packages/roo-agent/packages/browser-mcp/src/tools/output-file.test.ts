@@ -1,8 +1,15 @@
 import { afterEach, beforeEach, expect, it } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { writeNamedToolOutputFile } from './output-file'
+import { basename, dirname, join } from 'node:path'
+import { getToolOutputDir } from '../tool-output-dir'
+import {
+  createBrowserOutputFileAccess,
+  getToolOutputFolder,
+  withBrowserOutputFileAccess,
+  writeNamedToolOutputFile,
+  writeTempToolOutputFile,
+} from './output-file'
 
 let rooDir: string
 let previousRooDir: string | undefined
@@ -88,4 +95,25 @@ it('saves two documents with one very long title', async () => {
   const second = basename(await writeNamedToolOutputFile(document))
   expect(first).toMatch(/^(季度报告)+季度\.docx$/)
   expect(second).toBe(first.replace('.docx', '-2.docx'))
+})
+
+it('saves the files of a chat with a folder of its own in there', async () => {
+  let folder: string | undefined = 'chat-1'
+  const access = createBrowserOutputFileAccess(() => folder)
+  const save = () =>
+    withBrowserOutputFileAccess(access, () =>
+      writeTempToolOutputFile({
+        toolName: 'read',
+        extension: 'txt',
+        content: 'page',
+      }),
+    )
+  const root = await getToolOutputDir()
+  const own = await save()
+  expect(dirname(own)).toBe(join(root, 'chat-1'))
+  expect(access.paths.has(own)).toBe(true)
+  // Outside its calls, and once it has none any more, it is the shared one.
+  expect(await getToolOutputFolder()).toBe(root)
+  folder = undefined
+  expect(dirname(await save())).toBe(root)
 })

@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { makeTemporaryFolder } from '@roo/shared/private-folder'
 import { Jimp } from 'jimp'
-import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
+import { TOOL_OUTPUT_FILE_MODE } from '../../tool-output-dir'
 import type { CallBudget } from '../call-budget'
 import {
   abortable,
@@ -13,6 +13,7 @@ import {
   throwIfAborted,
 } from '../framework'
 import {
+  getToolOutputFolder,
   recordBrowserOutputFile,
   writeTempToolOutputBinaryFile,
   writeTempToolOutputFile,
@@ -415,7 +416,7 @@ export async function saveAudio(input: {
   try {
     const source = join(dir, 'audio.wav')
     await writeFile(source, wav, { mode: 0o600 })
-    const outputDir = await getToolOutputDir()
+    const outputDir = await getToolOutputFolder()
     const output = join(
       outputDir,
       `video-audio-${Date.now()}-${randomUUID()}.m4a`,

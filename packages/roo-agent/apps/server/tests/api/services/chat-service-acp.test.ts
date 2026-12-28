@@ -4,10 +4,21 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
-import { describe, expect, it, mock } from 'bun:test'
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test'
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import {
+  type BrowserOutputFileAccess,
+  withBrowserOutputFileAccess,
+} from '@roo/browser-mcp/output-file'
+import { writeTempToolOutputFile } from '@roo/browser-mcp/tools/output-file'
 import type { UIMessageChunk } from 'ai'
 import { ChatService } from '../../../src/api/services/chat-service'
 import { ConversationRuns } from '../../../src/api/services/conversation-runs'
@@ -22,6 +33,7 @@ import {
 } from '../../../src/lib/agents/acp/acp-agent-runtime'
 import type { AcpBackgroundReply } from '../../../src/lib/agents/acp/background-replies'
 import type { AcpAgentDefinition } from '../../../src/lib/agents/agent-types'
+import { removeIncognitoLeftovers } from '../../../src/lib/incognito-files'
 import type { EndedRun } from '../../../src/lib/risky-downloads/risky-downloads'
 import { ensureSandboxWorkspace } from '../../../src/tools/sandbox/workspace'
 
@@ -56,6 +68,7 @@ function deps(
     readOnly: boolean
     revoked: boolean
     contextUpdates: unknown[]
+    outputFileAccess: BrowserOutputFileAccess
     /** How each turn may open Roo's own pages and local files. */
     pageRules: unknown[]
   }> = []
@@ -147,6 +160,7 @@ function deps(
           readOnly: input.readOnly ?? false,
           revoked: false,
           contextUpdates: [] as unknown[],
+          outputFileAccess: input.outputFileAccess,
           pageRules: [[input.accessMode, input.workspaceDir]] as unknown[],
         }
         leases.push(lease)
@@ -285,6 +299,146 @@ describe('a download after the agent has finished', () => {
     expect(await first).toBe(true)
     await runs.delete(conversationId)
     expect(await late[0](async () => {})).toBe(false)
+  })
+})
+
+describe('the files of an incognito chat', () => {
+  const previous = process.env.ROO_DIR
+  let dir: string
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'roo-incognito-files-'))
+    process.env.ROO_DIR = dir
+  })
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env.ROO_DIR
+    else process.env.ROO_DIR = previous
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** A chat with a note in its scratch folder and a large tool output. */
+  async function chat(
+    fixture: ReturnType<typeof deps>,
+    options: { persist?: boolean; tabId?: number } = {},
+  ) {
+    const conversationId = crypto.randomUUID()
+    const send = async (tabId = options.tabId, persist = options.persist) => {
+      const response = await fixture.service.processMessage(
+        {
+          target: { type: 'claude', agentId: AGENT_ID },
+          conversationId,
+          message: 'hello',
+          persist,
+          isScheduledTask: false,
+          mode: 'agent',
+          origin: 'sidepanel',
+          ...(tabId !== undefined && {
+            browserContext: { activeTab: { id: tabId, url: 'https://a.test' } },
+          }),
+        },
+        new AbortController().signal,
+      )
+      await response.text()
+    }
+    const saveOutput = () =>
+      withBrowserOutputFileAccess(fixture.leases.at(-1)?.outputFileAccess, () =>
+        writeTempToolOutputFile({
+          toolName: 'read',
+          extension: 'txt',
+          content: 'private page',
+        }),
+      )
+    await send()
+    const note = join(await ensureSandboxWorkspace(conversationId), 'note.txt')
+    writeFileSync(note, 'private notes')
+    const output = await saveOutput()
+    const files = () => [note, output].filter((path) => existsSync(path)).length
+    expect(files()).toBe(2)
+    return { conversationId, send, files, output, saveOutput }
+  }
+
+  it('go when its last tab closes', async () => {
+    const fixture = deps()
+    const { send, files } = await chat(fixture, { persist: false, tabId: 22 })
+    await send(23)
+
+    await fixture.service.removePanelTab(22)
+    expect(files()).toBe(2)
+    await fixture.service.removePanelTab(99)
+    expect(files()).toBe(2)
+    await fixture.service.removePanelTab(23)
+    expect(files()).toBe(0)
+    expect(readdirSync(join(dir, 'incognito'))).toEqual([])
+  })
+
+  it('stay while the panel has moved to another tab', async () => {
+    const fixture = deps()
+    const { conversationId, files } = await chat(fixture, {
+      persist: false,
+      tabId: 22,
+    })
+    const chats = [conversationId]
+
+    await fixture.service.removePanelTab(22, { closed: chats, shown: chats })
+    // Another browser profile closes its tabs and knows nothing of the chat.
+    await fixture.service.removePanelTab(40, { closed: ['other'], shown: [] })
+    expect(files()).toBe(2)
+    await fixture.service.removePanelTab(23, { closed: chats, shown: [] })
+    expect(files()).toBe(0)
+  })
+
+  it('stay when the browser gives the tab another id', async () => {
+    const fixture = deps()
+    const { files } = await chat(fixture, { persist: false, tabId: 22 })
+
+    fixture.service.replacePanelTab(22, 31)
+    await fixture.service.removePanelTab(22)
+    expect(files()).toBe(2)
+    await fixture.service.removePanelTab(31)
+    expect(files()).toBe(0)
+  })
+
+  it('never go with those of a normal chat', async () => {
+    const fixture = deps()
+    const normal = await chat(fixture, { tabId: 22 })
+    const chats = { closed: [normal.conversationId], shown: [] }
+
+    await fixture.service.removePanelTab(22, chats)
+    expect(normal.files()).toBe(2)
+    // It goes on in an incognito window, and is still in the history.
+    await normal.send(23, false)
+    const later = await normal.saveOutput()
+    await fixture.service.removePanelTab(23, chats)
+    expect(normal.files()).toBe(2)
+    expect(existsSync(later)).toBe(true)
+    expect(dirname(normal.output)).toBe(dirname(later))
+    expect(existsSync(join(dir, 'incognito'))).toBe(false)
+  })
+
+  it('stay once the chat goes on as a normal one', async () => {
+    const fixture = deps()
+    const { conversationId, send, files } = await chat(fixture, {
+      persist: false,
+      tabId: 22,
+    })
+    await send(22, true)
+
+    await fixture.service.removePanelTab(22, {
+      closed: [conversationId],
+      shown: [],
+    })
+    expect(files()).toBe(2)
+    expect(readdirSync(join(dir, 'incognito'))).toEqual([])
+  })
+
+  it('are found again by the next server', async () => {
+    const { files } = await chat(deps(), { persist: false, tabId: 22 })
+    const normal = await chat(deps(), { tabId: 23 })
+
+    await removeIncognitoLeftovers(async () => false)
+    expect(files()).toBe(0)
+    expect(normal.files()).toBe(2)
   })
 })
 

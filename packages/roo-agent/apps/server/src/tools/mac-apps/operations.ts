@@ -19,7 +19,7 @@ import {
   ExclusiveLaneBusyError,
 } from '@roo/browser-core/core/exclusive-lane'
 import { ocrImageFile } from '@roo/browser-mcp/documents/ocr'
-import { getToolOutputDir } from '@roo/browser-mcp/tool-output-dir'
+import { getToolOutputFolder } from '@roo/browser-mcp/output-file'
 import { z } from 'zod/v4'
 import { destructiveKeyCombo, parseKeyCombo } from './keys'
 import {
@@ -1431,7 +1431,7 @@ async function screenshot(
   if ('text' in shot) return shot
 
   const exec = ctx.exec ?? defaultExec
-  const dir = join(await getToolOutputDir(), 'mac-apps')
+  const dir = join(await getToolOutputFolder(), 'mac-apps')
   await mkdir(dir, { recursive: true, mode: 0o700 })
   const stamp = `${Date.now()}`
   const png = join(dir, `screenshot-${stamp}.png`)

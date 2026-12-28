@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
-import { chmod, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   getToolOutputDir,
+  TOOL_OUTPUT_DIR_MODE,
   TOOL_OUTPUT_FILE_MODE,
   writeToolOutputBinaryFile,
   writeToolOutputFile,
@@ -20,6 +21,8 @@ export interface BrowserOutputFileAccess {
    * (apps/server/src/lib/page-access).
    */
   readonly madeFrom: ReadonlyMap<string, readonly ReadonlySet<string>[]>
+  /** Its own folder inside the output directory; undefined for the shared one. */
+  readonly folder?: () => string | undefined
   record(path: string, madeFrom?: ReadonlySet<string>): void
 }
 
@@ -32,7 +35,9 @@ interface OutputCall {
 const outputCallStorage = new AsyncLocalStorage<OutputCall>()
 
 /** Creates per-agent access state for generated browser output files. */
-export function createBrowserOutputFileAccess(): BrowserOutputFileAccess {
+export function createBrowserOutputFileAccess(
+  folder?: () => string | undefined,
+): BrowserOutputFileAccess {
   const paths = new Set<string>()
   const madeAt = new Map<string, number>()
   const madeFrom = new Map<string, ReadonlySet<string>[]>()
@@ -40,6 +45,7 @@ export function createBrowserOutputFileAccess(): BrowserOutputFileAccess {
     paths,
     madeAt,
     madeFrom,
+    ...(folder && { folder }),
     record(path: string, sources: ReadonlySet<string> = new Set()) {
       paths.add(path)
       madeAt.set(path, Date.now())
@@ -83,6 +89,16 @@ export const UNCHECKED_SOURCE = 'unchecked:'
  */
 export function noteOutputSource(address: string): void {
   outputCallStorage.getStore()?.sources.add(address)
+}
+
+/** Where the running call saves its files: the output directory or a folder in it. */
+export async function getToolOutputFolder(): Promise<string> {
+  const outputDir = await getToolOutputDir()
+  const folder = currentBrowserOutputFileAccess()?.folder?.()
+  if (!folder) return outputDir
+  const path = join(outputDir, folder)
+  await mkdir(path, { recursive: true, mode: TOOL_OUTPUT_DIR_MODE })
+  return path
 }
 
 function sanitizeSegment(value: string): string {
@@ -174,7 +190,7 @@ export async function writeTempToolOutputFile(args: {
   extension: string
   content: string
 }): Promise<string> {
-  const outputDir = await getToolOutputDir()
+  const outputDir = await getToolOutputFolder()
   const filePath = uniqueOutputPath(outputDir, args.toolName, args.extension)
   await writeToolOutputFile(filePath, args.content)
   recordBrowserOutputFile(filePath)
@@ -186,7 +202,7 @@ export async function writeTempToolOutputBinaryFile(args: {
   extension: string
   content: Uint8Array
 }): Promise<string> {
-  const outputDir = await getToolOutputDir()
+  const outputDir = await getToolOutputFolder()
   const filePath = uniqueOutputPath(outputDir, args.toolName, args.extension)
   await writeToolOutputBinaryFile(filePath, args.content)
   recordBrowserOutputFile(filePath)
@@ -207,7 +223,7 @@ export async function writeNamedToolOutputFile(args: {
   extension: string
   content: Uint8Array
 }): Promise<string> {
-  const outputDir = await getToolOutputDir()
+  const outputDir = await getToolOutputFolder()
   const extension = sanitizeSegment(args.extension) || 'bin'
   const base = documentName(withoutExtension(args.filename, extension))
   for (let attempt = 1; ; attempt++) {
