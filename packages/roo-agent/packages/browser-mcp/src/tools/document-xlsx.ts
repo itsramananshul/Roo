@@ -7,7 +7,9 @@ import {
   csvEncodingNote,
   encodeCsv,
   sanitizeSheetNames,
+  type TabularSheet,
   toCsv,
+  tooLongCell,
 } from './tabular'
 
 /**
@@ -77,15 +79,16 @@ export const document_xlsx = defineTool({
     .strict(),
   annotations: { title: 'Create an Excel workbook', readOnlyHint: true },
   handler: async (args) => {
-    const bytes = await buildXlsx(
-      args.sheets.map((sheet) => ({
-        name: sheet.name,
-        header: sheet.header,
-        rows: sheet.rows as CellValue[][],
-        widths: sheet.widths,
-        freezeHeader: sheet.freezeHeader,
-      })),
-    )
+    const sheets: TabularSheet[] = args.sheets.map((sheet) => ({
+      name: sheet.name,
+      header: sheet.header,
+      rows: sheet.rows as CellValue[][],
+      widths: sheet.widths,
+      freezeHeader: sheet.freezeHeader,
+    }))
+    const tooLong = tooLongCell(sheets)
+    if (tooLong) return errorResult(`document_xlsx: ${tooLong}`)
+    const bytes = await buildXlsx(sheets)
     const path = await writeNamedToolOutputFile({
       filename: args.filename ?? args.sheets[0].name,
       extension: 'xlsx',
