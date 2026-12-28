@@ -624,4 +624,13 @@ describe('a very narrow composer', () => {
     expect(tools?.className).toContain('ml-auto')
     expect(tools?.className).toContain('shrink-0')
   })
+
+  it('keeps the option buttons in one row that scrolls sideways', async () => {
+    await open()
+    const options = document.querySelector('[data-composer-options]')
+    expect(options?.className).toContain('flex-wrap')
+    expect(options?.className).toContain('max-[280px]:flex-nowrap')
+    expect(options?.className).toContain('max-[280px]:overflow-x-auto')
+    expect(options?.className).toContain('max-[280px]:*:shrink-0')
+  })
 })
