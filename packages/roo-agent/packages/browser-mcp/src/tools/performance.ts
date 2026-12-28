@@ -300,7 +300,6 @@ export const performance = defineTool({
         }
       }
     } catch (error) {
-      if (borrowLive) await releaseTabLive(ctx.session, args.page)
       let message = error instanceof Error ? error.message : String(error)
       if (/Tracing has already been started/i.test(message)) {
         const holder = recordingPage(ctx.session)
@@ -310,7 +309,8 @@ export const performance = defineTool({
       }
       return errorResult(`performance ${args.action}: ${message}`)
     } finally {
-      if (borrowLive && args.action !== 'start') {
+      // Also after a failed stop or a second start: the trace still records.
+      if (borrowLive && !traceState(monitor).recording) {
         await releaseTabLive(ctx.session, args.page)
       }
     }
