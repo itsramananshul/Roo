@@ -20,7 +20,12 @@ type Capture = {
  * Chrome multiplies every capture by the display scale; a clip is measured
  * without the page's own zoom, a whole view shows it.
  */
-function pageAt(display: number, zoom = 1, scrollbar = 0): BrowserSession {
+function pageAt(
+  display: number,
+  zoom = 1,
+  scrollbar = 0,
+  lazyImages = 0,
+): BrowserSession {
   let contentWidth = CSS.width - scrollbar
   const contentHeight = 3000
   const ratio = display * zoom
@@ -58,7 +63,13 @@ function pageAt(display: number, zoom = 1, scrollbar = 0): BrowserSession {
         return { data: png.toString('base64') }
       },
     },
-    Runtime: { evaluate: async () => ({ result: { value: ratio } }) },
+    Runtime: {
+      evaluate: async ({ expression }: { expression: string }) => ({
+        result: {
+          value: expression.includes('loading') ? { count: lazyImages } : ratio,
+        },
+      }),
+    },
   } as unknown as ProtocolApi
   return {
     screenshot: (_page: number, options: ScreenshotCaptureOptions) =>
@@ -155,6 +166,24 @@ describe('screenshots whose pixels are not page pixels', () => {
     expect(noteOf(full)).toContain('the whole page')
     expect(noteOf(full)).toContain('is 1200x3000.')
     expect(noteOf(full)).toContain('divide image x and y by 1.5.')
+  })
+
+  it('says when lazy-loaded pictures were left blank in a full-page picture', async () => {
+    const full = await executeTool(
+      screenshot,
+      { page: 1, fullPage: true },
+      { session: pageAt(1, 1, 0, 3) },
+    )
+    expect(noteOf(full)).toContain('3 lazy-loaded picture(s)')
+    expect(noteOf(full)).toContain('not loaded')
+    expect(full.structuredContent).toMatchObject({ unloadedLazyImages: 3 })
+    const clean = await executeTool(
+      screenshot,
+      { page: 1, fullPage: true },
+      { session: pageAt(1) },
+    )
+    expect(noteOf(clean)).not.toContain('lazy-loaded')
+    expect(clean.structuredContent).not.toHaveProperty('unloadedLazyImages')
   })
 
   it('stays exact at the end of a page too long for its full size', async () => {

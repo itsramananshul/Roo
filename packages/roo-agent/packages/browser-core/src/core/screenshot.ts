@@ -73,6 +73,8 @@ export interface ScreenshotCaptureResult {
   page?: FullPageClip['page']
   /** Set when a full page was too long to capture at its normal size. */
   shrunk?: FullPageClip['shrunk']
+  /** Lazy images that had not started loading for a full-page capture. */
+  unloadedLazyImages?: number
 }
 
 export interface CaptureInput {
@@ -113,6 +115,36 @@ async function captureWithRetry<T>(
   const second = await buildAttempt()
   const result = await captureInTime(pageSession, second.params)
   return { result, retried: true, meta: second.meta }
+}
+
+const COUNT_UNLOADED_LAZY_FN = `(function(){
+  var images=document.querySelectorAll('img');
+  var count=0;
+  for(var i=0;i<images.length;i++){
+    var image=images[i];
+    if((image.getAttribute('loading')||'').toLowerCase()==='lazy'&&!image.complete) count++;
+  }
+  return {count:count};
+})()`
+
+/** Lazy-loaded images still waiting for a scroll, or undefined when unknown. */
+async function countUnloadedLazyImages(
+  pageSession: ProtocolApi,
+): Promise<number | undefined> {
+  try {
+    const response = await pageSession.Runtime.evaluate({
+      expression: COUNT_UNLOADED_LAZY_FN,
+      returnByValue: true,
+    })
+    const value = response.result?.value as { count?: unknown } | undefined
+    const count = value?.count
+    if (typeof count === 'number' && Number.isInteger(count) && count >= 0) {
+      return count
+    }
+  } catch {
+    // Best effort: a missing count adds no note.
+  }
+  return undefined
 }
 
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
@@ -163,6 +195,7 @@ async function capturePlainScreenshot(
   }
   const { result, meta } = await captureWithRetry(pageSession, buildAttempt)
   const whole = meta.whole
+  const lazy = fullPage ? await countUnloadedLazyImages(pageSession) : undefined
 
   return {
     data: result.data,
@@ -170,6 +203,7 @@ async function capturePlainScreenshot(
     annotations: [],
     ...(whole && { page: whole.page }),
     ...(whole?.shrunk && { shrunk: whole.shrunk }),
+    ...(lazy ? { unloadedLazyImages: lazy } : {}),
   }
 }
 
@@ -240,6 +274,9 @@ async function captureAnnotatedScreenshot({
       annotations.length === 0,
     )
     const whole = meta.whole
+    const lazy = fullPage
+      ? await countUnloadedLazyImages(pageSession)
+      : undefined
     return {
       data: result.data,
       mimeType: `image/${format}`,
@@ -255,6 +292,7 @@ async function captureAnnotatedScreenshot({
       ...(skipped.length > 0 && !retried && { skipped }),
       ...(whole && { page: whole.page }),
       ...(whole?.shrunk && { shrunk: whole.shrunk }),
+      ...(lazy ? { unloadedLazyImages: lazy } : {}),
     }
   } finally {
     if (overlayInjected) {
