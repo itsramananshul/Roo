@@ -1036,6 +1036,35 @@ describe('extract tool', () => {
     expect(workbook.getWorksheet('People')?.getCell('A3').value).toBe('Linus')
   })
 
+  it('saves plain numbers from a table as Excel numbers, keeping codes as text', async () => {
+    const html = `<html><body><table>
+      <tr><th>Code</th><th>Qty</th><th>Price</th><th>Phone</th></tr>
+      <tr><td>007</td><td>100</td><td>24.5</td><td>+1 (555) 010-1234</td></tr>
+      <tr><td>0123</td><td>-3</td><td>0.5</td><td>555-0100</td></tr>
+    </table></body></html>`
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables', format: 'xlsx', filename: 'numbers' },
+      { session: fixtureSession(html) },
+    )
+    const path = (result.structuredContent as { paths: string[] }).paths[0]
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(path)))
+    const sheet = workbook.getWorksheet('Table 1')
+    expect([
+      sheet?.getCell('A2').value,
+      sheet?.getCell('B2').value,
+      sheet?.getCell('C2').value,
+      sheet?.getCell('D2').value,
+    ]).toEqual(['007', 100, 24.5, '+1 (555) 010-1234'])
+    expect([
+      sheet?.getCell('A3').value,
+      sheet?.getCell('B3').value,
+      sheet?.getCell('C3').value,
+      sheet?.getCell('D3').value,
+    ]).toEqual(['0123', -3, 0.5, '555-0100'])
+  })
+
   it('says which columns the returned fields do not cover', async () => {
     const rows = IRREGULAR_ROWS.map((row) => `<tr>${row}</tr>`).join('')
     const result = await executeTool(
