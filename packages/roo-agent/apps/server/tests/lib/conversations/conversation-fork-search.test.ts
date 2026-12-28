@@ -552,16 +552,19 @@ describe('DbConversationStore fork', () => {
     ).toEqual([SOURCE_ID])
   })
 
-  test('history search finds a title by a half-typed Korean syllable', async () => {
+  test('history search finds a half-typed Korean syllable in the title and other messages', async () => {
     const store = createStore(tempDirs)
     await store.save({
       id: SOURCE_ID,
-      messages: [user('u1', '한국 여행')],
+      messages: [user('u1', '한국 여행'), user('u2', '부산 맛집')],
       targetType: 'browseros',
     })
-    expect((await store.searchHistory('하')).map((item) => item.id)).toEqual([
-      SOURCE_ID,
-    ])
+    for (const query of ['마', '하', '한구']) {
+      expect((await store.searchHistory(query)).map((item) => item.id)).toEqual(
+        [SOURCE_ID],
+      )
+    }
+    expect(await store.searchHistory('한규')).toEqual([])
   })
 })
 
