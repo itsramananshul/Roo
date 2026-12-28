@@ -114,6 +114,14 @@ export function sanitizeSheetNames(names: string[]): string[] {
   })
 }
 
+/** Text about as wide as the cell; Excel shows #### for a date that is wider. */
+function shownText(value: CellValue | undefined): string {
+  if (typeof value === 'object' && value !== null) {
+    return dateFormulaFormat(value.formula.replace(/^=/, '')) ?? cellText(value)
+  }
+  return cellText(value)
+}
+
 /** Content-based column widths, bounded so one long cell cannot make a column unusable. */
 export function autoColumnWidths(
   header: string[] | undefined,
@@ -129,7 +137,7 @@ export function autoColumnWidths(
     let longest = cellText(header?.[column]).length
     for (const row of rows.slice(0, AUTO_WIDTH_SAMPLE_ROWS)) {
       const longestLine = Math.max(
-        ...cellText(row[column])
+        ...shownText(row[column])
           .split('\n')
           .map((line) => line.length),
       )
@@ -433,8 +441,16 @@ function sheetReferenceRewriter(
 }
 
 const ISO_DATE = 'yyyy-mm-dd'
-const DATE_FORMULA =
-  /\b(?:TODAY|NOW|DATE|DATEVALUE|EDATE|EOMONTH|WORKDAY|WORKDAY\.INTL|NETWORKDAYS|NETWORKDAYS\.INTL)\s*\(/i
+const ISO_DATE_TIME = 'yyyy-mm-dd hh:mm'
+const DATE_FUNCTIONS = new Set([
+  'today',
+  'date',
+  'datevalue',
+  'edate',
+  'eomonth',
+  'workday',
+  'workday.intl',
+])
 
 /** A plain number written on a page, but not a code, phone number or amount. */
 function plainExcelNumber(value: string): number | undefined {
@@ -468,9 +484,89 @@ function isoDateSerial(value: string): number | undefined {
   return serial
 }
 
-function formulaReturnsDate(formula: string): boolean {
-  const withoutStrings = formula.replace(/"(?:""|[^"])*"/g, '""')
-  return DATE_FORMULA.test(withoutStrings)
+/** Splits at `separators` outside of quotes and brackets. */
+function splitFormula(
+  formula: string,
+  separators: string,
+): { parts: string[]; found: string[] } {
+  const parts: string[] = []
+  const found: string[] = []
+  let depth = 0
+  let quote = ''
+  let start = 0
+  for (let index = 0; index < formula.length; index++) {
+    const char = formula[index] ?? ''
+    if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '(' || char === '{') depth++
+    else if (char === ')' || char === '}') depth--
+    else if (depth === 0 && separators.includes(char)) {
+      parts.push(formula.slice(start, index))
+      found.push(char)
+      start = index + 1
+    }
+  }
+  parts.push(formula.slice(start))
+  return { parts: parts.map((part) => part.trim()), found }
+}
+
+/**
+ * How to show a formula whose result is surely a date. A date function inside
+ * is not enough: YEAR(TODAY()) is a year and TODAY()-B2 a number of days.
+ */
+function dateFormulaFormat(formula: string): string | undefined {
+  if (splitFormula(formula, '*/^&=<>%').found.length > 0) return undefined
+  const { parts, found } = splitFormula(formula, '+-')
+  if (parts.length > 1) {
+    const formats = parts.map(dateFormulaFormat)
+    const dates = formats.filter(Boolean)
+    const isDate = parts.every((part, index) => {
+      if (index > 0 && found[index - 1] === '-') return /^[\d.]+$/.test(part)
+      return part !== ''
+    })
+    return dates.length === 1 && isDate ? dates[0] : undefined
+  }
+  const call = /^([a-z][a-z.]*)?\((.*)\)$/is.exec(formula.trim())
+  if (!call) return undefined
+  const name = call[1]?.toLowerCase()
+  const inside = call[2] ?? ''
+  if (name === undefined) return dateFormulaFormat(inside)
+  if (name === 'now') return ISO_DATE_TIME
+  if (DATE_FUNCTIONS.has(name)) return ISO_DATE
+  const values = splitFormula(inside, ',').parts
+  if (name === 'if') values.shift()
+  else if (!['iferror', 'min', 'max'].includes(name)) return undefined
+  const formats = values
+    .filter((value) => !/^"[^"]*"$/.test(value))
+    .map(dateFormulaFormat)
+  return formats.every(Boolean) ? formats[0] : undefined
+}
+
+/** How many digits Excel keeps of a number. */
+const EXCEL_DIGITS = 15
+/** Whole numbers from here on are mostly phone numbers and IDs. */
+const LONG_NUMBER_DIGITS = 10
+
+/**
+ * Whether a column holds codes: a leading zero or more digits than Excel
+ * keeps, or long whole numbers with no amount among them. All of its cells
+ * stay text then, so that it sorts and compares as one column.
+ */
+function isCodeColumn(rows: CellValue[][], column: number): boolean {
+  let long = false
+  let amount = false
+  for (const row of rows) {
+    const value = row[column]
+    if (typeof value !== 'string') continue
+    if (/^0\d+$/.test(value)) return true
+    if (plainExcelNumber(value) === undefined) continue
+    const digits = value.replace(/\D/g, '').length
+    if (digits > EXCEL_DIGITS) return true
+    if (/[.-]/.test(value)) amount = true
+    else if (digits >= LONG_NUMBER_DIGITS) long = true
+  }
+  return long && !amount
 }
 
 function toExcelCell(
@@ -483,17 +579,27 @@ function toExcelCell(
     if (serial !== undefined) return { value: serial, numFmt: ISO_DATE }
     if (parseNumbers) {
       const number = plainExcelNumber(value)
-      if (number !== undefined) return { value: number }
+      if (number !== undefined) {
+        // "24.50" keeps its last zero on screen.
+        const decimals = value.split('.')[1]?.length ?? 0
+        return {
+          value: number,
+          ...(String(number) !== value && {
+            numFmt: `0.${'0'.repeat(decimals)}`,
+          }),
+        }
+      }
     }
     return { value }
   }
   if (value === null || typeof value !== 'object') return { value }
   const formula = rewriteFormula(value.formula.replace(/^=/, ''))
+  const numFmt = dateFormulaFormat(formula)
   return {
     value: {
       formula: prefixFutureFunctions(formula),
     } as ExcelJS.CellFormulaValue,
-    ...(formulaReturnsDate(formula) && { numFmt: ISO_DATE }),
+    ...(numFmt && { numFmt }),
   }
 }
 
@@ -528,9 +634,13 @@ export async function buildXlsx(sheets: TabularSheet[]): Promise<Uint8Array> {
         }
       })
     }
+    const numeric = auto.map(
+      (_, column) =>
+        sheet.parseNumbers === true && !isCodeColumn(sheet.rows, column),
+    )
     for (const row of sheet.rows) {
-      const cells = row.map((value) =>
-        toExcelCell(value, rewrite, sheet.parseNumbers ?? false),
+      const cells = row.map((value, column) =>
+        toExcelCell(value, rewrite, numeric[column]),
       )
       const added = worksheet.addRow(cells.map((cell) => cell.value))
       row.forEach((value, column) => {

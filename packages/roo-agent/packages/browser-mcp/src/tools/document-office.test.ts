@@ -721,6 +721,47 @@ describe('document_xlsx and document_csv', () => {
     expect(sheet?.getCell('D1').value).toBe('2026-02-30')
   })
 
+  it('shows only formulas that give a date as dates', async () => {
+    const formats: Array<[string, string | undefined]> = [
+      ['TODAY()+30', 'yyyy-mm-dd'],
+      ['30+TODAY()', 'yyyy-mm-dd'],
+      ['=TODAY()-7', 'yyyy-mm-dd'],
+      ['TODAY()+B2', 'yyyy-mm-dd'],
+      ['EDATE(DATE(2026,3,1),1)', 'yyyy-mm-dd'],
+      ['IF(B2="","",TODAY()+30)', 'yyyy-mm-dd'],
+      ['IFERROR(DATEVALUE(B2),"")', 'yyyy-mm-dd'],
+      ['NOW()', 'yyyy-mm-dd hh:mm'],
+      ['YEAR(TODAY())', undefined],
+      ['TODAY()-B2', undefined],
+      ['DATE(2026,3,1)-DATE(2026,1,1)', undefined],
+      ['NETWORKDAYS(B2,TODAY())', undefined],
+      ['DATEDIF(B2,TODAY(),"d")', undefined],
+      ['IF(B2<TODAY(),100,50)', undefined],
+      ['COUNTIF(B2:B9,"<"&TODAY())', undefined],
+      ['(TODAY()-B2)/7', undefined],
+      ['TEXT(TODAY(),"yyyy")', undefined],
+    ]
+    const result = await executeTool(
+      document_xlsx,
+      {
+        filename: 'date-formulas',
+        sheets: [
+          { name: 'A', rows: formats.map(([formula]) => [{ formula }]) },
+        ],
+      },
+      { session },
+    )
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(pathOf(result))))
+    const sheet = workbook.getWorksheet('A')
+    expect(
+      formats.map(([formula], index) => [
+        formula,
+        sheet?.getCell(`A${index + 1}`).numFmt,
+      ]),
+    ).toEqual(formats)
+  })
+
   it('wraps cells whose text has more than one line', async () => {
     const result = await executeTool(
       document_xlsx,
