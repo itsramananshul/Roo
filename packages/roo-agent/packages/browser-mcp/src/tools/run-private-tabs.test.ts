@@ -61,6 +61,9 @@ function browser(tabs: Array<ReturnType<typeof tab>>) {
         }
       case 'Runtime.evaluate':
         return { result: { value: `evaluated in ${sessionId}` } }
+      case 'Test.openPrivateTab':
+        tabs.push(tab(22, true))
+        return {}
       case 'Test.emit':
         for (const { sessionId: from } of [
           { sessionId: 's-t11' },
@@ -167,6 +170,13 @@ describe('a script while a private tab is open', () => {
     expect((await script(downloads)).text).not.toContain('s-t')
     const everyDownload = await script(downloads, [tab(11, false)])
     expect(everyDownload.text).toContain('frame-of-someone')
+    const openedMeanwhile = downloads.replace(
+      `await browser.cdp('Test.emit')`,
+      `await browser.cdp('Test.openPrivateTab'); await browser.cdp('Test.emit')`,
+    )
+    const later = await script(openedMeanwhile, [tab(11, false)])
+    expect(later.text).not.toContain('frame-of-someone')
+    expect(later.sent.join()).toContain('Test.openPrivateTab')
   })
 
   // What scripts usually do has to work the same with a private tab open.
