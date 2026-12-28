@@ -344,6 +344,45 @@ describe('extractInPage', () => {
     expect(result.datasets[0].totalRows).toBe(2)
   })
 
+  it('keeps the column names when the page hides the whole header', () => {
+    const extracted = (head: string, cells: string) =>
+      runExtract(
+        { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+        `<html><body><table>${head}<tbody><tr>${cells}</tr></tbody></table></body></html>`,
+      ).datasets[0]
+    const off = 'style="display:none"'
+    expect(
+      extracted(
+        `<thead ${off}><tr><th>Name</th><th>Age</th></tr></thead>`,
+        '<td>Ada</td><td>36</td>',
+      ),
+    ).toMatchObject({ header: ['Name', 'Age'], rows: [['Ada', '36']] })
+    expect(
+      extracted(
+        `<thead ${off}><tr><th>Name</th><th ${off}>Id</th><th>Age</th></tr></thead>`,
+        `<td>Ada</td><td ${off}>x1</td><td>36</td>`,
+      ).header,
+    ).toEqual(['Name', 'Age'])
+    // Which column is which cannot be told here.
+    expect(
+      extracted(
+        `<thead ${off}><tr><th>Name</th><th>Id</th><th>Age</th></tr></thead>`,
+        `<td>Ada</td><td ${off}>x1</td><td>36</td>`,
+      ).header,
+    ).toEqual(['Column 1', 'Column 2'])
+  })
+
+  it('reads a table inside a grid once, also when it has a hidden row', () => {
+    const result = runExtract(
+      { mode: 'tables', maxRows: 100, maxCellChars: 100, maxTables: 10 },
+      `<html><body><div role="grid"><table>
+        <tr role="row"><td role="gridcell">Ada</td></tr>
+        <tr role="row" style="display:none"><td role="gridcell">Hidden</td></tr>
+      </table></div></body></html>`,
+    )
+    expect(result.datasets.map(({ rows }) => rows)).toEqual([[['Ada']]])
+  })
+
   describe('ARIA grids that place their rows by position', () => {
     const gridOf = (inner: string) =>
       runExtract(

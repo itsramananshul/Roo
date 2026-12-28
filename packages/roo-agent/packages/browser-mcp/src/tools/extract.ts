@@ -184,7 +184,7 @@ export const extract = defineTool({
     if (result.datasets.length === 0) {
       return errorResult(
         args.mode === 'tables'
-          ? 'extract: no tables or ARIA grids with data rows found on the page.'
+          ? 'extract: no tables or ARIA grids with visible data rows found on the page. Hidden tables, rows and columns are left out: if the table is in another tab or a closed section, open that first.'
           : 'extract: no matching items found on the page.',
       )
     }

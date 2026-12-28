@@ -241,28 +241,34 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return { marks }
   }
 
+  const computedStyle = (node: Element) => {
+    if (typeof getComputedStyle === 'function') {
+      try {
+        return getComputedStyle(node)
+      } catch {
+        return (node as HTMLElement).style
+      }
+    }
+    return (node as HTMLElement).style
+  }
+  const inHidden = new Map<Element, boolean>()
+  /** Remembered per element: the cells of a long table share their ancestors. */
+  const isInHidden = (node: Element): boolean => {
+    const known = inHidden.get(node)
+    if (known !== undefined) return known
+    const style = computedStyle(node)
+    const hidden =
+      style?.display === 'none' ||
+      style?.visibility === 'hidden' ||
+      style?.visibility === 'collapse' ||
+      node.hasAttribute('hidden') ||
+      (node.parentElement !== null && isInHidden(node.parentElement))
+    inHidden.set(node, hidden)
+    return hidden
+  }
   /** An element the page does not draw, or one inside a hidden ancestor. */
   const isHidden = (element: Element): boolean => {
-    const computedStyle = (node: Element) => {
-      if (typeof getComputedStyle === 'function') {
-        try {
-          return getComputedStyle(node)
-        } catch {
-          return (node as HTMLElement).style
-        }
-      }
-      return (node as HTMLElement).style
-    }
-    for (let node: Element | null = element; node; node = node.parentElement) {
-      const style = computedStyle(node)
-      if (
-        style?.display === 'none' ||
-        style?.visibility === 'hidden' ||
-        style?.visibility === 'collapse' ||
-        node.hasAttribute('hidden')
-      )
-        return true
-    }
+    if (isInHidden(element)) return true
     const rects = (
       element as unknown as { getClientRects?: () => { length: number } }
     ).getClientRects
@@ -386,6 +392,28 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     }
   }
 
+  /**
+   * Narrow layouts and scrolling tables hide the whole header, and it still
+   * names the columns. Used only when it has as many as the page shows.
+   */
+  const hiddenHeader = (rows: Element[], body: string[][]): string[][] => {
+    const isOff = (element: Element) =>
+      element.hasAttribute('hidden') ||
+      computedStyle(element)?.display === 'none'
+    const kept = rows.some((tr) => !isOff(tr))
+      ? rows.filter((tr) => !isOff(tr))
+      : rows
+    const header = gridFromRows(
+      kept.map((tr) =>
+        Array.from(tr.children).filter((cell) => isCell(cell) && !isOff(cell)),
+      ),
+      (cell) => clip(squash(cell.textContent)),
+      '',
+    )
+    const width = Math.max(0, ...body.map((row) => row.length))
+    return header.every((row) => row.length === width) ? header : []
+  }
+
   const extractHtmlTable = (
     table: Element,
     index: number,
@@ -395,6 +423,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       []
     let section = -1
     let direct: { id: number; rows: TableRow[] } | undefined
+    const headRows: Element[] = []
     for (const child of Array.from(table.children)) {
       const tag = child.tagName
       if (tag === 'TR') {
@@ -409,6 +438,7 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
         const id = ++section
         const rows: TableRow[] = []
         for (const tr of Array.from(child.children)) {
+          if (tr.tagName === 'TR' && tag === 'THEAD') headRows.push(tr)
           if (tr.tagName === 'TR' && !isHidden(tr)) {
             rows.push({
               tr,
@@ -460,7 +490,9 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
     return finishTable(
       name,
       `<table> #${index + 1}`,
-      grid.slice(0, headerCount),
+      headerCount > 0
+        ? grid.slice(0, headerCount)
+        : hiddenHeader(headRows, grid),
       grid.slice(headerCount),
       trs.slice(headerCount).map(({ tr }) => tr),
     )
@@ -628,7 +660,10 @@ export function extractInPage(spec: ExtractSpec): ExtractPageResult {
       .flatMap((child) =>
         child.tagName === 'TR' ? [child] : Array.from(child.children),
       )
-      .filter((row) => row.tagName === 'TR' && squash(row.textContent))
+      .filter(
+        (row) =>
+          row.tagName === 'TR' && squash(row.textContent) && !isHidden(row),
+      )
     return own.length > 0 && own.every((row) => gridRows.has(row))
   }
 
