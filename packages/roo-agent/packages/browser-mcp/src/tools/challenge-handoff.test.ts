@@ -44,6 +44,18 @@ describe('captcha hand-off solver state', () => {
     expect(text).not.toMatch(/ask them again/i)
   })
 
+  it('does not call a step without a check solved', () => {
+    const session = {}
+    beginChallengeHandoff(session, 4, { provider: 'takeover' })
+    settleChallengeHandoff(session, 4, null)
+    expect(describeSolverState(challengeHandoffOf(session, 4))).toBeNull()
+    beginChallengeHandoff(session, 4, detection)
+    settleChallengeHandoff(session, 4, null)
+    expect(describeSolverState(challengeHandoffOf(session, 4))).toBe(
+      'Solver state: solved.',
+    )
+  })
+
   it('says nothing about a check that was never handed over', () => {
     expect(describeSolverState(undefined)).toBeNull()
   })

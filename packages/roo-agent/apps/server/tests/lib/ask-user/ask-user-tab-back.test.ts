@@ -30,6 +30,7 @@ const caller = { id: 'conversation:conv-1', label: 'run' }
 
 function loginSession(
   info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' },
+  hasForm = false,
 ): BrowserSession {
   return {
     protocol: {},
@@ -41,9 +42,11 @@ function loginSession(
       getSession: async () => ({
         session: {
           Runtime: {
-            evaluate: async () => ({
+            evaluate: async ({ expression }: { expression: string }) => ({
               result: {
-                value: { title: 'Sign in', text: '', frames: [], markers: [] },
+                value: expression.includes('markers')
+                  ? { title: 'Sign in', text: '', frames: [], markers: [] }
+                  : hasForm,
               },
             }),
           },
@@ -94,6 +97,20 @@ describe('a tab the user signed in to', () => {
 
     expect(textOf(result)).toContain('go on in this same tab')
     expect(ownership.checkDrive(TAB, caller).ok).toBe(true)
+  })
+
+  it('is not called solved, and the agent hears that the form is still there', async () => {
+    const info = { pageId: PAGE, tabId: TAB, url: 'https://login.example/' }
+    const still = textOf(
+      await takeOver(loginSession(info, true), { done: true }),
+    )
+    expect(still).toContain('sign-in form is still showing')
+    expect(still).toContain('go on if you can')
+    expect(still).toContain('Do not ask for the same thing again')
+
+    const gone = textOf(await takeOver(loginSession(info), { done: true }))
+    expect(gone).not.toContain('sign-in form')
+    for (const text of [still, gone]) expect(text).not.toContain('solved')
   })
 
   it("stays the user's when they could not finish", async () => {

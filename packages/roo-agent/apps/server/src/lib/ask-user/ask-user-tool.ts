@@ -23,7 +23,10 @@
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
-import { probeChallenge } from '@roo/browser-mcp/tools/challenge'
+import {
+  probeChallenge,
+  showsSignInForm,
+} from '@roo/browser-mcp/tools/challenge'
 import {
   abandonChallengeHandoff,
   beginChallengeHandoff,
@@ -71,6 +74,18 @@ async function probePageChallenge(ctx: ToolContext, pageId: number) {
     return await probeChallenge(session, url)
   } catch {
     return null
+  }
+}
+
+const SIGN_IN_STILL_SHOWS =
+  'The sign-in form is still showing on this page, so the user may not be signed in. Look at the page below: go on if you can, otherwise try another way or report it. Do not ask for the same thing again.'
+
+async function signInStillShows(ctx: ToolContext, pageId: number) {
+  try {
+    const { session } = await ctx.session.pages.getSession(pageId)
+    return await showsSignInForm(session)
+  } catch {
+    return false
   }
 }
 
@@ -612,6 +627,9 @@ async function awaitAnswer(
       )
       const solver = describeSolverState(settled)
       if (solver) text += `\n${solver}`
+      if (!challenge && (await signInStillShows(ctx, pageId))) {
+        text += `\n${SIGN_IN_STILL_SHOWS}`
+      }
     }
     text += await snapshotPage(ctx, pageId)
   }

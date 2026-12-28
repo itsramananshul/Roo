@@ -5,6 +5,7 @@ import {
   detectChallenge,
   formatChallengeNote,
   probeChallenge,
+  showsSignInForm,
 } from './challenge'
 
 const page = (extra: Partial<ChallengeSignals>): ChallengeSignals => ({
@@ -16,16 +17,21 @@ const page = (extra: Partial<ChallengeSignals>): ChallengeSignals => ({
   ...extra,
 })
 
-/** Runs the real page probe on a small document in which every frame shows. */
-function probeHtml(html: string, url = 'https://shop.test/login') {
+/** A small document in which every frame shows, to run the page probes on. */
+function sessionFor(html: string) {
   const { document } = parseHTML(
     html.startsWith('<html') ? html : `<html><body>${html}</body></html>`,
   )
-  for (const frame of document.querySelectorAll('iframe, .cf-turnstile')) {
-    frame.getBoundingClientRect = () => ({ width: 304, height: 78 }) as DOMRect
+  for (const shown of document.querySelectorAll(
+    'iframe, .cf-turnstile, input:not([hidden])',
+  )) {
+    shown.getBoundingClientRect = () => ({ width: 304, height: 78 }) as DOMRect
+  }
+  for (const input of document.querySelectorAll('input[hidden]')) {
+    input.getBoundingClientRect = () => ({ width: 0, height: 0 }) as DOMRect
   }
   const style = { visibility: 'visible', display: 'block', opacity: '1' }
-  const session = {
+  return {
     Runtime: {
       evaluate: async ({ expression }: { expression: string }) => ({
         result: {
@@ -37,9 +43,41 @@ function probeHtml(html: string, url = 'https://shop.test/login') {
         },
       }),
     },
-  }
-  return probeChallenge(session as never, url)
+  } as never
 }
+
+function probeHtml(html: string, url = 'https://shop.test/login') {
+  return probeChallenge(sessionFor(html), url)
+}
+
+describe('the look for a sign-in form', () => {
+  it('sees each step of a sign-in, and nothing hidden or for a new password', async () => {
+    for (const step of [
+      '<input autocomplete="username webauthn">',
+      '<input type="password">',
+      '<input type="password" autocomplete="current-password">',
+      '<input autocomplete="one-time-code">',
+    ]) {
+      expect(await showsSignInForm(sessionFor(step))).toBe(true)
+    }
+    for (const other of [
+      '<input type="search"><input type="email" autocomplete="email">',
+      '<input type="password" hidden>',
+      '<input type="password" autocomplete="new-password">',
+    ]) {
+      expect(await showsSignInForm(sessionFor(other))).toBe(false)
+    }
+  })
+
+  it('is not sure of anything when the page does not answer', async () => {
+    const evaluate = async () => {
+      throw new Error('blocked')
+    }
+    expect(await showsSignInForm({ Runtime: { evaluate } } as never)).toBe(
+      false,
+    )
+  })
+})
 
 describe('tick-box widgets that stay visible after they are solved', () => {
   const recaptcha = (answer: string) =>

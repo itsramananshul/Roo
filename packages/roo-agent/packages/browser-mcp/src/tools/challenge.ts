@@ -288,6 +288,29 @@ export async function probeChallenge(
   }
 }
 
+/** The fields of a sign-in, whichever of its steps shows. */
+const SIGN_IN_FIELDS =
+  'input[type="password"]:not([autocomplete~="new-password"]), input[autocomplete~="username"], input[autocomplete~="one-time-code"]'
+
+/** Whether the page visibly asks to sign in. False when it cannot be read. */
+export async function showsSignInForm(
+  session: Pick<ProtocolApi, 'Runtime'>,
+): Promise<boolean> {
+  try {
+    const { result } = await session.Runtime.evaluate({
+      expression: `[...document.querySelectorAll(${JSON.stringify(SIGN_IN_FIELDS)})].some((el) => {
+        const box = el.getBoundingClientRect();
+        const style = getComputedStyle(el);
+        return box.width > 2 && box.height > 2 && style.visibility !== 'hidden' && Number(style.opacity) > 0.05;
+      })`,
+      returnByValue: true,
+    })
+    return result.value === true
+  } catch {
+    return false
+  }
+}
+
 /**
  * Notes snapshot and read put above page content: a human-verification
  * challenge, or a file chooser still waiting for `file_chooser`. Never throws.
