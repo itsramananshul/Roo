@@ -2,6 +2,7 @@ import { TOOL_LIMITS } from '@roo/shared/constants/limits'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
 import { writeTempToolOutputFile } from './output-file'
+import { withoutHiddenPages } from './private-tabs'
 import { runScript, type ScriptOutcome } from './run-worker'
 import { wrapUntrusted } from './trust-boundary'
 
@@ -75,7 +76,7 @@ export const run = defineTool({
     const outcome: RunOutcome = {
       ...(await runScript({
         code: args.code,
-        browser: ctx.session,
+        browser: withoutHiddenPages(ctx),
         timeoutMs: args.timeout,
         signal: ctx.signal,
         onLog: (line) => logs.push(line),

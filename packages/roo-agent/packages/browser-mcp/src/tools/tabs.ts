@@ -19,6 +19,7 @@ import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
 import { stopRecordingTrace, TRACE_HANDOFF_FLUSH_WAIT_MS } from './performance'
+import { visibleToCaller } from './private-tabs'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -111,7 +112,7 @@ export const tabs = defineTool({
         // own current page comes first, so concurrent runs never pick up each
         // other's page from here.
         const own = ctx.caller ? await callerCurrentPage(ctx) : undefined
-        const page = await activePage(ctx, own?.page)
+        const page = own?.page ?? (await frontPage(ctx))
         if (!page) {
           return errorResult('tabs active: no active page found.')
         }
@@ -305,10 +306,6 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       refreshed ??
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-    if (info && !visibleToCaller(ctx, info)) {
-      refused.push(`tabs close: unknown page ${pageId}.`)
-      continue
-    }
     if (ctx.caller && info && typeof info.tabId === 'number') {
       const approved =
         !ownership.heldByOther(info.tabId, ctx.caller) &&
@@ -393,26 +390,30 @@ async function callerCurrentPage(
   return undefined
 }
 
-async function activePage(
-  ctx: ToolContext,
-  own: PageInfo | undefined,
-): Promise<PageInfo | undefined> {
-  const candidate = own ?? (await ctx.session.pages.getActive())
-  return candidate && visibleToCaller(ctx, candidate) ? candidate : undefined
-}
-
 /**
- * Private tabs belong to the chat started in their window only; every other
- * chat and outside MCP client never sees them.
+ * The page in front, for a caller without one of its own. With a private
+ * window in front that is hidden from it, the tab in front of its own window
+ * or of the window used before.
  */
-function visibleToCaller(
-  ctx: Pick<ToolContext, 'defaultWindowId'>,
-  page: Pick<PageInfo, 'isPrivate' | 'windowId'>,
-): boolean {
-  return (
-    !page.isPrivate ||
-    (ctx.defaultWindowId !== undefined && page.windowId === ctx.defaultWindowId)
+async function frontPage(ctx: ToolContext): Promise<PageInfo | undefined> {
+  const front = await ctx.session.pages.getActive()
+  if (!front) return undefined
+  if (visibleToCaller(ctx, front)) return front
+  const inFront = (await ctx.session.pages.list()).filter(
+    (page) => page.isActive && !page.hidden && visibleToCaller(ctx, page),
   )
+  // Listed with the window used last first.
+  const windows = await ctx.session.windows.list().catch(() => [])
+  const order = [
+    ctx.defaultWindowId,
+    ...windows.map((window) => window.windowId),
+  ]
+  for (const windowId of order) {
+    if (windowId === undefined) continue
+    const page = inFront.find((entry) => entry.windowId === windowId)
+    if (page) return page
+  }
+  return inFront[0]
 }
 
 function formatPageLine(
@@ -447,9 +448,7 @@ async function showPage(
     const info =
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-    if (!info || !visibleToCaller(ctx, info)) {
-      return errorResult(`tabs ${action}: unknown page ${pageId}.`)
-    }
+    if (!info) return errorResult(`tabs ${action}: unknown page ${pageId}.`)
     if (typeof info.tabId === 'number') {
       const decision = tabOwnershipOf(ctx.session).checkShow(
         info.tabId,
@@ -494,9 +493,7 @@ async function giveBack(
   const info =
     ctx.session.pages.getInfo(pageId) ??
     (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
-  if (!info || !visibleToCaller(ctx, info)) {
-    return errorResult(`tabs ${mark}: unknown page ${pageId}.`)
-  }
+  if (!info) return errorResult(`tabs ${mark}: unknown page ${pageId}.`)
   const done = tabOwnershipOf(ctx.session).mark(
     info.tabId,
     ctx.caller,

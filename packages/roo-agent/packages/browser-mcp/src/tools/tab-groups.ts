@@ -9,6 +9,7 @@ import {
   textResult,
 } from './framework'
 import { formatDialogNote } from './page-ui-notes'
+import { visibleToCaller } from './private-tabs'
 import {
   otherAgentRefusal,
   pageHeldByOther,
@@ -76,6 +77,23 @@ async function refuseTabs(
     await ctx.session.pages.list(),
   )
   return refusal ? errorResult(`tab_groups close: ${refusal}`) : undefined
+}
+
+/** Groups in a private window the caller must not know of are left out. */
+async function withoutHiddenGroups(
+  ctx: ToolContext,
+  groups: TabGroup[],
+): Promise<TabGroup[]> {
+  // The server looks after its own groups without naming a caller.
+  if (!ctx.caller || groups.length === 0) return groups
+  const hidden = new Set(
+    (await ctx.session.pages.list())
+      .filter((page) => !visibleToCaller(ctx, page))
+      .map((page) => page.tabId),
+  )
+  return groups.filter(
+    (group) => !group.tabIds.some((tabId) => hidden.has(tabId)),
+  )
 }
 
 function formatGroup(group: TabGroupWithPages): string {
@@ -160,7 +178,8 @@ export const tab_groups = defineTool({
         const { groups } = (await ctx.session.cdp('Browser.getTabGroups')) as {
           groups: TabGroup[]
         }
-        const resolved = await Promise.all(groups.map(withPages))
+        const shown = await withoutHiddenGroups(ctx, groups)
+        const resolved = await Promise.all(shown.map(withPages))
         const text = resolved.length
           ? resolved.map(formatGroup).join('\n')
           : '(no tab groups)'
