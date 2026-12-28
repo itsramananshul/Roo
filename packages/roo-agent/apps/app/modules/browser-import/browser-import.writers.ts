@@ -125,17 +125,19 @@ async function earlierFolder(
   api: BookmarksWriterApi,
   barId: string,
   title: string,
-  earlierTitle: string | undefined,
+  folderFor: BookmarkFolderFor | undefined,
   bookmarks: ImportedBookmark[],
 ): Promise<string | undefined> {
-  if (!earlierTitle) return undefined
+  if (!folderFor?.earlierTitle) return undefined
   const folders = (await api.getChildren(barId)).filter(
     (node) => node.url === undefined,
   )
   const titled = (wanted: string) =>
     folders.find((node) => storedTitle(node.title) === storedTitle(wanted))
-  const earlier = titled(earlierTitle)
+  const earlier = titled(folderFor.earlierTitle)
   if (!earlier || titled(title)) return undefined
+  // The other profile's own by now. Links that both have prove nothing then.
+  if (await folderFor.store.isRemembered(earlier.id)) return undefined
   const { known, total } = await countKnown(api, earlier.id, bookmarks)
   return known > 0 && known * 2 >= total ? earlier.id : undefined
 }
@@ -144,6 +146,15 @@ async function earlierFolder(
 export interface BookmarkFolderStore {
   get(sourceId: string): Promise<string | undefined>
   set(sourceId: string, folderId: string): Promise<void>
+  /** Whether the folder is the one of any source. */
+  isRemembered(folderId: string): Promise<boolean>
+}
+
+interface BookmarkFolderFor {
+  sourceId: string
+  store: BookmarkFolderStore
+  /** The title an older version gave this source's folder. */
+  earlierTitle?: string
 }
 
 export async function writeBookmarks(
@@ -151,12 +162,7 @@ export async function writeBookmarks(
   folderTitle: string,
   bookmarks: ImportedBookmark[],
   onProgress?: (done: number) => void,
-  folderFor?: {
-    sourceId: string
-    store: BookmarkFolderStore
-    /** The title an older version gave this source's folder. */
-    earlierTitle?: string
-  },
+  folderFor?: BookmarkFolderFor,
 ): Promise<WriteCounts> {
   const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
   if (bookmarks.length === 0) return counts
@@ -177,13 +183,8 @@ export async function writeBookmarks(
   }
   if (!rootId) {
     rootId =
-      (await earlierFolder(
-        api,
-        barId,
-        folderTitle,
-        folderFor?.earlierTitle,
-        bookmarks,
-      )) ?? (await ensureFolder(api, barId, folderTitle))
+      (await earlierFolder(api, barId, folderTitle, folderFor, bookmarks)) ??
+      (await ensureFolder(api, barId, folderTitle))
     if (folderFor) await folderFor.store.set(folderFor.sourceId, rootId)
   }
 
