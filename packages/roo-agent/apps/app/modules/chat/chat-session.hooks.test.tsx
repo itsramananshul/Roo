@@ -1592,7 +1592,7 @@ describe('opening a chat from history that cannot be loaded', () => {
 
   it('says so on a fresh page when a chat remembered earlier was deleted', async () => {
     const gone = '00000000-0000-4000-8000-0000000000b4'
-    await chrome.storage.session.set({ 'roo.known_conversations': [gone] })
+    await chrome.storage.local.set({ 'roo.known_conversations': [gone] })
     const panel = await mountSession(
       { origin: 'sidepanel' },
       `/?conversationId=${gone}`,
@@ -1600,6 +1600,18 @@ describe('opening a chat from history that cannot be loaded', () => {
     await panel.settle()
     expect(shownToasts()).toContain('This conversation is no longer available.')
     await panel.unmount()
+  })
+
+  it('says so on the home page after the browser was started again', async () => {
+    const gone = '00000000-0000-4000-8000-0000000000b5'
+    await chrome.storage.local.set({ 'roo.known_conversations': [gone] })
+    const page = await mountSession(
+      { origin: 'newtab' },
+      `/home/chat?conversationId=${gone}`,
+    )
+    await page.settle()
+    expect(page.session().restoreError).toContain('no longer available')
+    await page.unmount()
   })
 
   it('says so when the server fails to load it', async () => {
