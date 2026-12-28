@@ -33,7 +33,7 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
         )}
       </div>
 
-      <div className="min-w-0 flex-[1_1_2.5rem]">
+      <div className="min-w-0 flex-[1_1_7rem]">
         <div className="mb-0.5 flex items-center gap-2">
           <span className="block truncate font-semibold">{provider.name}</span>
         </div>

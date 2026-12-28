@@ -61,7 +61,7 @@ it('wraps the row buttons and list header in a very narrow window', async () => 
   const nameColumn = row?.children[1]
   const actions = row?.children[2]
   expect(row?.className).toContain('flex-wrap')
-  expect(nameColumn?.className).toContain('flex-[1_1_2.5rem]')
+  expect(nameColumn?.className).toContain('flex-[1_1_7rem]')
   expect(actions?.className).toContain('ml-auto')
   expect(actions?.className).toContain('shrink-0')
   const headers = [...container.querySelectorAll('div.mb-4')]
