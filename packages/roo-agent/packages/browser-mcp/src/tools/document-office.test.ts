@@ -957,6 +957,49 @@ describe('document_pptx', () => {
     expect(englishSlide).not.toContain('rtlCol="1"')
   })
 
+  it('shrinks bullets that would run off the bottom of the slide', async () => {
+    const twelve = await executeTool(
+      document_pptx,
+      {
+        title: 'Many',
+        slides: [
+          {
+            title: 'Twelve points',
+            bullets: Array.from(
+              { length: 12 },
+              (_, index) => `Point number ${index + 1}`,
+            ),
+          },
+        ],
+      },
+      { session },
+    )
+    const twelveZip = await JSZip.loadAsync(readFileSync(pathOf(twelve)))
+    const twelveSlide =
+      (await twelveZip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(twelveSlide).toContain('sz="1400"')
+    expect(twelveSlide).not.toContain('sz="1800"')
+
+    const long = Array.from(
+      { length: 7 },
+      () =>
+        'This is a fairly long bullet point that keeps going so that it wraps onto more than one line on the slide and takes up room in the box.',
+    )
+    const wrapped = await executeTool(
+      document_pptx,
+      {
+        title: 'Long',
+        slides: [{ title: 'Seven long points', bullets: long }],
+      },
+      { session },
+    )
+    const wrappedZip = await JSZip.loadAsync(readFileSync(pathOf(wrapped)))
+    const wrappedSlide =
+      (await wrappedZip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(wrappedSlide).toContain('sz="1200"')
+    expect(wrappedSlide).not.toContain('sz="1800"')
+  })
+
   it('replaces control characters so the slide XML stays valid', async () => {
     const result = await executeTool(
       document_pptx,
