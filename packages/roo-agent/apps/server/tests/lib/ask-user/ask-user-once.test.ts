@@ -32,14 +32,20 @@ const captchaFrame = {
 
 /** One open sign-in page; `captcha` can be switched while it is open. */
 function signInPage(captcha: boolean) {
-  const state = { captcha, url: 'https://site.example/login' }
+  const state = {
+    captcha,
+    url: 'https://site.example/login',
+    title: 'Sign in',
+    /** The field of a sign-in that shows. */
+    field: '',
+  }
   const navigated = new Set<(params: unknown) => void>()
   const info = () => ({
     pageId: PAGE,
     tabId: 43,
     targetId: 'T1',
     url: state.url,
-    title: 'Sign in',
+    title: state.title,
   })
   const load = (url: string) => {
     state.url = url
@@ -56,7 +62,9 @@ function signInPage(captcha: boolean) {
               frames: state.captcha ? [captchaFrame] : [],
               markers: [],
             }
-          : 'Email Password',
+          : expression.includes("return 'code'")
+            ? state.field
+            : 'Email Password',
       },
     }),
   }
@@ -113,7 +121,7 @@ afterEach(() => {
 
 function story(
   session: BrowserSession,
-  answer: AskUserAnswerInput,
+  answer: AskUserAnswerInput | (() => AskUserAnswerInput),
   accessMode: 'full' | 'auto' = 'full',
 ) {
   const conversationId = crypto.randomUUID()
@@ -170,7 +178,12 @@ function story(
         if (request.conversationId !== conversationId) continue
         if (seen.has(request.id)) continue
         seen.add(request.id)
-        queueMicrotask(() => askUserBroker.answer(request.id, answer))
+        queueMicrotask(() =>
+          askUserBroker.answer(
+            request.id,
+            typeof answer === 'function' ? answer() : answer,
+          ),
+        )
       }
     }),
   )
@@ -244,5 +257,96 @@ describe('a sign-in with a check', () => {
     run.endRun()
     await run.call('snapshot', { page: PAGE })
     expect(run.asked()).toBe(3)
+  })
+})
+
+describe('an agent that asks again all the same', () => {
+  const ask = (question: string) =>
+    ['ask_user', { kind: 'takeover', question, page: PAGE }] as const
+
+  for (const accessMode of ['full', 'auto'] as const) {
+    for (const [name, answer] of [
+      ['Done while the check still shows', { done: true }],
+      ["I can't", { declined: true }],
+    ] as const) {
+      it(`brings one check to the user once in ${accessMode}: ${name}`, async () => {
+        const { session } = signInPage(true)
+        const run = story(session, answer, accessMode)
+        await run.call(...ask('Please press and hold.'))
+        await run.call(...ask('Please press and hold.'))
+        await run.call(...ask('Please do the check, it is still there.'))
+        expect(run.asked()).toBe(1)
+        expect(run.texts.at(-1)).toContain('was not asked again')
+
+        run.endRun()
+        await run.call(...ask('Please press and hold.'))
+        expect(run.asked()).toBe(2)
+      })
+
+      it(`brings one sign-in to the user once in ${accessMode}: ${name}`, async () => {
+        const { session, state } = signInPage(false)
+        state.field = 'password'
+        const run = story(session, answer, accessMode)
+        await run.call(...ask('Please sign in.'))
+        await run.call(...ask('Sign in please, then press Done.'))
+        expect(run.asked()).toBe(1)
+      })
+    }
+  }
+
+  it('does not bring back a step the user could not do, whatever it is', async () => {
+    const { session, state } = signInPage(false)
+    state.title = 'Pay'
+    state.url = 'https://site.example/pay'
+    const run = story(session, { declined: true })
+    await run.call(...ask('Please pay.'))
+    await run.call(...ask('Please pay now.'))
+    expect(run.asked()).toBe(1)
+  })
+
+  it('may ask for the next step of a sign-in, and for a new check', async () => {
+    const { session, state } = signInPage(false)
+    state.field = 'password'
+    const run = story(session, () => {
+      // The password is in; now the site wants the code from the phone.
+      if (state.field === 'password') state.field = 'code'
+      else {
+        state.field = ''
+        state.captcha = !state.captcha
+        state.title = 'Welcome'
+        state.url = 'https://site.example/home'
+      }
+      return { done: true }
+    })
+    await run.call(...ask('Please enter your password.'))
+    await run.call(...ask('Please enter the code.'))
+    expect(run.asked()).toBe(2)
+    await run.call(...ask('Please do the check.'))
+    expect(run.asked()).toBe(3)
+  })
+
+  it('may ask twice about a page that asks for nothing Roo knows', async () => {
+    const { session, state } = signInPage(false)
+    state.title = 'Shop'
+    state.url = 'https://site.example/shop'
+    const run = story(session, { done: true })
+    await run.call(...ask('Please choose the address.'))
+    await run.call(...ask('Please enter your card.'))
+    expect(run.asked()).toBe(2)
+  })
+
+  it('is not told both to ask and not to ask in the next run', async () => {
+    const { session } = signInPage(true)
+    const run = story(session, { done: true })
+    await run.call('snapshot', { page: PAGE })
+    run.endRun()
+    const texts = run.texts.length
+    await run.call('snapshot', { page: PAGE })
+    // The nested calls come first; this is the snapshot itself.
+    const first = run.texts
+      .slice(texts)
+      .find((t) => t.includes('Call ask_user'))
+    expect(first).toBeDefined()
+    expect(first).not.toContain('Do not ask for the same thing again')
   })
 })

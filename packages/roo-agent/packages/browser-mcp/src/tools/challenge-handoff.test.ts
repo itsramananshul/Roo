@@ -9,6 +9,7 @@ import {
   handoffBlocksCall,
   handoffBlocksCallAsync,
   markChallengeHandoffAnswered,
+  noteUserAsked,
   settleChallengeHandoff,
 } from './challenge-handoff'
 import { executeTool } from './framework'
@@ -379,6 +380,7 @@ describe('captcha hand-off solver state', () => {
     }
     beginChallengeHandoff(hcaptcha, 2, detection, 1_000)
     settleChallengeHandoff(hcaptcha, 2, detection)
+    noteUserAsked(hcaptcha, undefined, 2, ['https://old-site.test/'], true)
     const same = await pageAttentionNotes(
       hcaptcha as unknown as BrowserSession,
       2,

@@ -68,7 +68,7 @@ function siteOf(url: string | undefined): string | undefined {
 /** A sign-in page by its name, for forms whose fields do not say so. */
 const SIGN_IN_PAGE = /\b(sign|log)[\s_-]?(in|on)\b|\banmelde/i
 
-function isNamedSignIn({ title, url }: { title?: string; url: string }) {
+export function isNamedSignIn({ title, url }: { title?: string; url: string }) {
   return SIGN_IN_PAGE.test(title ?? '') || SIGN_IN_PAGE.test(pathOf(url))
 }
 
