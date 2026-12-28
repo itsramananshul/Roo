@@ -1088,6 +1088,37 @@ describe('extract tool', () => {
     ]).toEqual(['0123', -3, 0.5, '555-0100'])
   })
 
+  it('keeps phone numbers, long IDs and zip codes as text, whole columns of them', async () => {
+    const html = `<html><body><table>
+      <tr><th>Phone</th><th>Card</th><th>Zip</th><th>Views</th><th>Version</th><th>Total</th></tr>
+      <tr><td>5135550123</td><td>4111111111111111</td><td>02134</td><td>950</td><td>1.10</td><td>1234567890.50</td></tr>
+      <tr><td>5135550199</td><td>12</td><td>45220</td><td>12000</td><td>1.2</td><td>2000000000</td></tr>
+    </table></body></html>`
+    const result = await executeTool(
+      extract,
+      { page: 1, mode: 'tables', format: 'xlsx', filename: 'codes' },
+      { session: fixtureSession(html) },
+    )
+    const path = (result.structuredContent as { paths: string[] }).paths[0]
+    const workbook = new ExcelJS.Workbook()
+    await workbook.xlsx.load(asExcelBuffer(readFileSync(path)))
+    const sheet = workbook.getWorksheet('Table 1')
+    const row = (number: number) =>
+      ['A', 'B', 'C', 'D', 'E', 'F'].map(
+        (column) => sheet?.getCell(`${column}${number}`).value,
+      )
+    expect(row(2)).toEqual([
+      '5135550123',
+      '4111111111111111',
+      '02134',
+      950,
+      1.1,
+      1234567890.5,
+    ])
+    expect(row(3)).toEqual(['5135550199', '12', '45220', 12000, 1.2, 2e9])
+    expect(sheet?.getCell('E2').numFmt).toBe('0.00')
+  })
+
   it('says which columns the returned fields do not cover', async () => {
     const rows = IRREGULAR_ROWS.map((row) => `<tr>${row}</tr>`).join('')
     const result = await executeTool(
