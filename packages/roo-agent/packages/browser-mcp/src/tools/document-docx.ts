@@ -20,6 +20,7 @@ import {
   type DocBlock,
   type InlineRun,
   type ListBlock,
+  MARKDOWN_PICTURE,
   parseInline,
   parseMarkdownBlocks,
 } from './markdown-blocks'
@@ -428,9 +429,7 @@ function countMarkdownPictures(markdown: string): number {
     }
     if (fence) continue
     const text = line.replace(/`[^`]*`/g, '')
-    count +=
-      text.match(/!\[[^\]]*\]\((?:[^()\s]|\([^()\s]*\))+(?:\s+"[^"]*")?\)/g)
-        ?.length ?? 0
+    count += text.match(MARKDOWN_PICTURE)?.length ?? 0
   }
   return count
 }

@@ -312,9 +312,67 @@ const BLOCK_READERS: BlockReader[] = [
   readUnderlinedHeading,
 ]
 
+/** "[chart]: https://a.com/c.png"; footnotes ("[^1]: ...") are text. */
+const DEFINITION =
+  /^ {0,3}\[([^\]^][^\]]*)\]:\s*(?:<([^>]+)>|(\S+))(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$/
+const CODE_SPAN = String.raw`(?<ticks>\x60+)(?!\x60).*?(?<!\x60)\k<ticks>(?!\x60)`
+const PICTURE_REFERENCE = new RegExp(
+  String.raw`${CODE_SPAN}|!\[(?<label>[^\]]*)\]\[(?<name>[^\]]*)\]`,
+  'g',
+)
+/** A link's label may be a picture, as in badges. */
+const LINK_REFERENCE = new RegExp(
+  String.raw`${CODE_SPAN}|(?<!!)\[(?<label>(?:!\[[^\]]*\]\([^()\s]*\)|[^[\]])+)\]\[(?<name>[^\]]*)\]`,
+  'g',
+)
+
+/**
+ * Writes the address into pictures and links that only name it
+ * ("![Chart][chart]"), and drops the lines that defined those addresses.
+ */
+function resolveReferences(lines: string[]): string[] {
+  const inFence = new Set<number>()
+  const addresses = new Map<string, string>()
+  const nameOf = (text: string) =>
+    text.trim().replace(/\s+/g, ' ').toLowerCase()
+  for (let index = 0; index < lines.length; index++) {
+    const fence = readFence(lines, index, {})
+    if (fence) {
+      for (let line = index; line < fence.next; line++) inFence.add(line)
+      index = fence.next - 1
+      continue
+    }
+    const match = DEFINITION.exec(lines[index])
+    if (!match) continue
+    const name = nameOf(match[1])
+    const address = (match[2] ?? match[3]).replace(/\s/g, '%20')
+    if (!addresses.has(name)) addresses.set(name, address)
+  }
+  if (addresses.size === 0) return lines
+  const used = new Set<string>()
+  const resolve = (line: string, pattern: RegExp, mark: string) =>
+    line.replace(pattern, (...found) => {
+      const { label, name } = found.at(-1) as Record<string, string | undefined>
+      const key = nameOf(name || label || '')
+      const address = addresses.get(key)
+      if (label === undefined || address === undefined) return found[0]
+      used.add(key)
+      return `${mark}[${label}](${address})`
+    })
+  const resolved = lines.map((line, index) =>
+    inFence.has(index)
+      ? line
+      : resolve(resolve(line, PICTURE_REFERENCE, '!'), LINK_REFERENCE, ''),
+  )
+  return resolved.filter((line, index) => {
+    const name = inFence.has(index) ? undefined : DEFINITION.exec(line)?.[1]
+    return name === undefined || !used.has(nameOf(name))
+  })
+}
+
 /** Parses Markdown into document blocks. Unknown constructs degrade to paragraphs. */
 export function parseMarkdownBlocks(markdown: string): DocBlock[] {
-  const lines = markdown.replace(/\r\n?/g, '\n').split('\n')
+  const lines = resolveReferences(markdown.replace(/\r\n?/g, '\n').split('\n'))
   const blocks: DocBlock[] = []
   const lists: ListState = {}
   let paragraph: Array<{ text: string; hardBreak?: 'spaces' | 'backslash' }> =
@@ -439,8 +497,14 @@ const INLINE = [
   // A picture inside a link, as in badges: its label, with the link's address.
   String.raw`\[!\[(?<badge>[^\]]*)\]\(${LINK_TARGET}\)\]\((?<badgeLink>${LINK_ADDRESS})${LINK_TITLE}\)`,
   String.raw`!\[(?<picture>[^\]]*)\]\((?<pictureLink>${LINK_ADDRESS})${LINK_TITLE}\)`,
+  // A picture whose address has spaces in it, or is only named: ![Chart][chart].
+  String.raw`!\[(?<loosePicture>[^\]]*)\](?:\((?<looseLink>(?:[^()\n]|\([^()\n]*\))*?)${LINK_TITLE}\)|\[[^\]]*\])`,
   String.raw`\[(?<label>[^\]]+)\]\((?<link>${LINK_ADDRESS})${LINK_TITLE}\)`,
 ]
+
+/** Any picture on a line, in all the ways `parseInline` reads one. */
+export const MARKDOWN_PICTURE =
+  /!\[[^\]]*\](?:\((?:[^()\n]|\([^()\n]*\))*\)|\[[^\]]*\])/g
 
 const INLINE_MARKDOWN = new RegExp([...ESCAPES, ...INLINE].join('|'), 'gu')
 const INLINE_PLAIN = new RegExp(INLINE.join('|'), 'gu')
@@ -468,11 +532,17 @@ export function parseInline(
       code,
       badge,
       badgeLink,
-      picture,
       pictureLink,
+      looseLink,
     } = match.groups ?? {}
+    const picture = match.groups?.picture ?? match.groups?.loosePicture
     const label = match.groups?.label ?? badge ?? picture
-    const address = match.groups?.link ?? badgeLink ?? pictureLink ?? ''
+    const address =
+      match.groups?.link ??
+      badgeLink ??
+      pictureLink ??
+      looseLink?.trim().replace(/^<|>$/g, '').replace(/\s/g, '%20') ??
+      ''
     // Only a web address is of use to who reads the document.
     const isReachable = picture === undefined || /^https?:/i.test(address)
     const bold = boldStar ?? boldLine
