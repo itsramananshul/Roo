@@ -17,9 +17,10 @@ import {
   removePanelDraft,
 } from '@/lib/browser/panelDraftStorage'
 import {
+  followTabInFront,
   initializeSidePanelOptions,
   openSidePanel,
-  preparePanelInFront,
+  prepareTabSidePanel,
   toggleSidePanel,
 } from '@/lib/browser/toggleSidePanel'
 import { checkAndShowChangelog } from '@/lib/changelog/changelog-notifier'
@@ -104,31 +105,19 @@ export default defineBackground(() => {
     if (changed) await conversationActiveTabsStorage.setValue(next)
   }).catch(() => undefined)
 
-  // Registration never opens a panel. Per-tab URLs let panels opened by the
-  // native Alt+A shortcut identify their owner without following tab switches.
-  // Only the tab in front needs one, see preparePanelInFront.
-  const preparePanel = (tabId: number) => {
-    void preparePanelInFront(tabId).catch(() => undefined)
+  // Per-tab URLs let panels opened by the native button or Alt+A identify
+  // their owner without following tab switches.
+  const nameTabInFront = () => {
+    void followTabInFront().catch(() => undefined)
   }
-  void initializeSidePanelOptions()
-    .then(async () => {
-      for (const tab of await chrome.tabs.query({ active: true })) {
-        if (tab.id !== undefined) preparePanel(tab.id)
-      }
-    })
-    .catch(() => undefined)
+  nameTabInFront()
   chrome.tabs.onCreated.addListener((tab) => {
-    if (!tab.active) return
-    if (tab.id !== undefined) preparePanel(tab.id)
-    rememberActiveTab(tab.windowId, tab.id)
+    if (tab.active) rememberActiveTab(tab.windowId, tab.id)
   })
-  // A discarded or prerendered tab reloads under a new id. Its own panel
-  // registration, remembered chat and server routing follow it there.
+  // A discarded or prerendered tab reloads under a new id. Its remembered chat
+  // and server routing follow it there.
   chrome.tabs.onReplaced.addListener((addedTabId, removedTabId) => {
-    void chrome.tabs
-      .get(addedTabId)
-      .then((tab) => tab.active && preparePanel(addedTabId))
-      .catch(() => undefined)
+    nameTabInFront()
     void withActiveTabs(async () => {
       const active = await conversationActiveTabsStorage.getValue()
       const next = { ...active }
@@ -162,7 +151,7 @@ export default defineBackground(() => {
   })
   // A chat that is open moves with the user to the run's own tab.
   chrome.tabs.onActivated.addListener(({ tabId, windowId }) => {
-    preparePanel(tabId)
+    nameTabInFront()
     rememberActiveTab(windowId, tabId)
     void conversationPanelBroker
       .noteTabActivated(tabId, windowId)
@@ -170,12 +159,16 @@ export default defineBackground(() => {
   })
   chrome.windows.onFocusChanged.addListener((windowId) => {
     if (windowId === chrome.windows.WINDOW_ID_NONE) return
+    nameTabInFront()
     void conversationPanelBroker
       .noteWindowFocused(windowId)
       .catch(() => undefined)
   })
   chrome.sidePanel.onOpened?.addListener((info) => {
     if (info.tabId === undefined) return
+    // Opened natively in the instant after a tab switch, the panel has the URL
+    // of the tab before. This loads it again with its own.
+    void prepareTabSidePanel(info.tabId).catch(() => undefined)
     void conversationPanelBroker
       .notePanelOpened(info.tabId)
       .catch(() => undefined)
