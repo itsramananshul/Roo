@@ -239,6 +239,92 @@ describe('readPageText in the browser', () => {
     expect(closed).toEqual([7])
   })
 
+  describe('a page with a sign-in box', () => {
+    const form = 'Email Password Sign in'
+    const content = 'News of the day. '.repeat(60)
+    const read = (page: {
+      url: string
+      shown?: string
+      text: string
+      selector?: string
+      selected?: { innerText: string; contains?: () => boolean }
+      isSamePage?: (text: string) => boolean
+    }) => {
+      const password = {
+        getClientRects: () => [{}],
+        closest: (selector: string) =>
+          selector === 'form'
+            ? { innerText: form, querySelectorAll: () => [password] }
+            : null,
+        getAttribute: () => null,
+      }
+      const document = {
+        body: { innerText: page.text },
+        querySelectorAll: (selector: string) =>
+          selector === 'input[type="password"]'
+            ? [password]
+            : selector === page.selector && page.selected
+              ? [page.selected]
+              : [],
+      }
+      const { session } = browserShowing(page.shown ?? page.url, '', 200, {
+        document,
+      })
+      return readPageText({
+        url: page.url,
+        selector: page.selector,
+        isSamePage: page.isSamePage,
+        browserSession: session,
+        sleep,
+      })
+    }
+    const url = 'https://example.com/news'
+    const signedOut = 'You need to sign in again'
+
+    it('is read when the box sits next to its content', async () => {
+      const text = `${form}\n${content}`
+      expect((await read({ url, text })).text).toBe(text)
+    })
+
+    it('is read when the selector finds its part', async () => {
+      const selected = { innerText: '$10', contains: () => false }
+      const text = `${form} $10`
+      expect(
+        (await read({ url, text, selector: '#price', selected })).text,
+      ).toBe('$10')
+    })
+
+    it('is read when it is the short page of the last check', async () => {
+      const text = `Status: ok\n${form}`
+      expect((await read({ url, text, isSamePage: () => true })).text).toBe(
+        text,
+      )
+    })
+
+    it('is read when the sign-in page itself is watched', async () => {
+      const login = 'https://example.com/login'
+      expect((await read({ url: login, text: form })).text).toBe(form)
+    })
+
+    it('is signed out when the form is all there is', async () => {
+      await expect(read({ url, text: form })).rejects.toThrow(signedOut)
+      const selected = { innerText: form, contains: () => true }
+      await expect(
+        read({ url, text: form, selector: 'main', selected }),
+      ).rejects.toThrow(signedOut)
+    })
+
+    it('is signed out when the site sent it to its sign-in address', async () => {
+      await expect(
+        read({
+          url,
+          shown: 'https://example.com/login?next=/news',
+          text: `${form}\n${content}`,
+        }),
+      ).rejects.toThrow(signedOut)
+    })
+  })
+
   it('opens its tab in a normal window when a private one was used last', async () => {
     const { session, openedIn } = browserShowing('https://example.com/', 'Hi')
     await readPageText({

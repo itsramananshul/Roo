@@ -70,6 +70,16 @@ function snapshotOf(rawText: string) {
   return { content, contentHash: hashText(content) }
 }
 
+/** Whether at least half the lines of each text are also in the other. */
+export function sharesMostLines(before: string | null, now: string): boolean {
+  if (!before) return false
+  const old = new Set(before.split('\n').filter(Boolean))
+  const current = new Set(now.split('\n').filter(Boolean))
+  let shared = 0
+  for (const line of current) if (old.has(line)) shared++
+  return shared > 0 && shared * 2 >= Math.max(old.size, current.size)
+}
+
 /**
  * Compares freshly read text with the watch's stored snapshot. Pure, so the
  * change rules (baseline, unchanged, changed) are testable without a page.
@@ -148,6 +158,8 @@ async function runCheck(
           signal: deps.signal,
           isUnchanged: (text) =>
             snapshotOf(text).contentHash === target.lastContentHash,
+          isSamePage: (text) =>
+            sharesMostLines(target.lastContent, snapshotOf(text).content),
         })
       ).text)
 
