@@ -50,6 +50,11 @@ const CHANGED_QUIET_MS = 8_000
 /** A page that never stops changing (a clock) is read as it is by then. */
 const MAX_SETTLE_MS = 30_000
 
+/** A sign-in page a site sends to has no more text than this. */
+const MAX_SIGN_IN_PAGE_CHARS = 2_500
+/** Text a page may have besides its sign-in form and still be only that. */
+const MAX_TEXT_AROUND_SIGN_IN_FORM = 400
+
 export type PageTextSource = 'browser' | 'fetch'
 
 export interface PageTextResult {
@@ -81,6 +86,8 @@ export interface ReadPageTextOptions {
   signal?: AbortSignal
   /** Whether a text is what the last check saw; such a page is done sooner. */
   isUnchanged?: (text: string) => boolean
+  /** Whether a text is still mostly the page of the last check. */
+  isSamePage?: (text: string) => boolean
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<unknown>
 }
@@ -227,7 +234,7 @@ async function readInBrowser(
     ) {
       await sleep(READ_EVERY_MS)
       signal?.throwIfAborted()
-      const next = await readOnce(session, selector)
+      const next = await readOnce(session, url, selector)
       if (next && 'unloaded' in next) {
         throw new Error('The page could not be loaded')
       }
@@ -241,7 +248,11 @@ async function readInBrowser(
     }
     if (!reading) throw new Error('Could not read the page')
     if ('status' in reading) throw httpStatusError(reading.status)
-    if ('text' in reading && reading.signedOut) {
+    if (
+      'text' in reading &&
+      reading.signedOut &&
+      !options.isSamePage?.(reading.text)
+    ) {
       throw new Error('You need to sign in again to see this page.')
     }
     if ('text' in reading) {
@@ -313,6 +324,7 @@ async function readPdfText(
 /** What the tab shows now; undefined while it moves on to another document. */
 async function readOnce(
   session: PageSession['session'],
+  watchedUrl: string,
   selector: string | null | undefined,
 ): Promise<PageReading | undefined> {
   // An unreachable site leaves the tab on Chrome's error page, and one that has
@@ -360,11 +372,22 @@ async function readOnce(
         return body ? (body.innerText ?? body.textContent ?? '') : (document.documentElement ? document.documentElement.textContent ?? '' : '');
       } catch { return ''; }
     })();
-    const passwordForm = all('input[type="password"]').filter(visibleControl).some((el) => !setsNewPassword(el));
-    const signInUrl = /^https?:\\/\\/[^/?#]+\\/(login|signin|sign-in|log-in)(\\/|\\?|#|$)/i.test(url)
-      || /^https?:\\/\\/[^/?#]+\\/(authwall|i\\/flow\\/login|accounts\\/login|uas\\/login|checkpoint\\/lg)(\\/|\\?|#|$)/i.test(url)
-      || /^https?:\\/\\/(accounts\\.google\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|appleid\\.apple\\.com)(\\/|$)/i.test(url);
-    const signedOut = passwordForm || (signInUrl && wholeText.length <= 2500);
+    const isSignInUrl = (address) => /^https?:\\/\\/[^/?#]+\\/(login|signin|sign-in|log-in)(\\/|\\?|#|$)/i.test(address)
+      || /^https?:\\/\\/[^/?#]+\\/(authwall|i\\/flow\\/login|accounts\\/login|uas\\/login|checkpoint\\/lg)(\\/|\\?|#|$)/i.test(address)
+      || /^https?:\\/\\/(accounts\\.google\\.com|login\\.microsoftonline\\.com|login\\.live\\.com|appleid\\.apple\\.com)(\\/|$)/i.test(address);
+    const passwords = all('input[type="password"]').filter(visibleControl).filter((el) => !setsNewPassword(el));
+    const formText = (el) => {
+      try { return el.closest('form')?.innerText ?? ''; } catch { return ''; }
+    };
+    // Many pages have a sign-in link, or a sign-in box next to their content.
+    // Only being sent to a sign-in address, or a page that is little more than
+    // the form, means signed out. Watching a sign-in page itself is fine.
+    const watchedSignIn = isSignInUrl(${JSON.stringify(watchedUrl)});
+    const sentToSignIn = !watchedSignIn && isSignInUrl(url)
+      && (passwords.length > 0 || wholeText.length <= ${MAX_SIGN_IN_PAGE_CHARS});
+    const onlyForm = watchedSignIn ? [] : passwords.filter((el) =>
+      wholeText.length - formText(el).length <= ${MAX_TEXT_AROUND_SIGN_IN_FORM});
+    const signedOut = sentToSignIn || onlyForm.length > 0;
     const shadowText = (root) => {
       const parts = [];
       for (const node of root.childNodes ? Array.from(root.childNodes) : []) {
@@ -419,7 +442,11 @@ async function readOnce(
         }
         return [own, ...extra].filter(Boolean).join('\\n\\n');
       }).join('\\n\\n');
-      return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}), ...(signedOut && { signedOut: true }) };
+      // Found on a page with a sign-in box: the content is there, unless the
+      // box itself is all the selector matched.
+      const holdsForm = found.some((node) => typeof node.contains === 'function' && onlyForm.some((el) => node.contains(el)));
+      const lost = sentToSignIn || holdsForm;
+      return { url, text: text.slice(0, ${MAX_CONTENT_CHARS * 2}), ...(lost && { signedOut: true }) };
     }
     // The whole page is its own text only: frames often hold ads, and their
     // text would also differ from what earlier versions stored for the watch.
