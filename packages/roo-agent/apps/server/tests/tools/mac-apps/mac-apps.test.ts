@@ -434,6 +434,22 @@ describe('safety rules', () => {
     expect(destructiveKind('Format:', 'AXPopUpButton')).toBeUndefined()
   })
 
+  it('classifies destructive controls in other languages', () => {
+    expect(destructiveKind('Löschen', 'AXMenuItem')).toBe('delete')
+    expect(destructiveKind('Papierkorb entleeren …', 'AXMenuItem')).toBe(
+      'empty-trash',
+    )
+    expect(destructiveKind('In den Papierkorb legen', 'AXMenuItem')).toBe(
+      'delete',
+    )
+    expect(destructiveKind('Supprimer', 'AXButton')).toBe('delete')
+    expect(destructiveKind('Vider la corbeille…', 'AXMenuItem')).toBe(
+      'empty-trash',
+    )
+    expect(destructiveKind('Eliminar', 'AXButton')).toBe('delete')
+    expect(destructiveKind('削除', 'AXMenuItem')).toBe('delete')
+  })
+
   it('requires the matching words in the user request', () => {
     expect(userAskedFor('delete', 'please delete the old draft')).toBe(true)
     expect(userAskedFor('delete', 'move those files to the trash')).toBe(true)
