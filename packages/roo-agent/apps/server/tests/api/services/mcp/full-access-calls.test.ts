@@ -7,6 +7,7 @@ import {
   BrowserMcpModule,
   type BrowserToolLease,
 } from '../../../../src/api/services/mcp/browser-mcp-module'
+import { mcpInstructionsFor } from '../../../../src/api/services/mcp/mcp-prompt'
 
 // Stands in for the click: only what the tool is told about the chat counts.
 const handler = spyOn(act, 'handler')
@@ -146,5 +147,27 @@ describe('a browser call knows whether its chat is in Full access', () => {
     expect(full.ask_user?.description).not.toMatch(
       /approval|pause and ask|wait for a yes/i,
     )
+  })
+
+  it('tells a chat without a stored mode the same as one in Full access', () => {
+    const told = (leaseToken?: string) => {
+      const server = module.createMcpServer({ leaseToken }) as unknown as {
+        server: { _instructions?: string }
+        _registeredTools: Record<string, { description: string }>
+      }
+      return {
+        instructions: server.server._instructions,
+        descriptions: Object.entries(server._registeredTools).map(
+          ([name, tool]) => [name, tool.description],
+        ),
+      }
+    }
+    const unset = told(lease('chat').token)
+
+    expect(unset.instructions).toBe(mcpInstructionsFor(true))
+    expect(unset).toEqual(told(lease('chat', 'full').token))
+    expect(unset).not.toEqual(told(lease('chat', 'auto').token))
+    // An outside client has no mode at all: nobody gave it Full access.
+    expect(told().instructions).toBe(mcpInstructionsFor(false))
   })
 })
