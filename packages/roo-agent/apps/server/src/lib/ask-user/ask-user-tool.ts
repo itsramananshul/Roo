@@ -30,6 +30,7 @@ import {
   challengeHandoffOf,
   describeSolverState,
   markChallengeHandoffAnswered,
+  moveChallengeHandoff,
   noteAskedOutcome,
   noteUserAsked,
   settleChallengeHandoff,
@@ -151,11 +152,15 @@ async function describePage(
   const info =
     (await session.pages.refresh(pageId).catch(() => undefined)) ??
     session.pages.getInfo(pageId)
+  return askPage({ ...info, pageId })
+}
+
+function askPage(info: AskUserPage): AskUserPage {
   return {
-    pageId,
-    ...(info?.tabId !== undefined && { tabId: info.tabId }),
-    ...(info?.url && { url: info.url }),
-    ...(info?.title && { title: info.title }),
+    pageId: info.pageId,
+    ...(info.tabId !== undefined && { tabId: info.tabId }),
+    ...(info.url && { url: info.url }),
+    ...(info.title && { title: info.title }),
   }
 }
 
@@ -206,20 +211,22 @@ async function resolveCloseTabs(
     if (pageHeldByOther(ctx.session, ctx.caller, pageId)) {
       return { refusal: otherAgentRefusal(ctx.session, 'ask_user', pageId) }
     }
-    tabs.push({
-      pageId,
-      ...(typeof info.tabId === 'number' && { tabId: info.tabId }),
-      ...(info.url && { url: info.url }),
-      ...(info.title && { title: info.title }),
-    })
+    tabs.push(askPage(info))
   }
   return { tabs }
 }
 
+interface TabEvents {
+  /** The user closed the tab instead of answering. */
+  closed(): void
+  /** The browser gave the tab a new id. */
+  moved(page: AskUserPage): void
+}
+
 /** A page in the user's hands, from the takeover question until its answer. */
 interface HandedPage {
-  /** Calls `onClosed` when the user closes the tab instead of answering. */
-  watch(page: AskUserPage, everyMs: number, onClosed: () => void): void
+  /** Follows the tab until the answer. */
+  watch(page: AskUserPage, everyMs: number, on: TabEvents): void
   answered(response: AskUserResponse): void
   /** Ends this question's own lock, never a later one. */
   release(): void
@@ -231,8 +238,9 @@ interface HandedPage {
  */
 async function handOverPage(
   ctx: ToolContext,
-  pageId: number,
+  startPageId: number,
 ): Promise<HandedPage> {
+  let pageId = startPageId
   // Best effort: a tab that cannot be raised is still the tab the card
   // points at.
   await ctx.session.pages.activate(pageId).catch(() => undefined)
@@ -250,9 +258,18 @@ async function handOverPage(
     if (isCurrent()) abandonChallengeHandoff(ctx.session, pageId)
   }
   return {
-    watch: ({ tabId }, everyMs, onClosed) => {
-      if (tabId === undefined) return
-      stopWatching = watchTabClosed(ctx.session, tabId, everyMs, onClosed)
+    watch: (page, everyMs, on) => {
+      if (page.tabId === undefined) return
+      stopWatching = watchTab(ctx.session, page, everyMs, {
+        closed: on.closed,
+        moved: (page) => {
+          if (isCurrent()) {
+            moveChallengeHandoff(ctx.session, pageId, page.pageId)
+          }
+          pageId = page.pageId
+          on.moved(page)
+        },
+      })
     },
     release,
     answered: (response) => {
@@ -294,36 +311,57 @@ async function preparePage(
 const TAB_CHECK_MS = 2_000
 
 /**
- * Calls `onClosed` once the tab is gone. Asks the browser for its tabs instead
- * of listening for a lost connection, because a tab also loses that when a
- * login moves it to another site. Gone twice in a row counts as closed.
+ * Asks the browser for its tabs instead of listening for a lost connection,
+ * because a tab also loses that when a login moves it to another site. Gone
+ * twice in a row counts as closed.
  */
-function watchTabClosed(
+function watchTab(
   session: BrowserSession,
-  tabId: number,
+  start: AskUserPage,
   everyMs: number,
-  onClosed: () => void,
+  on: TabEvents,
 ): () => void {
+  let { tabId } = start
+  let shownTabId = tabId
   let missed = 0
   let isChecking = false
-  const timer = setInterval(async () => {
+  let isStopped = false
+  const check = async () => {
     if (isChecking) return
     isChecking = true
     try {
       // Also a page Roo does not list, such as an extension's, is still open.
       const tabs = await session.pages.list({ includeHidden: true })
-      missed = tabs.some((tab) => tab.tabId === tabId) ? 0 : missed + 1
+      if (isStopped) return
+      const tab = tabs.find((tab) => tab.tabId === tabId)
+      missed = tab ? 0 : missed + 1
+      if (tab && tabId !== shownTabId) {
+        shownTabId = tabId
+        on.moved(askPage(tab))
+      }
       if (missed < 2) return
-      clearInterval(timer)
-      onClosed()
+      stop()
+      on.closed()
     } catch {
       // The browser did not answer, which says nothing about the tab.
     } finally {
       isChecking = false
     }
-  }, everyMs)
+  }
+  const unsubscribe = tabOwnershipOf(session).onReplaced((from, to) => {
+    if (from !== tabId) return
+    tabId = to
+    missed = 0
+    void check()
+  })
+  const timer = setInterval(check, everyMs)
   timer.unref?.()
-  return () => clearInterval(timer)
+  const stop = () => {
+    isStopped = true
+    clearInterval(timer)
+    unsubscribe()
+  }
+  return stop
 }
 
 /** The answer to an approval in Full access, where nobody is asked. */
@@ -431,9 +469,10 @@ export function createAskUserToolFactory(
           },
         )
         if (page) {
-          handed?.watch(page, options.tabCheckMs ?? TAB_CHECK_MS, () =>
-            broker.tabClosed(request.id),
-          )
+          handed?.watch(page, options.tabCheckMs ?? TAB_CHECK_MS, {
+            closed: () => broker.tabClosed(request.id),
+            moved: (page) => broker.movePage(request.id, page),
+          })
         }
         return await awaitAnswer(
           broker,
