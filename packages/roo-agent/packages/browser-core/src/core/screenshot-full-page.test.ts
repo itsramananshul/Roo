@@ -72,9 +72,20 @@ function page(options: {
             expression === 'devicePixelRatio'
               ? pictureDensity * zoom
               : expression.includes("querySelectorAll('img')")
-                ? new Function('document', `return ${expression}`)({
-                    querySelectorAll: () => options.images ?? [],
-                  })
+                ? new Function(
+                    'document',
+                    'getComputedStyle',
+                    `return ${expression}`,
+                  )(
+                    {
+                      documentElement: { clientWidth: options.width },
+                      querySelectorAll: (selector: string) =>
+                        (options.images ?? []).filter(
+                          (image) => 'bg' in image === (selector !== 'img'),
+                        ),
+                    },
+                    (box: { bg?: string }) => ({ backgroundImage: box.bg }),
+                  )
                 : { x: 0, y: 0 },
         },
       }),
@@ -213,11 +224,62 @@ describe('full-page screenshots of zoomed pages', () => {
   })
 })
 
+const BOX = { left: 0, right: 300, width: 300, height: 200 }
+
+it('counts pictures that a script has not loaded yet, and no others', async () => {
+  const image = (
+    attributes: Record<string, string>,
+    state: object = {},
+    box: object = BOX,
+  ) => ({
+    complete: true,
+    naturalWidth: 600,
+    currentSrc: '',
+    src: attributes.src
+      ? new URL(attributes.src, 'https://shop.test/list').href
+      : '',
+    getAttribute: (name: string) => attributes[name] ?? null,
+    getClientRects: () => [box],
+    ...state,
+  })
+  const count = async (one: object) =>
+    (await page({ width: 1000, height: 3000, images: [one] }).capture())
+      .unloadedLazyImages ?? 0
+  const real = { 'data-src': '/a.jpg' }
+  const blur = 'data:image/gif;base64,R0lGOD'
+  for (const blank of [
+    image(real),
+    image({}),
+    image({ ...real, src: blur }),
+    image({ 'data-lazy-src': '/a.jpg', src: '/dot.gif' }, { naturalWidth: 1 }),
+    image({ ...real, src: '/a.jpg' }, { complete: false }),
+    { ...image({ 'data-bg': '/a.jpg' }), bg: 'none' },
+  ]) {
+    expect(await count(blank)).toBe(1)
+  }
+  for (const fine of [
+    image({ ...real, src: '/a.jpg' }),
+    // The library took another size of it.
+    image({ ...real, src: '/a-600.jpg' }),
+    image({ src: blur }),
+    image({ srcset: '/a.jpg 2x' }),
+    // A tracking pixel, and the next slide of a carousel.
+    image(real, {}, { ...BOX, width: 1, height: 1 }),
+    image(real, {}, { ...BOX, left: 1000, right: 1300 }),
+    { ...image({ 'data-bg': '/a.jpg' }), bg: 'url("/a.jpg")' },
+    { ...image({ 'data-bg': 'dark' }), bg: 'none' },
+  ]) {
+    expect(await count(fine)).toBe(0)
+  }
+})
+
 it('counts only lazy pictures that leave a blank space', async () => {
   const image = (complete: boolean, boxes: number, loading = 'lazy') => ({
     complete,
-    getAttribute: () => loading,
-    getClientRects: () => ({ length: boxes }),
+    src: 'https://shop.test/a.jpg',
+    getAttribute: (name: string) =>
+      name === 'loading' ? loading : name === 'src' ? '/a.jpg' : null,
+    getClientRects: () => Array(boxes).fill(BOX),
   })
   const blank = image(false, 1)
   const others = [image(true, 1), image(false, 0), image(false, 1, 'eager')]
