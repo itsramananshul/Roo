@@ -53,8 +53,6 @@ const ChatInputSchema = z.object({
   conversationId: z.string().uuid(),
   message: z.string().optional().default(''),
   contextWindowSize: z.number().optional(),
-  /** The model's own maximum reply length, when the client knows it. */
-  maxOutputTokens: z.number().int().positive().optional(),
   browserContext: BrowserContextSchema.optional(),
   userSystemPrompt: z.string().optional(),
   isScheduledTask: z.boolean().optional().default(false),

@@ -100,23 +100,6 @@ describe('hydrateChatProvider', () => {
     expect(ChatRequestSchema.safeParse(recorded).success).toBe(true)
   })
 
-  it('keeps the model reply length the client sends', async () => {
-    const parsed = ChatRequestSchema.safeParse({
-      conversationId: '00000000-0000-4000-8000-000000000001',
-      message: 'hello',
-      maxOutputTokens: 8192,
-    })
-    expect(parsed.success && parsed.data.maxOutputTokens).toBe(8192)
-    const result = await hydrateChatProvider(
-      request({
-        target: { type: 'browseros', providerId: 'anthropic-1' },
-        maxOutputTokens: 8192,
-      }),
-      lookup([row()]),
-    )
-    expect(result.ok && result.request.maxOutputTokens).toBe(8192)
-  })
-
   it('falls back to the selected provider when none is named', async () => {
     const result = await hydrateChatProvider(
       request(),
