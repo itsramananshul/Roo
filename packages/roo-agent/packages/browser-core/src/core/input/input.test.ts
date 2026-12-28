@@ -32,7 +32,7 @@ function fakeEditor(initial: string, options: { insideEditor?: boolean } = {}) {
       }: {
         functionDeclaration: string
       }) => {
-        if (fn.includes('for(var parent=this.parentElement')) {
+        if (fn.includes('textIn(f)!==textIn(this)')) {
           return { result: { value: options.insideEditor === true } }
         }
         if (fn.includes('selectNodeContents')) {
@@ -164,6 +164,12 @@ describe('Input.fill on a contenteditable editor', () => {
     expect(answer).toContain('rich-text editor')
     expect(state.text).toBe(OLD)
     expect(state.triples).toBe(0)
+  })
+
+  it('still types into a paragraph of an editor with clear:false', async () => {
+    const { state, input } = fakeEditor('abcd', { insideEditor: true })
+    await input.fill('e1', 'X', { clear: false })
+    expect(state.text).toBe('abXcd')
   })
 
   it('refuses to type when the editor could not be cleared', async () => {
