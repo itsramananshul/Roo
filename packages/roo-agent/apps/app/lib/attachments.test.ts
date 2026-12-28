@@ -71,13 +71,98 @@ describe('stageAttachment', () => {
 
       expect(result.ok).toBe(true)
       if (!result.ok) throw new Error(result.error.message)
-      expect(result.attachment.mediaType).toBe('image/jpeg')
-      expect(result.attachment.dataUrl).toStartWith('data:image/jpeg;base64,')
-      expect(result.attachment.payload).toMatchObject({
+      expect(result.attachments[0].mediaType).toBe('image/jpeg')
+      expect(result.attachments[0].dataUrl).toStartWith(
+        'data:image/jpeg;base64,',
+      )
+      expect(result.attachments[0].payload).toMatchObject({
         kind: 'image',
         mediaType: 'image/jpeg',
-        dataUrl: result.attachment.dataUrl,
+        dataUrl: result.attachments[0].dataUrl,
       })
+    } finally {
+      restoreGlobal('createImageBitmap', originalCreateImageBitmap)
+      restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
+      restoreGlobal('HTMLCanvasElement', originalHTMLCanvasElement)
+    }
+  })
+})
+
+describe('stageAttachment long screenshots', () => {
+  it('splits a tall screenshot into readable tiles instead of a thin strip', async () => {
+    const originalCreateImageBitmap = Reflect.get(
+      globalThis,
+      'createImageBitmap',
+    )
+    const originalOffscreenCanvas = Reflect.get(globalThis, 'OffscreenCanvas')
+    const originalHTMLCanvasElement = Reflect.get(
+      globalThis,
+      'HTMLCanvasElement',
+    )
+    const sizes: Array<{ width: number; height: number }> = []
+
+    class FakeOffscreenCanvas {
+      width: number
+      height: number
+
+      constructor(width: number, height: number) {
+        this.width = width
+        this.height = height
+        sizes.push({ width, height })
+      }
+
+      getContext() {
+        return {
+          fillStyle: '',
+          fillRect() {},
+          drawImage() {},
+        }
+      }
+
+      async convertToBlob(options: { type?: string }) {
+        return new Blob([new Uint8Array([9, 8, 7])], {
+          type: options.type ?? 'image/jpeg',
+        })
+      }
+    }
+
+    try {
+      Reflect.set(globalThis, 'createImageBitmap', async () => ({
+        width: 1200,
+        height: 12000,
+        close() {},
+      }))
+      Reflect.set(globalThis, 'OffscreenCanvas', FakeOffscreenCanvas)
+      Reflect.set(globalThis, 'HTMLCanvasElement', class HTMLCanvasElement {})
+
+      const file = new File([new Uint8Array(2_700_000)], 'long-page.png', {
+        type: 'image/png',
+      })
+      const result = await stageAttachment(file)
+      expect(result.ok).toBe(true)
+      if (!result.ok) throw new Error(result.error.message)
+      expect(result.attachments).toHaveLength(6)
+      expect(sizes).toEqual([
+        { width: 1200, height: 2048 },
+        { width: 1200, height: 2048 },
+        { width: 1200, height: 2048 },
+        { width: 1200, height: 2048 },
+        { width: 1200, height: 2048 },
+        { width: 1200, height: 1760 },
+      ])
+      expect(result.attachments.map((item) => item.name)).toEqual([
+        'long-page (1/6).png',
+        'long-page (2/6).png',
+        'long-page (3/6).png',
+        'long-page (4/6).png',
+        'long-page (5/6).png',
+        'long-page (6/6).png',
+      ])
+      for (const attachment of result.attachments) {
+        expect(attachment.kind).toBe('image')
+        expect(attachment.mediaType).toBe('image/jpeg')
+        expect(attachment.dataUrl).toStartWith('data:image/jpeg;base64,')
+      }
     } finally {
       restoreGlobal('createImageBitmap', originalCreateImageBitmap)
       restoreGlobal('OffscreenCanvas', originalOffscreenCanvas)
@@ -168,13 +253,13 @@ describe('stageAttachment documents', () => {
     const result = await stageAttachment(file)
     expect(result.ok).toBe(true)
     if (!result.ok) throw new Error(result.error.message)
-    expect(result.attachment).toMatchObject({
+    expect(result.attachments[0]).toMatchObject({
       kind: 'file',
       mediaType: 'text/markdown',
       name: 'notes.md',
       size: 7,
     })
-    expect(toFilePart(result.attachment)).toEqual({
+    expect(toFilePart(result.attachments[0])).toEqual({
       type: 'file',
       mediaType: 'text/markdown',
       filename: 'notes.md',
@@ -188,7 +273,7 @@ describe('stageAttachment documents', () => {
     )
     expect(pdf.ok).toBe(true)
     const xlsx = await stageAttachment(new File(['PK'], 'costs.xlsx'))
-    expect(xlsx.ok && xlsx.attachment.mediaType).toBe(
+    expect(xlsx.ok && xlsx.attachments[0]?.mediaType).toBe(
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     )
     const legacy = await stageAttachment(new File(['x'], 'old.doc'))
@@ -303,9 +388,9 @@ describe('staging limits', () => {
       new File(['x'], `${'b'.repeat(300)}.txt`, { type: 'text/plain' }),
     )
     if (!staged.ok) throw new Error(staged.error.message)
-    expect(staged.attachment.name.length).toBeLessThanOrEqual(255)
-    expect(toFilePart(staged.attachment).filename?.length).toBeLessThanOrEqual(
-      255,
-    )
+    expect(staged.attachments[0]?.name.length).toBeLessThanOrEqual(255)
+    expect(
+      toFilePart(staged.attachments[0]).filename?.length,
+    ).toBeLessThanOrEqual(255)
   })
 })
