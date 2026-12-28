@@ -46,6 +46,8 @@ export interface ImportSource {
   profileName: string
   /** Folder the extension creates for bookmarks, e.g. "Imported from Brave". */
   importFolderTitle: string
+  /** The title this profile's folder had before profiles of one name differed. */
+  earlierFolderTitle?: string
   /** Set when macOS refused to let Roo look inside the browser's folder. */
   accessProblem?: ImportAccessProblem
   data: Record<ImportDataType, ImportSourceData>

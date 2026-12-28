@@ -32,6 +32,7 @@ export interface ImportSource {
   profileId: string
   profileName: string
   importFolderTitle: string
+  earlierFolderTitle?: string
   accessProblem?: ImportAccessProblem
   data: Record<ImportDataType, { available: boolean; method: ImportMethod }>
 }

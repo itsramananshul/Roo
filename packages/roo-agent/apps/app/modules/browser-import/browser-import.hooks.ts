@@ -153,7 +153,11 @@ function runSourceImport(
               source.importFolderTitle,
               bookmarks,
               (done) => update({ progress: { type, done } }),
-              { sourceId: source.id, store: importFolderStore },
+              {
+                sourceId: source.id,
+                store: importFolderStore,
+                earlierTitle: source.earlierFolderTitle,
+              },
             )
             record({ type, status: 'done', counts })
           } else if (type === 'history') {

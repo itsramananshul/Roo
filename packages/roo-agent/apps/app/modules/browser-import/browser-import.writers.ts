@@ -79,6 +79,67 @@ async function ensureFolder(
   return (await api.create({ parentId, title: storedTitle(title) })).id
 }
 
+/** How many links of an import a folder already has, at the same place. */
+async function countKnown(
+  api: BookmarksWriterApi,
+  folderId: string,
+  nodes: ImportedBookmark[],
+): Promise<{ known: number; total: number }> {
+  const children = await api.getChildren(folderId)
+  const links = new Set<string>()
+  const folders = new Map<string, string>()
+  for (const child of children) {
+    if (child.url === undefined) folders.set(storedTitle(child.title), child.id)
+    else links.add(bookmarkKey(child.title, child.url))
+  }
+  const count = { known: 0, total: 0 }
+  for (const node of nodes) {
+    if (node.url !== undefined) {
+      count.total++
+      if (links.has(bookmarkKey(node.title, node.url))) count.known++
+      continue
+    }
+    const inner = folders.get(storedTitle(node.title))
+    const below = inner
+      ? await countKnown(api, inner, node.children ?? [])
+      : { known: 0, total: countLinks(node.children ?? []) }
+    count.known += below.known
+    count.total += below.total
+  }
+  return count
+}
+
+const countLinks = (nodes: ImportedBookmark[]): number =>
+  nodes.reduce(
+    (sum, node) =>
+      sum + (node.url !== undefined ? 1 : countLinks(node.children ?? [])),
+    0,
+  )
+
+/**
+ * Two profiles of one name used to share a folder. A profile whose bookmarks
+ * are mostly in there already goes on using it; a second folder would hold
+ * them all twice.
+ */
+async function earlierFolder(
+  api: BookmarksWriterApi,
+  barId: string,
+  title: string,
+  earlierTitle: string | undefined,
+  bookmarks: ImportedBookmark[],
+): Promise<string | undefined> {
+  if (!earlierTitle) return undefined
+  const folders = (await api.getChildren(barId)).filter(
+    (node) => node.url === undefined,
+  )
+  const titled = (wanted: string) =>
+    folders.find((node) => storedTitle(node.title) === storedTitle(wanted))
+  const earlier = titled(earlierTitle)
+  if (!earlier || titled(title)) return undefined
+  const { known, total } = await countKnown(api, earlier.id, bookmarks)
+  return known > 0 && known * 2 >= total ? earlier.id : undefined
+}
+
 /** Remembers the import folder of a source while the folder still exists. */
 export interface BookmarkFolderStore {
   get(sourceId: string): Promise<string | undefined>
@@ -90,7 +151,12 @@ export async function writeBookmarks(
   folderTitle: string,
   bookmarks: ImportedBookmark[],
   onProgress?: (done: number) => void,
-  folderFor?: { sourceId: string; store: BookmarkFolderStore },
+  folderFor?: {
+    sourceId: string
+    store: BookmarkFolderStore
+    /** The title an older version gave this source's folder. */
+    earlierTitle?: string
+  },
 ): Promise<WriteCounts> {
   const counts: WriteCounts = { added: 0, skipped: 0, failed: 0 }
   if (bookmarks.length === 0) return counts
@@ -110,7 +176,14 @@ export async function writeBookmarks(
     }
   }
   if (!rootId) {
-    rootId = await ensureFolder(api, barId, storedTitle(folderTitle))
+    rootId =
+      (await earlierFolder(
+        api,
+        barId,
+        folderTitle,
+        folderFor?.earlierTitle,
+        bookmarks,
+      )) ?? (await ensureFolder(api, barId, folderTitle))
     if (folderFor) await folderFor.store.set(folderFor.sourceId, rootId)
   }
 
