@@ -90,7 +90,7 @@ export function formatAskUserResponse(response: AskUserResponse): string {
         return 'The user closed the tab without pressing Done. Go on without it: if the task still needs the site, open it in a new tab and look first, they may be signed in already. Ask for the same step again only if the site still stops you.'
       }
       if ('declined' in response) {
-        return `The user could not finish in the tab.${response.note ? ` Note: ${response.note}` : ''}`
+        return `The user could not finish in the tab. Do not ask for the same thing again; try another way or report it.${response.note ? ` Note: ${response.note}` : ''}`
       }
       return `The user finished in the tab and pressed Done.${response.note ? ` Note: ${response.note}` : ''}`
   }

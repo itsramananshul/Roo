@@ -13,7 +13,10 @@ import {
   MAX_ASK_ANSWER_CHARS,
   validateAnswer,
 } from '../../../src/lib/ask-user/ask-user-broker'
-import { createAskUserToolFactory } from '../../../src/lib/ask-user/ask-user-tool'
+import {
+  createAskUserToolFactory,
+  formatAskUserResponse,
+} from '../../../src/lib/ask-user/ask-user-tool'
 
 /** Waits until the broker shows `count` open questions. */
 async function waitForPending(
@@ -164,6 +167,18 @@ describe('validateAnswer', () => {
 })
 
 describe('ask_user tool', () => {
+  it('says not to ask the same thing again when the user could not finish', () => {
+    const text = formatAskUserResponse({
+      kind: 'takeover',
+      declined: true,
+      note: 'needs my phone',
+    })
+    expect(text).toContain('The user could not finish in the tab.')
+    expect(text).toContain('Do not ask for the same thing again')
+    expect(text).toContain('try another way or report it')
+    expect(text).toContain('Note: needs my phone')
+  })
+
   it('returns the typed answer as the tool result', async () => {
     const broker = new AskUserBroker()
     const { session } = fakeSession()
