@@ -34,6 +34,16 @@ const importFolderStore: BookmarkFolderStore = {
       return undefined
     }
   },
+  async isRemembered(folderId) {
+    try {
+      const stored = await chrome.storage.local.get(FOLDER_IDS_KEY)
+      const ids = stored[FOLDER_IDS_KEY] as Record<string, string> | undefined
+      return Object.values(ids ?? {}).includes(folderId)
+    } catch {
+      // A folder of its own is never wrong.
+      return true
+    }
+  },
   async set(sourceId, folderId) {
     folderWrite = folderWrite
       .then(async () => {

@@ -22,6 +22,10 @@ export interface TotpSettings {
   entries: TotpEntry[]
   /** Damaged key files the server found, which are kept for the user. */
   damagedFiles?: string[]
+  /** Healthy files that only the lost encryption key opens. */
+  lockedFiles?: string[]
+  /** Why nothing saved here can be opened now; the files themselves are fine. */
+  keyProblem?: { reason: 'missing' | 'damaged'; message: string }
 }
 
 export interface SavedSession {

@@ -204,6 +204,7 @@ export async function recordClip(input: {
     toolName: input.audioOnly ? 'video-audio-clip' : 'video-clip',
     extension: 'webm',
     content: bytes,
+    forUser: true,
   })
   notes.push(
     'MediaRecorder WebM files carry no duration header, so some players show the length only after playing it through.',
@@ -322,6 +323,7 @@ export async function makeGif(input: {
     toolName: 'video-gif',
     extension: 'gif',
     content: gif,
+    forUser: true,
   })
   return {
     path,
@@ -396,6 +398,7 @@ export async function saveAudio(input: {
       toolName: 'video-audio',
       extension: 'wav',
       content: wav,
+      forUser: true,
     })
     return {
       path,

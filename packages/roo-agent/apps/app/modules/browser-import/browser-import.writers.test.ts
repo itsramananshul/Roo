@@ -58,6 +58,18 @@ const IMPORT: ImportedBookmark[] = [
   { title: 'Broken', url: 'bad:' },
 ]
 
+function fakeFolderStore() {
+  const ids = new Map<string, string>()
+  return {
+    get: async (sourceId: string) => ids.get(sourceId),
+    set: async (sourceId: string, folderId: string) => {
+      ids.set(sourceId, folderId)
+    },
+    isRemembered: async (folderId: string) =>
+      [...ids.values()].includes(folderId),
+  }
+}
+
 describe('writeBookmarks', () => {
   it('stores titles with line breaks and tabs as Chrome does, so re-imports skip them', async () => {
     const { api, tree } = fakeBookmarks()
@@ -106,13 +118,7 @@ describe('writeBookmarks', () => {
 
   it('reuses a source folder when the profile title changes', async () => {
     const { api, tree } = fakeBookmarks()
-    const ids = new Map<string, string>()
-    const store = {
-      get: async (sourceId: string) => ids.get(sourceId),
-      set: async (sourceId: string, folderId: string) => {
-        ids.set(sourceId, folderId)
-      },
-    }
+    const store = fakeFolderStore()
     const edge = { sourceId: 'edge:Default', store }
     expect(
       await writeBookmarks(
@@ -174,7 +180,7 @@ describe('writeBookmarks', () => {
     ) =>
       writeBookmarks(api, own, bookmarks, undefined, {
         sourceId: 'edge:Profile 1',
-        store: { get: async () => undefined, set: async () => {} },
+        store: fakeFolderStore(),
         earlierTitle: shared,
       })
 
@@ -203,6 +209,37 @@ describe('writeBookmarks', () => {
             { Work: ['Docs https://docs.example/'] },
           ],
         },
+      ])
+    })
+
+    it('never share one when they were not mixed, however alike they are', async () => {
+      const { api, tree } = fakeBookmarks()
+      const store = fakeFolderStore()
+      const links = (...names: string[]): ImportedBookmark[] =>
+        names.map((name) => ({ title: name, url: `https://${name}.example/` }))
+      const shown = (...names: string[]) =>
+        names.map((name) => `${name} https://${name}.example/`)
+      const importBoth = async () => {
+        await writeBookmarks(
+          api,
+          shared,
+          links('mail', 'news', 'a1', 'a2'),
+          undefined,
+          { sourceId: 'edge:Default', store },
+        )
+        await writeBookmarks(
+          api,
+          own,
+          links('mail', 'news', 'b1', 'b2'),
+          undefined,
+          { sourceId: 'edge:Profile 1', store, earlierTitle: shared },
+        )
+      }
+      await importBoth()
+      await importBoth()
+      expect(tree('1')).toEqual([
+        { [shared]: shown('mail', 'news', 'a1', 'a2') },
+        { [own]: shown('mail', 'news', 'b1', 'b2') },
       ])
     })
   })

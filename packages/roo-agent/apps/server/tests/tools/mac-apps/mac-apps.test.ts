@@ -476,6 +476,13 @@ describe('safety rules', () => {
     ['消去…', 'erase'],
     ['Borrar', 'delete'],
     ['Borrar mensaje', 'delete'],
+    ['Einträge löschen', 'delete'],
+    ['Alle Einträge löschen', 'delete'],
+    ['Auswahl löschen', 'delete'],
+    ['Apagar Nota', 'delete'],
+    ['Apagar Mensagem', 'delete'],
+    ['Apagar Imediatamente…', 'delete'],
+    ['Zet in prullenmand', 'delete'],
   ] as const)('counts %j as destructive', (label, kind) => {
     expect(destructiveKind(label, 'AXButton')).toBe(kind)
   })
@@ -499,6 +506,8 @@ describe('safety rules', () => {
     'Borrar los filtros',
     'Apagar equipo…',
     'Apagar Bluetooth',
+    'Apagar pantalla',
+    'Eingabe löschen',
     'Cancella formattazione',
     'Не удалять',
   ])('does not ask before pressing the harmless %j', (label) => {

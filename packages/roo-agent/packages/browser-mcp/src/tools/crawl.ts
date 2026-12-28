@@ -8,7 +8,7 @@ import {
   readDocumentFile,
   resolveReadableDocumentPath,
 } from '../documents/read-policy'
-import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
+import { TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
 import { type CallBudget, startCallBudget } from './call-budget'
 import { probeChallenge } from './challenge'
 import { wasUserAsked } from './challenge-handoff'
@@ -62,6 +62,7 @@ import {
   throwIfAborted,
 } from './framework'
 import {
+  getToolOutputFolder,
   recordBrowserOutputFile,
   writeNamedToolOutputFile,
 } from './output-file'
@@ -462,7 +463,7 @@ async function statePathFor(config: CrawlConfig): Promise<string> {
     .update(JSON.stringify(config))
     .digest('hex')
     .slice(0, 16)
-  return join(await getToolOutputDir(), `crawl-${hash}.state.json`)
+  return join(await getToolOutputFolder(), `crawl-${hash}.state.json`)
 }
 
 async function loadState(

@@ -108,6 +108,33 @@ describe('/chat server-owned run routes', () => {
     await runs.stop(conversationId)
   })
 
+  it('hands on which chats a closed tab showed and which are still open', async () => {
+    const removePanelTab = spyOn(ChatService.prototype, 'removePanelTab')
+    try {
+      const app = route(new ConversationRuns())
+      const close = (body?: string) =>
+        app.request(
+          'http://localhost/panels/42',
+          {
+            method: 'DELETE',
+            headers: {
+              Host: 'localhost',
+              Origin: 'chrome-extension://assistant',
+            },
+            body,
+          },
+          localServer,
+        )
+      const chats = { closed: ['a'], shown: ['b'] }
+      expect((await close(JSON.stringify(chats))).status).toBe(200)
+      expect(removePanelTab).toHaveBeenLastCalledWith(42, chats)
+      expect((await close('nonsense')).status).toBe(200)
+      expect(removePanelTab).toHaveBeenLastCalledWith(42, undefined)
+    } finally {
+      removePanelTab.mockRestore()
+    }
+  })
+
   it('keeps a run working in a tab whose panel moved to another conversation', async () => {
     const runs = new ConversationRuns()
     const conversationId = crypto.randomUUID()

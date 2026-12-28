@@ -93,6 +93,33 @@ export const SecretsCard: FC = () => {
             Could not load two-factor settings: {totpError.message}
           </p>
         )}
+        {totp?.keyProblem && (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <p className="break-words">{totp.keyProblem.message}</p>
+            </AlertDescription>
+          </Alert>
+        )}
+        {totp?.lockedFiles && (
+          <Alert>
+            <AlertDescription>
+              <p>
+                Roo had to make a new encryption key because the old one was
+                lost. What was saved with the old key is kept here and opens
+                only with that key:
+              </p>
+              {totp.lockedFiles.map((path) => (
+                <p key={path} className="break-all font-mono text-xs">
+                  {path}
+                </p>
+              ))}
+              <p>
+                If you are sure the old key will not come back, you can remove
+                these files and this message goes away.
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
         {totp?.damagedFiles && (
           <Alert variant="destructive">
             <AlertDescription>
@@ -118,9 +145,11 @@ export const SecretsCard: FC = () => {
           <div>
             <p className="font-medium text-sm">Fill two-factor codes</p>
             <p className="text-muted-foreground text-xs">
-              {totp
-                ? `${totp.entries.length} site key${totp.entries.length === 1 ? '' : 's'} saved`
-                : 'Loading…'}
+              {totp?.keyProblem
+                ? 'Your saved keys cannot be opened right now'
+                : totp
+                  ? `${totp.entries.length} site key${totp.entries.length === 1 ? '' : 's'} saved`
+                  : 'Loading…'}
             </p>
           </div>
           <Switch
@@ -253,7 +282,7 @@ export const SecretsCard: FC = () => {
               Could not delete the session: {deleteSession.error.message}
             </p>
           )}
-          {sessions && sessions.length === 0 && (
+          {sessions && sessions.length === 0 && !totp?.keyProblem && (
             <p className="text-muted-foreground text-sm">None saved.</p>
           )}
           {sessions && sessions.length > 0 && (

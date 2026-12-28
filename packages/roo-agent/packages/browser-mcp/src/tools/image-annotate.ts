@@ -540,6 +540,7 @@ export const image_annotate = defineTool({
           toolName: 'image-annotate',
           extension: 'png',
           content: png,
+          forUser: true,
         })
     return {
       content: [
