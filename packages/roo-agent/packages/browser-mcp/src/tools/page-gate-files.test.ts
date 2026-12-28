@@ -90,6 +90,9 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
           ),
         }
       case 'DOM.describeNode':
+        if (params.backendNodeId === '50') {
+          return { node: { backendNodeId: 50, nodeName: 'IFRAME' } }
+        }
         // A holder for dropped files is made in the document of the target.
         return {
           node: {
@@ -110,7 +113,12 @@ function fakeBrowser(frames: FakeFrame[] = [], page = PAGE) {
       case 'DOM.getContentQuads':
         return { quads: [[0, 0, 10, 0, 10, 10, 0, 10]] }
       case 'DOM.getNodeForLocation':
-        return { backendNodeId: 99 }
+        // A point from x=100 on is over that frame's element (x=101: frame 1).
+        // As text, because no real element has the number 0.
+        return {
+          backendNodeId:
+            Number(params.x) >= 100 ? String(Number(params.x) - 100) : 99,
+        }
       case 'Runtime.callFunctionOn':
         if (String(params.functionDeclaration).includes('ownerDocument===')) {
           const [element, world] = String(params.objectId).split('@')
@@ -362,6 +370,36 @@ describe('page gate for files', () => {
         document: 'target-1 load-0',
       })
     }
+  })
+
+  it('names the site under the point that files are dropped on', async () => {
+    const frames = [
+      { id: 'frame-1', url: `https://${UPLOADS}/` },
+      { id: 'frame-2', url: 'https://ads.example/', separate: true },
+    ]
+    const droppedAt = async (x: number) => {
+      const browser = fakeBrowser(frames)
+      const { gate, asked } = fakeGate(false)
+      const result = await executeTool(
+        toolNamed('drop'),
+        { page: 1, x, y: 5, files: [FILE] },
+        { session: browser.session, pageGate: gate },
+      )
+      expect(browser.uploads).toEqual([])
+      return { to: asked[0]?.to, text: textOf(result) }
+    }
+    expect((await droppedAt(100)).to).toEqual({
+      site: SHOP,
+      document: 'target-1 load-0',
+    })
+    expect((await droppedAt(101)).to).toEqual({
+      site: UPLOADS,
+      inside: SHOP,
+      document: 'frame-1 load-0',
+    })
+    const other = await droppedAt(150)
+    expect(other.to).toBeUndefined()
+    expect(other.text).toContain('frame of another website')
   })
 
   it('names the page whose button uses a field outside of it', async () => {

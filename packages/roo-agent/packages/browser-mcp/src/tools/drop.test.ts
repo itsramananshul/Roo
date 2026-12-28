@@ -488,6 +488,31 @@ describe('drop tool', () => {
     expect(calls).toContain('drag drop')
   })
 
+  it('drops nothing at a point outside the visible page', async () => {
+    const { browser, calls } = fakeBrowser({ nativeFiles: true })
+    const { session } = await browser.pages.getSession(1)
+    Object.assign(session, {
+      Page: {
+        getLayoutMetrics: async () => ({
+          cssLayoutViewport: {
+            pageX: 0,
+            pageY: 0,
+            clientWidth: 800,
+            clientHeight: 600,
+          },
+        }),
+      },
+    })
+    const result = await executeTool(
+      drop,
+      { page: 1, x: 120, y: 900, file },
+      { session: browser },
+    )
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('outside the visible part')
+    expect(calls).toEqual([])
+  })
+
   it('refuses a ref and coordinates together, or half a point', async () => {
     const { browser, calls } = fakeBrowser()
     for (const args of [

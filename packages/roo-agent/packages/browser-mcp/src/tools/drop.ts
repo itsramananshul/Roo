@@ -1,6 +1,9 @@
 import { stat } from 'node:fs/promises'
 import { actingOnPage } from '@roo/browser-core/core/actor'
-import { getElementCenter } from '@roo/browser-core/core/input/geometry'
+import {
+  getElementCenter,
+  isPointOnScreen,
+} from '@roo/browser-core/core/input/geometry'
 import {
   findCoveringElement,
   nodeAt,
@@ -8,6 +11,7 @@ import {
 import type { DragDataItem } from '@roo/cdp-protocol/domains/input'
 import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import { z } from 'zod/v4'
+import { isFrameElement } from './file-receiver'
 import {
   abortableDelay,
   defineTool,
@@ -153,10 +157,20 @@ export const drop = defineTool({
       const pageSession = await ctx.session.pages.getSession(args.page)
       session = pageSession.session
       point = pointTarget as { x: number; y: number }
+      if (!(await isPointOnScreen(session, point))) {
+        return errorResult(
+          `drop: (${point.x}, ${point.y}) is outside the visible part of the page, so nothing was dropped. Scroll the target into view and give its new coordinates.`,
+        )
+      }
       const hit = await nodeAt(session, point)
       if (hit === undefined) {
         return errorResult(
           `drop: nothing on the page at (${point.x}, ${point.y}) to receive the drop. Check the coordinates or pass a ref.`,
+        )
+      }
+      if (await isFrameElement(session, hit)) {
+        return errorResult(
+          `drop: at (${point.x}, ${point.y}) is a frame of another website, which a drop by coordinates cannot reach, so nothing was dropped. Take a snapshot and pass the ref of an element inside that frame.`,
         )
       }
       backendNodeId = hit
