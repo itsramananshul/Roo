@@ -402,7 +402,7 @@ export class AiSdkAgent {
         }),
         // Overrides the /mcp compute tools: this set knows the access mode.
         ...buildComputeToolSet(config.resolvedConfig),
-        ...buildNudgeToolSet(),
+        ...buildNudgeToolSet(config.resolvedConfig.accessMode),
         ...buildGoalToolSet(
           config.resolvedConfig.conversationId,
           goalStep,

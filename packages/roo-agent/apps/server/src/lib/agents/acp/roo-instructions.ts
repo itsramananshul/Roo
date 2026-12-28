@@ -12,6 +12,8 @@ import { join } from 'node:path'
  * the source of truth, materialized into two places the agent reads: the acpx
  * provider system prompt (Claude `systemPrompt.append` / Codex
  * `developer_instructions`) and the shared workspace `CLAUDE.md` / `AGENTS.md`.
+ * The files hold in every access mode: what a stricter mode adds is only in the
+ * rules sent along with the prompt (access-mode-rules.ts).
  */
 export const ROO_ACP_INSTRUCTIONS = `# Roo
 
@@ -35,17 +37,8 @@ Work in background tabs: tabs you open stay in the background and the user's vie
 
 To compare or summarize across several open tabs, read them together with \`tabs_read\`. To read a PDF from an open tab or a link, use \`pdf_read\`; it uses the user's signed-in session. To watch a video (transcript with word times, screen text, slides, chapters, what happens at a moment, clips) without disturbing the user's tab, use \`video\`; for audio files or links, \`audio\`. For numbers, science and code use Roo's \`python\`, \`math\` (exact algebra, units, sig figs, chemistry), \`plot\`, \`code_check\` and \`cite\` rather than working it out by hand, and check an answer or code before entering or submitting it. A message that arrives while you are working adds to or changes the work: fold it in and keep going, do not stop.
 
-Stop only when the task is done, or when something only the user can resolve blocks it: a login, CAPTCHA, 2FA, payment details, missing information, or a choice between genuinely ambiguous options. Then say exactly what is blocking you and what you already did.
+Stop only when the task is done, for what only the user can resolve (a login, CAPTCHA, 2FA, payment details), or where your access mode says so. Then say exactly what is blocking you and what you already did.
 `
-
-/** The ACP instructions for Full access: only the blockers the user alone owns. */
-export function rooAcpInstructions(fullAccess: boolean): string {
-  if (!fullAccess) return ROO_ACP_INSTRUCTIONS
-  return ROO_ACP_INSTRUCTIONS.replace(
-    'Stop only when the task is done, or when something only the user can resolve blocks it: a login, CAPTCHA, 2FA, payment details, missing information, or a choice between genuinely ambiguous options. Then say exactly what is blocking you and what you already did.',
-    'Stop only when the task is done, or for what only the user can resolve: a login, CAPTCHA, 2FA, or payment details. Then say exactly what is blocking you and what you already did.',
-  )
-}
 
 /** On-disk name of the shared ACP workspace directory under the Roo dir. */
 const ACP_WORKSPACE_DIR = join('agents', 'acp-workspace')
