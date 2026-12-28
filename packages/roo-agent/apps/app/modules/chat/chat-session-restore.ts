@@ -88,18 +88,27 @@ export async function restoreServerConversation({
   }
 }
 
-/** ACP history belongs to its exact agent. Native chats resume on their pinned provider. */
+/**
+ * ACP history resumes on its exact agent, or on an agent of the same kind when
+ * that one was deleted and another was added. Native chats resume on their
+ * pinned provider.
+ */
 export function resolveRestoredChatTarget(
   conversation: RestoredServerConversation,
   targets: SidepanelChatTarget[],
   selected: SidepanelChatTarget | undefined,
 ): SidepanelChatTarget | undefined {
   if (conversation.targetType && conversation.targetType !== 'browseros') {
-    return targets.find(
+    const exact = targets.find(
       (target) =>
         target.kind === 'acp' &&
         target.agentId === conversation.agentId &&
         target.agentType === conversation.targetType,
+    )
+    if (exact) return exact
+    return targets.find(
+      (target) =>
+        target.kind === 'acp' && target.agentType === conversation.targetType,
     )
   }
   const pinned = conversation.providerId

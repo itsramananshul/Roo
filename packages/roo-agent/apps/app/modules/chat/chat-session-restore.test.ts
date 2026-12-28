@@ -199,10 +199,19 @@ describe('conversation target ownership', () => {
       ),
     ).toBe(codex)
   })
-  it('never substitutes another agent for a removed one', () => {
+  it('continues a removed agent chat on an agent of the same kind', () => {
     expect(
       resolveRestoredChatTarget(
         { id: 'c1', messages: [], targetType: 'codex', agentId: 'removed' },
+        targets,
+        llm,
+      ),
+    ).toBe(codex)
+  })
+  it('never substitutes an agent of another kind for a removed one', () => {
+    expect(
+      resolveRestoredChatTarget(
+        { id: 'c1', messages: [], targetType: 'claude', agentId: 'removed' },
         targets,
         codex,
       ),
