@@ -43,7 +43,7 @@ export const ConnectMCP: FC = () => {
     apiKeyUrl: string
   } | null>(null)
   const [customStatus, setCustomStatus] = useState<
-    Record<string, 'checking' | 'connected' | 'failed'>
+    Record<string, 'checking' | 'connected' | 'failed' | undefined>
   >({})
   const { baseUrl: agentServerUrl } = useAgentServerUrl()
 
@@ -65,7 +65,8 @@ export const ConnectMCP: FC = () => {
         if (cancelled) return
         setCustomStatus((previous) => ({
           ...previous,
-          [server.id]: ok ? 'connected' : 'failed',
+          [server.id]:
+            ok === undefined ? undefined : ok ? 'connected' : 'failed',
         }))
       })
     }
@@ -196,23 +197,13 @@ export const ConnectMCP: FC = () => {
     }
   }
 
-  const addCustomServer = async (config: {
+  const addCustomServer = (config: {
     name: string
     url: string
     description: string
   }) => {
-    if (agentServerUrl) {
-      const ok = await probeCustomMcpServer(agentServerUrl, config.url)
-      if (!ok) {
-        toast.error(
-          `Could not connect to ${config.name}. Check the address or sign-in and try again.`,
-        )
-        return false
-      }
-    }
-    const id = Date.now().toString()
     addServer({
-      id,
+      id: Date.now().toString(),
       displayName: config.name,
       type: 'custom',
       config: {
@@ -220,8 +211,6 @@ export const ConnectMCP: FC = () => {
         description: config.description,
       },
     })
-    setCustomStatus((previous) => ({ ...previous, [id]: 'connected' }))
-    return true
   }
 
   const availableServers = serversList?.servers.filter((eachServer) => {

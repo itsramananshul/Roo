@@ -26,18 +26,19 @@ describe('probeCustomMcpServer', () => {
     )
   })
 
-  it('returns false when the server says it did not answer or the request fails', async () => {
-    globalThis.fetch = mock(async () =>
-      Response.json({ ok: false }),
-    ) as unknown as typeof fetch
-    expect(await probeCustomMcpServer('http://x', 'https://app.test/mcp')).toBe(
-      false,
-    )
-    globalThis.fetch = mock(async () => {
-      throw new Error('offline')
-    }) as unknown as typeof fetch
-    expect(await probeCustomMcpServer('http://x', 'https://app.test/mcp')).toBe(
-      false,
-    )
+  it('returns false only when the app itself did not answer', async () => {
+    const answers = async (answer: () => Response) => {
+      globalThis.fetch = mock(async () => answer()) as unknown as typeof fetch
+      return await probeCustomMcpServer('http://x', 'https://app.test/mcp')
+    }
+    expect(await answers(() => Response.json({ ok: false }))).toBe(false)
+    expect(
+      await answers(() => new Response('', { status: 500 })),
+    ).toBeUndefined()
+    expect(
+      await answers(() => {
+        throw new TypeError('offline')
+      }),
+    ).toBeUndefined()
   })
 })
