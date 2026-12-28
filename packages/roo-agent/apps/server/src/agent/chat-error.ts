@@ -368,11 +368,14 @@ function isRegionRefusal(text: string): boolean {
   )
 }
 
+/**
+ * Only the codes for an empty account. The sentence "You exceeded your current
+ * quota" is no proof: Gemini also says it for a limit that ends in seconds.
+ */
 function isOutOfQuota(text: string): boolean {
   return (
     /\binsufficient_quota\b/i.test(text) ||
-    /\bbilling_hard_limit_reached\b/i.test(text) ||
-    /exceeded your current quota/i.test(text)
+    /\bbilling_hard_limit_reached\b/i.test(text)
   )
 }
 
