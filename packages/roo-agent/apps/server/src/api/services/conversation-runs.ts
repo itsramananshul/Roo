@@ -304,7 +304,7 @@ interface ConversationRunsDeps {
    * Defaults to the process-wide broker.
    */
   askUser?: Pick<AskUserBroker, 'withdrawConversation'> &
-    Partial<Pick<AskUserBroker, 'acceptsMessage'>>
+    Partial<Pick<AskUserBroker, 'acceptsMessage' | 'holdTakeovers'>>
   /** Lower values heal clients faster at the cost of more loopback traffic. */
   panelAssignmentsHeartbeatMs?: number
   /** How long a finished run keeps its buffered chunks and transcript. */
@@ -698,6 +698,11 @@ export class ConversationRuns {
     // Set before the abort: an abort listener must already see the queue as
     // reserved for the next turn.
     record.interruptPending = true
+    const askUser = this.deps.askUser ?? askUserBroker
+    // A page the user is signing in on stays theirs: only their words say
+    // whether they are done, and the agent reads them in the next turn. The
+    // abort must not close that card.
+    askUser.holdTakeovers?.(conversationId, true)
     let interrupted = false
     try {
       interrupted = handler() === true
@@ -706,14 +711,15 @@ export class ConversationRuns {
     }
     if (!interrupted) {
       record.interruptPending = false
+      askUser.holdTakeovers?.(conversationId, false)
       return 'queued'
     }
-    // The user's new instruction replaces any question the agent is still
+    // The user's new instruction replaces any other question the agent is still
     // waiting on. Without this the agent stayed blocked in ask_user (an ACP
     // agent finishes its open tool call before it honors a cancel), so the
     // steer only arrived after the user also answered the old question.
     try {
-      ;(this.deps.askUser ?? askUserBroker).withdrawConversation(conversationId)
+      askUser.withdrawConversation(conversationId, { keepHeld: true })
     } catch {
       // Withdrawing cards must not undo the interrupt.
     }
