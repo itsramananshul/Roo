@@ -209,6 +209,8 @@ export const server = {
   requests: [] as string[],
   /** What was handed to a live run, in order. */
   steered: [] as string[],
+  /** The tabs those came from. */
+  steeredFrom: [] as (SentTurn['browserContext'] | undefined)[],
   /** The status it answers such a message with. */
   steerStatus: 200,
   /** Saved conversations by id. */
@@ -244,10 +246,12 @@ export const server = {
 /** Back to a fresh profile and an empty server, before each test. */
 export async function resetServer() {
   server.turns.length = 0
+  triedSockets.length = 0
   leftHomeChats.length = 0
   leftPanelChats.length = 0
   server.requests.length = 0
   server.steered.length = 0
+  server.steeredFrom.length = 0
   server.steerStatus = 200
   server.saved.clear()
   server.conversationErrors.clear()
@@ -325,6 +329,20 @@ function answerRunRequest(path: string): Response | undefined {
   return Response.json({ stopped: true })
 }
 
+/** The stream sockets the panel tried to open. */
+export const triedSockets: string[] = []
+
+// The scripted server opens none, so every stream is a fetch in the end
+// (lib/browser/streamFetch.ts, which has its own tests over a real server).
+globalThis.WebSocket = class {
+  onclose: (() => void) | undefined
+  constructor(url: string) {
+    triedSockets.push(url)
+    queueMicrotask(() => this.onclose?.())
+  }
+  close() {}
+} as unknown as typeof WebSocket
+
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const request = new Request(input as string, init)
   const path = new URL(request.url).pathname
@@ -385,7 +403,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (server.steerStatus !== 200) {
       return Response.json({ error: 'refused' }, { status: server.steerStatus })
     }
-    server.steered.push(((await request.json()) as SentTurn).message)
+    const steer = (await request.json()) as SentTurn
+    server.steered.push(steer.message)
+    server.steeredFrom.push(steer.browserContext)
     return Response.json({ steer: null })
   }
   if (path.endsWith('/steers')) return Response.json({ steers: server.waiting })

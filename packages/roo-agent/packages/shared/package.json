@@ -14,6 +14,10 @@
       "types": "./src/constants/app-key.ts",
       "default": "./src/constants/app-key.ts"
     },
+    "./constants/stream-socket": {
+      "types": "./src/constants/stream-socket.ts",
+      "default": "./src/constants/stream-socket.ts"
+    },
     "./constants/exit-codes": {
       "types": "./src/constants/exit-codes.ts",
       "default": "./src/constants/exit-codes.ts"

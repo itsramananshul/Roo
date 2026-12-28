@@ -121,6 +121,11 @@ export interface AcpxProviderSettings {
    */
   claudeSettings?: Record<string, unknown>
   /**
+   * False: Claude Code writes no transcript of the session. Such a session
+   * ends with its process and cannot be opened again.
+   */
+  claudeTranscript?: false
+  /**
    * Called before each start of the agent process, also when the runtime
    * starts it again by itself. No prompt is sent before that start is ready.
    */

@@ -11,6 +11,7 @@ import {
   runningConversationsStorage,
 } from './conversationPanelStorage'
 import { getAgentServerUrl } from './helpers'
+import { streamFetch } from './streamFetch'
 import { isSidePanelOpen, openSidePanel } from './toggleSidePanel'
 
 /** Binds the broker's narrow effects to extension APIs in the background realm. */
@@ -19,6 +20,7 @@ export function createConversationPanelBroker(): ConversationPanelBroker {
     resolveServerUrl: getAgentServerUrl,
     identify: thisWorker,
     fetch: (input, init) => fetch(input, init),
+    fetchStream: streamFetch,
     getTab: (tabId) => chrome.tabs.get(tabId),
     listTabs: () => chrome.tabs.query({}),
     isPanelOpen: (tabId) => isSidePanelOpen(tabId).catch(() => false),

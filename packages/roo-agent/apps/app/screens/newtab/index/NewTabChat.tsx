@@ -233,10 +233,6 @@ export const NewTabChat: FC = () => {
               messages={messages}
               status={status}
               getActionForMessage={getActionForMessage}
-              showJtbdPopup={false}
-              showDontShowAgain={false}
-              onTakeSurvey={() => {}}
-              onDismissJtbdPopup={() => {}}
             />
           </>
         )}
