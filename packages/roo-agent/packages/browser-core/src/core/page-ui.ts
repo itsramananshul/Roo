@@ -83,6 +83,7 @@ export interface PendingNavigation {
 type SessionEventSource = Required<Pick<CdpConnection, 'onSessionEvent'>>
 
 const MAX_POPUPS = 50
+const MAX_HEADINGS = 20
 
 /**
  * How long after Page.windowOpen its new target may still be reported. A popup
@@ -99,6 +100,7 @@ export class PageUiTracker {
   private readonly targetByPage = new Map<number, string>()
   private readonly dialogs = new Map<number, PendingDialog>()
   private readonly navigations = new Map<number, PendingNavigation>()
+  private readonly headings = new Map<number, string[]>()
   private readonly choosers = new Map<number, FileChooserRequest>()
   private readonly armedChoosers = new Set<number>()
   private readonly dialogListeners = new Set<(dialog: PendingDialog) => void>()
@@ -176,6 +178,7 @@ export class PageUiTracker {
         url: event.url ?? '',
         startedAt: Date.now(),
       })
+      this.noteHeading(pageId, event.url ?? '')
       this.notifyPageChange(pageId)
     })
     const settled = (pageId: number | undefined) => {
@@ -288,9 +291,27 @@ export class PageUiTracker {
     this.targetByPage.delete(pageId)
     this.dialogs.delete(pageId)
     this.navigations.delete(pageId)
+    this.headings.delete(pageId)
     this.choosers.delete(pageId)
     this.armedChoosers.delete(pageId)
     this.notifyPageChange(pageId)
+  }
+
+  /** Notes that the page was sent to `url`, wherever the server takes it. */
+  noteHeading(pageId: number, url: string): void {
+    if (!url) return
+    const urls = this.headings.get(pageId) ?? []
+    this.headings.set(pageId, urls)
+    urls.push(url)
+    if (urls.length > MAX_HEADINGS) urls.shift()
+  }
+
+  /**
+   * Where the page was sent, oldest first: the addresses asked for, which a
+   * redirect (to a sign-in page, say) leaves no other trace of.
+   */
+  headingsOf(pageId: number): readonly string[] {
+    return this.headings.get(pageId) ?? []
   }
 
   /**

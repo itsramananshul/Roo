@@ -8,7 +8,7 @@ import {
   readDocumentFile,
   resolveReadableDocumentPath,
 } from '../documents/read-policy'
-import { getToolOutputDir, TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
+import { TOOL_OUTPUT_FILE_MODE } from '../tool-output-dir'
 import { type CallBudget, startCallBudget } from './call-budget'
 import { probeChallenge } from './challenge'
 import { wasUserAsked } from './challenge-handoff'
@@ -62,6 +62,7 @@ import {
   throwIfAborted,
 } from './framework'
 import {
+  getToolOutputFolder,
   recordBrowserOutputFile,
   writeNamedToolOutputFile,
 } from './output-file'
@@ -462,7 +463,7 @@ async function statePathFor(config: CrawlConfig): Promise<string> {
     .update(JSON.stringify(config))
     .digest('hex')
     .slice(0, 16)
-  return join(await getToolOutputDir(), `crawl-${hash}.state.json`)
+  return join(await getToolOutputFolder(), `crawl-${hash}.state.json`)
 }
 
 async function loadState(
@@ -560,6 +561,15 @@ class StopCrawl extends Error {
   constructor(readonly info: StopInfo) {
     super(info.detail)
   }
+}
+
+function stopIfUnreadable(robots: RobotsPolicy): void {
+  if (!robots.disallowAll) return
+  throw new StopCrawl({
+    reason: 'robots',
+    detail:
+      'robots.txt could not be fetched (server error), which RFC 9309 treats as "disallow all". Pass respectRobots=false only if the user said to ignore robots.txt.',
+  })
 }
 
 /**
@@ -978,6 +988,7 @@ class CrawlRunner {
     this.landedRobots = await this.readRobots(worker, url)
     this.originRobots.set(new URL(url).origin, this.landedRobots)
     this.applyCrawlDelay(this.landedRobots, url)
+    stopIfUnreadable(this.landedRobots)
   }
 
   private async loadRobots(): Promise<void> {
@@ -986,13 +997,7 @@ class CrawlRunner {
     this.robots = await this.readRobots(worker, this.config.startUrl)
     this.originRobots.set(new URL(this.config.startUrl).origin, this.robots)
     this.applyCrawlDelay(this.robots, this.config.startUrl)
-    if (this.robots.disallowAll) {
-      throw new StopCrawl({
-        reason: 'robots',
-        detail:
-          'robots.txt could not be fetched (server error), which RFC 9309 treats as "disallow all". Pass respectRobots=false only if the user said to ignore robots.txt.',
-      })
-    }
+    stopIfUnreadable(this.robots)
     if (!robotsAllows(this.robots, this.config.startUrl)) {
       throw new StopCrawl({
         reason: 'robots',
@@ -1072,7 +1077,7 @@ class CrawlRunner {
             signal: this.signal,
             returnAfterMs: CRAWL_LOAD_WAIT_MS,
           })
-        if (navigation?.awaitingResponse)
+        if (this.config.respectRobots && navigation?.awaitingResponse)
           throw new StopCrawl({
             reason: 'robots',
             detail: `robots.txt at ${new URL(site).origin} did not answer in ${Math.round(CRAWL_LOAD_WAIT_MS / 1000)} s. Pass respectRobots=false only if the user said to ignore robots.txt.`,
@@ -1832,8 +1837,12 @@ async function finish(
   if (sample.length) {
     const textColumns = args.formats.includes('xlsx')
       ? amountColumnsLeftAsText(
-          columns,
-          rows.map((row) => columns.map((column) => row.values[column] ?? '')),
+          // The table as the workbook has it.
+          [...columns, 'source_page'],
+          rows.map((row) => [
+            ...columns.map((column) => row.values[column] ?? ''),
+            row.source,
+          ]),
         )
       : []
     parts.push(

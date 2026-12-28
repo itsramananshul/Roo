@@ -255,13 +255,13 @@ function encodeError(error: Error): Wire {
   }
 }
 
-function isPlainObject(value: object): boolean {
+export function isPlainObject(value: object): boolean {
   const prototype = Object.getPrototypeOf(value)
   return prototype === Object.prototype || prototype === null
 }
 
 /** Whether a structured clone of `value` loses nothing. */
-function isData(value: unknown, seen = new Set<object>()): boolean {
+export function isData(value: unknown, seen = new Set<object>()): boolean {
   if (typeof value === 'function' || typeof value === 'symbol') return false
   if (typeof value !== 'object' || value === null) return true
   if (types.isProxy(value) || Buffer.isBuffer(value)) return false

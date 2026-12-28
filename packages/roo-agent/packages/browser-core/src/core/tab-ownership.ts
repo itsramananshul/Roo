@@ -10,7 +10,9 @@
  *     (browser-mcp tab-guard.ts tells those from tabs the user opens);
  *   - the user hands a tab over by starting a run on it or attaching it to the
  *     message (`grantedTabIds` on the caller), or by pressing Done on a step
- *     the agent asked them to do there (`handOver`);
+ *     the agent asked them to do there (`handOver`); it stays usable for that
+ *     chat in later messages too, until the chat gives it back, the tab closes
+ *     or the user hands it to another one (`keepHandOver`);
  *   - with Full access every tab of the user may be driven; a claim made only
  *     for that is dropped and is the user's again outside Full access;
  *   - `release` gives a tab back to the user, `handoff` gives it back with a
@@ -59,6 +61,11 @@ export interface TabClaim {
   handle?: string
   /** Set when the user handed the tab over, so the user may be in it too. */
   handedOver?: true
+  /**
+   * Set when the user handed the tab to another chat while a run of the owner
+   * was going on (its start): the claim ends with that run.
+   */
+  handedOnInRun?: number
   /** Set when the claim exists only because the caller had Full access. */
   fullAccess?: true
   /** Set when the owner gave the tab back; the tab is the user's again. */
@@ -68,7 +75,7 @@ export interface TabClaim {
 
 export type TabOwnerView =
   | { kind: 'you'; claim: TabClaim }
-  | { kind: 'user'; claim?: TabClaim }
+  | { kind: 'user'; claim?: TabClaim; handedToYou?: true }
   | { kind: 'agent'; claim: TabClaim }
 
 export type ShowDecision =
@@ -136,6 +143,8 @@ export class TabOwnership {
    * the tab, so the same run still cannot take back what it gave away.
    */
   private readonly handedBack = new Map<number, Map<string, number>>()
+  /** The owner the user last handed each tab to, by message or attachment. */
+  private readonly handedTo = new Map<number, string>()
   private readonly replacedListeners = new Set<
     (fromTabId: number, toTabId: number) => void
   >()
@@ -206,7 +215,7 @@ export class TabOwnership {
    * tool call or a question open, which may be about that very tab.
    */
   isLive(claim: TabClaim): boolean {
-    if (claim.mark) return false
+    if (claim.mark || this.isHandedOn(claim)) return false
     const run = this.liveness?.(claim.ownerId)
     if (typeof run === 'boolean') return run
     if (this.now() - claim.lastUsedAt < IDLE_CLAIM_EXPIRY_MS) return true
@@ -243,12 +252,32 @@ export class TabOwnership {
     )
   }
 
+  /**
+   * Whether the user handed `tabId` to this caller, now or in an earlier
+   * message. An earlier one says nothing about a tab another agent has.
+   */
+  private handedByUser(tabId: number, caller: TabCaller | undefined): boolean {
+    return (
+      this.grantedByUser(tabId, caller) ||
+      (caller !== undefined && this.handedTo.get(tabId) === caller.id)
+    )
+  }
+
+  /** Whether the run in which the user handed the tab on is over. */
+  private isHandedOn(claim: TabClaim): boolean {
+    return (
+      claim.handedOnInRun !== undefined &&
+      claim.handedOnInRun !== this.runStartedAt(claim.ownerId)
+    )
+  }
+
   /** Whether `claim` still makes the tab `caller`'s own. */
   private owns(claim: TabClaim, caller: TabCaller): boolean {
     return (
       !claim.mark &&
       claim.ownerId === caller.id &&
-      (!claim.fullAccess || caller.fullAccess === true)
+      (!claim.fullAccess || caller.fullAccess === true) &&
+      !this.isHandedOn(claim)
     )
   }
 
@@ -263,13 +292,16 @@ export class TabOwnership {
   /** How `caller` should see the tab in listings. */
   view(tabId: number, caller: TabCaller | undefined): TabOwnerView {
     const claim = this.claims.get(tabId)
-    if (!claim || claim.mark) return { kind: 'user', claim }
+    const user: TabOwnerView = {
+      kind: 'user',
+      claim,
+      ...(this.handedByUser(tabId, caller) && { handedToYou: true }),
+    }
+    if (!claim || claim.mark) return user
     if (caller && this.owns(claim, caller)) {
       return { kind: 'you', claim }
     }
-    return this.blocks(claim, tabId, caller)
-      ? { kind: 'agent', claim }
-      : { kind: 'user', claim }
+    return this.blocks(claim, tabId, caller) ? { kind: 'agent', claim } : user
   }
 
   /**
@@ -293,6 +325,7 @@ export class TabOwnership {
     let best: { tabId: number; at: number } | undefined
     for (const [tabId, claim] of this.claims) {
       if (claim.ownerId !== callerId || claim.mark) continue
+      if (this.isHandedOn(claim)) continue
       if (isOpen && !isOpen(tabId)) continue
       if (!best || claim.lastUsedAt >= best.at) {
         best = { tabId, at: claim.lastUsedAt }
@@ -351,7 +384,7 @@ export class TabOwnership {
   checkDrive(tabId: number, caller: TabCaller): DriveDecision {
     const claim = this.claims.get(tabId)
     if (claim && this.owns(claim, caller)) {
-      if (claim.fullAccess && this.grantedByUser(tabId, caller)) {
+      if (claim.fullAccess && this.handedByUser(tabId, caller)) {
         claim.handedOver = true
         delete claim.fullAccess
       }
@@ -362,7 +395,7 @@ export class TabOwnership {
       claim && !claim.mark && this.blocks(claim, tabId, caller)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
-    const handed = this.grantedByUser(tabId, caller)
+    const handed = this.handedByUser(tabId, caller)
     if (caller.fullAccess) {
       const next = this.claim(tabId, caller)
       if (handed) next.handedOver = true
@@ -399,6 +432,7 @@ export class TabOwnership {
   handOver(tabId: number, caller: TabCaller): boolean {
     if (this.heldByOther(tabId, caller)) return false
     this.renewGrant(tabId, caller.id)
+    if (this.handedTo.get(tabId) !== caller.id) this.handedTo.delete(tabId)
     const claim = this.claims.get(tabId)
     if (
       claim &&
@@ -411,6 +445,28 @@ export class TabOwnership {
       this.claim(tabId, caller).handedOver = true
     }
     return true
+  }
+
+  /**
+   * The user sent a message from `tabId`, or with it attached. The tab stays
+   * usable for that chat in its later messages, which may come from elsewhere.
+   * The chat that had it before keeps it only while its run works there.
+   */
+  keepHandOver(tabId: number, callerId: string): void {
+    this.handedTo.set(tabId, callerId)
+    const claim = this.claims.get(tabId)
+    if (!claim?.handedOver || claim.mark) return
+    if (claim.ownerId === callerId) {
+      delete claim.handedOnInRun
+      return
+    }
+    claim.handedOnInRun ??= this.runStartedAt(claim.ownerId)
+    if (claim.handedOnInRun === undefined) this.claims.delete(tabId)
+  }
+
+  /** Whether some chat was handed the tab, and still has it for that. */
+  isHandedOver(tabId: number): boolean {
+    return this.handedTo.has(tabId)
   }
 
   /**
@@ -438,9 +494,8 @@ export class TabOwnership {
   /**
    * Whether `caller` may bring `tabId` in front of the user. Showing is not
    * driving, so nothing is claimed: the caller's own tabs (including one it
-   * handed off as a result), tabs the user handed over for this turn and
-   * popups of its own tabs qualify; the user's other tabs and other agents'
-   * tabs do not.
+   * handed off as a result), tabs the user handed over to it and popups of its
+   * own tabs qualify; the user's other tabs and other agents' tabs do not.
    */
   checkShow(
     tabId: number,
@@ -453,14 +508,14 @@ export class TabOwnership {
       claim.mark !== 'released' &&
       (!claim.fullAccess ||
         caller.fullAccess === true ||
-        this.grantedByUser(tabId, caller))
+        this.handedByUser(tabId, caller))
     ) {
       return { ok: true }
     }
     if (claim && !claim.mark && this.blocks(claim, tabId, caller)) {
       return { ok: false, reason: 'other-agent', claim }
     }
-    if (this.grantedByUser(tabId, caller)) return { ok: true }
+    if (this.handedByUser(tabId, caller)) return { ok: true }
     const opener =
       openerTabId === undefined ? undefined : this.claims.get(openerTabId)
     if (!claim && opener?.ownerId === caller.id && !opener.mark) {
@@ -476,6 +531,7 @@ export class TabOwnership {
     const at = this.now()
     claim.mark = mark
     claim.markedAt = at
+    if (this.handedTo.get(tabId) === caller.id) this.handedTo.delete(tabId)
     let handedBack = this.handedBack.get(tabId)
     if (!handedBack) {
       handedBack = new Map()
@@ -488,7 +544,10 @@ export class TabOwnership {
   /** Tabs `caller` currently owns (unmarked claims). */
   ownedBy(callerId: string): number[] {
     return [...this.claims]
-      .filter(([, claim]) => claim.ownerId === callerId && !claim.mark)
+      .filter(
+        ([, claim]) =>
+          claim.ownerId === callerId && !claim.mark && !this.isHandedOn(claim),
+      )
       .map(([tabId]) => tabId)
   }
 
@@ -533,7 +592,7 @@ export class TabOwnership {
     if (claim && this.owns(claim, caller)) return true
     if (this.heldByOther(tabId, caller)) return false
     const granted =
-      caller.fullAccess === true || this.grantedByUser(tabId, caller)
+      caller.fullAccess === true || this.handedByUser(tabId, caller)
     const entry = this.closeGrants.get(tabId)
     if (!entry) return granted
     if (entry.callerId !== caller.id) return granted
@@ -600,10 +659,10 @@ export class TabOwnership {
 
   /**
    * The browser replaced a tab under a new id (a discarded or prerendered tab
-   * reloads as a new Chrome tab id). Its claim, close grant, hand-back and
-   * action spans follow it. Unknown old ids change nothing, and an existing
-   * claim on the new id that is at least as strong stays, as does another
-   * caller's close grant.
+   * reloads as a new Chrome tab id). Its claim, close grant, hand-over,
+   * hand-back and action spans follow it. Unknown old ids change nothing, and
+   * an existing claim on the new id that is at least as strong stays, as does
+   * another caller's close grant.
    */
   replaceTab(fromTabId: number, toTabId: number): void {
     if (fromTabId === toTabId) return
@@ -627,8 +686,12 @@ export class TabOwnership {
     const claim = this.claims.get(fromTabId)
     const grant = this.closeGrants.get(fromTabId)
     const handedBack = this.handedBack.get(fromTabId)
+    const handedTo = this.handedTo.get(fromTabId)
     const spans = this.actions.get(fromTabId)
-    if (!claim && !grant && !handedBack && !spans) return
+    if (handedTo !== undefined) {
+      this.handedTo.delete(fromTabId)
+      if (!this.handedTo.has(toTabId)) this.handedTo.set(toTabId, handedTo)
+    }
     if (claim) {
       this.claims.delete(fromTabId)
       const existing = this.claims.get(toTabId)
@@ -668,6 +731,7 @@ export class TabOwnership {
     this.closeGrants.delete(tabId)
     this.actions.delete(tabId)
     this.handedBack.delete(tabId)
+    this.handedTo.delete(tabId)
   }
 
   /** Drops claims for tabs that no longer exist. */
@@ -684,6 +748,9 @@ export class TabOwnership {
     }
     for (const tabId of this.handedBack.keys()) {
       if (!live.has(tabId)) this.handedBack.delete(tabId)
+    }
+    for (const tabId of this.handedTo.keys()) {
+      if (!live.has(tabId)) this.handedTo.delete(tabId)
     }
   }
 }
@@ -705,6 +772,7 @@ export function describeOwner(view: TabOwnerView): string {
       return `in use by another agent (${view.claim.label})`
     case 'user':
       if (view.claim?.mark === 'handoff') return 'user (handed off)'
+      if (view.handedToYou) return 'user (handed to you)'
       return 'user'
   }
 }
