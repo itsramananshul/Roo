@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -59,6 +60,12 @@ describe('SecretVault', () => {
     await expect(
       new SecretVault(fileKeyProvider(dir)).open(sealed, 'p'),
     ).rejects.toThrow(/missing/)
+    expect(existsSync(join(dir, 'vault.key'))).toBe(false)
+
+    writeFileSync(join(dir, 'vault.key'), 'damaged')
+    await expect(
+      new SecretVault(fileKeyProvider(dir)).open(sealed, 'p'),
+    ).rejects.toThrow(/damaged/)
     expect(existsSync(join(dir, 'vault.key'))).toBe(false)
   })
 

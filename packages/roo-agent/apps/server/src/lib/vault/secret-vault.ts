@@ -28,11 +28,11 @@ import {
 import {
   chmod,
   mkdir,
+  open,
   readdir,
   readFile,
   rename,
   rm,
-  writeFile,
 } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { getDataDir } from '../data-dir'
@@ -156,7 +156,13 @@ async function writeWhole(
   await mkdir(dirname(path), { recursive: true, mode: VAULT_DIR_MODE })
   const temp = `${path}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`
   try {
-    await writeFile(temp, content, { mode: VAULT_FILE_MODE })
+    const handle = await open(temp, 'w', VAULT_FILE_MODE)
+    try {
+      await handle.writeFile(content)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
     await chmod(temp, VAULT_FILE_MODE)
     await replaceFile(temp, path, waitMs)
   } catch (error) {
@@ -250,12 +256,14 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
   const recoverUnlocked = async (
     status: 'missing' | 'damaged',
   ): Promise<string[]> => {
+    const kept: string[] = []
     if (status === 'damaged') {
-      throw new Error(
-        `The file with Roo's encryption key (${path}) is damaged. Nothing was changed, but saved keys and sign-ins cannot be opened and new ones cannot be saved. If you have a backup of the file, put it back. If not, move the file away and save again: Roo then makes a new key. After that, add your two-factor keys and sign-ins again.`,
-      )
+      const aside = join(dir, `${KEY_ASIDE_PREFIX}${randomUUID()}`)
+      await rename(path, aside)
+      kept.push(aside)
     }
-    return setEncryptedRecordsAside(dir)
+    kept.push(...(await setEncryptedRecordsAside(dir)))
+    return kept
   }
 
   return {
@@ -284,7 +292,7 @@ export function fileKeyProvider(dir: string): VaultKeyProvider {
     recover() {
       return withFileLock(path, async () => {
         const found = await readKeyFile(path)
-        if (found.status !== 'missing') return
+        if (found.status === 'ok') return
         await recoverUnlocked(found.status)
       })
     },
@@ -386,10 +394,15 @@ export function keychainKeyProvider(
       if (found.code !== 0 && found.code !== SECURITY_ITEM_NOT_FOUND) {
         throw new Error(KEYCHAIN_UNAVAILABLE)
       }
+      let damaged = false
       if (found.code === 0) {
-        const key = decode(found.stdout)
-        cached = Promise.resolve(key)
-        return key
+        try {
+          const key = decode(found.stdout)
+          cached = Promise.resolve(key)
+          return key
+        } catch {
+          damaged = true
+        }
       }
       const kept = dir ? await setEncryptedRecordsAside(dir) : []
       const keptText =
@@ -397,7 +410,7 @@ export function keychainKeyProvider(
           ? ` The old encrypted files are kept here: ${kept.join(', ')}.`
           : ''
       throw new Error(
-        `The vault key is missing from the macOS Keychain (Roo Secret Vault). Saved keys and sign-ins cannot be opened.${keptText} Save your two-factor keys and sessions again: Roo makes a new key when you save.`,
+        `The vault key in the macOS Keychain (Roo Secret Vault) is ${damaged ? 'damaged' : 'missing'}. Saved keys and sign-ins cannot be opened.${keptText} Save your two-factor keys and sessions again: Roo makes a new key when you save.`,
       )
     },
   }
