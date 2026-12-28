@@ -81,6 +81,8 @@ export interface OwnerRun {
   startedAt: number
   /** True while a tool call of the run is running or its question is open. */
   isBusy(): boolean
+  /** True while it waits for the user, whose answer may be about any tab. */
+  isAsking(): boolean
 }
 
 /**
@@ -204,6 +206,27 @@ export class TabOwnership {
     return claim.lastUsedAt >= run.startedAt || run.isBusy()
   }
 
+  /**
+   * True while `claim` keeps `caller` out of the tab. The user sending the tab
+   * along beats a claim the owner's current run has not used itself: that run
+   * only had the tab in an earlier turn, and is at work somewhere else. A call
+   * that does use the tab notes so when it begins.
+   */
+  private blocks(
+    claim: TabClaim,
+    tabId: number,
+    caller: TabCaller | undefined,
+  ): boolean {
+    if (!this.isLive(claim)) return false
+    if (!caller?.grantedTabIds?.includes(tabId)) return true
+    const run = this.liveness?.(claim.ownerId)
+    return (
+      typeof run !== 'object' ||
+      claim.lastUsedAt >= run.startedAt ||
+      run.isAsking()
+    )
+  }
+
   /** Notes that `caller` used a tab it owns, also when it only read it. */
   touch(tabId: number, callerId: string): void {
     const claim = this.claims.get(tabId)
@@ -217,7 +240,7 @@ export class TabOwnership {
     const claim = this.claims.get(tabId)
     if (!claim || claim.mark) return { kind: 'user', claim }
     if (caller && claim.ownerId === caller.id) return { kind: 'you', claim }
-    return this.isLive(claim)
+    return this.blocks(claim, tabId, caller)
       ? { kind: 'agent', claim }
       : { kind: 'user', claim }
   }
@@ -232,7 +255,7 @@ export class TabOwnership {
     const claim = this.claims.get(tabId)
     if (!claim || claim.mark) return false
     if (caller && claim.ownerId === caller.id) return false
-    return this.isLive(claim)
+    return this.blocks(claim, tabId, caller)
   }
 
   /** The tab `callerId` used most recently among those it still owns. */
@@ -303,7 +326,8 @@ export class TabOwnership {
       claim.lastUsedAt = this.now()
       return { ok: true, claimed: false }
     }
-    const heldByOther = claim && !claim.mark && this.isLive(claim)
+    const heldByOther =
+      claim && !claim.mark && this.blocks(claim, tabId, caller)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
     if (caller.fullAccess) {
@@ -387,7 +411,7 @@ export class TabOwnership {
     if (claim?.ownerId === caller.id && claim.mark !== 'released') {
       return { ok: true }
     }
-    if (claim && !claim.mark && this.isLive(claim)) {
+    if (claim && !claim.mark && this.blocks(claim, tabId, caller)) {
       return { ok: false, reason: 'other-agent', claim }
     }
     if (caller.grantedTabIds?.includes(tabId)) return { ok: true }
