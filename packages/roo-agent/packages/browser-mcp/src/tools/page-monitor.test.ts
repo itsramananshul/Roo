@@ -9,6 +9,7 @@ import {
   livePageMonitors,
   MONITOR_LIMITS,
 } from './page-monitor'
+import { performance } from './performance'
 import { tabs } from './tabs'
 
 type Handler = (params: unknown, sessionId: string) => void
@@ -165,6 +166,20 @@ describe('page monitor eviction', () => {
     const again = await executeTool(consoleTool, { page: 25 }, ctx)
     expect(again.isError).toBeFalsy()
     expect(fake.detached).not.toContain('m25')
+  })
+
+  it('keeps a recording trace when every other page is pinned', async () => {
+    const fake = fakePages()
+    const ctx = { session: fake.session }
+    for (let page = 1; page <= 24; page++) {
+      if (page === 2) {
+        await executeTool(performance, { page, action: 'start' }, ctx)
+      } else {
+        await executeTool(network, { page, action: 'start' }, ctx)
+      }
+    }
+    await executeTool(consoleTool, { page: 25 }, ctx)
+    expect(fake.detached).toEqual(['m1'])
   })
 
   it('clears routes and logpoints when a tab is given back', async () => {
