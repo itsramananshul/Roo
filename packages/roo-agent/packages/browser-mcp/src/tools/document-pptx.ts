@@ -47,15 +47,25 @@ const BULLET_FONT_MIN = 9
 const BULLET_BOX_WIDTH_IN = 8.7
 const BULLET_BOX_HEIGHT_IN = 3.45
 const BULLET_INDENT_IN = 0.25
+const TITLE_FONT_MAX = 28
+const TITLE_FONT_MIN = 10
+const TITLE_BOX_WIDTH_IN = 8.8
+const TITLE_BOX_HEIGHT_IN = 0.88
 const LINE_SPACING = 1.2
 
 /**
- * Estimated wrapped lines of a bullet in the text box. Proportional fonts vary,
- * so a plain character width keeps this a safe approximation.
+ * Estimated wrapped lines of text in a box. Proportional fonts vary, so a
+ * plain character width keeps this a safe approximation.
  */
-function bulletLineCount(text: string, fontSize: number): number {
-  const width = (BULLET_BOX_WIDTH_IN - BULLET_INDENT_IN) * 72
-  const charWidth = fontSize * 0.5
+function wrappedLineCount(
+  text: string,
+  fontSize: number,
+  widthIn: number,
+  indentIn: number,
+  charWidthFactor: number,
+): number {
+  const width = (widthIn - indentIn) * 72
+  const charWidth = fontSize * charWidthFactor
   let lines = 0
   for (const paragraph of text.split(/\r\n?|\n/)) {
     let count = 1
@@ -87,13 +97,37 @@ function bulletFontSize(bullets: readonly string[]): number {
     fontSize--
   ) {
     const lines = bullets.reduce(
-      (sum, text) => sum + bulletLineCount(xmlSafeText(text), fontSize),
+      (sum, text) =>
+        sum +
+        wrappedLineCount(
+          xmlSafeText(text),
+          fontSize,
+          BULLET_BOX_WIDTH_IN,
+          BULLET_INDENT_IN,
+          0.5,
+        ),
       0,
     )
     const heightIn = (lines * fontSize * LINE_SPACING * 1.2) / 72
     if (heightIn <= BULLET_BOX_HEIGHT_IN) return fontSize
   }
   return BULLET_FONT_MIN
+}
+
+/** Largest heading size (up to 28pt) that fits above the accent line. */
+function titleFontSize(title: string): number {
+  for (let fontSize = TITLE_FONT_MAX; fontSize >= TITLE_FONT_MIN; fontSize--) {
+    const lines = wrappedLineCount(
+      xmlSafeText(title),
+      fontSize,
+      TITLE_BOX_WIDTH_IN,
+      0,
+      0.55,
+    )
+    const heightIn = (lines * fontSize * 1.2) / 72
+    if (heightIn <= TITLE_BOX_HEIGHT_IN) return fontSize
+  }
+  return TITLE_FONT_MIN
 }
 
 const slideInput = z
@@ -217,7 +251,7 @@ export const document_pptx = defineTool({
         y: 0.4,
         w: 8.8,
         h: 0.9,
-        fontSize: 28,
+        fontSize: titleFontSize(slide.title),
         bold: true,
         color: TITLE_COLOR,
         valign: 'middle',
