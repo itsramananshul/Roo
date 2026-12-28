@@ -1000,6 +1000,36 @@ describe('document_pptx', () => {
     expect(wrappedSlide).not.toContain('sz="1800"')
   })
 
+  it('shrinks a long slide heading so the accent line does not cross it', async () => {
+    const title =
+      'A long slide heading that goes on for a while because the model likes to write complete sentences as slide headings instead of short ones, really'
+    const result = await executeTool(
+      document_pptx,
+      { title: 'Long', slides: [{ title, bullets: ['One'] }] },
+      { session },
+    )
+    const zip = await JSZip.loadAsync(readFileSync(pathOf(result)))
+    const slide =
+      (await zip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(slide).toContain('A long slide heading')
+    expect(slide).not.toContain('sz="2800"')
+    const sizes = [...slide.matchAll(/sz="(\d+)"/g)].map((match) =>
+      Number(match[1]),
+    )
+    expect(Math.max(...sizes)).toBeLessThan(2800)
+    expect(Math.max(...sizes)).toBeGreaterThanOrEqual(1200)
+
+    const short = await executeTool(
+      document_pptx,
+      { title: 'Short', slides: [{ title: 'Intro' }] },
+      { session },
+    )
+    const shortZip = await JSZip.loadAsync(readFileSync(pathOf(short)))
+    const shortSlide =
+      (await shortZip.file('ppt/slides/slide2.xml')?.async('string')) ?? ''
+    expect(shortSlide).toContain('sz="2800"')
+  })
+
   it('replaces control characters so the slide XML stays valid', async () => {
     const result = await executeTool(
       document_pptx,
