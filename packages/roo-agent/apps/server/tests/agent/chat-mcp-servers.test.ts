@@ -368,7 +368,8 @@ describe.skipIf(!isolated)('a custom MCP server missing from a chat', () => {
     const chat = openChat([url])
     const first = await chat.send('one')
     expect(first.reply).toContain('could not connect')
-    expect(first.reply).toContain(url)
+    // An address can hold a key.
+    expect(first.reply).not.toContain(url)
     const second = await chat.send('two')
     expect(second.reply).not.toContain('could not connect')
   })

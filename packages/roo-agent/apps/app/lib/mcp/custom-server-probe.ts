@@ -1,9 +1,12 @@
-/** Asks Roo's server whether a custom MCP app answers at this URL. */
+/**
+ * Asks Roo's server whether a custom MCP app answers at this URL. Undefined
+ * when the server could not check, which says nothing about the app.
+ */
 export async function probeCustomMcpServer(
   baseUrl: string,
   url: string,
   signal?: AbortSignal,
-): Promise<boolean> {
+): Promise<boolean | undefined> {
   try {
     const response = await fetch(`${baseUrl}/mcp-manager/probe`, {
       method: 'POST',
@@ -11,10 +14,10 @@ export async function probeCustomMcpServer(
       body: JSON.stringify({ url }),
       signal,
     })
-    if (!response.ok) return false
+    if (!response.ok) return undefined
     const body = (await response.json()) as { ok?: unknown }
     return body.ok === true
   } catch {
-    return false
+    return undefined
   }
 }
