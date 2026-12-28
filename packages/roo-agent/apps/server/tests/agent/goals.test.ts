@@ -227,6 +227,14 @@ describe('goalOutcomeFromText', () => {
     ).toBeUndefined()
   })
 
+  it('tells a chat without a stored mode the same as one in Full access', () => {
+    const told = (mode?: 'full' | 'auto') =>
+      buildGoalToolSet('goal-mode', { startedAt: 0 } as never, mode)
+        .goal_blocked?.description
+    expect(told()).toBe(told('full'))
+    expect(told()).not.toBe(told('auto'))
+  })
+
   it('ignores a marker that is not at the start of a line', () => {
     expect(
       goalOutcomeFromText('Remember to end with GOAL_COMPLETE: summary'),
