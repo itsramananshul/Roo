@@ -31,6 +31,7 @@ import { logger } from '../logger'
 import {
   type ConversationSearchHit,
   extractMessageText,
+  matchesHistoryText,
   matchesUserHistorySearch,
   searchConversationMessages,
   searchPrefilter,
@@ -480,10 +481,18 @@ export class DbConversationStore implements ConversationStore {
         .where(sql`rowid >= ${first.rowid} AND rowid <= ${last.rowid}`)
         .orderBy(sql`rowid`)
         .all()
-      for (const row of rows) {
-        if (mayMatch && !mayMatch.test(row.text)) continue
+      for (const { text, ...row } of rows) {
+        // An empty fork is not listed either.
+        if (text === '[]') continue
+        // The text a chat is listed under counts even if the rest of it is
+        // damaged, and spares reading the whole chat.
+        if (matchesHistoryText(row.lastUserMessage ?? '', query)) {
+          matches.push(toSummary(row))
+          continue
+        }
+        if (mayMatch && !mayMatch.test(text)) continue
         try {
-          const { messages } = parseStoredMessages(row.text)
+          const { messages } = parseStoredMessages(text)
           if (messages.length === 0) continue
           const conversation = {
             id: row.id,
@@ -492,8 +501,7 @@ export class DbConversationStore implements ConversationStore {
             lastMessagedAt: row.lastMessagedAt,
           }
           if (!matchesUserHistorySearch(conversation, query)) continue
-          const { text: _text, ...summary } = row
-          matches.push(toSummary(summary))
+          matches.push(toSummary(row))
         } catch {
           logger.warn('Skipped an unreadable conversation in history search', {
             conversationId: row.id,

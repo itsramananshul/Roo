@@ -1,5 +1,5 @@
 import { ChevronDown, History, Loader2, Search } from 'lucide-react'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { Link } from 'react-router'
 import {
   Tooltip,
@@ -20,6 +20,8 @@ import {
 } from '@/modules/conversations/history-list'
 import { sidebarItemClassName } from './nav-styles'
 
+const SEARCH_DEBOUNCE_MS = 250
+
 /** Compact navigation into SQLite history. It never queries the legacy cloud archive. */
 export function SidebarHistory({
   expanded,
@@ -38,21 +40,39 @@ export function SidebarHistory({
   // Poll only while visible: another tab or the side panel can finish a turn
   // independently of this window's query cache.
   const conversations = useServerConversations(visible, 5_000)
+  // Titles match at once. The server looks through everything else the user
+  // wrote, and its matches join the list when typing pauses.
   const searchText = search.trim()
-  const searching = searchText.length > 0
-  const found = useServerConversationSearch(searchText, visible)
-  const data = searching ? found.data : conversations.data
-  const isPending = searching ? found.isPending : conversations.isPending
-  const isError = searching ? found.isError : conversations.isError
-  const refetch = searching ? found.refetch : conversations.refetch
-  // While searching, the server has already matched the title and every
-  // message the user wrote; the rows here only group and page the matches.
+  const [settledText, setSettledText] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setSettledText(searchText),
+      SEARCH_DEBOUNCE_MS,
+    )
+    return () => clearTimeout(timer)
+  }, [searchText])
+  const isSettled = settledText === searchText
+  const found = useServerConversationSearch(searchText && settledText, visible)
+  const foundIds = useMemo(
+    () => (isSettled ? new Set(found.data?.map((item) => item.id)) : undefined),
+    [isSettled, found.data],
+  )
   const { groups, hasMore, total } = historyList(
-    data ?? [],
-    searching ? '' : search,
+    conversations.data ?? [],
+    search,
     limit,
     now,
+    foundIds,
   )
+  const searchFailed = Boolean(searchText) && isSettled && found.isError
+  const isError = conversations.isError || searchFailed
+  const isSearching =
+    Boolean(searchText) && total === 0 && (!isSettled || found.isPending)
+  const isPending = conversations.isPending || isSearching
+  const refetch = () => {
+    if (conversations.isError) void conversations.refetch()
+    if (searchFailed) void found.refetch()
+  }
 
   useEffect(() => {
     if (!visible) return
@@ -141,7 +161,7 @@ export function SidebarHistory({
                 <p>Couldn’t load history.</p>
                 <button
                   type="button"
-                  onClick={() => void refetch()}
+                  onClick={refetch}
                   className="mt-1 underline underline-offset-2"
                 >
                   Try again
