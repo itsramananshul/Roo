@@ -308,8 +308,8 @@ describe('the browser Windows opens links with', () => {
 describe('other browsers on Windows', () => {
   const association =
     'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice'
-  function serviceFor(progId: string, applicationName?: string) {
-    const { run } = fakeRun((args) => {
+  function watched(progId: string, applicationName?: string) {
+    const { run, calls } = fakeRun((args) => {
       if (args[1] === 'HKCU\\Software\\RegisteredApplications') {
         return ok('    Roo    REG_SZ    Software\\Roo\\Capabilities\r\n')
       }
@@ -324,13 +324,35 @@ describe('other browsers on Windows', () => {
       }
       return { code: 1, stdout: '', stderr: 'ERROR: not found' }
     })
-    return new DefaultBrowserService({
+    const service = new DefaultBrowserService({
       platform: 'win32',
       env: { ROO_APP_INSTALL_DIR: 'C:\\Roo' },
       run,
       exists: () => true,
     })
+    const nameLookups = () =>
+      calls.filter((call) => call.args[1] === `HKCR\\${progId}\\Application`)
+        .length
+    return { service, nameLookups }
   }
+  const serviceFor = (progId: string, applicationName?: string) =>
+    watched(progId, applicationName).service
+
+  it('looks a name up once while the page keeps asking for the status', async () => {
+    const named = watched('SomeBrowserHTML.X', 'Some Browser')
+    for (let i = 0; i < 3; i++) {
+      expect((await named.service.getStatus()).currentBrowser).toBe(
+        'Some Browser',
+      )
+    }
+    expect(named.nameLookups()).toBe(1)
+
+    // A name that could not be read may be there the next time.
+    const unnamed = watched('UnknownBrowserHTM')
+    await unnamed.service.getStatus()
+    await unnamed.service.getStatus()
+    expect(unnamed.nameLookups()).toBe(2)
+  })
 
   it('names Chrome Beta, Dev and Canary by their ProgIDs', async () => {
     for (const [progId, name] of [
