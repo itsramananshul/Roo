@@ -35,6 +35,7 @@ import type {
 } from './getMessageSegments'
 import {
   describeTool,
+  failureLabel,
   presentTense,
   type ToolIconKind,
   workingHost,
@@ -146,13 +147,19 @@ export const ToolBatch: FC<ToolBatchProps> = ({
             const label = describeTool(tool.toolName, tool.input)
             const Icon = TOOL_ICONS[label.icon]
             const stopped = isToolStopped(tool, turnStreaming)
+            const failed = !stopped && isToolError(tool.state)
+            const shown = failed ? failureLabel(label) : label
             const running = !stopped && isToolInProgress(tool.state)
             // A coding agent's step stays in `input-streaming` while it runs.
             const unfinished = !stopped && isToolUnfinished(tool.state)
             return (
               <li
                 key={tool.toolCallId}
-                title={formatToolName(tool.toolName)}
+                title={
+                  failed && tool.errorText
+                    ? tool.errorText
+                    : formatToolName(tool.toolName)
+                }
                 className={cn(
                   'flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-[12.5px]',
                   running && 'bg-[var(--accent-orange)]/[0.08]',
@@ -160,11 +167,11 @@ export const ToolBatch: FC<ToolBatchProps> = ({
               >
                 <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--accent-orange)]" />
                 <span className="min-w-0 flex-1 truncate">
-                  {unfinished ? presentTense(label.verb) : label.verb}
-                  {label.detail ? (
+                  {unfinished ? presentTense(shown.verb) : shown.verb}
+                  {shown.detail ? (
                     <span className="text-muted-foreground">
                       {' '}
-                      {label.detail}
+                      {shown.detail}
                     </span>
                   ) : null}
                 </span>
