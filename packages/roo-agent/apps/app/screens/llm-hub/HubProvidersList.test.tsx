@@ -42,3 +42,31 @@ it('shows no ghost row when a provider above two with the same address is remove
   )
   expect(names).toEqual(['Claude home', 'Claude work'])
 })
+
+it('wraps the row buttons and list header in a very narrow window', async () => {
+  const container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  await act(async () => {
+    root?.render(
+      createElement(HubProvidersList, {
+        providers: [{ name: 'Work', url: 'https://work.example' }],
+        onEditProvider: () => {},
+        onDeleteProvider: () => {},
+        onAddProvider: () => {},
+      }),
+    )
+  })
+  const row = container.querySelector('.group')
+  const nameColumn = row?.children[1]
+  const actions = row?.children[2]
+  expect(row?.className).toContain('flex-wrap')
+  expect(nameColumn?.className).toContain('flex-[1_1_2.5rem]')
+  expect(actions?.className).toContain('ml-auto')
+  expect(actions?.className).toContain('shrink-0')
+  const headers = [...container.querySelectorAll('div.mb-4')]
+  expect(headers.length).toBeGreaterThan(0)
+  for (const header of headers) {
+    expect(header.className).toContain('flex-wrap')
+  }
+})

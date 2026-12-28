@@ -33,7 +33,7 @@ export const HubProvidersList: FC<HubProvidersListProps> = ({
   if (providers.length === 0) {
     return (
       <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-medium">Configured AI Providers</h3>
           <Button
             variant="outline"
@@ -56,7 +56,7 @@ export const HubProvidersList: FC<HubProvidersListProps> = ({
 
   return (
     <div className="rounded-xl border border-border bg-card p-6 shadow-sm">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">Configured AI Providers</h3>
         <Button
           variant="outline"
