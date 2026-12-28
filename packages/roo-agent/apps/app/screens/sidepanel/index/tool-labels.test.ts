@@ -117,6 +117,27 @@ describe('describeTool', () => {
     expect(describeTool('Terminal', {}).verb).toBe('Terminal')
   })
 
+  it('reads OpenCode step names and the tool inside execute', () => {
+    expect(
+      describeTool('execute', {
+        code: 'const r = await tools.roo.navigate({page:1,url:"https://example.com"}); return r',
+      }),
+    ).toEqual({ icon: 'open', verb: 'Opened', detail: 'example.com' })
+    expect(
+      describeTool('execute', {
+        code: "await tools.roo.act({kind: 'click', ref: 'e12'})",
+      }),
+    ).toEqual({ icon: 'click', verb: 'Clicked on the page' })
+    expect(describeTool('shell', { command: 'npm test' })).toEqual({
+      icon: 'terminal',
+      verb: 'Ran',
+      detail: '“npm test”',
+    })
+    expect(
+      describeTool('roo_navigate', { url: 'https://example.com' }),
+    ).toEqual({ icon: 'open', verb: 'Opened', detail: 'example.com' })
+  })
+
   it('falls back to a readable tool name', () => {
     expect(describeTool('tab_groups', {})).toEqual({
       icon: 'other',

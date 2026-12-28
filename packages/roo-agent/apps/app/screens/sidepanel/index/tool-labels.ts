@@ -60,7 +60,119 @@ function fileName(path: unknown): string | undefined {
 export function baseToolName(name: string): string {
   const afterMcp = name.split('__').pop() ?? name
   const afterServer = afterMcp.replace(/^[^:\s]+:\s+/, '')
-  return afterServer.replace(/^browser_/, '').toLowerCase()
+  return afterServer
+    .replace(/^browser_/, '')
+    .replace(/^roo_/, '')
+    .toLowerCase()
+}
+
+/** Reads the primitive properties of an object literal in a tool script. */
+function objectLiteralArgs(
+  code: string,
+  openParen: number,
+): Record<string, unknown> {
+  let start = openParen + 1
+  while (/\s/.test(code[start] ?? '')) start += 1
+  if (code[start] !== '{') return {}
+  let depth = 0
+  let quote: string | undefined
+  let end = start
+  for (let i = start; i < code.length; i += 1) {
+    const char = code[i]
+    if (quote) {
+      if (char === '\\') i += 1
+      else if (char === quote) quote = undefined
+      continue
+    }
+    if (char === '"' || char === "'" || char === '`') {
+      quote = char
+      continue
+    }
+    if (char === '{') depth += 1
+    else if (char === '}') {
+      depth -= 1
+      if (depth === 0) {
+        end = i
+        break
+      }
+    }
+  }
+  const body = code.slice(start + 1, end)
+  const args: Record<string, unknown> = {}
+  const keyPattern = /(?:^|[,{\s])(["']?)([A-Za-z_$][\w$]*)\1\s*:\s*/g
+  for (
+    let match = keyPattern.exec(body);
+    match;
+    match = keyPattern.exec(body)
+  ) {
+    const key = match[2]
+    if (!key) continue
+    let at = keyPattern.lastIndex
+    while (/\s/.test(body[at] ?? '')) at += 1
+    const char = body[at]
+    if (char === '"' || char === "'" || char === '`') {
+      let value = ''
+      for (let i = at + 1; i < body.length; i += 1) {
+        const current = body[i]
+        if (current === '\\') {
+          const next = body[i + 1] ?? ''
+          value += next === 'n' ? '\n' : next === 't' ? '\t' : next
+          i += 1
+        } else if (current === char) {
+          keyPattern.lastIndex = i + 1
+          break
+        } else {
+          value += current
+        }
+      }
+      args[key] = value
+    } else if (char === '{' || char === '[') {
+      const close = char === '{' ? '}' : ']'
+      let nested = 0
+      for (let i = at; i < body.length; i += 1) {
+        if (body[i] === char) nested += 1
+        else if (body[i] === close) {
+          nested -= 1
+          if (nested === 0) {
+            keyPattern.lastIndex = i + 1
+            break
+          }
+        }
+      }
+    } else {
+      const token = /^(true|false|null|-?\d+(?:\.\d+)?)/.exec(body.slice(at))
+      const plain = /^[^,}\s]+/.exec(body.slice(at))
+      const raw = token?.[1] ?? plain?.[0]
+      if (raw) {
+        keyPattern.lastIndex = at + raw.length
+        if (raw === 'true') args[key] = true
+        else if (raw === 'false') args[key] = false
+        else if (raw === 'null') args[key] = null
+        else if (!Number.isNaN(Number(raw))) args[key] = Number(raw)
+        else args[key] = raw
+      }
+    }
+  }
+  return args
+}
+
+/** The step behind OpenCode's script `execute` tool, read from its first call. */
+function describeExecute(code: string): ToolLabel | undefined {
+  const callPattern =
+    /\btools\.(?:([A-Za-z_$][\w$]*)\.)?([A-Za-z_$][\w$]*)\s*\(/g
+  for (
+    let match = callPattern.exec(code);
+    match;
+    match = callPattern.exec(code)
+  ) {
+    const toolName = match[2]
+    if (!toolName || baseToolName(toolName) === 'execute') continue
+    return describeTool(
+      toolName,
+      objectLiteralArgs(code, match.index + match[0].length - 1),
+    )
+  }
+  return undefined
 }
 
 function sentenceCase(name: string): string {
@@ -251,7 +363,14 @@ export function describeTool(
     case 'search_flights':
       return { icon: 'search', verb: 'Searched flights' }
     case 'bash':
+    case 'shell':
       return { icon: 'terminal', verb: 'Ran', detail: quoted(args.command) }
+    case 'execute': {
+      if (typeof args.code === 'string') {
+        return describeExecute(args.code) ?? { icon: 'other', verb: 'Ran code' }
+      }
+      return { icon: 'other', verb: 'Ran code' }
+    }
     case 'edit':
     case 'multiedit':
       return {
