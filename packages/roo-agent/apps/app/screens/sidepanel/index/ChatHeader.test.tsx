@@ -1,4 +1,5 @@
 import { describe, expect, it, mock } from 'bun:test'
+import { parseHTML } from 'linkedom'
 import { createElement, type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import type { Provider } from '@/components/chat/chatComponentTypes'
@@ -45,14 +46,27 @@ function render() {
   )
 }
 
+const classes = (element: Element | null | undefined) =>
+  (element?.getAttribute('class') ?? '').split(/\s+/)
+
 describe('ChatHeader', () => {
-  // At 200% zoom the panel is about 200 CSS px wide: the two groups have to
-  // stack instead of drawing the buttons over the provider name.
-  it('lets the header groups wrap in a very narrow panel', () => {
+  // With an update waiting the right-hand buttons take too much room for the
+  // provider pill to keep a readable name at 110-150% zoom. The groups wrap
+  // only when both cannot fit, so at 100% the row is unchanged.
+  it('lets the right-hand buttons wrap instead of squeezing the provider name', () => {
     const html = render()
-    expect(html).toContain('max-[280px]:flex-wrap')
-    expect(html).toContain('max-[280px]:min-w-[6.5rem]')
-    expect(html).toContain('max-[280px]:ml-auto')
+    const document = parseHTML(
+      `<!doctype html><html><body>${html}</body></html>`,
+    ).document
+    const header = document.querySelector('header')
+    const left = header?.querySelector('div')
+    const right = left?.nextElementSibling
+    expect(classes(header)).toContain('flex-wrap')
+    expect(classes(header)).toContain('gap-y-1.5')
+    expect(classes(left)).toContain('min-w-[6.5rem]')
+    expect(classes(right)).toContain('ml-auto')
+    expect(classes(right)).toContain('flex-wrap')
+    expect(html).not.toContain('max-[280px]')
     expect(html).toContain(provider.name)
   })
 })
