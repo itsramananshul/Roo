@@ -362,7 +362,7 @@ const LocalEngineSettings: FC<{
     return (
       <div className="space-y-4 text-sm">
         <p className="flex items-center gap-2 text-green-600 dark:text-green-500">
-          <CheckCircle2 className="size-4" />
+          <CheckCircle2 className="size-4 shrink-0" />
           Transcribes on this PC with Whisper (whisper.cpp, built into Roo).
           Your voice never leaves the computer and nothing is billed.
         </p>
@@ -374,7 +374,7 @@ const LocalEngineSettings: FC<{
   return (
     <div className="space-y-4 text-sm">
       <p className="flex items-center gap-2 text-green-600 dark:text-green-500">
-        <CheckCircle2 className="size-4" />
+        <CheckCircle2 className="size-4 shrink-0" />
         Transcribes on this Mac with{' '}
         {apple.engine === 'sf-speech'
           ? 'Apple Speech (on-device dictation)'
@@ -497,7 +497,7 @@ const WhisperEngineSettings: FC<{
     <div className="space-y-4 text-sm">
       {whisper?.available ? (
         <p className="flex items-center gap-2 text-green-600 dark:text-green-500">
-          <CheckCircle2 className="size-4" />
+          <CheckCircle2 className="size-4 shrink-0" />
           whisper.cpp found. Transcribes on this computer, no network.
         </p>
       ) : (
@@ -839,7 +839,7 @@ const MicrophoneCard: FC = () => {
       <CardContent className="flex flex-wrap items-center gap-3 text-sm">
         {permission === 'granted' ? (
           <span className="flex items-center gap-2 text-green-600 dark:text-green-500">
-            <CheckCircle2 className="size-4" /> Allowed
+            <CheckCircle2 className="size-4 shrink-0" /> Allowed
           </span>
         ) : permission === 'denied' ? (
           <>
