@@ -36,6 +36,7 @@ import {
   showsShortcutReleased,
   type VoiceShortcut,
 } from './shortcut'
+import { watchTabLeft } from './tabLeft'
 import { isLocalTranscriptionAvailable } from './transcriptionClient'
 import { reportVoiceError } from './voiceNotices'
 import {
@@ -289,6 +290,13 @@ export function usePushToTalk({
   // this does not depend on the shortcut being enabled.
   useEffect(
     () => watchWindowBlur(window, (event) => dispatchRef.current(event)),
+    [],
+  )
+
+  // Switching to another tab hides the panel; dictation stops and keeps its
+  // words instead of recording unseen.
+  useEffect(
+    () => watchTabLeft(() => dispatchRef.current({ type: 'tabLeft' })),
     [],
   )
 

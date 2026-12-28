@@ -9,6 +9,7 @@ import type { UIMessage } from 'ai'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { agentErrorLog } from '../../lib/agents/acp/start-failure'
+import { truncateText } from '../../lib/conversations/conversation-search'
 import {
   type ConversationDetail,
   type ConversationStore,
@@ -21,9 +22,17 @@ import { ConversationIdParamSchema } from '../utils/validation'
 
 type ConversationRouteStore = Pick<
   ConversationStore,
-  'list' | 'get' | 'delete' | 'insertIfAbsent' | 'pin' | 'fork'
+  | 'list'
+  | 'get'
+  | 'delete'
+  | 'insertIfAbsent'
+  | 'pin'
+  | 'fork'
+  | 'searchHistory'
 > &
   Partial<Pick<ConversationStore, 'isNamedByBranch'>>
+
+const MAX_SEARCH_CHARS = 200
 
 const ImportConversationSchema = z.object({
   messages: z.array(
@@ -116,7 +125,15 @@ export function createConversationRoutes(
   const store = options.store ?? new DbConversationStore()
 
   return new Hono<Env>()
-    .get('/', async (c) => c.json({ conversations: await store.list() }))
+    .get('/', async (c) => {
+      // A long pasted text is searched by its beginning.
+      const q = truncateText(
+        (c.req.query('q') ?? '').trim(),
+        MAX_SEARCH_CHARS,
+      ).trim()
+      if (!q) return c.json({ conversations: await store.list() })
+      return c.json({ conversations: await store.searchHistory(q) })
+    })
     .get(
       '/:conversationId',
       zValidator('param', ConversationIdParamSchema),

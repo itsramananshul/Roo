@@ -9,7 +9,9 @@
  *   - a caller claims every tab it opens, popups its own actions open included
  *     (browser-mcp tab-guard.ts tells those from tabs the user opens);
  *   - the user hands a tab over by starting a run on it or attaching it to the
- *     message (`grantedTabIds` on the caller);
+ *     message (`grantedTabIds` on the caller), or by pressing Done on a step
+ *     the agent asked them to do there (`handOver`);
+ *   - with Full access every tab of the user counts as handed over;
  *   - `release` gives a tab back to the user, `handoff` gives it back with a
  *     note that the result is there for the user to look at or finish.
  *
@@ -30,6 +32,11 @@ export interface TabCaller {
   readonly label: string
   /** Chrome tab ids the user handed to this caller for the current turn. */
   readonly grantedTabIds?: readonly number[]
+  /**
+   * Full access: the user's own tabs need no hand-over. Tabs another agent is
+   * still working in stay off limits.
+   */
+  readonly fullAccess?: boolean
   /**
    * The tab this caller's task started on (the chat's browser-context tab),
    * when there is one. It is this caller's "current page", whatever tab the
@@ -299,6 +306,10 @@ export class TabOwnership {
     const heldByOther = claim && !claim.mark && this.isLive(claim)
     if (heldByOther) return { ok: false, reason: 'other-agent', claim }
 
+    if (caller.fullAccess) {
+      this.claim(tabId, caller).handedOver = true
+      return { ok: true, claimed: true }
+    }
     if (caller.grantedTabIds?.includes(tabId)) {
       const markedAt =
         this.handedBack.get(tabId)?.get(caller.id) ??
@@ -319,6 +330,33 @@ export class TabOwnership {
       return { ok: true, claimed: true }
     }
     return { ok: false, reason: 'user-tab', ...(claim && { claim }) }
+  }
+
+  /**
+   * The user did a step in `tabId` for `caller` and gives it back to go on
+   * there, also when `caller` had handed it off for that. A tab another agent
+   * is working in stays with that agent.
+   */
+  handOver(tabId: number, caller: TabCaller): boolean {
+    if (this.heldByOther(tabId, caller)) return false
+    this.renewGrant(tabId, caller.id)
+    const claim = this.claims.get(tabId)
+    if (claim && !claim.mark && claim.ownerId === caller.id) {
+      claim.lastUsedAt = this.now()
+    } else {
+      this.claim(tabId, caller).handedOver = true
+    }
+    return true
+  }
+
+  /**
+   * The user sent the tab along again, after `callerId` may have handed it
+   * back in this very run: the new grant counts, not the old give-back.
+   */
+  renewGrant(tabId: number, callerId: string): void {
+    this.handedBack.get(tabId)?.delete(callerId)
+    const claim = this.claims.get(tabId)
+    if (claim?.mark && claim.ownerId === callerId) claim.markedAt = undefined
   }
 
   private runStartedAt(ownerId: string): number | undefined {
@@ -424,7 +462,8 @@ export class TabOwnership {
     const claim = this.claims.get(tabId)
     if (claim && !claim.mark && claim.ownerId === caller.id) return true
     if (this.heldByOther(tabId, caller)) return false
-    const granted = caller.grantedTabIds?.includes(tabId) ?? false
+    const granted =
+      caller.fullAccess || (caller.grantedTabIds?.includes(tabId) ?? false)
     const entry = this.closeGrants.get(tabId)
     if (!entry) return granted
     if (entry.callerId !== caller.id) return granted

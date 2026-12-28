@@ -487,6 +487,58 @@ describe('DbConversationStore fork', () => {
       SOURCE_ID,
     ])
   })
+
+  test('history search reads the title and every user message, not replies', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: thread(),
+      targetType: 'browseros',
+      lastMessagedAt: 10,
+    })
+    await store.save({
+      id: OTHER_ID,
+      messages: [
+        user('u1', 'Café menu'),
+        assistant('a1', 'Lisbon hotels are nice'),
+      ],
+      targetType: 'browseros',
+      lastMessagedAt: 20,
+    })
+    const ids = async (query: string) =>
+      (await store.searchHistory(query)).map((item) => item.id)
+
+    expect(await ids('lisbon')).toEqual([SOURCE_ID])
+    expect(await ids('book the cheapest')).toEqual([SOURCE_ID])
+    expect(await ids('cafe')).toEqual([OTHER_ID])
+    expect(await ids('thanks')).toEqual([])
+  })
+
+  test('history search still finds a damaged chat by the title it is listed under', async () => {
+    const { store, db } = createStoreWithDb(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', 'Lisbon hotels')],
+      targetType: 'browseros',
+    })
+    db.run(sql`UPDATE conversations SET messages = '[{"text":"Lis'`)
+
+    expect(
+      (await store.searchHistory('lisbon')).map((item) => item.id),
+    ).toEqual([SOURCE_ID])
+  })
+
+  test('history search finds a title by a half-typed Korean syllable', async () => {
+    const store = createStore(tempDirs)
+    await store.save({
+      id: SOURCE_ID,
+      messages: [user('u1', '한국 여행')],
+      targetType: 'browseros',
+    })
+    expect((await store.searchHistory('하')).map((item) => item.id)).toEqual([
+      SOURCE_ID,
+    ])
+  })
 })
 
 describe('DbConversationStore search beyond ASCII', () => {

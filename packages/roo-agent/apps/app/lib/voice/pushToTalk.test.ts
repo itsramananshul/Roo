@@ -90,6 +90,19 @@ describe('pushToTalkTransition', () => {
     expect(effects).toEqual([])
   })
 
+  it('stops and keeps the words when the tab is left', () => {
+    for (const from of [
+      { mode: 'toggle' },
+      { mode: 'pointer', since: 0 },
+      { mode: 'hotkey', since: 0 },
+    ] satisfies PushToTalkState[]) {
+      const { state, effects } = run([{ type: 'tabLeft' }], from)
+      expect(state).toEqual(IDLE)
+      expect(effects).toEqual([{ kind: 'stop', hold: false }])
+    }
+    expect(run([{ type: 'tabLeft' }]).effects).toEqual([])
+  })
+
   it('the hotkey ends click-started dictation', () => {
     const { state, effects } = run([{ type: 'hotkeyDown', at: 0 }], {
       mode: 'toggle',

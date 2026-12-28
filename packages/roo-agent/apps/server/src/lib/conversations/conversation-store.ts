@@ -31,6 +31,8 @@ import { logger } from '../logger'
 import {
   type ConversationSearchHit,
   extractMessageText,
+  matchesHistoryText,
+  matchesUserHistorySearch,
   searchConversationMessages,
   searchPrefilter,
   tokenizeSearchQuery,
@@ -126,6 +128,8 @@ export interface ConversationStore {
   fork(input: ForkConversationInput): Promise<ForkConversationResult>
   /** Text search over stored messages, best hits first. */
   search(query: string, limit: number): Promise<ConversationSearchHit[]>
+  /** Summaries whose title or one of the user's own messages matches. */
+  searchHistory(query: string): Promise<ConversationSummary[]>
 }
 
 export interface ForkConversationInput {
@@ -467,6 +471,67 @@ export class DbConversationStore implements ConversationStore {
           right.lastMessagedAt - left.lastMessagedAt,
       )
       .slice(0, limit)
+  }
+
+  async searchHistory(query: string): Promise<ConversationSummary[]> {
+    if (!query.trim()) return this.list()
+    const terms = tokenizeSearchQuery(query)
+    const mayMatch = terms.length > 0 ? searchPrefilter(terms) : null
+    const matches: ConversationSummary[] = []
+    let cursor = 0
+    while (true) {
+      const batch = this.db
+        .select({ rowid: sql<number>`rowid` })
+        .from(conversations)
+        .where(sql`rowid > ${cursor}`)
+        .orderBy(sql`rowid`)
+        .limit(SEARCH_BATCH_ROWS)
+        .all()
+      const first = batch[0]
+      const last = batch[batch.length - 1]
+      if (!first || !last) break
+      cursor = last.rowid
+      const rows = this.db
+        .select({
+          ...SUMMARY_COLUMNS,
+          text: sql<string>`${conversations.messages}`,
+        })
+        .from(conversations)
+        .where(sql`rowid >= ${first.rowid} AND rowid <= ${last.rowid}`)
+        .orderBy(sql`rowid`)
+        .all()
+      for (const { text, ...row } of rows) {
+        // An empty fork is not listed either.
+        if (text === '[]') continue
+        // The text a chat is listed under counts even if the rest of it is
+        // damaged, and spares reading the whole chat.
+        if (matchesHistoryText(row.lastUserMessage ?? '', query)) {
+          matches.push(toSummary(row))
+          continue
+        }
+        if (mayMatch && !mayMatch.test(text)) continue
+        try {
+          const { messages } = parseStoredMessages(text)
+          if (messages.length === 0) continue
+          const conversation = {
+            id: row.id,
+            messages: withMessageIds(messages),
+            updatedAt: row.updatedAt,
+            lastMessagedAt: row.lastMessagedAt,
+          }
+          if (!matchesUserHistorySearch(conversation, query)) continue
+          matches.push(toSummary(row))
+        } catch {
+          logger.warn('Skipped an unreadable conversation in history search', {
+            conversationId: row.id,
+          })
+        }
+      }
+      await Bun.sleep(0)
+    }
+    return matches.sort(
+      (a, b) => b.lastMessagedAt - a.lastMessagedAt || a.id.localeCompare(b.id),
+    )
   }
 
   private read(id: string): StoredConversation | null {

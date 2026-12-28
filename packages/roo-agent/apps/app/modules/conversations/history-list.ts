@@ -41,12 +41,16 @@ export function historyTimestamp(timestamp: number, now: Date): string {
   )
 }
 
-/** Search all locally stored summaries before limiting the visible rows. */
+/**
+ * Search all locally stored summaries before limiting the visible rows.
+ * `foundIds` are the chats the server found by their other messages.
+ */
 export function historyList(
   conversations: ServerConversationSummary[],
   search: string,
   limit: number,
   now: Date,
+  foundIds?: ReadonlySet<string>,
 ) {
   const collapse = (text: string) =>
     text
@@ -57,8 +61,10 @@ export function historyList(
       .toLowerCase()
   const query = collapse(search)
   const matching = conversations
-    .filter((item) =>
-      collapse(conversationTitle(item.lastUserMessage)).includes(query),
+    .filter(
+      (item) =>
+        collapse(conversationTitle(item.lastUserMessage)).includes(query) ||
+        foundIds?.has(item.id),
     )
     .sort(
       (a, b) => b.lastMessagedAt - a.lastMessagedAt || a.id.localeCompare(b.id),

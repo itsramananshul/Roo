@@ -36,6 +36,8 @@ export type PushToTalkEvent =
   | { type: 'hotkeyInterrupt' }
   /** The window lost focus while a key or button was held. */
   | { type: 'blur' }
+  /** The user went to another tab, which hides this one's panel. */
+  | { type: 'tabLeft' }
   /** The microphone went away; what was said until then is kept. */
   | { type: 'micLost' }
   /** The engine finished on its own (error, silence, or the panel closing). */
@@ -105,6 +107,11 @@ export function pushToTalkTransition(
         return { state: IDLE, effect: { kind: 'stop', hold: false } }
       }
       return stay
+    case 'tabLeft':
+      // Leaving the tab ends hands-free dictation too: nobody can see it is
+      // recording, and its words are kept rather than sent unseen.
+      if (state.mode === 'idle') return stay
+      return { state: IDLE, effect: { kind: 'stop', hold: false } }
     case 'micLost':
       if (state.mode === 'idle') return stay
       return { state: IDLE, effect: { kind: 'stop', hold: false } }

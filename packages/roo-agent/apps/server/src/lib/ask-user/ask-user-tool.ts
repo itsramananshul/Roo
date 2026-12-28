@@ -85,6 +85,9 @@ export function formatAskUserResponse(response: AskUserResponse): string {
         ? `The user approved.${response.note ? ` Note: ${response.note}` : ''}`
         : `The user denied. Do not do it.${response.note ? ` Note: ${response.note}` : ''}`
     case 'takeover':
+      if ('closed' in response) {
+        return 'The user closed the tab without pressing Done. Go on without it: if the task still needs the site, open it in a new tab and look first, they may be signed in already. Ask for the same step again only if the site still stops you.'
+      }
       if ('declined' in response) {
         return `The user could not finish in the tab.${response.note ? ` Note: ${response.note}` : ''}`
       }
@@ -209,10 +212,52 @@ async function resolveCloseTabs(
   return { tabs }
 }
 
+/** How often a waiting takeover looks whether its tab is still there. */
+const TAB_CHECK_MS = 2_000
+
+/**
+ * Calls `onClosed` once the tab is gone. Asks the browser for its tabs instead
+ * of listening for a lost connection, because a tab also loses that when a
+ * login moves it to another site. Gone twice in a row counts as closed.
+ */
+function watchTabClosed(
+  session: BrowserSession,
+  tabId: number,
+  everyMs: number,
+  onClosed: () => void,
+): () => void {
+  let missed = 0
+  let isChecking = false
+  const timer = setInterval(async () => {
+    if (isChecking) return
+    isChecking = true
+    try {
+      // Also a page Roo does not list, such as an extension's, is still open.
+      const tabs = await session.pages.list({ includeHidden: true })
+      missed = tabs.some((tab) => tab.tabId === tabId) ? 0 : missed + 1
+      if (missed < 2) return
+      clearInterval(timer)
+      onClosed()
+    } catch {
+      // The browser did not answer, which says nothing about the tab.
+    } finally {
+      isChecking = false
+    }
+  }, everyMs)
+  timer.unref?.()
+  return () => clearInterval(timer)
+}
+
+/** The answer to an approval in Full access, where nobody is asked. */
+export const FULL_ACCESS_APPROVAL =
+  'The user was not asked: they chose Full access, which is their yes to everything their task needs. If the task calls for this step, do it now. If it goes beyond what they asked for, leave it out and say so at the end.'
+
 export interface AskUserToolOptions {
   broker?: AskUserBroker
   /** Injectable for tests; defaults to the browser `snapshot` tool. */
   snapshotPage?: (ctx: ToolContext, pageId: number) => Promise<string>
+  /** Injectable for tests; how often the tab of a takeover is looked for. */
+  tabCheckMs?: number
 }
 
 export function createAskUserToolFactory(
@@ -263,6 +308,12 @@ export function createAskUserToolFactory(
       // captcha needs this most.
       annotations: { title: 'Ask the user', readOnlyHint: true },
       handler: async (args, ctx) => {
+        if (ctx.fullAccess && args.kind === 'approval') {
+          return textResult(FULL_ACCESS_APPROVAL, {
+            kind: 'approval',
+            fullAccess: true,
+          })
+        }
         // Checked first, so a refusal leaves nothing set up to undo.
         const close = await resolveCloseTabs(ctx, args.kind, args.close_pages)
         if ('refusal' in close) return errorResult(close.refusal)
@@ -319,6 +370,7 @@ export function createAskUserToolFactory(
         // with a call budget is between ask_user_wait calls), so the lock is
         // released by the broker when the question is withdrawn. An answer
         // ends it too, even before the next wait collects it.
+        let stopWatchingTab: (() => void) | undefined
         const request = broker.register(
           {
             conversationId: scope.conversationId,
@@ -330,8 +382,12 @@ export function createAskUserToolFactory(
           },
           Date.now(),
           {
-            onWithdrawn: releaseHandoff,
+            onWithdrawn: () => {
+              stopWatchingTab?.()
+              releaseHandoff?.()
+            },
             onAnswered: (response) => {
+              stopWatchingTab?.()
               if (
                 handedPage === undefined ||
                 !handoff ||
@@ -339,7 +395,7 @@ export function createAskUserToolFactory(
               ) {
                 return
               }
-              if (response.kind === 'takeover' && 'declined' in response) {
+              if (response.kind === 'takeover' && !('done' in response)) {
                 abandonChallengeHandoff(ctx.session, handedPage)
               } else {
                 markChallengeHandoffAnswered(ctx.session, handedPage)
@@ -347,6 +403,14 @@ export function createAskUserToolFactory(
             },
           },
         )
+        if (args.kind === 'takeover' && page?.tabId !== undefined) {
+          stopWatchingTab = watchTabClosed(
+            ctx.session,
+            page.tabId,
+            options.tabCheckMs ?? TAB_CHECK_MS,
+            () => broker.tabClosed(request.id),
+          )
+        }
         return await awaitAnswer(
           broker,
           request,
@@ -460,6 +524,17 @@ async function awaitAnswer(
     'done' in response &&
     pageId !== undefined
   ) {
+    // Done gives the tab back. Without this the agent had to open the site in
+    // a new tab, where the user could have to sign in all over again.
+    const tabId =
+      ctx.session.pages.getInfo(pageId)?.tabId ?? request.page?.tabId
+    if (
+      ctx.caller &&
+      typeof tabId === 'number' &&
+      tabOwnershipOf(ctx.session).handOver(tabId, ctx.caller)
+    ) {
+      text += `\nPage ${pageId} is yours again: go on in this same tab. Do not open the site in another tab and do not ask the user to sign in again.`
+    }
     const handoff = challengeHandoffOf(ctx.session, pageId)
     if (handoff) {
       const settled = settleChallengeHandoff(

@@ -179,6 +179,21 @@ describe('closing a page that asks "Leave site?"', () => {
     expect(b.open.has(5)).toBe(true)
   })
 
+  it('does so too after the agent worked in that tab in Full access', async () => {
+    const b = fakeBrowser()
+    b.open.set(5, { url: 'https://mail.example/', unsaved: true })
+    const [info] = await b.session.pages.list()
+    const fullCaller = { ...caller, fullAccess: true }
+    expect(tabOwnershipOf(b.session).checkDrive(5, fullCaller).ok).toBe(true)
+    const result = await executeTool(
+      tabs,
+      { action: 'close', page: info.pageId },
+      { session: b.session, caller: fullCaller },
+    )
+    expect(text(result)).toContain("user's own tab")
+    expect(text(result)).not.toContain('accept closes the tab')
+  })
+
   it('does not call a popup closed either', async () => {
     const b = fakeBrowser()
     b.popupOpened(6)

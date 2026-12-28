@@ -62,6 +62,50 @@ describe('TabOwnership', () => {
     expect(ownership.get(5)?.ownerId).toBe(alice.id)
   })
 
+  it('lets the same run go on in a tab it handed off once the user is done', () => {
+    let now = 100
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => true }))
+    ownership.claim(1, alice)
+    ownership.mark(1, alice, 'handoff')
+    now = 200
+    const granted = { ...alice, grantedTabIds: [1] }
+    expect(ownership.checkDrive(1, granted).ok).toBe(false)
+    expect(ownership.handOver(1, alice)).toBe(true)
+    expect(ownership.checkDrive(1, alice)).toEqual({ ok: true, claimed: false })
+  })
+
+  it('counts a tab the user sends along again after it was handed back', () => {
+    let now = 100
+    const ownership = new TabOwnership(() => now)
+    ownership.setLivenessProbe(() => ({ startedAt: 50, isBusy: () => true }))
+    ownership.claim(1, alice)
+    ownership.mark(1, alice, 'released')
+    now = 200
+    ownership.renewGrant(1, alice.id)
+    const granted = { ...alice, grantedTabIds: [1] }
+    expect(ownership.checkDrive(1, granted).ok).toBe(true)
+  })
+
+  it('never hands over a tab another agent is working in', () => {
+    const ownership = new TabOwnership()
+    ownership.claim(1, bob)
+    expect(ownership.handOver(1, alice)).toBe(false)
+    expect(ownership.checkDrive(1, bob).ok).toBe(true)
+  })
+
+  it('needs no hand-over in Full access, except from another agent', () => {
+    const ownership = new TabOwnership()
+    const full = { ...alice, fullAccess: true }
+    expect(ownership.checkDrive(5, alice).ok).toBe(false)
+    expect(ownership.mayClose(5, alice)).toBe(false)
+    expect(ownership.mayClose(5, full)).toBe(true)
+    expect(ownership.checkDrive(5, full)).toEqual({ ok: true, claimed: true })
+    ownership.claim(6, bob)
+    expect(ownership.checkDrive(6, full).ok).toBe(false)
+    expect(ownership.mayClose(6, full)).toBe(false)
+  })
+
   it('does not let a hand-over take a tab another live run holds', () => {
     const ownership = new TabOwnership()
     ownership.claim(3, alice)

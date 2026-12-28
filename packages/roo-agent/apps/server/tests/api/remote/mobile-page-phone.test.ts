@@ -56,6 +56,8 @@ async function openPhone(
     asks: [] as Array<Record<string, unknown>>,
     sent: [] as Array<Record<string, unknown>>,
     calls: [] as string[],
+    steer: undefined as Promise<Response> | undefined,
+    failSearch: false,
   }
   const conversation = () => ({
     id: CHAT,
@@ -78,9 +80,10 @@ async function openPhone(
         server.sent.push(JSON.parse(String(init.body)))
         return new Response(server.stream as BodyInit)
       }
-      if (path === '/pair') {
+      if (path === '/remote/pair') {
         return Response.json({ token: 'new-token' })
       }
+      if (path.endsWith('/steer') && server.steer) return server.steer
       if (path.includes('/answer')) return Response.json({ ok: true })
       return Response.json({})
     }
@@ -97,6 +100,24 @@ async function openPhone(
     }
     if (path === '/ask-user/pending') {
       return Response.json({ requests: server.asks })
+    }
+    if (path.indexOf('/conversations?') === 0) {
+      if (server.failSearch) throw new TypeError('Failed to fetch')
+      const query = new URLSearchParams(path.split('?')[1]).get('q') ?? ''
+      const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+      const userText = server.messages
+        .filter((message) => message.role === 'user')
+        .map((message) =>
+          message.parts
+            .map((part) => ('text' in part ? part.text : ''))
+            .join(' '),
+        )
+        .join('\n')
+        .toLowerCase()
+      const matches = words.every((word) => userText.includes(word))
+      return Response.json({
+        conversations: matches ? [conversation()] : [],
+      })
     }
     if (path === '/conversations') {
       return Response.json({ conversations: [conversation()] })
@@ -322,6 +343,136 @@ describe('notes Roo writes itself', () => {
     expect(phone.thread()).toContain('book a table')
     expect(phone.thread()).toContain('Booked')
     expect(phone.thread()).not.toContain('interrupted by a restart')
+  })
+})
+
+describe('searching conversations on the phone', () => {
+  it('finds a chat by a message other than its last one', async () => {
+    const phone = await openPhone()
+    phone.server.messages = [
+      message('u1', 'user', 'Lisbon hotels'),
+      message('a1', 'assistant', 'Try the Alfama'),
+      message('u2', 'user', 'thanks'),
+    ]
+    await phone.click('#menuBtn')
+    const search = phone.document.getElementById('search') as HTMLInputElement
+    const type = (text: string) => {
+      search.value = text
+      search.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+    }
+    const row = () =>
+      phone.document.querySelector(`#drawerList [data-conv="${CHAT}"]`)
+    for (const text of ['l', 'lis', 'lisbon']) type(text)
+    // Not "No conversations match." before the computer has looked.
+    expect(phone.document.getElementById('drawerList')?.textContent).toBe(
+      'Searching…',
+    )
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    // One look through the whole history, not one for each letter.
+    expect(
+      phone.server.calls.filter((call) => call.includes('/conversations?')),
+    ).toEqual(['GET /remote/api/conversations?q=lisbon'])
+    expect(row()).not.toBeNull()
+
+    // The answer to the last search says nothing about the next one.
+    type('zebra')
+    expect(row()).toBeNull()
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    expect(phone.document.getElementById('drawerList')?.textContent).toBe(
+      'No conversations match.',
+    )
+  })
+})
+
+describe('a search the computer did not answer', () => {
+  it('says that only titles were searched', async () => {
+    const phone = await openPhone()
+    phone.server.failSearch = true
+    await phone.click('#menuBtn')
+    const search = phone.document.getElementById('search') as HTMLInputElement
+    const type = async (text: string) => {
+      search.value = text
+      search.dispatchEvent(new phone.window.Event('input', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 320))
+      return phone.document.getElementById('drawerList')?.textContent
+    }
+    expect(await type('hi')).toContain('Only titles were searched')
+    expect(await type('lisbon')).not.toContain('No conversations match.')
+
+    phone.server.failSearch = false
+    expect(await type('hi')).not.toContain('Only titles were searched')
+  })
+})
+
+describe('unfinished messages on the phone', () => {
+  it('keeps each chat’s draft apart instead of carrying it to another chat', async () => {
+    const phone = await openPhone()
+    phone.input.value = 'secret draft for this chat'
+    phone.input.dispatchEvent(
+      new phone.window.Event('input', { bubbles: true }),
+    )
+
+    await phone.click('#newBtn')
+    expect(phone.input.value).toBe('')
+    phone.input.value = 'draft for the new chat'
+    phone.input.dispatchEvent(
+      new phone.window.Event('input', { bubbles: true }),
+    )
+
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.input.value).toBe('secret draft for this chat')
+
+    // An unsent new chat is not in the list, so New chat is the way back.
+    await phone.click('#newBtn')
+    expect(phone.input.value).toBe('draft for the new chat')
+  })
+
+  it('does not bring back a new chat’s draft that was sent', async () => {
+    const phone = await openPhone({ chat: 'new' })
+    phone.input.value = 'plan my trip'
+    await phone.click(`[data-conv="${CHAT}"]`)
+    await phone.click('#newBtn')
+    await phone.send(phone.input.value)
+    expect(phone.server.sent).toHaveLength(1)
+
+    await phone.click('#newBtn')
+    expect(phone.input.value).toBe('')
+  })
+
+  it('gives a message that could not be added back to its own chat', async () => {
+    const phone = await openPhone()
+    phone.server.runId = 'run-1'
+    phone.server.stream = new ReadableStream()
+    await phone.click(`[data-conv="${CHAT}"]`)
+    let answer = (_response: Response) => {}
+    phone.server.steer = new Promise((resolve) => {
+      answer = resolve
+    })
+    await phone.send('only for this chat')
+    await phone.click('#newBtn')
+    answer(Response.json({ error: 'finished' }, { status: 409 }))
+    await settle()
+    expect(phone.input.value).toBe('')
+    expect(phone.error()).toContain('in that chat’s box')
+
+    await phone.click(`[data-conv="${CHAT}"]`)
+    expect(phone.input.value).toBe('only for this chat')
+  })
+
+  it('keeps what is typed when the phone has to be paired again', async () => {
+    const phone = await openPhone()
+    phone.input.value = 'not sent yet'
+    phone.server.rejectToken = true
+    await phone.tick()
+    phone.server.rejectToken = false
+    const code = phone.document.getElementById('pairCode') as HTMLInputElement
+    code.value = '123456'
+    phone.document
+      .getElementById('pairForm')
+      ?.dispatchEvent(new phone.window.Event('submit', { cancelable: true }))
+    await settle()
+    expect(phone.stored.get('bos.remote.token')).toBe('new-token')
+    expect(phone.input.value).toBe('not sent yet')
   })
 })
 
