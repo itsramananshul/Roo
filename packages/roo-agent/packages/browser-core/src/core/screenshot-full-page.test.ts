@@ -22,6 +22,8 @@ function page(options: {
   button?: { x: number; y: number; width: number; height: number }
   busy?: boolean
   images?: object[]
+  /** The page gets busy once its picture is taken. */
+  busyAfterwards?: boolean
 }) {
   const { width, height, zoom = 1, density = 1 } = options
   const pictureDensity = options.emulated ?? density
@@ -62,6 +64,9 @@ function page(options: {
     Runtime: {
       callFunctionOn: async () => ({ result: { value: options.button } }),
       evaluate: async ({ expression }: { expression: string }) => ({
+        ...(options.busyAfterwards &&
+          captures.length > 0 &&
+          (await new Promise<object>(() => {}))),
         result: {
           value:
             expression === 'devicePixelRatio'
@@ -222,3 +227,18 @@ it('counts only lazy pictures that leave a blank space', async () => {
   expect(await unloaded([blank, ...others])).toBe(1)
   expect(await unloaded(others)).toBeUndefined()
 })
+
+it('returns the picture of a page that got too busy to count', async () => {
+  const usual = fullPageTiming.layoutProbeMs
+  fullPageTiming.layoutProbeMs = 20
+  try {
+    const { capture } = page({
+      width: 1000,
+      height: 3000,
+      busyAfterwards: true,
+    })
+    expect((await capture()).data).toBe('aGVsbG8=')
+  } finally {
+    fullPageTiming.layoutProbeMs = usual
+  }
+}, 1_000)

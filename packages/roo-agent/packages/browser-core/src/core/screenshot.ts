@@ -2,7 +2,11 @@ import type { ProtocolApi } from '@roo/cdp-protocol/protocol-api'
 import type { Observer } from './observer/observer'
 import { chromeClip, type PageClip, pictureScale } from './page-clip'
 import { frameDepths } from './screenshot-frame'
-import { type FullPageClip, fullPageClip } from './screenshot-full-page'
+import {
+  answerInTime,
+  type FullPageClip,
+  fullPageClip,
+} from './screenshot-full-page'
 import {
   clipAnnotations,
   intersectRects,
@@ -132,20 +136,16 @@ const COUNT_UNLOADED_LAZY_FN = `(function(){
 async function countUnloadedLazyImages(
   pageSession: ProtocolApi,
 ): Promise<number | undefined> {
-  try {
-    const response = await pageSession.Runtime.evaluate({
+  // Best effort: a page too busy to answer must not hold up its picture.
+  const response = await answerInTime(
+    pageSession.Runtime.evaluate({
       expression: COUNT_UNLOADED_LAZY_FN,
       returnByValue: true,
-    })
-    const value = response.result?.value as { count?: unknown } | undefined
-    const count = value?.count
-    if (typeof count === 'number' && Number.isInteger(count) && count >= 0) {
-      return count
-    }
-  } catch {
-    // Best effort: a missing count adds no note.
-  }
-  return undefined
+    }),
+  )
+  const count = (response?.result?.value as { count?: unknown } | undefined)
+    ?.count
+  return typeof count === 'number' ? count : undefined
 }
 
 /** Captures a screenshot, optionally painting current snapshot refs into a temporary page overlay. */
@@ -196,7 +196,7 @@ async function capturePlainScreenshot(
   }
   const { result, meta } = await captureWithRetry(pageSession, buildAttempt)
   const whole = meta.whole
-  const lazy = fullPage ? await countUnloadedLazyImages(pageSession) : undefined
+  const lazy = whole ? await countUnloadedLazyImages(pageSession) : undefined
 
   return {
     data: result.data,
@@ -275,9 +275,7 @@ async function captureAnnotatedScreenshot({
       annotations.length === 0,
     )
     const whole = meta.whole
-    const lazy = fullPage
-      ? await countUnloadedLazyImages(pageSession)
-      : undefined
+    const lazy = whole ? await countUnloadedLazyImages(pageSession) : undefined
     return {
       data: result.data,
       mimeType: `image/${format}`,
