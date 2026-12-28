@@ -3,6 +3,7 @@ import { Globe, Pencil, Play, Trash2 } from 'lucide-react'
 import type { FC } from 'react'
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { DomainText } from '@/components/elements/domain-text'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -75,7 +76,7 @@ export const PlaybooksPage: FC = () => {
               className="max-w-full gap-1 whitespace-normal font-normal"
             >
               <Globe className="size-3 shrink-0" />
-              <span className="wrap-anywhere min-w-0">{playbook.domain}</span>
+              <DomainText domain={playbook.domain} />
             </Badge>
           )}
         </div>

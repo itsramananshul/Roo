@@ -46,7 +46,7 @@ describe('PlaybooksPage', () => {
     const html = renderToStaticMarkup(createElement(PlaybooksPage))
     expect(html).toContain('Download the monthly invoice')
     expect(html).toContain(
-      'my-company-ai-foundry-eastus2.cognitiveservices.azure.com',
+      'my-company-ai-foundry-eastus2.<wbr/>cognitiveservices.<wbr/>azure.<wbr/>com',
     )
     expect(html).toContain('whitespace-normal')
     expect(html).toContain('max-w-full')

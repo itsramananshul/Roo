@@ -2,6 +2,7 @@ import type { MemoryNote, MemoryNoteKind } from '@roo/server'
 import { Globe, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react'
 import type { FC, FormEvent } from 'react'
 import { useState } from 'react'
+import { DomainText } from '@/components/elements/domain-text'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -352,9 +353,7 @@ export const MemoryPage: FC = () => {
                           className="mt-1 max-w-full gap-1 whitespace-normal font-normal"
                         >
                           <Globe className="size-3 shrink-0" />
-                          <span className="wrap-anywhere min-w-0">
-                            {note.scope}
-                          </span>
+                          <DomainText domain={note.scope} />
                         </Badge>
                       )}
                       <p className="mt-0.5 text-muted-foreground text-xs">
