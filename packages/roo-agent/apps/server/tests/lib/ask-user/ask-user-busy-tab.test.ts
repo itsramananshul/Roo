@@ -41,13 +41,25 @@ function setUp() {
     conversationRuns: runs,
     tabGroups: { addCreatedPages: () => {} },
   })
-  const chat = async (accessMode: 'full' | 'auto' = 'full') => {
+  const chat = async (
+    accessMode: 'full' | 'auto' = 'full',
+    /** The tab in front, which the chat was started on. */
+    active?: number,
+  ) => {
     const conversationId = crypto.randomUUID()
     const lease = module.createLease({
       conversationId,
       readOnly: false,
       outputFileAccess: createBrowserOutputFileAccess(),
       accessMode,
+      ...(active !== undefined && {
+        browserContext: {
+          activeTab: {
+            id: browser.tabs.get(active)?.tabId as number,
+            pageId: active,
+          },
+        },
+      }),
     })
     const { _registeredTools: tools } = module.createMcpServer({
       leaseToken: lease.token,
@@ -85,7 +97,7 @@ function setUp() {
       open: async (url: string) =>
         (await tools.tabs.handler({ action: 'new', url })).structuredContent
           ?.page as number,
-      askToSignIn: (page: number) =>
+      askToSignIn: (page?: number) =>
         call('ask_user', { kind: 'takeover', question: 'Sign in?', page }),
     }
   }
@@ -187,5 +199,26 @@ describe('a signed-in tab another chat works in', () => {
     const text = await auto.call('navigate', { page, url: INBOX })
     expect(text).toContain('open your own with tabs action="new"')
     expect(text).not.toContain('for="free"')
+  })
+})
+
+describe('a sign-in asked for without naming the page', () => {
+  it('is about the page the agent stands before, not the tab in front', async () => {
+    const { browser, chat } = setUp()
+    const inbox = browser.openUserTab(INBOX)
+    const run = await chat('full', inbox)
+    await run.open(LOGIN)
+    expect(await run.askToSignIn()).toContain(`Page ${inbox} `)
+    expect(run.cards.size).toBe(0)
+  })
+
+  it('still means the tab in front when the agent has no sign-in page', async () => {
+    const { browser, chat } = setUp()
+    const front = browser.openUserTab('https://shop.example/pay')
+    const run = await chat('full', front)
+    await run.open('https://news.example/')
+    await run.askToSignIn()
+    expect(run.cards.size).toBe(1)
+    expect(browser.front()).toBe(front)
   })
 })

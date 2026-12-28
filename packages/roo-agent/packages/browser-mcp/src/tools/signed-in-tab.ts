@@ -153,6 +153,16 @@ async function lookAt(
   }
 }
 
+/** Whether the page is a sign-in page, by its name or by its fields. */
+export async function isSignInPage(
+  ctx: ToolContext,
+  page: PageInfo,
+): Promise<boolean> {
+  if (isNamedSignIn(page)) return true
+  const { session } = await ctx.session.pages.getSession(page.pageId)
+  return await showsSignInForm(session)
+}
+
 /**
  * An open tab of the same site as `pageId`, or of the site it signs in to,
  * that shows no sign-in form and that this agent was not told about yet;
@@ -169,9 +179,7 @@ export async function otherSignedInTab(
   const asked = pages.find((page) => page.pageId === pageId)
   const site = siteOf(asked?.url)
   if (!asked || !site) return undefined
-  const { session } = await ctx.session.pages.getSession(pageId)
-  if (!isNamedSignIn(asked) && !(await showsSignInForm(session)))
-    return undefined
+  if (!(await isSignInPage(ctx, asked))) return undefined
   const told = toldTo(ctx.session, ctx.caller.id)
   const sites = [siteBefore(ctx, asked), site]
   const rank = (page: { url: string }) => sites.indexOf(siteOf(page.url))
