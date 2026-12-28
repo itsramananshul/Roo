@@ -50,6 +50,8 @@ function fakeBrowser(first = WEB) {
   const painted = new Set<number>()
   /** Pages too busy to say which frames they show. */
   const busy = new Set<number>()
+  /** Pages the browser put to sleep: they answer once they are loaded again. */
+  const asleep = new Set<number>()
   const loads: string[] = []
   const reads: string[] = []
   const clicks: string[] = []
@@ -138,7 +140,7 @@ function fakeBrowser(first = WEB) {
   const pageApi = (pageId: number) => ({
     Page: {
       getFrameTree: async () => {
-        if (busy.has(pageId)) throw new Error('no answer')
+        if (busy.has(pageId) || asleep.has(pageId)) throw new Error('no answer')
         return treeOf(`target-${pageId}`, urlOf(pageId))
       },
       getResourceTree: async () => ({
@@ -276,12 +278,18 @@ function fakeBrowser(first = WEB) {
       list: async () => [...pages.keys()].map(info),
       getInfo: info,
       refresh: async (pageId: number) => info(pageId),
-      getSession: async (pageId: number) => ({
-        targetId: `target-${pageId}`,
-        sessionId: `session-${pageId}`,
-        session: pageApi(pageId),
-        url: urlOf(pageId),
-      }),
+      getSession: async (
+        pageId: number,
+        options?: { allowUnresponsive?: boolean },
+      ) => {
+        if (!options?.allowUnresponsive) asleep.delete(pageId)
+        return {
+          targetId: `target-${pageId}`,
+          sessionId: `session-${pageId}`,
+          session: pageApi(pageId),
+          url: urlOf(pageId),
+        }
+      },
       newPage: async (url: string) => open(landsOn.get(url) ?? url),
       // Private in the real class, but there all the same.
       cdp: { rawSend: rawCommand },
@@ -346,6 +354,7 @@ function fakeBrowser(first = WEB) {
     },
     arrived: (pageId: number) => [...(arrived.get(pageId) ?? [])],
     busy,
+    asleep,
     files,
     landsOn,
     reported,
@@ -1016,6 +1025,20 @@ describe('page gate', () => {
       { session: site.session, pageGate: fakeGate().gate },
     )
     expect(result.isError).toBeUndefined()
+  })
+
+  it('wakes a sleeping page before it looks at its frames', async () => {
+    const browser = fakeBrowser(FILE_A)
+    browser.frames.set(FILE_A, [FILE_B])
+    browser.asleep.add(1)
+    const { gate, asked } = fakeGate([FILE_A, FILE_B])
+    const result = await executeTool(
+      readPage,
+      { page: 1 },
+      { session: browser.session, pageGate: gate },
+    )
+    expect(result.isError).toBeUndefined()
+    expect(asked).toEqual([FILE_A, FILE_B])
   })
 
   it('withholds what was read when a frame shows a file meanwhile', async () => {

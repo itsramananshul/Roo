@@ -130,4 +130,45 @@ describe('CdpBackend: tabs that go away', () => {
     socket.reply(freshSent?.id as number, { result: { type: 'number' } })
     expect((await within(fresh)).settled).toBe('resolved')
   })
+
+  it("still tells a sleeping tab's address and loads it again", async () => {
+    const crashed = {
+      method: 'Inspector.targetCrashed',
+      params: {},
+      sessionId: 'S1',
+    }
+    socket.emit(crashed)
+    const { Page, Runtime } = backend.session('S1')
+    const history = Page.getNavigationHistory()
+    socket.reply(socket.sent.at(-1)?.id as number, { entries: [] })
+    expect((await within(history)).settled).toBe('resolved')
+    // Asking for the address does not bring the page back.
+    const early = Runtime.evaluate({ expression: '1' })
+    expect((await within(early)).settled).toBe('rejected')
+
+    const load = Page.navigateToHistoryEntry({ entryId: 1 })
+    expect(socket.sent.at(-1)?.method).toBe('Page.navigateToHistoryEntry')
+    socket.reply(socket.sent.at(-1)?.id as number)
+    expect((await within(load)).settled).toBe('resolved')
+    const later = Runtime.evaluate({ expression: '1' })
+    expect(socket.sent.at(-1)?.method).toBe('Runtime.evaluate')
+    socket.reply(socket.sent.at(-1)?.id as number)
+    expect((await within(later)).settled).toBe('resolved')
+  })
+
+  it('does not take a tab for gone that is being loaded again already', async () => {
+    const { Page, Runtime } = backend.session('S1')
+    const load = Page.navigate({ url: 'https://a.example' })
+    const sent = socket.sent.at(-1)
+    socket.emit({
+      method: 'Inspector.targetCrashed',
+      params: {},
+      sessionId: 'S1',
+    })
+    socket.reply(sent?.id as number)
+    expect((await within(load)).settled).toBe('resolved')
+    const later = Runtime.evaluate({ expression: '1' })
+    socket.reply(socket.sent.at(-1)?.id as number)
+    expect((await within(later)).settled).toBe('resolved')
+  })
 })

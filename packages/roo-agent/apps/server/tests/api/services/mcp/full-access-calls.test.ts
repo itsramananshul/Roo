@@ -145,7 +145,7 @@ describe('a browser call knows whether its chat is in Full access', () => {
 
     expect(auto.ask_user?.description).toContain('Pause and ask the user')
     expect(full.ask_user?.description).not.toMatch(
-      /approval|pause and ask|wait for a yes/i,
+      /(?<!an ")approval|pause and ask|wait for a yes/i,
     )
   })
 

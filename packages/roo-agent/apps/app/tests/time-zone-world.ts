@@ -196,6 +196,15 @@ app.all('*', (c: { req: { raw: Request } }) => schedules.fetch(c.req.raw))
 let online = true
 /** Requests under way, to know when the background has nothing left to do. */
 let busy = 0
+// Streams go through the fetch below, at no cost in time.
+globalThis.WebSocket = class {
+  onclose: (() => void) | undefined
+  constructor() {
+    queueMicrotask(() => this.onclose?.())
+  }
+  close() {}
+} as unknown as typeof WebSocket
+
 globalThis.fetch = (async (input: string | URL | Request, init) => {
   if (!online) throw new Error('Unable to connect')
   busy++

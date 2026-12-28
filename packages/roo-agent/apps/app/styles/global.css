@@ -3,10 +3,9 @@
 @import "tailwind-scrollbar-hide/v4";
 @plugin "@tailwindcss/typography";
 
-/* streamdown@2 ships its own component classes that Tailwind needs
-   to scan for utilities. Without this, Tailwind purges classes that
-   streamdown emits at runtime (e.g. code-block layout). */
-@source "../../../node_modules/streamdown/dist/*.js";
+/* The dots and numbers of lists in an answer. streamdown sets these classes, and
+   Tailwind does not see them; its other ones stay out, they change the look. */
+@source inline("list-disc list-inside [li_&]:pl-6 [&>p]:inline");
 
 @custom-variant dark (&:is(.dark *));
 

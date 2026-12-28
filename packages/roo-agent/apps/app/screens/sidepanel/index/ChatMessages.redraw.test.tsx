@@ -80,7 +80,6 @@ mock.module('@/modules/playbooks/playbooks.hooks', () => ({
 }))
 mock.module('./BranchedFromLink', () => ({ BranchedFromLink: nothing }))
 mock.module('./ConnectAppCard', () => ({ ConnectAppCard: nothing }))
-mock.module('./JtbdPopup', () => ({ JtbdPopup: nothing }))
 mock.module('./MessagePreviews', () => ({
   LOCAL_FILE_MARKDOWN_COMPONENTS: {},
   MessagePreviews: nothing,
@@ -137,10 +136,6 @@ function Panel() {
       messages: session.messages,
       status: session.status,
       getActionForMessage: () => undefined,
-      showJtbdPopup: false,
-      showDontShowAgain: false,
-      onTakeSurvey: () => {},
-      onDismissJtbdPopup: () => {},
     }),
     createElement('p', null, input),
   )

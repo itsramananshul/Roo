@@ -118,9 +118,9 @@ describe('/secrets', () => {
     expect(added.status).toBe(201)
     const body = (await added.json()) as {
       entry: { id: string; site: string }
-      settings: { entries: Array<{ site: string }>; damagedFiles?: string[] }
+      settings: { entries: Array<{ site: string }>; lockedFiles?: string[] }
     }
-    const kept = body.settings.damagedFiles?.find((file) =>
+    const kept = body.settings.lockedFiles?.find((file) =>
       file.startsWith(`${path}.corrupt-`),
     )
     expect(kept).toBeDefined()
@@ -131,10 +131,10 @@ describe('/secrets', () => {
     expect(existsSync(path)).toBe(true)
     const listed = (await (await routes.request('/totp')).json()) as {
       entries: Array<{ site: string }>
-      damagedFiles?: string[]
+      lockedFiles?: string[]
     }
     expect(listed.entries.map((entry) => entry.site)).toEqual(['github.com'])
-    expect(listed.damagedFiles).toContain(kept)
+    expect(listed.lockedFiles).toContain(kept)
   })
 
   it('reports a missing key, keeps old encrypted files aside and saves new entries again', async () => {
@@ -163,12 +163,20 @@ describe('/secrets', () => {
       enabled: boolean
       entries: Array<{ site: string }>
       damagedFiles?: string[]
+      lockedFiles?: string[]
+      keyProblem?: { reason: string; message: string }
     }
     const settings = async () =>
       (await (await routes.request('/totp')).json()) as Settings
     const listed = await settings()
     expect(listed.entries).toEqual([])
-    expect(listed.damagedFiles).toEqual([totpPath, statesDir])
+    // The files are healthy: only the key is named, with its place.
+    expect(listed.damagedFiles).toBeUndefined()
+    expect(listed.lockedFiles).toBeUndefined()
+    expect(listed.keyProblem?.reason).toBe('missing')
+    expect(listed.keyProblem?.message).toContain(keyPath)
+    expect(listed.keyProblem?.message).toContain('missing')
+    expect(listed.keyProblem?.message).toContain('still there')
     const states = await routes.request('/storage-states')
     expect(await states.json()).toEqual({ states: [] })
     // Looking moves nothing and makes no key.
@@ -186,7 +194,9 @@ describe('/secrets', () => {
     expect(after.enabled).toBe(true)
     expect(after.entries.map((entry) => entry.site)).toEqual(['new.example'])
     const kept = (part: string) =>
-      after.damagedFiles?.find((file) => file.includes(part)) ?? ''
+      after.lockedFiles?.find((file) => file.includes(part)) ?? ''
+    expect(after.damagedFiles).toBeUndefined()
+    expect(after.keyProblem).toBeUndefined()
     expect(readFileSync(kept('totp.json.corrupt-'), 'utf8')).toBe(savedTotp)
     expect(readdirSync(kept('storage-states.corrupt-'))).toEqual(savedStates)
   })

@@ -28,6 +28,8 @@ export interface ConversationPanelBrokerDeps {
    */
   identify?(): Promise<ThisWorker>
   fetch(input: string, init: RequestInit): Promise<Response>
+  /** For the panel stream, which stays open (see streamFetch.ts). */
+  fetchStream(input: string, init: RequestInit): Promise<Response>
   getTab(
     tabId: number,
   ): Promise<{ id?: number; windowId: number; url?: string }>
@@ -173,12 +175,14 @@ export class ConversationPanelBroker {
     this.closedTabs.add(tabId)
     this.leftHomeChats.delete(tabId)
     this.failedOpens.delete(String(tabId))
+    let closed: string[] = []
     const cleaned = this.enqueue(async () => {
       // A tab-close event can wake a cold worker before the SSE connection.
       // Load retained open receipts before constructing the remaining table.
       await this.ensureLoaded()
       await this.currentSelections()
       const key = String(tabId)
+      closed = this.shownChatsOf(key)
       const view = this.views[key]
       const openEntry = this.localState.open[key]
       const homeConversation = this.localState.homeChats[key]
@@ -239,13 +243,72 @@ export class ConversationPanelBroker {
       }
     })
     await cleaned
+    // Read after the panel has moved on to the tab that is now in front.
+    const shown = await this.enqueue(() => this.chatsInOtherTabs(tabId))
     const serverUrl = await this.deps.resolveServerUrl()
     const response = await this.deps.fetch(
       `${serverUrl}/chat/panels/${tabId}`,
-      { method: 'DELETE' },
+      {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ closed, shown }),
+      },
     )
     if (!response.ok)
       throw new Error(`Panel cleanup failed (${response.status})`)
+  }
+
+  /** The chats a tab's panel or page showed last. */
+  private shownChatsOf(key: string): string[] {
+    const chats = [
+      this.localState.homeChats[key],
+      this.selections[key],
+      this.views[key]?.conversationId,
+      this.localState.open[key]?.conversationId,
+      this.localState.pendingOpen[key],
+    ]
+    return [...new Set(chats.filter((id) => id !== undefined))]
+  }
+
+  /**
+   * Every chat the user can still get to in another open tab. The server ends
+   * an incognito chat that is in none, so any doubt counts as shown.
+   */
+  private async chatsInOtherTabs(closedTabId: number): Promise<string[]> {
+    await this.currentSelections()
+    const { homeChats, open, pendingOpen, worked } = this.localState
+    const keys = new Set(
+      [
+        homeChats,
+        open,
+        pendingOpen,
+        worked,
+        this.selections,
+        this.views,
+        this.glow,
+      ].flatMap((table) => Object.keys(table)),
+    )
+    keys.delete(String(closedTabId))
+    const chats = new Set<string>()
+    try {
+      const tabs = await this.deps.listTabs?.()
+      if (tabs) {
+        const openTabs = new Set(tabs.map((tab) => String(tab.id)))
+        for (const key of keys) if (!openTabs.has(key)) keys.delete(key)
+        for (const tab of tabs) {
+          const named = conversationIdFromHomeUrl(tab.url)
+          if (named && tab.id !== closedTabId) chats.add(named)
+        }
+      }
+    } catch {
+      // Without the list each known tab may still be open.
+    }
+    for (const key of keys) {
+      for (const id of this.shownChatsOf(key)) chats.add(id)
+      for (const id of [worked[key], this.glow[key]?.conversationId])
+        if (id) chats.add(id)
+    }
+    return [...chats]
   }
 
   /** A tab replaced by the browser keeps its panel routing and glow under the new id. */
@@ -1111,7 +1174,7 @@ export class ConversationPanelBroker {
     )
     try {
       const query = await this.identityQuery()
-      const response = await this.deps.fetch(
+      const response = await this.deps.fetchStream(
         `${serverUrl}/chat/panels${query}`,
         {
           headers: { Accept: 'text/event-stream' },

@@ -7,7 +7,7 @@
  *
  * An agent is only sent its own messages (see conversation-owners.ts), so
  * without this the one that continues the chat would not know what it is about.
- * It gets the words alone, as plain text: the tool calls of another agent carry
+ * It gets the words and the user's answers alone, as plain text: the tool calls of another agent carry
  * names and ids that a model provider rejects. Only the prompt carries it; the
  * saved messages stay as they are.
  */
@@ -19,6 +19,7 @@ import {
   unansweredReason,
   withUndeliveredPromptText,
 } from '../../agent/steering'
+import { decisionsInChat } from '../../agent/user-decisions'
 import { isServerNote, unsavedRequestOf } from './retried-message'
 
 /** The newest part of a long chat is what a follow-up is about. */
@@ -52,8 +53,12 @@ function chatText(messages: UIMessage[]): string {
   return withUndeliveredPromptText(unmarked)
     .flatMap((message) => {
       const words = wordsOf(message)
-      if (!words) return []
-      return [`${message.role === 'user' ? 'User' : 'Assistant'}: ${words}`]
+      return [
+        ...decisionsInChat([message]).map(({ line }) => `[${line}]`),
+        ...(words
+          ? [`${message.role === 'user' ? 'User' : 'Assistant'}: ${words}`]
+          : []),
+      ]
     })
     .join('\n\n')
 }

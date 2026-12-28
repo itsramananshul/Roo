@@ -1,3 +1,4 @@
+import { types } from 'node:util'
 import type { PageInfo } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
@@ -52,6 +53,16 @@ export async function visibleWindows(
   )
 }
 
+/** Whether a private window is open that `ctx` must not know of. */
+export async function hasHiddenWindow(ctx: Viewer): Promise<boolean> {
+  try {
+    const windows = await ctx.session.windows.list()
+    return (await visibleWindows(ctx, windows)).length < windows.length
+  } catch {
+    return true
+  }
+}
+
 /**
  * The page in front, for a caller without one of its own. With a private
  * window in front that is hidden from it, the tab in front of its own window
@@ -98,11 +109,16 @@ export async function hiddenPageNamed(
   })
 }
 
-/** BrowserSession methods whose first argument is the page they work in. */
-const PAGE_METHODS: ReadonlySet<PropertyKey> = new Set([
+/** BrowserSession methods that hand out an object working in one page. */
+const PAGE_OBJECT_METHODS: ReadonlySet<PropertyKey> = new Set([
   'observe',
   'input',
   'nav',
+])
+
+/** BrowserSession methods whose first argument is the page they work in. */
+const PAGE_METHODS: ReadonlySet<PropertyKey> = new Set([
+  ...PAGE_OBJECT_METHODS,
   'screenshot',
   'cdpJsonForPage',
 ])
@@ -117,6 +133,27 @@ const PAGE_ID_METHODS: ReadonlySet<PropertyKey> = new Set([
 
 /** Raw commands that name or reach tabs and windows of the whole browser. */
 const BROWSER_WIDE = /^(?:Target\.|Browser\.(?!createTab$|getVersion$))/
+
+/** The domains of BROWSER_WIDE, which a page's own session has as well. */
+const BROWSER_WIDE_DOMAINS: ReadonlySet<PropertyKey> = new Set([
+  'Browser',
+  'Target',
+])
+
+type Method = (...args: unknown[]) => unknown
+
+const isObject = (value: unknown): value is object =>
+  typeof value === 'object' && value !== null
+
+/** Whether `value` is a connection to a page, with the protocol's domains. */
+function isPageApi(value: unknown): value is object {
+  return (
+    isObject(value) &&
+    [...BROWSER_WIDE_DOMAINS].some((domain) =>
+      isObject(Reflect.get(value, domain)),
+    )
+  )
+}
 
 /** What a script may still use while a private tab is hidden from it. */
 const SCRIPT_MEMBERS: ReadonlySet<PropertyKey> = new Set([
@@ -212,6 +249,116 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
     }
   }
 
+  /**
+   * Event listeners of a page's session hear every page of the browser. While
+   * a private tab is hidden, they hear page `pageId` and its frames only.
+   */
+  const isHeard = (pageId: number, sessionId: string) => {
+    const page = session.pages.getInfoBySession?.(sessionId)
+    if (page && !shown(page)) return false
+    return (
+      !hasHidden ||
+      page?.pageId === pageId ||
+      session
+        .pageSessions(pageId)
+        .some((attached) => attached.sessionId === sessionId)
+    )
+  }
+
+  /** One domain of a page's session: no browser-wide command, no other page. */
+  const pageDomain = (domain: string, commands: object, pageId: number) =>
+    new Proxy(commands, {
+      get(_, method) {
+        const value = Reflect.get(commands, method, commands)
+        if (typeof value !== 'function') return value
+        if (method === 'on') {
+          return (event: string, handler: (params: unknown) => void) => {
+            const { protocol } = session
+            if (BROWSER_WIDE_DOMAINS.has(domain) || !protocol?.onSessionEvent) {
+              // Such an event does not say which page it is about.
+              // Looked at each time: a private window may have opened since.
+              const unlessHidden = (params: unknown) => {
+                if (hasHidden) return
+                look()
+                  .then(() => hasHidden || handler(params))
+                  // The script's own mistake must not reach the server.
+                  .catch(() => undefined)
+              }
+              return Reflect.apply(value, commands, [event, unlessHidden])
+            }
+            return protocol.onSessionEvent(
+              `${domain}.${event}`,
+              (params, sessionId) => {
+                if (isHeard(pageId, sessionId)) handler(params)
+              },
+            )
+          }
+        }
+        if (!BROWSER_WIDE_DOMAINS.has(domain)) return value.bind(commands)
+        return async (...args: unknown[]) => {
+          await refuseRaw(`${domain}.${String(method)}`, undefined)
+          return Reflect.apply(value, commands, args)
+        }
+      },
+    })
+
+  /** What a page's objects hand out, with any connection to the page limited. */
+  const handedOut = (value: unknown, pageId: number): unknown => {
+    if (value instanceof Promise) {
+      return value.then((settled) => handedOut(settled, pageId))
+    }
+    if (isPageApi(value)) {
+      return new Proxy(value, {
+        get(_, domain) {
+          const commands = Reflect.get(value, domain, value)
+          return typeof domain === 'string' && isObject(commands)
+            ? pageDomain(domain, commands, pageId)
+            : commands
+        },
+      })
+    }
+    if (isObject(value) && !types.isProxy(value) && 'session' in value) {
+      const page = value.session
+      if (isPageApi(page)) return { ...value, session: handedOut(page, pageId) }
+    }
+    return value
+  }
+
+  /** The observer, input or navigation of a page, without its own insides. */
+  const pageObject = (target: unknown, pageId: number): unknown => {
+    if (!isObject(target)) return target
+    return new Proxy(target, {
+      get(_, property) {
+        const value = Reflect.get(target, property, target)
+        if (typeof value === 'function') {
+          return (...args: unknown[]) =>
+            handedOut(
+              Reflect.apply(
+                value,
+                target,
+                args.map((arg) =>
+                  typeof arg === 'function'
+                    ? (...given: unknown[]) =>
+                        (arg as Method)(
+                          ...given.map((item) => handedOut(item, pageId)),
+                        )
+                    : arg,
+                ),
+              ),
+              pageId,
+            )
+        }
+        if (property === 'pages' && isObject(value)) return pages
+        if (isObject(value) && Object.hasOwn(target, property) && hasHidden) {
+          throw new Error(
+            `${String(property)} is not available while a private window of the user is open. Use the methods of browser.observe, browser.input and browser.nav.`,
+          )
+        }
+        return value
+      },
+    })
+  }
+
   const pages = limited(
     session.pages,
     SCRIPT_PAGE_MEMBERS,
@@ -245,7 +392,7 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
       if (PAGE_ID_METHODS.has(property)) {
         return (...args: unknown[]) => {
           refuseHidden(args[0])
-          return call(args)
+          return handedOut(call(args), args[0] as number)
         }
       }
       return value.bind(session.pages)
@@ -265,9 +412,19 @@ export async function withoutHiddenPages(ctx: Viewer): Promise<BrowserSession> {
         }
       }
       if (!PAGE_METHODS.has(property)) return value.bind(session)
+      if (property === 'cdpJsonForPage') {
+        return async (...args: unknown[]) => {
+          refuseHidden(args[0])
+          await refuseRaw(args[1], undefined)
+          return Reflect.apply(value, session, args)
+        }
+      }
       return (...args: unknown[]) => {
         refuseHidden(args[0])
-        return Reflect.apply(value, session, args)
+        const result = Reflect.apply(value, session, args)
+        return PAGE_OBJECT_METHODS.has(property)
+          ? pageObject(result, args[0] as number)
+          : result
       }
     },
   )

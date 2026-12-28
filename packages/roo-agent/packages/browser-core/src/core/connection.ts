@@ -34,6 +34,11 @@ export interface CdpConnection extends ProtocolApi {
   isConnected(): boolean
   connectionEpoch(): number
   /**
+   * Names this start of the browser: it is new each time the browser starts,
+   * and the same for every connection until then. Undefined when unknown.
+   */
+  browserId?(): string | undefined
+  /**
    * Event fan-out tagged with the emitting session id. `session(id).X.on()`
    * handlers are connection-global, so per-page state (dialogs, file choosers)
    * needs this to tell pages apart. Optional so lightweight fakes still fit.

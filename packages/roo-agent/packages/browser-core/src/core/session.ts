@@ -42,6 +42,10 @@ export class BrowserSession {
         this.pageUi.forgetPage(pageId)
         hooks.onPageDetached?.(pageId)
       },
+      onPageOpened: (pageId, url) => {
+        this.pageUi.noteHeading(pageId, url)
+        hooks.onPageOpened?.(pageId, url)
+      },
       // Bind before domains are enabled: enabling can be what surfaces a
       // dialog, and its event must already map to this page.
       onSessionCreated: (session, pageId, sessionId) => {

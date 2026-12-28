@@ -395,9 +395,9 @@ describe('the steps a playbook keeps', () => {
       await firstRun('', 'A')(turn)
       runs.enqueueSteer(conversationId, 'and delete that mail')
       const drain = service as unknown as {
-        drainSteers(id: string): string[]
+        drainSteers(run: { conversationId: string }): string[]
       }
-      expect(drain.drainSteers(conversationId)).toHaveLength(1)
+      expect(drain.drainSteers({ conversationId })).toHaveLength(1)
       return steps('B', 'Delete')(turn)
     })
     expect(await saved()).toEqual([])

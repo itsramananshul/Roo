@@ -215,11 +215,34 @@ describe('keychainKeyProvider', () => {
     const vault = new SecretVault(
       warnWhenUnavailable(keychainKeyProvider(fake.run, dir)),
     )
-    expect(await vault.keyProblem()).toBeUndefined()
+    // Known from the start, not only once a value was needed.
+    expect((await vault.keyProblem())?.reason).toBe('missing')
     await expect(vault.open(sealed, 'p')).rejects.toThrow(/missing/)
-    expect(await vault.keyProblem()).toBe('missing')
+    expect((await vault.keyProblem())?.reason).toBe('missing')
     expect(fake.calls.some((c) => c.args[0] === '-i')).toBe(false)
     expect(readFileSync(join(dir, 'totp.json'), 'utf8')).toBe(records)
+  })
+
+  it('looks for the key without asking for its value, which could bring up a prompt', async () => {
+    const fake = fakeSecurity([0, 51, 44, 0])
+    const vault = new SecretVault(
+      warnWhenUnavailable(keychainKeyProvider(fake.run)),
+    )
+    expect(await vault.keyProblem()).toBeUndefined()
+    // A Keychain that does not answer is no proof that the key is gone.
+    expect(await vault.keyProblem()).toBeUndefined()
+    expect(await vault.keyProblem()).toEqual({
+      reason: 'missing',
+      message: expect.stringContaining('"Roo Secret Vault"'),
+    })
+    // Put back: no restart and no use of the key needed.
+    expect(await vault.keyProblem()).toBeUndefined()
+    expect(fake.calls).toHaveLength(4)
+    for (const { args } of fake.calls) {
+      expect(args[0]).toBe('find-generic-password')
+      expect(args).not.toContain('-w')
+      expect(args).not.toContain('-g')
+    }
   })
 
   it('reports a failed store instead of inventing a key', async () => {

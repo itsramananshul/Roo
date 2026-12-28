@@ -333,6 +333,37 @@ describe('testProviderConnection', () => {
     expect(result.success).toBe(true)
   })
 
+  it('is still waiting when a provider only announced a text', async () => {
+    const result = await testProviderConnection(
+      { ...BASE_CONFIG },
+      undefined,
+      streamTextFrom((args) => {
+        args.onChunk?.({ chunk: { type: 'text-start' } })
+        return { textStream: streamAfter(Bun.sleep(60_000), []) }
+      }),
+      20,
+    )
+    expect(result.waiting).toBe(true)
+  })
+
+  it('keeps only the latest unanswered test of a model open', async () => {
+    const signals: Array<AbortSignal | undefined> = []
+    const silent = streamTextFrom((args) => {
+      signals.push((args as { abortSignal?: AbortSignal }).abortSignal)
+      return { textStream: streamAfter(Bun.sleep(60_000), []) }
+    })
+    const test = (model: string) =>
+      testProviderConnection({ ...BASE_CONFIG, model }, undefined, silent, 20)
+    await test('slow-a')
+    await test('slow-b')
+    await test('slow-a')
+    expect(signals.map((signal) => signal?.aborted)).toEqual([
+      true,
+      false,
+      false,
+    ])
+  })
+
   it('truncates the response preview at 100 chars', async () => {
     const result = await testProviderConnection(
       { ...BASE_CONFIG },

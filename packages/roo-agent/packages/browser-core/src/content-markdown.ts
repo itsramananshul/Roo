@@ -58,9 +58,14 @@ function preText(el) {
   function newline() {
     if (out && out.charAt(out.length - 1) !== '\\n') out += '\\n';
   }
+  // A grid or flex box shows its children as lines and drops blank text between.
+  function dropsBlanks(node) {
+    return node.nodeType === 1 && /(grid|flex)$/.test(getComputedStyle(node).display);
+  }
   function add(node, root) {
     if (node.nodeType === 3) {
-      out += node.textContent || '';
+      var text = node.textContent || '';
+      if (text.trim() || !dropsBlanks(node.parentNode)) out += text;
       return;
     }
     if (node.nodeType !== 1) return;

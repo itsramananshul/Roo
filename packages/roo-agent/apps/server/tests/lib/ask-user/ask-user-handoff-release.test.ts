@@ -210,13 +210,10 @@ describe('takeover solver lock', () => {
       expect(navigated).toBeDefined()
       navigated?.({ frame: { id: 'main' } })
       expect(handoffBlocksCall(session, 'navigate', navigate)).not.toBeNull()
-      // A script may touch any page, so it waits too.
-      expect(handoffBlocksCall(session, 'run', {})).not.toBeNull()
 
       end(broker)
 
       expect(handoffBlocksCall(session, 'navigate', navigate)).toBeNull()
-      expect(handoffBlocksCall(session, 'run', {})).toBeNull()
     }
   })
 

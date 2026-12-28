@@ -51,8 +51,6 @@ export interface ServerToolScope {
    * every turn). Undefined for unleased clients and the native agent's lease.
    */
   getAccessMode?: () => ChatAccessMode | undefined
-  /** The user's latest message text, for tools that need their consent. */
-  getUserRequest?: () => string | undefined
   /**
    * Whether the calling chat may read memory notes and site rules: false when
    * its memory switch is off or the chat is incognito. Unset means allowed.

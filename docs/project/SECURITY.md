@@ -25,6 +25,10 @@ summary is in [docs/privacy-and-security.mdx](../privacy-and-security.mdx).
   server: a read that carries it fails on a redirect instead of following it.
   Files and the pairing QR can still be embedded or opened by someone who knows
   the path or the code.
+- **Stream sockets.** Any page may try to open a WebSocket to this computer, so
+  `/stream-socket` opens only for the exact origin of Roo's extension, from this
+  computer. It takes four streaming requests and nothing else, and each of them
+  passes the same checks as over HTTP.
 - **What the origin check and app key do not stop.** Both rely on headers Chrome
   fills in. An extension the user gave access to `127.0.0.1` and the
   `declarativeNetRequestWithHostAccess` permission can rewrite those headers,

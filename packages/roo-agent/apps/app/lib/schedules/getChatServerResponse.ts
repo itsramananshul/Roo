@@ -1,6 +1,7 @@
 import { chatErrorMessage } from '@roo/shared/schemas/chat-error'
 import { createParser, type EventSourceMessage } from 'eventsource-parser'
 import { getAgentServerUrl } from '@/lib/browser/helpers'
+import { streamFetch } from '@/lib/browser/streamFetch'
 import { declinedAppsStorage } from '@/lib/declined-apps/storage'
 import { mcpServerStorage } from '@/lib/mcp/mcpServerStorage'
 import {
@@ -127,7 +128,9 @@ async function joinChat(
   signal: AbortSignal | undefined,
 ): Promise<Response> {
   const agentServerUrl = await getAgentServerUrl()
-  return fetch(`${agentServerUrl}/chat/${conversationId}/stream`, { signal })
+  return streamFetch(`${agentServerUrl}/chat/${conversationId}/stream`, {
+    signal,
+  })
 }
 
 async function requestChat(
@@ -176,7 +179,7 @@ async function requestChat(
     // biome-ignore lint/style/noNonNullAssertion: filter guarantees url exists
     .map((s) => ({ name: s.displayName, url: s.config!.url }))
 
-  const response = await fetch(`${agentServerUrl}/chat`, {
+  const response = await streamFetch(`${agentServerUrl}/chat`, {
     method: 'POST',
     signal: request.signal,
     headers: {

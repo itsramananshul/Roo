@@ -150,6 +150,12 @@ describe('page markdown keeps separate things apart', () => {
     expect(
       read('<pre><code><div>line one</div><div>line two</div></code></pre>'),
     ).toBe('```\nline one\nline two\n```')
+    // A page that shows its lines in a grid does not show the text between them.
+    const line = (text: string) => `<span style="display:block">${text}</span>`
+    const lines = `${line('one')}\n${line('')}\n${line('two')}`
+    expect(read(`<pre><code style="display:grid">${lines}</code></pre>`)).toBe(
+      '```\none\ntwo\n```',
+    )
   })
 
   it('keeps headings whose text is in a button', () => {

@@ -1,4 +1,5 @@
 import type { ChallengeDetection, ChallengeProvider } from './challenge'
+import { siteOf } from './site'
 
 /**
  * Solver state for human-verification hand-offs.
@@ -25,6 +26,8 @@ export interface ChallengeHandoff {
   provider: HandoffProvider
   state: SolverState
   since: number
+  /** Whose question the user is answering, when known. */
+  callerId?: string
   /** The user answered; the page is theirs to use while the answer is collected. */
   answered?: boolean
 }
@@ -99,6 +102,7 @@ export function beginChallengeHandoff(
   pageId: number,
   detection: { provider: HandoffProvider },
   now = Date.now(),
+  callerId?: string,
 ): ChallengeHandoff {
   const registry = registryFor(session)
   stopWatchingNavigation(registry.get(pageId))
@@ -107,6 +111,7 @@ export function beginChallengeHandoff(
     provider: detection.provider,
     state: 'solving',
     since: now,
+    ...(callerId !== undefined && { callerId }),
   }
   registry.set(pageId, handoff)
   watchNavigation(session, pageId, handoff)
@@ -174,6 +179,12 @@ interface AskedPage {
   hosts: Set<string>
   /** The user could not get past it, so another tab of the site is no help. */
   failed: boolean
+  /** What the page wanted from the user, as `PageStep.key`. */
+  step?: string
+  /** That is what it still wanted when the user was done with it. */
+  isLeft: boolean
+  /** The user could not sign in, which goes for every step of that sign-in. */
+  isSignInDeclined: boolean
 }
 
 /**
@@ -210,11 +221,19 @@ export function noteUserAsked(
   pageId: number,
   urls: ReadonlyArray<string | undefined>,
   failed: boolean,
+  step?: { key: string; isSignIn: boolean },
 ): void {
   const asked = askedBy(session)
   const mine = asked.get(callerId ?? '') ?? []
   asked.set(callerId ?? '', mine)
-  mine.push({ pageId, hosts: new Set(urls.map(hostOf)), failed })
+  mine.push({
+    pageId,
+    hosts: new Set(urls.map(hostOf)),
+    failed,
+    isLeft: failed,
+    isSignInDeclined: failed && step?.isSignIn === true,
+    ...(step !== undefined && { step: step.key }),
+  })
 }
 
 /** Where the page stands after Done, and whether the check is still there. */
@@ -224,6 +243,7 @@ export function noteAskedOutcome(
   pageId: number,
   url: string | undefined,
   failed: boolean,
+  step?: string,
 ): void {
   const entry = askedBy(session)
     .get(callerId ?? '')
@@ -231,6 +251,33 @@ export function noteAskedOutcome(
   if (!entry) return
   entry.hosts.add(hostOf(url))
   entry.failed = failed
+  entry.isLeft = step !== undefined && step === entry.step
+}
+
+/**
+ * Whether the user was already at this very step in this run and it is still
+ * there. The next step of a sign-in, or a new check, is another matter, unless
+ * the user could not sign in at all.
+ */
+export function wasStepLeft(
+  session: object,
+  callerId: string | undefined,
+  url: string | undefined,
+  pageId: number,
+  step: { key: string; isSignIn: boolean },
+): boolean {
+  const host = hostOf(url)
+  const site = siteOf(`https://${host}`)
+  return (askedBy(session).get(callerId ?? '') ?? []).some(
+    (page) =>
+      (page.isLeft &&
+        page.step === step.key &&
+        (host === '' ? page.pageId === pageId : page.hosts.has(host))) ||
+      (page.isSignInDeclined &&
+        step.isSignIn &&
+        site !== undefined &&
+        [...page.hosts].some((host) => siteOf(`https://${host}`) === site)),
+  )
 }
 
 /**
@@ -269,13 +316,31 @@ interface HandoffLookupSession {
   cdp?: (method: string, params?: Record<string, unknown>) => Promise<unknown>
 }
 
-function refusalFor(session: object, pageId: number): string | null {
+function isForAnother(
+  handoff: ChallengeHandoff,
+  callerId: string | undefined,
+): boolean {
+  return handoff.callerId !== undefined && handoff.callerId !== callerId
+}
+
+/**
+ * Why `callerId` must keep away from the page while the user is at work on it,
+ * else null. Only the chat that asked can wait for the answer.
+ */
+export function pageHandoffRefusal(
+  session: object,
+  pageId: number,
+  callerId?: string,
+): string | null {
   const handoff = challengeHandoffOf(session, pageId)
   if (handoff?.state !== 'solving' || handoff.answered) return null
   const doing =
     handoff.provider === 'takeover'
       ? `working on page ${pageId}`
       : `solving a ${handoff.provider} check on page ${pageId}`
+  if (isForAnother(handoff, callerId)) {
+    return `the user is ${doing} right now for another chat (solver state: solving). Leave that page alone and do not wait for it: go on in your own pages.`
+  }
   return `the user is ${doing} right now (solver state: solving). Acting on, navigating, reloading or closing this tab would throw their progress away. Wait for their answer (ask_user_wait) and continue on this page afterwards.`
 }
 
@@ -314,7 +379,8 @@ function numericPages(value: unknown): number[] {
     : []
 }
 
-function solvingPageIds(session: object): number[] {
+/** Pages the user is at work on for an agent right now, such as signing in. */
+export function solvingPageIds(session: object): number[] {
   return [...registryFor(session).entries()]
     .filter(([, handoff]) => handoff.state === 'solving' && !handoff.answered)
     .map(([pageId]) => pageId)
@@ -360,9 +426,6 @@ function targetPageIds(
     case 'file_chooser':
     case 'webmcp':
       return READ_ONLY_ACTIONS[toolName]?.has(String(args.action)) ? [] : page
-    case 'run':
-      // A script may act on any page; it waits while someone is solving one.
-      return solvingPageIds(session)
     case 'tabs':
       return args.action === 'close' ? [...new Set([...page, ...ids])] : []
     case 'web_read':
@@ -393,9 +456,10 @@ export function handoffBlocksCall(
   session: object,
   toolName: string,
   args: Record<string, unknown>,
+  callerId?: string,
 ): string | null {
   for (const pageId of targetPageIds(session, toolName, args)) {
-    const refusal = refusalFor(session, pageId)
+    const refusal = pageHandoffRefusal(session, pageId, callerId)
     if (refusal) return refusal
   }
   return null
@@ -409,8 +473,9 @@ export async function handoffBlocksCallAsync(
   session: object,
   toolName: string,
   args: Record<string, unknown>,
+  callerId?: string,
 ): Promise<string | null> {
-  const direct = handoffBlocksCall(session, toolName, args)
+  const direct = handoffBlocksCall(session, toolName, args, callerId)
   if (direct) return direct
   const known = registries.get(
     ((session as { protocol?: unknown }).protocol as object | undefined) ??
@@ -434,7 +499,7 @@ export async function handoffBlocksCallAsync(
       const group = result?.groups?.find((g) => g.groupId === args.groupId)
       if (!group) return null
       for (const pageId of (await pages.resolveTabIds(group.tabIds)).values()) {
-        const refusal = refusalFor(session, pageId)
+        const refusal = pageHandoffRefusal(session, pageId, callerId)
         if (refusal) return refusal
       }
     }
@@ -446,14 +511,12 @@ export async function handoffBlocksCallAsync(
     ) {
       for (const page of await pages.list()) {
         if (page.windowId !== args.windowId) continue
-        const refusal = refusalFor(session, page.pageId)
+        const refusal = pageHandoffRefusal(session, page.pageId, callerId)
         if (refusal) return refusal
       }
     }
   } catch {
-    const solving = [...registryFor(session).entries()]
-      .filter(([, handoff]) => handoff.state === 'solving' && !handoff.answered)
-      .map(([pageId]) => pageId)
+    const solving = solvingPageIds(session)
     if (solving.length > 0) {
       return `could not check whether this close would affect page ${solving.join(', ')}, where the user is solving a check right now (solver state: solving). Wait for their answer (ask_user_wait) and continue afterwards.`
     }
@@ -466,12 +529,16 @@ export async function handoffBlocksCallAsync(
 export function describeSolverState(
   handoff: ChallengeHandoff | undefined,
   now = Date.now(),
+  callerId?: string,
 ): string | null {
   if (!handoff) return null
   if (handoff.state === 'solving' && handoff.answered) return null
   const seconds = Math.max(0, Math.round((now - handoff.since) / 1000))
   switch (handoff.state) {
     case 'solving':
+      if (isForAnother(handoff, callerId)) {
+        return `Solver state: solving (handed to the user ${seconds}s ago for another chat). Leave this page alone and go on in your own pages.`
+      }
       return `Solver state: solving (handed to the user ${seconds}s ago). Do not navigate, reload or close this tab; wait with ask_user_wait.`
     case 'unsolved':
       return 'Solver state: unsolved. The user finished but the check is still showing. Do not ask for the same thing again; try another way or report it.'

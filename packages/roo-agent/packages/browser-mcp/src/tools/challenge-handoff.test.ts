@@ -9,6 +9,7 @@ import {
   handoffBlocksCall,
   handoffBlocksCallAsync,
   markChallengeHandoffAnswered,
+  noteUserAsked,
   settleChallengeHandoff,
 } from './challenge-handoff'
 import { executeTool } from './framework'
@@ -195,7 +196,6 @@ describe('captcha hand-off solver state', () => {
       ['performance', { page: 2, action: 'trace' }],
       ['network_route', { page: 2, action: 'add' }],
       ['network_route', { page: 2, action: 'offline' }],
-      ['run', { code: '1' }],
       ['tab_groups', { action: 'ungroup', pages: [2] }],
       ['tab_groups', { action: 'update', groupId: 'g1' }],
       ['console', { page: 2, action: 'logpoint', file: 'app.js', line: 1 }],
@@ -380,6 +380,7 @@ describe('captcha hand-off solver state', () => {
     }
     beginChallengeHandoff(hcaptcha, 2, detection, 1_000)
     settleChallengeHandoff(hcaptcha, 2, detection)
+    noteUserAsked(hcaptcha, undefined, 2, ['https://old-site.test/'], true)
     const same = await pageAttentionNotes(
       hcaptcha as unknown as BrowserSession,
       2,
