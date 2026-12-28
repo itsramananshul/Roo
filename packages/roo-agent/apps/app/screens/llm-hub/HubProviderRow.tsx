@@ -20,7 +20,7 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
   const iconUrl = useMemo(() => getFaviconUrl(provider.url), [provider.url])
 
   return (
-    <div className="group flex w-full items-center gap-4 rounded-xl border border-border bg-card p-4 transition-all hover:border-[var(--accent-orange)] hover:shadow-md">
+    <div className="group flex w-full flex-wrap items-center gap-4 rounded-xl border border-border bg-card p-4 transition-all hover:border-[var(--accent-orange)] hover:shadow-md">
       <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted">
         {iconUrl ? (
           <img
@@ -33,7 +33,7 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
         )}
       </div>
 
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-[1_1_2.5rem]">
         <div className="mb-0.5 flex items-center gap-2">
           <span className="block truncate font-semibold">{provider.name}</span>
         </div>
@@ -42,7 +42,7 @@ export const HubProviderRow: FC<HubProviderRowProps> = ({
         </p>
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="ml-auto flex shrink-0 items-center gap-2">
         <Button variant="outline" size="sm" onClick={onEdit}>
           Edit
         </Button>
