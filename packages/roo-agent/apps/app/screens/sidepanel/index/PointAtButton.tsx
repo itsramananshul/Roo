@@ -21,7 +21,7 @@ async function currentWebTab(): Promise<chrome.tabs.Tab | undefined> {
  * The composer's "Point at it": puts the current tab into the element picker;
  * the element the user clicks (the page does not see the click) is added to
  * the message as a note naming it and a cropped screenshot. Clicking again,
- * or Esc on the page, cancels.
+ * or Esc on the page or in the panel, cancels.
  */
 export const PointAtButton: FC<{
   input: string
@@ -39,7 +39,9 @@ export const PointAtButton: FC<{
   useEffect(() => {
     if (!pointing) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return
+      if (event.key !== 'Escape' || event.isComposing) return
+      // This Escape has already closed a menu or a dialog.
+      if (event.defaultPrevented) return
       event.preventDefault()
       void cancel()
     }
