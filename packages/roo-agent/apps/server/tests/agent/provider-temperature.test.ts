@@ -121,7 +121,10 @@ describe('provider temperature', () => {
       message: "Unsupported parameter: 'temperature' is not supported.",
     })
     expect(failure).toBeUndefined()
-    expect(bodies.map((body) => body.temperature)).toEqual([0.7, undefined])
+    expect(bodies.map((body) => body.temperature)).toStrictEqual([
+      0.7,
+      undefined,
+    ])
 
     // The next step does not ask for the same refusal again.
     expect(await ask()).toBeUndefined()
@@ -147,7 +150,10 @@ describe('provider temperature', () => {
       times: 2,
     })
     expect(String(failure)).toContain('Context too long')
-    expect(bodies.map((body) => body.temperature)).toEqual([0.7, undefined])
+    expect(bodies.map((body) => body.temperature)).toStrictEqual([
+      0.7,
+      undefined,
+    ])
 
     expect(await ask()).toBeUndefined()
     expect(bodies[2]?.temperature).toBe(0.7)
