@@ -34,3 +34,19 @@ describe('the features page in the settings menu', () => {
     },
   )
 })
+
+describe('the personalize page in the settings menu', () => {
+  it('can be opened from Settings and found by searching', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <SettingsSidebar />
+      </MemoryRouter>,
+    )
+    expect(html).toMatch(/href="\/home\/personalize"(?:(?!<\/a>).)*Personalize/)
+    const found = filterSettingsSections(
+      settingsSections,
+      'personalize',
+    ).flatMap((section) => section.items.map((item) => item.to))
+    expect(found).toContain('/home/personalize')
+  })
+})
