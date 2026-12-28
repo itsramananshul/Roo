@@ -1,6 +1,7 @@
 import { PageUnresponsiveError } from '@roo/browser-core/core/pages'
 import { z } from 'zod/v4'
 import { defineTool, errorResult, textResult } from './framework'
+import { allowLeaving } from './leave-dialog'
 import { formatDialogNote, pageUiOf } from './page-ui-notes'
 import { pageHeldByOther } from './tab-guard'
 
@@ -91,6 +92,17 @@ export const dialog = defineTool({
       return errorResult('dialog: promptText only applies to action="accept".')
     }
     const pending = tracker?.pendingDialog(args.page)
+    if (
+      tracker &&
+      !pending &&
+      args.action === 'accept' &&
+      allowLeaving(ctx.session, ctx.caller, args.page)
+    ) {
+      return textResult(
+        `Noted. Send the call that closes or leaves page ${args.page} again: it goes through this time, and the unsaved text there is lost.`,
+        { page: args.page, action: 'accept', type: 'beforeunload' },
+      )
+    }
     if (tracker && !pending) {
       return errorResult(
         `dialog ${args.action}: no dialog is open on page ${args.page}. Use dialog action="list".`,

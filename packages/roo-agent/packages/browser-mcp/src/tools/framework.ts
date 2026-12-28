@@ -18,6 +18,7 @@ import {
   isStaleTargetFailure,
   recoverySnapshotText,
 } from './failure-recovery'
+import { answerLeaveDialogsOf } from './leave-dialog'
 import { noteOutputSource, UNCHECKED_SOURCE } from './output-file'
 import { GatedCall, type PageGate, PageGateRefusal } from './page-gate'
 import { formatDialogNote, pageUiOf, quotePageText } from './page-ui-notes'
@@ -784,11 +785,27 @@ export async function executeTool(
   }
   noteTabUse(session, caller, args)
   const claimPopups = await watchOwnPopups(session, caller, def.name, args)
+  const call = {
+    tool: def.name,
+    page: args.page,
+    drives: drivesPage(def, args),
+    startedAt: Date.now(),
+  }
   try {
-    return await runGated(def, args, {
+    const result = await runGated(def, args, {
       ...ctx,
       session: claimingSession(session, caller),
+    }).catch(async (error) => {
+      await answerLeaveDialogsOf(session, caller, call)
+      throw error
     })
+    const notes = await answerLeaveDialogsOf(session, caller, call)
+    return notes.length === 0
+      ? result
+      : {
+          ...result,
+          content: [...result.content, ...textResult(notes.join('\n')).content],
+        }
   } finally {
     // Again now: the call itself may have been a long one.
     noteTabUse(session, caller, args)
