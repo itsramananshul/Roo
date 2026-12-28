@@ -321,6 +321,9 @@ export class BrowserMcpModule {
       (lease
         ? undefined
         : (this.deps.defaultCallBudgetMs ?? UNKNOWN_CLIENT_CALL_BUDGET_MS))
+    // A chat without a stored mode has Full access; an outside client has none.
+    const fullAccess =
+      lease !== undefined && (lease.accessMode ?? 'full') === 'full'
     const tools = [
       ...(readOnly ? READ_ONLY_BROWSER_TOOLS : BROWSER_TOOLS),
       ...buildServerTools(
@@ -340,7 +343,7 @@ export class BrowserMcpModule {
         readOnly,
       ),
     ].map((tool) =>
-      lease?.accessMode === 'full' && tool.fullAccessDescription
+      fullAccess && tool.fullAccessDescription
         ? { ...tool, description: tool.fullAccessDescription }
         : tool,
     )
@@ -354,7 +357,7 @@ export class BrowserMcpModule {
       defaultWindowId: lease?.browserContext?.windowId,
       // Long browser tools (crawl, wait, downloads) hand back before it.
       callBudgetMs: toolCallBudgetMs,
-      instructions: mcpInstructionsFor(lease?.accessMode === 'full'),
+      instructions: mcpInstructionsFor(fullAccess),
       ...(input.listChanged !== undefined && {
         listChanged: input.listChanged,
       }),
