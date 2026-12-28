@@ -1129,6 +1129,67 @@ describe('ConversationPanelBroker panel following', () => {
     })
   })
 
+  for (const url of [
+    'chrome://newtab/',
+    'chrome://newtab/#/home/chat?conversationId=chat',
+    'chrome-extension://roo/app.html#/settings',
+  ]) {
+    describe(`a panel opened beside ${url}`, () => {
+      const start = async (isFrontActive = true) => {
+        const f = interactiveFixture()
+        f.tabs[0].active = false
+        f.tabs.push(
+          tab(11, { url, active: isFrontActive }),
+          tab(12, { url: 'http://site/d', active: !isFrontActive }),
+        )
+        f.openPanelState(11, true)
+        f.selections['11'] = 'chat'
+        await f.broker.notePanelOpened(11)
+        return f
+      }
+
+      it('comes back when a background tab closes', async () => {
+        const f = await start()
+        f.openPanelState(11, false)
+        f.tabs.pop()
+        await f.broker.removeTab(12, 1)
+        expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+        expect(f.selections['11']).toBe('chat')
+        expect(f.local.closed).toEqual({})
+      })
+
+      it('comes back when a background tab goes to sleep', async () => {
+        const f = await start()
+        f.openPanelState(11, false)
+        f.tabs[2] = { ...tab(20, { url: 'http://site/d' }), discarded: true }
+        await f.broker.replaceTab(20, 12)
+        expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+      })
+
+      it('comes back when the tab in front of it closes', async () => {
+        const f = await start(false)
+        f.openPanelState(12, true)
+        f.selections['12'] = 'other'
+        await f.broker.notePanelOpened(12)
+        f.openPanelState(11, false)
+        f.tabs.pop()
+        f.tabs[1].active = true
+        await f.broker.removeTab(12, 1, true)
+        expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+        expect(f.selections['11']).toBe('chat')
+      })
+
+      it('stays closed when the user closed it', async () => {
+        const f = await start()
+        f.openPanelState(11, false)
+        await f.broker.notePanelClosed(11, 1)
+        f.tabs.pop()
+        await f.broker.removeTab(12, 1)
+        expect(f.opened).toEqual([])
+      })
+    })
+  }
+
   describe('an empty panel that is gone without the user closing it', () => {
     const start = async () => {
       const f = interactiveFixture()
