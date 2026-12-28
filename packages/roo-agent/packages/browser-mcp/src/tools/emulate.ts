@@ -169,12 +169,13 @@ export function currentEmulation(
 }
 
 /**
- * Clears everything emulated on a page, for when its tab goes back to the
- * user. Returns whether anything was active and what could not be cleared.
+ * Clears what is emulated on a page (everything, or only `keys`), for when its
+ * tab goes back to the user or the run ends. Returns whether anything was active and what could not be cleared.
  */
 export async function clearPageEmulation(
   browser: BrowserSession,
   page: number,
+  keys: readonly OverrideKey[] = OVERRIDE_KEYS,
 ): Promise<{ cleared: boolean; failed: string[] }> {
   if (!pageStates(browser).has(page)) return { cleared: false, failed: [] }
   let live: Awaited<ReturnType<BrowserSession['pages']['getSession']>>
@@ -186,10 +187,10 @@ export async function clearPageEmulation(
   }
   const overrides = currentEmulation(browser, page, live.sessionId)
   if (!overrides) return { cleared: false, failed: [] }
-  const cleared = Object.keys(overrides).length > 0
+  const cleared = keys.some((key) => overrides[key] !== undefined)
   const failed: string[] = []
   // All of them: a `set` that stopped halfway may have left one unrecorded.
-  for (const key of OVERRIDE_KEYS) {
+  for (const key of keys) {
     try {
       await clearOverride(live.session, key, overrides, () =>
         browserUserAgent(browser, live.session),
@@ -198,7 +199,9 @@ export async function clearPageEmulation(
       failed.push(key)
     }
   }
-  if (failed.length === 0) pageStates(browser).delete(page)
+  if (failed.length === 0 && keys === OVERRIDE_KEYS) {
+    pageStates(browser).delete(page)
+  }
   return { cleared, failed }
 }
 
@@ -284,7 +287,7 @@ type EmulateArgs = z.infer<typeof emulateInput>
 export const emulate = defineTool({
   name: 'emulate',
   description:
-    "Emulate a device or environment for one tab: device preset (mobile viewport + touch + UA) or custom viewport, geolocation, timezone, locale (also Accept-Language), color scheme / reduced motion / forced colors / print media, network throttling or offline, CPU slowdown, user agent and extra request headers. action=set applies only the fields given (others stay), reset clears all or `only` the listed overrides, status reports what is active. Overrides persist across navigations in that tab until reset, reconnect or the tab goes back to the user (tabs release/handoff), and never change the user's settings. A page still asks for geolocation permission; grant it with site_permissions when the task needs it.",
+    "Emulate a device or environment for one tab: device preset (mobile viewport + touch + UA) or custom viewport, geolocation, timezone, locale (also Accept-Language), color scheme / reduced motion / forced colors / print media, network throttling or offline, CPU slowdown, user agent and extra request headers. action=set applies only the fields given (others stay), reset clears all or `only` the listed overrides, status reports what is active. Overrides persist across navigations in that tab until reset, reconnect or the tab goes back to the user (tabs release/handoff), network and CPU limits only until your run ends, and never change the user's settings. A page still asks for geolocation permission; grant it with site_permissions when the task needs it.",
   input: emulateInput,
   annotations: {
     title: 'Emulate device or environment',

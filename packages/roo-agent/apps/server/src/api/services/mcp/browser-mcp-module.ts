@@ -15,6 +15,7 @@ import type {
   ToolDefinition,
 } from '@roo/browser-mcp/tools/framework'
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
+import { endPageWork } from '@roo/browser-mcp/tools/run-end'
 import { clearSitePermissions } from '@roo/browser-mcp/tools/site-permissions'
 import { releaseTabsLive } from '@roo/browser-mcp/tools/tab-guard'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
@@ -464,6 +465,7 @@ export class BrowserMcpModule {
       this.deps.browserSession,
       conversationOwnerId(conversationId),
       tabIds,
+      endPageWork,
     ).catch(() => {})
   }
 

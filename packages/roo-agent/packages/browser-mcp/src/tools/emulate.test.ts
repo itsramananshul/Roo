@@ -9,6 +9,7 @@ import {
   validateSetArgs,
 } from './emulate'
 import { executeTool } from './framework'
+import { endPageWork } from './run-end'
 import { tabs } from './tabs'
 
 type Call = [string, unknown]
@@ -243,6 +244,27 @@ describe('emulate tool', () => {
       },
     })
     expect(names(calls)).toContain('Network.emulateNetworkConditions')
+  })
+
+  it('brings a page back online when the run ends, and keeps its size', async () => {
+    const { browser, calls } = fakeBrowser()
+    await executeTool(
+      emulate,
+      { page: 1, network: 'offline', viewport: { width: 400, height: 800 } },
+      { session: browser },
+    )
+    calls.length = 0
+    await endPageWork(browser, 1)
+    expect(names(calls)).toContain('Network.emulateNetworkConditionsByRule')
+    const status = await executeTool(
+      emulate,
+      { page: 1, action: 'status' },
+      { session: browser },
+    )
+    const { overrides } = status.structuredContent as {
+      overrides: Record<string, unknown>
+    }
+    expect(Object.keys(overrides)).toEqual(['device'])
   })
 
   it('resets selected or all overrides', async () => {

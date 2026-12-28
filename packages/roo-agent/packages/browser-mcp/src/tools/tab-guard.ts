@@ -490,12 +490,14 @@ export async function releaseTabLive(
  * `tabIds` and every tab `ownerId` has claimed. Otherwise the page went on
  * believing it is in front, and marked messages read or kept animating. The
  * claims stay, so the owner's next turn makes a tab live again when it uses it.
- * A tab a running agent holds is left alone.
+ * A tab a running agent holds is left alone. `endWork` undoes what else the run
+ * left on in a page (run-end.ts, which imports this file through its tools).
  */
 export async function releaseTabsLive(
   session: BrowserSession,
   ownerId: string,
   tabIds: readonly number[] = [],
+  endWork?: (session: BrowserSession, pageId: number) => Promise<void>,
 ): Promise<void> {
   const ownership = tabOwnershipOf(session)
   const ended = new Set([...tabIds, ...ownership.ownedBy(ownerId)])
@@ -504,10 +506,10 @@ export async function releaseTabsLive(
   await Promise.all(
     pages
       .filter((page) => ended.has(page.tabId))
-      .map((page) =>
-        releaseTabLive(session, page.pageId, () =>
-          ownership.heldByOther(page.tabId, undefined),
-        ),
-      ),
+      .map(async (page) => {
+        const stillNeeded = () => ownership.heldByOther(page.tabId, undefined)
+        if (!stillNeeded()) await endWork?.(session, page.pageId)
+        await releaseTabLive(session, page.pageId, stillNeeded)
+      }),
   )
 }

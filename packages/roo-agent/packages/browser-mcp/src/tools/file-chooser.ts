@@ -268,6 +268,18 @@ async function closeChooser(
   return pending
 }
 
+/** Gives the page's file buttons back to the browser, when they were held. */
+export async function stopFileChooser(
+  session: BrowserSession,
+  pageId: number,
+): Promise<void> {
+  const tracker = pageUiOf(session)
+  if (!tracker) return
+  if (tracker.isChooserArmed(pageId) || tracker.pendingFileChooser(pageId)) {
+    await closeChooser(session, tracker, pageId)
+  }
+}
+
 /** The session that owns a chooser: its cross-site frame's when it has one. */
 async function sessionOf(
   session: BrowserSession,
