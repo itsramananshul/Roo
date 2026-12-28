@@ -19,7 +19,7 @@ import { networkCaptureFor, stopNetworkCapture } from './network-capture'
 import { clearRoutes } from './network-route'
 import { findPageMonitor } from './page-monitor'
 import { stopRecordingTrace, TRACE_HANDOFF_FLUSH_WAIT_MS } from './performance'
-import { visibleToCaller } from './private-tabs'
+import { frontPage, visibleToCaller } from './private-tabs'
 import {
   CLOSE_APPROVAL_HINT,
   checkTabDrive,
@@ -388,32 +388,6 @@ async function callerCurrentPage(
     if (page) return { page, source: candidate.source }
   }
   return undefined
-}
-
-/**
- * The page in front, for a caller without one of its own. With a private
- * window in front that is hidden from it, the tab in front of its own window
- * or of the window used before.
- */
-async function frontPage(ctx: ToolContext): Promise<PageInfo | undefined> {
-  const front = await ctx.session.pages.getActive()
-  if (!front) return undefined
-  if (visibleToCaller(ctx, front)) return front
-  const inFront = (await ctx.session.pages.list()).filter(
-    (page) => page.isActive && !page.hidden && visibleToCaller(ctx, page),
-  )
-  // Listed with the window used last first.
-  const windows = await ctx.session.windows.list().catch(() => [])
-  const order = [
-    ctx.defaultWindowId,
-    ...windows.map((window) => window.windowId),
-  ]
-  for (const windowId of order) {
-    if (windowId === undefined) continue
-    const page = inFront.find((entry) => entry.windowId === windowId)
-    if (page) return page
-  }
-  return inFront[0]
 }
 
 function formatPageLine(
