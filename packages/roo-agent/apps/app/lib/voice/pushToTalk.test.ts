@@ -6,6 +6,7 @@ import {
   type PushToTalkEvent,
   type PushToTalkState,
   pushToTalkTransition,
+  watchDocumentHidden,
   watchWindowBlur,
 } from './pushToTalk'
 
@@ -90,6 +91,19 @@ describe('pushToTalkTransition', () => {
     expect(effects).toEqual([])
   })
 
+  it('stops and keeps the words when the panel is hidden', () => {
+    for (const from of [
+      { mode: 'toggle' },
+      { mode: 'pointer', since: 0 },
+      { mode: 'hotkey', since: 0 },
+    ] satisfies PushToTalkState[]) {
+      const { state, effects } = run([{ type: 'hidden' }], from)
+      expect(state).toEqual(IDLE)
+      expect(effects).toEqual([{ kind: 'stop', hold: false }])
+    }
+    expect(run([{ type: 'hidden' }]).effects).toEqual([])
+  })
+
   it('the hotkey ends click-started dictation', () => {
     const { state, effects } = run([{ type: 'hotkeyDown', at: 0 }], {
       mode: 'toggle',
@@ -161,6 +175,30 @@ describe('microphone lost while recording', () => {
 
   it('does nothing when nothing is recording', () => {
     expect(run([{ type: 'micLost' }]).effects).toEqual([])
+  })
+})
+
+describe('document hidden', () => {
+  it('stops recording when the panel becomes hidden, not when shown again', () => {
+    const document = new EventTarget() as EventTarget & {
+      visibilityState: DocumentVisibilityState
+    }
+    document.visibilityState = 'visible'
+    const seen: PushToTalkEvent[] = []
+    const stop = watchDocumentHidden(document as unknown as Document, (event) =>
+      seen.push(event),
+    )
+
+    document.visibilityState = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    document.visibilityState = 'visible'
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(seen).toEqual([{ type: 'hidden' }])
+
+    stop()
+    document.visibilityState = 'hidden'
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(seen).toEqual([{ type: 'hidden' }])
   })
 })
 

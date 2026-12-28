@@ -36,6 +36,8 @@ export type PushToTalkEvent =
   | { type: 'hotkeyInterrupt' }
   /** The window lost focus while a key or button was held. */
   | { type: 'blur' }
+  /** The panel was hidden (the user switched to another tab). */
+  | { type: 'hidden' }
   /** The microphone went away; what was said until then is kept. */
   | { type: 'micLost' }
   /** The engine finished on its own (error, silence, or the panel closing). */
@@ -105,6 +107,11 @@ export function pushToTalkTransition(
         return { state: IDLE, effect: { kind: 'stop', hold: false } }
       }
       return stay
+    case 'hidden':
+      // Leaving the tab ends hands-free dictation too: nobody can see it is
+      // recording, and its words are kept rather than sent unseen.
+      if (state.mode === 'idle') return stay
+      return { state: IDLE, effect: { kind: 'stop', hold: false } }
     case 'micLost':
       if (state.mode === 'idle') return stay
       return { state: IDLE, effect: { kind: 'stop', hold: false } }
@@ -125,4 +132,19 @@ export function watchWindowBlur(
   const onBlur = () => dispatch({ type: 'blur' })
   target.addEventListener('blur', onBlur)
   return () => target.removeEventListener('blur', onBlur)
+}
+
+/** Sends `hidden` when the document becomes hidden (switching tabs). */
+export function watchDocumentHidden(
+  target: Pick<
+    Document,
+    'addEventListener' | 'removeEventListener' | 'visibilityState'
+  >,
+  dispatch: (event: PushToTalkEvent) => void,
+): () => void {
+  const onVisibility = () => {
+    if (target.visibilityState === 'hidden') dispatch({ type: 'hidden' })
+  }
+  target.addEventListener('visibilitychange', onVisibility)
+  return () => target.removeEventListener('visibilitychange', onVisibility)
 }

@@ -22,6 +22,7 @@ import {
   type PushToTalkEvent,
   type PushToTalkState,
   pushToTalkTransition,
+  watchDocumentHidden,
   watchWindowBlur,
 } from './pushToTalk'
 import { closePanelOfHold, keyThatEndedHold } from './pushToTalkHold'
@@ -289,6 +290,13 @@ export function usePushToTalk({
   // this does not depend on the shortcut being enabled.
   useEffect(
     () => watchWindowBlur(window, (event) => dispatchRef.current(event)),
+    [],
+  )
+
+  // Switching to another tab hides the panel; dictation stops and keeps its
+  // words instead of recording unseen.
+  useEffect(
+    () => watchDocumentHidden(document, (event) => dispatchRef.current(event)),
     [],
   )
 
