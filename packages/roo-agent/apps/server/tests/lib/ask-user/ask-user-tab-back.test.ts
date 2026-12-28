@@ -116,6 +116,13 @@ describe('a tab the user closes instead of answering', () => {
     await Bun.sleep(20)
     expect(broker.list('conv-1')).toHaveLength(1)
 
+    // A page Roo does not list (an extension's) is not a closed one.
+    const [info] = await session.pages.list()
+    session.pages.list = async ({ includeHidden } = {}) =>
+      includeHidden ? [info] : []
+    await Bun.sleep(20)
+    expect(broker.list('conv-1')).toHaveLength(1)
+
     session.pages.list = async () => []
 
     expect(textOf(await pending)).toContain('closed the tab')

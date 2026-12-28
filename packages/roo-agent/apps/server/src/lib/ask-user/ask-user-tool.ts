@@ -232,7 +232,8 @@ function watchTabClosed(
     if (isChecking) return
     isChecking = true
     try {
-      const tabs = await session.pages.list()
+      // Also a page Roo does not list, such as an extension's, is still open.
+      const tabs = await session.pages.list({ includeHidden: true })
       missed = tabs.some((tab) => tab.tabId === tabId) ? 0 : missed + 1
       if (missed < 2) return
       clearInterval(timer)
