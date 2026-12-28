@@ -130,6 +130,32 @@ describe('undo in the composer', () => {
     const field = document.querySelector('textarea') as HTMLTextAreaElement
     expect(field.value).toBe('from code')
   })
+
+  it('keeps the default at what is typed, so undo goes step by step', async () => {
+    await open()
+    await type('new')
+    expect(handlers('textarea').defaultValue as unknown).toBe('new')
+  })
+
+  it('puts the caret behind text from code, and leaves it alone in typing', async () => {
+    await open()
+    const field = document.querySelector('textarea') as HTMLTextAreaElement
+    const carets: number[] = []
+    field.setSelectionRange = (start) => {
+      carets.push(start ?? -1)
+    }
+    // An untouched box shows its default, so it has the new text already.
+    Object.defineProperty(field, 'value', {
+      get: () => handlers('textarea').defaultValue,
+      configurable: true,
+    })
+    await act(async () => setInputFromCode?.('from code'))
+    expect(carets).toEqual(['from code'.length])
+    caret = 4
+    await type('!')
+    expect(text).toBe('from! code')
+    expect(carets).toEqual(['from code'.length])
+  })
 })
 
 describe('text put in front of what is typed', () => {
