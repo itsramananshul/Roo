@@ -30,6 +30,9 @@ const TEST_PROMPT = "Respond with exactly: 'ok'"
 /** Upper limit for a test nobody is waiting for any more. */
 const ABANDONED_TEST_MS = 10 * 60_000
 
+/** The latest abandoned test of each model, by a hash of its address. */
+const abandoned = new Map<string, AbortController>()
+
 export async function testProviderConnection(
   config: ProviderTestConfig,
   rooId?: string,
@@ -63,8 +66,10 @@ export async function testProviderConnection(
         // the provider sends `retry-after`, and look like silence.
         maxRetries: 0,
         onChunk: ({ chunk }) => {
-          // The SDK sends its own `start` chunk before the provider says a word.
-          if (/^(text|reasoning|tool)-/.test(chunk.type)) answered = true
+          // Only words count: the SDK also reports that a text begins, which
+          // some providers do long before the model has loaded.
+          if (/^(text|reasoning)-delta$|^tool-/.test(chunk.type))
+            answered = true
         },
         onError: ({ error }) => {
           capturedError = error
@@ -110,9 +115,18 @@ export async function testProviderConnection(
   // Silence is not a failure: a local model can take minutes to load. The
   // request stays open, because Ollama stops loading a model when the client
   // that asked for it leaves, and then no later test could succeed either.
+  // One per model is enough for that, so testing again ends the earlier one.
+  const key = String(
+    Bun.hash(JSON.stringify([config.provider, config.baseUrl, config.model])),
+  )
+  abandoned.get(key)?.abort()
+  abandoned.set(key, request)
   const abandon = setTimeout(() => request.abort(), ABANDONED_TEST_MS)
   abandon.unref?.()
-  void finished.then(() => clearTimeout(abandon))
+  void finished.then(() => {
+    clearTimeout(abandon)
+    if (abandoned.get(key) === request) abandoned.delete(key)
+  })
   return {
     success: false,
     waiting: true,
