@@ -53,16 +53,21 @@ const SECURITY_ITEM_NOT_FOUND = 44
 export const VAULT_DIR_MODE = 0o700
 export const VAULT_FILE_MODE = 0o600
 
+export type KeyProblem = 'missing' | 'damaged'
+
 export interface VaultKeyProvider {
-  /** Returns the vault key, creating and storing one on first use. */
+  /**
+   * Returns the vault key for sealing a new value. Only here is a key made,
+   * and what the lost key sealed is set aside first.
+   */
   getKey(): Promise<Buffer>
   /**
-   * Returns the existing key for reading a sealed value; never creates one.
-   * Missing or damaged keys are reported plainly.
+   * Returns the existing key for reading a sealed value. Never makes a key
+   * and never moves a file: a lost key may still be put back.
    */
   existingKey?(): Promise<Buffer>
-  /** Sets a damaged key and undecryptable records aside; creates no key. */
-  recover?(): Promise<void>
+  /** Why the key cannot be used now, as far as known without asking anyone. */
+  problem?(): Promise<KeyProblem | undefined>
 }
 
 export function vaultDir(base = getDataDir()): string {
@@ -177,7 +182,7 @@ type KeyFileState =
   | { status: 'damaged' }
 
 const TOTP_FILE = 'totp.json'
-const STORAGE_STATES_DIR = 'storage-states'
+export const STORAGE_STATES_DIR = 'storage-states'
 export const KEY_ASIDE_PREFIX = 'vault.key.corrupt-'
 export const TOTP_ASIDE_PREFIX = `${TOTP_FILE}.corrupt-`
 export const STORAGE_STATES_ASIDE_PREFIX = `${STORAGE_STATES_DIR}.corrupt-`
@@ -195,106 +200,150 @@ async function readKeyFile(path: string): Promise<KeyFileState> {
   }
 }
 
-/** Keeps sealed records that a new key cannot open beside the key folder. */
-async function setEncryptedRecordsAside(dir: string): Promise<string[]> {
-  const kept: string[] = []
-  const totpPath = join(dir, TOTP_FILE)
+async function unlessMissing<T>(work: Promise<T>): Promise<T | undefined> {
   try {
-    const text = await readFile(totpPath, 'utf8')
-    let hasRecords = false
-    try {
-      const parsed = JSON.parse(text)
-      hasRecords = Array.isArray(parsed?.entries) && parsed.entries.length > 0
-    } catch {}
-    if (hasRecords) {
-      const aside = join(dir, `${TOTP_ASIDE_PREFIX}${randomUUID()}`)
-      await rename(totpPath, aside)
-      kept.push(aside)
-    }
+    return await work
   } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== 'ENOENT' && code !== 'EISDIR' && code !== 'ENOTDIR') {
-      throw error
-    }
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
-  const statesDir = join(dir, STORAGE_STATES_DIR)
-  try {
-    const names = await readdir(statesDir)
-    if (names.some((name) => name.endsWith('.json'))) {
-      const aside = join(dir, `${STORAGE_STATES_ASIDE_PREFIX}${randomUUID()}`)
-      await rename(statesDir, aside)
-      kept.push(aside)
-    }
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code
-    if (code !== 'ENOENT' && code !== 'ENOTDIR') throw error
-  }
-  return kept
 }
 
-function keyProblemMessage(
-  status: 'missing' | 'damaged',
-  path: string,
-  kept: string[],
-): string {
-  const keptText =
-    kept.length > 0
-      ? ` The damaged or unreadable files are kept here: ${kept.join(', ')}.`
-      : ''
-  const cause =
-    status === 'damaged'
-      ? `The file with Roo's encryption key (${path}) is damaged.`
-      : `The file with Roo's encryption key (${path}) is missing.`
-  return `${cause} Saved keys and sign-ins cannot be opened.${keptText} Save your two-factor keys and sessions again: Roo makes a new key when you save.`
+/**
+ * Makes a new key with `makeKey`, after moving what the lost key sealed (and
+ * the damaged key file) out of its way. Nothing is deleted, and when any step
+ * fails every file goes back to its place.
+ */
+async function startOver<T>(
+  dir: string,
+  damagedKey: string | undefined,
+  makeKey: () => Promise<T>,
+): Promise<T> {
+  const totpPath = join(dir, TOTP_FILE)
+  // No save of another Roo may land between the look at the file and the move.
+  return withFileLock(totpPath, async () => {
+    const moved: { from: string; to: string }[] = []
+    const setAside = async (from: string, prefix: string) => {
+      const to = join(dir, prefix + randomUUID())
+      await replaceFile(from, to)
+      moved.push({ from, to })
+    }
+    try {
+      const totp = await unlessMissing(readFile(totpPath, 'utf8')).catch(() => {
+        throw new Error(
+          'Your saved two-factor keys could not be read. Nothing was changed; try again in a moment.',
+        )
+      })
+      const file = totp === undefined ? undefined : parseJson(totp)
+      if (Array.isArray(file?.entries) && file.entries.length > 0) {
+        await setAside(totpPath, TOTP_ASIDE_PREFIX)
+      }
+      const states = join(dir, STORAGE_STATES_DIR)
+      const names = (await unlessMissing(readdir(states))) ?? []
+      if (names.some((name) => name.endsWith('.json'))) {
+        await setAside(states, STORAGE_STATES_ASIDE_PREFIX)
+      }
+      if (damagedKey) await setAside(damagedKey, KEY_ASIDE_PREFIX)
+      const key = await makeKey()
+      if (
+        file?.enabled === true &&
+        moved.some(({ from }) => from === totpPath)
+      ) {
+        // The user's switch is no secret: codes stay turned on.
+        await writePrivateFile(
+          totpPath,
+          JSON.stringify({ enabled: true, entries: [] }, null, 2),
+        ).catch(() => {})
+      }
+      return key
+    } catch (error) {
+      for (const { from, to } of moved.reverse()) {
+        await replaceFile(to, from).catch(() => {
+          logger.warn('Secret vault: a file could not be put back', {
+            file: to,
+          })
+        })
+      }
+      throw error
+    }
+  })
 }
+
+function parseJson(
+  text: string,
+): { enabled?: unknown; entries?: unknown } | undefined {
+  try {
+    return JSON.parse(text) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+const CANNOT_OPEN =
+  'Saved keys and sign-ins cannot be opened; nothing was changed.'
+const NEW_KEY_ON_SAVE =
+  'If not, save your two-factor keys and sessions again: Roo then makes a new key and keeps the old files.'
 
 /** A key kept in a 0600 file next to the vault's records. */
 export function fileKeyProvider(dir: string): VaultKeyProvider {
-  let cached: Promise<Buffer> | undefined
+  /** The key as last read, so that a file lost while Roo runs is put back. */
+  let known: Buffer | undefined
   const path = join(dir, 'vault.key')
 
-  const recoverUnlocked = async (
-    status: 'missing' | 'damaged',
-  ): Promise<string[]> => {
-    const kept: string[] = []
-    if (status === 'damaged') {
-      const aside = join(dir, `${KEY_ASIDE_PREFIX}${randomUUID()}`)
-      await rename(path, aside)
-      kept.push(aside)
-    }
-    kept.push(...(await setEncryptedRecordsAside(dir)))
-    return kept
+  const read = async (): Promise<KeyFileState> => {
+    const found = await readKeyFile(path)
+    if (found.status === 'ok') known = found.key
+    return found
   }
 
-  return {
-    getKey() {
-      cached ??= withFileLock(path, async () => {
-        const found = await readKeyFile(path)
-        if (found.status === 'ok') return found.key
-        await recoverUnlocked(found.status)
-        const key = randomBytes(KEY_BYTES)
+  /** Looks again under the lock: another Roo may have made or restored it. */
+  const restoreOrMake = (mayMake: boolean): Promise<Buffer | KeyProblem> =>
+    withFileLock(path, async () => {
+      const found = await read()
+      if (found.status === 'ok') return found.key
+      if (known) {
+        const key = known
+        if (found.status === 'damaged') {
+          await replaceFile(path, join(dir, KEY_ASIDE_PREFIX + randomUUID()))
+        }
         await writePrivateFile(path, key.toString('base64'))
         return key
-      })
-      cached.catch(() => {
-        cached = undefined
-      })
-      return cached
+      }
+      if (!mayMake) return found.status
+      return startOver(
+        dir,
+        found.status === 'damaged' ? path : undefined,
+        async () => {
+          const key = randomBytes(KEY_BYTES)
+          await writePrivateFile(path, key.toString('base64'))
+          known = key
+          return key
+        },
+      )
+    })
+
+  return {
+    async getKey() {
+      const found = await read()
+      if (found.status === 'ok') return found.key
+      return (await restoreOrMake(true)) as Buffer
     },
-    existingKey() {
-      return withFileLock(path, async () => {
-        const found = await readKeyFile(path)
-        if (found.status === 'ok') return found.key
-        const kept = await recoverUnlocked(found.status)
-        throw new Error(keyProblemMessage(found.status, path, kept))
-      })
+    async existingKey() {
+      const found = await read()
+      if (found.status === 'ok') return found.key
+      if (known) {
+        const key = known
+        // Opening works without the file; the next save tries again.
+        await restoreOrMake(false).catch(() => {})
+        return key
+      }
+      throw new Error(
+        `The file with Roo's encryption key (${path}) is ${found.status}. ${CANNOT_OPEN} If you have a backup of the file, put it back. ${NEW_KEY_ON_SAVE}`,
+      )
     },
-    recover() {
-      return withFileLock(path, async () => {
-        const found = await readKeyFile(path)
-        if (found.status === 'ok') return
-        await recoverUnlocked(found.status)
-      })
+    async problem() {
+      const found = await read()
+      return found.status === 'ok' || known ? undefined : found.status
     },
   }
 }
@@ -354,65 +403,89 @@ export function keychainKeyProvider(
   const decode = (stdout: string) => {
     const key = Buffer.from(stdout.trim(), 'base64')
     if (key.length === KEY_BYTES) return key
-    throw new Error('The vault key in the Keychain is damaged.')
+    throw new Error(
+      `Roo's encryption key ("${KEYCHAIN_SERVICE}") in the macOS Keychain is damaged. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. If not, delete that item in Keychain Access and save again: Roo then makes a new key and keeps the old files.`,
+    )
   }
   let cached: Promise<Buffer> | undefined
+  let problem: KeyProblem | undefined
+
+  /** The stored key; undefined only when there definitely is none. */
+  const find = async (): Promise<Buffer | undefined> => {
+    const found = await run(findArgs)
+    if (found.code === SECURITY_ITEM_NOT_FOUND) {
+      problem = 'missing'
+      return undefined
+    }
+    // Any other failure (locked, denied, timed out) must not make a key:
+    // replacing an existing one would make every sealed value unreadable.
+    if (found.code !== 0) throw new Error(KEYCHAIN_UNAVAILABLE)
+    try {
+      const key = decode(found.stdout)
+      problem = undefined
+      return key
+    } catch (error) {
+      problem = 'damaged'
+      throw error
+    }
+  }
+
+  const make = async (): Promise<Buffer> => {
+    const key = randomBytes(KEY_BYTES)
+    // No -U: never overwrite a key that appeared in the meantime.
+    await run(
+      ['-i'],
+      `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${KEYCHAIN_ACCOUNT}" -w "${key.toString('base64')}"\n`,
+    )
+    // `security -i` exits 0 even when a command fails: read it back and
+    // use whatever key the Keychain now holds (ours, or a racing one).
+    const stored = await run(findArgs)
+    if (stored.code !== 0) {
+      throw new Error('Could not store the vault key in the Keychain.')
+    }
+    const saved = decode(stored.stdout)
+    problem = undefined
+    return saved
+  }
+
+  const remember = (key: Promise<Buffer>): Promise<Buffer> => {
+    cached = key
+    key.catch(() => {
+      if (cached === key) cached = undefined
+    })
+    return key
+  }
+
   return {
     getKey() {
-      cached ??= (async () => {
-        const found = await run(findArgs)
-        if (found.code === 0) return decode(found.stdout)
-        // Only a definite "no such item" may create a key. Any other failure
-        // (locked, denied, timed out) must not: replacing an existing key
-        // would make every sealed value unreadable.
-        if (found.code !== SECURITY_ITEM_NOT_FOUND) {
-          throw new Error(KEYCHAIN_UNAVAILABLE)
-        }
-        if (dir) await setEncryptedRecordsAside(dir)
-        const key = randomBytes(KEY_BYTES)
-        // No -U: never overwrite a key that appeared in the meantime.
-        await run(
-          ['-i'],
-          `add-generic-password -s "${KEYCHAIN_SERVICE}" -a "${KEYCHAIN_ACCOUNT}" -w "${key.toString('base64')}"\n`,
+      return (
+        cached ??
+        remember(
+          (async () => {
+            const found = await find()
+            if (found) return found
+            if (!dir) return make()
+            // Looks again under the lock: a second Roo may just have made the
+            // key and saved with it, and that must not be set aside.
+            return withFileLock(
+              join(dir, 'vault.key'),
+              async () =>
+                (await find()) ?? (await startOver(dir, undefined, make)),
+            )
+          })(),
         )
-        // `security -i` exits 0 even when a command fails: read it back and
-        // use whatever key the Keychain now holds (ours, or a racing one).
-        const stored = await run(findArgs)
-        if (stored.code !== 0) {
-          throw new Error('Could not store the vault key in the Keychain.')
-        }
-        return decode(stored.stdout)
-      })()
-      cached.catch(() => {
-        cached = undefined
-      })
-      return cached
+      )
     },
     async existingKey() {
       if (cached) return cached
-      const found = await run(findArgs)
-      if (found.code !== 0 && found.code !== SECURITY_ITEM_NOT_FOUND) {
-        throw new Error(KEYCHAIN_UNAVAILABLE)
-      }
-      let damaged = false
-      if (found.code === 0) {
-        try {
-          const key = decode(found.stdout)
-          cached = Promise.resolve(key)
-          return key
-        } catch {
-          damaged = true
-        }
-      }
-      const kept = dir ? await setEncryptedRecordsAside(dir) : []
-      const keptText =
-        kept.length > 0
-          ? ` The old encrypted files are kept here: ${kept.join(', ')}.`
-          : ''
+      const key = await find()
+      if (key) return remember(Promise.resolve(key))
       throw new Error(
-        `The vault key in the macOS Keychain (Roo Secret Vault) is ${damaged ? 'damaged' : 'missing'}. Saved keys and sign-ins cannot be opened.${keptText} Save your two-factor keys and sessions again: Roo makes a new key when you save.`,
+        `Roo's encryption key ("${KEYCHAIN_SERVICE}") is missing from the macOS Keychain. ${CANNOT_OPEN} If you have a backup of the Keychain, restore it. ${NEW_KEY_ON_SAVE}`,
       )
     },
+    // Only what a use of the key has shown: looking could bring up a prompt.
+    problem: async () => problem,
   }
 }
 
@@ -424,27 +497,37 @@ export function defaultKeyProvider(dir: string): VaultKeyProvider {
   if (process.platform !== 'darwin' || process.env.NODE_ENV === 'test') {
     return fileKeyProvider(dir)
   }
-  const keychain = keychainKeyProvider(runSecurity, dir)
+  return warnWhenUnavailable(keychainKeyProvider(runSecurity, dir))
+}
+
+/** Notes a Keychain failure in the log and passes everything on. */
+export function warnWhenUnavailable(
+  keychain: VaultKeyProvider,
+): VaultKeyProvider {
+  const noting = async (key: Promise<Buffer>): Promise<Buffer> => {
+    try {
+      return await key
+    } catch (error) {
+      logger.warn('Secret vault: Keychain unavailable', {
+        error: error instanceof Error ? error.message : String(error),
+      })
+      throw error
+    }
+  }
+  const { existingKey, problem } = keychain
   return {
-    async getKey() {
-      try {
-        return await keychain.getKey()
-      } catch (error) {
-        logger.warn('Secret vault: Keychain unavailable', {
-          error: error instanceof Error ? error.message : String(error),
-        })
-        throw error
-      }
-    },
+    getKey: () => noting(keychain.getKey()),
+    ...(existingKey && { existingKey: () => noting(existingKey()) }),
+    ...(problem && { problem }),
   }
 }
 
 export class SecretVault {
   constructor(private readonly keys: VaultKeyProvider) {}
 
-  /** Sets a damaged key and what it sealed aside; no key is created here. */
-  async recover(): Promise<void> {
-    await this.keys.recover?.()
+  /** Why saved values cannot be opened now; undefined when they can. */
+  async keyProblem(): Promise<KeyProblem | undefined> {
+    return this.keys.problem?.()
   }
 
   /** Encrypts `plaintext`, bound to `purpose` (e.g. "totp:<id>"). */
