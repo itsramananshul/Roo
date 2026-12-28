@@ -1837,8 +1837,12 @@ async function finish(
   if (sample.length) {
     const textColumns = args.formats.includes('xlsx')
       ? amountColumnsLeftAsText(
-          columns,
-          rows.map((row) => columns.map((column) => row.values[column] ?? '')),
+          // The table as the workbook has it.
+          [...columns, 'source_page'],
+          rows.map((row) => [
+            ...columns.map((column) => row.values[column] ?? ''),
+            row.source,
+          ]),
         )
       : []
     parts.push(
