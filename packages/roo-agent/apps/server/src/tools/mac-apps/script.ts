@@ -285,7 +285,32 @@ function resolveTarget(t) {
   // No title is sent for a text field known only by the text in it.
   if (i.role !== t.role || (t.title !== undefined && t.title !== null && (t.title ? label(i) : namedLabel(i)) !== t.title)) return { stale: 'changed', now: i };
   if (t.frame && root.ambiguous && !frameMatches(i, t.frame)) return { stale: 'moved', now: i };
-  return { el: el, info: i, app: app, window: t.root.kind === 'window' ? root.el : null };
+  return { el: el, info: i, app: app, root: root.el, window: t.root.kind === 'window' ? root.el : null };
+}
+// Controls whose value is their state, so a press may change it. What a row,
+// cell or text shows is its content: another value there is another item.
+var STATE_ROLES = ['AXButton', 'AXCheckBox', 'AXRadioButton', 'AXPopUpButton', 'AXMenuButton', 'AXDisclosureTriangle'];
+function countsAlong(el, path) {
+  var out = [];
+  for (var i = 0; i < path.length; i++) {
+    var kids = children(el);
+    out.push(kids.length);
+    if (path[i] >= kids.length) return null;
+    el = kids[path[i]];
+  }
+  return { el: el, counts: out.join() };
+}
+// Runs act and adds the label the element has now, if only its value named it.
+// Not when it is another element, or a list on the way to it got longer or
+// shorter: apps reuse the elements of a list for other items.
+function withNewLabel(t, path, act) {
+  var before = !namedLabel(t.info) && STATE_ROLES.indexOf(t.info.role) >= 0 ? countsAlong(t.root, path) : null;
+  var done = act();
+  if (!before || done.error || done.unanswered) return done;
+  delay(0.05);
+  var after = countsAlong(t.root, path);
+  if (after && after.counts === before.counts && $.CFEqual(after.el, t.el)) done.label = label(info(after.el));
+  return done;
 }
 function activate(pid) {
   if (frontPid() === pid) return true;
@@ -458,14 +483,16 @@ function handle(req) {
     if (req.op === 'info') return { did: 'info', info: inf };
     if ((req.op === 'set_value' || req.op === 'focus') && isSecure(inf)) return { refused: 'secure', info: inf };
     if (req.op === 'press') {
-      var press = pressed(el, { did: 'AXPress', info: inf });
-      // Click only when the element has no press: anything else may have worked.
-      if (!c || [-25205, -25206, -25208].indexOf(press.code) < 0) return press;
-      return clickElement(t, req.target.pid, c, 'left', 1);
+      return withNewLabel(t, req.target.path, function () {
+        var press = pressed(el, { did: 'AXPress', info: inf });
+        // Click only when the element has no press: anything else may have worked.
+        if (!c || [-25205, -25206, -25208].indexOf(press.code) < 0) return press;
+        return clickElement(t, req.target.pid, c, 'left', 1);
+      });
     }
     if (req.op === 'click') {
       if (!c) return { error: 'no-frame', info: inf };
-      return clickElement(t, req.target.pid, c, req.button || 'left', req.count || 1);
+      return withNewLabel(t, req.target.path, function () { return clickElement(t, req.target.pid, c, req.button || 'left', req.count || 1); });
     }
     if (req.op === 'focus') {
       var fc = $.AXUIElementSetAttributeValue(el, $('AXFocused'), $.NSNumber.numberWithBool(true));
@@ -512,7 +539,7 @@ function handle(req) {
         return pressed(hit.el, { did: 'select-option', option: hit.info.title, info: inf });
       }
       if (role === 'AXRadioButton' || role === 'AXCheckBox' || role === 'AXTab' || role === 'AXMenuItem') {
-        return pressed(el, { did: 'AXPress', info: inf });
+        return withNewLabel(t, req.target.path, function () { return pressed(el, { did: 'AXPress', info: inf }); });
       }
       var gs = $.AXUIElementSetAttributeValue(el, $('AXSelected'), $.NSNumber.numberWithBool(true));
       return gs === 0 ? { did: 'select', info: inf } : axErr(gs);

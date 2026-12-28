@@ -15,6 +15,8 @@ export interface FakeElement {
   children: FakeElement[]
   /** What AXPress returns; -25206 is "action unsupported". */
   press: number
+  /** What the app does when it is pressed. */
+  onPress?: () => void
   parent?: FakeElement
   pid?: number
   subrole?: string
@@ -176,6 +178,7 @@ export function fakeMac(apps: FakeApp[], windowInfo: FakeWindowInfo[] = []) {
           const windows = byPid(el.pid ?? 0)?.windows ?? []
           windows.unshift(...windows.splice(windows.indexOf(el), 1))
         }
+        if (action === 'AXPress' && el.press === 0) el.onPress?.()
         return action === 'AXPress' ? el.press : 0
       },
       AXUIElementCopyElementAtPosition: (
