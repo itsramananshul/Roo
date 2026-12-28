@@ -30,8 +30,13 @@ const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024
 /** Images at or below this size and edge are sent untouched. */
 const IMAGE_PASSTHROUGH_BYTES = 1.5 * 1024 * 1024
 const IMAGE_LONG_EDGE_CAP = 2048
-/** Below this, scaled-down text in a screenshot is too small to read. */
+/** A long image that would end up narrower and smaller than this is split. */
 const IMAGE_MIN_READABLE_EDGE = 512
+const IMAGE_MIN_READABLE_SCALE = 0.6
+/** Some models refuse longer images once a chat holds many of them. */
+const IMAGE_TILE_EDGE = 2000
+/** Pixels a piece repeats of the one before, so that no line of text is cut. */
+const IMAGE_TILE_OVERLAP = 80
 
 /** Image types vision models accept directly; these may be recompressed. */
 const VISION_IMAGE_MEDIA_TYPES = [
@@ -186,9 +191,11 @@ function readFailed(err: unknown, name: string): StageAttachmentResult {
 /**
  * Read a `File` and produce the staged-attachment shape — validate type and
  * size, compress if it's a large image, and pre-build the server payload.
+ * A long screenshot becomes several images, at most `maxPieces`.
  */
 export async function stageAttachment(
   file: File,
+  maxPieces = MAX_ATTACHMENTS_PER_MESSAGE,
 ): Promise<StageAttachmentResult> {
   const mediaType = attachmentMediaType(file)
   const name = clampAttachmentName(
@@ -207,7 +214,7 @@ export async function stageAttachment(
 
   if (isVisionImage(mediaType)) {
     try {
-      const compressed = await compressImageIfNeeded(file)
+      const compressed = await compressImageIfNeeded(file, maxPieces)
       const attachments: StagedAttachment[] = []
       for (const [index, blob] of compressed.entries()) {
         const dataUrl = await readAsDataUrl(blob)
@@ -318,7 +325,8 @@ export async function stageAttachments(
     })
   }
 
-  for (const file of files.slice(0, remainingSlots)) {
+  const chosen = files.slice(0, remainingSlots)
+  for (const [index, file] of chosen.entries()) {
     // The same document dropped twice is skipped. Images are never treated
     // as duplicates: every pasted screenshot is called "image.png".
     const duplicate = [...existing, ...staged].some(
@@ -328,18 +336,13 @@ export async function stageAttachments(
         item.size === file.size,
     )
     if (duplicate) continue
-    const result = await stageAttachment(file)
-    if (!result.ok) {
-      errors.push(result.error)
-      continue
-    }
+    // A long screenshot takes only places that no other file needs.
     const slotsLeft =
       MAX_ATTACHMENTS_PER_MESSAGE - existing.length - staged.length
-    if (result.attachments.length > slotsLeft) {
-      errors.push({
-        code: 'too_many',
-        message: `"${result.attachments[0]?.name ?? file.name}" needs ${result.attachments.length} attachment places, but only ${slotsLeft} are left (max ${MAX_ATTACHMENTS_PER_MESSAGE}).`,
-      })
+    const waiting = chosen.length - index - 1
+    const result = await stageAttachment(file, slotsLeft - waiting)
+    if (!result.ok) {
+      errors.push(result.error)
       continue
     }
     const addedBytes = result.attachments.reduce(
@@ -349,7 +352,7 @@ export async function stageAttachments(
     if (totalBytes + addedBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
       errors.push({
         code: 'too_large',
-        message: `"${result.attachments[0]?.name ?? file.name}" was not attached: one message can carry ${humanBytes(MAX_TOTAL_ATTACHMENT_BYTES)} of files.`,
+        message: `"${clampAttachmentName(file.name)}" was not attached: one message can carry ${humanBytes(MAX_TOTAL_ATTACHMENT_BYTES)} of files.`,
       })
       continue
     }
@@ -473,26 +476,29 @@ async function encodeCanvas(
 
 /**
  * Splits a very tall or wide image into readable tiles along its long side,
- * each no longer than the normal image cap, instead of shrinking it into a
- * thin strip whose text cannot be read.
+ * instead of shrinking it into a thin strip whose text cannot be read. With
+ * fewer `maxPieces` than that takes, the tiles are longer and shrunk a little.
  */
 async function tileOversizedImage(
   file: File,
   bitmap: ImageBitmap,
-  width: number,
-  height: number,
-  vertical: boolean,
+  maxPieces: number,
 ): Promise<Blob[]> {
+  const { width, height } = bitmap
+  const vertical = height >= width
   const longEdge = vertical ? height : width
   const shortEdge = vertical ? width : height
-  let scale = Math.min(1, IMAGE_LONG_EDGE_CAP / shortEdge)
-  let tileSource = Math.max(1, Math.floor(IMAGE_LONG_EDGE_CAP / scale))
-  if (Math.ceil(longEdge / tileSource) > MAX_ATTACHMENTS_PER_MESSAGE) {
-    tileSource = Math.ceil(longEdge / MAX_ATTACHMENTS_PER_MESSAGE)
-    scale = Math.min(scale, IMAGE_LONG_EDGE_CAP / tileSource)
-  }
+  const widest = Math.min(1, IMAGE_TILE_EDGE / shortEdge)
+  const tileSource = Math.max(
+    Math.floor(IMAGE_TILE_EDGE / widest),
+    Math.ceil((longEdge + (maxPieces - 1) * IMAGE_TILE_OVERLAP) / maxPieces),
+  )
+  const scale = Math.min(widest, IMAGE_TILE_EDGE / tileSource)
+  const step = tileSource - IMAGE_TILE_OVERLAP
+  const pieces = Math.ceil((longEdge - IMAGE_TILE_OVERLAP) / step)
   const blobs: Blob[] = []
-  for (let start = 0; start < longEdge; start += tileSource) {
+  for (let piece = 0; piece < pieces; piece++) {
+    const start = piece * step
     const span = Math.min(tileSource, longEdge - start)
     const targetShort = Math.max(1, Math.round(shortEdge * scale))
     const targetSpan = Math.max(1, Math.round(span * scale))
@@ -538,29 +544,38 @@ async function tileOversizedImage(
 /**
  * Resize images that are oversized to a sane long-edge cap. A tall or wide
  * screenshot that would become unreadably narrow is split into tiles instead.
- * JPEG/WebP source files are re-encoded to JPEG; small PNGs/GIFs are passed
- * through untouched.
+ * JPEG/WebP source files are re-encoded to JPEG; other small files and GIFs
+ * are passed through untouched.
  */
-async function compressImageIfNeeded(file: File): Promise<Blob[]> {
-  // Cheap path: small files don't need any transform.
-  if (file.size <= IMAGE_PASSTHROUGH_BYTES) return [file]
+async function compressImageIfNeeded(
+  file: File,
+  maxPieces: number,
+): Promise<Blob[]> {
   // An animated GIF would lose its animation on a canvas round trip.
   if (file.type === 'image/gif') return [file]
+  // A page of mostly text is a small file however long it is, so only its
+  // measures tell whether it has to be split.
+  const small = file.size <= IMAGE_PASSTHROUGH_BYTES
+  if (small && typeof createImageBitmap !== 'function') return [file]
 
-  const bitmap = await blobToImageBitmap(file)
+  const bitmap = await (small
+    ? createImageBitmap(file).catch(() => undefined)
+    : blobToImageBitmap(file))
+  if (!bitmap) return [file]
   try {
     const { width, height } = bitmap
     if (!(width > 0 && height > 0)) return [file]
     const longEdge = Math.max(width, height)
     const shortEdge = Math.min(width, height)
-    const vertical = height >= width
     const scale = Math.min(1, IMAGE_LONG_EDGE_CAP / longEdge)
     if (
-      longEdge > IMAGE_LONG_EDGE_CAP &&
+      maxPieces > 1 &&
+      scale < IMAGE_MIN_READABLE_SCALE &&
       shortEdge * scale < IMAGE_MIN_READABLE_EDGE
     ) {
-      return await tileOversizedImage(file, bitmap, width, height, vertical)
+      return await tileOversizedImage(file, bitmap, maxPieces)
     }
+    if (small) return [file]
     const targetWidth = Math.max(1, Math.round(width * scale))
     const targetHeight = Math.max(1, Math.round(height * scale))
 
