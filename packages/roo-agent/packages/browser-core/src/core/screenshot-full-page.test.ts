@@ -21,6 +21,7 @@ function page(options: {
   emulated?: number
   button?: { x: number; y: number; width: number; height: number }
   busy?: boolean
+  images?: object[]
 }) {
   const { width, height, zoom = 1, density = 1 } = options
   const pictureDensity = options.emulated ?? density
@@ -65,7 +66,11 @@ function page(options: {
           value:
             expression === 'devicePixelRatio'
               ? pictureDensity * zoom
-              : { x: 0, y: 0 },
+              : expression.includes("querySelectorAll('img')")
+                ? new Function('document', `return ${expression}`)({
+                    querySelectorAll: () => options.images ?? [],
+                  })
+                : { x: 0, y: 0 },
         },
       }),
       releaseObjectGroup: async () => {},
@@ -201,4 +206,19 @@ describe('full-page screenshots of zoomed pages', () => {
       height: 12,
     })
   })
+})
+
+it('counts only lazy pictures that leave a blank space', async () => {
+  const image = (complete: boolean, boxes: number, loading = 'lazy') => ({
+    complete,
+    getAttribute: () => loading,
+    getClientRects: () => ({ length: boxes }),
+  })
+  const blank = image(false, 1)
+  const others = [image(true, 1), image(false, 0), image(false, 1, 'eager')]
+  const unloaded = async (images: object[]) =>
+    (await page({ width: 1000, height: 3000, images }).capture())
+      .unloadedLazyImages
+  expect(await unloaded([blank, ...others])).toBe(1)
+  expect(await unloaded(others)).toBeUndefined()
 })

@@ -119,10 +119,11 @@ async function captureWithRetry<T>(
 
 const COUNT_UNLOADED_LAZY_FN = `(function(){
   var images=document.querySelectorAll('img');
+  // A picture the page hides never loads and leaves no blank space.
   var count=0;
   for(var i=0;i<images.length;i++){
     var image=images[i];
-    if((image.getAttribute('loading')||'').toLowerCase()==='lazy'&&!image.complete) count++;
+    if((image.getAttribute('loading')||'').toLowerCase()==='lazy'&&!image.complete&&image.getClientRects().length>0) count++;
   }
   return {count:count};
 })()`
