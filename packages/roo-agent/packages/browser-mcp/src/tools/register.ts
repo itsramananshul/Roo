@@ -16,6 +16,7 @@ import {
   withBrowserOutputFileAccess,
 } from './output-file'
 import { BROWSER_TOOLS } from './registry'
+import { adoptSitePermissions } from './site-permissions'
 
 // The `_meta` key the server-minted session handle is returned under, per the
 // MCP `_meta` convention. The handle deliberately never rides in
@@ -284,6 +285,7 @@ export function registerBrowserTools(
                   }
           if (caller && identified && sessionHandle !== undefined) {
             tabOwnershipOf(session).adopt(sessionHandle, caller)
+            adoptSitePermissions(session, sessionHandle, caller.id)
           }
           const context: ToolContext = {
             session,

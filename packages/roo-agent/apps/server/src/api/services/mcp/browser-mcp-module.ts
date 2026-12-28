@@ -5,7 +5,10 @@
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
-import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import {
+  IDLE_CLAIM_EXPIRY_MS,
+  tabOwnershipOf,
+} from '@roo/browser-core/core/tab-ownership'
 import { createBrowserMcpServer } from '@roo/browser-mcp/mcp-server'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
@@ -17,7 +20,10 @@ import type {
 } from '@roo/browser-mcp/tools/framework'
 import { giveTabs } from '@roo/browser-mcp/tools/own-file'
 import { endPageWork } from '@roo/browser-mcp/tools/run-end'
-import { clearSitePermissions } from '@roo/browser-mcp/tools/site-permissions'
+import {
+  adoptSitePermissions,
+  clearSitePermissions,
+} from '@roo/browser-mcp/tools/site-permissions'
 import { releaseTabsLive } from '@roo/browser-mcp/tools/tab-guard'
 import { tabs } from '@roo/browser-mcp/tools/tabs'
 import type { ChatAccessMode } from '@roo/shared/schemas/agent'
@@ -70,6 +76,8 @@ export interface BrowserMcpModuleDeps {
   askUser?: Pick<AskUserBroker, 'list'>
   /** Test seam for the budget used by unleased clients without one. */
   defaultCallBudgetMs?: number
+  /** Test seam: how long an outside client may be silent before it is gone. */
+  clientIdleMs?: number
 }
 
 export interface BrowserToolLeaseInput {
@@ -183,6 +191,11 @@ export class BrowserMcpModule {
   private readonly toolListListeners = new Set<() => void>()
   /** Leased calls running now, per conversation. */
   private readonly openCalls = new Map<string, number>()
+  /** Outside clients that made a call lately; they never say goodbye. */
+  private readonly clients = new Map<
+    string,
+    { calls: number; goneTimer?: ReturnType<typeof setTimeout> }
+  >()
   /**
    * What each conversation's user has allowed or attached. Keyed by its
    * output grants, which outlive a lease rebuilt mid-conversation.
@@ -440,7 +453,9 @@ export class BrowserMcpModule {
         tabs.flatMap((tab) => tab.url ?? []),
       )
     }
-    const done = lease && this.countCall(lease.conversationId)
+    const done = lease
+      ? this.countCall(lease.conversationId)
+      : context.caller && this.countClientCall(context.caller.id)
     try {
       const result = await dispatchBrowserTool({
         tool,
@@ -497,6 +512,39 @@ export class BrowserMcpModule {
       if (left > 0) openCalls.set(conversationId, left)
       else openCalls.delete(conversationId)
     }
+  }
+
+  /** Notes a call of an outside client, which is gone when it makes no more. */
+  private countClientCall(callerId: string): () => void {
+    const client = this.clients.get(callerId) ?? { calls: 0 }
+    this.clients.set(callerId, client)
+    client.calls++
+    clearTimeout(client.goneTimer)
+    return () => {
+      client.calls--
+      if (client.calls > 0) return
+      client.goneTimer = setTimeout(
+        () => this.endClient(callerId),
+        this.deps.clientIdleMs ?? IDLE_CLAIM_EXPIRY_MS,
+      )
+      client.goneTimer.unref?.()
+    }
+  }
+
+  private endClient(callerId: string): void {
+    clearTimeout(this.clients.get(callerId)?.goneTimer)
+    this.clients.delete(callerId)
+    forgetUserAsked(this.deps.browserSession, callerId)
+    void clearSitePermissions(this.deps.browserSession, callerId).catch(
+      () => {},
+    )
+  }
+
+  /** An outside client closed its session, which it may never have named. */
+  endClientSession(sessionId: string): void {
+    const callerId = `mcp:${sessionId}`
+    adoptSitePermissions(this.deps.browserSession, sessionId, callerId)
+    this.endClient(callerId)
   }
 
   /** A run is over; its pages can still start a download for it. */
