@@ -476,6 +476,7 @@ export function describeSolverState(
     case 'unsolved':
       return 'Solver state: unsolved. The user finished but the check is still showing. Do not ask for the same thing again; try another way or report it.'
     case 'solved':
-      return 'Solver state: solved.'
+      // Without a check nobody knows how the user's step went.
+      return handoff.provider === 'takeover' ? null : 'Solver state: solved.'
   }
 }
