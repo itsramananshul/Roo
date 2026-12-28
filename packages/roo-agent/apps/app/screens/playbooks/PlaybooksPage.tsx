@@ -62,14 +62,20 @@ export const PlaybooksPage: FC = () => {
   }
 
   const renderRow = (playbook: Playbook) => (
-    <div key={playbook.id} className="flex items-start gap-3 px-4 py-3">
-      <div className="min-w-0 flex-1 space-y-1">
+    <div
+      key={playbook.id}
+      className="flex flex-wrap items-start gap-3 px-4 py-3"
+    >
+      <div className="min-w-0 flex-[1_1_12rem] space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <p className="font-medium text-sm">{playbook.name}</p>
           {playbook.domain && (
-            <Badge variant="outline" className="gap-1 font-normal">
-              <Globe className="size-3" />
-              {playbook.domain}
+            <Badge
+              variant="outline"
+              className="max-w-full gap-1 whitespace-normal font-normal"
+            >
+              <Globe className="size-3 shrink-0" />
+              <span className="wrap-anywhere min-w-0">{playbook.domain}</span>
             </Badge>
           )}
         </div>
@@ -84,7 +90,7 @@ export const PlaybooksPage: FC = () => {
             : `Run ${playbook.useCount} ${playbook.useCount === 1 ? 'time' : 'times'}`}
         </p>
       </div>
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center gap-1">
         <Button size="sm" variant="secondary" onClick={() => run(playbook)}>
           <Play className="size-4" />
           Run
