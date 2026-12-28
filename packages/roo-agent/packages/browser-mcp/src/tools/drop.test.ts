@@ -21,6 +21,7 @@ interface FakeOptions {
 
 function fakeBrowser(options: FakeOptions = {}) {
   const calls: string[] = []
+  const points: Array<{ type: string; x?: number; y?: number }> = []
   let probe:
     | {
         overs: number
@@ -40,6 +41,7 @@ function fakeBrowser(options: FakeOptions = {}) {
       }),
       resolveNode: async () => ({ object: { objectId: 'target' } }),
       describeNode: async () => ({ node: { backendNodeId: 77 } }),
+      getNodeForLocation: async () => ({ backendNodeId: 5 }),
       setFileInputFiles: async (params: { files: string[] }) => {
         calls.push(`DOM.setFileInputFiles ${params.files.length}`)
       },
@@ -47,9 +49,12 @@ function fakeBrowser(options: FakeOptions = {}) {
     Input: {
       dispatchDragEvent: async (params: {
         type: string
+        x?: number
+        y?: number
         data: { files?: string[]; items: Array<{ mimeType: string }> }
       }) => {
         calls.push(`drag ${params.type}`)
+        points.push({ type: params.type, x: params.x, y: params.y })
         if (!probe) return
         if (params.type === 'dragOver') {
           probe.overs++
@@ -107,9 +112,12 @@ function fakeBrowser(options: FakeOptions = {}) {
     observe: () => ({
       resolveRef: async () => ({ session, backendNodeId: 5 }),
     }),
-    pages: { getInfo: () => undefined },
+    pages: {
+      getInfo: () => undefined,
+      getSession: async () => ({ session }),
+    },
   } as unknown as BrowserSession
-  return { browser, calls }
+  return { browser, calls, points }
 }
 
 class PageElement extends EventTarget {
@@ -166,6 +174,7 @@ function fakePage(options: {
       }),
       resolveNode: async () => ({ object: { objectId: 'target' } }),
       describeNode: async () => ({ node: { backendNodeId: 77 } }),
+      getNodeForLocation: async () => ({ backendNodeId: 5 }),
       setFileInputFiles: async () => ({}),
     },
     Input: {
@@ -458,6 +467,38 @@ describe('drop tool', () => {
     expect(text).toContain('covered by <div#y>')
     expect(text).toContain('nothing was dropped')
     expect(dragged).toEqual([])
+  })
+
+  it('drops at x and y when the target has no ref', async () => {
+    const { browser, calls, points } = fakeBrowser({ nativeFiles: true })
+    const result = await executeTool(
+      drop,
+      { page: 1, x: 120, y: 80, file },
+      { session: browser },
+    )
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({
+      page: 1,
+      x: 120,
+      y: 80,
+      via: 'native',
+      received: { files: 1, handled: true },
+    })
+    expect(points[0]).toEqual({ type: 'dragEnter', x: 120, y: 80 })
+    expect(calls).toContain('drag drop')
+  })
+
+  it('refuses a ref and coordinates together, or half a point', async () => {
+    const { browser, calls } = fakeBrowser()
+    for (const args of [
+      { page: 1, ref: 'e4', x: 120, y: 80, file },
+      { page: 1, x: 120, file },
+      { page: 1, y: 80, file },
+    ]) {
+      const result = await executeTool(drop, args, { session: browser })
+      expect(result.isError).toBe(true)
+    }
+    expect(calls).toEqual([])
   })
 
   it('rejects missing files and empty drops', async () => {
