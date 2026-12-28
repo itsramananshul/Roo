@@ -6,7 +6,8 @@
  * A leased call belongs to its conversation: every turn of one conversation
  * shares the tabs it opened, and the tabs of the current turn's browser
  * context (the tab the user started the run on and tabs attached to the
- * message) count as handed over by the user.
+ * message) count as handed over by the user. In Full access every tab of the
+ * user does.
  */
 
 import type { BrowserSession } from '@roo/browser-core/core/session'
@@ -68,6 +69,7 @@ export function conversationCaller(input: {
   conversationId: string
   label?: string
   browserContext: BrowserContext | undefined
+  fullAccess?: boolean
 }): TabCaller {
   const current = contextTabId(input.session, input.browserContext)
   return {
@@ -75,5 +77,6 @@ export function conversationCaller(input: {
     label: input.label ?? 'agent run',
     grantedTabIds: grantedTabIds(input.session, input.browserContext),
     ...(current !== undefined && { contextTabId: current }),
+    ...(input.fullAccess && { fullAccess: true }),
   }
 }

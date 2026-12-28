@@ -15,7 +15,7 @@ Roo serves **57 browser tools** and **19 server tools** on one MCP catalogue. It
 
 | Tool | What it does | Access |
 |---|---|---|
-| `tabs` | List, open, close and find the active tab, or bring a page to the front to show it to you. Prefers cloning a tab you are using over taking it over. `list` shows the owner of each tab: an agent owns the tabs it opens (and tabs you hand it), another agent's tab is refused, and your own tabs are only shown or read unless you asked to close them and approved the close. `release`/`handoff` give a tab back. An agent's tabs keep rendering in the background. | Changes state |
+| `tabs` | List, open, close and find the active tab, or bring a page to the front to show it to you. Prefers cloning a tab you are using over taking it over. `list` shows the owner of each tab: an agent owns the tabs it opens (and tabs you hand it), another agent's tab is refused, and your own tabs are only shown or read unless you asked to close them and approved the close. In Full access the agent may use and close your own tabs without asking. `release`/`handoff` give a tab back. An agent's tabs keep rendering in the background. | Changes state |
 | `tab_groups` | List groups, group pages, update a group (title, color, collapsed), ungroup pages or close a group. | Changes state |
 | `windows` | List, create, close or focus browser windows. | Changes state |
 | `popups` | List and close tabs or windows that pages opened by themselves (`window.open`, `target=_blank`). | Changes state |

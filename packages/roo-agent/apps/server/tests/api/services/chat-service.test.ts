@@ -733,7 +733,7 @@ describe('ChatService single mode', () => {
   function createRealBrowserMcp() {
     return new BrowserMcpModule({
       version: 'test',
-      browserSession: {} as never,
+      browserSession: { pages: { getTabId: () => undefined } } as never,
       conversationRuns: { activeRun: () => undefined } as never,
       tabGroups: { addCreatedPages: () => {} },
     })

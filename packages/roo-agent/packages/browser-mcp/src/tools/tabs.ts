@@ -303,6 +303,12 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       refreshed ??
       ctx.session.pages.getInfo(pageId) ??
       (await ctx.session.pages.list()).find((p) => p.pageId === pageId)
+    // Before the check below claims it: a tab of the user keeps their unsaved
+    // work, whoever closes it.
+    const users =
+      ctx.caller &&
+      info &&
+      ownership.view(info.tabId, ctx.caller).kind !== 'you'
     if (ctx.caller && info && typeof info.tabId === 'number') {
       const approved =
         !ownership.heldByOther(info.tabId, ctx.caller) &&
@@ -323,10 +329,6 @@ async function closePages(ctx: ToolContext, ids: number[]) {
       await ctx.session.pages.close(pageId)
     } catch (error) {
       if (error instanceof PageStillOpenError && error.askingToLeave) {
-        const users =
-          ctx.caller &&
-          info &&
-          ownership.view(info.tabId, ctx.caller).kind !== 'you'
         refused.push(
           `${error.message} ${users ? USER_ANSWERS_LEAVE : LEAVE_DIALOG_HINT}`,
         )
