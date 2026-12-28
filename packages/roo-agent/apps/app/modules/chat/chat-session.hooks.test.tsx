@@ -217,6 +217,25 @@ describe('a side panel opened again', () => {
     await panel.unmount()
   }, 10_000)
 
+  it('tries a live unsaved chat again when the server could not tell of it', async () => {
+    const live = '00000000-0000-4000-8000-0000000000e2'
+    await conversationPanelSelectionsStorage.setValue({ 7: live })
+    runIs(live, 'running', said('user', 'hello'))
+    server.follow = holdReply
+    // The server has yet to resume the run after a restart.
+    server.resuming.add(live)
+    let panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().conversationId).not.toBe(live)
+    await panel.unmount()
+    server.resuming.clear()
+    panel = await mountSession()
+    await panel.settle()
+    expect(panel.session().conversationId).toBe(live)
+    expect(shownTexts(panel.session().messages)).toContain('user: hello')
+    await panel.unmount()
+  })
+
   it('is blank again after the user starts a new chat', async () => {
     savedConversation(
       { id, targetType: 'browseros', providerId: OPENAI.id },
