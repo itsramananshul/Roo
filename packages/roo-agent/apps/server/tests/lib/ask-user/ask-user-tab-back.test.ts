@@ -151,6 +151,36 @@ describe('a tab the user closes instead of answering', () => {
     expect(broker.list('conv-1')).toHaveLength(0)
   })
 
+  for (const isKnown of [true, false]) {
+    it(`leaves no lock behind, with ${isKnown ? 'a' : 'no'} known tab id`, async () => {
+      const session = loginSession()
+      if (!isKnown) {
+        session.pages.refresh = async () => undefined
+        session.pages.getInfo = () => undefined
+      }
+      const pending = executeTool(
+        createAskUserToolFactory({
+          broker: new AskUserBroker(),
+          snapshotPage: async () => '',
+          tabCheckMs: 2,
+        })({ conversationId: 'conv-1', getBrowserContext: () => undefined }),
+        { kind: 'takeover', question: 'Please sign in.', page: PAGE },
+        { session, caller } as never,
+      )
+      await Bun.sleep(20)
+      expect(handoffBlocksCall(session, 'act', { page: PAGE })).not.toBeNull()
+
+      session.pages.list = async () => []
+      const text = await Promise.race([
+        pending.then(textOf),
+        Bun.sleep(200).then(() => 'still open'),
+      ])
+      expect(text).toContain('closed the tab')
+      expect(challengeHandoffOf(session, PAGE)).toBeUndefined()
+      expect(handoffBlocksCall(session, 'act', { page: PAGE })).toBeNull()
+    })
+  }
+
   it('keeps the question while the browser does not answer', async () => {
     const session = loginSession()
     session.pages.list = async () => {
