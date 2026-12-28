@@ -37,7 +37,7 @@ import {
   mergeMcpToolTimeoutEnv,
 } from './mcp-tool-timeouts'
 import { type OpenCodeAsking, openCodeAsking } from './opencode-asking'
-import { acpWorkspaceDir, ROO_ACP_INSTRUCTIONS } from './roo-instructions'
+import { acpWorkspaceDir, rooAcpInstructions } from './roo-instructions'
 
 export interface BuildAcpAgentPolicyInput {
   agent: AcpAgentDefinition
@@ -82,7 +82,7 @@ export async function buildAcpAgentPolicy(
 ): Promise<AcpAgentPolicy> {
   const accessMode = input.accessMode ?? 'full'
   // Every mode says when the agent may stop or ask (access-mode-rules.ts).
-  const instructions = `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection(accessMode)}\n`
+  const instructions = `${rooAcpInstructions(accessMode === 'full')}\n${accessModeSection(accessMode)}\n`
   // One shared workspace for every conversation; holds the CLAUDE.md / AGENTS.md
   // copy of the instructions and is the default working directory. The runtime
   // materializes it once; here we only need its path.

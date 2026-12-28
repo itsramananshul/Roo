@@ -38,6 +38,15 @@ To compare or summarize across several open tabs, read them together with \`tabs
 Stop only when the task is done, or when something only the user can resolve blocks it: a login, CAPTCHA, 2FA, payment details, missing information, or a choice between genuinely ambiguous options. Then say exactly what is blocking you and what you already did.
 `
 
+/** The ACP instructions for Full access: only the blockers the user alone owns. */
+export function rooAcpInstructions(fullAccess: boolean): string {
+  if (!fullAccess) return ROO_ACP_INSTRUCTIONS
+  return ROO_ACP_INSTRUCTIONS.replace(
+    'Stop only when the task is done, or when something only the user can resolve blocks it: a login, CAPTCHA, 2FA, payment details, missing information, or a choice between genuinely ambiguous options. Then say exactly what is blocking you and what you already did.',
+    'Stop only when the task is done, or for what only the user can resolve: a login, CAPTCHA, 2FA, or payment details. Then say exactly what is blocking you and what you already did.',
+  )
+}
+
 /** On-disk name of the shared ACP workspace directory under the Roo dir. */
 const ACP_WORKSPACE_DIR = join('agents', 'acp-workspace')
 

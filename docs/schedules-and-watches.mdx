@@ -60,9 +60,11 @@ issues.
 - Runs have no time limit while they work. If Roo closes mid-run, the run is marked failed with
   “Interrupted: the browser closed or restarted during this run”. If only that profile
   closed, another open profile picks the run up within about a minute.
-- A task that needs you asks a question and waits. Click the notification to answer in the side
-  panel, or open the run in **Results**. If nobody answers within 24 hours, the run is marked
-  failed and isn’t retried. Stopping the run takes the question back.
+- In the background a task cannot ask you: `ask_user` tells the agent at once that nobody is
+  there, so it goes on without it or stops and reports what it could not do. While a run has
+  its side panel open it can still ask a question and wait: click the notification to answer
+  in the side panel, or open the run in **Results**. If nobody answers within 24 hours, the run
+  is marked failed and isn’t retried. Stopping the run takes the question back.
 - A task works on a page of its own in the background, also when it runs on a coding agent.
 - Tasks always run in [Full access](access-modes.mdx): Roo usually doesn’t ask before it clicks, sends
   or changes things. On a Mac it still asks before it deletes something in another app, unless the

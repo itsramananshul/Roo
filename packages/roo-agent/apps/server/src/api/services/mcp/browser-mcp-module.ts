@@ -44,7 +44,7 @@ import type { KlavisService } from '../klavis'
 import type { ServerActivity } from '../server-activity'
 import { dispatchBrowserTool } from './browser-tool-dispatch'
 import { ConversationTabGroups } from './conversation-tab-groups'
-import { MCP_INSTRUCTIONS } from './mcp-prompt'
+import { mcpInstructionsFor } from './mcp-prompt'
 import { buildServerTools } from './server-tools'
 import {
   conversationCaller,
@@ -339,7 +339,11 @@ export class BrowserMcpModule {
         },
         readOnly,
       ),
-    ]
+    ].map((tool) =>
+      lease?.accessMode === 'full' && tool.fullAccessDescription
+        ? { ...tool, description: tool.fullAccessDescription }
+        : tool,
+    )
     const selectedServerNames = lease?.browserContext?.enabledMcpServers ?? []
 
     const server = createBrowserMcpServer({
@@ -350,7 +354,7 @@ export class BrowserMcpModule {
       defaultWindowId: lease?.browserContext?.windowId,
       // Long browser tools (crawl, wait, downloads) hand back before it.
       callBudgetMs: toolCallBudgetMs,
-      instructions: MCP_INSTRUCTIONS,
+      instructions: mcpInstructionsFor(lease?.accessMode === 'full'),
       ...(input.listChanged !== undefined && {
         listChanged: input.listChanged,
       }),

@@ -246,6 +246,20 @@ describe('access mode', () => {
     expect(prompt).toContain('wait for the user’s go-ahead')
     expect(prompt).toContain('observe and report')
   })
+
+  it('does not tell a Full access agent to pause and ask or hand decisions over', () => {
+    const full = buildRegular({ accessMode: 'full', goal: 'Finish the report' })
+    expect(full).not.toMatch(/pause and ask|login or decision/i)
+    expect(full).not.toContain(
+      'or a choice between genuinely ambiguous options',
+    )
+    for (const mode of ['auto', 'manual'] as const) {
+      const text = buildRegular({ accessMode: mode, goal: 'Finish the report' })
+      expect(text).toContain('pause and ask')
+      expect(text).toContain('login or decision')
+      expect(text).toContain('genuinely ambiguous options')
+    }
+  })
 })
 
 // ---------------------------------------------------------------------------

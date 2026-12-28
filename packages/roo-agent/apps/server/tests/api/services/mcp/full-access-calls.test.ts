@@ -117,4 +117,34 @@ describe('a browser call knows whether its chat is in Full access', () => {
     expect(await connect(lease('chat').token)()).toBeFalsy()
     expect(await connect()()).toBeFalsy()
   })
+
+  it('gives Full access tool descriptions that do not say to ask first', () => {
+    const descriptions = (leaseToken?: string) =>
+      (
+        module.createMcpServer({ leaseToken }) as unknown as {
+          _registeredTools: Record<string, { description: string }>
+        }
+      )._registeredTools
+    const full = descriptions(lease('chat', 'full').token)
+    const auto = descriptions(lease('chat', 'auto').token)
+
+    expect(auto.tabs?.description).toContain(
+      'ask once with ask_user kind `approval`',
+    )
+    expect(full.tabs?.description).toContain('Full access')
+    expect(full.tabs?.description).not.toMatch(
+      /ask_user|approval|approved|confirm|ask the user/i,
+    )
+
+    expect(auto.webmcp?.description).toContain('confirm with the user first')
+    expect(full.webmcp?.description).not.toMatch(/confirm|ask the user/i)
+
+    expect(auto.native_prompt?.description).toContain('or ask the user')
+    expect(full.native_prompt?.description).not.toMatch(/ask the user/i)
+
+    expect(auto.ask_user?.description).toContain('Pause and ask the user')
+    expect(full.ask_user?.description).not.toMatch(
+      /approval|pause and ask|wait for a yes/i,
+    )
+  })
 })

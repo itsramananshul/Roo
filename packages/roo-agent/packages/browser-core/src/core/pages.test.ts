@@ -570,6 +570,17 @@ describe('PageManager', () => {
       browser.unblock()
     }, 30_000)
 
+    it('does not ask the user to answer a stuck dialog in Full access', () => {
+      const error = new PageUnresponsiveError(3, 'https://stuck.test/')
+      expect(error.messageFor(false)).toBe(error.message)
+      expect(error.message).toContain('Ask the user to answer it in the tab')
+      expect(error.messageFor(true)).not.toMatch(/ask the user/i)
+      expect(error.messageFor(true)).toContain('navigate action="reload"')
+      // A loading page waits on its server; asking is not part of that text.
+      const loading = new PageUnresponsiveError(4, 'https://slow.test/', true)
+      expect(loading.messageFor(true)).toBe(loading.message)
+    })
+
     it('says a page still loading waits on its server, not on a dialog', async () => {
       const browser = blockedBrowser()
       Object.assign(browser.cdp.Browser, {

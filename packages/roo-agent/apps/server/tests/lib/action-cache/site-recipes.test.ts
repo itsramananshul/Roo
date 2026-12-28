@@ -583,6 +583,7 @@ describe('playbook_replay with a site recipe', () => {
     expect(result.isError).toBeUndefined()
     const text = JSON.stringify(result.content)
     expect(text).toContain('Stopped before step 1')
+    expect(text).toContain('otherwise ask the user first')
     expect(text).toContain('1. Click button \\"Place order\\"')
     expect(text).toContain('2. Press Enter')
     expect(result.structuredContent).toMatchObject({
@@ -607,6 +608,16 @@ describe('playbook_replay with a site recipe', () => {
     expect(resumed.structuredContent).toMatchObject({
       replay: { stoppedAt: { step: 2, reason: 'needs_confirmation' } },
     })
+
+    // In Full access it decides for itself instead of asking the user.
+    const full = await executeTool(
+      tool,
+      { page: 1, recipe: recipe.id },
+      { session: fakeSession(`${SHOP}/`), fullAccess: true },
+    )
+    const fullText = JSON.stringify(full.content)
+    expect(fullText).not.toMatch(/ask the user/i)
+    expect(fullText).toContain('decide yourself')
   })
 
   it('stops at typed text the recipe did not keep', async () => {
@@ -635,6 +646,15 @@ describe('playbook_replay with a site recipe', () => {
     expect(result.structuredContent).toMatchObject({
       replay: { stoppedAt: { step: 1, reason: 'needs_value' } },
     })
+
+    const full = await executeTool(
+      tool,
+      { page: 1, recipe: recipe.id },
+      { session: fakeSession(`${SHOP}/`), fullAccess: true },
+    )
+    const fullText = JSON.stringify(full.content)
+    expect(fullText).not.toMatch(/ask the user/i)
+    expect(fullText).toContain('value this request gives')
   })
 
   it('refuses a page on another site and an unknown recipe', async () => {
@@ -683,6 +703,24 @@ describe('site recipes dispatch effect', () => {
       url: `${SHOP}/`,
       siteRecipes: [{ stepCount: 3 }],
     })
+
+    recorder.begin('c13', 'search running shoes')
+    const full = await effect({
+      call: {
+        tool: { name: 'navigate', annotations: {} },
+        args: { page: 2, url: `${SHOP}/` },
+        context: { session: fakeSession(`${SHOP}/`), fullAccess: true },
+        lease: { conversationId: 'c13' },
+      } as never,
+      result: {
+        content: [{ type: 'text', text: 'navigated' }],
+        structuredContent: { page: 2, url: `${SHOP}/` },
+      },
+      durationMs: 1,
+    })
+    const fullHint = JSON.stringify(full?.content)
+    expect(fullHint).toContain('[site recipes]')
+    expect(fullHint).not.toMatch(/ask the user/i)
   })
 })
 

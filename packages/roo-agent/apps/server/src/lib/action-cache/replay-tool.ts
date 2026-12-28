@@ -276,6 +276,7 @@ export function createPlaybookReplayTool(
       return replayResult(target.label, target.scope, entries.length, outcome, {
         healAttempted: healUsed,
         notices,
+        fullAccess: ctx.fullAccess === true,
       })
     },
   })
@@ -388,7 +389,15 @@ async function replayRecipe(
       .catch(() => undefined)
   }
   const stopAt = heldBack ? submitAt : -1
-  return recipeResult(recipe, scope, actions, outcome, stopAt, notices)
+  return recipeResult(
+    recipe,
+    scope,
+    actions,
+    outcome,
+    stopAt,
+    notices,
+    ctx.fullAccess === true,
+  )
 }
 
 function recipeOutcome(
@@ -412,6 +421,7 @@ function recipeResult(
   outcome: ReplayOutcome,
   submitAt: number,
   notices: readonly string[],
+  fullAccess: boolean,
 ): ToolResult {
   const stopped = outcome.stoppedAt
   const submitAction = submitAt === -1 ? undefined : actions[submitAt]
@@ -454,8 +464,11 @@ function recipeResult(
       step < actions.length
         ? `After that step you may call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}, or carry on with the normal browser tools.`
         : 'That was the last step of the recipe; check the page shows the result, then continue with the normal browser tools.'
+    const decide = fullAccess
+      ? 'do this step yourself if this request clearly asks for it; in Full access decide yourself whether it is needed and say what you chose.'
+      : 'do this step yourself only if this request clearly asks for it, otherwise ask the user first.'
     lines.push(
-      `Stopped before step ${step} (${describeRecipeStep(submitAction)}): it would submit or change something, so replay does not do it. Snapshot the page and check it; do this step yourself only if this request clearly asks for it, otherwise ask the user first. Steps left from the earlier visit:`,
+      `Stopped before step ${step} (${describeRecipeStep(submitAction)}): it would submit or change something, so replay does not do it. Snapshot the page and check it; ${decide} Steps left from the earlier visit:`,
       ...remainingSteps(actions, submitAt),
       next,
     )
@@ -474,9 +487,12 @@ function recipeResult(
       stopped.index + 1 < actions.length
         ? `; you may then call playbook_replay with recipe="${recipe.id}" and resumeFrom=${step + 1}.`
         : '. That was the last step.'
+    const valueHelp = fullAccess
+      ? 'use the value this request gives, or pick the most reasonable value and say what you chose'
+      : 'use the value this request gives, or ask the user for it, or let them type it'
     lines.push(
       stopped.reason === 'needs_value'
-        ? `Stopped at step ${step} (${what}): ${detail}. Do this step yourself (use the value this request gives, or ask the user for it, or let them type it)${valueNext} Steps left from the earlier visit:`
+        ? `Stopped at step ${step} (${what}): ${detail}. Do this step yourself (${valueHelp})${valueNext} Steps left from the earlier visit:`
         : `Stopped at step ${step} (${what}): ${detail}. The page differs from the earlier visit from here, so nothing more was done. Take a snapshot and continue the task with the normal browser tools. Steps left from the earlier visit:`,
       ...remainingSteps(actions, stopped.index),
     )
@@ -489,7 +505,11 @@ function replayResult(
   scopeKey: string,
   total: number,
   outcome: ReplayOutcome,
-  options: { healAttempted: boolean; notices: readonly string[] },
+  options: {
+    healAttempted: boolean
+    notices: readonly string[]
+    fullAccess: boolean
+  },
 ): ToolResult {
   const lines = [
     `Replayed ${label} from the action cache:`,
@@ -537,10 +557,13 @@ function replayResult(
       `Take a snapshot, find that element, then call playbook_replay again with resumeFrom=${step} and healRef=<its ref>. ${stale}`,
     )
   } else if (stopped.reason === 'needs_value') {
+    const valueHelp = options.fullAccess
+      ? 'use the value this request gives, or pick the most reasonable value and say what you chose'
+      : 'ask the user for the value, or let them type it'
     lines.push(
       step < total
-        ? `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it), then call playbook_replay with resumeFrom=${step + 1}.`
-        : `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (ask the user for the value, or let them type it); that was the last step.`,
+        ? `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (${valueHelp}), then call playbook_replay with resumeFrom=${step + 1}.`
+        : `Stopped at step ${step} (${what}): ${stopped.detail}. Do this step yourself (${valueHelp}); that was the last step.`,
     )
   } else {
     lines.push(

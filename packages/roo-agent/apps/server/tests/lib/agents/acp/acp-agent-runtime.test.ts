@@ -31,7 +31,7 @@ import {
   AcpAgentRuntime,
   AcpAgentSessionBusyError,
 } from '../../../../src/lib/agents/acp/acp-agent-runtime'
-import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
+import { rooAcpInstructions } from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { DbConversationStore } from '../../../../src/lib/conversations/conversation-store'
 import { openRooDatabase } from '../../../../src/lib/db/client'
@@ -165,7 +165,7 @@ describe('AcpAgentRuntime', () => {
       sessionOptions: {
         model: 'claude-opus-4-1',
         systemPrompt: {
-          append: `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection('full')}\n`,
+          append: `${rooAcpInstructions(true)}\n${accessModeSection('full')}\n`,
         },
       },
       mcpServers: [

@@ -41,7 +41,12 @@ export function createSiteRecipesEffect(
       observed,
       (page) => call.context.session.pages.getInfo(page)?.url,
     )
-    const hint = await recorder.hint(conversationId, call.tool.name, url)
+    const hint = await recorder.hint(
+      conversationId,
+      call.tool.name,
+      url,
+      call.context.fullAccess === true,
+    )
     if (!hint) return
     return withHint(result, hint.text, hint.recipes)
   }

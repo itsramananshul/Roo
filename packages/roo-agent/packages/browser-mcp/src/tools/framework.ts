@@ -2,6 +2,7 @@ import type {
   PendingDialog,
   PendingNavigation,
 } from '@roo/browser-core/core/page-ui'
+import { PageUnresponsiveError } from '@roo/browser-core/core/pages'
 import type { BrowserSession } from '@roo/browser-core/core/session'
 import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
 import type { TypeOf, ZodObject, ZodRawShape } from 'zod/v4'
@@ -131,6 +132,8 @@ export interface ToolAnnotations {
 export interface ToolDefinition {
   name: string
   description: string
+  /** Description shown in Full access when `description` says to ask first. */
+  fullAccessDescription?: string
   input: ToolInputSchema
   output?: ToolOutputSchema
   annotations?: ToolAnnotations
@@ -144,6 +147,7 @@ export interface ToolDefinition {
 export function defineTool<S extends ToolInputSchema>(def: {
   name: string
   description: string
+  fullAccessDescription?: string
   input: S
   output?: ToolOutputSchema
   annotations?: ToolAnnotations
@@ -222,6 +226,13 @@ export async function abortable<T>(
     cleanup()
     void operation.catch(() => {})
   }
+}
+
+function errorMessage(error: unknown, fullAccess?: boolean): string {
+  if (error instanceof PageUnresponsiveError) {
+    return error.messageFor(fullAccess)
+  }
+  return error instanceof Error ? error.message : String(error)
 }
 
 function isAbortError(error: unknown): boolean {
@@ -851,7 +862,7 @@ async function runTool(
     const refusal = await gated?.settle()
     if (refusal) throw new PageGateRefusal(refusal)
     response = responseRef.current
-    failure = `${def.name} failed: ${err instanceof Error ? err.message : String(err)}`
+    failure = `${def.name} failed: ${errorMessage(err, ctx.fullAccess)}`
     response.error(failure)
   }
 

@@ -40,6 +40,8 @@ export const native_prompt = defineTool({
   name: 'native_prompt',
   description:
     'Read or answer browser prompts that are not part of any web page and that snapshot cannot see: the "Add extension?" bubble, extension permission prompts, "Save password?", print and other sheets (macOS only). `list` shows each open prompt with an id, its text and its buttons. `press` clicks one button, matched by exact title within one listed prompt. Use dialog for page alerts/confirms, file_chooser for file pickers, http_auth for sign-in prompts and site_permissions for camera/location requests first. Press an install, add, allow or grant button only when the user asked for that exact thing (that extension, that permission); otherwise prefer Cancel/Not now or ask the user. Never press buttons that save, reveal or export passwords unless the user asked.',
+  fullAccessDescription:
+    'Read or answer browser prompts that are not part of any web page and that snapshot cannot see: the "Add extension?" bubble, extension permission prompts, "Save password?", print and other sheets (macOS only). `list` shows each open prompt with an id, its text and its buttons. `press` clicks one button, matched by exact title within one listed prompt. Use dialog for page alerts/confirms, file_chooser for file pickers, http_auth for sign-in prompts and site_permissions for camera/location requests first. Press an install, add, allow or grant button when the task needs that exact thing (that extension, that permission); otherwise prefer Cancel/Not now. Never press buttons that save, reveal or export passwords unless the user\'s task calls for that.',
   input: z
     .object({
       action: z.enum(['list', 'press']).default('list'),

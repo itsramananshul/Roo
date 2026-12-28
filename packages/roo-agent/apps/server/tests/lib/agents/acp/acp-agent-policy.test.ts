@@ -14,7 +14,10 @@ import {
   buildAcpAgentPolicy,
   readsPersonalSettings,
 } from '../../../../src/lib/agents/acp/acp-agent-policy'
-import { ROO_ACP_INSTRUCTIONS } from '../../../../src/lib/agents/acp/roo-instructions'
+import {
+  ROO_ACP_INSTRUCTIONS,
+  rooAcpInstructions,
+} from '../../../../src/lib/agents/acp/roo-instructions'
 import type { AcpAgentDefinition } from '../../../../src/lib/agents/agent-types'
 import { HOST_ACP_ADAPTER_CONFIG } from '../../../../src/lib/agents/host-acp/config'
 import { resolveAcpSpawnCommand } from '../../../../src/lib/agents/host-acp/launcher'
@@ -179,7 +182,7 @@ describe('buildAcpAgentPolicy', () => {
       model: 'claude-opus-4-1',
       // Every mode carries its rules on when to stop or ask; full by default.
       systemPrompt: {
-        append: `${ROO_ACP_INSTRUCTIONS}\n${accessModeSection('full')}\n`,
+        append: `${rooAcpInstructions(true)}\n${accessModeSection('full')}\n`,
       },
     })
     expect(policy.fullAccessModeCandidates).toEqual(['bypassPermissions'])

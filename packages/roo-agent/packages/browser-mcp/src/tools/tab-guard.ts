@@ -91,6 +91,9 @@ export async function checkTabDrive(
   if (decision.reason === 'other-agent') {
     return `Page ${pageId} is in use by another agent (${decision.claim.label}). Agents never take each other's tabs: open your own with tabs action="new" (copy the URL from tabs list), or wait until that agent releases it.`
   }
+  if (caller.fullAccess) {
+    return `Page ${pageId} is not yours to drive right now. Open your own copy with tabs action="new" and its URL from tabs list, then work in that page.`
+  }
   const handedOff =
     decision.claim?.mark === 'handoff' && decision.claim.ownerId === caller.id
   return handedOff
@@ -166,6 +169,10 @@ export const LEAVE_DIALOG_HINT =
 export const CLOSE_APPROVAL_HINT =
   'If the user asked you to close it, ask once with ask_user kind "approval" and close_pages listing every page to close; after they approve, close'
 
+/** What Full access is told instead of CLOSE_APPROVAL_HINT. */
+export const FULL_CLOSE_HINT =
+  'In Full access close it with tabs action="close" when the task needs it.'
+
 /**
  * Closing a window or a tab group closes every tab in it, so it takes the same
  * right as closing those tabs one by one (tabs close): the user's own tabs
@@ -195,7 +202,10 @@ export function refuseClosingUserTabs(
     return `${what} also holds ${hidden} tab(s) that are not in tabs list, such as an extension's page. They may be the user's, so leave it open. ${own}`
   }
   if (keptPages.length > 0) {
-    return `${what} holds the user's own page(s) ${keptPages.map((page) => page.pageId).join(', ')}. ${CLOSE_APPROVAL_HINT} it again. ${own}`
+    const next = caller.fullAccess
+      ? `${FULL_CLOSE_HINT} ${own}`
+      : `${CLOSE_APPROVAL_HINT} it again. ${own}`
+    return `${what} holds the user's own page(s) ${keptPages.map((page) => page.pageId).join(', ')}. ${next}`
   }
   for (const tabId of tabIds) {
     ownership.takeCloseGrant(tabId, caller, pageByTab.get(tabId)?.url)
