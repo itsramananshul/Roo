@@ -26,6 +26,7 @@ import {
   server,
   shownTexts,
   storageTiming,
+  triedSockets,
   unroutePanel,
 } from './chat-session.test-harness'
 
@@ -59,6 +60,28 @@ function runIs(
 }
 
 describe('a chat in the side panel', () => {
+  it('holds none of the few HTTP connections, sending or following', async () => {
+    const socket = 'ws://127.0.0.1:1/stream-socket'
+    const sending = await mountSession()
+    await sending.run((s) => s.sendMessage({ text: 'hello' }))
+    expect(triedSockets).toEqual([socket])
+    await sending.unmount()
+
+    await resetServer()
+    server.follow = holdReply
+    await routeRunToPanel({
+      conversationId: '00000000-0000-4000-8000-0000000000f1',
+      runId: 'run-1',
+      status: 'running',
+      messages: [said('user', 'job')],
+      target: { type: 'browseros', providerId: OPENAI.id },
+    })
+    const following = await mountSession()
+    await following.settle()
+    expect(triedSockets).toEqual([socket])
+    await following.unmount()
+  })
+
   it('sends to the selected provider and shows the reply', async () => {
     const panel = await mountSession()
     await panel.run((s) => s.sendMessage({ text: 'hello' }))

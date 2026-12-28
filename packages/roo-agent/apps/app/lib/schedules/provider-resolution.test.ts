@@ -7,6 +7,8 @@ const fetchBodies: Array<Record<string, unknown>> = []
 let declinedApps: string[] = []
 let mcpServers: Array<Record<string, unknown>> = []
 const originalFetch = globalThis.fetch
+const originalSocket = globalThis.WebSocket
+const triedSockets: string[] = []
 
 const createRooProvider = () => ({
   id: 'openai-1',
@@ -105,6 +107,15 @@ const providers: LlmProviderConfig[] = [
 beforeEach(() => {
   storageValues.clear()
   fetchBodies.length = 0
+  triedSockets.length = 0
+  // No stream socket opens here, so the chat is a fetch in the end.
+  globalThis.WebSocket = class {
+    onclose: (() => void) | undefined
+    constructor(url: string) {
+      triedSockets.push(new URL(url).pathname)
+      queueMicrotask(() => this.onclose?.())
+    }
+  } as unknown as typeof WebSocket
   declinedApps = []
   mcpServers = []
   storageValues.set('providers', providers)
@@ -129,6 +140,7 @@ beforeEach(() => {
 
 afterEach(() => {
   globalThis.fetch = originalFetch
+  globalThis.WebSocket = originalSocket
 })
 
 describe('scheduled provider resolution', () => {
@@ -152,6 +164,12 @@ describe('scheduled provider resolution', () => {
     for (const field of ['apiKey', 'model', 'provider', 'baseUrl']) {
       expect(field in fetchBodies[0]).toBe(false)
     }
+  })
+
+  it('holds none of the few HTTP connections while the task runs', async () => {
+    const { getChatServerResponse } = await import('./getChatServerResponse')
+    await getChatServerResponse({ message: 'Run my schedule' })
+    expect(triedSockets).toEqual(['/stream-socket'])
   })
 
   it('sends the apps the user declined to connect', async () => {

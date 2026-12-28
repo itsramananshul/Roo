@@ -28,6 +28,8 @@ export interface ConversationPanelBrokerDeps {
    */
   identify?(): Promise<ThisWorker>
   fetch(input: string, init: RequestInit): Promise<Response>
+  /** For the panel stream, which stays open (see streamFetch.ts). */
+  fetchStream(input: string, init: RequestInit): Promise<Response>
   getTab(
     tabId: number,
   ): Promise<{ id?: number; windowId: number; url?: string }>
@@ -1172,7 +1174,7 @@ export class ConversationPanelBroker {
     )
     try {
       const query = await this.identityQuery()
-      const response = await this.deps.fetch(
+      const response = await this.deps.fetchStream(
         `${serverUrl}/chat/panels${query}`,
         {
           headers: { Accept: 'text/event-stream' },
