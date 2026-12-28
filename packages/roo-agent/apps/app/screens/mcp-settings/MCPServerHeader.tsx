@@ -71,8 +71,8 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
         <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-orange)]/10">
           <Server className="h-6 w-6 text-[var(--accent-orange)]" />
         </div>
-        <div className="flex-1">
-          <div className="mb-1 flex items-center justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2">
             <h2 className="font-semibold text-xl">Roo MCP Server</h2>
             <a
               href={DOCS_URL}
@@ -92,8 +92,8 @@ export const MCPServerHeader: FC<MCPServerHeaderProps> = ({
             <span className="whitespace-nowrap font-medium text-sm">
               Server URL:
             </span>
-            <div className="flex flex-1 items-center gap-2">
-              <div className="flex-1 rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm sm:max-w-md">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <div className="wrap-anywhere min-w-0 flex-1 rounded-lg border border-border bg-background px-3 py-2 font-mono text-sm sm:max-w-md">
                 {isLoading ? (
                   <span className="text-muted-foreground">Loading...</span>
                 ) : error ? (
