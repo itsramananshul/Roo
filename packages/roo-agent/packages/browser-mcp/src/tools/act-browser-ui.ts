@@ -141,9 +141,11 @@ export async function runWithBrowserUi<T>(
     if (popup.targetId !== undefined) return false
     // A middle click on something that opens no tab is not a blocked popup.
     if (popup.middleClick) return false
+    // Only a tab whose own Page.windowOpen is missing can belong to this one.
     const match = reachable.find(
       (other) =>
         !explained.has(other) &&
+        other.userGesture === undefined &&
         other.openerPageId === popup.openerPageId &&
         samePopupUrl(popup.url, other.url),
     )

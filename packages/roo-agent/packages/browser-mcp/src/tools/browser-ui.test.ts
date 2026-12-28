@@ -951,6 +951,43 @@ describe('popups', () => {
     })
   }, 10_000)
 
+  it('reports a blocked blank popup next to one that opened', async () => {
+    const b = fakeBrowser()
+    const blank = {
+      url: 'about:blank',
+      windowName: '',
+      windowFeatures: [],
+      userGesture: true,
+    }
+    b.setClick(async () => {
+      b.emitSession('Page.windowOpen', blank)
+      b.emitRoot('Target.targetCreated', {
+        targetInfo: {
+          targetId: 'T2',
+          type: 'page',
+          url: 'about:blank',
+          openerId: 'T1',
+        },
+      })
+      b.pages.push({
+        pageId: 2,
+        targetId: 'T2',
+        url: 'about:blank',
+        title: '',
+      })
+      b.emitSession('Page.windowOpen', blank)
+    })
+    const acted = await run(
+      act,
+      { page: 1, kind: 'click', ref: 'e9', diff: 'none' },
+      b.session,
+    )
+    expect(acted.structuredContent).toMatchObject({
+      opened: [{ page: 2 }],
+      blockedPopups: ['about:blank'],
+    })
+  }, 10_000)
+
   it('does not call a popup blocked when its target arrived before windowOpen', async () => {
     const b = fakeBrowser()
     b.setClick(async () => {
