@@ -96,12 +96,21 @@ export function stoppedTypingMessage(
 export type DestructiveKind = 'empty-trash' | 'uninstall' | 'erase' | 'delete'
 
 const DESTRUCTIVE_LABELS: ReadonlyArray<[DestructiveKind, RegExp]> = [
-  ['empty-trash', /\bempty\s+(the\s+)?(trash|bin)\b/i],
-  ['uninstall', /\buninstall/i],
-  ['erase', /\b(erase|wipe)\b/i],
+  [
+    'empty-trash',
+    /(?:^|[^\p{L}\p{N}])(?:empty\s+(?:the\s+)?(?:trash|bin)|papierkorb\s+(?:entleeren|leeren)|m[üu]lleimer\s+leeren|(?:entleeren|leeren)\s+.*papierkorb|vider\s+la\s+corbeille|vaciar\s+la\s+(?:papelera|basura)|svuota(?:re)?\s+(?:il\s+)?cestino|esvaziar\s+(?:a\s+)?lixeira|prullenbak\s+(?:legen|leegmaken)|очистить\s+корзину|очистка\s+корзины)(?=$|[^\p{L}\p{N}])|ゴミ箱を(?:空にする|空ける)|清空(?:废纸篓|回收站)|휴지통\s*비우기/iu,
+  ],
+  [
+    'uninstall',
+    /(?:^|[^\p{L}\p{N}])(?:uninstall|deinstallieren|d[ée]sinstaller|desinstalar|disinstalla|удалить)(?=$|[^\p{L}\p{N}])|アンインストール|卸载|卸載/iu,
+  ],
+  [
+    'erase',
+    /(?:^|[^\p{L}\p{N}])(?:erase|wipe|effacer|borrar|cancella(?:re)?|apagar|стереть)(?=$|[^\p{L}\p{N}])|抹掉|清除|消去|지우기/iu,
+  ],
   [
     'delete',
-    /\b(delete|remove|move\s+to\s+(the\s+)?(trash|bin)|put\s+in\s+(the\s+)?(trash|bin))\b/i,
+    /(?:^|[^\p{L}\p{N}])(?:delete|remove|move\s+to\s+(?:the\s+)?(?:trash|bin)|put\s+in\s+(?:the\s+)?(?:trash|bin)|l[öo]schen|entfernen|in\s+den\s+papierkorb\s+(?:legen|verschieben|werfen)|supprimer|(?:mettre|placer)\s+(?:à|a|dans)\s+la\s+corbeille|eliminar|elimina(?:re)?|mover\s+a\s+la\s+(?:papelera|basura)|enviar\s+a\s+la\s+(?:papelera|basura)|rimuovi|rimuovere|sposta(?:re)?\s+nel\s+cestino|excluir|remover|mover\s+para\s+(?:a\s+)?lixeira|verwijder(?:en)?|удалить|переместить\s+в\s+корзину)(?=$|[^\p{L}\p{N}])|削除|ゴミ箱(?:に|へ)(?:入れる|移動)|移除|删除|移到(?:废纸篓|回收站)|삭제|휴지통으로\s*이동/iu,
   ],
 ]
 
