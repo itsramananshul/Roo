@@ -15,6 +15,8 @@ export {
 interface PendingPick {
   promise: Promise<PickOutcome>
   abort: AbortController
+  /** Follows the Stop of each run that waits on it; the same one counts once. */
+  onStop: () => void
 }
 const pendingPicks = new Map<string, PendingPick>()
 
@@ -116,25 +118,19 @@ export const point = defineTool({
         // Still ask: the user may already be looking at it.
       }
       const abort = new AbortController()
-      const acting = {
+      const acting: PendingPick = {
         abort,
+        onStop: () => abort.abort(),
         promise: pickElement(ctx.session, args.page, {
           prompt: args.prompt,
           signal: abort.signal,
         }),
       }
       pick = acting
-      // The picker outlives this call when it hands back "still waiting", so
-      // the run's Stop must still take it off the page afterwards.
-      const stop = ctx.stopSignal
-      const onStop = () => abort.abort()
-      if (stop?.aborted) onStop()
-      else stop?.addEventListener('abort', onStop, { once: true })
       pendingPicks.set(key, acting)
       acting.promise
         .catch(() => undefined)
         .finally(() => {
-          stop?.removeEventListener('abort', onStop)
           if (pendingPicks.get(key) === acting) pendingPicks.delete(key)
         })
     }
@@ -143,6 +139,11 @@ export const point = defineTool({
         'point: nothing to wait for on this page; call point action=ask.',
       )
     }
+    // The picker outlives this call when it hands back "still waiting", so the
+    // Stop of the run that waits on it now must still take it off the page.
+    const stop = ctx.stopSignal
+    if (stop?.aborted) pick.onStop()
+    else stop?.addEventListener('abort', pick.onStop, { once: true })
 
     const waited = await waitWithin(
       pick,

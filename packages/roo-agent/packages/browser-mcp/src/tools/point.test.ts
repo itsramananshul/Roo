@@ -766,6 +766,25 @@ describe('point tool', () => {
     cancelPick(tab.session, 3)
   })
 
+  it('goes away with the Stop of a later run that waits on the same picker', async () => {
+    const tab = fakeTab()
+    const first = new AbortController()
+    const second = new AbortController()
+    const call = (action: 'ask' | 'wait', stopSignal: AbortSignal) =>
+      executeTool(
+        point,
+        { page: 3, action },
+        { session: tab.session, callBudgetMs: 1, stopSignal },
+      )
+    await call('ask', first.signal)
+    const waited = await call('wait', second.signal)
+    expect(waited.structuredContent).toMatchObject({ status: 'waiting' })
+
+    second.abort(new Error('stopped by the user'))
+    await tab.until(() => !tab.listening('Overlay.inspectNodeRequested'))
+    expect(tab.inspectMode()).toBe('none')
+  })
+
   it('checks back in even when the client has no call budget', async () => {
     const tab = fakeTab()
     const saved = pointTiming.checkInMs
