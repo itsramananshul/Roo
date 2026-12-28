@@ -5,6 +5,8 @@
  * the user's tab, not ask them to sign in once more.
  */
 
+import type { PageInfo } from '@roo/browser-core/core/pages'
+import { isCrashed } from '@roo/browser-core/core/sleeping-tabs'
 import { probeChallenge, showsSignInForm } from './challenge'
 import type { ToolContext } from './framework'
 import { pageUiOf } from './page-ui-notes'
@@ -19,6 +21,9 @@ export interface OpenSiteTab {
 
 /** Tabs looked into, so that a window full of them does not hold the agent. */
 const MAX_LOOKS = 6
+
+/** Tabs the browser put to sleep that are loaded again for a look. */
+const MAX_WAKES = 3
 
 /** By browser and agent, the tabs it was already told to try. */
 const toldTabs = new WeakMap<object, Map<string, Set<number>>>()
@@ -124,15 +129,23 @@ function siteBefore(
   return before === site ? undefined : before
 }
 
-async function asksToSignIn(ctx: ToolContext, pageId: number, url: string) {
+type Look = 'asks to sign in' | 'no sign-in form' | 'asleep'
+
+async function lookAt(
+  ctx: ToolContext,
+  page: { pageId: number; url: string },
+  wake: boolean,
+): Promise<Look> {
   try {
-    const { session } = await ctx.session.pages.getSession(pageId)
-    return (
+    const { session } = await ctx.session.pages.getSession(page.pageId, {
+      wake,
+    })
+    const asks =
       (await showsSignInForm(session)) ||
-      (await probeChallenge(session, url)) !== null
-    )
-  } catch {
-    return false
+      (await probeChallenge(session, page.url)) !== null
+    return asks ? 'asks to sign in' : 'no sign-in form'
+  } catch (error) {
+    return isCrashed(error) ? 'asleep' : 'no sign-in form'
   }
 }
 
@@ -173,10 +186,28 @@ export async function otherSignedInTab(
         rank(a) - rank(b) ||
         Number(isNamedSignIn(a)) - Number(isNamedSignIn(b)),
     )
-  for (const page of candidates.slice(0, MAX_LOOKS)) {
-    if (await asksToSignIn(ctx, page.pageId, page.url)) continue
-    told.add(page.pageId)
-    return { pageId: page.pageId, title: page.title, url: page.url }
+  const found = await firstSignedIn(ctx, candidates)
+  if (!found) return undefined
+  told.add(found.pageId)
+  return { pageId: found.pageId, title: found.title, url: found.url }
+}
+
+/** The first page without a sign-in form; sleeping tabs only as a last resort. */
+async function firstSignedIn(
+  ctx: ToolContext,
+  pages: readonly PageInfo[],
+): Promise<PageInfo | undefined> {
+  const asleep: PageInfo[] = []
+  let looks = 0
+  for (const page of pages) {
+    if (looks === MAX_LOOKS) break
+    const look = await lookAt(ctx, page, false)
+    if (look === 'no sign-in form') return page
+    if (look === 'asleep') asleep.push(page)
+    else looks++
+  }
+  for (const page of asleep.slice(0, MAX_WAKES)) {
+    if ((await lookAt(ctx, page, true)) === 'no sign-in form') return page
   }
   return undefined
 }

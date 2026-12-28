@@ -3,6 +3,7 @@
  * page tracker and tools over a fake CDP connection.
  */
 import { describe, expect, it } from 'bun:test'
+import { PageGoneError } from '@roo/browser-core/backends/cdp'
 import type { CdpConnection } from '@roo/browser-core/core/connection'
 import { BrowserSession } from '@roo/browser-core/core/session'
 import type { TabCaller } from '@roo/browser-core/core/tab-ownership'
@@ -21,11 +22,15 @@ interface FakeTab {
   title?: string
   /** Shows a sign-in form. */
   form?: boolean
+  /** Put to sleep by the browser: it has no page until it is loaded again. */
+  asleep?: boolean
+  windowId?: number
+  isPrivate?: boolean
 }
 
 function fakeBrowser(redirects: Record<string, FakeTab> = {}) {
   const open = new Map<number, FakeTab>()
-  const looked: number[] = []
+  const woken: number[] = []
   const handlers = new Map<string, Array<(p: unknown, sid: string) => void>>()
   let nextTab = 11
   const info = (tabId: number) => {
@@ -40,8 +45,10 @@ function fakeBrowser(redirects: Record<string, FakeTab> = {}) {
       isLoading: false,
       loadProgress: 1,
       isPinned: false,
-      windowId: 1,
-      browserProfileId: 'P1',
+      windowId: tab.windowId ?? 1,
+      browserContextId: 'C1',
+      // The browser names no profile for a private window.
+      ...(!tab.isPrivate && { browserProfileId: 'P1' }),
     }
   }
   const command = async (tabId: number, method: string, params: unknown) => {
@@ -49,11 +56,25 @@ function fakeBrowser(redirects: Record<string, FakeTab> = {}) {
     if (method === 'getFrameTree') {
       return { frameTree: { frame: { id: `T${tabId}`, url: '' } } }
     }
+    if (method === 'getNavigationHistory') {
+      return { currentIndex: 0, entries: [{ id: 1, url: tab?.url }] }
+    }
+    if (method === 'navigateToHistoryEntry' && tab) {
+      woken.push(tabId)
+      tab.asleep = false
+      return {}
+    }
+    if (tab?.asleep) throw new PageGoneError('crashed', method)
+    if (method === 'getLayoutMetrics') {
+      return { cssLayoutViewport: { clientWidth: 800, clientHeight: 600 } }
+    }
     if (method !== 'evaluate') return {}
     const { expression } = params as { expression: string }
     if (expression.includes('password')) {
-      looked.push(tabId)
       return { result: { value: tab?.form === true } }
+    }
+    if (expression.includes('readyState')) {
+      return { result: { value: { readyState: 'complete', url: tab?.url } } }
     }
     return { result: { value: null } }
   }
@@ -106,7 +127,7 @@ function fakeBrowser(redirects: Record<string, FakeTab> = {}) {
   const ctx: ToolContext = { session: browser, caller, fullAccess: true }
   return {
     open,
-    looked,
+    woken,
     ctx,
     openPage: async (url: string) => {
       const opened = await executeTool(tabs, { action: 'new', url }, ctx)
@@ -194,5 +215,58 @@ describe('a signed-in tab that is still called a sign-in page', () => {
     expect(await b.find(1)).toBe('https://app.example/inbox')
     expect(await b.find(1)).toBe('https://app.example/home')
     expect(await b.find(1)).toBeUndefined()
+  })
+})
+
+describe('signed-in tabs that are not simply open', () => {
+  const asked: FakeTab = { url: 'https://app.example/login', form: true }
+  const inbox = (more: Partial<FakeTab>): FakeTab => ({
+    url: 'https://app.example/inbox',
+    ...more,
+  })
+
+  it('leaves tabs asleep while an awake one will do', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    b.open.set(5, inbox({ asleep: true }))
+    b.open.set(6, inbox({ url: 'https://app.example/news' }))
+    expect(await b.find(1)).toBe('https://app.example/news')
+    expect(b.woken).toEqual([])
+  })
+
+  it('wakes them one at a time, until one shows no form', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    b.open.set(
+      5,
+      inbox({ url: 'https://app.example/a', asleep: true, form: true }),
+    )
+    b.open.set(6, inbox({ url: 'https://app.example/b', asleep: true }))
+    b.open.set(7, inbox({ url: 'https://app.example/c', asleep: true }))
+    b.open.set(8, { url: 'https://other.example/', asleep: true })
+    expect(await b.find(1)).toBe('https://app.example/b')
+    expect(b.woken).toEqual([5, 6])
+  })
+
+  it('does not wake a whole window of them', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    for (let tab = 20; tab < 30; tab++) {
+      b.open.set(tab, inbox({ asleep: true, form: true }))
+    }
+    expect(await b.find(1)).toBeUndefined()
+    expect(b.woken.length).toBeLessThanOrEqual(3)
+  })
+
+  it('finds one in another window, but never a private one', async () => {
+    const b = fakeBrowser()
+    b.open.set(4, asked)
+    b.open.set(
+      5,
+      inbox({ url: 'https://app.example/p', isPrivate: true, windowId: 2 }),
+    )
+    expect(await b.find(1)).toBeUndefined()
+    b.open.set(6, inbox({ windowId: 3 }))
+    expect(await b.find(1)).toBe('https://app.example/inbox')
   })
 })
