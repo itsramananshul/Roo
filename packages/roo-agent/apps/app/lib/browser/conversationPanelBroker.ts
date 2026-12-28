@@ -217,7 +217,11 @@ export class ConversationPanelBroker {
       // A background tab closing must not open its chat in the user's front
       // tab. It can still close that front tab's native panel as a side
       // effect; restore only the front tab's own chat in that case.
-      if (wasActive) {
+      const isFrontOpen = this.localState.open[frontKey] !== undefined
+      if (isFrontOpen && !frontShown) {
+        // A new chat, maybe with a message begun in it, stays that chat.
+        await this.restoreOpenPanel(front)
+      } else if (wasActive) {
         if (showedChat && conversationId) {
           // A panel in front that showed another chat keeps its own chat.
           await this.openChatInTab(front.id, frontShown ?? conversationId, {
@@ -225,15 +229,11 @@ export class ConversationPanelBroker {
             tabRemoved: true,
           })
         }
-      } else if (this.localState.open[frontKey]) {
-        if (frontShown) {
-          await this.openChatInTab(front.id, frontShown, {
-            tab: front,
-            tabRemoved: true,
-          })
-        } else {
-          await this.restoreOpenPanel(front)
-        }
+      } else if (isFrontOpen && frontShown) {
+        await this.openChatInTab(front.id, frontShown, {
+          tab: front,
+          tabRemoved: true,
+        })
       }
     })
     await cleaned
@@ -449,20 +449,29 @@ export class ConversationPanelBroker {
   }
 
   /**
-   * The side panel of this tab left this chat for an empty one. Its open
-   * receipt must not name the chat any more: the browser can close the panel
-   * together with another tab, and the receipt says what comes back.
+   * The side panel of this tab left this chat for an empty one. The browser
+   * can close the panel together with another tab, so nothing that says what
+   * comes back may name the chat any more.
    */
   leavePanelChat(tabId: number, conversationId: string): Promise<void> {
     return this.enqueue(async () => {
       await this.ensureLoaded()
       const key = String(tabId)
+      if (this.views[key]?.conversationId === conversationId) {
+        const { [key]: _, ...views } = this.views
+        await this.deps.writeViews(views)
+        this.views = views
+      }
+      const shown = (await this.currentSelections())[key]
       const { open, pendingOpen } = this.localState
-      const wasOpen = open[key]?.conversationId === conversationId
-      const wasPending = pendingOpen[key] === conversationId
-      if (!wasOpen && !wasPending) return
-      if (wasOpen) open[key] = {}
-      if (wasPending) delete pendingOpen[key]
+      // The receipt can name an even older chat: one picked from the history
+      // is only in the selections. Without a chat of its own the panel is empty.
+      const isEmpty = shown === undefined || shown === conversationId
+      const clearsOpen = isEmpty && open[key]?.conversationId !== undefined
+      const clearsPending = pendingOpen[key] === conversationId
+      if (!clearsOpen && !clearsPending) return
+      if (clearsOpen) open[key] = {}
+      if (clearsPending) delete pendingOpen[key]
       await this.deps.writeLocalState?.(this.localState)
     })
   }
@@ -697,6 +706,10 @@ export class ConversationPanelBroker {
     const target = tabs.find((tab) => tab.id === tabId)
     if (!target || this.isShowingHomeChat(target)) return
     const key = String(tabId)
+    // Its panel is open with a new chat, or the browser is about to bring it
+    // back: that chat is the user's choice for this tab.
+    const receipt = this.localState.open[key]
+    if (receipt && !receipt.conversationId && !this.selections[key]) return
     const owned = new Set<string>()
     const view = this.views[key]
     if (view) owned.add(view.conversationId)

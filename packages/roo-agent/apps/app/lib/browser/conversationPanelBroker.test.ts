@@ -989,6 +989,83 @@ describe('ConversationPanelBroker panel following', () => {
     expect(f.requests).toHaveLength(1)
   })
 
+  describe('a new chat in the tab in front', () => {
+    /** Tab 11 in front shows `chat`; 12 is another tab of the window. */
+    const start = async (chat: string) => {
+      const f = interactiveFixture()
+      f.tabs[0].active = false
+      f.tabs.push(
+        tab(11, { url: 'http://site/c', active: true }),
+        tab(12, { url: 'http://site/d' }),
+      )
+      f.openPanelState(11, true)
+      f.selections['11'] = chat
+      await f.broker.notePanelOpened(11)
+      return f
+    }
+    type Fixture = Awaited<ReturnType<typeof start>>
+    const newChat = async (f: Fixture, left: string) => {
+      delete f.selections['11']
+      await f.broker.leavePanelChat(11, left)
+    }
+    const close = async (f: Fixture, tabId: number, wasActive = false) => {
+      f.tabs.splice(
+        f.tabs.findIndex((each) => each.id === tabId),
+        1,
+      )
+      f.openPanelState(11, false)
+      await f.broker.removeTab(tabId, 1, wasActive)
+    }
+    const expectEmptyPanel = (f: Fixture) => {
+      expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+      expect(f.requests).toEqual([])
+      expect(f.local.open['11']).toEqual({})
+    }
+
+    it('stays after a chat was picked from the history before it', async () => {
+      const f = await start('first')
+      f.selections['11'] = 'picked'
+      await newChat(f, 'picked')
+      await close(f, 12)
+      expectEmptyPanel(f)
+    })
+
+    it('stays while the server still routes the old chat to the tab', async () => {
+      const f = await start('old')
+      await f.broker.reconcile(
+        assignments([assignment(11, 'old', 'r1', 'completed')]),
+      )
+      await newChat(f, 'old')
+      await close(f, 12)
+      expectEmptyPanel(f)
+    })
+
+    it('stays when the tab in front of it, with a chat, is closed', async () => {
+      const f = await start('old')
+      await newChat(f, 'old')
+      f.tabs[1].active = false
+      f.tabs[2].active = true
+      f.openPanelState(12, true)
+      f.selections['12'] = 'other'
+      await f.broker.notePanelOpened(12)
+      f.tabs[1].active = true
+      await close(f, 12, true)
+      expectEmptyPanel(f)
+    })
+
+    it('stays when the old chat worked in the tab and is open elsewhere', async () => {
+      const f = await start('old')
+      f.openPanelState(10, true)
+      f.selections['10'] = 'old'
+      await f.broker.reconcile(
+        working(assignments([assignment(10, 'old', 'r1', 'running')]), [11]),
+      )
+      await newChat(f, 'old')
+      await close(f, 12)
+      expectEmptyPanel(f)
+    })
+  })
+
   it('keeps the receipt of a panel that shows another chat by now', async () => {
     const f = interactiveFixture()
     f.tabs.push(tab(11, { url: 'http://site/c' }))
