@@ -156,6 +156,43 @@ describe('MemoryService', () => {
     ])
   })
 
+  test('learn never deletes a note the user wrote or pinned', async () => {
+    const written = note({
+      id: 'written',
+      text: 'Always answer in formal British English',
+      source: 'explicit',
+    })
+    const pinned = note({
+      id: 'pinned',
+      text: 'Always stop at five',
+      pinned: true,
+    })
+    const learned = note({ id: 'learned', text: 'Ships on Fridays' })
+    const candidates = { notes: [written, pinned, learned], summaries: [] }
+    const { store, state } = createStore(candidates)
+    const service = new MemoryService({
+      store,
+      extract: async () =>
+        ({
+          notes: [
+            {
+              text: 'Keep this one casual',
+              kind: 'preference',
+              supersedes: ['written', 'pinned'],
+            },
+          ],
+          retire: ['written', 'pinned', 'learned'],
+        }) satisfies MemoryExtraction,
+    })
+
+    await service.learn(turn(candidates))
+
+    expect(state.deleted).toEqual(['learned'])
+    expect(state.notes.map((each) => [each.text, each.pinned])).toEqual([
+      ['Keep this one casual', false],
+    ])
+  })
+
   test('learn respects the independent switches', async () => {
     const candidates = { notes: [], summaries: [] }
     const { store, state } = createStore(candidates)
@@ -220,7 +257,7 @@ describe('MemoryService', () => {
     expect(state.summaries).toEqual([])
   })
 
-  test('learn keeps the pin of a note it replaces', async () => {
+  test('learn leaves a pinned note alone and adds the new note unpinned', async () => {
     const pinned = note({
       id: 'pinned',
       text: 'User lives in Pune',
@@ -245,11 +282,11 @@ describe('MemoryService', () => {
 
     await service.learn(turn(candidates))
 
-    expect(state.deleted).toEqual(['pinned'])
+    expect(state.deleted).toEqual([])
     expect(
       state.notes.map((n) => ({ text: n.text, pinned: n.pinned })),
     ).toEqual([
-      { text: 'User lives in Mumbai', pinned: true },
+      { text: 'User lives in Mumbai', pinned: false },
       { text: 'Prefers window seats', pinned: false },
     ])
   })
