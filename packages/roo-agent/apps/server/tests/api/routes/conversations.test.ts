@@ -75,6 +75,22 @@ describe('conversation routes', () => {
     })
   })
 
+  it('searches a long pasted text by its beginning instead of refusing it', async () => {
+    const long = 'find me a quiet hotel near the river '.repeat(10).trim()
+    const conversation = {
+      ...detail(CONVERSATION_ID, long),
+      lastUserMessage: long.slice(0, 200),
+    }
+    const routes = createConversationRoutes({
+      store: new MemoryConversationStore([conversation]),
+    })
+    const response = await routes.request(`/?q=${encodeURIComponent(long)}`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      conversations: [{ id: CONVERSATION_ID }],
+    })
+  })
+
   it('loads a conversation with its full message blob', async () => {
     const store = new MemoryConversationStore([detail(CONVERSATION_ID, 'hi')])
     const routes = createConversationRoutes({ store })

@@ -9,6 +9,7 @@ import type { UIMessage } from 'ai'
 import { Hono } from 'hono'
 import { z } from 'zod'
 import { agentErrorLog } from '../../lib/agents/acp/start-failure'
+import { truncateText } from '../../lib/conversations/conversation-search'
 import {
   type ConversationDetail,
   type ConversationStore,
@@ -28,6 +29,8 @@ type ConversationRouteStore = Pick<
   | 'fork'
   | 'searchHistory'
 >
+
+const MAX_SEARCH_CHARS = 200
 
 const ImportConversationSchema = z.object({
   messages: z.array(
@@ -105,11 +108,12 @@ export function createConversationRoutes(
 
   return new Hono<Env>()
     .get('/', async (c) => {
-      const q = (c.req.query('q') ?? '').trim()
+      // A long pasted text is searched by its beginning.
+      const q = truncateText(
+        (c.req.query('q') ?? '').trim(),
+        MAX_SEARCH_CHARS,
+      ).trim()
       if (!q) return c.json({ conversations: await store.list() })
-      if (q.length > 200) {
-        return c.json({ error: 'Search text is too long' }, 400)
-      }
       return c.json({ conversations: await store.searchHistory(q) })
     })
     .get(

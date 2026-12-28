@@ -344,6 +344,11 @@ function foldForHistorySearch(text: string): string {
     .toLowerCase()
 }
 
+/** True when a title or a message contains the text typed into the search. */
+export function matchesHistoryText(text: string, query: string): boolean {
+  return foldForHistorySearch(text).includes(foldForHistorySearch(query))
+}
+
 /**
  * True when the conversation's title or any message the user wrote contains
  * the query. Replies and server-written notes are not searched.

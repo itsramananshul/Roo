@@ -37,6 +37,22 @@ describe('local history navigation', () => {
     expect(conversations[0]?.id).toBe('old')
   })
 
+  it('adds the chats the server found, and only those still in the list', () => {
+    const conversations = [
+      row('lisbon', new Date(2026, 8, 8, 10), 'thanks'),
+      row('title', new Date(2026, 8, 8, 11), 'Lisbon again'),
+      row('other', new Date(2026, 8, 8, 9), 'Porto'),
+    ]
+    const found = new Set(['lisbon', 'deleted'])
+    const ids = (foundIds?: ReadonlySet<string>) =>
+      historyList(conversations, 'lisbon', 6, now, foundIds).groups.flatMap(
+        (group) => group.conversations.map((item) => item.id),
+      )
+    // Titles match at once, before the server has answered.
+    expect(ids()).toEqual(['title'])
+    expect(ids(found)).toEqual(['title', 'lisbon'])
+  })
+
   it('groups a message before midnight as yesterday, even a minute later', () => {
     const midnight = new Date(2026, 8, 8, 0, 0)
     expect(

@@ -77,6 +77,7 @@ export async function fetchServerConversations(): Promise<
 /** History search matches the title and every message the user wrote. */
 export async function searchServerConversations(
   query: string,
+  signal?: AbortSignal,
 ): Promise<ServerConversationSummary[]> {
   const baseUrl = await resolveAgentServerUrl()
   const params = new URLSearchParams({ q: query })
@@ -84,6 +85,7 @@ export async function searchServerConversations(
     `${baseUrl}/conversations?${params.toString()}`,
     {
       cache: 'no-store',
+      signal,
     },
   )
   if (!response.ok) {
@@ -190,12 +192,13 @@ export function useServerConversations(
   })
 }
 
+/** The query should be debounced: the server reads the whole history for it. */
 export function useServerConversationSearch(query: string, enabled = true) {
   const { baseUrl, isLoading } = useAgentServerUrl()
   const text = query.trim()
   return useQuery({
     queryKey: [SERVER_CONVERSATIONS_QUERY_KEY, 'search', baseUrl, text],
-    queryFn: () => searchServerConversations(text),
+    queryFn: ({ signal }) => searchServerConversations(text, signal),
     enabled: !isLoading && enabled && text.length > 0,
     staleTime: 5_000,
   })
