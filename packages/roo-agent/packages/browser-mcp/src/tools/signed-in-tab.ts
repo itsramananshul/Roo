@@ -7,6 +7,8 @@
 
 import type { PageInfo } from '@roo/browser-core/core/pages'
 import { isCrashed } from '@roo/browser-core/core/sleeping-tabs'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
+import { isUsersTab } from './busy-tab'
 import { probeChallenge, showsSignInForm } from './challenge'
 import type { ToolContext } from './framework'
 import { pageUiOf } from './page-ui-notes'
@@ -17,6 +19,8 @@ export interface OpenSiteTab {
   pageId: number
   title?: string
   url: string
+  /** Another agent works in it right now. */
+  isBusy?: boolean
 }
 
 /** Tabs looked into, so that a window full of them does not hold the agent. */
@@ -154,6 +158,7 @@ async function lookAt(
  * that shows no sign-in form and that this agent was not told about yet;
  * undefined when `pageId` itself does not ask to sign in. Each tab is named
  * once, so that a tab that does not help cannot keep the agent from asking.
+ * One another agent works in is named each time, until it is free.
  */
 export async function otherSignedInTab(
   ctx: ToolContext,
@@ -177,8 +182,7 @@ export async function otherSignedInTab(
         !told.has(page.pageId) &&
         siteOf(page.url) !== undefined &&
         rank(page) >= 0 &&
-        visibleToCaller(ctx, page) &&
-        !pageHeldByOther(ctx.session, ctx.caller, page.pageId),
+        visibleToCaller(ctx, page),
     )
     // A name is only a hint: some sites keep "login" in it once signed in.
     .sort(
@@ -186,8 +190,32 @@ export async function otherSignedInTab(
         rank(a) - rank(b) ||
         Number(isNamedSignIn(a)) - Number(isNamedSignIn(b)),
     )
-  const found = await firstSignedIn(ctx, candidates)
-  if (!found) return undefined
+  const isHeld = (page: PageInfo) =>
+    pageHeldByOther(ctx.session, ctx.caller, page.pageId)
+  const found = await firstSignedIn(
+    ctx,
+    candidates.filter((page) => !isHeld(page)),
+  )
+  if (!found) {
+    // Only the user's own tabs: one another agent opened for itself says
+    // nothing about a sign-in of the user.
+    const ownership = tabOwnershipOf(ctx.session)
+    const busy = await firstSignedIn(
+      ctx,
+      candidates.filter((page) => {
+        const claim = ownership.get(page.tabId)
+        return claim && isUsersTab(claim) && isHeld(page)
+      }),
+    )
+    return (
+      busy && {
+        pageId: busy.pageId,
+        title: busy.title,
+        url: busy.url,
+        isBusy: true,
+      }
+    )
+  }
   told.add(found.pageId)
   return { pageId: found.pageId, title: found.title, url: found.url }
 }

@@ -12,6 +12,7 @@ import {
 import { createBrowserMcpServer } from '@roo/browser-mcp/mcp-server'
 import type { BrowserOutputFileAccess } from '@roo/browser-mcp/output-file'
 import { BROWSER_TOOLS } from '@roo/browser-mcp/registry'
+import { forgetTabWaits } from '@roo/browser-mcp/tools/busy-tab'
 import { forgetUserAsked } from '@roo/browser-mcp/tools/challenge-handoff'
 import { downloadsOf } from '@roo/browser-mcp/tools/downloads-tracker'
 import type {
@@ -238,6 +239,7 @@ export class BrowserMcpModule {
       tabOwnershipOf(deps.browserSession).clearCloseGrants(ownerId)
       forgetUserAsked(deps.browserSession, ownerId)
       forgetSignedInTabs(deps.browserSession, ownerId)
+      forgetTabWaits(deps.browserSession, ownerId)
       void clearSitePermissions(deps.browserSession, ownerId).catch(() => {})
       void this.releaseTabs(conversationId, tabIds)
     })
@@ -556,6 +558,7 @@ export class BrowserMcpModule {
     this.clients.delete(callerId)
     forgetUserAsked(this.deps.browserSession, callerId)
     forgetSignedInTabs(this.deps.browserSession, callerId)
+    forgetTabWaits(this.deps.browserSession, callerId)
     void clearSitePermissions(this.deps.browserSession, callerId).catch(
       () => {},
     )
