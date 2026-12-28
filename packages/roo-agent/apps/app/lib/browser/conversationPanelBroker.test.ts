@@ -1066,6 +1066,69 @@ describe('ConversationPanelBroker panel following', () => {
     })
   })
 
+  describe('a background tab that is put to sleep', () => {
+    /** Tab 11 in front has its panel open; 12 is the one that goes to sleep. */
+    const start = async (chat?: string) => {
+      const f = interactiveFixture()
+      f.tabs[0].active = false
+      f.tabs.push(
+        tab(11, { url: 'http://site/c', active: true }),
+        tab(12, { url: 'http://site/d' }),
+      )
+      f.openPanelState(11, true)
+      if (chat) f.selections['11'] = chat
+      await f.broker.notePanelOpened(11)
+      return f
+    }
+    /** The browser tells of the closed panel first, and only then why. */
+    const sleep = async (f: Awaited<ReturnType<typeof start>>) => {
+      f.openPanelState(11, false)
+      const closing = f.broker.notePanelClosing(11, 1)
+      f.tabs[2] = { ...tab(20, { url: 'http://site/d' }), discarded: true }
+      await f.broker.replaceTab(20, 12)
+      f.openPanelState(11, f.opened.length > 0)
+      await closing
+    }
+
+    it('leaves the panel in front open with its chat', async () => {
+      const f = await start('chat')
+      await sleep(f)
+      expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+      expect(f.local.closed).toEqual({})
+      expect(f.local.open['11']).toEqual({ conversationId: 'chat' })
+    })
+
+    it('leaves a new chat in front open as it is', async () => {
+      const f = await start()
+      await sleep(f)
+      expect(f.opened).toEqual([{ tabId: 11, windowId: 1 }])
+      expect(f.requests).toEqual([])
+      expect(f.local.open['11']).toEqual({})
+    })
+
+    it('opens nothing where the user had closed the panel', async () => {
+      const f = await start('chat')
+      f.openPanelState(11, false)
+      await f.broker.notePanelClosed(11, 1)
+      f.tabs[2] = { ...tab(20, { url: 'http://site/d' }), discarded: true }
+      await f.broker.replaceTab(20, 12)
+      expect(f.opened).toEqual([])
+      expect(f.local.closed).toEqual({ '11:chat': true })
+    })
+
+    it('opens nothing in another window', async () => {
+      const f = await start('chat')
+      f.openPanelState(11, false)
+      f.tabs[2] = {
+        ...tab(20, { url: 'http://site/d' }),
+        windowId: 2,
+        discarded: true,
+      }
+      await f.broker.replaceTab(20, 12)
+      expect(f.opened).toEqual([])
+    })
+  })
+
   describe('an empty panel that is gone without the user closing it', () => {
     const start = async () => {
       const f = interactiveFixture()

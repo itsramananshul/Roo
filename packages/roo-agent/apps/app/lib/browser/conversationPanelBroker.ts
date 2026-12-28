@@ -234,11 +234,8 @@ export class ConversationPanelBroker {
             tabRemoved: true,
           })
         }
-      } else if (isFrontOpen && frontShown) {
-        await this.openChatInTab(front.id, frontShown, {
-          tab: front,
-          tabRemoved: true,
-        })
+      } else {
+        await this.bringBackPanel(front)
       }
     })
     await cleaned
@@ -254,6 +251,9 @@ export class ConversationPanelBroker {
   /** A tab replaced by the browser keeps its panel routing and glow under the new id. */
   async replaceTab(addedTabId: number, removedTabId: number): Promise<void> {
     if (addedTabId === removedTabId) return
+    // Putting a background tab to sleep replaces it, and closes the panel of
+    // the tab in front a moment before. That was not the user.
+    this.lastTabRemoval = { at: Date.now() }
     const work = this.enqueue(async () => {
       await this.ensureLoaded()
       await this.currentSelections()
@@ -305,6 +305,17 @@ export class ConversationPanelBroker {
       // Assignments already in flight carry the old id and must not bring it back.
       this.closedTabs.add(removedTabId)
       this.closedTabs.delete(addedTabId)
+      if (this.isInteractive()) {
+        const tabs = await this.safeListTabs()
+        const added = tabs.find((tab) => tab.id === addedTabId)
+        const front = tabs.find(
+          (tab) =>
+            tab.active === true &&
+            tab.id !== addedTabId &&
+            tab.windowId === added?.windowId,
+        )
+        if (front) await this.bringBackPanel(front)
+      }
       const serverUrl = await this.deps.resolveServerUrl()
       const response = await this.deps.fetch(
         `${serverUrl}/chat/panels/replace`,
@@ -507,10 +518,11 @@ export class ConversationPanelBroker {
    * moment on, while it is still open whether the user closed it.
    */
   async notePanelClosing(tabId: number, windowId?: number): Promise<void> {
+    const closedAt = Date.now()
     this.closingPanels.set(tabId, (this.closingPanels.get(tabId) ?? 0) + 1)
     try {
       await new Promise((resolve) => setTimeout(resolve, PANEL_CLOSE_SETTLE_MS))
-      await this.notePanelClosed(tabId, windowId)
+      await this.notePanelClosed(tabId, windowId, closedAt)
     } finally {
       const left = (this.closingPanels.get(tabId) ?? 1) - 1
       if (left > 0) this.closingPanels.set(tabId, left)
@@ -525,7 +537,11 @@ export class ConversationPanelBroker {
   }
 
   /** The panel closed natively: a user's close keeps this tab's chats closed in it. */
-  notePanelClosed(tabId: number, windowId?: number): Promise<void> {
+  notePanelClosed(
+    tabId: number,
+    windowId?: number,
+    closedAt = Date.now(),
+  ): Promise<void> {
     return this.enqueue(async () => {
       await this.ensureLoaded()
       await this.currentSelections()
@@ -537,7 +553,7 @@ export class ConversationPanelBroker {
       const removal = this.lastTabRemoval
       if (
         removal &&
-        Date.now() - removal.at < 200 &&
+        Math.abs(closedAt - removal.at) < 200 &&
         (removal.windowId === undefined ||
           windowId === undefined ||
           removal.windowId === windowId)
@@ -784,6 +800,20 @@ export class ConversationPanelBroker {
       }
     }
     return changed
+  }
+
+  /** Opens a panel again that the browser closed along with another tab. */
+  private async bringBackPanel(tab: PanelTabInfo): Promise<void> {
+    if (tab.id === undefined) return
+    const key = String(tab.id)
+    if (!this.localState.open[key]) return
+    const shown =
+      this.selections[key] ??
+      this.views[key]?.conversationId ??
+      this.localState.open[key]?.conversationId
+    if (shown)
+      await this.openChatInTab(tab.id, shown, { tab, tabRemoved: true })
+    else await this.restoreOpenPanel(tab)
   }
 
   private async restoreOpenPanel(tab: PanelTabInfo): Promise<void> {
