@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, mock } from 'bun:test'
+import { tabOwnershipOf } from '@roo/browser-core/core/tab-ownership'
 import type { UIMessageChunk } from 'ai'
 import * as _ai from 'ai'
 import type { KlavisProxyStatus } from '../../../src/api/services/klavis'
@@ -1313,5 +1314,25 @@ describe('ChatService history persistence', () => {
     expect(
       agent.messages.every((m) => m.parts[0]?.text !== 'acp history'),
     ).toBe(true)
+  })
+})
+
+describe('ChatService replaced tab', () => {
+  it('keeps the chat tab claim under the new tab id', () => {
+    const session = {}
+    const service = new ChatService({
+      sessionStore: createSessionStore() as never,
+      browser: { session } as never,
+    })
+    const ownership = tabOwnershipOf(session)
+    const caller = { id: 'conversation:conv-1', label: 'run' }
+    ownership.claim(10, caller)
+    ownership.grantClose([10], caller.id)
+
+    service.replacePanelTab(10, 11)
+
+    expect(ownership.get(10)).toBeUndefined()
+    expect(ownership.get(11)?.ownerId).toBe(caller.id)
+    expect(ownership.mayClose(11, caller)).toBe(true)
   })
 })

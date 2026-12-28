@@ -520,4 +520,71 @@ describe('TabOwnership', () => {
     expect(ownership.get(1)).toBeUndefined()
     expect(ownership.ownedBy(alice.id)).toEqual([2])
   })
+
+  describe('replaceTab', () => {
+    it('moves the claim, close grant, hand-back and action spans to the new tab id', () => {
+      let now = 100
+      const ownership = new TabOwnership(() => now)
+      ownership.setLivenessProbe(() => ({
+        startedAt: 50,
+        isBusy: () => false,
+        isAsking: () => false,
+      }))
+      const granted = { ...alice, grantedTabIds: [10] }
+      ownership.checkDrive(10, granted)
+      ownership.mark(10, alice, 'handoff')
+      ownership.grantClose([{ tabId: 10, url: 'https://shop.test/' }], alice.id)
+      ownership.startAction(10, alice.id)
+      now = 200
+      ownership.replaceTab(10, 11)
+
+      expect(ownership.get(10)).toBeUndefined()
+      expect(ownership.get(11)).toMatchObject({
+        ownerId: alice.id,
+        handedOver: true,
+        mark: 'handoff',
+      })
+      expect(ownership.ownedBy(alice.id)).toEqual([])
+      expect(ownership.checkShow(11, alice)).toEqual({ ok: true })
+      expect(ownership.takeCloseGrant(11, alice, 'https://shop.test/')).toBe(
+        true,
+      )
+      expect(ownership.actedAt(11, alice.id, 150)).toBe(true)
+      expect(ownership.actedAt(10, alice.id, 150)).toBe(false)
+      // The hand-back moved too: the same run cannot reclaim it for free.
+      expect(
+        ownership.checkDrive(11, { ...alice, grantedTabIds: [11] }).ok,
+      ).toBe(false)
+      // The user sending it along again clears the moved hand-back.
+      ownership.renewGrant(11, alice.id)
+      expect(
+        ownership.checkDrive(11, { ...alice, grantedTabIds: [11] }).ok,
+      ).toBe(true)
+    })
+
+    it('does nothing when the old tab id is unknown', () => {
+      const ownership = new TabOwnership()
+      ownership.claim(11, bob)
+      ownership.replaceTab(10, 11)
+      expect(ownership.get(11)?.ownerId).toBe(bob.id)
+      expect(ownership.get(10)).toBeUndefined()
+    })
+
+    it('does not overwrite a stronger claim on the new tab id with a weaker one', () => {
+      const ownership = new TabOwnership()
+      ownership.claim(10, alice)
+      ownership.mark(10, alice, 'released')
+      ownership.claim(11, bob)
+      ownership.replaceTab(10, 11)
+      expect(ownership.get(11)?.ownerId).toBe(bob.id)
+      expect(ownership.get(10)).toBeUndefined()
+      // An active claim moves over a released one.
+      ownership.claim(12, alice)
+      ownership.claim(13, bob)
+      ownership.mark(13, bob, 'released')
+      ownership.replaceTab(12, 13)
+      expect(ownership.get(13)?.ownerId).toBe(alice.id)
+      expect(ownership.get(13)?.mark).toBeUndefined()
+    })
+  })
 })

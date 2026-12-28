@@ -543,6 +543,49 @@ export class TabOwnership {
     }
   }
 
+  /**
+   * The browser replaced a tab under a new id (a discarded or prerendered tab
+   * reloads as a new Chrome tab id). Its claim, close grant, hand-back and
+   * action spans follow it. Unknown old ids change nothing, and an existing
+   * claim on the new id that is at least as strong stays.
+   */
+  replaceTab(fromTabId: number, toTabId: number): void {
+    if (fromTabId === toTabId) return
+    const claim = this.claims.get(fromTabId)
+    const grant = this.closeGrants.get(fromTabId)
+    const handedBack = this.handedBack.get(fromTabId)
+    const spans = this.actions.get(fromTabId)
+    if (!claim && !grant && !handedBack && !spans) return
+    if (claim) {
+      this.claims.delete(fromTabId)
+      const existing = this.claims.get(toTabId)
+      if (!existing || claimStrength(claim) > claimStrength(existing)) {
+        this.claims.set(toTabId, claim)
+      }
+    }
+    if (grant) {
+      this.closeGrants.delete(fromTabId)
+      this.closeGrants.set(toTabId, grant)
+    }
+    if (handedBack) {
+      this.handedBack.delete(fromTabId)
+      const existing = this.handedBack.get(toTabId)
+      if (!existing) {
+        this.handedBack.set(toTabId, handedBack)
+      } else {
+        for (const [ownerId, at] of handedBack) {
+          existing.set(ownerId, Math.max(existing.get(ownerId) ?? 0, at))
+        }
+      }
+    }
+    if (spans) {
+      this.actions.delete(fromTabId)
+      const existing = this.actions.get(toTabId)
+      if (existing) existing.push(...spans)
+      else this.actions.set(toTabId, spans)
+    }
+  }
+
   /** Drops the claim of a closed tab. */
   forget(tabId: number): void {
     this.claims.delete(tabId)
@@ -567,6 +610,13 @@ export class TabOwnership {
       if (!live.has(tabId)) this.handedBack.delete(tabId)
     }
   }
+}
+
+/** How much a claim says about a tab; a replacement keeps the stronger one. */
+function claimStrength(claim: TabClaim): number {
+  if (claim.mark) return claim.mark === 'handoff' ? 1 : 0
+  if (claim.handedOver) return 2
+  return 3
 }
 
 /** One-line owner label for tab listings. */
