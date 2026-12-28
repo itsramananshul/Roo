@@ -138,6 +138,29 @@ describe('/browsing-memory routes', () => {
     })
   })
 
+  it('remembers what the user opens in a tab an agent is done with', async () => {
+    useTempDb()
+    const browserSession = {}
+    const ownership = tabOwnershipOf(browserSession)
+    ownership.setLivenessProbe(() => false)
+    ownership.claim(7, { id: 'conversation:ended', label: 'run' })
+    const app = createBrowsingMemoryRoutes({
+      browserSession: browserSession as never,
+    })
+    const capture = async () => {
+      const response = await app.request(
+        '/capture',
+        json({ tabId: 7, url: 'https://example.com/a' }),
+      )
+      return (await response.json()) as { reason?: string }
+    }
+    // The page the run has just left may only now be captured.
+    expect((await capture()).reason).toBe('agent-opened')
+    const claim = ownership.get(7)
+    if (claim) claim.lastUsedAt = Date.now() - 5 * 60_000
+    expect((await capture()).reason).not.toBe('agent-opened')
+  })
+
   it('keeps a new pause even when the paused list is full', async () => {
     useTempDb()
     const app = createBrowsingMemoryRoutes()

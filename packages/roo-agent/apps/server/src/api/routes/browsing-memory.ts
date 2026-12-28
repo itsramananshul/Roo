@@ -119,6 +119,9 @@ function unreadableSitesMessage(entries: readonly string[]): string {
   return `Not saved. Put one site on each line, like example.com. Could not read: ${shown.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
 
+/** How long after an agent's last step a capture may still be of its page. */
+const LATE_CAPTURE_MS = 60_000
+
 export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
   const store = deps.store ?? dbBrowsingMemoryStore
   const siteRecipes = deps.siteRecipes ?? dbSiteRecipeStore
@@ -130,8 +133,15 @@ export function createBrowsingMemoryRoutes(deps: BrowsingMemoryRouteDeps = {}) {
       reader: browserSession ? new CdpTabReader(browserSession) : null,
       isAgentOpened: browserSession
         ? (tabId) => {
-            const claim = tabOwnershipOf(browserSession).get(tabId)
-            return claim !== undefined && !claim.mark && !claim.handedOver
+            const ownership = tabOwnershipOf(browserSession)
+            const claim = ownership.get(tabId)
+            if (!claim || claim.mark || claim.handedOver) return false
+            // The claim outlives the run; what the user opens there later is
+            // the user's. A page the run just left may still be captured.
+            return (
+              ownership.isLive(claim) ||
+              Date.now() - claim.lastUsedAt < LATE_CAPTURE_MS
+            )
           }
         : undefined,
     })
