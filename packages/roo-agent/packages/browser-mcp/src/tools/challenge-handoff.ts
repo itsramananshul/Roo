@@ -178,6 +178,10 @@ interface AskedPage {
   hosts: Set<string>
   /** The user could not get past it, so another tab of the site is no help. */
   failed: boolean
+  /** What the page wanted from the user, as `PageStep.key`. */
+  step?: string
+  /** That is what it still wanted when the user was done with it. */
+  isLeft: boolean
 }
 
 /**
@@ -214,11 +218,18 @@ export function noteUserAsked(
   pageId: number,
   urls: ReadonlyArray<string | undefined>,
   failed: boolean,
+  step?: string,
 ): void {
   const asked = askedBy(session)
   const mine = asked.get(callerId ?? '') ?? []
   asked.set(callerId ?? '', mine)
-  mine.push({ pageId, hosts: new Set(urls.map(hostOf)), failed })
+  mine.push({
+    pageId,
+    hosts: new Set(urls.map(hostOf)),
+    failed,
+    isLeft: failed,
+    ...(step !== undefined && { step }),
+  })
 }
 
 /** Where the page stands after Done, and whether the check is still there. */
@@ -228,6 +239,7 @@ export function noteAskedOutcome(
   pageId: number,
   url: string | undefined,
   failed: boolean,
+  step?: string,
 ): void {
   const entry = askedBy(session)
     .get(callerId ?? '')
@@ -235,6 +247,27 @@ export function noteAskedOutcome(
   if (!entry) return
   entry.hosts.add(hostOf(url))
   entry.failed = failed
+  entry.isLeft = step !== undefined && step === entry.step
+}
+
+/**
+ * Whether the user was already at this very step in this run and it is still
+ * there. The next step of a sign-in, or a new check, is another matter.
+ */
+export function wasStepLeft(
+  session: object,
+  callerId: string | undefined,
+  url: string | undefined,
+  pageId: number,
+  step: string,
+): boolean {
+  const host = hostOf(url)
+  return (askedBy(session).get(callerId ?? '') ?? []).some(
+    (page) =>
+      page.isLeft &&
+      page.step === step &&
+      (host === '' ? page.pageId === pageId : page.hosts.has(host)),
+  )
 }
 
 /**

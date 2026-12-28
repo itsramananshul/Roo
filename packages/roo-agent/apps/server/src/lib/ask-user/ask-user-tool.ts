@@ -37,12 +37,14 @@ import {
   noteAskedOutcome,
   noteUserAsked,
   settleChallengeHandoff,
+  wasStepLeft,
 } from '@roo/browser-mcp/tools/challenge-handoff'
 import {
   defineTool,
   errorResult,
   executeTool,
   type ToolContext,
+  type ToolResult,
   textResult,
 } from '@roo/browser-mcp/tools/framework'
 import { frontPage } from '@roo/browser-mcp/tools/private-tabs'
@@ -71,6 +73,7 @@ import {
   MAX_ASK_CLOSE_TABS,
   MAX_ASK_QUESTION_CHARS,
 } from './ask-user-broker'
+import { type PageStep, pageStep } from './page-step'
 
 async function probePageChallenge(ctx: ToolContext, pageId: number) {
   try {
@@ -258,6 +261,7 @@ interface HandedPage {
 async function handOverPage(
   ctx: ToolContext,
   startPageId: number,
+  step: PageStep | undefined,
 ): Promise<HandedPage> {
   let pageId = startPageId
   // Best effort: a tab that cannot be raised is still the tab the card
@@ -301,6 +305,7 @@ async function handOverPage(
           pageId,
           [startUrl, ctx.session.pages.getInfo(pageId)?.url],
           'declined' in response,
+          step?.key,
         )
       }
       if (response.kind === 'takeover' && !('done' in response)) release()
@@ -315,11 +320,14 @@ async function preparePage(
   kind: AskUserKind,
   requested: number | undefined,
   browserContext: BrowserContext | undefined,
+  /** An outside client's run has no end after which it could ask again. */
+  isInChat: boolean,
   openTakeover: (pageId: number) => AskUserRequest | undefined,
 ): Promise<
   | { page?: AskUserPage; handed?: HandedPage; open?: AskUserRequest }
   | { refusal: string }
-  | { signedIn: OpenSiteTab }
+  /** The answer when the user is not asked at all. */
+  | { instead: ToolResult }
 > {
   if (kind !== 'takeover' && requested === undefined) return {}
   const resolved = await resolveOwnTakeoverPage(ctx, requested, browserContext)
@@ -330,10 +338,30 @@ async function preparePage(
   if (open) return { open }
   if (kind === 'takeover' && ctx.fullAccess) {
     const signedIn = await otherSignedInTab(ctx, pageId).catch(() => undefined)
-    if (signedIn) return { signedIn }
+    if (signedIn) {
+      return {
+        instead: textResult(useOpenTab(signedIn), {
+          kind: 'takeover',
+          fullAccess: true,
+          page: signedIn.pageId,
+        }),
+      }
+    }
+  }
+  const step = kind === 'takeover' ? await pageStep(ctx, pageId) : undefined
+  if (step && isInChat) {
+    const url = ctx.session.pages.getInfo(pageId)?.url
+    if (wasStepLeft(ctx.session, ctx.caller?.id, url, pageId, step.key)) {
+      return {
+        instead: textResult(stepLeft(pageId), {
+          kind: 'takeover',
+          page: pageId,
+        }),
+      }
+    }
   }
   const handed =
-    kind === 'takeover' ? await handOverPage(ctx, pageId) : undefined
+    kind === 'takeover' ? await handOverPage(ctx, pageId, step) : undefined
   const page = await describePage(ctx.session, pageId).catch(() => ({ pageId }))
   return { page, handed }
 }
@@ -410,6 +438,10 @@ export const FULL_ACCESS_QUESTION =
 
 function useOpenTab(tab: OpenSiteTab): string {
   return `The user was not asked. Page ${tab.pageId}${tab.title ? ` (${JSON.stringify(tab.title.slice(0, 80))})` : ''} is another open tab of this site and shows no sign-in form, so they are probably signed in there. Full access lets you work in it: take that page and go on there, and do not open a copy of it, because a copy may ask to sign in again. Ask for the sign-in only if that page stops you too.`
+}
+
+function stepLeft(pageId: number): string {
+  return `The user was not asked again: they already had this step in this run, and page ${pageId} still shows it. Do not ask for it again. Reach the goal another way (another page or source), or finish everything else and say at the end what is missing.`
 }
 
 export interface AskUserToolOptions {
@@ -494,16 +526,11 @@ export function createAskUserToolFactory(
           args.kind,
           args.page,
           scope.getBrowserContext(),
+          scope.conversationId !== undefined,
           (pageId) => broker.openTakeover(scope.conversationId, pageId),
         )
         if ('refusal' in target) return errorResult(target.refusal)
-        if ('signedIn' in target) {
-          return textResult(useOpenTab(target.signedIn), {
-            kind: 'takeover',
-            fullAccess: true,
-            page: target.signedIn.pageId,
-          })
-        }
+        if ('instead' in target) return target.instead
         // The page is the user's already: wait with them, no second card.
         if (target.open) return await collect(target.open, ctx)
         const { page, handed } = target
@@ -677,18 +704,19 @@ async function awaitAnswer(
     ) {
       text += `\nPage ${pageId} is yours again: go on in this same tab. Do not open the site in another tab and do not ask the user to sign in again.`
     }
-    const handoff = challengeHandoffOf(ctx.session, pageId)
-    if (handoff) {
-      const challenge = await probePageChallenge(ctx, pageId)
+    const challenge = await probePageChallenge(ctx, pageId)
+    const step = await pageStep(ctx, pageId)
+    // A login may have ended on another site than it began on.
+    noteAskedOutcome(
+      ctx.session,
+      ctx.caller?.id,
+      pageId,
+      ctx.session.pages.getInfo(pageId)?.url,
+      challenge !== null,
+      step?.isKnown ? step.key : undefined,
+    )
+    if (challengeHandoffOf(ctx.session, pageId)) {
       const settled = settleChallengeHandoff(ctx.session, pageId, challenge)
-      // A login may have ended on another site than it began on.
-      noteAskedOutcome(
-        ctx.session,
-        ctx.caller?.id,
-        pageId,
-        ctx.session.pages.getInfo(pageId)?.url,
-        challenge !== null,
-      )
       const solver = describeSolverState(settled)
       if (solver) text += `\n${solver}`
       if (!challenge && (await signInStillShows(ctx, pageId))) {
