@@ -30,6 +30,8 @@ const MAX_TOTAL_ATTACHMENT_BYTES = 64 * 1024 * 1024
 /** Images at or below this size and edge are sent untouched. */
 const IMAGE_PASSTHROUGH_BYTES = 1.5 * 1024 * 1024
 const IMAGE_LONG_EDGE_CAP = 2048
+/** Below this, scaled-down text in a screenshot is too small to read. */
+const IMAGE_MIN_READABLE_EDGE = 512
 
 /** Image types vision models accept directly; these may be recompressed. */
 const VISION_IMAGE_MEDIA_TYPES = [
@@ -109,7 +111,7 @@ export type AttachmentValidationError =
   | { code: 'read_failed'; message: string }
 
 export type StageAttachmentResult =
-  | { ok: true; attachment: StagedAttachment }
+  | { ok: true; attachments: StagedAttachment[] }
   | { ok: false; error: AttachmentValidationError }
 
 function extensionOf(name: string): string {
@@ -206,25 +208,30 @@ export async function stageAttachment(
   if (isVisionImage(mediaType)) {
     try {
       const compressed = await compressImageIfNeeded(file)
-      const dataUrl = await readAsDataUrl(compressed)
-      const encodedMediaType = compressed.type || mediaType
-      return {
-        ok: true,
-        attachment: {
+      const attachments: StagedAttachment[] = []
+      for (const [index, blob] of compressed.entries()) {
+        const dataUrl = await readAsDataUrl(blob)
+        const encodedMediaType = blob.type || mediaType
+        const pieceName =
+          compressed.length > 1
+            ? numberedName(name, index + 1, compressed.length)
+            : name
+        attachments.push({
           id: makeId(),
           kind: 'image',
           mediaType: encodedMediaType,
-          name,
-          size: compressed.size,
+          name: pieceName,
+          size: blob.size,
           dataUrl,
           payload: {
             kind: 'image',
             mediaType: encodedMediaType,
             dataUrl,
-            name: file.name ? name : undefined,
+            name: file.name ? pieceName : undefined,
           },
-        },
+        })
       }
+      return { ok: true, attachments }
     } catch (err) {
       return readFailed(err, name)
     }
@@ -246,14 +253,16 @@ export async function stageAttachment(
       const dataUrl = await readAsDataUrl(file, mediaType)
       return {
         ok: true,
-        attachment: {
-          id: makeId(),
-          kind: 'file',
-          mediaType,
-          name,
-          size: file.size,
-          payload: { kind: 'file', mediaType, name, dataUrl },
-        },
+        attachments: [
+          {
+            id: makeId(),
+            kind: 'file',
+            mediaType,
+            name,
+            size: file.size,
+            payload: { kind: 'file', mediaType, name, dataUrl },
+          },
+        ],
       }
     } catch (err) {
       return readFailed(err, name)
@@ -324,15 +333,28 @@ export async function stageAttachments(
       errors.push(result.error)
       continue
     }
-    if (totalBytes + result.attachment.size > MAX_TOTAL_ATTACHMENT_BYTES) {
+    const slotsLeft =
+      MAX_ATTACHMENTS_PER_MESSAGE - existing.length - staged.length
+    if (result.attachments.length > slotsLeft) {
       errors.push({
-        code: 'too_large',
-        message: `"${result.attachment.name}" was not attached: one message can carry ${humanBytes(MAX_TOTAL_ATTACHMENT_BYTES)} of files.`,
+        code: 'too_many',
+        message: `"${result.attachments[0]?.name ?? file.name}" needs ${result.attachments.length} attachment places, but only ${slotsLeft} are left (max ${MAX_ATTACHMENTS_PER_MESSAGE}).`,
       })
       continue
     }
-    totalBytes += result.attachment.size
-    staged.push(result.attachment)
+    const addedBytes = result.attachments.reduce(
+      (sum, item) => sum + item.size,
+      0,
+    )
+    if (totalBytes + addedBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+      errors.push({
+        code: 'too_large',
+        message: `"${result.attachments[0]?.name ?? file.name}" was not attached: one message can carry ${humanBytes(MAX_TOTAL_ATTACHMENT_BYTES)} of files.`,
+      })
+      continue
+    }
+    totalBytes += addedBytes
+    staged.push(...result.attachments)
   }
 
   return { staged, errors }
@@ -401,66 +423,162 @@ export function toFilePart(attachment: StagedAttachment): FileUIPart {
   }
 }
 
-/**
- * Resize images that are oversized to a sane long-edge cap. JPEG/WebP
- * source files are re-encoded to JPEG; PNGs/GIFs that are already small
- * are passed through untouched.
- */
-async function compressImageIfNeeded(file: File): Promise<Blob> {
-  // Cheap path: small files don't need any transform.
-  if (file.size <= IMAGE_PASSTHROUGH_BYTES) return file
-  // An animated GIF would lose its animation on a canvas round trip.
-  if (file.type === 'image/gif') return file
+function numberedName(name: string, number: number, total: number): string {
+  const dot = name.lastIndexOf('.')
+  const suffix = ` (${number}/${total})`
+  return dot > 0
+    ? clampAttachmentName(`${name.slice(0, dot)}${suffix}${name.slice(dot)}`)
+    : clampAttachmentName(`${name}${suffix}`)
+}
 
-  const bitmap = await blobToImageBitmap(file)
-  const { width, height } = bitmap
-  const longEdge = Math.max(width, height)
-  const scale = Math.min(1, IMAGE_LONG_EDGE_CAP / longEdge)
-  const targetWidth = Math.max(1, Math.round(width * scale))
-  const targetHeight = Math.max(1, Math.round(height * scale))
+function makeCanvas(
+  width: number,
+  height: number,
+): OffscreenCanvas | HTMLCanvasElement {
+  return typeof OffscreenCanvas !== 'undefined'
+    ? new OffscreenCanvas(width, height)
+    : Object.assign(document.createElement('canvas'), { width, height })
+}
 
-  const canvas =
-    typeof OffscreenCanvas !== 'undefined'
-      ? new OffscreenCanvas(targetWidth, targetHeight)
-      : Object.assign(document.createElement('canvas'), {
-          width: targetWidth,
-          height: targetHeight,
-        })
-
-  const ctx = canvas.getContext('2d') as
+function contextOf(
+  canvas: OffscreenCanvas | HTMLCanvasElement,
+): CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null {
+  return canvas.getContext('2d') as
     | CanvasRenderingContext2D
     | OffscreenCanvasRenderingContext2D
     | null
-  if (!ctx) {
-    bitmap.close?.()
-    return file
-  }
-  // JPEG has no transparency; white behind a transparent image keeps dark
-  // text and lines visible instead of turning them black.
-  ctx.fillStyle = '#ffffff'
-  ctx.fillRect(0, 0, targetWidth, targetHeight)
-  ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)
-  bitmap.close?.()
+}
 
+async function encodeCanvas(
+  canvas: OffscreenCanvas | HTMLCanvasElement,
+): Promise<Blob> {
   const outputType = 'image/jpeg'
-  const blob =
+  return typeof HTMLCanvasElement !== 'undefined' &&
     canvas instanceof HTMLCanvasElement
-      ? await new Promise<Blob>((resolve, reject) => {
-          canvas.toBlob(
-            (result) => {
-              if (result) resolve(result)
-              else reject(new Error('Image compression failed.'))
-            },
-            outputType,
-            0.85,
-          )
-        })
-      : await (canvas as OffscreenCanvas).convertToBlob({
-          type: outputType,
-          quality: 0.85,
-        })
-  // Re-encoding a small-edge PNG screenshot can grow it; keep the smaller.
-  return blob.size < file.size || scale < 1 ? blob : file
+    ? await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (result) => {
+            if (result) resolve(result)
+            else reject(new Error('Image compression failed.'))
+          },
+          outputType,
+          0.85,
+        )
+      })
+    : await (canvas as OffscreenCanvas).convertToBlob({
+        type: outputType,
+        quality: 0.85,
+      })
+}
+
+/**
+ * Splits a very tall or wide image into readable tiles along its long side,
+ * each no longer than the normal image cap, instead of shrinking it into a
+ * thin strip whose text cannot be read.
+ */
+async function tileOversizedImage(
+  file: File,
+  bitmap: ImageBitmap,
+  width: number,
+  height: number,
+  vertical: boolean,
+): Promise<Blob[]> {
+  const longEdge = vertical ? height : width
+  const shortEdge = vertical ? width : height
+  let scale = Math.min(1, IMAGE_LONG_EDGE_CAP / shortEdge)
+  let tileSource = Math.max(1, Math.floor(IMAGE_LONG_EDGE_CAP / scale))
+  if (Math.ceil(longEdge / tileSource) > MAX_ATTACHMENTS_PER_MESSAGE) {
+    tileSource = Math.ceil(longEdge / MAX_ATTACHMENTS_PER_MESSAGE)
+    scale = Math.min(scale, IMAGE_LONG_EDGE_CAP / tileSource)
+  }
+  const blobs: Blob[] = []
+  for (let start = 0; start < longEdge; start += tileSource) {
+    const span = Math.min(tileSource, longEdge - start)
+    const targetShort = Math.max(1, Math.round(shortEdge * scale))
+    const targetSpan = Math.max(1, Math.round(span * scale))
+    const targetWidth = vertical ? targetShort : targetSpan
+    const targetHeight = vertical ? targetSpan : targetShort
+    const canvas = makeCanvas(targetWidth, targetHeight)
+    const ctx = contextOf(canvas)
+    if (!ctx) return [file]
+    // JPEG has no transparency; white behind a transparent image keeps dark
+    // text and lines visible instead of turning them black.
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, targetWidth, targetHeight)
+    if (vertical) {
+      ctx.drawImage(
+        bitmap,
+        0,
+        start,
+        width,
+        span,
+        0,
+        0,
+        targetWidth,
+        targetHeight,
+      )
+    } else {
+      ctx.drawImage(
+        bitmap,
+        start,
+        0,
+        span,
+        height,
+        0,
+        0,
+        targetWidth,
+        targetHeight,
+      )
+    }
+    blobs.push(await encodeCanvas(canvas))
+  }
+  return blobs
+}
+
+/**
+ * Resize images that are oversized to a sane long-edge cap. A tall or wide
+ * screenshot that would become unreadably narrow is split into tiles instead.
+ * JPEG/WebP source files are re-encoded to JPEG; small PNGs/GIFs are passed
+ * through untouched.
+ */
+async function compressImageIfNeeded(file: File): Promise<Blob[]> {
+  // Cheap path: small files don't need any transform.
+  if (file.size <= IMAGE_PASSTHROUGH_BYTES) return [file]
+  // An animated GIF would lose its animation on a canvas round trip.
+  if (file.type === 'image/gif') return [file]
+
+  const bitmap = await blobToImageBitmap(file)
+  try {
+    const { width, height } = bitmap
+    if (!(width > 0 && height > 0)) return [file]
+    const longEdge = Math.max(width, height)
+    const shortEdge = Math.min(width, height)
+    const vertical = height >= width
+    const scale = Math.min(1, IMAGE_LONG_EDGE_CAP / longEdge)
+    if (
+      longEdge > IMAGE_LONG_EDGE_CAP &&
+      shortEdge * scale < IMAGE_MIN_READABLE_EDGE
+    ) {
+      return await tileOversizedImage(file, bitmap, width, height, vertical)
+    }
+    const targetWidth = Math.max(1, Math.round(width * scale))
+    const targetHeight = Math.max(1, Math.round(height * scale))
+
+    const canvas = makeCanvas(targetWidth, targetHeight)
+    const ctx = contextOf(canvas)
+    if (!ctx) return [file]
+    // JPEG has no transparency; white behind a transparent image keeps dark
+    // text and lines visible instead of turning them black.
+    ctx.fillStyle = '#ffffff'
+    ctx.fillRect(0, 0, targetWidth, targetHeight)
+    ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight)
+
+    const blob = await encodeCanvas(canvas)
+    // Re-encoding a small-edge PNG screenshot can grow it; keep the smaller.
+    return [blob.size < file.size || scale < 1 ? blob : file]
+  } finally {
+    bitmap.close?.()
+  }
 }
 
 async function blobToImageBitmap(blob: Blob): Promise<ImageBitmap> {
