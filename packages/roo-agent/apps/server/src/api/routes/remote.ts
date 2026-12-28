@@ -113,6 +113,20 @@ const PhoneChatRequestSchema = z.object({
   modelId: z.string().trim().min(1).max(200).optional(),
 })
 
+/** The same for a message to a live run: a phone has no tab to send it from. */
+const PhoneSteerRequestSchema = z.object({
+  message: z.string(),
+  id: z.string().optional(),
+  now: z.boolean().optional(),
+})
+
+async function phoneSteerBody(request: Request): Promise<string | null> {
+  const parsed = PhoneSteerRequestSchema.safeParse(
+    await request.json().catch(() => undefined),
+  )
+  return parsed.success ? JSON.stringify(parsed.data) : null
+}
+
 /** The phone's chat body reduced to the fields above, or null if invalid. */
 async function phoneChatBody(request: Request): Promise<string | null> {
   let raw: unknown
@@ -344,8 +358,14 @@ export function createRemoteRoutes(deps: RemoteRouteDeps) {
           return c.json({ error: 'Not found' }, 404)
         }
         let request = c.req.raw
-        if (c.req.method === 'POST' && path === '/chat') {
-          const body = await phoneChatBody(request.clone())
+        const readBody =
+          path === '/chat'
+            ? phoneChatBody
+            : path.endsWith('/steer')
+              ? phoneSteerBody
+              : undefined
+        if (c.req.method === 'POST' && readBody) {
+          const body = await readBody(request.clone())
           if (!body) return c.json({ error: 'Invalid chat request' }, 400)
           request = new Request(request.url, {
             method: 'POST',

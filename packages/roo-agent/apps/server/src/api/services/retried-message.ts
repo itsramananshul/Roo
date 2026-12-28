@@ -15,6 +15,7 @@ import {
   withoutRooNotice,
 } from '../../agent/message-validation'
 import { isUndeliveredSteer } from '../../agent/steering'
+import { decisionsInChat } from '../../agent/user-decisions'
 import type { ChatRequest } from '../types'
 import { quoteRequest, withoutHalfSigns } from './run-recovery'
 
@@ -111,7 +112,8 @@ export function requestIn(message: UIMessage): { id: string; text: string } {
   }
 }
 
-function takenOverBy(message: UIMessage): string | undefined {
+/** The id of the earlier message this one goes on from. */
+export function takenOverBy(message: UIMessage): string | undefined {
   if (message.role !== 'user') return undefined
   return (message.metadata as TakesOverMetadata | undefined)?.takesOver
 }
@@ -422,8 +424,8 @@ const MAX_TOOL_INPUT_CHARS = 500
 
 /**
  * The message that has an agent go on with what another one began. What tools
- * returned is left out: it may hold text of a page, which must not reach the
- * agent as the user's words.
+ * returned is left out, but for the user's answers: it may hold text of a page,
+ * which must not reach the agent as the user's words.
  */
 export function handOverMessage(
   messages: readonly UIMessage[],
@@ -433,14 +435,12 @@ export function handOverMessage(
   const [first = '', ...added] = withAdditions(messages, plan.request).map(
     (message) => `"${requestIn(message).text.trim()}"`,
   )
-  const told = shortened(
-    work.flatMap((message) => partsOf(message).flatMap(describePart)),
-  )
+  const told = shortened(work.flatMap(describeMessage))
   const saidLater = shortened(
     later.flatMap((message) =>
       message.role === 'user'
         ? [`The user wrote: "${typedText(message).trim()}"`]
-        : partsOf(message).flatMap(describePart),
+        : describeMessage(message),
     ),
   )
   // Someone may have done it since, for example after "go on".
@@ -490,6 +490,16 @@ function withoutMiddle(text: string, limit: number): string {
   if (text.length <= limit) return text
   const kept = `${text.slice(0, limit / 2)}\n(part left out)\n${text.slice(-limit / 2)}`
   return withoutHalfSigns(kept)
+}
+
+function describeMessage(message: UIMessage): string[] {
+  const decided = new Map(
+    decisionsInChat([message]).map(({ callId, line }) => [callId, line]),
+  )
+  return partsOf(message).flatMap((part) => {
+    const line = isToolUIPart(part) && decided.get(part.toolCallId)
+    return line ? [line] : describePart(part)
+  })
 }
 
 function describePart(part: UIMessage['parts'][number]): string[] {

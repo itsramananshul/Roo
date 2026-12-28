@@ -204,6 +204,11 @@ export type RooChatRequest = z.infer<typeof RooChatRequestSchema>
  */
 export const SteerRequestSchema = z.object({
   message: z.string().trim().min(1),
+  /** The tab it was sent from. */
+  browserContext: BrowserContextSchema.pick({
+    windowId: true,
+    activeTab: true,
+  }).optional(),
 })
 export type SteerRequest = z.infer<typeof SteerRequestSchema>
 
