@@ -46,7 +46,8 @@ describe('the history button in the panel header', () => {
     const html = render('/history')
     expect(html).toContain('href="/"')
     expect(html).toContain('title="Back to chat"')
-    expect(html).not.toContain('title="New conversation"')
+    // Starting a new chat from here still takes one click.
+    expect(html).toContain('title="New conversation in this tab"')
   })
 
   it('leads to history from the chat', () => {

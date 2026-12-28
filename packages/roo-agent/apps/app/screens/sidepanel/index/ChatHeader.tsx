@@ -1,6 +1,6 @@
 import { Bot, ChevronDown, History, Plus } from 'lucide-react'
 import type { FC } from 'react'
-import { Link, useLocation } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { BRAND_MARKS } from '@/components/agents/agent-brand-marks'
 import { ChatProviderSelector } from '@/components/chat/ChatProviderSelector'
 import type { Provider } from '@/components/chat/chatComponentTypes'
@@ -50,7 +50,13 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
   acpModel,
 }) => {
   const location = useLocation()
+  const navigate = useNavigate()
   const isHistoryPage = location.pathname === '/history'
+
+  const startNewConversation = () => {
+    onNewConversation()
+    if (isHistoryPage) navigate('/')
+  }
 
   return (
     <header
@@ -97,16 +103,14 @@ export const ChatHeader: FC<ChatHeaderProps> = ({
 
       <div className="flex shrink-0 items-center gap-1.5">
         <UpdateAvailableBadge />
-        {!isHistoryPage && (
-          <button
-            type="button"
-            onClick={onNewConversation}
-            className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
-            title="New conversation in this tab"
-          >
-            <Plus className="h-4 w-4" />
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={startNewConversation}
+          className="roo-glass grid size-8 cursor-pointer place-items-center rounded-full text-foreground/80 shadow-none transition-colors hover:text-foreground"
+          title="New conversation in this tab"
+        >
+          <Plus className="h-4 w-4" />
+        </button>
 
         {!hideHistory &&
           (isHistoryPage ? (
